@@ -46,7 +46,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   };
 
   const shell = (heading: string, body: React.ReactNode, footer?: React.ReactNode, doneText?: string) => (
-    <section className="mt-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3 text-xs text-gray-700" aria-label={heading}>
+    <section className="mt-3 rounded-lg border border-brand-100 bg-brand-50/40 p-3 text-xs text-gray-700" aria-label={heading}>
       <p className="mb-2 text-[0.8rem] font-medium text-gray-900">{heading}</p>
       {body}
       {state === 'done' && <p className="mt-2 font-medium text-green-700" role="status">{doneText ?? t('Done')}</p>}

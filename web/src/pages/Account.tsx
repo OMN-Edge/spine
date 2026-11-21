@@ -62,13 +62,13 @@ export default function Account() {
       </nav>
 
       <div className="max-w-md mx-auto w-full lg:max-w-none">
-        <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Account')}</h1>
+        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Account')}</h1>
         <p className="text-sm text-gray-500 mb-6">{email}</p>
 
         <h2 id="plan" className={`${heading} !mt-0`}>{t('Plan and people')}</h2>
         <PlanCard />
         <SeatsCard />
-        <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+        <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
           <h3 className="font-medium text-gray-900 mb-1">{t('People')}</h3>
           <p className="text-sm text-gray-500 mb-3">{t('Keep the records of someone you look after, such as a child or a parent, apart from your own.')}</p>
           <Link to="/profiles" className="text-sm text-brand-600 hover:underline">{t('See and add people')}</Link>
@@ -76,7 +76,7 @@ export default function Account() {
         <AccountLanguage />
 
         <h2 id="security" className={heading}>{t('Sign-in and security')}</h2>
-        <form onSubmit={submit} className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+        <form onSubmit={submit} className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
           <h3 className="font-medium text-gray-900 mb-1">{t('Change your master password')}</h3>
           <p className="text-sm text-gray-500 mb-4">{t('The one you sign in with and that opens your records.')}</p>
           <input type="password" placeholder={t('Current password')} autoComplete="current-password"

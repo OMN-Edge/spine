@@ -1,6 +1,7 @@
 import { useI18n } from '../i18n';
-import { Actions, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 import { FamilySpines } from '../components/PublicDrawings';
+import { vertebraPath } from '../components/vertebra';
 
 /**
  * Spine for the people who look after others: a child, a parent, a partner. Every sentence is one SECURITY.md makes (M-48 for people,
@@ -61,12 +62,7 @@ export default function Families() {
         <p className="mt-6"><TextLink to="/how-it-works#card">{t('How the emergency card works')}</TextLink></p>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }
@@ -75,10 +71,10 @@ export default function Families() {
 function AgeLine({ stops }: { stops: Array<{ age: string; text: string }> }) {
   return (
     <ol className="relative mt-10 grid gap-8 md:grid-cols-3 md:gap-6">
-      <span aria-hidden="true" className="absolute left-[7px] top-2 bottom-2 w-0.5 rounded bg-accent/25 md:left-0 md:right-0 md:top-[7px] md:bottom-auto md:h-0.5 md:w-auto" />
+      <span aria-hidden="true" className="absolute left-[13px] top-2 bottom-2 w-1 rounded-sm bg-ink/15 md:left-0 md:right-0 md:top-[10px] md:bottom-auto md:h-1 md:w-auto" />
       {stops.map((stop, i) => (
-        <li key={stop.age} className="relative pl-8 md:pl-0 md:pt-8">
-          <span aria-hidden="true" className={`absolute left-0 top-1 h-4 w-4 rounded-full border-2 border-accent md:top-0 ${i === stops.length - 1 ? 'bg-accent' : 'bg-paper'}`} />
+        <li key={stop.age} className="relative pl-11 md:pl-0 md:pt-9">
+          <svg viewBox="0 0 28 16" aria-hidden="true" className={`absolute left-0 top-1 h-4 w-7 md:top-0 ${i === stops.length - 1 ? 'text-accent' : 'text-ink/40'}`}><path d={vertebraPath(0, 0, 28, 16)} fill="currentColor" /></svg>
           <p className="font-display text-xl">{stop.age}</p>
           <p className="mt-1 max-w-xs leading-relaxed text-ink/75">{stop.text}</p>
         </li>

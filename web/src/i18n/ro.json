@@ -935,7 +935,6 @@
  "Spine is operated by {name}": "Spine este operat de {name}",
  "Spine is software for keeping, organising and sharing your own documents. It does not diagnose and does not give medical advice.": "Spine este un software pentru păstrarea, organizarea și partajarea propriilor documente. Nu pune diagnostice și nu oferă sfaturi medicale.",
  "This text could not be loaded.": "Acest text nu a putut fi încărcat.",
- "Legal": "Informații legale",
  "Before you start": "Înainte de a începe",
  "Spine keeps health records. Two things need your agreement, separately, before you use it.": "Spine păstrează dosare medicale. Două lucruri au nevoie de acordul tău, separat, înainte de a-l folosi.",
  "I consent to Spine processing the health data I upload, as the privacy notice describes. I can withdraw this at any time by deleting my account.": "Sunt de acord ca Spine să prelucreze datele de sănătate pe care le încarc, așa cum descrie nota de confidențialitate. Pot retrage acordul oricând ștergându-mi contul.",
@@ -1554,8 +1553,6 @@
  "Spine is open source. Each build lists a fingerprint of every file it serves, so anyone can check that the app their browser received is the published one.": "Spine este open source. Fiecare versiune listează o amprentă a fiecărui fișier pe care îl servește, astfel încât oricine poate verifica că aplicația primită de browser este cea publicată.",
  "Haemoglobin": "Hemoglobină",
  "Ferritin": "Feritină",
- "Vitamin B12": "Vitamina B12",
- "A lab report whose values are each joined to the value read from them.": "Un buletin de analize ale cărui valori sunt fiecare legate de valoarea citită din ele.",
  "Low": "Scăzut",
  "On your device": "Pe dispozitivul tău",
  "Read, searched and kept in your browser, opened with your password.": "Citite, căutate și păstrate în browser, deschise cu parola ta.",
@@ -1565,7 +1562,6 @@
  "Kept as sealed pieces it cannot open.": "Păstrate ca bucăți sigilate pe care nu le poate deschide.",
  "All your medical records, in one place only you can open.": "Toate documentele medicale, într-un loc pe care doar tu îl poți deschide.",
  "Spine keeps your scans, results and letters, reads out the dates, values and doctors in them, and lets you show a doctor exactly what you choose, for as long as you choose.": "Spine îți păstrează scanările, analizele și scrisorile medicale, extrage din ele datele, valorile și medicii și te lasă să arăți unui medic exact ce alegi, cât timp alegi.",
- "Each value links to the page it was read from": "Fiecare valoare trimite la pagina din care a fost citită",
  "Built so that only you can read your records": "Gândit astfel încât doar tu să îți poți citi documentele",
  "Sealed on your device": "Sigilate pe dispozitivul tău",
  "You decide what a doctor sees": "Tu decizi ce vede medicul",
@@ -2386,5 +2382,8 @@
  "Reading this takes about {n} page and you can add {left} now. The rest waits until you have more pages.|Reading this takes about {n} pages and you can add {left} now. The rest waits until you have more pages.": "Citirea ia cam {n} pagină, iar acum poți adăuga {left}. Restul așteaptă până ai mai multe pagini.|Citirea ia cam {n} pagini, iar acum poți adăuga {left}. Restul așteaptă până ai mai multe pagini.|Citirea ia cam {n} de pagini, iar acum poți adăuga {left}. Restul așteaptă până ai mai multe pagini.",
  "Invite someone: when they make an account with your link they get {n} more pages, and you get {reward} when they choose a plan.": "Invită pe cineva: când își face un cont cu linkul tău primește {n} pagini în plus, iar tu primești {reward} când alege un plan.",
  "Your plan keeps a limited number of pages, and that many are kept. Invitations add more, and the paid plans keep as many as you like; see your account page.": "Planul tău păstrează un număr limitat de pagini, iar atâtea sunt păstrate. Invitațiile adaugă altele, iar planurile plătite păstrează câte pagini vrei; vezi pagina contului.",
- "Pages you can keep: {n}, with {bonus} from invitations": "Pagini pe care le poți păstra: {n}, din care {bonus} din invitații"
+ "Pages you can keep: {n}, with {bonus} from invitations": "Pagini pe care le poți păstra: {n}, din care {bonus} din invitații",
+ "Glucose": "Glucoză",
+ "Read from this page": "Citit de pe această pagină",
+ "A lab report in Romanian, with three values highlighted": "Un buletin de analize în limba română, cu trei valori evidențiate"
 }

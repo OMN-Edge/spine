@@ -64,7 +64,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
   if (!open) {
     return (
       <button type="button" onClick={() => setOpen(true)} aria-label={t('Ask about these documents')}
-        className="fixed bottom-5 right-5 z-30 rounded-full border border-gray-200 bg-white py-2.5 px-4 text-sm text-gray-700 shadow-md hover:shadow-lg">
+        className="fixed bottom-5 right-5 z-30 rounded border border-gray-200 bg-white py-2.5 px-4 text-sm text-gray-700 shadow-md hover:shadow-lg">
         {t('Ask')}
       </button>
     );
@@ -72,7 +72,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
 
   return (
     <aside role="complementary" aria-label={t('Ask about these documents')}
-      className="fixed inset-0 z-40 flex flex-col bg-white sm:inset-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[25rem] sm:rounded-2xl sm:border sm:border-gray-200 sm:shadow-xl">
+      className="fixed inset-0 z-40 flex flex-col bg-white sm:inset-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[25rem] sm:rounded-xl sm:border sm:border-gray-200 sm:shadow-xl">
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="text-[0.95rem] font-medium text-gray-900">{t('Ask about these documents')}</h2>
@@ -93,7 +93,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
         )}
         {turns.map((turn, i) => turn.role === 'user' ? (
           <div key={i} className="flex justify-end">
-            <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
+            <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
           </div>
         ) : turn.note ? (
           <p key={i} className={`text-sm ${turn.note === 'none' ? 'text-gray-500' : 'text-red-600'}`}>
@@ -118,7 +118,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
       </div>
 
       <form onSubmit={e => { e.preventDefault(); void send(); }} className="px-3 pb-3 pt-1">
-        <div className="flex items-end gap-2 rounded-2xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5">
+        <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5">
           <textarea value={text} onChange={e => setText(e.target.value)} rows={1} maxLength={1000} aria-label={t('Your question')} placeholder={t('Ask about these documents…')}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
             className="max-h-32 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none" />

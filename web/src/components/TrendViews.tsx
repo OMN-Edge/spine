@@ -56,7 +56,7 @@ export function TestList({ names, hrefFor, label = name => name }: { names: Tren
         return (
           <section key={group} className="mb-6">
             {heading && <h2 className="text-xs font-medium text-gray-500 uppercase tracking-[0.12em] mb-2">{heading}</h2>}
-            <ul className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">{inGroup.map(row)}</ul>
+            <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">{inGroup.map(row)}</ul>
           </section>
         );
       })}
@@ -73,11 +73,11 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
   const drawn = series.points.length - notDrawn;
   return (
     <div className="max-w-3xl">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{label(series.name)}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{label(series.name)}</h1>
       <p className="text-sm text-gray-500 mb-4">{tn(series.points.length, '{n} value', '{n} values')}{series.unit ? `, ${t('in {unit}', { unit: unitWords(series.unit, t) })}` : ''}</p>
 
       {drawn > 0 ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-3 sm:p-4 mb-3">
+        <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 mb-3">
           <TrendChart points={series.points} unit={series.unit} documentHref={documentHref} />
           <p className="text-xs text-gray-400 mt-2">
             {t('The shaded band is the reference range printed on the newest value. Select a point to open its document.')}
@@ -92,7 +92,7 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
         </p>
       )}
 
-      <div className="bg-white border border-gray-200 rounded-xl overflow-x-auto">
+      <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs text-gray-400">

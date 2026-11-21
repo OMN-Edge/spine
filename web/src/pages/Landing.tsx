@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { Actions, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
-import { EmergencyCardDrawing, FamilySpines, ReadingDrawing, SealingDrawing, TranslationDrawing, WhoCanSee } from '../components/PublicDrawings';
+import { EmergencyCardDrawing, FamilySpines, ReadingPaper, SealDiagram, StepVertebra, TranslationDrawing, WhoCanSee } from '../components/PublicDrawings';
 
 /**
  * What a signed-out visitor sees at `/`: what Spine does with their own records, how they are protected and who can see what, before they
@@ -18,13 +18,13 @@ export default function Landing() {
 
   return (
     <PublicPage options={options}>
-      <section>
-        <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 pb-14 pt-12 sm:px-6 sm:pt-16 lg:grid-cols-[1fr_1.05fr]">
+      <section id="top" data-rail={t('Spine, home')}>
+        <div className="mx-auto grid max-w-6xl items-center gap-14 px-4 pb-20 pt-12 sm:px-6 sm:pt-16 lg:grid-cols-[1fr_1.05fr]">
           <div>
-            <h1 className="max-w-xl font-display text-[clamp(2.4rem,5vw,3.7rem)] font-normal leading-[1.06] tracking-[-0.015em]">
+            <h1 className="max-w-xl font-display text-[clamp(2.3rem,4.4vw,3.6rem)] font-normal leading-[1.1] tracking-[-0.015em]">
               {t('All your medical records, in one place only you can open.')}
             </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-ink/75">
+            <p className="mt-7 max-w-xl text-lg leading-relaxed text-ink/75">
               {t('Spine keeps your scans, results and letters, reads out the dates, values and doctors in them, and lets you show a doctor exactly what you choose, for as long as you choose.')}
             </p>
             <p className="mt-5 max-w-xl text-lg font-medium leading-snug text-ink">
@@ -37,75 +37,70 @@ export default function Landing() {
             {options.waitlist && !open && <Waitlist />}
             {options.instance === 'private' && <p className="mt-4 text-sm text-ink/60">{t('This is a private Spine. Accounts are approved by its administrator.')}</p>}
           </div>
-          <figure>
-            <ReadingDrawing />
-            <figcaption className="mt-2 text-sm text-ink/60">{t('Each value links to the page it was read from')}</figcaption>
-          </figure>
+          <ReadingPaper />
         </div>
       </section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+      <section id="for-doctors" data-rail={t('For doctors')} className="border-t border-ink/15">
+        <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
           <h2 className={H2}>{t('A report from home, read by a doctor abroad')}</h2>
-          <p className="mt-4 max-w-2xl text-lg leading-relaxed text-ink/75">{t('A letter from a clinic abroad, read in your language. Years of records from many doctors, sorted in one place.')}</p>
-          <div className="mt-10"><TranslationDrawing /></div>
-          <p className="mt-6 max-w-2xl text-sm leading-relaxed text-ink/60">{t('Translations help a doctor read your history. They are not certified translations.')} <TextLink to="/for-doctors">{t('How a doctor sees it')}</TextLink></p>
+          <p className="mt-5 max-w-2xl text-lg leading-relaxed text-ink/75">{t('A letter from a clinic abroad, read in your language. Years of records from many doctors, sorted in one place.')}</p>
+          <div className="mt-12"><TranslationDrawing /></div>
+          <p className="mt-7 max-w-2xl text-sm leading-relaxed text-ink/60">{t('Translations help a doctor read your history. They are not certified translations.')} <TextLink to="/for-doctors">{t('How a doctor sees it')}</TextLink></p>
         </div>
       </section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className={H2}>{t('From a folder of papers to records you can find, check and share')}</h2>
-          <ol className="mt-10 grid gap-10 md:grid-cols-3 md:gap-8">
+      <section id="how-it-works" data-rail={t('How it works')} className="border-t border-ink/15">
+        <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+          <h2 className={`${H2} max-w-2xl`}>{t('From a folder of papers to records you can find, check and share')}</h2>
+          <ol className="mt-14 max-w-3xl">
             <Step n={1} title={t('Add what you have')}>
               {t('Upload PDFs and Word files, or photograph paper with your phone. A file that holds several documents is split into them, and you check the split.')}
             </Step>
             <Step n={2} title={t('Check what was read')}>
               {t('Every date, value and doctor links back to the page it came from. Anything uncertain is marked for you to check, and what you correct stays corrected.')}
             </Step>
-            <Step n={3} title={t('Share what a doctor needs')}>
+            <Step n={3} title={t('Share what a doctor needs')} last>
               {t('Send a link to the documents you choose. The doctor needs no account, and the link ends when you say, or sooner if you end it.')}
             </Step>
           </ol>
-          <p className="mt-10"><TextLink to="/how-it-works">{t('Everything Spine does')}</TextLink></p>
+          <p className="mt-12"><TextLink to="/how-it-works">{t('Everything Spine does')}</TextLink></p>
         </div>
       </section>
 
-      <section id="protection" className="scroll-mt-4 border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className={H2}>{t('Built so that only you can read your records')}</h2>
-          <div className="mt-10"><SealingDrawing /></div>
-          <dl className="mt-14 grid gap-x-12 gap-y-8 border-t border-ink/10 pt-10 md:grid-cols-2">
+      <section id="protection" data-rail={t('Protection')} className="scroll-mt-4 border-t border-ink/15">
+        <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+          <h2 className={`${H2} max-w-2xl`}>{t('Built so that only you can read your records')}</h2>
+          <div className="mt-12"><SealDiagram /></div>
+          <dl className="mt-16 grid gap-x-16 md:grid-cols-2">
             <Point title={t('Sealed on your device')}>{t('Your records are read, searched and kept in your browser. The keys that open them are made there, from your password. The server stores them only as sealed pieces it cannot open.')}</Point>
             <Point title={t('You decide what a doctor sees')}>{t('A share link covers what you pick: everything, a tag, a few documents or a date range. It ends when you say, you can revoke it at any time, and the server never holds a key that opens it.')}</Point>
             <Point title={t('AI you can check')}>{t('Every value it reads links back to the page it came from. Anything it is unsure of is marked for you to check, and what you correct stays corrected.')}</Point>
             <Point title={t('Careful with what leaves')}>{t('To read and sort documents, their text is sent to an AI model through a relay that does not store or log it. Images of your pages are sent only where image reading has been switched on.')}</Point>
           </dl>
-          <div className="mt-12 rounded-2xl border border-accent/30 bg-accent/5 p-6 md:flex md:items-center md:justify-between md:gap-8">
-            <div className="max-w-2xl">
-              <h3 className="text-lg font-medium">{t('Checked on every change, reviewed before every release')}</h3>
-              <p className="mt-2 leading-relaxed text-ink/75">{t('Security is part of how Spine is built and shipped: automated security checks on every change, and a review against the OWASP standards before every release, for the attacks that matter to medical records: man-in-the-middle, account takeover, cross-site scripting, insecure direct object references, prompt injection and more.')}</p>
-            </div>
-            <p className="mt-4 shrink-0 md:mt-0"><TextLink to="/security-checks">{t('Security in every release')}</TextLink></p>
+          <div className="mt-6 max-w-3xl border-l-[3px] border-accent-stamp py-1 pl-6">
+            <h3 className="font-display text-xl">{t('Checked on every change, reviewed before every release')}</h3>
+            <p className="mt-2 leading-relaxed text-ink/75">{t('Security is part of how Spine is built and shipped: automated security checks on every change, and a review against the OWASP standards before every release, for the attacks that matter to medical records: man-in-the-middle, account takeover, cross-site scripting, insecure direct object references, prompt injection and more.')}</p>
+            <p className="mt-3"><TextLink to="/security-checks">{t('Security in every release')}</TextLink></p>
           </div>
           <p className="mt-10"><TextLink to="/protection">{t('How your records are protected, in full')}</TextLink></p>
         </div>
       </section>
 
-      <section className="bg-band text-band-fg">
-        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+      <section id="who-can-see" data-rail={t('Who can see what')} className="bg-band text-band-fg">
+        <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
           <h2 className={H2}>{t('Who can see what')}</h2>
           <p className="mt-3 text-lg text-band-fg/75">{t('Plainly, with nothing left out.')}</p>
-          <div className="mt-10"><WhoCanSee /></div>
+          <div className="mt-12"><WhoCanSee /></div>
         </div>
       </section>
 
-      <section className="bg-honey/[0.09]">
-        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 sm:px-6 lg:grid-cols-[1fr_1fr]">
+      <section id="families" data-rail={t('Families')} className="bg-tint">
+        <div className="mx-auto grid max-w-6xl items-center gap-14 px-4 py-24 sm:px-6 lg:grid-cols-[1fr_1.05fr]">
           <div>
             <h2 className={H2}>{t('Records for the people you look after')}</h2>
-            <p className="mt-4 max-w-xl text-lg leading-relaxed text-ink/70">{t('A child’s records, or an ageing parent’s, kept apart from your own, each with a key of its own.')}</p>
-            <ul className="mt-6 space-y-4">
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-ink/75">{t('A child’s records, or an ageing parent’s, kept apart from your own, each with a key of its own.')}</p>
+            <ul className="mt-8 border-b border-ink/15">
               <Bullet>{t('Let the other parent in, as someone who can change the records, or let someone only read them.')}</Bullet>
               <Bullet>{t('From sixteen, a child can have an account of their own, at your invitation.')}</Bullet>
               <Bullet>{t('At eighteen, they can take their records into their own account, and decide who keeps seeing them.')}</Bullet>
@@ -119,11 +114,11 @@ export default function Landing() {
         </div>
       </section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 sm:px-6 md:grid-cols-[1fr_auto]">
+      <section id="emergency-card" data-rail={t('Emergency card')}>
+        <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-24 sm:px-6 md:grid-cols-[1fr_auto]">
           <div className="max-w-2xl">
             <h2 className={H2}>{t('A card for when you cannot speak for yourself')}</h2>
-            <p className="mt-4 text-lg leading-relaxed text-ink/70">
+            <p className="mt-5 text-lg leading-relaxed text-ink/75">
               {t('Write down allergies, medicines and who to call, and print it the size of a bank card. Anyone who scans its code can read it, with no account, and you are told when it is opened. Each person you look after can have one.')}
             </p>
           </div>
@@ -138,9 +133,9 @@ export default function Landing() {
         <p className="mt-6"><TextLink to="/purpose">{t('What Spine is for')}</TextLink></p>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 px-4 py-16 sm:px-6 lg:flex-row lg:items-end">
-          <h2 className="max-w-xl font-display text-[clamp(2rem,4.2vw,3.2rem)] font-normal leading-[1.08]">{t('Start with your own records.')}</h2>
+      <section className="border-t border-ink/15">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 px-4 py-20 sm:px-6 lg:flex-row lg:items-end">
+          <h2 className="max-w-xl font-display text-[clamp(2.1rem,4.2vw,3.2rem)] font-normal leading-[1.1] tracking-[-0.012em]">{t('Start with your own records.')}</h2>
           <Actions options={options} />
         </div>
       </section>
@@ -148,7 +143,7 @@ export default function Landing() {
   );
 }
 
-const H2 = 'max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight';
+const H2 = 'max-w-3xl font-display text-[clamp(1.8rem,3.4vw,2.7rem)] font-normal leading-[1.14] tracking-[-0.01em]';
 
 /** Asking to be told when Spine opens, while accounts cannot yet be made. An address and the day are kept, for that and nothing else. */
 function Waitlist() {
@@ -165,8 +160,8 @@ function Waitlist() {
     <form onSubmit={e => void send(e)} className="mt-6 max-w-md">
       <label className="block text-sm font-medium" htmlFor="waitlist-email">{t('Tell me when Spine opens')}</label>
       <div className="mt-2 flex gap-2">
-        <input id="waitlist-email" type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} className="min-w-0 flex-1 rounded-full border border-ink/25 bg-transparent px-4 py-2" />
-        <button type="submit" disabled={state === 'sending'} className="rounded-full bg-ink px-5 py-2 font-medium text-paper hover:bg-ink/85 disabled:opacity-50">{t('Notify me')}</button>
+        <input id="waitlist-email" type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} className="min-w-0 flex-1 rounded border border-ink/25 bg-transparent px-4 py-2" />
+        <button type="submit" disabled={state === 'sending'} className="rounded bg-ink px-5 py-2 font-medium text-paper hover:bg-accent disabled:opacity-50">{t('Notify me')}</button>
       </div>
       <p className="mt-2 text-xs text-ink/60">{t('We keep your address only to write to you when Spine opens. Ask us and we remove it.')}</p>
       {state === 'failed' && <p role="alert" className="mt-2 text-sm text-red-700">{t('That address could not be saved. Check it and try again.')}</p>}
@@ -174,13 +169,16 @@ function Waitlist() {
   );
 }
 
-/** One step of the three a person takes, in order: the numbers are the order. */
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+/** One step of the three a person takes, in order: the numbers are the order, each in a vertebra, joined by the disc between them. */
+function Step({ n, title, children, last = false }: { n: number; title: string; children: ReactNode; last?: boolean }) {
   return (
-    <li>
-      <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full border border-accent/40 font-display text-lg text-accent">{n}</span>
-      <h3 className="mt-4 text-lg font-medium">{title}</h3>
-      <p className="mt-2 leading-relaxed text-ink/70">{children}</p>
+    <li className={`relative grid grid-cols-[58px_1fr] gap-5 sm:grid-cols-[76px_1fr] sm:gap-7 ${last ? '' : 'pb-12'}`}>
+      <span><StepVertebra n={n} /></span>
+      {!last && <span aria-hidden="true" className="absolute left-[14px] top-[48px] h-1 w-[30px] rounded-sm bg-ink/15 sm:left-[19px] sm:w-[38px]" />}
+      <div>
+        <h3 className="font-display text-xl">{title}</h3>
+        <p className="mt-2 max-w-xl leading-relaxed text-ink/70">{children}</p>
+      </div>
     </li>
   );
 }
@@ -188,18 +186,13 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 /** One of the four ways records are protected: a short title and what it means. */
 function Point({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div>
-      <dt className="text-lg font-medium">{title}</dt>
+    <div className="border-t border-ink/15 pb-9 pt-5">
+      <dt className="font-display text-xl">{title}</dt>
       <dd className="mt-2 leading-relaxed text-ink/70">{children}</dd>
     </div>
   );
 }
 
 function Bullet({ children }: { children: ReactNode }) {
-  return (
-    <li className="flex gap-3 leading-relaxed text-ink/80">
-      <span aria-hidden="true" className="mt-2 h-2 w-2 shrink-0 rounded-full bg-accent" />
-      <span>{children}</span>
-    </li>
-  );
+  return <li className="border-t border-ink/15 py-3.5 leading-relaxed text-ink/75">{children}</li>;
 }

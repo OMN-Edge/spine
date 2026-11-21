@@ -37,7 +37,7 @@ export default function AdminSeller() {
     <label className={`block text-sm ${opts.wide ? 'md:col-span-2' : ''}`}>
       <span className="text-ink/70">{label}</span>
       <input value={(form[key] as string | undefined) ?? ''} onChange={e => set(key, e.target.value)} disabled={!canEdit}
-        className="mt-1 w-full rounded-xl border border-ink/20 bg-surface px-3 py-2 outline-none focus:border-accent disabled:opacity-60" />
+        className="mt-1 w-full rounded-lg border border-ink/20 bg-surface px-3 py-2 outline-none focus:border-accent disabled:opacity-60" />
     </label>
   );
   return (
@@ -46,7 +46,7 @@ export default function AdminSeller() {
       <p className="mt-1 text-sm text-ink/60">{t('Who the invoices are made out by. Spine’s own PDF of an invoice shows this, as it was when the invoice was made.')}</p>
       {!loaded.seller && <p className="mt-2 text-sm text-amber-700">{loaded.issuer === 'efactura' ? t('No seller saved yet: until there is one, an invoice is numbered and waits.') : t('No seller saved yet: until there is one, an invoice is read in the service’s own PDF.')}</p>}
       {!canEdit && <p className="mt-2 text-sm text-ink/60">{t('Only an administrator can change these.')}</p>}
-      <form className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5" onSubmit={e => { e.preventDefault(); if (canEdit) void save(); }}>
+      <form className="mt-5 rounded-xl border border-ink/10 bg-surface p-5" onSubmit={e => { e.preventDefault(); if (canEdit) void save(); }}>
         <div className="grid gap-3 md:grid-cols-2">
           {field('name', t('Company name'), { wide: true })}
           {field('tradeName', t('Trade name, if it differs'), { wide: true })}
@@ -69,7 +69,7 @@ export default function AdminSeller() {
                 <label key={key} className="block text-sm">
                   <span className="text-ink/70">{key === 'iban' ? 'IBAN' : key === 'bank' ? t('Bank') : key === 'bic' ? 'BIC' : t('Currency')}</span>
                   <input value={a[key] ?? ''} onChange={e => setAccount(i, key, e.target.value)} disabled={!canEdit}
-                    className="mt-1 w-full rounded-xl border border-ink/20 bg-surface px-3 py-2 outline-none focus:border-accent disabled:opacity-60" />
+                    className="mt-1 w-full rounded-lg border border-ink/20 bg-surface px-3 py-2 outline-none focus:border-accent disabled:opacity-60" />
                 </label>
               ))}
             </li>
@@ -78,7 +78,7 @@ export default function AdminSeller() {
         {canEdit && accounts.length < 6 && <button type="button" onClick={() => setForm(f => ({ ...f, accounts: [...accounts, EMPTY_ACCOUNT] }))} className="mt-3 text-sm text-accent hover:underline">{t('Add an account')}</button>}
         {canEdit && (
           <div className="mt-5 flex items-center gap-3">
-            <button type="submit" className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Save')}</button>
+            <button type="submit" className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Save')}</button>
             {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
           </div>
         )}

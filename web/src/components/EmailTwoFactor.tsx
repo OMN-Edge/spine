@@ -70,7 +70,7 @@ export default function EmailTwoFactor({ onState }: { onState?: (on: boolean) =>
     }
   };
 
-  const card = 'bg-white border border-gray-200 rounded-xl p-5 mt-6';
+  const card = 'bg-white border border-gray-200 rounded-lg p-5 mt-6';
   if (step.name === 'loading' || step.name === 'hidden') return null;
 
   if (step.name === 'off') {

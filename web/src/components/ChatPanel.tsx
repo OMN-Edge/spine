@@ -160,7 +160,7 @@ export default function ChatPanel() {
     return (
       <>
       {offerWelcome && (
-        <div className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] items-start gap-1 sm:bottom-16 sm:flex rounded-2xl rounded-br-md border border-brand-200 bg-white py-2 pl-3.5 pr-1.5 text-sm text-gray-800 shadow-md">
+        <div className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] items-start gap-1 sm:bottom-16 sm:flex rounded-xl rounded-br-md border border-brand-200 bg-white py-2 pl-3.5 pr-1.5 text-sm text-gray-800 shadow-md">
           <button type="button" onClick={() => { chat.startNew(); chat.setOpen(true); }} className="text-left">
             {t('Getting started')} <span className="text-brand-600">· {t('take a look')}</span>
           </button>
@@ -170,7 +170,7 @@ export default function ChatPanel() {
       {chat.unread > 0 && waiting && (
         <button
           type="button" onClick={() => { chat.setOpen(true); void chat.openConversation(waiting.id); }}
-          className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] sm:bottom-16 sm:block rounded-2xl rounded-br-md border border-brand-200 bg-white px-3.5 py-2 text-left text-sm text-gray-800 shadow-md transition hover:shadow-lg"
+          className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] sm:bottom-16 sm:block rounded-xl rounded-br-md border border-brand-200 bg-white px-3.5 py-2 text-left text-sm text-gray-800 shadow-md transition hover:shadow-lg"
         >
           {t(waiting.title)} <span className="text-brand-600">· {t('take a look')}</span>
         </button>
@@ -203,9 +203,9 @@ export default function ChatPanel() {
       onDrop={e => { if (e.dataTransfer.files.length > 0) { e.preventDefault(); addFiles(e.dataTransfer.files); } setDragging(false); }}
       role="complementary" aria-label={t('Ask your records')}
       style={seen ? { top: seen.top, bottom: 'auto', height: seen.height } : undefined}
-      className={`fixed inset-0 z-40 flex flex-col overscroll-contain bg-white transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none sm:inset-auto sm:bottom-3 sm:right-3 sm:top-[4.25rem] sm:w-[25rem] sm:rounded-2xl sm:border sm:border-gray-200 sm:shadow-[0_10px_40px_-12px_rgba(15,23,42,0.2)] ${entered ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 sm:translate-y-2'}`}
+      className={`fixed inset-0 z-40 flex flex-col overscroll-contain bg-white transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none sm:inset-auto sm:bottom-3 sm:right-3 sm:top-[4.25rem] sm:w-[25rem] sm:rounded-xl sm:border sm:border-gray-200 sm:shadow-[0_10px_40px_-12px_rgba(15,23,42,0.2)] ${entered ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 sm:translate-y-2'}`}
     >
-      {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-brand-400 bg-brand-50/80 text-sm font-medium text-brand-700">{t('Drop files to attach them')}</div>}
+      {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-400 bg-brand-50/80 text-sm font-medium text-brand-700">{t('Drop files to attach them')}</div>}
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : (chat.title ?? t('Ask your records')))}</h2>
@@ -288,7 +288,7 @@ export default function ChatPanel() {
             <div key={i}><UploadNoticeMessage notice={turn.notice} busy={busy} onAsk={q => void chat.send(q)} onLeave={() => chat.setOpen(false)} /></div>
           ) : turn.role === 'user' ? (
             <div key={i} className="flex justify-end">
-              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
+              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
             </div>
           ) : (
             <div key={i} className="text-sm">
@@ -365,7 +365,7 @@ export default function ChatPanel() {
               ))}
             </ul>
           )}
-          <div className="flex items-end gap-2 rounded-2xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
+          <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
             <input ref={picker} type="file" multiple accept=".pdf,.zip,.docx,.txt,.heic,.heif,application/pdf,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/*" className="hidden" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
             <button type="button" onClick={() => picker.current?.click()} disabled={busy} title={t('Attach a file')} aria-label={t('Attach a file')} className="-ml-1.5 mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50">
               <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.3-8.3" /></svg>

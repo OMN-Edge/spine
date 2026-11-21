@@ -82,7 +82,7 @@ export default function PublicShareView() {
             <p className="text-gray-500 text-sm mb-4">{t('The person who shared this asks to approve who opens it. Send them a request; it works in this browser only.')}</p>
             <label htmlFor="req-note" className="block text-xs text-gray-500 text-left mb-1">{t('Who are you? (optional)')}</label>
             <input id="req-note" value={note} maxLength={120} onChange={e => setNote(e.target.value)} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mb-3" />
-            <button disabled={busy} onClick={async () => { setBusy(true); try { await ask(note); } finally { setBusy(false); } }} className="w-full bg-brand-600 text-white rounded-full px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Ask for access')}</button>
+            <button disabled={busy} onClick={async () => { setBusy(true); try { await ask(note); } finally { setBusy(false); } }} className="w-full bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Ask for access')}</button>
             {error && <p className="text-xs text-red-600 mt-3" role="alert">{t('Could not send the request')}</p>}
           </>
         )}
@@ -192,7 +192,7 @@ function SharedContent({ shareId }: { shareId: string }) {
       <div className={`mx-auto px-4 sm:px-6 py-8 ${openId ? 'max-w-6xl' : 'max-w-3xl'}`}>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0">
-            <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
+            <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
             <p className="text-sm text-gray-400 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
           </div>
           <div className="flex items-center gap-2"><LanguageSwitcher /><ThemeSwitcher /></div>
@@ -365,7 +365,7 @@ function SharedDocumentView({ shareId, id, translating, original, titleOf, onBac
       {back}
       <div className="flex flex-col md:flex-row gap-6">
         <div className={`w-full shrink-0 flex flex-col gap-4 ${data.scans && pages.length > 0 ? 'md:w-96' : 'md:max-w-2xl'}`}>
-          <div id="section-summary" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+          <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
             <h2 className="text-lg font-semibold text-gray-900 break-words">{documentTitle({ ...doc, title }, t)}</h2>
             <p className="text-sm text-gray-500">{documentByline(doc, t, format.date)}</p>
             {data.episode && <p className="text-sm text-gray-500 mt-1">{t('Episode: {name}', { name: data.episode.title && words.episode(data.episode.title) !== data.episode.title ? words.episode(data.episode.title) : doc.language && screensIn(lang) !== doc.language && !original ? episodeDates(data.episode, t, format.date) : episodeName(data.episode, t, format.date) })}</p>}
@@ -396,14 +396,14 @@ function SharedDocumentView({ shareId, id, translating, original, titleOf, onBac
           </div>
 
           {doctors.length > 0 && (
-            <div id="section-doctors" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+            <div id="section-doctors" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
               <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Doctors')}</h3>
               <DoctorsList plain doctors={doctors.map(d => ({ ...d, role: d.role as 'author', specialty: useIt && d.id in useIt.doctors ? useIt.doctors[d.id] : d.specialty }))} />
             </div>
           )}
 
           {measurements.length > 0 && (
-            <div id="section-results" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+            <div id="section-results" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
               <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Measurements')}</h3>
               <MeasurementsList
                 plain items={measurements.map(m => ({ ...m, flag: m.flag as 'low' | 'high' | 'normal' | null, name: useIt?.measurements[m.id] ?? m.name }))}
@@ -413,7 +413,7 @@ function SharedDocumentView({ shareId, id, translating, original, titleOf, onBac
           )}
 
           {fields.length > 0 && (
-            <div id="section-fields" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+            <div id="section-fields" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
               <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Details')}</h3>
               <div className="space-y-1">
                 {single.map(field)}

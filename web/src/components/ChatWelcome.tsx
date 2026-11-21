@@ -98,7 +98,7 @@ export function HelpMessage({ topic, role }: { topic: string; role: 'user' | 'as
   if (role === 'user') {
     return (
       <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{t(found.question)}</p>
+        <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{t(found.question)}</p>
       </div>
     );
   }

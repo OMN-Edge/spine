@@ -31,7 +31,7 @@ export default function Library() {
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Library')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Library')}</h1>
       <p className="text-sm text-gray-500 mb-4">
         {t('The names read from your documents and reused across them. Tidy duplicates here.')}{' '}
         <Link to="/doctors" className="text-brand-600 hover:underline">{t('Doctors')}</Link>

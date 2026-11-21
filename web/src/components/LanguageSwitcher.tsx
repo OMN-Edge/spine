@@ -4,7 +4,7 @@ import { Combobox } from './Combobox';
 import { LANGUAGES, languageChoice, useI18n, type LanguageCode } from '../i18n';
 
 /** The look of a control in the top bar (the language, whose records are open), so they read as one set. */
-export const TOP_BAR_CONTROL = 'rounded-full border border-gray-300 bg-white px-3 py-1 text-sm text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500';
+export const TOP_BAR_CONTROL = 'rounded border border-gray-300 bg-white px-3 py-1 text-sm text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500';
 
 /** The width of the open list (`w-64`), in pixels. */
 const LIST_WIDTH = 256;

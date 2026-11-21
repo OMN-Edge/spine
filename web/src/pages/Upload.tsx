@@ -141,7 +141,7 @@ function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The
   const listed = showAll ? job.documents : job.documents.slice(0, LISTED_DOCUMENTS);
   const unlisted = job.documents.length - listed.length;
   return (
-    <div id={anchor ? 'grouping' : undefined} className="bg-white border border-gray-200 rounded-xl px-4 py-3 scroll-mt-24">
+    <div id={anchor ? 'grouping' : undefined} className="bg-white border border-gray-200 rounded-lg px-4 py-3 scroll-mt-24">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-gray-900 truncate">{heading(job, i18n, titleOf)}</p>
         <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full font-medium ${CHIP[job.status] ?? 'bg-brand-100 text-brand-700'}`}>
@@ -181,7 +181,7 @@ function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The
       {needsGrouping(job) && (
         <div role="status" className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>{t('Check how the pages were grouped. These documents stay out of your timeline, search and shares until you confirm it.')}</span>
-          <Link to={`/uploads/${job.fileId}`} className="shrink-0 rounded-full bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Check the grouping')}</Link>
+          <Link to={`/uploads/${job.fileId}`} className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Check the grouping')}</Link>
         </div>
       )}
       {job.waiting && <ModelWaitNote waiting={job.waiting} className="mt-2" />}
@@ -217,13 +217,13 @@ function DemoUploadNotice({ limits, used, agreed, agree }: { limits: { uploads: 
   const terms = t('Try it with your own files: up to {uploads} files, the first {pages} pages of each. Each page is read on this device where it can be, and what was read is sent to the AI model, through this site’s relay, to find the dates, values and doctors. The relay does not store or log what it carries. Nothing is kept: your files stay in this page until you leave it, or until you keep them in an account.', { uploads: limits.uploads, pages: limits.pages });
   if (!agreed) {
     return (
-      <div className="bg-white border border-gray-200 rounded-xl p-5 text-sm text-gray-700">
+      <div className="bg-white border border-gray-200 rounded-lg p-5 text-sm text-gray-700">
         <p>{terms}</p>
         <label className="mt-4 flex items-start gap-2">
           <input type="checkbox" checked={ticked} onChange={e => setTicked(e.target.checked)} className="mt-0.5" />
           <span>{t('I agree to the health data in the files I add being processed this way, to try Spine.')} <Link to="/privacy" className="text-brand-600 hover:underline">{t('Privacy notice')}</Link></span>
         </label>
-        <button type="button" disabled={!ticked} onClick={agree} className="mt-4 rounded-full bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Continue')}</button>
+        <button type="button" disabled={!ticked} onClick={agree} className="mt-4 rounded bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Continue')}</button>
       </div>
     );
   }
@@ -371,14 +371,14 @@ export default function Upload() {
 
   return (
     <div className="max-w-2xl mx-auto">
-      <h1 className="mb-6 text-[1.75rem] leading-tight font-light tracking-tight text-gray-900">{t('Upload')}</h1>
+      <h1 className="mb-6 font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Upload')}</h1>
 
       {demo && demoUploads && <DemoUploadNotice limits={demoUploads} used={ownUploads} agreed={demoAgreed} agree={agreeDemo} />}
       {!(demo && (!demoAgreed || (demoUploads && ownUploads >= demoUploads.uploads))) && (<>
 
       {/* On a phone the camera is the way in: Scan finds the page, straightens it and saves the pages as one document. Where photos cannot be read there is no such button. */}
       {!demo && photos?.enabled && (
-        <Link to="/scan" className="mb-3 flex w-full items-center justify-center gap-2 rounded-full bg-brand-600 px-4 py-3 font-medium text-white hover:bg-brand-700 sm:hidden">
+        <Link to="/scan" className="mb-3 flex w-full items-center justify-center gap-2 rounded bg-brand-600 px-4 py-3 font-medium text-white hover:bg-brand-700 sm:hidden">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
           {t('Take a photo')}
         </Link>
@@ -389,7 +389,7 @@ export default function Upload() {
         onDrop={onDrop}
         onClick={() => fileRef.current?.click()}
         className={`
-          border-2 border-dashed rounded-xl p-10 sm:p-12 text-center cursor-pointer transition-colors
+          border-2 border-dashed rounded-lg p-10 sm:p-12 text-center cursor-pointer transition-colors
           ${dragging ? 'border-brand-400 bg-brand-50' : 'border-gray-300 hover:border-gray-400 bg-white'}
         `}
       >
@@ -421,7 +421,7 @@ export default function Upload() {
       </>)}
 
       {zips.length > 0 && (
-        <div role="status" className="mt-4 bg-brand-50 border border-brand-200 rounded-xl p-3 text-sm text-brand-900 space-y-1">
+        <div role="status" className="mt-4 bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-900 space-y-1">
           {zips.map((z, i) => (
             <p key={i}>
               {z.kind === 'spine'
@@ -433,7 +433,7 @@ export default function Upload() {
       )}
 
       {refused.length > 0 && (
-        <div role="alert" className="mt-4 bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900">
+        <div role="alert" className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900">
           {refused.map((r, i) => (
             <p key={i}>
               {r.reason === 'demo_limit'
@@ -483,7 +483,7 @@ export default function Upload() {
           s.duplicates > 0 ? t('{n} already in your archive', { n: s.duplicates }) : null,
         ].filter(Boolean);
         return (
-          <div className="mt-8 rounded-xl border border-gray-200 bg-white p-4" role="status" aria-live="polite" id="batch">
+          <div className="mt-8 rounded-lg border border-gray-200 bg-white p-4" role="status" aria-live="polite" id="batch">
             <p className="text-sm font-medium text-gray-900">{s.working > 0 ? t('Reading this batch…') : t('This batch has been read.')}</p>
             <p className="mt-1 text-sm text-gray-600">{parts.join(' · ')}</p>
             <span className="mt-3 block h-2 overflow-hidden rounded-full bg-gray-100" role="presentation"><span className="block h-2 rounded-full bg-brand-500" style={{ width: `${Math.round(((s.files - s.working) / s.files) * 100)}%` }} /></span>

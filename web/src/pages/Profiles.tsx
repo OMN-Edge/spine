@@ -218,11 +218,11 @@ export default function Profiles() {
 
   return (
     <div className="max-w-md mx-auto">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('People')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('People')}</h1>
       <p className="text-sm text-gray-500 mb-6">{t('Keep the records of someone you look after, such as a child or a parent, apart from your own. Each person has records, search, share links and an emergency card of their own, and a key of their own.')}</p>
 
       {pending && (
-        <section id="invitations" className="bg-white border border-brand-200 rounded-xl p-5 mb-6">
+        <section id="invitations" className="bg-white border border-brand-200 rounded-lg p-5 mb-6">
           <h2 className="font-medium text-gray-900 mb-2">{t('Pending invitation')}</h2>
           {invitation === null && <p className="text-sm text-gray-500">{t('Loading…')}</p>}
           {invitation === 'invalid' && (
@@ -236,7 +236,7 @@ export default function Profiles() {
               <p className="text-sm text-gray-700">{roleText(invitation.role, invitation.ownerEmail)}</p>
               <p className="mt-1 text-xs text-gray-500">{t('It can be used until {when}.', { when: format.date(invitation.expiresAt) })}</p>
               <div className="mt-3 flex items-center gap-4">
-                <button disabled={busy} onClick={() => void accept()} className="rounded-full bg-brand-600 px-4 py-1.5 text-sm text-white hover:bg-brand-700 disabled:opacity-50">{t('Accept')}</button>
+                <button disabled={busy} onClick={() => void accept()} className="rounded bg-brand-600 px-4 py-1.5 text-sm text-white hover:bg-brand-700 disabled:opacity-50">{t('Accept')}</button>
                 <button disabled={busy} onClick={decline} className="text-sm text-gray-500 hover:underline">{t('Decline')}</button>
               </div>
             </>
@@ -244,7 +244,7 @@ export default function Profiles() {
         </section>
       )}
       {waitingFor.map((w, i) => (
-        <section key={`${w.owner}-${i}`} className="mb-4 rounded-xl border border-gray-200 bg-white p-4" aria-live="polite">
+        <section key={`${w.owner}-${i}`} className="mb-4 rounded-lg border border-gray-200 bg-white p-4" aria-live="polite">
           <p className="text-sm text-gray-800">{t('Read this code to {owner}. Your access starts when they confirm it is the same as the one on their screen.', { owner: w.owner })}</p>
           <p className="mt-2 font-mono text-lg tracking-widest text-gray-900" data-testid="grant-own-code">{w.code}</p>
         </section>
@@ -252,7 +252,7 @@ export default function Profiles() {
       {joined && current?.shared && <Notice kind="ok">{current.name === joined ? t('You are now in the records {owner} shared with you. Switch between people from the menu at the top of the page.', { owner: joined }) : t('You are now in {name}’s records, shared by {owner}. Switch between people from the menu at the top of the page.', { name: current.name, owner: joined })}</Notice>}
       {tookOver && <Notice kind="ok">{t('These records are yours now. The person who kept them before is paused until you let them back in, and anyone else who looked after them has to be invited again by you.')}</Notice>}
 
-      <ul className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">
+      <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">
         {people.profiles.map(p => (
           <li key={p.id} className="p-4">
             <div className="flex items-center justify-between gap-3">
@@ -278,7 +278,7 @@ export default function Profiles() {
                 <p className="font-medium">{t('You are 18: these records can be yours.')}</p>
                 <p className="mt-1 text-xs">{t('Taking them over moves them into your own account, under a new key that only your account opens. {owner} is paused until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: p.shared.owner })}</p>
                 {taking === p.id
-                  ? <button disabled={busy} className="mt-2 rounded-full bg-brand-600 px-3 py-1 text-white" onClick={() => void takeOver(p.id)}>{t('Yes, take them over')}</button>
+                  ? <button disabled={busy} className="mt-2 rounded bg-brand-600 px-3 py-1 text-white" onClick={() => void takeOver(p.id)}>{t('Yes, take them over')}</button>
                   : <button className="mt-2 underline" onClick={() => setTaking(p.id)}>{t('Take over my records')}</button>}
               </div>
             )}
@@ -307,7 +307,7 @@ export default function Profiles() {
       )}
       {error && <Notice kind="error">{error}</Notice>}
 
-      <form onSubmit={e => void add(e)} className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <form onSubmit={e => void add(e)} className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-1">{t('Add a person')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('Their records start empty. The name is kept with them, sealed like everything else.')}</p>
         <input className={inputClass} value={name} maxLength={60} onChange={e => setName(e.target.value)} placeholder={t('Name')} aria-label={t('Name')} />
@@ -316,7 +316,7 @@ export default function Profiles() {
         <button type="submit" disabled={busy || !name.trim()} className={buttonClass}>{t('Add')}</button>
       </form>
 
-      <form onSubmit={lookUp} className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <form onSubmit={lookUp} className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-1">{t('Join with a code')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('Someone who looks after a person can give you a code instead of a link. Type it here to see the invitation.')}</p>
         <input className={inputClass} value={typed} onChange={e => setTyped(e.target.value)} placeholder={t('The code')} aria-label={t('The code')} autoComplete="off" />

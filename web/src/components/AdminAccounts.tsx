@@ -31,7 +31,7 @@ export default function AdminAccounts() {
   return (
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Accounts waiting for approval')}</h2>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
       <p className="text-sm text-ink/60 mb-4">{paging.total === 0 ? t('No one is waiting.') : tn(paging.total, '{n} person is waiting.', '{n} people are waiting.')}</p>
       {error && <Notice kind="error">{error}</Notice>}
       <ul className="divide-y divide-ink/10">
@@ -41,8 +41,8 @@ export default function AdminAccounts() {
               <div className="text-sm text-ink break-all">{row.email}</div>
               <div className="text-xs text-ink/60">{format.dateTime(row.created_at)}{row.email_confirmed ? '' : ` · ${t('address not confirmed')}`}</div>
             </div>
-            <button type="button" onClick={() => void act(() => api.admin.approve(row.id))} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Approve')}</button>
-            <button type="button" onClick={() => void act(() => api.admin.refuse(row.id))} className="rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Refuse')}</button>
+            <button type="button" onClick={() => void act(() => api.admin.approve(row.id))} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Approve')}</button>
+            <button type="button" onClick={() => void act(() => api.admin.refuse(row.id))} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Refuse')}</button>
           </li>
         ))}
       </ul>

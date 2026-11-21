@@ -58,7 +58,7 @@ export default function ClaimExport({ scope, scopeValue, ready, language, name }
             <input type="checkbox" checked={summaries} onChange={e => setSummaries(e.target.checked)} className="mt-0.5" />
             <span>{t('Add a translated summary before each document in another language')}<span className="block text-xs text-gray-500">{t('A machine translation, marked as one. Off unless you tick it.')}</span></span>
           </label>
-          <button type="button" disabled={!ready || !!busy} onClick={() => void download()} className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{busy || t('Download as files')}</button>
+          <button type="button" disabled={!ready || !!busy} onClick={() => void download()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{busy || t('Download as files')}</button>
         </>
       ) : <p className="text-sm text-gray-600" role="note">{t('Part of Premium')}</p>}
       {error && <p className="text-xs text-red-700" role="alert">{error}</p>}

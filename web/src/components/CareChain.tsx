@@ -90,7 +90,7 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
   const shown = showAllSuggested ? suggested : suggested.slice(0, SUGGESTED_SHOWN);
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl p-4">
+    <div className="bg-white border border-gray-200 rounded-lg p-4">
       <div className="flex items-center justify-between gap-3 mb-3">
         <h2 className="font-medium text-gray-900 text-sm">{t('Connected documents')}</h2>
         <div className="flex items-center gap-3 text-xs">
@@ -239,7 +239,7 @@ function AddLink({ documentId, onDone }: { documentId: string; onDone: () => voi
         </>
       )}
       {error && <p className="text-xs text-red-600">{t('Something went wrong. Try again.')}</p>}
-      <button type="button" onClick={save} disabled={!picked} className="px-3 py-1.5 text-sm rounded-full bg-brand-600 text-white disabled:bg-gray-300">{t('Add link')}</button>
+      <button type="button" onClick={save} disabled={!picked} className="px-3 py-1.5 text-sm rounded bg-brand-600 text-white disabled:bg-gray-300">{t('Add link')}</button>
     </div>
   );
 }

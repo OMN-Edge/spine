@@ -89,8 +89,8 @@ export default function Timeline() {
   return (
     <div className="max-md:pb-20">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900">{t('Timeline')}</h1>
-        <button type="button" onClick={() => setFiltersOpen(o => !o)} aria-expanded={filtersOpen} aria-controls="timeline-filters" className="md:hidden rounded-full border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Timeline')}</h1>
+        <button type="button" onClick={() => setFiltersOpen(o => !o)} aria-expanded={filtersOpen} aria-controls="timeline-filters" className="md:hidden rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
           {activeFilters > 0 ? t('Filter ({count})', { count: String(activeFilters) }) : t('Filter')}
         </button>
         <div id="timeline-filters" className={`${filtersOpen ? 'flex' : 'hidden'} w-full flex-col gap-2 md:flex md:w-auto md:flex-row md:flex-wrap`}>
@@ -105,7 +105,7 @@ export default function Timeline() {
             onChange={v => setFilter(f => ({ ...f, reviewed: v || undefined! }))}
             options={[{ value: '', label: t('Any review state') }, { value: 'false', label: t('Unreviewed') }, { value: 'true', label: t('Reviewed') }]}
           />
-          <button type="button" onClick={() => setFiltersOpen(false)} className="md:hidden rounded-full bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t('Apply')}</button>
+          <button type="button" onClick={() => setFiltersOpen(false)} className="md:hidden rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t('Apply')}</button>
         </div>
       </div>
 
@@ -119,7 +119,7 @@ export default function Timeline() {
       )}
 
       {waiting > 0 && (
-        <div role="status" className="mb-6 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+        <div role="status" className="mb-6 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>{tn(waiting, '{n} upload is waiting for you to check how its pages were grouped. Its documents appear here once you confirm.', '{n} uploads are waiting for you to check how their pages were grouped. Their documents appear here once you confirm.')}</span>
           <Link to="/upload" className="shrink-0 text-brand-600 hover:underline font-medium">{t('Check the grouping')}</Link>
         </div>

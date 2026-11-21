@@ -80,10 +80,10 @@ export default function DoctorPage() {
     <div className="space-y-4">
       <Link to="/doctors" className="text-xs text-gray-400 hover:text-gray-600 block">← {t('All doctors')}</Link>
 
-      <div className="bg-white border border-gray-200 rounded-xl p-4">
+      <div className="bg-white border border-gray-200 rounded-lg p-4">
         {form === null ? (
           <>
-            <h1 className="text-xl font-semibold text-gray-900 break-words">{doctor.name}</h1>
+            <h1 className="font-display text-2xl font-normal text-gray-900 break-words">{doctor.name}</h1>
             <p className="text-sm text-gray-500">{[doctor.specialty ? names.specialty(doctor.specialty) : null, doctor.clinic].filter(Boolean).join(' · ') || t('No specialty or clinic yet')}</p>
             {doctor.license_code && <p className="text-xs text-gray-400">{t('Code {code}', { code: doctor.license_code })}</p>}
             <button className="text-sm text-brand-600 hover:underline mt-3" onClick={() => { setMessage(''); setForm({ name: doctor.name, specialty: doctor.specialty ?? '', clinic: doctor.clinic ?? '', license_code: doctor.license_code ?? '' }); }}>{t('Edit')}</button>
@@ -99,8 +99,8 @@ export default function DoctorPage() {
               <p className="text-xs text-gray-400 mt-1">{t('Signature stamps are pictures, so this is rarely read from a scan. Entering it here lets a later document with the same code join this entry whatever the name looks like.')}</p>
             </div>
             <div className="flex gap-2">
-              <button onClick={save} disabled={busy} className="bg-brand-600 text-white rounded-full px-4 py-1.5 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Save')}</button>
-              <button onClick={() => { setForm(null); setError(''); }} disabled={busy} className="px-4 py-1.5 rounded-full text-sm text-gray-600 border border-gray-300 hover:bg-gray-50">{t('Cancel')}</button>
+              <button onClick={save} disabled={busy} className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Save')}</button>
+              <button onClick={() => { setForm(null); setError(''); }} disabled={busy} className="px-4 py-1.5 rounded text-sm text-gray-600 border border-gray-300 hover:bg-gray-50">{t('Cancel')}</button>
             </div>
           </div>
         )}
@@ -111,7 +111,7 @@ export default function DoctorPage() {
       {(() => {
         if (!news || !news.since || news.documents.length === 0) return null;
         return (
-          <div className="bg-white border border-gray-200 rounded-xl p-4" id="since-last-visit">
+          <div className="bg-white border border-gray-200 rounded-lg p-4" id="since-last-visit">
             <h2 className="font-medium text-gray-900 mb-1 text-sm">{t('From others since your last visit here')}</h2>
             <p className="text-xs text-gray-500 mb-3">{t('Documents dated after {date}, the last one that names this doctor.', { date: format.date(news.since) })}</p>
             <ul className="divide-y divide-gray-100">
@@ -125,12 +125,12 @@ export default function DoctorPage() {
               ))}
             </ul>
             {news.documents.length > 10 && <p className="mt-2 text-xs text-gray-500">{t('Showing the newest {shown} of {count}. Share these takes all {count}.', { shown: 10, count: news.documents.length })}</p>}
-            <button type="button" onClick={() => navigate('/share', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>
+            <button type="button" onClick={() => navigate('/share', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>
           </div>
         );
       })()}
 
-      <div className="bg-white border border-gray-200 rounded-xl p-4">
+      <div className="bg-white border border-gray-200 rounded-lg p-4">
         <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Documents')}</h2>
         {doctor.documents.length === 0 ? <p className="text-xs text-gray-400">{t('No document names this doctor.')}</p> : (
           <ul className="divide-y divide-gray-100">
@@ -147,7 +147,7 @@ export default function DoctorPage() {
       </div>
 
       {others.length > 0 && (
-        <div className="bg-white border border-gray-200 rounded-xl p-4">
+        <div className="bg-white border border-gray-200 rounded-lg p-4">
           <h2 className="font-medium text-gray-900 mb-1 text-sm">{t('Same person under another name?')}</h2>
           <p className="text-xs text-gray-500 mb-3">{t('Names are matched without titles, accents or word order, but not initials. Pick the other entry and its documents move here.')}</p>
           <div className="flex gap-2">
@@ -155,7 +155,7 @@ export default function DoctorPage() {
               ariaLabel={t('Merge this entry into this doctor')} className={input} value={mergeFrom} onChange={setMergeFrom} placeholder={t('Choose a doctor…')}
               options={others.map(o => ({ value: o.id, label: o.name, hint: [o.specialty, o.license_code].filter(Boolean).join(' · ') || undefined }))}
             />
-            <button onClick={merge} disabled={!mergeFrom || busy} className="shrink-0 px-4 py-1.5 rounded-full text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
+            <button onClick={merge} disabled={!mergeFrom || busy} className="shrink-0 px-4 py-1.5 rounded text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
           </div>
         </div>
       )}

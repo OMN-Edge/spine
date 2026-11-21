@@ -98,7 +98,7 @@ export default function UnlockScreen({ opened, signOut }: { opened: () => void; 
         {error && <Notice kind="error">{error}</Notice>}
         <button type="submit" disabled={busy || password.length === 0} className={buttonClass}>{busy ? t('Opening…') : t('Open')}</button>
         {prfSupported() && api.auth.passkeys.supported() && (
-          <button type="button" onClick={() => void withPasskey()} disabled={busy} className="mt-3 w-full rounded-full border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Open with a passkey')}</button>
+          <button type="button" onClick={() => void withPasskey()} disabled={busy} className="mt-3 w-full rounded border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Open with a passkey')}</button>
         )}
       </form>
     </AuthCard>

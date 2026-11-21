@@ -96,13 +96,13 @@ export default function PlanCard() {
   const offer = wantsToBuy(useLocation().search) || offerPlans({ plan, trialEndsAt: billing.trial_ends_at, used: plan === 'trial' ? shares_ : [] });
   if (asking) {
     return (
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <BillingDetailsForm initial={asking.initial} onCancel={() => setAsking(null)} onSaved={() => { const next = asking.start; setAsking(null); if (next) void go(next); }} />
       </section>
     );
   }
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       <h2 className="font-medium text-gray-900 mb-1">{t('Your plan')}: {name}</h2>
       {plan === 'trial' && billing.trial_ends_at && <p className="text-sm text-gray-500 mb-1">{tn(trialDaysLeft(billing.trial_ends_at), 'Your trial: {n} day left.', 'Your trial: {n} days left.')}</p>}
       {plan === 'trial' && billing.trial_ends_at && <p className="text-sm text-gray-500 mb-3">{t('Everything is included until {when}, up to the totals below. After that your archive stays visible and you can export it, and you keep the free plan unless you upgrade.', { when: day(billing.trial_ends_at) })}</p>}
@@ -157,7 +157,7 @@ export default function PlanCard() {
       )}
       {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, become a Founding member or choose a plan.')}</p>}
       {!paid && prices && !offer && (
-        <p className="mb-3 text-sm"><Link to="/pricing" className="rounded-full border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Compare plans')}</Link></p>
+        <p className="mb-3 text-sm"><Link to="/pricing" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Compare plans')}</Link></p>
       )}
       {!paid && prices && offer && (
         <div className="space-y-3 mb-3">

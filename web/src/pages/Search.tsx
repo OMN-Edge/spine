@@ -58,7 +58,7 @@ export default function Search() {
 
   return (
     <div>
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Search')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Search')}</h1>
       <p className="text-sm text-gray-500 mb-6">{t('Finds documents by the words in them: titles, summaries, your notes, the text of the pages, values and doctors.')}</p>
 
       <div className="flex gap-2 mb-4">
@@ -68,12 +68,12 @@ export default function Search() {
           onChange={e => setQuery(e.target.value)}
           onKeyDown={onKey}
           placeholder={t('Search documents, doctors, medicines, values…')}
-          className="flex-1 border border-gray-300 rounded-xl px-4 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          className="flex-1 border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
           autoFocus
         />
         <button
           onClick={search}
-          className="bg-brand-600 text-white rounded-full px-5 py-2 font-medium hover:bg-brand-700"
+          className="bg-brand-600 text-white rounded px-5 py-2 font-medium hover:bg-brand-700"
         >
           {t('Search')}
         </button>
@@ -130,7 +130,7 @@ export default function Search() {
                 children: (
                   <Link
                     to={`/documents/${doc.id}`}
-                    className="block bg-white border border-gray-200 rounded-xl p-4 hover:border-brand-300 transition-all"
+                    className="block bg-white border border-gray-200 rounded-lg p-4 hover:border-brand-300 transition-all"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">

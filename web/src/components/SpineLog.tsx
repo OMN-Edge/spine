@@ -44,8 +44,8 @@ const DISC_HEIGHT = 6;
 const AXIS = COLUMN / 2;
 
 const TONE = {
-  working: { line: '#0f766e', fill: '#0f766e' },
-  done: { line: '#0f766e', fill: '#0f766e' },
+  working: { line: '#2f7a63', fill: '#1f4a3d' },
+  done: { line: '#2f7a63', fill: '#1f4a3d' },
   unreviewed: { line: '#d97706', fill: '#d97706' },
   error: { line: '#dc2626', fill: '#fca5a5' },
   duplicate: { line: '#a3a099', fill: '#a3a099' },

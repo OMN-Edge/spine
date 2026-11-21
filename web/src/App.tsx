@@ -166,8 +166,8 @@ function Layout({ children }: { children: React.ReactNode }) {
           <div className="max-w-md rounded-lg bg-white p-5 shadow-lg">
             <p id="losing-text" className="text-sm text-gray-800">{t('Some of your latest changes are not saved yet. If you sign out now, they will be lost.')}</p>
             <div className="mt-4 flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => setLosing(false)} className="rounded-full bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Keep this page open')}</button>
-              <button type="button" onClick={() => void logout(true)} className="rounded-full border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Sign out and lose them')}</button>
+              <button type="button" autoFocus onClick={() => setLosing(false)} className="rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Keep this page open')}</button>
+              <button type="button" onClick={() => void logout(true)} className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Sign out and lose them')}</button>
             </div>
           </div>
         </div>

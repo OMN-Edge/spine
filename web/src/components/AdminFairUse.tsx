@@ -43,7 +43,7 @@ export default function AdminFairUse() {
           {sections.map(sec => (
             <div key={sec.title}>
               <h3 className="mb-2 font-medium">{sec.title}</h3>
-              <ul className="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-surface">
+              <ul className="divide-y divide-ink/10 rounded-xl border border-ink/10 bg-surface">
                 {sec.rows.map(r => {
                   const draft = drafts[r.path];
                   const shown = draft ?? show(r.unit, r.value);
@@ -60,8 +60,8 @@ export default function AdminFairUse() {
                           <input id={`fair-${r.path}`} type="number" inputMode="decimal" min={0} step="any" value={shown} onChange={e => setDrafts(d => ({ ...d, [r.path]: e.target.value }))} className="w-28 bg-surface px-3 py-1.5 text-right outline-none" />
                           <span className="w-10 pr-3 text-right text-sm text-ink/55">{SUFFIX[r.unit]}</span>
                         </span>
-                        <button type="submit" disabled={!changed} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{t('Save')}</button>
-                        {r.source === 'admin' && <button type="button" onClick={() => void save(r.path, null)} className="rounded-full px-3 py-1.5 text-sm text-ink/70 hover:bg-ink/5">{t('Reset')}</button>}
+                        <button type="submit" disabled={!changed} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{t('Save')}</button>
+                        {r.source === 'admin' && <button type="button" onClick={() => void save(r.path, null)} className="rounded px-3 py-1.5 text-sm text-ink/70 hover:bg-ink/5">{t('Reset')}</button>}
                       </form>
                     </li>
                   );

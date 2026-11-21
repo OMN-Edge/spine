@@ -166,7 +166,7 @@ function SealedPiece() {
   );
   return (
     <figure>
-      <div className="rounded-xl border border-dashed border-accent/60 p-4">
+      <div className="rounded-lg border border-dashed border-accent/60 p-4">
         <p className="mb-4 text-sm text-accent">{t('Bound in, not stored: which record, which kind')}</p>
         <div className="flex flex-col gap-4 sm:flex-row sm:gap-2" role="img" aria-label={t('A sealed piece: a random nonce, the encrypted content, and a tag that checks it, with what the piece is bound into the seal but not stored.')}>
           <Part name={t('Nonce')} size={t('24 random bytes')} bytes={hex(4)} />

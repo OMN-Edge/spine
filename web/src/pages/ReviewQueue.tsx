@@ -27,7 +27,7 @@ export default function ReviewQueue() {
 
   return (
     <div>
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-2">{t('Review queue')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-2">{t('Review queue')}</h1>
       <p className={`text-sm text-gray-500 ${docs.length > 0 ? 'mb-1' : 'mb-6'}`}>{t('Documents you have not marked reviewed yet. Open one, compare what was read with its pages, correct what is wrong, and mark it reviewed.')}</p>
       {/* With none waiting, "All caught up" below says it: no count of zero above it. */}
       {docs.length > 0 && (
@@ -37,7 +37,7 @@ export default function ReviewQueue() {
       )}
 
       {docs.some(d => (d.to_check ?? 0) > 0) && (
-        <p className="mb-6"><Link to="/review/fields" className="inline-block rounded-full border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Check the {n} values read with low confidence', { n: docs.reduce((n, d) => n + (d.to_check ?? 0), 0) })}</Link></p>
+        <p className="mb-6"><Link to="/review/fields" className="inline-block rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Check the {n} values read with low confidence', { n: docs.reduce((n, d) => n + (d.to_check ?? 0), 0) })}</Link></p>
       )}
 
       {docs.length === 0 ? (
@@ -54,7 +54,7 @@ export default function ReviewQueue() {
             children: (
               <Link
                 to={`/documents/${doc.id}?edit=1`}
-                className="flex items-center justify-between gap-3 bg-white border border-amber-200 rounded-xl p-4 hover:border-amber-300 hover:shadow-sm transition-all"
+                className="flex items-center justify-between gap-3 bg-white border border-amber-200 rounded-lg p-4 hover:border-amber-300 hover:shadow-sm transition-all"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-gray-900 truncate">{documentTitle({ ...doc, title: titleOf(doc) }, t)}</p>

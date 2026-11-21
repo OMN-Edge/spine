@@ -7,10 +7,10 @@ import type { ReactNode } from 'react';
  */
 export default function PageTextPanel({ text, empty }: { text: string | null | undefined; empty: ReactNode }) {
   if (!text?.trim()) {
-    return <div className="bg-white border border-gray-200 rounded-xl p-6 text-sm text-gray-600 space-y-3">{empty}</div>;
+    return <div className="bg-white border border-gray-200 rounded-lg p-6 text-sm text-gray-600 space-y-3">{empty}</div>;
   }
   return (
-    <pre className="bg-white border border-gray-200 rounded-xl p-5 text-sm leading-relaxed text-gray-800 whitespace-pre-wrap break-words font-sans min-h-[24rem]">
+    <pre className="bg-white border border-gray-200 rounded-lg p-5 text-sm leading-relaxed text-gray-800 whitespace-pre-wrap break-words font-sans min-h-[24rem]">
       {text}
     </pre>
   );

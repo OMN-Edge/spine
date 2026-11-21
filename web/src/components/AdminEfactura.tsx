@@ -46,7 +46,7 @@ export default function AdminEfactura() {
   return (
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('e-Factura')}</h2>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
       {error && <Notice kind="error">{error}</Notice>}
       {back === 'ok' && <Notice kind="ok">{t('Authorised with ANAF.')}</Notice>}
       {back === 'error' && <Notice kind="error">{t('The authorisation with ANAF did not work. Try again.')}</Notice>}
@@ -59,8 +59,8 @@ export default function AdminEfactura() {
               : t('Not authorised with ANAF yet. Plug in the certificate (or start its software) and sign in.')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void authorise()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Sign in to ANAF with the certificate')}</button>
-            {view.authorised && <button type="button" disabled={testing} onClick={() => void test()} className="rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Test the connection')}</button>}
+            <button type="button" onClick={() => void authorise()} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Sign in to ANAF with the certificate')}</button>
+            {view.authorised && <button type="button" disabled={testing} onClick={() => void test()} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Test the connection')}</button>}
           </div>
           {tested && <Notice kind={tested.ok ? 'ok' : 'error'}>{tested.ok ? (tested.certificateSeen ? t('ANAF accepted the token and saw the certificate. Nothing was sent to e-Factura.') : t('ANAF accepted the token. Nothing was sent to e-Factura.')) : tested.message}</Notice>}
           <p className="text-xs text-ink/60 mt-3">{view.seller ? t('Series {series}, seller {name} ({cif}).', { series: view.series, name: view.seller.name, cif: view.seller.cif }) : t('Series {series}. No seller is saved yet: invoices wait until one is saved above.', { series: view.series })}</p>

@@ -29,7 +29,7 @@ function MergeTest({ canonical, others }: { canonical: string; others: TrendName
   };
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl p-4 mt-4">
+    <div className="bg-white border border-gray-200 rounded-lg p-4 mt-4">
       <h2 className="font-medium text-gray-900 mb-1 text-sm">{t('Same test under another name?')}</h2>
       <p className="text-xs text-gray-500 mb-3">
         {t('Labs name a test differently. Choose the one this should be counted with: these values move there, and a later document that uses this name is filed there too. To split them again, edit the values in their documents.')}
@@ -39,7 +39,7 @@ function MergeTest({ canonical, others }: { canonical: string; others: TrendName
           ariaLabel={t('Count this test as')} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white" value={into} onChange={setInto} placeholder={t('Choose a test…')}
           options={others.map(o => ({ value: o.canonical, label: o.name, hint: String(o.count) }))}
         />
-        <button onClick={merge} disabled={!into || busy} className="shrink-0 px-4 py-1.5 rounded-full text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
+        <button onClick={merge} disabled={!into || busy} className="shrink-0 px-4 py-1.5 rounded text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
       </div>
       {error && <p className="text-sm text-red-600 mt-2" role="alert">{error}</p>}
     </div>
@@ -82,7 +82,7 @@ export default function Trends() {
         </>
       ) : (
         <>
-          <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Trends')}</h1>
+          <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Trends')}</h1>
           <p className="text-sm text-gray-500 mb-4">{t('Lab values and vitals from your documents, over time.')}</p>
           {names === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p>
             : names.length === 0 ? (

@@ -935,7 +935,6 @@
  "Spine is operated by {name}": "Spine est exploité par {name}",
  "Spine is software for keeping, organising and sharing your own documents. It does not diagnose and does not give medical advice.": "Spine est un logiciel pour conserver, organiser et partager vos propres documents. Il ne pose pas de diagnostic et ne donne pas de conseil médical.",
  "This text could not be loaded.": "Ce texte n’a pas pu être chargé.",
- "Legal": "Mentions légales",
  "Before you start": "Avant de commencer",
  "Spine keeps health records. Two things need your agreement, separately, before you use it.": "Spine conserve des dossiers de santé. Deux choses demandent votre accord, séparément, avant de l’utiliser.",
  "I consent to Spine processing the health data I upload, as the privacy notice describes. I can withdraw this at any time by deleting my account.": "Je consens à ce que Spine traite les données de santé que je téléverse, comme le décrit la notice de confidentialité. Je peux retirer ce consentement à tout moment en supprimant mon compte.",
@@ -1554,8 +1553,6 @@
  "Spine is open source. Each build lists a fingerprint of every file it serves, so anyone can check that the app their browser received is the published one.": "Spine est open source. Chaque version liste une empreinte de chaque fichier qu’elle sert, pour que chacun puisse vérifier que l’application reçue par son navigateur est bien celle qui est publiée.",
  "Haemoglobin": "Hémoglobine",
  "Ferritin": "Ferritine",
- "Vitamin B12": "Vitamine B12",
- "A lab report whose values are each joined to the value read from them.": "Un compte rendu d’analyses dont chaque valeur est reliée à la valeur lue à partir d’elle.",
  "Low": "Bas",
  "On your device": "Sur votre appareil",
  "Read, searched and kept in your browser, opened with your password.": "Lus, recherchés et conservés dans votre navigateur, ouverts avec votre mot de passe.",
@@ -1565,7 +1562,6 @@
  "Kept as sealed pieces it cannot open.": "Conservés en morceaux scellés qu'il ne peut pas ouvrir.",
  "All your medical records, in one place only you can open.": "Tous vos documents médicaux, en un seul endroit que vous seul pouvez ouvrir.",
  "Spine keeps your scans, results and letters, reads out the dates, values and doctors in them, and lets you show a doctor exactly what you choose, for as long as you choose.": "Spine conserve vos scans, résultats et courriers, en extrait les dates, les valeurs et les médecins, et vous permet de montrer à un médecin exactement ce que vous choisissez, aussi longtemps que vous le choisissez.",
- "Each value links to the page it was read from": "Chaque valeur renvoie à la page d'où elle a été lue",
  "Built so that only you can read your records": "Conçu pour que vous seul puissiez lire vos documents",
  "Sealed on your device": "Scellés sur votre appareil",
  "You decide what a doctor sees": "Vous décidez de ce que voit un médecin",
@@ -2386,5 +2382,8 @@
  "Reading this takes about {n} page and you can add {left} now. The rest waits until you have more pages.|Reading this takes about {n} pages and you can add {left} now. The rest waits until you have more pages.": "La lecture prend environ {n} page et vous pouvez en ajouter {left} maintenant. Le reste attend que vous ayez plus de pages.|La lecture prend environ {n} pages et vous pouvez en ajouter {left} maintenant. Le reste attend que vous ayez plus de pages.",
  "Invite someone: when they make an account with your link they get {n} more pages, and you get {reward} when they choose a plan.": "Invitez quelqu’un : quand cette personne crée un compte avec votre lien, elle reçoit {n} pages de plus, et vous en recevez {reward} quand elle choisit une offre.",
  "Your plan keeps a limited number of pages, and that many are kept. Invitations add more, and the paid plans keep as many as you like; see your account page.": "Votre offre conserve un nombre limité de pages, et ce nombre est conservé. Les invitations en ajoutent, et les offres payantes en conservent autant que vous voulez ; voyez la page de votre compte.",
- "Pages you can keep: {n}, with {bonus} from invitations": "Pages que vous pouvez conserver : {n}, dont {bonus} grâce aux invitations"
+ "Pages you can keep: {n}, with {bonus} from invitations": "Pages que vous pouvez conserver : {n}, dont {bonus} grâce aux invitations",
+ "Glucose": "Glycémie",
+ "Read from this page": "Lu sur cette page",
+ "A lab report in Romanian, with three values highlighted": "Un bilan de laboratoire en roumain, avec trois valeurs surlignées"
 }

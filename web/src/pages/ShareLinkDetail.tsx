@@ -15,9 +15,9 @@ import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
 import { describeScope, DocumentPicker } from './ShareLinks';
 
-const box = 'bg-white border border-gray-200 rounded-xl p-5 mb-6';
+const box = 'bg-white border border-gray-200 rounded-lg p-5 mb-6';
 const input = 'text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const primary = 'bg-brand-600 text-white rounded-full px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50';
+const primary = 'bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50';
 
 /**
  * One share link, to look into and to change after it was made: what it allows now, what it shares now, who has read it, who
@@ -119,7 +119,7 @@ export default function ShareLinkDetail() {
   return (
     <div className="max-w-2xl mx-auto">
       <p className="mb-2 text-sm"><Link to="/share" className="text-brand-600">← {t('All share links')}</Link></p>
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900">{link.label ?? describeScope(link, t, tn)}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{link.label ?? describeScope(link, t, tn)}</h1>
       <p className="text-sm text-gray-500 mb-6">
         {link.revoked ? t('Revoked') : expired ? t('Expired') : t('Active')} · {t('Expires {date}', { date: format.date(link.expires_at) })} · {t('Made {date}', { date: format.date(link.created_at) })}
       </p>

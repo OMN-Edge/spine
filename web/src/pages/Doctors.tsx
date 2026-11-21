@@ -45,7 +45,7 @@ function Duplicates({ onMerged }: { onMerged: () => void }) {
   };
 
   return (
-    <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4" aria-label={t('Possible duplicates')}>
+    <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-4" aria-label={t('Possible duplicates')}>
       <h2 className="text-sm font-medium text-amber-900 mb-1">{t('Probably the same person')}</h2>
       <p className="text-xs text-amber-800 mb-3">{t('Written two ways on different documents. Merging keeps every document under the fuller name.')}</p>
       <ul className="space-y-3">
@@ -81,7 +81,7 @@ export default function Doctors() {
 
   return (
     <div>
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Doctors')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Doctors')}</h1>
       <p className="text-sm text-gray-500 mb-4">{t('Everyone your documents name. The list grows as documents are read.')}</p>
       {doctors === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p>
         : doctors.length === 0 ? (
@@ -97,7 +97,7 @@ export default function Doctors() {
               className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
             {shown.length === 0 ? <p className="text-sm text-gray-400">{t('No doctor matches.')}</p> : (
-              <ul className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">
+              <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">
                 {shown.map(d => (
                   <li key={d.id}>
                     <Link to={`/doctors/${d.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-gray-50">

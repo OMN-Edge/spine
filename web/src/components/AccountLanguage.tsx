@@ -9,7 +9,7 @@ import { LANGUAGES, languageChoice, useI18n, type LanguageCode } from '../i18n';
 export default function AccountLanguage() {
   const { lang, setLang, t } = useI18n();
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       <h3 className="font-medium text-gray-900 mb-1">{t('Language')}</h3>
       <p className="text-sm text-gray-500 mb-3">{t('The screens, the mail Spine sends you, translations of your documents and new share links start in this language.')}</p>
       <Combobox

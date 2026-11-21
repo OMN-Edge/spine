@@ -271,7 +271,7 @@ export default function UploadPages() {
   return (
         <div className="max-w-4xl mx-auto">
       <Link to="/upload" className="text-sm text-gray-500 hover:text-gray-700">← {t('Uploads')}</Link>
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mt-2">{t('Pages and grouping')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mt-2">{t('Pages and grouping')}</h1>
       <p className="text-sm text-gray-500 mt-1 mb-6">
         {t('Uploaded {date}', { date: format.date(layout.uploaded_at) })} · {tn(layout.pages.length, '{n} page', '{n} pages')} ·{' '}
         {tn(layout.documents.length, '{n} document', '{n} documents')}.{' '}
@@ -282,7 +282,7 @@ export default function UploadPages() {
       </div>
 
       {confirm && (
-        <div role="alertdialog" aria-label={t('Replace reviewed details?')} className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm">
+        <div role="alertdialog" aria-label={t('Replace reviewed details?')} className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm">
           <p className="text-amber-900">
             {tx('{verb} sends the changed documents back to Review, and reading them again when you press Done {replaces} in {titles}.', {
               verb: confirm.verb,
@@ -291,7 +291,7 @@ export default function UploadPages() {
             })}
           </p>
           <div className="flex gap-2 mt-3">
-            <button type="button" onClick={confirm.run} className="bg-brand-600 text-white rounded-full px-3 py-1.5 text-sm hover:bg-brand-700">
+            <button type="button" onClick={confirm.run} className="bg-brand-600 text-white rounded px-3 py-1.5 text-sm hover:bg-brand-700">
               {confirm.button}
             </button>
             <button type="button" onClick={() => setConfirm(null)} className="px-3 py-1.5 rounded-lg text-sm text-gray-600 border border-gray-300 hover:bg-white">{t('Cancel')}</button>
@@ -302,7 +302,7 @@ export default function UploadPages() {
       {reading?.status === 'waiting' && reading.waiting && <ModelWaitNote waiting={reading.waiting} className="mb-4" />}
 
       {layout.status === 'done' && layout.grouping_confirmed === false && (
-        <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm">
+        <div className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm">
           <p className="font-medium text-amber-900">{t('Is this grouping right?')}</p>
           <p className="text-amber-900 mt-1">
             {t('Look at which pages the documents hold. Split, join or move pages if it is wrong. Until you confirm it, these documents stay out of your timeline, search, shares and trends, and cannot be marked reviewed.')}
@@ -328,7 +328,7 @@ export default function UploadPages() {
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button
               type="button" onClick={confirmGrouping} disabled={!!busy || pending.length > 0 || layout.documents.length === 0 || reading?.status === 'running'}
-              className="bg-brand-600 text-white rounded-full px-4 py-1.5 text-sm hover:bg-brand-700 disabled:opacity-50"
+              className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm hover:bg-brand-700 disabled:opacity-50"
             >
               {t('Grouping is right')}
             </button>
@@ -338,11 +338,11 @@ export default function UploadPages() {
       )}
 
       {pending.length > 0 && (
-        <div className="mb-4 bg-brand-50 border border-brand-200 rounded-xl p-4 text-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-4 bg-brand-50 border border-brand-200 rounded-lg p-4 text-sm flex flex-wrap items-center justify-between gap-3">
           <p className="text-brand-900">
             {tn(pending.length, '{n} document changed. Press Done when you have finished grouping, and its details will be read again once.', '{n} documents changed. Press Done when you have finished grouping, and their details will be read again once.')}
           </p>
-          <button type="button" disabled={!!busy} onClick={finish} className="bg-brand-600 text-white rounded-full px-4 py-1.5 text-sm hover:bg-brand-700 disabled:opacity-50">
+          <button type="button" disabled={!!busy} onClick={finish} className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm hover:bg-brand-700 disabled:opacity-50">
             {t('Done')}
           </button>
         </div>
@@ -369,7 +369,7 @@ export default function UploadPages() {
                   {t('Drop here to make it a document of its own')}
                 </div>
               )}
-              <div className={`rounded-xl border overflow-hidden ${doc.hidden ? 'border-dashed border-gray-400 bg-gray-100' : 'border-gray-200 bg-white'}`}>
+              <div className={`rounded-lg border overflow-hidden ${doc.hidden ? 'border-dashed border-gray-400 bg-gray-100' : 'border-gray-200 bg-white'}`}>
                 {doc.hidden && (
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-gray-200 px-4 py-2.5 text-xs text-gray-700">
                     <p className="flex items-start gap-2 min-w-0">

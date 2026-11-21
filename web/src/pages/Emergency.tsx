@@ -93,17 +93,17 @@ export default function Emergency() {
 
   return (
     <div className="max-w-xl mx-auto">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Profile')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Profile')}</h1>
       <p className="text-sm text-gray-500 mb-6">{t('Who you are, and what you want a doctor or a helper to know. You write it yourself; nothing is taken from your documents.')}</p>
 
       {view.review_due && (
-        <div role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+        <div role="status" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p className="font-medium">{t('It has been over a year since this card was checked.')}</p>
           <p className="mt-1">{t('Medicines, allergies and phone numbers change. Look it over, change what is out of date, then say it is still right.')}</p>
           <button disabled={busy} className="mt-2 underline" onClick={() => void run(() => api.emergency.reviewed(), t('Could not save this change'))}>{t('It is still right')}</button>
         </div>
       )}
-      <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 space-y-3">
         <h2 className="font-medium text-gray-900">{t('About')}</h2>
         <label className="block text-sm text-gray-700">{t('Name')}
           <input className={inputClass} value={identity.name} maxLength={60} placeholder={t('Your name')} autoComplete="name" onChange={e => { setSaved(false); setIdentity(x => ({ ...x, name: e.target.value })); }} />
@@ -117,7 +117,7 @@ export default function Emergency() {
         </div>
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6 space-y-3">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6 space-y-3">
         <div>
           <h2 className="font-medium text-gray-900">{t('Health now')}</h2>
           <p className="text-sm text-gray-500">{t('What someone treating you needs to know. You write it yourself; nothing is taken from your documents. Share links can include it, and the emergency card shows it.')}</p>
@@ -131,7 +131,7 @@ export default function Emergency() {
         <label className="block text-sm text-gray-700">{t('Notes')}<textarea className={`${inputClass} h-20`} maxLength={500} value={card.notes} onChange={e => set('notes', e.target.value)} /></label>
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6 space-y-3">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6 space-y-3">
         <div>
           <h2 className="font-medium text-gray-900">{t('Emergency card')}</h2>
           <p className="text-sm text-gray-500">{t('What only makes sense on a card: who to call and the numbers a helper may need. These are not part of your share links.')}</p>
@@ -173,7 +173,7 @@ export default function Emergency() {
           <div className="flex flex-wrap items-center gap-2">
             <Combobox ariaLabel={t('Second language')} wrapperClassName="relative w-48" value={second?.language ?? ''} onChange={v => { setSaved(false); setSecond(v ? { language: v, allergies: second?.allergies ?? '', conditions: second?.conditions ?? '', medications: second?.medications ?? '', notes: second?.notes ?? '' } : null); }}
               options={[{ value: '', label: t('None') }, ...CARD_LANGUAGES.filter(l => l !== card.language).map(l => ({ value: l, label: languageChoice(l) }))]} />
-            {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{translating ? t('Translating…') : t('Translate the card')}</button>}
+            {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{translating ? t('Translating…') : t('Translate the card')}</button>}
           </div>
           {second?.language && (['allergies', 'medications', 'conditions'] as const).map(key => (
             <label key={key} className="block text-sm text-gray-700">{t(key === 'allergies' ? 'Allergies' : key === 'medications' ? 'Medications' : 'Conditions')} ({languageChoice(second.language as 'en')})
@@ -190,7 +190,7 @@ export default function Emergency() {
         <button disabled={busy} onClick={() => void save()} className={buttonClass}>{t('Save the profile')}</button>
       </div>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-1">{on ? t('The card is on') : t('Turn the card on')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('When it is on, anyone who has the address or scans the code can read the card, without asking you and without signing in. You are told when it is opened. Turn it off and the address stops working; a card already seen may have been copied.')}</p>
         {on && view.published ? (
@@ -220,7 +220,7 @@ export default function Emergency() {
         )}
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-1">{t('Code that works with no signal')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('This code holds the card itself, as plain text, so any phone can read it with no signal. Anyone who sees the code reads what is on it, and it cannot be turned off or counted. Print it only if you accept that.')}</p>
         {!offline ? <button className="text-sm text-brand-600 hover:underline" onClick={() => setOffline(true)}>{t('Show the code')}</button> : (
@@ -237,7 +237,7 @@ export default function Emergency() {
         )}
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-2">{t('When the card was opened')}</h2>
         {view.scans.length === 0 ? <p className="text-sm text-gray-500">{t('It has not been opened yet.')}</p> : (
           <ul className="text-sm text-gray-700 divide-y divide-gray-100">
@@ -312,7 +312,7 @@ function FillFromRecords({ already, onAdd }: { already: { medications: string[];
               ))}
             </fieldset>
           ))}
-          <button type="button" disabled={ticked.size === 0} onClick={add} className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{t('Add the ticked ones')}</button>
+          <button type="button" disabled={ticked.size === 0} onClick={add} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{t('Add the ticked ones')}</button>
         </div>
       )}
     </div>

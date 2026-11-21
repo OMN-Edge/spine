@@ -95,7 +95,7 @@ function ReviewButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       disabled={busy}
       title={busy ? t('Wait for the reading to finish') : undefined}
-      className="flex-1 bg-brand-600 text-white rounded-full px-4 py-2.5 font-medium text-sm hover:bg-brand-700 disabled:opacity-50"
+      className="flex-1 bg-brand-600 text-white rounded px-4 py-2.5 font-medium text-sm hover:bg-brand-700 disabled:opacity-50"
     >
       {t('Review')}
     </button>
@@ -424,7 +424,7 @@ export default function DocumentPage() {
     <div className="flex flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
       {/* Left panel */}
       <div className="w-full md:w-96 shrink-0 md:overflow-y-auto flex flex-col gap-4">
-        <div id="section-summary" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+        <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
           <button onClick={() => navigate(-1)} className="text-xs text-gray-400 hover:text-gray-600 mb-3">← {t('Back')}</button>
 
           {doc.grouping_confirmed === false && (
@@ -488,7 +488,7 @@ export default function DocumentPage() {
                   {t('Extraction:')}
                   <span
                     title={t(SOURCE_CHIP[currentPage.extraction_source ?? ''].hint)}
-                    className={`ml-1.5 rounded-full px-2 py-0.5 font-medium ${SOURCE_CHIP[currentPage.extraction_source ?? ''].style}`}
+                    className={`ml-1.5 rounded px-2 py-0.5 font-medium ${SOURCE_CHIP[currentPage.extraction_source ?? ''].style}`}
                   >
                     {t(SOURCE_CHIP[currentPage.extraction_source ?? ''].text)}
                   </span>
@@ -507,7 +507,7 @@ export default function DocumentPage() {
             </>
           ) : (
             <>
-              <h1 className="text-lg font-semibold text-gray-900 mb-4">{t('Review')}</h1>
+              <h1 className="font-display text-xl font-normal text-gray-900 mb-4">{t('Review')}</h1>
               <OriginalNote documentLanguage={doc.language} />
               <div className="mb-3">
                 <label htmlFor="d-title" className={label}>{t('Title')}</label>
@@ -566,7 +566,7 @@ export default function DocumentPage() {
 
         {/* Who the document names */}
         {(editing || (doc.doctors ?? []).length > 0) && (
-          <div id="section-doctors" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+          <div id="section-doctors" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
             <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Doctors')}</h2>
             {!editing ? <div className={pulse(waitingHead)}><DoctorsList doctors={(doc.doctors ?? []).map(d => (shown && d.id in shown.doctors ? { ...d, specialty: shown.doctors[d.id] } : d))} /></div> : (
               <DoctorsEditor
@@ -586,7 +586,7 @@ export default function DocumentPage() {
 
         {/* Lab values and vitals: these are what the trends are drawn from */}
         {(editing || (doc.measurements ?? []).length > 0) && (
-          <div id="section-results" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+          <div id="section-results" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
             <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Measurements')}</h2>
             {!editing ? <div className={pulse(waitingBody)}><MeasurementsList markCheck={!reviewed} items={(doc.measurements ?? []).map(m => ({ ...m, name: shown?.measurements[m.id] ?? m.name }))} selectedId={selectedField?.id} onSelect={m => setSelectedField(current => (current?.id === m.id ? null : m))} /></div> : (
               <MeasurementsEditor
@@ -602,11 +602,11 @@ export default function DocumentPage() {
           </>
         )}
 
-        {!editing && <div id="section-chain" className="rounded-xl transition-shadow"><CareChain documentId={doc.id} quiet={tip !== null} /></div>}
+        {!editing && <div id="section-chain" className="rounded-lg transition-shadow"><CareChain documentId={doc.id} quiet={tip !== null} /></div>}
         {!editing && <RelatedDocuments documentId={doc.id} />}
 
         {/* Extracted fields */}
-        <div id="section-fields" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+        <div id="section-fields" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
           <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Extracted fields')}</h2>
 
           {!editing ? (
@@ -688,13 +688,13 @@ export default function DocumentPage() {
             <div className="flex gap-2">
               <button
                 onClick={done} disabled={saving}
-                className="flex-1 bg-brand-600 text-white rounded-full px-4 py-2.5 font-medium text-sm hover:bg-brand-700 disabled:opacity-50"
+                className="flex-1 bg-brand-600 text-white rounded px-4 py-2.5 font-medium text-sm hover:bg-brand-700 disabled:opacity-50"
               >
                 {saving ? t('Saving…') : t('Done')}
               </button>
               <button
                 onClick={discard} disabled={saving}
-                className="px-4 py-2.5 rounded-xl text-sm text-gray-600 border border-gray-300 hover:bg-white disabled:opacity-50"
+                className="px-4 py-2.5 rounded-lg text-sm text-gray-600 border border-gray-300 hover:bg-white disabled:opacity-50"
               >
                 {t('Discard changes')}
               </button>

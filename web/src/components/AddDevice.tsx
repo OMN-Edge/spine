@@ -66,7 +66,7 @@ export default function AddDevice() {
 
   const open = !!vaultState.session();
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6" aria-labelledby="add-device">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6" aria-labelledby="add-device">
       <h2 id="add-device" className="font-medium text-gray-900 mb-1">{t('Add a device')}</h2>
       <p className="text-xs text-gray-500 mb-4">{t('Open your records on another phone or computer without typing your master password there. This device shows a one-time code, you enter it on the other one, and you approve it here. The records stay encrypted: the code makes a key on each device, and only a sealed copy is kept, for ten minutes.')}</p>
       {outcome === 'approved' && <Notice kind="ok">{t('Approved. The other device is opening your records.')}</Notice>}
@@ -82,8 +82,8 @@ export default function AddDevice() {
               <p className="text-xs text-gray-700 mt-1 mb-3">{t('Approve it only if you started this yourself, just now, on a device you hold.')}</p>
               {offer.state === 'requested' && (
                 <div className="flex gap-2">
-                  <button type="button" disabled={busy} onClick={() => void decide(true)} className="bg-brand-600 text-white rounded-full px-4 py-1.5 text-sm font-medium hover:bg-brand-700">{t('Approve')}</button>
-                  <button type="button" disabled={busy} onClick={() => void decide(false)} className="border border-gray-300 rounded-full px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Refuse')}</button>
+                  <button type="button" disabled={busy} onClick={() => void decide(true)} className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm font-medium hover:bg-brand-700">{t('Approve')}</button>
+                  <button type="button" disabled={busy} onClick={() => void decide(false)} className="border border-gray-300 rounded px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Refuse')}</button>
                 </div>
               )}
             </div>

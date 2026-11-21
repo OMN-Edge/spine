@@ -80,7 +80,7 @@ export default function YourData() {
   ];
 
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6" aria-labelledby="your-data">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6" aria-labelledby="your-data">
       <h2 id="your-data" className="font-medium text-gray-900 mb-1">{t('Your data')}</h2>
       <p className="text-xs text-gray-500 mb-4">
         <Link to="/privacy" className="text-brand-600 hover:underline">{t('Privacy notice')}</Link> · <Link to="/terms" className="text-brand-600 hover:underline">{t('Terms of use')}</Link> · <Link to="/purpose" className="text-brand-600 hover:underline">{t('What Spine is for')}</Link>

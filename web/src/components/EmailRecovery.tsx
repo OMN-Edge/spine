@@ -32,7 +32,7 @@ export default function EmailRecovery() {
 
   if (on === null) return null;
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       <h3 className="font-medium text-gray-900 mb-1">{t('Recovery by email')}</h3>
       <p className="text-sm text-gray-500 mb-3">
         {on

@@ -6,7 +6,7 @@ import { useFormat } from '../format';
 import { buttonClass, inputClass } from '../components/AuthCard';
 import { useListTitles } from '../useListTitles';
 
-const box = 'bg-white border border-gray-200 rounded-xl p-4';
+const box = 'bg-white border border-gray-200 rounded-lg p-4';
 
 /**
  * Follow-up reminders (FR-REM, SECURITY.md M-53). A document that says in so many words to come back is proposed here with the date worked out from it;
@@ -40,7 +40,7 @@ export default function Reminders() {
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Reminders')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Reminders')}</h1>
       <p className="text-sm text-gray-500 mb-6">{t('Follow-ups that your documents ask for. Nothing is set until you confirm its date and words. You are mailed on the day, with no word of what it is about.')}</p>
       {notice && <p role="alert" className="text-sm text-red-700 mb-3">{notice}</p>}
 

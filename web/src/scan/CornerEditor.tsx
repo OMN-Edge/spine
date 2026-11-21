@@ -24,7 +24,7 @@ export default function CornerEditor({ src, width, height, quad, onChange }: { s
     <div ref={box} className="relative w-full select-none touch-none bg-black" style={{ aspectRatio: `${width} / ${height}` }}>
       <img src={src} alt={t('The photo')} className="absolute inset-0 w-full h-full object-contain pointer-events-none" draggable={false} />
       <svg viewBox={`0 0 ${width} ${height}`} className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
-        <polygon points={quad.map(p => `${p.x},${p.y}`).join(' ')} fill="rgba(20,149,138,0.2)" stroke="#14958a" strokeWidth={Math.max(2, width / 300)} />
+        <polygon points={quad.map(p => `${p.x},${p.y}`).join(' ')} fill="rgba(47,122,99,0.22)" stroke="#2f7a63" strokeWidth={Math.max(2, width / 300)} />
       </svg>
       {quad.map((p, i) => (
         <button

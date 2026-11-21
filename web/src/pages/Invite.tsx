@@ -24,8 +24,8 @@ export default function Invite() {
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto px-4 py-8">
         <Link to="/" aria-label={t('Spine, home')} className="inline-block mb-6"><Wordmark /></Link>
-        <article className="bg-white border border-gray-200 rounded-xl p-6 space-y-4 text-sm text-gray-700">
-          <h1 className="text-xl font-semibold text-gray-900">{t('You have been invited')}</h1>
+        <article className="bg-white border border-gray-200 rounded-lg p-6 space-y-4 text-sm text-gray-700">
+          <h1 className="font-display text-2xl font-normal text-gray-900">{t('You have been invited')}</h1>
           <p>{t('Someone has let you open the records of a person they look after. Sign in, or make an account, and you will be offered to join.')}</p>
           <p className="flex gap-4">
             <Link to="/login" className="text-brand-600 hover:underline">{t('Sign in')}</Link>

@@ -158,7 +158,7 @@ export default function Login() {
         {resent && <Notice kind="ok">{resent}</Notice>}
         <button type="submit" className={buttonClass}>{t('Sign in')}</button>
         {api.auth.passkeys.supported() && (
-          <button type="button" onClick={withPasskey} className="w-full mt-3 border border-gray-300 text-gray-700 rounded-full px-4 py-2 font-medium hover:bg-gray-50">
+          <button type="button" onClick={withPasskey} className="w-full mt-3 border border-gray-300 text-gray-700 rounded px-4 py-2 font-medium hover:bg-gray-50">
             {t('Sign in with a passkey')}
           </button>
         )}

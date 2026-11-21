@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useI18n } from '../i18n';
 import { vertebraPath } from './vertebra';
 
@@ -8,160 +9,66 @@ import { vertebraPath } from './vertebra';
  * apart, and the emergency card. The records in them are invented. Colours are the public pages' tokens, so both themes draw them.
  */
 const INK = 'rgb(var(--ink))';
-const FAINT = 'rgb(var(--ink) / 0.14)';
 const ACCENT = 'rgb(var(--accent))';
 const HONEY = 'rgb(var(--honey))';
 const SURFACE = 'rgb(var(--surface))';
-// Numbers set as on a printed report; the system's own monospace, since nothing is bundled for so few characters.
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-
-function Lock({ x, y, scale = 1 }: { x: number; y: number; scale?: number }) {
-  return (
-    <g transform={`translate(${x} ${y}) scale(${scale})`}>
-      <rect x="-11" y="-2" width="22" height="17" rx="3.5" fill={ACCENT} />
-      <path d="M-6 -2v-4a6 6 0 0 1 12 0v4" fill="none" stroke={ACCENT} strokeWidth="2.2" />
-    </g>
-  );
-}
 
 /**
- * A lab report drawn in lines, three of its values boxed, each joined to the value read from it: the grounding every extracted field has.
- * The lines draw themselves once (not for a reader who asks for less motion).
+ * A lab report as it was printed, three of its values marked as with a highlighter, and beside it what was read from the page, each result
+ * pointing at its mark (the grounding every extracted field has). The report is invented and in Romanian, as one from another country is, so
+ * it is not translated with the screen; the marks are laid on once, in order (not for a reader who asks for less motion).
  */
-export function ReadingDrawing() {
+export function ReadingPaper() {
   const { t } = useI18n();
-  // The report's rows: the value printed, the width of its label, and which result (if any) was read from it.
-  const rows: Array<{ value: string; label: number; read?: number }> = [
-    { value: '13.8', label: 92, read: 0 }, { value: '4.61', label: 70 }, { value: '18', label: 84, read: 1 },
-    { value: '412', label: 100, read: 2 }, { value: '7.2', label: 64 },
-  ];
-  const rowY = (i: number) => 172 + i * 34;
-  const results = [
-    { name: t('Haemoglobin'), value: '13.8 g/dL', y: 206 },
-    { name: t('Ferritin'), value: '18 ng/mL', y: 262, low: true },
-    { name: t('Vitamin B12'), value: '412 pg/mL', y: 318 },
-  ];
-  return (
-    <svg viewBox="0 0 560 440" className="h-auto w-full" role="img" aria-label={t('A lab report whose values are each joined to the value read from them.')}>
-      {/* the page */}
-      <rect x="18" y="18" width="286" height="404" rx="6" fill={SURFACE} stroke={INK} strokeOpacity="0.5" strokeWidth="1.25" />
-      <rect x="40" y="42" width="26" height="26" rx="5" fill="none" stroke={INK} strokeOpacity="0.6" strokeWidth="1.1" />
-      <rect x="76" y="46" width="96" height="6" rx="3" fill={FAINT} />
-      <rect x="76" y="58" width="62" height="4" rx="2" fill={FAINT} />
-      <rect x="40" y="98" width="132" height="9" rx="4.5" fill={INK} opacity="0.8" />
-      <rect x="40" y="118" width="84" height="4" rx="2" fill={FAINT} />
-      <rect x="196" y="118" width="62" height="4" rx="2" fill={FAINT} />
-      <line x1="40" y1="146" x2="282" y2="146" stroke={FAINT} />
-      {rows.map((row, i) => (
-        <g key={i}>
-          <rect x="40" y={rowY(i) - 7} width={row.label} height="5" rx="2.5" fill={FAINT} />
-          <text x="196" y={rowY(i)} fontFamily={MONO} fontSize="13" fill={INK}>{row.value}</text>
-          <rect x="246" y={rowY(i) - 6} width="36" height="4" rx="2" fill={FAINT} />
-          {row.read !== undefined && (
-            <rect className="draw" pathLength={1} style={{ animationDelay: `${0.3 + row.read * 0.35}s` }}
-              x="188" y={rowY(i) - 16} width="48" height="22" rx="4" fill="none" stroke={ACCENT} strokeWidth="1.5" />
-          )}
-        </g>
-      ))}
-      <circle cx="84" cy="370" r="24" fill="none" stroke={FAINT} strokeWidth="1.5" strokeDasharray="3 4" />
-      <path d="M176 378c14-22 22-22 26-6s14 12 22-6 16-10 20 2 14 6 24-8" fill="none" stroke={INK} strokeWidth="1.2" opacity="0.45" />
-
-      {/* what was read from it */}
-      <rect x="342" y="112" width="200" height="236" rx="12" fill={SURFACE} stroke={INK} strokeOpacity="0.5" strokeWidth="1.25" />
-      <text x="360" y="144" fontSize="16" fontWeight="600" fill={INK}>{t('Blood test')}</text>
-      <text x="360" y="164" fontFamily={MONO} fontSize="11" fill={INK} opacity="0.55">12.03.2026</text>
-      {results.map((r, i) => {
-        const from = rowY(rows.findIndex(row => row.read === i)) - 5;
-        return (
-          <g key={i}>
-            <line x1="360" y1={r.y - 28} x2="524" y2={r.y - 28} stroke={FAINT} />
-            <text x="360" y={r.y - 8} fontSize="12" fill={INK} opacity="0.65">{r.name}</text>
-            {/* A value the report flags is marked as with a highlighter: dark on honey in both themes. */}
-            {r.low && <rect x="356" y={r.y - 5} width="86" height="22" rx="4" fill={HONEY} opacity="0.8" />}
-            <text x="360" y={r.y + 11} fontFamily={MONO} fontSize="15" fontWeight="500" fill={r.low ? '#17292a' : INK}>{r.value}</text>
-            {r.low && <text x="452" y={r.y + 10} fontSize="11" fontWeight="600" fill={INK} opacity="0.7">{t('Low')}</text>}
-            <path className="draw" pathLength={1} style={{ animationDelay: `${0.55 + i * 0.35}s` }}
-              d={`M236 ${from} C 290 ${from}, 300 ${r.y + 6}, 350 ${r.y + 6}`} fill="none" stroke={ACCENT} strokeWidth="1.5" />
-            <circle cx="350" cy={r.y + 6} r="3" fill={ACCENT} />
-          </g>
-        );
-      })}
-    </svg>
+  const [active, setActive] = useState('');
+  const mark = (key: string, i: number, text: string) => (
+    <span className={`hl ${active === key ? 'ring-2 ring-accent' : ''}`} style={{ '--i': i } as CSSProperties}>{text}</span>
   );
-}
-
-/** Where a record is, and in what form: readable on the device, sealed before it leaves, kept sealed on the server. A sequence, in order. */
-export function SealingDrawing() {
-  const { t } = useI18n();
-  const cipher = ['9f3a c07e 51d2', 'e8b1 04aa 7c3f', '2d6e b9f0 a813', '71c4 5e2b d09a', 'b30f 86d1 4e7c'];
-  const stages = [
-    {
-      label: t('On your device'),
-      text: t('Read, searched and kept in your browser, opened with your password.'),
-      art: (
-        <>
-          <rect x="20" y="16" width="200" height="128" rx="10" fill={SURFACE} stroke={INK} strokeOpacity="0.5" strokeWidth="1.25" />
-          <line x1="20" y1="36" x2="220" y2="36" stroke={FAINT} />
-          {[34, 44, 54].map(x => <circle key={x} cx={x} cy="26" r="3" fill={FAINT} />)}
-          <rect x="44" y="50" width="70" height="80" rx="4" fill="none" stroke={INK} strokeOpacity="0.6" strokeWidth="1.1" />
-          {[40, 52, 30, 46, 36].map((w, i) => <rect key={i} x="52" y={62 + i * 12} width={w} height="4" rx="2" fill={FAINT} />)}
-          {[72, 56, 64].map((w, i) => <rect key={i} x="128" y={58 + i * 22} width={w} height="12" rx="3" fill="none" stroke={ACCENT} strokeWidth="1.4" />)}
-        </>
-      ),
-    },
-    {
-      label: t('Sealed'),
-      text: t('Locked with keys made from your password, before anything is saved.'),
-      art: (
-        <>
-          {[0, 1, 2].map(i => (
-            <g key={i} transform={`translate(${56 + i * 16} ${18 + i * 14})`}>
-              <rect width="112" height="84" rx="8" fill={SURFACE} stroke={INK} strokeOpacity="0.5" strokeWidth="1.2" />
-              {cipher.map((_, r) => (
-                <text key={r} x="10" y={18 + r * 14} fontFamily={MONO} fontSize="8.5" fill={INK} opacity="0.3">{cipher[(r + i) % cipher.length]}</text>
-              ))}
-            </g>
-          ))}
-          <Lock x={144} y={92} />
-        </>
-      ),
-    },
-    {
-      label: t('On the server'),
-      text: t('Kept as sealed pieces it cannot open.'),
-      art: (
-        <>
-          <rect x="52" y="14" width="136" height="132" rx="10" fill={SURFACE} stroke={INK} strokeOpacity="0.5" strokeWidth="1.25" />
-          {[0, 1, 2].map(i => (
-            <g key={i}>
-              <rect x="66" y={28 + i * 38} width="108" height="28" rx="5" fill="none" stroke={FAINT} strokeWidth="1.2" />
-              <circle cx="80" cy={42 + i * 38} r="3" fill={FAINT} />
-              <rect x="94" y={36 + i * 38} width="44" height="12" rx="3" fill={FAINT} />
-              <Lock x={158} y={37 + i * 38} scale={0.55} />
-            </g>
-          ))}
-        </>
-      ),
-    },
+  const results = [
+    { key: 'hb', name: t('Haemoglobin'), value: '13.4 g/dL' },
+    { key: 'fe', name: t('Ferritin'), value: '9 ng/mL', low: true },
+    { key: 'gl', name: t('Glucose'), value: '91 mg/dL' },
   ];
   return (
-    <ol className="grid gap-10 sm:grid-cols-3 sm:gap-6">
-      {stages.map((stage, i) => (
-        <li key={i} className="relative">
-          <svg viewBox="0 0 240 160" className="h-auto w-full max-w-xs" aria-hidden="true">{stage.art}</svg>
-          {i < stages.length - 1 && (
-            <svg viewBox="0 0 40 16" className="absolute -right-6 top-[22%] hidden w-8 sm:block" aria-hidden="true">
-              <path d="M2 8h32m-6-5 6 5-6 5" fill="none" stroke="rgb(var(--ink) / 0.4)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          )}
-          <h3 className="mt-4 flex items-center gap-2 font-medium">
-            <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-accent/40 font-display text-sm text-accent">{i + 1}</span>
-            {stage.label}
-          </h3>
-          <p className="mt-2 max-w-xs leading-relaxed text-ink/70">{stage.text}</p>
-        </li>
-      ))}
-    </ol>
+    <div className="relative pb-36 pl-4 sm:pl-6">
+      <div aria-hidden="true" className="leaf absolute inset-x-4 top-0 bottom-36 -rotate-[2.4deg] sm:left-6" />
+      <div aria-hidden="true" className="leaf absolute inset-x-4 top-0 bottom-36 translate-x-3 rotate-[2.6deg] sm:left-6" />
+      <article lang="ro" aria-label={t('A lab report in Romanian, with three values highlighted')} className="leaf relative rotate-[0.5deg] px-7 pb-6 pt-7 font-mono text-[0.78rem] leading-6">
+        <p className="font-display text-base leading-tight">Clinica Aurora, laborator</p>
+        <p className="text-sheet-ink/60">Buletin de analize medicale</p>
+        <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 border-b border-sheet-ink/15 pb-3">
+          <dt className="text-sheet-ink/60">Pacient</dt><dd>A. P., născută 1991</dd>
+          <dt className="text-sheet-ink/60">Recoltat</dt><dd>14.03.2019</dd>
+        </dl>
+        <table className="mt-3 w-full border-collapse">
+          <thead><tr className="text-sheet-ink/60"><th className="pb-1 text-left font-medium">Analiză</th><th className="pb-1 text-right font-medium">Rezultat</th><th className="pb-1 text-right font-medium">Interval</th></tr></thead>
+          <tbody>
+            <tr className="border-t border-sheet-ink/15"><td className="py-1">Hemoglobină</td><td className="py-1 text-right">{mark('hb', 0, '13,4 g/dL')}</td><td className="py-1 text-right">12,0–15,5</td></tr>
+            <tr className="border-t border-sheet-ink/15"><td className="py-1">Feritină</td><td className="py-1 text-right font-medium">{mark('fe', 1, '9 ng/mL ↓')}</td><td className="py-1 text-right">13–150</td></tr>
+            <tr className="border-t border-sheet-ink/15"><td className="py-1">Glicemie</td><td className="py-1 text-right">{mark('gl', 2, '91 mg/dL')}</td><td className="py-1 text-right">70–100</td></tr>
+          </tbody>
+        </table>
+        <div className="mt-5 flex items-end justify-between text-sheet-ink/60">
+          <span>Dr. M. Ionescu</span>
+          <svg viewBox="0 0 120 34" className="h-8 w-28" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true"><path d="M3 24c8-18 14-20 12-8s-4 14 4 4c6-8 9-12 8-3-1 7 5 5 9-1 4-6 6-6 8 0 1 4 6 3 10-3 5-7 9-8 14-6 6 2 12 2 18-3" /></svg>
+        </div>
+        <div aria-hidden="true" className="absolute bottom-3 left-[34%] grid h-16 w-16 -rotate-12 place-items-center rounded-full border-2 border-accent-stamp p-2 text-center text-[0.42rem] font-semibold leading-tight text-accent-stamp opacity-75 sm:h-20 sm:w-20 sm:text-[0.5rem]">CLINICA<br />AURORA<br />laborator</div>
+      </article>
+      <div className="leaf absolute bottom-0 right-0 w-[min(21rem,92%)] rounded-lg border-t-[3px] border-t-accent-stamp px-4 pb-2 pt-4 shadow-[0_18px_36px_-20px_rgb(21_34_30/0.5)]">
+        <p className="mb-1 text-sm font-medium text-sheet-ink/60">{t('Read from this page')}</p>
+        <ul>
+          {results.map(r => (
+            <li key={r.key} className="border-t border-sheet-ink/15">
+              <button type="button" onMouseEnter={() => setActive(r.key)} onMouseLeave={() => setActive('')} onFocus={() => setActive(r.key)} onBlur={() => setActive('')}
+                className="flex w-full items-baseline justify-between gap-3 rounded-sm py-2 text-left text-[0.95rem] text-sheet-ink hover:bg-honey/35 focus-visible:bg-honey/35">
+                <span>{r.name} <span className="font-medium">{r.value}</span>{r.low && <span className="ml-2 rounded-sm bg-honey px-1.5 py-0.5 text-xs font-semibold text-sheet-ink">{t('Low')}</span>}</span>
+                <span className="shrink-0 text-sm font-medium text-brass">{t('Page {n}', { n: 1 })}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }
 
@@ -169,13 +76,13 @@ export function SealingDrawing() {
 export function WhoCanSee() {
   const { t } = useI18n();
   const Row = ({ who, children }: { who: string; children: ReactNode }) => (
-    <div className="grid gap-1 border-b border-band-fg/15 py-5 sm:grid-cols-[14rem_1fr] sm:gap-8">
-      <dt className="font-medium text-accent-light">{who}</dt>
-      <dd className="leading-relaxed text-band-fg/90">{children}</dd>
+    <div className="grid gap-1 border-b border-band-fg/20 py-5 sm:grid-cols-[14rem_1fr] sm:gap-8">
+      <dt className="font-display text-xl text-band-fg">{who}</dt>
+      <dd className="leading-relaxed text-band-fg/85">{children}</dd>
     </div>
   );
   return (
-    <dl className="max-w-4xl border-t border-band-fg/15">
+    <dl className="max-w-4xl border-t border-band-fg/20">
       <Row who={t('You')}>{t('Everything, on your own device, once you have unlocked it.')}</Row>
       <Row who={t('A doctor you share with')}>{t('Only what the link shares, until it ends. No account or app needed.')}</Row>
       <Row who={t('People you let in')}>{t('The records of the person you let them into, as someone who can change them or only read them, until you end it.')}</Row>
@@ -278,32 +185,82 @@ export function EmergencyCardDrawing() {
 }
 
 /**
- * The same invented lab report twice: as the clinic at home wrote it, and as a doctor abroad reads it. What is shown is written out here, not translated by a model at draw time: the values
- * and the names are invented, and each line is the line the translation would give. It says what Spine's translation is for, in the one picture.
+ * The same invented lab report twice: as the clinic at home wrote it, and as a doctor abroad reads it, on two sheets with a folder tab each. What
+ * is shown is written out here, not translated by a model at draw time: the values and the names are invented, and each line is the line the
+ * translation would give. The values outside the printed range are marked in both, in the same place. It says what Spine's translation is for,
+ * in the one picture.
  */
 export function TranslationDrawing() {
   const { t } = useI18n();
-  const report = (title: string, language: string, lines: Array<[string, string, string]>, flag: string) => (
-    <figure className="flex-1 rounded-2xl border border-ink/12 bg-surface p-5 shadow-[0_18px_40px_-28px_rgb(0_0_0/0.35)]">
-      <figcaption className="text-xs font-medium uppercase tracking-[0.14em] text-accent">{language}</figcaption>
-      <p className="mt-3 font-display text-xl">{title}</p>
-      <p className="text-xs text-ink/55">17.03.2026</p>
-      <dl className="mt-4 space-y-2 text-sm">
-        {lines.map(([name, value, range]) => (
-          <div key={name} className="flex items-baseline justify-between gap-3 border-b border-ink/8 pb-2 last:border-0">
-            <dt className="text-ink/80">{name}</dt>
-            <dd className="text-right"><span className="font-medium">{value}</span> <span className="text-xs text-ink/50">{range}</span></dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-4 text-xs text-ink/60">{flag}</p>
-    </figure>
+  const report = (title: string, tab: string, lines: Array<[string, string, string, boolean]>, flag: string, to = false) => (
+    <div className="relative pt-9">
+      <span className={`absolute left-4 top-0 rounded-t border border-b-0 px-3.5 pb-2 pt-2.5 text-sm font-medium ${to ? 'border-accent-stamp bg-accent-stamp text-snow' : 'border-sheet-ink/15 bg-sheet text-sheet-ink'}`}>{tab}</span>
+      <figure className="leaf rounded-tl-none px-6 py-6 font-mono text-[0.78rem] leading-6">
+        <p className="font-display text-base leading-tight">{title}</p>
+        <p className="text-sheet-ink/60">17.03.2026</p>
+        <dl className="mt-3">
+          {lines.map(([name, value, range, out]) => (
+            <div key={name} className="flex items-baseline justify-between gap-3 border-t border-sheet-ink/15 py-1">
+              <dt>{name}</dt>
+              <dd className="text-right">{out ? <span className="hl">{value}</span> : value} <span className="text-sheet-ink/60">{range}</span></dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 border-t border-sheet-ink/15 pt-2 font-sans text-xs leading-relaxed text-sheet-ink/65">{flag}</p>
+      </figure>
+    </div>
   );
   return (
-    <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-center" role="img" aria-label={t('A lab report in Romanian, and the same report as a German doctor reads it')}>
-      {report('Analize de laborator', t('Written by the clinic, in Romanian'), [['Hemoglobină', '11,2 g/dL', '(12–16)'], ['Feritină', '18 ng/mL', '(30–400)'], ['TSH', '2,1 mUI/L', '(0,4–4)']], 'Valorile marcate sunt în afara intervalului tipărit pe document.')}
-      <svg viewBox="0 0 40 24" aria-hidden="true" className="mx-auto h-6 w-10 shrink-0 rotate-90 text-accent md:rotate-0" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M4 12h30M26 5l8 7-8 7" /></svg>
-      {report('Laborbefund', t('As a doctor in Germany reads it'), [['Hämoglobin', '11,2 g/dL', '(12–16)'], ['Ferritin', '18 ng/mL', '(30–400)'], ['TSH', '2,1 mIU/L', '(0,4–4)']], 'Die markierten Werte liegen außerhalb des auf dem Dokument gedruckten Bereichs.')}
+    <div className="grid gap-6 md:grid-cols-2 md:gap-8" role="img" aria-label={t('A lab report in Romanian, and the same report as a German doctor reads it')}>
+      {report('Analize de laborator', t('Written by the clinic, in Romanian'), [['Hemoglobină', '11,2 g/dL', '(12–16)', true], ['Feritină', '18 ng/mL', '(30–400)', true], ['TSH', '2,1 mUI/L', '(0,4–4)', false]], 'Valorile marcate sunt în afara intervalului tipărit pe document.')}
+      {report('Laborbefund', t('As a doctor in Germany reads it'), [['Hämoglobin', '11,2 g/dL', '(12–16)', true], ['Ferritin', '18 ng/mL', '(30–400)', true], ['TSH', '2,1 mIU/L', '(0,4–4)', false]], 'Die markierten Werte liegen außerhalb des auf dem Dokument gedruckten Bereichs.', true)}
     </div>
+  );
+}
+
+/**
+ * Where a record is when the server has it: readable on the device, and past a key made from the person's password, only as sealed
+ * pieces (each a vertebra, hatched as a sealed thing is) that the server cannot open. The front page's picture of "only you can read it".
+ */
+export function SealDiagram() {
+  const { t } = useI18n();
+  return (
+    <div className="grid overflow-hidden rounded-lg border border-ink/15 md:grid-cols-[1fr_11rem_1fr]">
+      <div className="bg-sheet p-6 text-sheet-ink">
+        <h3 className="font-display text-xl">{t('On your device')}</h3>
+        <p className="mt-1 text-sm text-sheet-ink/65">{t('Read, searched and kept in your browser, opened with your password.')}</p>
+        <div aria-hidden="true" className="mt-5 grid gap-2.5">
+          <span className="h-1.5 rounded-full bg-sheet-ink/15" />
+          <span className="h-1.5 w-1/2 rounded-full bg-honey" />
+          <span className="h-1.5 w-4/5 rounded-full bg-sheet-ink/15" />
+          <span className="h-1.5 w-3/5 rounded-full bg-sheet-ink/15" />
+        </div>
+      </div>
+      <div className="grid place-items-center border-y border-ink/15 bg-paper p-4 text-center md:border-x md:border-y-0">
+        <div>
+          <svg viewBox="0 0 24 24" className="mx-auto mb-2 h-8 w-8 text-accent" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M16 7l3 3M14 9l2 2" /></svg>
+          <p className="font-medium">{t('Sealed')}</p>
+          <p className="mt-1 text-sm leading-snug text-ink/65">{t('Locked with keys made from your password, before anything is saved.')}</p>
+        </div>
+      </div>
+      <div className="bg-tint p-6">
+        <h3 className="font-display text-xl">{t('On the server')}</h3>
+        <p className="mt-1 text-sm text-ink/65">{t('Kept as sealed pieces it cannot open.')}</p>
+        <svg viewBox="0 0 150 140" className="mx-auto mt-4 h-36 w-40 text-ink" aria-hidden="true">
+          <defs><pattern id="sealed-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="currentColor" strokeWidth="1.6" /></pattern></defs>
+          {[0, 1, 2, 3, 4].map(i => <path key={i} d={vertebraPath(75 - (78 + i * 10) / 2, i * 27, 78 + i * 10, 22)} fill="url(#sealed-hatch)" stroke="currentColor" strokeWidth="1.5" />)}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+/** A step's number, set in a vertebra: the numbers are the order the three steps are taken in. */
+export function StepVertebra({ n }: { n: number }) {
+  return (
+    <span aria-hidden="true" className="relative inline-block h-11 w-[76px] text-accent">
+      <svg viewBox="0 0 76 44" className="absolute inset-0 h-full w-full"><path d={vertebraPath(0, 0, 76, 44)} fill="currentColor" /></svg>
+      <span className="absolute inset-0 grid place-items-center font-display text-lg text-paper">{n}</span>
+    </span>
   );
 }

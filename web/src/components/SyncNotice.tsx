@@ -20,7 +20,7 @@ export default function SyncNotice() {
       <p className="font-medium">{t('Another device made changes')}</p>
       <p className="mt-1">{t('They are already here. Reload to see them.')}</p>
       <div className="mt-3">
-        <button type="button" onClick={() => window.location.reload()} className="rounded-full bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700">{t('Reload')}</button>
+        <button type="button" onClick={() => window.location.reload()} className="rounded bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700">{t('Reload')}</button>
       </div>
     </div>
   );

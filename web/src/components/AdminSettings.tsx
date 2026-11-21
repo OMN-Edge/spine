@@ -36,7 +36,7 @@ export default function AdminSettings({ onChanged }: { onChanged: () => void }) 
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Settings')}</h2>
       <p className="mt-1 text-sm text-ink/60">{canEdit ? t('Targets, the AI budget and the reminders. A change applies within half a minute.') : t('Only an administrator can change these.')}</p>
-      <ul className="mt-5 divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-surface">
+      <ul className="mt-5 divide-y divide-ink/10 rounded-xl border border-ink/10 bg-surface">
         {rows.map(s => {
           const draft = drafts[s.key];
           const shown = draft ?? (s.value === null ? '' : String(s.value));
@@ -57,8 +57,8 @@ export default function AdminSettings({ onChanged }: { onChanged: () => void }) 
                     className="w-24 bg-surface px-3 py-1.5 text-right outline-none disabled:opacity-60" />
                   <span className="w-12 pr-3 text-right text-sm text-ink/55">{suffix[s.unit]}</span>
                 </span>
-                {canEdit && <button type="submit" disabled={!changed} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{t('Save')}</button>}
-                {canEdit && s.source === 'admin' && <button type="button" onClick={() => void save(s.key, null)} className="rounded-full px-3 py-1.5 text-sm text-ink/70 hover:bg-ink/5">{t('Reset')}</button>}
+                {canEdit && <button type="submit" disabled={!changed} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{t('Save')}</button>}
+                {canEdit && s.source === 'admin' && <button type="button" onClick={() => void save(s.key, null)} className="rounded px-3 py-1.5 text-sm text-ink/70 hover:bg-ink/5">{t('Reset')}</button>}
               </form>
             </li>
           );

@@ -77,8 +77,8 @@ function ConfirmGrouping({ uploadId, onLeave }: { uploadId: string; onLeave: () 
     <div className="mt-2 text-xs text-gray-600">
       <p>{t('The grouping is waiting for you to confirm it. Until then these documents are out of the timeline and search.')}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <Link to={`/uploads/${uploadId}`} onClick={onLeave} className="rounded-full border border-gray-200 px-3 py-1.5 text-gray-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">{t('Check the grouping')}</Link>
-        <button type="button" disabled={state === 'working'} onClick={() => void confirm()} className="rounded-full bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'working' ? t('Confirming the grouping') : t('Grouping is right')}</button>
+        <Link to={`/uploads/${uploadId}`} onClick={onLeave} className="rounded border border-gray-200 px-3 py-1.5 text-gray-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">{t('Check the grouping')}</Link>
+        <button type="button" disabled={state === 'working'} onClick={() => void confirm()} className="rounded bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'working' ? t('Confirming the grouping') : t('Grouping is right')}</button>
       </div>
       {state === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('Could not confirm the grouping')}</p>}
     </div>
@@ -124,7 +124,7 @@ function CheckPages({ uploadId }: { uploadId: string }) {
       <p>{t('By their text, some pages look as if they belong with pages of other documents.')}</p>
       {state === 'started' ? <p className="mt-1.5 text-gray-600" role="status">{t('Checking. I will tell you here when the suggestions are ready; nothing is changed until you confirm.')}</p> : (
         <>
-          <button type="button" disabled={state === 'starting'} onClick={() => void start()} className="mt-1.5 rounded-full bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'starting' ? t('Starting…') : t('Check the pages with AI')}</button>
+          <button type="button" disabled={state === 'starting'} onClick={() => void start()} className="mt-1.5 rounded bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'starting' ? t('Starting…') : t('Check the pages with AI')}</button>
           <p className="mt-1.5 text-gray-500">{t('The pages are compared on this device, then the AI model checks each group. The text of the pages goes to the model provider, as it did when they were read.')}</p>
           {state === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('Could not start the check.')}</p>}
         </>

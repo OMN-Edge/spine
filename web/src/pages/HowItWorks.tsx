@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { helpTopic, HELP_TOPICS } from 'spine-core/help';
 import { useI18n } from '../i18n';
-import { Actions, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 
 /**
  * What happens to a document from the moment it is added, and what a person can do with it after: the long explanation the front page
@@ -28,7 +28,7 @@ export default function HowItWorks() {
   const title = (id: string) => parts.find(p => p.id === id)!.title;
 
   return (
-    <PublicPage options={options}>
+    <PublicPage options={options} rail={false}>
       <PageIntro title={t('How Spine works')}>
         {t('What happens to a document from the moment you add it, and everything you can do with it after.')}
       </PageIntro>
@@ -102,12 +102,7 @@ export default function HowItWorks() {
         </div>
       </div>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }

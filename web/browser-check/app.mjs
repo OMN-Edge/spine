@@ -1074,7 +1074,7 @@ try {
     check(home.rows.some(([l, v, c]) => l === 'Allergies' && /Penicillin|1234567890123|\w/.test(v) && c === 'rgb(185, 28, 28)') || !home.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
     check(home.printed.includes('Jane Example') && home.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
     check(boxes.length === 2 && boxes.every(([w, h]) => Math.abs(w - 85.6) <= 0.3 && Math.abs(h - 54) <= 0.3), `for a print shop: two pages, front and back, each exactly the size of a bank card (${JSON.stringify(boxes)} mm)`);
-    check(marks.length === 2 && marks.every(c => c === 'rgb(15, 118, 110)'), `the mark is on both sides, in its own colour on paper (${JSON.stringify(marks)})`);
+    check(marks.length === 2 && marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on both sides, in its own colour on paper (${JSON.stringify(marks)})`);
     await click('Turn the card off');
     check(await waitFor('Turn the card on'), 'the card can be turned off');
     await click('Timeline');

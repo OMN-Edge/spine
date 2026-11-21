@@ -54,7 +54,7 @@ export default function RecoveryKitSettings() {
   };
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+    <div className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       <h2 className="font-medium text-gray-900 mb-1">{t('Recovery kit')}</h2>
       <p className="text-sm text-gray-500 mb-4">{t('The recovery kit is the only way back into your records if you forget your password. Make a new one if you have lost yours or shared it; the old one stops working.')}</p>
       {done && <Notice kind="ok">{t('Your new recovery kit is stored. The old one no longer works.')}</Notice>}
@@ -64,7 +64,7 @@ export default function RecoveryKitSettings() {
           {error && <Notice kind="error">{error}</Notice>}
         </>
       ) : !open ? (
-        <button type="button" onClick={() => { setOpen(true); setDone(false); }} className="border border-gray-300 rounded-full px-4 py-2 text-gray-700 hover:bg-gray-50">{t('Make a new recovery kit')}</button>
+        <button type="button" onClick={() => { setOpen(true); setDone(false); }} className="border border-gray-300 rounded px-4 py-2 text-gray-700 hover:bg-gray-50">{t('Make a new recovery kit')}</button>
       ) : (
         <form onSubmit={make}>
           <input type="password" placeholder={t('Your password')} autoComplete="current-password"

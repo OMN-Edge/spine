@@ -23,7 +23,7 @@ function niceStep(span: number, targetTicks: number): number {
   return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
 }
 
-const colour = (flag: string | null) => (flag === 'high' ? '#dc2626' : flag === 'low' ? '#d97706' : '#0f766e');
+const colour = (flag: string | null) => (flag === 'high' ? '#dc2626' : flag === 'low' ? '#d97706' : '#2f7a63');
 
 // A value known only to its month ("2026-03") sits at the start of that month.
 const day = (iso: string) => Date.parse(`${iso.length === 7 ? `${iso}-01` : iso}T00:00:00Z`);

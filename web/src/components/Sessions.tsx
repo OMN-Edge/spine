@@ -35,7 +35,7 @@ export default function Sessions() {
   const others = (rows ?? []).filter(r => !r.current).length;
 
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
       <h2 className="font-medium text-gray-900 mb-1">{t('Where you are signed in')}</h2>
       <p className="text-sm text-gray-500 mb-4">{t('If you do not recognise one, end it and change your password.')}</p>
       {error && <Notice kind="error">{error}</Notice>}

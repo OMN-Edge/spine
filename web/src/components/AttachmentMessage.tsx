@@ -57,7 +57,7 @@ export default function AttachmentMessage({ files, onSettled }: { files: Attache
   const { t } = useI18n();
   return (
     <div className="flex justify-end">
-      <ul className="max-w-[85%] space-y-1.5 rounded-2xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">
+      <ul className="max-w-[85%] space-y-1.5 rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">
         {files.map((f, i) => (
           <li key={i} className="min-w-0">
             <span className="flex items-center gap-1.5">

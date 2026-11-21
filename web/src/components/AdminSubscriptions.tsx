@@ -35,7 +35,7 @@ export default function AdminSubscriptions() {
   return (
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Subscriptions')}</h2>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
       <p className="text-sm text-ink/60 mb-4">{paging.total === 0 ? t('No account has a subscription.') : t('{total} in all.', { total: paging.total })}</p>
       {rows.length > 0 && (
         <>

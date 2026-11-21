@@ -1,7 +1,7 @@
 import plugin from 'tailwindcss/plugin.js';
 import defaultColors from 'tailwindcss/colors.js';
 
-// One palette for the whole app: warm paper-to-ink greys and one teal, `brand`, and the few hues the screens use for states. Screens use
+// One palette for the whole app: stone-to-ink greys with a green cast and one pine, `brand`, and the few hues the screens use for states. Screens use
 // these names, never a colour of their own, so the look changes here. brand-600 is the main colour (5.5:1 with white); gray-500 is the
 // lightest grey for text (4.8:1 on gray-50).
 //
@@ -10,12 +10,12 @@ import defaultColors from 'tailwindcss/colors.js';
 // text-gray-900 gets the page's dark and light, bg-brand-50 a dark teal tint, text-brand-600 a lighter teal, bg-red-50 a dark red tint.
 // Nothing is written twice, so a screen needs no `dark:` classes.
 const brand = {
-  50: '#effaf8', 100: '#d3f2ec', 200: '#a7e4da', 300: '#6dcfc0', 400: '#2fb3a2',
-  500: '#14958a', 600: '#0f766e', 700: '#0d5f59', 800: '#0e4c48', 900: '#0f3c39',
+  50: '#eef6f2', 100: '#d6e9e0', 200: '#aed3c3', 300: '#7fb8a3', 400: '#4f9a80',
+  500: '#2f7a63', 600: '#1f4a3d', 700: '#193d32', 800: '#143228', 900: '#0f251e',
 };
 const gray = {
-  50: '#faf8f4', 100: '#f3f1ec', 200: '#e7e4dd', 300: '#d5d1c9', 400: '#a3a099',
-  500: '#716e68', 600: '#57554f', 700: '#42413d', 800: '#27282c', 900: '#16181d', 950: '#0c0d10',
+  50: '#f1f2ee', 100: '#e8eae5', 200: '#dcdfd9', 300: '#c8ccc5', 400: '#9a9f98',
+  500: '#646a64', 600: '#4e544f', 700: '#3a403b', 800: '#252b27', 900: '#15221e', 950: '#0b1310',
 };
 
 /** For each shade, the light shade it shows in the dark theme. The neutrals mirror around the middle (so gray-500 text, the lightest grey
@@ -51,11 +51,12 @@ for (const [name, [scale, mirror]] of Object.entries(scales)) {
 colors.white = 'rgb(var(--c-white) / <alpha-value>)';
 colors.snow = '#ffffff';
 light['--c-white'] = '255 255 255';
-dark['--c-white'] = '30 32 37';
+dark['--c-white'] = '21 31 27';
 
-// The public pages' own colours (the front page, how it works, protection, families), as channels so an opacity applies: a mist paper and a
-// deep teal ink rather than the app's greys, the app's teal as the accent, `surface` for what is drawn as a page, and `honey`, the one warm
-// note, used only where a value is marked as on paper with a highlighter. `band` is a section dark in both themes.
+// The public pages' own colours (the front page, how it works, protection, families), as channels so an opacity applies: a stone ground and
+// a near-black pine ink rather than the app's greys, pine as the accent, `surface` for what is drawn as a page, and `honey`, the one warm
+// note, used only where a value is marked as on paper with a highlighter. `sheet` is a printed page: white in both themes, as paper is, with
+// `sheet-ink` its ink and `brass` the small marks on it. `tint` is a section a shade apart from the ground. `band` is a section dark in both themes.
 colors.paper = 'rgb(var(--paper) / <alpha-value>)';
 colors.ink = 'rgb(var(--ink) / <alpha-value>)';
 colors.accent = { DEFAULT: 'rgb(var(--accent) / <alpha-value>)', light: 'rgb(var(--accent-light) / <alpha-value>)' };
@@ -63,8 +64,13 @@ colors.band = 'rgb(var(--band) / <alpha-value>)';
 colors.surface = 'rgb(var(--surface) / <alpha-value>)';
 colors.honey = 'rgb(var(--honey) / <alpha-value>)';
 colors['band-fg'] = 'rgb(var(--band-fg) / <alpha-value>)';
-Object.assign(light, { '--paper': '245 247 246', '--surface': '255 255 255', '--ink': '23 41 42', '--accent': '15 118 110', '--accent-light': '94 234 212', '--honey': '242 193 78', '--band': '23 41 42', '--band-fg': '245 247 246' });
-Object.assign(dark, { '--paper': '16 24 25', '--surface': '24 35 36', '--ink': '234 241 240', '--accent': '111 211 196', '--accent-light': '111 211 196', '--honey': '227 179 65', '--band': '10 16 17', '--band-fg': '234 241 240' });
+colors.tint = 'rgb(var(--tint) / <alpha-value>)';
+colors.sheet = 'rgb(var(--sheet) / <alpha-value>)';
+colors['sheet-ink'] = 'rgb(var(--sheet-ink) / <alpha-value>)';
+colors.brass = 'rgb(var(--brass) / <alpha-value>)';
+colors['accent-stamp'] = 'rgb(var(--stamp) / <alpha-value>)';
+Object.assign(light, { '--paper': '241 242 238', '--surface': '253 253 251', '--tint': '229 233 227', '--ink': '21 34 30', '--accent': '31 74 61', '--accent-light': '143 201 180', '--honey': '243 211 124', '--band': '21 34 30', '--band-fg': '238 244 241', '--sheet': '253 253 251', '--sheet-ink': '21 34 30', '--brass': '138 95 38', '--stamp': '31 74 61' });
+Object.assign(dark, { '--paper': '15 22 19', '--surface': '21 31 27', '--tint': '21 31 27', '--ink': '233 240 236', '--accent': '143 201 180', '--accent-light': '143 201 180', '--honey': '227 190 96', '--band': '9 14 12', '--band-fg': '233 240 236', '--sheet': '253 253 251', '--sheet-ink': '21 34 30', '--brass': '138 95 38', '--stamp': '31 74 61' });
 
 /** @type {import('tailwindcss').Config} */
 export default {

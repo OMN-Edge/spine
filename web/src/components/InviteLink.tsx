@@ -18,7 +18,7 @@ export default function InviteLink({ url }: { url: string }) {
   const copy = async () => {
     if (await copyLink(url)) setCopied(true); else setShown(true);
   };
-  const button = 'rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50';
+  const button = 'rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50';
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">

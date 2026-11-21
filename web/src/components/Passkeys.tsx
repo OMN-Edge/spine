@@ -38,7 +38,7 @@ export default function Passkeys() {
   };
 
   return (
-    <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6" aria-labelledby="passkeys">
+    <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6" aria-labelledby="passkeys">
       <h2 id="passkeys" className="font-medium text-gray-900 mb-1">{t('Passkeys')}</h2>
       <p className="text-xs text-gray-500 mb-4">{t('Sign in with your fingerprint, face or device PIN instead of a password. A passkey is also your second factor, so it does not ask for a code.')}</p>
       {prfSupported() && <p className="text-xs text-gray-500 mb-4">{t('A passkey can also open your records without the master password, if your device supports it. The records stay encrypted: the passkey makes the key on this device and only a sealed copy is kept for it.')}</p>}

@@ -53,7 +53,7 @@ export default function SeatsCard() {
   const day = (iso: string) => format.date(iso);
 
   return (
-    <section id="shared" className="bg-white border border-gray-200 rounded-xl p-5 mt-6 scroll-mt-6">
+    <section id="shared" className="bg-white border border-gray-200 rounded-lg p-5 mt-6 scroll-mt-6">
       <h3 className="font-medium text-gray-900 mb-1">{t('Shared plan')}</h3>
       {error && <Notice kind="error">{error}</Notice>}
 

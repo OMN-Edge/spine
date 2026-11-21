@@ -48,7 +48,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
       </section>
 
       <Block title={t('Are we on track?')} lead={t('The targets of the marketing plan for the first 30 days, and the alerts that need a look.')}>
-        <ul className="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-surface">
+        <ul className="divide-y divide-ink/10 rounded-xl border border-ink/10 bg-surface">
           {data.guardrails.map(g => {
             const shown = g.value === null ? '–' : g.unit === 'percent' ? `${g.value}%` : String(g.value);
             const target = g.unit === 'percent' ? `${g.target}%` : String(g.target);
@@ -85,7 +85,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
 
       {data.cohorts.length > 0 && (
         <Block title={t('Week by week')} lead={t('Each week’s new accounts, and how many of them went on to read, ask and translate.')}>
-          <div className="max-w-full overflow-x-auto rounded-2xl border border-ink/10 bg-surface">
+          <div className="max-w-full overflow-x-auto rounded-xl border border-ink/10 bg-surface">
             <table className="w-full min-w-[34rem] text-left text-sm">
               <thead className="text-ink/60"><tr className="border-b border-ink/10"><Th>{t('Week of sign-up')}</Th><Th right>{t('Accounts')}</Th><Th right>{t('Read pages')}</Th><Th right>{t('Asked a question')}</Th><Th right>{t('Translated a page')}</Th></tr></thead>
               <tbody>
@@ -104,7 +104,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
 
       <div className="grid gap-14 lg:grid-cols-2 lg:gap-10">
         <Block title={t('What the AI cost this month')} lead={t('The relay’s estimate by the token, not an invoice.')}>
-          <div className="rounded-2xl border border-ink/10 bg-surface p-5">
+          <div className="rounded-xl border border-ink/10 bg-surface p-5">
             <p><span className="font-display text-4xl">{eur(data.costs.euros)}</span>{budget !== null && <span className="ml-2 text-ink/60">{t('of a budget of {budget}', { budget: eur(budget) })}</span>}</p>
             {budget !== null && <div className="mt-3"><Meter part={data.costs.euros} whole={budget} /></div>}
             <dl className="mt-5 grid grid-cols-2 gap-4 text-sm">
@@ -123,7 +123,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
       </div>
 
       <Block title={t('Activity')} lead={t('Counted by the day.')}>
-        <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-surface">
+        <div className="overflow-x-auto rounded-xl border border-ink/10 bg-surface">
           <table className="w-full text-left text-sm">
             <thead className="text-ink/60"><tr className="border-b border-ink/10"><Th>&nbsp;</Th><Th right>{t('Today')}</Th><Th right>{t('7 days')}</Th><Th right>{t('30 days')}</Th></tr></thead>
             <tbody>
@@ -150,7 +150,7 @@ function Block({ title, lead, children }: { title: string; lead?: string; childr
 
 function Tile({ label, value, sub, children }: { label: string; value: number | string; sub?: string; children?: ReactNode }) {
   return (
-    <div className="rounded-2xl border border-ink/10 bg-surface p-5">
+    <div className="rounded-xl border border-ink/10 bg-surface p-5">
       <p className="text-sm text-ink/60">{label}</p>
       <p className="mt-2 font-display text-4xl leading-none">{value}</p>
       {sub && <p className="mt-2 text-xs text-ink/55">{sub}</p>}
@@ -211,5 +211,5 @@ function Th({ children, right = false }: { children: ReactNode; right?: boolean 
 
 function Empty() {
   const { t } = useI18n();
-  return <p className="rounded-2xl border border-dashed border-ink/15 px-5 py-6 text-sm text-ink/55">{t('Nothing yet.')}</p>;
+  return <p className="rounded-xl border border-dashed border-ink/15 px-5 py-6 text-sm text-ink/55">{t('Nothing yet.')}</p>;
 }

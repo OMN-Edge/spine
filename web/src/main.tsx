@@ -5,6 +5,8 @@ import App from './App';
 import { I18nProvider } from './i18n';
 import { LanguageNotice } from './components/LanguageSwitcher';
 import '@fontsource-variable/inter';
+import '@fontsource/literata/400.css';
+import '@fontsource/literata/500.css';
 import './index.css';
 import { lockPageZoomInInstalledApp } from './page-zoom';
 

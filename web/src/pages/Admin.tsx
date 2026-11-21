@@ -71,7 +71,7 @@ export default function Admin() {
           <div className="flex items-center gap-4 text-sm text-ink/60">
             {at && <span className="hidden md:inline">{t('Updated {time}', { time: format.time(at) })}</span>}
             {email && <span className="hidden sm:inline">{email}</span>}
-            <Link to="/" className="rounded-full border border-ink/20 px-4 py-1.5 font-medium text-ink hover:bg-ink/5">{t('Back to Spine')}</Link>
+            <Link to="/" className="rounded border border-ink/20 px-4 py-1.5 font-medium text-ink hover:bg-ink/5">{t('Back to Spine')}</Link>
           </div>
         </div>
       </header>

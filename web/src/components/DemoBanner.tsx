@@ -65,7 +65,7 @@ export default function DemoBanner() {
       {own.length > 0 ? (
         <button
           type="button" onClick={() => void keep()} disabled={busy || reading} title={reading ? t('Wait until your files have been read') : undefined}
-          className="shrink-0 rounded-full bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+          className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700 disabled:opacity-50"
         >
           {registration === 'open' ? t('Create an account to keep them') : registration === 'approval' ? t('Ask for an account to keep them') : t('Sign in to keep them')}
         </button>

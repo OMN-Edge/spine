@@ -38,7 +38,7 @@ export default function DocumentCard({ doc, to, owner = true }: {
   return (
     <Link
       to={to}
-      className="block bg-white border border-gray-200 rounded-xl p-5 hover:border-brand-300 hover:shadow-sm transition-all"
+      className="block bg-white border border-gray-200 rounded-lg p-5 hover:border-brand-300 hover:shadow-sm transition-all"
     >
       <div className="flex items-start justify-between gap-4">
         <div className="flex-1 min-w-0">

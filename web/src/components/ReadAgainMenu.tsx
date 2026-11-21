@@ -94,7 +94,7 @@ export default function ReadAgainMenu({
         <button
           type="button" disabled={busy} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}
           title={busy ? t('Wait for the reading to finish') : undefined}
-          className="inline-flex h-full items-center gap-1.5 rounded-full border border-gray-300 bg-white px-3.5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          className="inline-flex h-full items-center gap-1.5 rounded border border-gray-300 bg-white px-3.5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
           {t('Read again')}
           <svg viewBox="0 0 20 20" className={`h-3.5 w-3.5 text-gray-400 transition-transform ${menu ? 'rotate-180' : ''}`} fill="currentColor" aria-hidden="true">
@@ -102,7 +102,7 @@ export default function ReadAgainMenu({
           </svg>
         </button>
         {menu && (
-          <div role="menu" className="absolute right-0 z-10 mt-1 w-72 overflow-hidden rounded-xl border border-gray-200 bg-white text-sm shadow-lg">
+          <div role="menu" className="absolute right-0 z-10 mt-1 w-72 overflow-hidden rounded-lg border border-gray-200 bg-white text-sm shadow-lg">
             <button type="button" role="menuitem" disabled={!target || !page} onClick={() => choose('page')} className={item}>
               <span className="block font-medium text-gray-900">{t('Read page with AI')}</span>
               <span className="block text-xs text-gray-500">
@@ -118,7 +118,7 @@ export default function ReadAgainMenu({
       </span>
 
       {action && (
-        <div className="basis-full rounded-xl border border-gray-200 bg-gray-50 p-3 text-left">
+        <div className="basis-full rounded-lg border border-gray-200 bg-gray-50 p-3 text-left">
           <p className="text-sm font-medium text-gray-900">{action === 'page' ? t('Read page {n} with AI', { n: position }) : t('Read whole document')}</p>
           <p className="mt-1 text-sm text-gray-700">
             {action === 'page'
@@ -140,7 +140,7 @@ export default function ReadAgainMenu({
           <div className="mt-3 flex gap-2">
             <button
               type="button" onClick={confirm} disabled={busy}
-              className="rounded-full bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+              className="rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
             >
               {action === 'page' ? t('Send and read') : t('Read document')}
             </button>

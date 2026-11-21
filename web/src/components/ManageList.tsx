@@ -54,7 +54,7 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
       {message && <p className="text-sm text-green-700 mb-3" role="status">{message}</p>}
       {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
       {shown.length === 0 ? <p className="text-sm text-gray-400">{t('Nothing matches.')}</p> : (
-        <ul className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">
+        <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">
           {shown.map(item => (
             <li key={item.key} className="group px-4 py-3">
               <div className="flex items-center justify-between gap-3">
@@ -80,7 +80,7 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
                       options={items.filter(i => i.key !== item.key).map(i => ({ value: i.name, label: i.name, hint: String(i.count) }))}
                       className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
-                    <button type="submit" disabled={busy || editing.name.trim() === '' || editing.name === item.name} className="shrink-0 bg-brand-600 text-white rounded-full px-3 py-1.5 text-sm disabled:opacity-50">{t('Save')}</button>
+                    <button type="submit" disabled={busy || editing.name.trim() === '' || editing.name === item.name} className="shrink-0 bg-brand-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">{t('Save')}</button>
                     <button type="button" onClick={() => setEditing(null)} className="shrink-0 px-2 text-sm text-gray-500">{t('Cancel')}</button>
                   </div>
                   <p className="text-xs text-gray-500 mt-1">{t('A name that is already in the list merges the two.')}</p>

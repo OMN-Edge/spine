@@ -65,17 +65,17 @@ export default function CardView({ id }: { id: string }) {
       <div className="max-w-md mx-auto px-4 py-6">
         <div className="flex justify-end gap-2 mb-4"><LanguageSwitcher /><ThemeSwitcher /></div>
         {state !== 'loading' && !card && (
-          <div className="bg-white border border-gray-200 rounded-xl p-6 text-center">
+          <div className="bg-white border border-gray-200 rounded-lg p-6 text-center">
             <p className="text-gray-900 font-medium mb-1">{t('This card is not available.')}</p>
             <p className="text-sm text-gray-500">{state === 'locked' ? t('Scan the code on the card again, or ask its owner.') : t('Its owner may have turned it off.')}</p>
           </div>
         )}
         {state === 'loading' && !card && <p className="text-center text-gray-400">{t('Loading…')}</p>}
         {card && (
-          <article className="bg-white border-2 border-red-500 rounded-xl p-5 space-y-4">
+          <article className="bg-white border-2 border-red-500 rounded-lg p-5 space-y-4">
             <header>
               <p className="text-xs font-semibold uppercase tracking-wide text-red-600">{t('Emergency card')}</p>
-              <h1 className="text-2xl text-gray-900">{card.name || t('Name not given')}</h1>
+              <h1 className="font-display text-2xl font-normal text-gray-900">{card.name || t('Name not given')}</h1>
               <p className="text-sm text-gray-600">{[card.born && `${t('Born')} ${card.born}`, card.blood_type && `${t('Blood type')} ${card.blood_type}`].filter(Boolean).join(' · ')}</p>
             </header>
             {cardIsEmpty(card) && <p className="text-gray-500">{t('Nothing is written on this card.')}</p>}

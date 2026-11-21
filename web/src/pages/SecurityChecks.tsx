@@ -17,7 +17,7 @@ type Attack = [name: string, reference: string, stops: string];
 
 function Group({ title, attacks }: { title: string; attacks: Attack[] }) {
   return (
-    <div className="rounded-2xl border border-ink/10 bg-surface p-6">
+    <div className="rounded-xl border border-ink/10 bg-surface p-6">
       <h3 className="text-lg font-medium">{title}</h3>
       <dl className="mt-4 space-y-4">
         {attacks.map(([name, reference, stops]) => (
@@ -36,7 +36,7 @@ function Group({ title, attacks }: { title: string; attacks: Attack[] }) {
 
 function Stage({ n, title, lead, items }: { n: number; title: string; lead: string; items: Array<[string, string]> }) {
   return (
-    <div className="rounded-2xl border border-ink/10 p-6">
+    <div className="rounded-xl border border-ink/10 p-6">
       <div className="flex items-baseline gap-3">
         <span className="font-display text-3xl leading-none text-accent">{n}</span>
         <h3 className="text-xl font-medium">{title}</h3>

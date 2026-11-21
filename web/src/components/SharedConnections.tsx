@@ -48,7 +48,7 @@ export function ConnectionsView({ data, id, titleOf }: { data: Connections; id: 
   return (
     <>
       {chain && (
-        <div id="section-chain" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+        <div id="section-chain" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
           <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Connected documents')}</h3>
           <ol className="border-l-2 border-gray-200 ml-1 space-y-3">
             {chain.nodes.map(n => {

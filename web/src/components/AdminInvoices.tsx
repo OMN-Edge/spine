@@ -32,7 +32,7 @@ export default function AdminInvoices() {
   return (
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Invoices')}</h2>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
       {error && <Notice kind="error">{error}</Notice>}
       {view && counts && (
         <>
@@ -46,8 +46,8 @@ export default function AdminInvoices() {
                   {row.reason && <div className="text-xs text-ink/65 break-words">{row.reason}</div>}
                   <div className="text-xs text-ink/60">{t('Tried: {n}', { n: row.attempts })} · {format.dateTime(row.at)}</div>
                 </div>
-                {row.can_retry && <button type="button" onClick={() => void act(row.ref, 'retry')} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Try again')}</button>}
-                <button type="button" onClick={() => void act(row.ref, 'settle')} className="rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Mark as done by hand')}</button>
+                {row.can_retry && <button type="button" onClick={() => void act(row.ref, 'retry')} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Try again')}</button>}
+                <button type="button" onClick={() => void act(row.ref, 'settle')} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Mark as done by hand')}</button>
               </li>
             ))}
           </ul>

@@ -20,7 +20,7 @@ export default function GuideTip({ tip, topic, className = 'mb-4', children }: {
   useEffect(() => { if (showing) guide?.shown(tip); }, [showing, tip]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!showing) return null;
   return (
-    <div role="note" className={`${className} flex gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900`}>
+    <div role="note" className={`${className} flex gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900`}>
       <svg viewBox="0 0 24 24" className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.9V16h5v-.2c0-.8.4-1.5 1-1.9A6 6 0 0 0 12 3z" />
       </svg>
@@ -75,7 +75,7 @@ export function GetStarted() {
   if (!showing) return null;
   const next = steps.findIndex(s => !s.done);
   return (
-    <section aria-label={t('Get started')} className="mb-6 rounded-xl border border-gray-200 bg-white px-4 py-3">
+    <section aria-label={t('Get started')} className="mb-6 rounded-lg border border-gray-200 bg-white px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-medium text-gray-900">{t('Get started')}</h2>
         <button type="button" onClick={() => guide?.done('checklist')} className="text-xs text-gray-400 hover:text-gray-700 hover:underline">{t('Hide')}</button>

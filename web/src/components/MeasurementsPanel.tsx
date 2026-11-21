@@ -87,7 +87,7 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
               )}
               {m.unit && <span className="text-gray-400"> {m.unit}</span>}
               {m.flag && m.flag !== 'normal' && (
-                <span className={`ml-2 px-1.5 py-0.5 rounded-full font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag}</span>
+                <span className={`ml-2 px-1.5 py-0.5 rounded font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag}</span>
               )}
             </span>
           </div>

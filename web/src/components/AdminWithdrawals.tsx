@@ -31,7 +31,7 @@ export default function AdminWithdrawals() {
   return (
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Withdrawal requests')}</h2>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
       {error && <Notice kind="error">{error}</Notice>}
       {rows && <p className="text-sm text-ink/60 mb-3">{paging.total === 0 ? t('No one has asked to withdraw.') : tn(paging.total, '{n} request is waiting.', '{n} requests are waiting.')}</p>}
       <ul className="divide-y divide-ink/10">
@@ -55,19 +55,19 @@ export default function AdminWithdrawals() {
                     <span>{sg.basis === 'unused'
                       ? t('Suggested: pay back {amount}, the whole payment, as nothing was used.', { amount: money(sg.refundMinor) })
                       : t('Suggested: pay back {amount} and keep {kept}, for {days} of {period} days.', { amount: money(sg.refundMinor), kept: money(sg.keptMinor), days: sg.days, period: sg.periodDays })}</span>
-                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, 'refund', { amount: sg.refundMinor / 100 })} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Pay back the suggested amount and end the plan')}</button>}
+                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, 'refund', { amount: sg.refundMinor / 100 })} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Pay back the suggested amount and end the plan')}</button>}
                   </div>
                 );
               })()}
               <div className="flex flex-wrap items-center gap-2">
                 {/* With nothing used the suggestion is the whole payment, which this button would pay back too. */}
-                {row.suggested?.basis !== 'unused' && <button type="button" onClick={() => void decide(row.id, 'refund')} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Refund in full and end the plan')}</button>}
-                <input aria-label={t('Amount')} inputMode="decimal" placeholder={t('Amount')} value={amounts[row.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [row.id]: e.target.value }))} className="w-24 rounded-full border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
-                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, 'refund', { amount })} className="rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
+                {row.suggested?.basis !== 'unused' && <button type="button" onClick={() => void decide(row.id, 'refund')} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Refund in full and end the plan')}</button>}
+                <input aria-label={t('Amount')} inputMode="decimal" placeholder={t('Amount')} value={amounts[row.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [row.id]: e.target.value }))} className="w-24 rounded border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
+                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, 'refund', { amount })} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <input aria-label={t('Reason for declining (the buyer is told)')} placeholder={t('Reason for declining (the buyer is told)')} value={reasons[row.id] ?? ''} onChange={e => setReasons(r => ({ ...r, [row.id]: e.target.value }))} className="flex-1 min-w-[12rem] rounded-full border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
-                <button type="button" onClick={() => void decide(row.id, 'decline', reasons[row.id]?.trim() ? { note: reasons[row.id]!.trim() } : {})} className="rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Decline')}</button>
+                <input aria-label={t('Reason for declining (the buyer is told)')} placeholder={t('Reason for declining (the buyer is told)')} value={reasons[row.id] ?? ''} onChange={e => setReasons(r => ({ ...r, [row.id]: e.target.value }))} className="flex-1 min-w-[12rem] rounded border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
+                <button type="button" onClick={() => void decide(row.id, 'decline', reasons[row.id]?.trim() ? { note: reasons[row.id]!.trim() } : {})} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Decline')}</button>
               </div>
             </li>
           );

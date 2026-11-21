@@ -47,17 +47,17 @@ export default function AdminInvoiceExport() {
       setError(err instanceof Error ? err.message : t('Could not make the summary'));
     } finally { setBusy(false); }
   };
-  const button = 'rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50';
+  const button = 'rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50';
   return (
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Monthly summary for the accountant')}</h2>
       <p className="mt-1 text-sm text-ink/60">{t('The invoices and credit notes of a month or a quarter in one document, for the accountant’s books (OMFP 2634/2015, annex 1, point 20), with the VAT by country and rate for the One Stop Shop declaration. The invoices stay the supporting documents. Only invoices Spine holds a copy of are listed.')}</p>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
         {error && <Notice kind="error">{error}</Notice>}
         <div className="flex flex-wrap items-end gap-3">
           <label className="block text-sm">
             <span className="text-ink/70">{t('Period')}</span>
-            <select value={period} onChange={e => setPeriod(e.target.value)} className="mt-1 block rounded-xl border border-ink/20 bg-surface px-3 py-2 outline-none focus:border-accent">
+            <select value={period} onChange={e => setPeriod(e.target.value)} className="mt-1 block rounded-lg border border-ink/20 bg-surface px-3 py-2 outline-none focus:border-accent">
               <optgroup label={t('Month')}>{months.map(m => <option key={m} value={m}>{format.month(m)}</option>)}</optgroup>
               <optgroup label={t('Quarter')}>{quarters.map(q => <option key={q} value={q}>{t('Quarter {n} {year}', { n: q.slice(-1), year: q.slice(0, 4) })}</option>)}</optgroup>
             </select>

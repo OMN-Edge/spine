@@ -35,7 +35,7 @@ export default function AdminCatalog() {
         <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Products')}</h2>
         {view?.environment === 'sandbox' && <span className="rounded-full border border-amber-600/40 px-2.5 py-0.5 text-xs text-amber-700">{t('Test mode')}</span>}
       </div>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
         {error && <Notice kind="error">{error}</Notice>}
         {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
         <p className="text-sm text-ink/80">{t('What is sold, and for how much. An amount is what a buyer pays, tax included.')}</p>
@@ -76,8 +76,8 @@ export default function AdminCatalog() {
   );
 }
 
-const pill = 'rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50 disabled:hover:bg-transparent';
-const primary = 'rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-50';
+const pill = 'rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50 disabled:hover:bg-transparent';
+const primary = 'rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-50';
 
 /** The three things done with the whole catalog, each one word, and a line that says what they do. */
 /** The first time here: prices are on sale at the provider (named in the environment) and the catalog holds none of them yet, so the one thing to do is bring them in. */
@@ -87,7 +87,7 @@ export function CatalogActions({ provider, adoptable, busy, firstRun: first = fa
   const { t } = useI18n();
   return (
     <div className="mt-4">
-      {first && <p className="mb-3 rounded-xl bg-honey/20 px-4 py-3 text-sm text-ink">{t('{count} prices are on sale at {provider} but not in the catalog yet. Import them to edit them here.', { count: String(adoptable), provider })}</p>}
+      {first && <p className="mb-3 rounded-lg bg-honey/20 px-4 py-3 text-sm text-ink">{t('{count} prices are on sale at {provider} but not in the catalog yet. Import them to edit them here.', { count: String(adoptable), provider })}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {adoptable > 0 && first && <button type="button" disabled={busy} onClick={onImport} className={primary} title={t('Bring in the prices already in use at {provider}', { provider })}>{t('Import ({count})', { count: String(adoptable) })}</button>}
         <button type="button" disabled={busy || !publishable} onClick={onPublish} className={first || !publishable ? pill : primary} title={t('Send the new prices to {provider}', { provider })}>{t('Publish')}</button>
@@ -118,12 +118,12 @@ export function ProductCard({ product, currency, busy, period, importable = fals
   const changes = 'changes' in outcome ? outcome.changes : [];
   const symbol = format.symbol(currency);
   return (
-    <li className="rounded-xl border border-ink/10 bg-paper/40 p-4">
+    <li className="rounded-lg border border-ink/10 bg-paper/40 p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           {renaming ? (
             <div className="flex flex-wrap items-center gap-2">
-              <input aria-label={t('Name')} value={name} onChange={e => setName(e.target.value)} maxLength={120} className="min-w-0 rounded-full border border-ink/20 bg-paper px-3 py-1 text-sm" />
+              <input aria-label={t('Name')} value={name} onChange={e => setName(e.target.value)} maxLength={120} className="min-w-0 rounded border border-ink/20 bg-paper px-3 py-1 text-sm" />
               <button type="button" disabled={busy || !name.trim() || name.trim() === product.name} onClick={() => void onRename(name.trim()).then(() => setRenaming(false))} className={primary}>{t('Save')}</button>
               <button type="button" onClick={() => { setName(product.name); setRenaming(false); }} className={pill}>{t('Cancel')}</button>
             </div>
@@ -148,8 +148,8 @@ export function ProductCard({ product, currency, busy, period, importable = fals
             <div key={p} className="rounded-lg border border-ink/10 p-3">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="uppercase tracking-wide text-ink/60">{period(p)}</span>
-                {state === 'sent' && <span className="rounded-full bg-accent/15 px-2 py-0.5 text-accent">{t('Sent')}</span>}
-                {state === 'waiting' && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-700">{t('Not sent')}</span>}
+                {state === 'sent' && <span className="rounded bg-accent/15 px-2 py-0.5 text-accent">{t('Sent')}</span>}
+                {state === 'waiting' && <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700">{t('Not sent')}</span>}
                 {state === 'none' && <span className="text-ink/50">{importable ? t('Not in the catalog yet') : t('No price')}</span>}
               </div>
               <label className="mt-2 flex items-center gap-1.5">
@@ -157,7 +157,7 @@ export function ProductCard({ product, currency, busy, period, importable = fals
                 <input
                   aria-label={t('{period} amount', { period: period(p) })} inputMode="decimal" placeholder="0.00" value={typed}
                   aria-invalid={invalid === p} onChange={e => setDraft({ ...draft, [p]: e.target.value })}
-                  className={`w-full min-w-0 rounded-full border bg-paper px-3 py-1 text-sm ${invalid === p ? 'border-red-500' : 'border-ink/20'}`}
+                  className={`w-full min-w-0 rounded border bg-paper px-3 py-1 text-sm ${invalid === p ? 'border-red-500' : 'border-ink/20'}`}
                 />
               </label>
               {invalid === p && <div className="mt-1 text-xs text-red-600">{t('Not an amount')}</div>}
