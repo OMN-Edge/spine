@@ -193,6 +193,7 @@ Every size above is arithmetic with a limit named in step 3 and in the files; me
 - **The country of a share's opener** comes from a file in the bucket that the hourly job refreshes once a day from a public download (`SPINE_GEOIP_URL`); if the download fails the older file stays, and until the first one arrives countries are unknown.
 - **A limited request costs a write.** Sign-in is the one that matters, and it is already a password hash.
 - **The reads a sealed object makes at once** (`SPINE_MAX_CONCURRENT_READS`, the hourly bytes of a share) are counted in each instance, not across them: they bound what one instance spends on one source, and `maxScale` bounds how many instances there are.
+- **Opening registration** is its own step, with its own list of what is missing and what each part would cost: [open-registration.md](open-registration.md).
 - **With domain mappings, no cache and no flood filter in front.** The built files come from your instances (the browser keeps them, they are marked immutable), and the app's own limits and `maxScale` are the only brakes. The `run.app` addresses are public. A load balancer adds a cache and Cloud Armor, and closes them.
 - **Three Google-side behaviours are the platform's and not this repository's:** the size of a request it accepts (the vault's parts and a share's copy are sent in pieces; check the limit for your region against the largest part your settings allow), the time it gives an instance to stop, and, with domain mappings, their own behaviour (Google describes them as a preview).
 

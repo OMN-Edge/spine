@@ -4,6 +4,7 @@ import { createTestUser } from './helpers/seed.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { sweepUnverified } from '../identity/index.js';
 import { resetMailer } from '../mail/index.js';
+import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 
 /**
  * SECURITY.md S-51 and S-52. Each of these routes was limited per source address and per email address only, so a spread of addresses could make
@@ -70,5 +71,35 @@ describe('the waitlist', () => {
     const codes: number[] = [];
     for (let i = 0; i < 5; i++) codes.push((await post('/api/waitlist', { email: `spread${i}@example.com` }, `10.0.4.${i + 1}`)).statusCode);
     expect(codes).toEqual([200, 200, 200, 429, 429]);
+  });
+});
+
+/**
+ * A ceiling on what the instance may spend on AI in a month (`SPINE_AI_CEILING_EUR`, docs/open-registration.md): new accounts are what a flood or a farm of sign-ups adds, each with a trial,
+ * so at the ceiling sign-ups pause until the month turns or the ceiling is raised. The accounts there are keep working within their own plans. Each call adds its estimated cost to one count for the instance.
+ */
+describe('the monthly AI ceiling', () => {
+  const saved = process.env.SPINE_AI_CEILING_EUR;
+  afterEach(() => { if (saved === undefined) delete process.env.SPINE_AI_CEILING_EUR; else process.env.SPINE_AI_CEILING_EUR = saved; });
+  const register = (i: number) => post('/api/auth/register', { email: `ceiling${i}@example.com`, auth_value: 'x'.repeat(43), keys: {} }, `10.0.3.${i + 1}`);
+  const spend = (euros: number) => getAccountsStore().usage.aiAdd(INSTANCE, instanceCostKey(new Date().toISOString().slice(0, 7)), Math.round(euros * 1e6));
+
+  it('pauses new sign-ups once the month has cost that much, and says so', async () => {
+    app = await buildTestApp({ accounts: { registration: 'open', mailPerHour: 100, signupsPerHour: 100 } });
+    process.env.SPINE_AI_CEILING_EUR = '10';
+    expect((await register(1)).statusCode).not.toBe(503);
+    await spend(10.5);
+    const paused = await register(2);
+    expect(paused.statusCode).toBe(503);
+    expect(paused.json().code).toBe('signups_paused');
+  });
+
+  it('does nothing without a ceiling, and below it', async () => {
+    app = await buildTestApp({ accounts: { registration: 'open', mailPerHour: 100, signupsPerHour: 100 } });
+    delete process.env.SPINE_AI_CEILING_EUR;
+    await spend(1000);
+    expect((await register(3)).statusCode).not.toBe(503);
+    process.env.SPINE_AI_CEILING_EUR = '5000';
+    expect((await register(4)).statusCode).not.toBe(503);
   });
 });

@@ -740,7 +740,6 @@ export interface CatalogView {
   environment?: 'sandbox' | 'production';
   canPublish?: boolean;
   currency?: string;
-  adoptable?: number;
   products?: Array<{
     id: string; name: string; description: string | null; on_sale: boolean; in_step: boolean; periods: Array<'month' | 'year' | 'once'>;
     prices: Array<{ period: 'month' | 'year' | 'once'; currency: string; amount_minor: number; version: number; sent: boolean; earlier: Array<{ version: number; amount_minor: number }> }>;
@@ -752,7 +751,7 @@ export const api = {
     get: () => req<EmergencyView>('/api/emergency'),
     save: (card: import('spine-core/emergency').CardContent) => put<EmergencyView>('/api/emergency', card),
     /** The card's allergies, conditions, medicines and notes in a second language, for the owner to correct; nothing is saved by asking. */
-    translate: (language: string) => post<{ second: NonNullable<import('spine-core/emergency').CardContent['second']> }>('/api/emergency/translate', { language }),
+    translate: (language: string) => post<{ second: NonNullable<import('spine-core/emergency').CardContent['second']>; missing: number }>('/api/emergency/translate', { language }),
     publish: () => post<EmergencyView>('/api/emergency/publish', undefined),
     unpublish: () => del<EmergencyView>('/api/emergency/publish'),
     /** The owner looked and it is still right. */
@@ -803,8 +802,8 @@ export const api = {
     dashboard: () => req<AdminDashboard>('/api/admin/dashboard'),
     /** The settings the admin page changes: what applies, where it comes from, and whether this account may change them. */
     settings: () => req<{ settings: OperatorSetting[]; can_edit: boolean }>('/api/admin/settings'),
-    /** Who the invoices are made out by, whether this account may change it, and which issuer the operator runs. */
-    seller: () => req<{ seller: InvoiceSeller | null; issuer: string | null; can_edit: boolean }>('/api/admin/seller'),
+    /** Who the invoices are made out by, whether this account may change it, and which provider numbers them (and Spine's series where it is Spine). */
+    seller: () => req<{ seller: InvoiceSeller | null; issuer: string | null; series: string | null; can_edit: boolean }>('/api/admin/seller'),
     /** The invoices and credit notes of a month (`YYYY-MM`) or a quarter (`YYYY-Qn`) as a file for the accountant (the server's `routes/admin.ts`, `billing/invoicing/journal.ts`). */
     invoiceExport: async (period: string, format: 'csv' | 'pdf'): Promise<Blob> => {
       const res = await appFetch(`/api/admin/invoices/export?period=${encodeURIComponent(period)}&format=${format}`);
@@ -847,7 +846,6 @@ export const api = {
     saveProduct: (id: string, patch: { name?: string; description?: string | null; on_sale?: boolean }) => put<{ ok: boolean }>(`/api/admin/catalog/${encodeURIComponent(id)}`, patch),
     setPrice: (id: string, period: string, amountMinor: number) => put<{ ok: boolean; version: number }>(`/api/admin/catalog/${encodeURIComponent(id)}/price`, { period, amount_minor: amountMinor }),
     publishCatalog: () => post<{ reports: Array<{ product: string; state: 'in_step' | 'published' | 'failed'; message: string | null }> }>('/api/admin/catalog/publish', {}),
-    adoptCatalog: () => post<{ adopted: number }>('/api/admin/catalog/adopt', {}),
     checkCatalog: () => post<{ differences: Array<{ product: string; period: string; currency: string; expectedMinor: number; foundMinor: number | null; message: string | null }> }>('/api/admin/catalog/check', {}),
     accounts: (page = 1) => req<Paged & { pending: Array<{ id: string; email: string; created_at: string; email_confirmed: boolean }> }>(`/api/admin/accounts?page=${page}`),
     approve: (id: string) => post<{ ok: boolean }>(`/api/admin/accounts/${encodeURIComponent(id)}/approve`, {}),
@@ -1284,11 +1282,11 @@ export const api = {
       return result;
     },
     /**
-     * Start over: every record, file and share goes, the account stays, with the new, empty vault made here (`createAccountKeys`), whose
-     * master password is the account's password from now on. Every device is signed out, this one too.
+     * Start over: every record, file and share goes, the account stays as it is, with its password and recovery kit (the vault's keys are kept, so the
+     * same password opens the emptied vault). Every device is signed out, this one too.
      */
-    wipe: async (confirm: string, fresh: { authValue: string; keys: VaultKeyPayload }) => {
-      const result = await post<{ wiped: boolean }>('/api/account/wipe', { confirm, auth_value: fresh.authValue, keys: fresh.keys });
+    wipe: async (confirm: string) => {
+      const result = await post<{ wiped: boolean }>('/api/account/wipe', { confirm });
       await clearSealedCache();
       return result;
     },

@@ -6,13 +6,13 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { topupLeft } from '../plans/addons.js';
 import { createRelayGate } from '../plans/gate.js';
+import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
   SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
 };
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const profileHeaders = { 'content-type': 'application/octet-stream', 'x-spine-kind': 'profile', 'x-spine-profile': 'profile-0001', 'x-spine-wrapped-key': 'k'.repeat(100), 'x-spine-base-seq': '0' };
@@ -107,6 +107,10 @@ describe('seats in a shared plan', () => {
       expect(await store().usage.aiUsed(payer.id, `pool:${month}`)).toBe(100 + 125 * 10);
       expect(await store().usage.aiUsed(member.id, month)).toBe(100 + 125 * 10);
       expect(await store().usage.aiUsed(payer.id, month)).toBe(0);
+      // Every call's estimated cost is also added to one count for the whole instance, which the monthly ceiling on sign-ups reads (signup-caps.test.ts).
+      const before = await store().usage.aiUsed(INSTANCE, instanceCostKey(month));
+      await gate.settle(member.id, 'extraction', 10 * 1024);
+      expect(await store().usage.aiUsed(INSTANCE, instanceCostKey(month))).toBeGreaterThan(before);
     });
 
     it('gives nobody invitation pages for a seat: a seat is not a purchase', async () => {

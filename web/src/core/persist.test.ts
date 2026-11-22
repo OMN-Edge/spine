@@ -354,6 +354,27 @@ describe('what the device keeps in the vault', () => {
     await fresh.p.ensure('/data/pages/unknown.png'); // not a file of the vault: nothing happens
   });
 
+  // A screen of page pictures asks for many files at once, and the server lets an account have a few reads open (SECURITY.md S-58): the device keeps its own asks to a few at a time,
+  // so a screen of forty large pictures is read in turn and none is refused.
+  it('fetches only a few files at once however many are asked for', async () => {
+    const { store } = fakeVault();
+    const first = await device(store);
+    await first.p.load();
+    fs.mkdirSync('/data/pages', { recursive: true });
+    const paths = Array.from({ length: 20 }, (_, i) => `/data/pages/p${i}.png`);
+    for (const [i, path] of paths.entries()) fs.writeFileSync(path, new Uint8Array([i, 1, 2]));
+    await first.p.save();
+    memory.clear();
+    let open = 0; let most = 0;
+    const slow: ObjectStore = { ...store, async get(id, kind) { open++; most = Math.max(most, open); try { await new Promise(r => setTimeout(r, 10)); return await store.get(id, kind); } finally { open--; } } };
+    const fresh = await device(slow);
+    await fresh.p.load();
+    await Promise.all(paths.map(path => fresh.p.ensure(path)));
+    expect(paths.every(path => memory.isResident(path))).toBe(true);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(6);
+  });
+
   it('does not put a fetched file over one that was written meanwhile', async () => {
     const { store } = fakeVault();
     const first = await device(store);

@@ -690,27 +690,41 @@ const TERMS_PER_CALL = 80;
 
 /**
  * The words of the emergency card (its allergies, conditions, medicines and notes) in another language, in one short call the relay counts: the owner's own texts, asked of the model once
- * when they ask for a second language, and then theirs to correct. What the model gives back is used only where it is a translation and not a ramble; a line it could not do is left out for the
- * owner to write. Null where it could not be asked (translation off, or a failure), with the reason in the log.
+ * when they ask for a second language, and then theirs to correct. What the model gives back is used only where it is a translation and not a ramble. A line it leaves out or gives back unsound is
+ * asked for again, once, alone; a line it still cannot do is left for the owner to write and counted in `missing`, so the page can say so and not show an empty box. Null where it could not be
+ * asked (translation off, or a failure), with the reason in the log.
  */
 export async function translateCardWords(
   words: { allergies: string[]; conditions: string[]; medications: string[]; notes: string },
   language: SupportedLanguage,
-): Promise<{ allergies: string[]; conditions: string[]; medications: string[]; notes: string } | 'off' | null> {
+): Promise<{ allergies: string[]; conditions: string[]; medications: string[]; notes: string; missing: number } | 'off' | null> {
   if (!translationEnabled()) return 'off';
   const ask = (list: string[], prefix: string) => list.map((text, n) => ({ id: `${prefix}${n}`, name: text }));
-  const bundle: TranslationBundle = {
-    title: null, summary: null, notes: words.notes.trim() ? words.notes : null, fields: [], doctors: [],
-    measurements: [...ask(words.allergies, 'a'), ...ask(words.conditions, 'c'), ...ask(words.medications, 'm')],
-  };
-  if (!bundle.notes && bundle.measurements.length === 0) return { allergies: [], conditions: [], medications: [], notes: '' };
+  const items = [...ask(words.allergies, 'a'), ...ask(words.conditions, 'c'), ...ask(words.medications, 'm')];
+  const wantsNotes = words.notes.trim() !== '';
+  if (!wantsNotes && items.length === 0) return { allergies: [], conditions: [], medications: [], notes: '', missing: 0 };
+  const said = new Map<string, string>();
+  let notes = '';
   try {
     const llm = getChatLlm();
-    const answer = await translatePiece(bundle, b => llm.translate(b, LANGUAGE_NAMES[language], null, { work: crypto.randomUUID(), pages: 1 }));
-    if (!answer) return null;
-    const said = new Map(answer.measurements.map(m => [m.id, m.name]));
-    const back = (list: string[], prefix: string) => list.flatMap((original, n) => { const text = said.get(`${prefix}${n}`); return text && sound(text, original) ? [text.trim()] : []; });
-    return { allergies: back(words.allergies, 'a'), conditions: back(words.conditions, 'c'), medications: back(words.medications, 'm'), notes: sound(answer.notes, words.notes) && answer.notes ? answer.notes.trim() : '' };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const todo = items.filter(item => !said.has(item.id));
+      const needNotes = wantsNotes && notes === '';
+      if (todo.length === 0 && !needNotes) break;
+      const bundle: TranslationBundle = { title: null, summary: null, notes: needNotes ? words.notes : null, fields: [], doctors: [], measurements: todo };
+      const answer = await translatePiece(bundle, b => llm.translate(b, LANGUAGE_NAMES[language], null, { work: crypto.randomUUID(), pages: 1 }));
+      if (!answer) { if (attempt === 0) return null; break; }
+      for (const m of answer.measurements) {
+        const original = todo.find(item => item.id === m.id);
+        if (original && sound(m.name, original.name)) said.set(m.id, m.name.trim());
+      }
+      if (needNotes && answer.notes && sound(answer.notes, words.notes)) notes = answer.notes.trim();
+    }
+    const back = (list: string[], prefix: string) => list.flatMap((_, n) => { const text = said.get(`${prefix}${n}`); return text ? [text] : []; });
+    return {
+      allergies: back(words.allergies, 'a'), conditions: back(words.conditions, 'c'), medications: back(words.medications, 'm'), notes,
+      missing: items.length - said.size + (wantsNotes && notes === '' ? 1 : 0),
+    };
   } catch (err) {
     logger.warn('the card could not be translated', { language, error: describeError(err) });
     return null;

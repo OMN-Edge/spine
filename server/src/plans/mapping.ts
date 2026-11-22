@@ -5,17 +5,16 @@ import type { Enabled } from '../billing/provider.js';
 import type { Addon } from './addons.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { rewardInviter } from './invitations.js';
-import { catalogProducts, configuredPrices } from './products.js';
+import { catalogProducts } from './products.js';
 
 /**
  * What Spine's prices are for: the plan a subscription's prices say it is (the family plan or Essential if one of its prices is there, else Premium), what a payment bought once
- * (the page top-up), and which price is the founding one. A price is known by the product it belongs to: the ones the operator named in the environment, and every version the
+ * (the page top-up), and which price is the founding one. A price is known by the product it belongs to: every version the
  * catalog has sent (`products.ts`), so a subscription on a price the catalog has since replaced is still the plan it was bought as. The billing code asks through the interface and
  * names none of this.
  */
 export function spinePlans(config: Enabled, catalog: Map<string, string> = new Map()): Omit<PlanMapping, 'addonOf'> & { addonOf(priceIds: string[]): Addon | null } {
-  const productOf = new Map(catalog);
-  for (const f of configuredPrices(config)) if (!productOf.has(f.providerPriceId)) productOf.set(f.providerPriceId, f.productId);
+  const productOf = catalog;
   const has = (priceIds: string[], product: string) => priceIds.some(id => productOf.get(id) === product);
   return {
     planOf: priceIds => (has(priceIds, 'family') ? 'family' : has(priceIds, 'essential') ? 'essential' : 'premium'),

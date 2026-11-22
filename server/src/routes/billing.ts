@@ -8,7 +8,7 @@ import { loadPrices } from '../billing/catalog.js';
 import { billingProvider, MANAGE_ACTIONS, type Buyer, type ManageAction } from '../billing/provider.js';
 import { applyProviderEvent, type Outcome } from 'spine-billing/events.js';
 import { plansFor } from '../plans/mapping.js';
-import { withCatalog } from '../plans/products.js';
+import { withCatalog, type Priced } from '../plans/products.js';
 import { vaultBytesFor, liveSharesFor } from '../plans/entitlements.js';
 import { importGrant, pagesAllowed } from '../plans/carry.js';
 import { TOTALS, totalKey } from '../plans/totals.js';
@@ -27,8 +27,8 @@ import { grantOnce, mayBuy, topupLeft, type Addon } from '../plans/addons.js';
 import { currentOperator } from '../operator.js';
 import { pageInfo, pagingOf } from './paging.js';
 
-/** The billing configuration with the catalog's prices in place of the environment's where it has them (`plans/products.ts`): what the pricing page shows and a checkout charges. */
-async function pricesConfig(): Promise<ReturnType<typeof loadBillingConfig>> {
+/** The billing configuration with what the operator's catalog has on sale (`plans/products.ts`): what the pricing page shows and a checkout charges. */
+async function pricesConfig(): Promise<Priced | { enabled: false }> {
   const config = loadBillingConfig();
   return config.enabled ? withCatalog(config) : config;
 }
@@ -254,7 +254,7 @@ export async function billingRoutes(app: FastifyInstance) {
     }
   });
 
-  // The PDF of an invoice Spine made itself (`SPINE_INVOICING_PROVIDER=efactura`), or of the copy it kept of one a service issued, at a link that the account's own request for it signed and that ends in ten minutes: a link carries no cookie.
+  // The PDF of an invoice Spine made itself (`SPINE_INVOICING_PROVIDER=spine`), or of the copy it kept of one a service issued, at a link that the account's own request for it signed and that ends in ten minutes: a link carries no cookie.
   app.get<{ Params: { id: string }; Querystring: { t?: string } }>(`${PDF_PATH}/:id`, { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const efactura = efacturaFromSettings();
     const { id } = req.params;
@@ -306,6 +306,7 @@ export async function billingRoutes(app: FastifyInstance) {
     // The founding price goes to the first places on the yearly plan; it is locked for as long as the subscription runs.
     const founding = plan === 'premium' && interval === 'year' && (await store.billing.foundingHeld()) < FOUNDING_LIMIT;
     const price = plan === 'family' ? config.family![interval] : plan === 'essential' ? config.essential![interval] : founding ? config.prices.founding : interval === 'year' ? config.prices.year : config.prices.month;
+    if (!price) return reply.status(400).send({ error: 'this is not sold here', code: 'plan_not_offered' });
     const buyer = await buyerOf(req.userId);
     if (needsDetails(config) && !buyer?.hasDetails) return reply.status(409).send({ error: 'the billing details are needed first', code: 'billing_details_required' });
     try {

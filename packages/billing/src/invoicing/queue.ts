@@ -10,7 +10,7 @@ import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice
  * reading the sale from the provider again whenever it is tried: at once after the event, and every hour by the job until it is done. So a failure of the service, or
  * of this server between the payment and the invoice, delays an invoice and loses none, and nothing of the buyer is kept here.
  */
-/** What the queue needs of the application's invoicing settings: the VAT the operator charges in an invoice's lines, whether the issuer mails the buyer, and whether the invoice is then sent to e-Factura. */
+/** What the queue needs of the application's invoicing settings: the VAT the operator charges in an invoice's lines, whether the application tells the buyer (its own mail, never the issuer's), and whether the invoice is then sent to e-Factura. */
 export interface InvoicingSettings { vatPercent: number; mail: boolean; efactura: boolean }
 
 /** The VAT an invoice to a buyer in a country, dated a day, carries: percent and the class of a line with none (`spine-anaf`, `vat.ts`). */
@@ -33,7 +33,7 @@ export interface InvoicingContext {
   readSale: (ref: string) => Promise<Sale>;
   /** Where the invoice's VAT is the buyer's own (the buyer's country and the company's registration), the percent to put on each line, by the day the invoice is dated (the day of the payment, never after today); absent, `config.vatPercent` stands. Spine's own e-Factura link decides it itself, when it makes the invoice. */
   vat?: VatFor;
-  /** Told once when a document is made (an invoice, or a credit note for a refund), where the issuer sends the buyer nothing itself; a failure is the host's to log, never the invoice's. */
+  /** Told once when a document is made (an invoice, or a credit note for a refund), where the settings say the application tells the buyer; a failure is the host's to log, never the invoice's. */
   made?: (document: { ref: string; userId: string | null; number: string; credit: boolean }) => Promise<void>;
   /** Told once when a document is made, with what it was made from (`draft`, for an invoice) or whose it reverses (`reverses`, the payment's reference, for a credit note) and the number the issuer gave it, so the host can keep the document as a person reads it. A failure is the host's to log, never the invoice's. */
   keep?: (document: { ref: string; credit: boolean; draft: InvoiceDraft | null; reverses: string | null; issued: IssuedInvoice }) => Promise<void>;
@@ -43,7 +43,7 @@ export interface InvoicingContext {
 /** An invoice's lines: what was paid for, with the VAT the operator charges in it. */
 export function draftOf(ref: string, sale: Sale, config: InvoicingSettings): InvoiceDraft {
   return {
-    id: ref, paidAt: sale.paidAt, currency: sale.currency, buyer: sale.buyer, sendEmail: config.mail,
+    id: ref, paidAt: sale.paidAt, currency: sale.currency, buyer: sale.buyer, sendEmail: false,
     lines: sale.lines.map(l => ({ name: l.name, amountMinor: l.amountMinor, quantity: l.quantity, vatPercent: config.vatPercent })),
   };
 }
@@ -113,7 +113,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, next_attempt_at: now().toISOString(), ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
     await store.metrics.bump('invoice_issued', now().toISOString().slice(0, 10));
     if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? ref.slice('storno:'.length) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: err instanceof Error ? err.message : String(err) }));
-    if (!ctx.config.mail && ctx.made) await ctx.made({ ref, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref) }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
+    if (ctx.config.mail && ctx.made) await ctx.made({ ref, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref) }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
     if (next === 'done') return 'done';
     current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number };
   }

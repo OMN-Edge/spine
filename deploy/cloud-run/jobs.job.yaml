@@ -26,6 +26,8 @@ spec:
                   memory: 512Mi
               env:
                 - { name: SPINE_DOMAIN, value: spinevault.eu }
+                # The hourly job tries again the invoices that did not finish: the same invoicing provider as the app (its key and series are in the operator's own settings).
+                - { name: SPINE_INVOICING_PROVIDER, value: billyou }
                 - { name: SPINE_STORE, value: postgres }
                 - { name: SPINE_OBJECTS, value: gcs }
                 - { name: SPINE_GCS_BUCKET, value: BUCKET }

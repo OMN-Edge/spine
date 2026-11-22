@@ -13,6 +13,8 @@ import { changeSeller } from '../billing/invoicing/seller.js';
 import { topupLeft } from '../plans/addons.js';
 import { REWARD_PAGES } from '../plans/invitations.js';
 import { loadConfig } from '../config.js';
+import { withCatalog } from '../plans/products.js';
+import { setSale, PREMIUM_SALE, ESSENTIAL_SALE, FAMILY_SALE, TOPUP_SALE } from './helpers/catalog.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { logger } from 'spine-core/logger.js';
 
@@ -21,7 +23,6 @@ const SECRET = 'whsec_test_secret_for_the_webhook';
 const KEY = ['sk', 'test', 'billing'].join('_');
 const BILLING = {
   SPINE_BILLING: 'on', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: SECRET,
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
 };
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 /** What Stripe says about each price (in the lowest unit); the tests write no price into the code under test, so these are all there is. */
@@ -113,8 +114,11 @@ describe('plans and payment', () => {
   beforeAll(async () => {
     app = await buildTestApp();
     cookie = await loginSession(app);
+    await setSale();
   });
-  afterEach(() => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); });
+  // what is on sale is the catalog's, which outlives a test: Premium is the baseline and a test that sells more says so
+  afterEach(async () => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); await setSale(); });
+  const priced = async () => withCatalog(loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>);
 
   const get = (url: string, headers: Record<string, string> = { cookie }) => app.inject({ method: 'GET', url, headers });
   const hook = (body: string, signature = sign(body)) => app.inject({ method: 'POST', url: '/api/billing/webhook', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, payload: body });
@@ -131,11 +135,18 @@ describe('plans and payment', () => {
       expect(loadBillingConfig({})).toEqual({ enabled: false });
       expect(() => loadBillingConfig({ SPINE_BILLING: 'on' })).toThrow(/STRIPE_SECRET_KEY/);
       expect(() => loadBillingConfig({ ...BILLING, STRIPE_SECRET_KEY: 'not-a-key' })).toThrow(/STRIPE_SECRET_KEY must be/);
-      expect(loadBillingConfig(BILLING)).toMatchObject({ enabled: true, environment: 'sandbox', prices: { founding: 'pri_founding' } });
+      expect(loadBillingConfig(BILLING)).toMatchObject({ enabled: true, environment: 'sandbox' });
+    });
+
+    it('name no price: what is in the environment sells nothing, and an empty catalog has nothing on sale', async () => {
+      Object.assign(process.env, BILLING, { SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding' });
+      await setSale({});
+      expect((await priced()).prices).toEqual({ year: null, month: null, founding: null });
+      expect((await get('/api/pricing', {})).json()).toMatchObject({ enabled: true, prices: null });
     });
 
     it('do not go with a private instance, which has no plans to buy', () => {
-      const base = { SESSION_SECRET: 'x'.repeat(40), ...BILLING };
+      const base = { SESSION_SECRET: 'x'.repeat(40), ...BILLING, SPINE_INVOICING_PROVIDER: 'billyou', BILLYOU_API_KEY: 'k', BILLYOU_SERIES_ID: 's1' };
       expect(() => loadConfig({ ...base, SPINE_INSTANCE: 'private' })).toThrow(/does not go with SPINE_INSTANCE=private/);
       expect(loadConfig(base).billing.enabled).toBe(true);
     });
@@ -177,7 +188,7 @@ describe('plans and payment', () => {
       const body = (await get('/api/pricing', {})).json();
       expect(body).toMatchObject({ enabled: true, prices: null });
       expect(JSON.stringify(body)).not.toMatch(/\d+\.\d\d/);
-      expect(await loadPrices(loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>)).toBeNull();
+      expect(await loadPrices(await priced())).toBeNull();
     });
 
     it('puts an account past its trial on the free plan, with the free plan’s limits', async () => {
@@ -725,24 +736,25 @@ describe('plans and payment', () => {
   });
 
   describe('the Essential plan', () => {
-    const ESSENTIAL = { SPINE_STRIPE_PRICE_ESSENTIAL_YEAR: 'pri_essential_year', SPINE_STRIPE_PRICE_ESSENTIAL_MONTH: 'pri_essential_month' };
 
-    it('is sold only when both its prices are named', () => {
-      expect(loadBillingConfig(BILLING)).toMatchObject({ essential: null });
-      expect(loadBillingConfig({ ...BILLING, ...ESSENTIAL })).toMatchObject({ essential: { year: 'pri_essential_year', month: 'pri_essential_month' } });
-      expect(() => loadBillingConfig({ ...BILLING, SPINE_STRIPE_PRICE_ESSENTIAL_MONTH: 'pri_essential_month' })).toThrow(/both SPINE_STRIPE_PRICE_ESSENTIAL_YEAR and SPINE_STRIPE_PRICE_ESSENTIAL_MONTH/);
+    it('is sold only when the catalog has both its prices on sale', async () => {
+      expect(await priced()).toMatchObject({ essential: null });
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
+      expect(await priced()).toMatchObject({ essential: { year: 'pri_essential_year', month: 'pri_essential_month' } });
+      await setSale();
+      expect(await priced()).toMatchObject({ essential: null });
     });
 
     it('is shown at the amounts Stripe gives, a yearly one and a monthly one', async () => {
       on();
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       stripe();
       expect((await get('/api/pricing', {})).json()).toMatchObject({ essential: true, prices: { essential: { year: 24.9, month: 2.49 } } });
     });
 
     it('is refused a price that is not a yearly and a monthly one, or in another currency', async () => {
       on();
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       stripe({ ...CATALOG, pri_essential_month: { amount: '249', interval: 'year' } });
       expect((await get('/api/pricing', {})).json().prices).toBeNull();
       resetCatalog();
@@ -758,7 +770,7 @@ describe('plans and payment', () => {
         return reply({ active: true, unit_amount: Number(price.amount), currency: 'eur', recurring: price.interval ? { interval: price.interval } : null });
       });
       vi.stubGlobal('fetch', fetchMock);
-      const config = loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>;
+      const config = await priced();
       await Promise.all(Array.from({ length: 30 }, () => loadPrices(config)));
       // The three prices of Premium and its founding place, once, not thirty times.
       expect(fetchMock.mock.calls.length).toBe(3);
@@ -767,7 +779,7 @@ describe('plans and payment', () => {
     it('keeps the last prices it had while Stripe is out, and asks again after a while', async () => {
       on();
       stripe();
-      const config = loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>;
+      const config = await priced();
       const first = await loadPrices(config, 1_000_000);
       expect(first).toMatchObject({ premium: { year: 49 } });
       vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
@@ -786,14 +798,14 @@ describe('plans and payment', () => {
       // From an address of its own: the checkout is limited to ten a minute for each, and the other tests of this file use up the test client's.
       const ask = (interval: string) => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: who }, remoteAddress: '10.9.9.9', payload: { plan: 'essential', interval } });
       expect((await ask('year')).statusCode).toBe(400);
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       expect((await ask('month')).statusCode).toBe(200);
       expect(api.checkouts().map(f => f.get('line_items[0][price]'))).toEqual(['pri_essential_month']);
     });
 
     it('is the plan a subscription to its prices gives', async () => {
       on();
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       const user = await createTestUser('essential-payer@spine.test', { createdAt: LONG_AGO });
       const res = await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_ess', items: [{ price: { id: 'pri_essential_month' } }], billing_cycle: { interval: 'month' } })));
       expect(res.statusCode).toBe(200);
@@ -803,7 +815,6 @@ describe('plans and payment', () => {
   });
 
   describe('what is bought once', () => {
-    const ADDONS = { SPINE_STRIPE_PRICE_TOPUP_PAGES: 'pri_topup' };
     // A completed checkout's line items are asked of Stripe.
     beforeEach(() => { stripe(); });
     const gate = () => createRelayGate(() => getAccountsStore());
@@ -822,7 +833,7 @@ describe('plans and payment', () => {
       const free = await granted('addon-view-free@spine.test', null);
       const who = await loginAs(app, free.email, free.password);
       expect((await get('/api/billing', { cookie: who })).json().addons).toMatchObject({ page_topup: { buyable: false } });
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       resetCatalog();
       const view = (await get('/api/billing', { cookie: who })).json();
       expect(view.addons).toMatchObject({ page_topup: { buyable: false, pages_left: 0 } });
@@ -834,7 +845,7 @@ describe('plans and payment', () => {
 
     it('opens a checkout for the top-up only for the plans that add by the month, and only where it is sold', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const api = stripe();
       const free = await granted('addon-buy-free@spine.test', null);
       const premium = await granted('addon-buy-premium@spine.test', 'premium');
@@ -843,13 +854,13 @@ describe('plans and payment', () => {
       expect((await ask(premium, 'page_topup', '10.9.9.21')).statusCode).toBe(200);
       expect((await ask(premium, 'translation_pack', '10.9.9.21')).statusCode).toBe(400);
       expect(api.checkouts().map(f => [f.get('line_items[0][price]'), f.get('metadata[addon]')])).toEqual([['pri_topup', 'page_topup']]);
-      Object.assign(process.env, { SPINE_STRIPE_PRICE_TOPUP_PAGES: '' });
+      await setSale();
       expect((await ask(premium, 'page_topup', '10.9.9.22')).statusCode).toBe(400);
     });
 
     it('applies a purchase once even when Stripe tells of it twice at the same moment', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const user = await granted('addon-race@spine.test', 'premium');
       const answers = await Promise.all([bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race')]);
       expect(answers.map(r => r.statusCode)).toEqual([200, 200, 200]);
@@ -858,7 +869,7 @@ describe('plans and payment', () => {
 
     it('adds 250 pages once the month’s are used, and they last past the month', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const user = await granted('addon-topup@spine.test', 'essential');
       const month = new Date().toISOString().slice(0, 7);
       await store().usage.aiAdd(user.id, `${month}:pages`, 15);
@@ -881,7 +892,7 @@ describe('plans and payment', () => {
 
     it('is applied to the account the payment names, never to one that is gone or unnamed', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       expect((await bought('no-such-account', 'pri_topup', 'txn_nobody')).statusCode).toBe(200);
       const body = eventBody('transaction.completed', { id: 'txn_unnamed', status: 'completed', items: [{ price: { id: 'pri_topup' } }] });
       expect((await hook(body)).statusCode).toBe(200);
@@ -889,12 +900,13 @@ describe('plans and payment', () => {
   });
 
   describe('the family plan', () => {
-    const FAMILY = { SPINE_STRIPE_PRICE_FAMILY_YEAR: 'pri_family_year', SPINE_STRIPE_PRICE_FAMILY_MONTH: 'pri_family_month' };
 
-    it('is sold only when both its prices are named', () => {
-      expect(loadBillingConfig(BILLING)).toMatchObject({ family: null });
-      expect(loadBillingConfig({ ...BILLING, ...FAMILY })).toMatchObject({ family: { year: 'pri_family_year', month: 'pri_family_month' } });
-      expect(() => loadBillingConfig({ ...BILLING, SPINE_STRIPE_PRICE_FAMILY_YEAR: 'pri_family_year' })).toThrow(/both SPINE_STRIPE_PRICE_FAMILY_YEAR and SPINE_STRIPE_PRICE_FAMILY_MONTH/);
+    it('is sold only when the catalog has both its prices on sale', async () => {
+      expect(await priced()).toMatchObject({ family: null });
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
+      expect(await priced()).toMatchObject({ family: { year: 'pri_family_year', month: 'pri_family_month' } });
+      await setSale();
+      expect(await priced()).toMatchObject({ family: null });
     });
 
     it('is offered on the pricing page and the account page only where it is sold', async () => {
@@ -902,7 +914,7 @@ describe('plans and payment', () => {
       stripe();
       expect((await get('/api/pricing', {})).json()).toMatchObject({ family: false });
       expect((await get('/api/pricing', {})).json().prices.family).toBeUndefined();
-      Object.assign(process.env, FAMILY);
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       resetCatalog();
       expect((await get('/api/pricing', {})).json()).toMatchObject({ family: true, prices: { family: { year: 89, month: 8.99 } } });
       expect((await get('/api/billing')).json()).toMatchObject({ family: true, people: { limit: 6 } });
@@ -917,7 +929,7 @@ describe('plans and payment', () => {
       const refused = await ask('family', 'year');
       expect(refused.statusCode).toBe(400);
       expect(refused.json().code).toBe('plan_not_offered');
-      Object.assign(process.env, FAMILY);
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       expect((await ask('family', 'year')).statusCode).toBe(200);
       expect((await ask('family', 'month')).statusCode).toBe(200);
       expect(api.checkouts().map(f => f.get('line_items[0][price]'))).toEqual(['pri_family_year', 'pri_family_month']);
@@ -925,7 +937,7 @@ describe('plans and payment', () => {
 
     it('is the plan a subscription to its prices gives, with six people and others let in', async () => {
       on();
-      Object.assign(process.env, FAMILY);
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       const user = await createTestUser('family-payer@spine.test', { createdAt: LONG_AGO });
       expect((await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_family', items: [{ price: { id: 'pri_family_year' } }] })))).statusCode).toBe(200);
       expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ plan: 'family', founding: false });

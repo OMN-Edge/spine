@@ -3,7 +3,7 @@ import { BYTES_PER_PAGE, CHAT_MESSAGE, PAGE, TRANSLATED_PAGE, linkKey, meterKey,
 import { standingOf, type Standing } from './seat.js';
 import { fairUseOf, syncFairUse, type FairUse } from './fair-use.js';
 import { windowMonths } from './window.js';
-import { FAMILY_OF, costKey, microEuros, tokenKey } from './cost.js';
+import { FAMILY_OF, INSTANCE, costKey, instanceCostKey, microEuros, tokenKey } from './cost.js';
 import { watchAccount } from './watch.js';
 import { importGrant, pagesAllowed } from './carry.js';
 import { totalKey } from './totals.js';
@@ -220,6 +220,8 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       const family = FAMILY_OF[task];
       await store().usage.aiAdd(who.userId, costKey(family, month), micro);
       await store().usage.aiAdd(who.userId, tokenKey(family, month), tokens);
+      // And in one count for the instance: what the monthly ceiling on sign-ups reads (`SPINE_AI_CEILING_EUR`, routes/accounts.ts), without adding up every account.
+      await store().usage.aiAdd(INSTANCE, instanceCostKey(month), micro);
       void watchAccount(store(), who.userId, standing, now()).catch(() => undefined);
     },
   };

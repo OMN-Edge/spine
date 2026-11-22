@@ -107,7 +107,7 @@ export interface ProviderCatalog {
 
 /**
  * A payment provider, as far as Spine uses one: the server holds which plan an account has and never a card. One provider is active at a time
- * (`SPINE_BILLING_PROVIDER`); an account's own row says who bills it, so subscriptions made under another keep working.
+ * (`SPINE_PAYMENT_PROVIDER`); an account's own row says who bills it, so subscriptions made under another keep working.
  */
 export interface BillingProvider {
   readonly id: ProviderId;

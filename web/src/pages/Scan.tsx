@@ -5,7 +5,7 @@ import CornerEditor from '../scan/CornerEditor';
 import { defaultQuad, detectDocument } from '../scan/detect';
 import { firstLook, madeOnScreen } from '../scan/route';
 import type { Quad } from '../scan/image';
-import { loadRaster, processPage, type Loaded, type PageFilter } from '../scan/process';
+import { loadRaster, PageTooSmallError, processPage, type Loaded, type PageFilter } from '../scan/process';
 import { useChat } from '../components/ChatProvider';
 import { Combobox } from '../components/Combobox';
 import { useI18n } from '../i18n';
@@ -72,7 +72,7 @@ export default function Scan() {
       }
       setStill({ raw, url: URL.createObjectURL(raw), loaded, quad, replaces });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not open the picture.'));
+      setError(err instanceof PageTooSmallError ? t('The page came out too small. Move the corners so they cover the whole page.') : err instanceof Error ? err.message : t('Could not open the picture.'));
     } finally {
       setBusy('');
     }
@@ -129,7 +129,7 @@ export default function Scan() {
       URL.revokeObjectURL(still.url);
       setStill(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not straighten the page. Move the corners onto the page and try again.'));
+      setError(err instanceof PageTooSmallError ? t('The page came out too small. Move the corners so they cover the whole page.') : err instanceof Error ? err.message : t('Could not straighten the page. Move the corners onto the page and try again.'));
     } finally {
       setBusy('');
     }

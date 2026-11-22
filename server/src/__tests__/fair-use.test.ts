@@ -20,7 +20,6 @@ import { resetMailer, type MailMessage } from '../mail/index.js';
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
   SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
 };
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
 const GB = 1024 ** 3;

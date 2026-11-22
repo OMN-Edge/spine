@@ -144,6 +144,27 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     await two.close();
   });
 
+  // A page of an upload is a large sealed object, and a screen asks for many at once: the server lets an account have a few reads open (SECURITY.md S-58) and refuses the rest with
+  // "try again in a moment". That is asked again, not given up on: given up on, the picture was left as an empty frame until the page was reloaded.
+  it('asks again for a sealed object the server would not read just then, and gets it', async () => {
+    const f = browser();
+    const { masterKey } = await signIn(f);
+    const session = await VaultSession.open(masterKey!, f);
+    const [{ id: profile }] = await session.loadProfiles();
+    const seq = await session.put(profile, 'blob', 'blob-00000007', new TextEncoder().encode('a page picture'));
+    const { readSlots } = await import('../../../server/src/read-slots.js');
+    const held = readSlots.acquireAll(`vault:${userId}`);
+    expect(held).toBeGreaterThan(0);
+    // The reads are refused while every slot is taken, and go through as soon as one is free.
+    let freed = false;
+    const free = () => { if (!freed) { freed = true; readSlots.releaseAll(`vault:${userId}`, held); } };
+    const timer = setTimeout(free, 700);
+    try {
+      const got = await session.get('blob-00000007', 'blob');
+      expect(new TextDecoder().decode(got.plaintext)).toBe('a page picture');
+    } finally { clearTimeout(timer); free(); await session.remove('blob-00000007', seq); await session.close(); }
+  });
+
   it('keeps a copy of what it fetched on the device and reads from it; a copy that does not open is not trusted', async () => {
     const f = browser();
     const requests: string[] = [];
@@ -508,4 +529,5 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     await expect(openObject(oldKey, 'bundle', 'bundle-two-guardians', body, meta.wrapped_key)).rejects.toBeInstanceOf(OpenError);
     for (const s of [parent, aSession, bSession]) await s.close();
   });
+
 });

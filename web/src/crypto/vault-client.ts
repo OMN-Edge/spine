@@ -82,6 +82,14 @@ async function fail(res: Response): Promise<never> {
   throw Object.assign(new Error(body.error ?? `request failed (${res.status})`), { status: res.status, code: body.code });
 }
 
+/**
+ * A read the server would not take just then: an account may have a few reads of sealed objects open at once (SECURITY.md S-58) and the rest are told to try again in a moment. A screen of
+ * large page pictures asks for many together, so this is asked again, a few times, a little later each time, with a little chance in it so the asks do not all come back together.
+ */
+const READ_RETRIES = 8;
+const readRetryDelay = (attempt: number): number => Math.min(3000, 200 * 2 ** attempt) * (0.5 + Math.random());
+const refusedForNow = (res: Response): boolean => res.status === 429;
+
 const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 /** What a sign-in needs from the server before it can start. */
@@ -322,7 +330,11 @@ export class VaultSession {
   private async fetchObject(id: string, starting = false): Promise<{ body: Uint8Array; wrappedKey: string; seq: number; profileId: string }> {
     const started = starting ? undefined : this.inflight.get(id);
     if (started) { this.inflight.delete(id); return started; }
-    const res = await this.f(`${this.base}/objects/${encodeURIComponent(id)}`);
+    let res = await this.f(`${this.base}/objects/${encodeURIComponent(id)}`);
+    for (let attempt = 0; attempt < READ_RETRIES && refusedForNow(res); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, readRetryDelay(attempt)));
+      res = await this.f(`${this.base}/objects/${encodeURIComponent(id)}`);
+    }
     if (!res.ok) return fail(res);
     return {
       body: new Uint8Array(await res.arrayBuffer()),

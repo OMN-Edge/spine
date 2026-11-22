@@ -30,3 +30,7 @@ export function microEuros(inBytes: number, outBytes: number): { tokens: number;
 /** The keys an account's estimated cost and tokens are counted under (`ai_usage.period`), by the month and the kind of work. */
 export const costKey = (family: Family, month: string): string => `${month}:cost:${family}`;
 export const tokenKey = (family: Family, month: string): string => `${month}:tokens:${family}`;
+
+/** The account id the whole instance's estimated cost of a month is counted under (`ai_usage.user_id`, which holds no foreign key): one count for all, beside each account's own. */
+export const INSTANCE = '__instance__';
+export const instanceCostKey = (month: string): string => `${month}:cost:all`;

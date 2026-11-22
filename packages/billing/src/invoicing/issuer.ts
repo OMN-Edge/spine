@@ -27,7 +27,7 @@ export interface InvoiceDraft {
     taxId?: string;
   };
   lines: InvoiceLine[];
-  /** Sent to the buyer by the issuer's own mail, with the invoice. */
+  /** Sent to the buyer by the issuer's own mail, with the invoice. Spine tells the buyer itself and sets this false; it stays for an issuer whose service mails. */
   sendEmail: boolean;
 }
 

@@ -10,7 +10,7 @@ import { changeSetting, operatorSettings } from '../operator-settings.js';
 import { changeFairUse, fairUseSections } from '../plans/fair-use-admin.js';
 import { syncFairUse } from '../plans/fair-use.js';
 import { pageInfo, pagingOf } from './paging.js';
-import { efacturaFromSettings, retryInvoice, settleInvoice } from '../billing/invoicing/queue.js';
+import { anafFromSettings, retryInvoice, settleInvoice } from '../billing/invoicing/queue.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { withdrawalAcceptedMail, withdrawalDeclinedMail } from '../billing/withdrawal-mail.js';
@@ -89,11 +89,11 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     return done.ok ? reply.send({ ok: true }) : reply.status(409).send({ error: done.error });
   });
 
-  // Spine's own link to ANAF's e-Factura (`SPINE_INVOICING_PROVIDER=efactura`, docs/efactura.md): whether the operator has authorised it, until when, and the newest documents with ANAF's word on each.
+  // Spine's own link to ANAF's e-Factura (`SPINE_INVOICING_PROVIDER=spine` with `SPINE_EFACTURA=on`, docs/efactura.md): whether the operator has authorised it, until when, and the newest documents with ANAF's word on each.
   // The operator starts the authorisation here and finishes it in a browser that holds the certificate; ANAF sends the browser back to the callback, which has no session to rely on (the
   // cookie is SameSite=strict and the redirect comes from another site), so what it checks is the one-time `state` that only a recently typed password could have asked for.
   app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/efactura', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
-    const efactura = efacturaFromSettings();
+    const efactura = anafFromSettings();
     if (!efactura) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
     const paging = pagingOf(req.query);
     const [status, documents, total] = await Promise.all([efactura.link.status(), getAccountsStore().billing.efacturaDocuments(paging.limit, paging.offset), getAccountsStore().billing.efacturaDocumentCount()]);
@@ -106,7 +106,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   });
   // An invoice as the Ministry's own converter draws it from the XML ANAF takes, for the operator to compare with Spine's (`GET /api/billing/invoice-pdf/:id` is the buyer's). The service is public; it needs nothing from ANAF.
   app.get<{ Params: { id: string } }>('/api/admin/efactura/:id/anaf-pdf', { preHandler: [requireAuth, onlyReaders], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const efactura = efacturaFromSettings();
+    const efactura = anafFromSettings();
     if (!efactura) return reply.status(404).send({ error: 'e-Factura is not on here' });
     try {
       return reply.header('Cache-Control', 'private, no-store').header('Content-Type', 'application/pdf').header('Content-Disposition', 'inline; filename="anaf-view.pdf"').send(await efactura.issuer.pdfByAnaf(req.params.id));
@@ -115,20 +115,20 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     }
   });
   app.post('/api/admin/efactura/authorise', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (_req, reply) => {
-    const efactura = efacturaFromSettings();
+    const efactura = anafFromSettings();
     if (!efactura) return reply.status(404).send({ error: 'e-Factura is not on here' });
     return reply.header('Cache-Control', 'no-store').send({ url: await efactura.link.authorisationUrl() });
   });
   // ANAF's test service for the token: whether the authorisation is accepted, with nothing sent to e-Factura. An administrator's, since it uses the operator's token.
   app.post('/api/admin/efactura/test', { preHandler: [requireAuth, onlyAdmins], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (_req, reply) => {
-    const efactura = efacturaFromSettings();
+    const efactura = anafFromSettings();
     if (!efactura) return reply.status(404).send({ error: 'e-Factura is not on here' });
     return reply.header('Cache-Control', 'no-store').send(await efactura.link.hello());
   });
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>('/api/admin/efactura/callback', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { code, state } = req.query;
     const back = (outcome: 'ok' | 'error') => reply.header('Cache-Control', 'no-store').redirect(`/admin/invoices?efactura=${outcome}`);
-    const efactura = efacturaFromSettings();
+    const efactura = anafFromSettings();
     if (!efactura || typeof code !== 'string' || typeof state !== 'string' || code.length > 2000 || state.length > 200) return back('error');
     try {
       await efactura.link.complete(code, state);
@@ -218,8 +218,9 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   app.get('/api/admin/seller', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
     const user = await getAccountsStore().users.findById(req.userId);
     let issuer: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
-    return reply.header('Cache-Control', 'no-store').send({ seller: await sellerOf(getAccountsStore()), issuer, can_edit: !!user && admins().has(user.email.toLowerCase()) });
+    let series: string | null = null;
+    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; series = config.enabled && config.issuer === 'spine' ? config.direct.series : null; } catch { issuer = null; }
+    return reply.header('Cache-Control', 'no-store').send({ seller: await sellerOf(getAccountsStore()), issuer, series, can_edit: !!user && admins().has(user.email.toLowerCase()) });
   });
   app.put<{ Body: unknown }>('/api/admin/seller', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
     const problem = await changeSeller(getAccountsStore(), req.body, new Date().toISOString());
@@ -254,12 +255,12 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     let issuer: string | null = null;
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
     const seller = await sellerOf(getAccountsStore());
-    return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'efactura', can_edit: !!user && admins().has(user.email.toLowerCase()) });
+    return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: !!user && admins().has(user.email.toLowerCase()) });
   });
   app.put<{ Body: unknown }>('/api/admin/vat', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
     let issuer: string | null = null;
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
-    const problem = await changeVat(getAccountsStore(), req.body, new Date().toISOString(), { oss: issuer === 'efactura' });
+    const problem = await changeVat(getAccountsStore(), req.body, new Date().toISOString(), { oss: issuer === 'spine' });
     if (problem) return reply.status(400).send({ error: problem });
     logger.info('the VAT settings were changed', { event: 'invoice_vat', account: req.userId });
     return reply.send({ vat: await vatOf(getAccountsStore()) });

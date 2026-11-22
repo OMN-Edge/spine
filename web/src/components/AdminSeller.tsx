@@ -4,14 +4,14 @@ import { useI18n } from '../i18n';
 
 /**
  * Who the invoices are made out by, on the admin page (the server's `billing/invoicing/seller.ts` checks it): what Spine's own PDF of an invoice a service issued shows, as it was when the invoice was made.
- * An administrator edits it, the marketing role reads it. It is the one place the company is written for invoices, whether a service or Spine's own e-Factura link makes them.
+ * An administrator edits it, the marketing role reads it. It is the one place the company is written for invoices, whoever numbers them (Spine, or a service).
  */
 const EMPTY: InvoiceSeller = { name: '', cif: '', street: '', city: '', county: '', postalCode: '' };
 const EMPTY_ACCOUNT = { iban: '', bank: '', bic: '', currency: '' };
 
 export default function AdminSeller() {
   const { t } = useI18n();
-  const [loaded, setLoaded] = useState<{ seller: InvoiceSeller | null; issuer: string | null; can_edit: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<{ seller: InvoiceSeller | null; issuer: string | null; series: string | null; can_edit: boolean } | null>(null);
   const [form, setForm] = useState<InvoiceSeller>(EMPTY);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   useEffect(() => {
@@ -44,7 +44,8 @@ export default function AdminSeller() {
     <section>
       <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Seller on invoices')}</h2>
       <p className="mt-1 text-sm text-ink/60">{t('Who the invoices are made out by. Spine’s own PDF of an invoice shows this, as it was when the invoice was made.')}</p>
-      {!loaded.seller && <p className="mt-2 text-sm text-amber-700">{loaded.issuer === 'efactura' ? t('No seller saved yet: until there is one, an invoice is numbered and waits.') : t('No seller saved yet: until there is one, an invoice is read in the service’s own PDF.')}</p>}
+      {loaded.issuer && <p className="mt-2 text-sm text-ink/70">{loaded.issuer === 'billyou' ? t('Invoice numbers are managed by Billyou: its series, not set here.') : t('Invoices are numbered in Spine’s own series {series}.', { series: loaded.series ?? '' })}</p>}
+      {!loaded.seller && <p className="mt-2 text-sm text-amber-700">{loaded.issuer === 'billyou' ? t('No seller saved yet: until there is one, an invoice waits and is not made at the service.') : t('No seller saved yet: until there is one, an invoice is numbered and waits.')}</p>}
       {!canEdit && <p className="mt-2 text-sm text-ink/60">{t('Only an administrator can change these.')}</p>}
       <form className="mt-5 rounded-xl border border-ink/10 bg-surface p-5" onSubmit={e => { e.preventDefault(); if (canEdit) void save(); }}>
         <div className="grid gap-3 md:grid-cols-2">

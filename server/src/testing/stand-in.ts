@@ -32,6 +32,21 @@ export function valueFor(schema: any, depth = 0, key = ''): unknown { // eslint-
   }
 }
 
+/**
+ * The words of an emergency card asked for in another language (a record with no title, summary, fields or doctors, only measurements for the lists and notes): each comes
+ * back as itself in `T[...]`, so a check can see which words came back where. Anything else a translation is asked for gets the simplest answer, as before.
+ */
+function translatedCardWords(input: unknown): unknown {
+  const text = Array.isArray(input) ? input.map(m => (typeof (m as BaseMessage).content === 'string' ? (m as BaseMessage).content : '')).join('\n') : String(input);
+  const record = /Record \(JSON\):\n([\s\S]*?)\n\nRules:/.exec(text)?.[1];
+  if (!record) return null;
+  try {
+    const r = JSON.parse(record) as { title: unknown; summary: unknown; notes: string | null; fields: unknown[]; doctors: unknown[]; measurements: Array<{ id: string; name: string }> };
+    if (r.title || r.summary || r.fields.length || r.doctors.length || !Array.isArray(r.measurements)) return null;
+    return { title: null, summary: null, notes: r.notes ? `T[${r.notes}]` : null, fields: [], doctors: [], measurements: r.measurements.map(m => ({ id: m.id, name: `T[${m.name}]` })) };
+  } catch { return null; }
+}
+
 export interface StandInCall { task: LlmTask; messages: BaseMessage[]; tools?: unknown[] }
 type Options = BaseChatModelCallOptions & { tools?: Array<{ function: { name: string; parameters: unknown } }> };
 
@@ -66,7 +81,7 @@ export function standInClients(results: Partial<Record<LlmTask, unknown>> = {}):
   for (const task of Object.values(buildTaskSpecs(loadLlmConfig({})))) {
     clients[task.name] = task.name === 'agent'
       ? new StandInAgent(calls) as unknown as TaskClients['agent']
-      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); return results[task.name] ?? valueFor(task.jsonSchema); });
+      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); return results[task.name] ?? (task.name === 'translation' ? translatedCardWords(input) : null) ?? valueFor(task.jsonSchema); });
   }
   return { clients, calls };
 }

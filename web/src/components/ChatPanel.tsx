@@ -92,6 +92,14 @@ export default function ChatPanel() {
     const phone = window.matchMedia('(max-width: 639px)');
     const sync = () => setSeen(phone.matches && view ? { top: view.offsetTop, height: view.height } : null);
     sync();
+    // The keyboard's own bar (the arrows and the tick over it) is added to what covers the screen a moment after the keyboard comes up, and a phone's browser says so
+    // to no one: the box is measured again as the keyboard settles, or it ends above the bar and the page shows through under it.
+    const settle = () => { for (const ms of [50, 150, 300, 600, 1000]) timers.push(window.setTimeout(sync, ms)); };
+    const timers: number[] = [];
+    settle();
+    const box0 = panel.current;
+    box0?.addEventListener('focusin', settle);
+    box0?.addEventListener('focusout', settle);
     view?.addEventListener('resize', sync);
     view?.addEventListener('scroll', sync);
     phone.addEventListener('change', sync);
@@ -104,6 +112,9 @@ export default function ChatPanel() {
     const hold = (e: TouchEvent) => { if (!(e.target instanceof Element) || !e.target.closest('[data-chat-scroll], textarea')) e.preventDefault(); };
     if (locked) box?.addEventListener('touchmove', hold, { passive: false });
     return () => {
+      timers.forEach(id => window.clearTimeout(id));
+      box0?.removeEventListener('focusin', settle);
+      box0?.removeEventListener('focusout', settle);
       box?.removeEventListener('touchmove', hold);
       view?.removeEventListener('resize', sync);
       view?.removeEventListener('scroll', sync);
@@ -114,7 +125,14 @@ export default function ChatPanel() {
   }, [open]);
   // To the latest message; an empty conversation (the welcome) is read from its top.
   useEffect(() => { if (open && view === 'chat' && ((chat?.turns.length ?? 0) > 0 || chat?.busy)) { end.current?.scrollIntoView({ block: 'end' }); } }, [open, view, chat?.turns, chat?.busy, chat?.draft]);
-  useEffect(() => { if (open && view === 'chat') input.current?.focus(); }, [open, view]);
+  // The box takes focus once the panel is in place, not while it is still sliding up from below the screen: a phone's browser scrolls to show a box it is given focus while it is
+  // off the screen, and leaves the view panned, so the first time the keyboard came up a drag on the conversation moved the whole panel. (And it is not asked to scroll to it.)
+  useEffect(() => {
+    if (!open || view !== 'chat') return;
+    const wait = window.matchMedia('(max-width: 639px)').matches ? PANEL_MS : 0;
+    const id = window.setTimeout(() => input.current?.focus({ preventScroll: true }), wait);
+    return () => window.clearTimeout(id);
+  }, [open, view]);
   useEffect(() => { if (open) setView('chat'); }, [open]);
   useEffect(() => { if (view === 'history') { setConfirming(null); void chat?.loadConversations(); } }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -197,6 +215,9 @@ export default function ChatPanel() {
   );
 
   return (
+    <>
+    {/* On a phone the panel is the height of what can be seen, which a keyboard changes and can report late: this covers the whole screen behind it, so the page never shows through. */}
+    {seen && <div aria-hidden="true" className={`fixed inset-0 z-[39] bg-white transition-opacity duration-300 motion-reduce:transition-none sm:hidden ${entered ? 'opacity-100' : 'opacity-0'}`} />}
     <aside ref={panel}
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }}
@@ -393,5 +414,6 @@ export default function ChatPanel() {
         </>
       )}
     </aside>
+    </>
   );
 }

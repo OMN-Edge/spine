@@ -48,7 +48,8 @@ export async function emergencyRoutes(app: HttpApp) {
     const done = await translateCardWords({ allergies: card.allergies, conditions: card.conditions, medications: card.medications, notes: card.notes }, language as (typeof CARD_LANGUAGES)[number]);
     if (done === 'off') return reply.status(409).send({ error: 'translation is switched off here', code: 'translation_off' });
     if (!done) return reply.status(502).send({ error: 'the card could not be translated right now' });
-    return reply.header('Cache-Control', 'no-store').send({ second: { language, ...done } });
+    const { missing, ...words } = done;
+    return reply.header('Cache-Control', 'no-store').send({ second: { language, ...words }, missing });
   });
 
   // Writes what is on the card. A card that is on is sent again, so the address already handed out shows the new words.

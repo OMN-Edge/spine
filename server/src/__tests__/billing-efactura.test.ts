@@ -26,9 +26,8 @@ const T0 = new Date('2026-11-16T10:00:00.000Z');
 const ADMIN = 'admin-efactura@spine.test';
 const SELLER = { name: 'Omni Edge SRL', tradeName: 'Spine', cif: '12345678', street: 'Str. Exemplului 1', city: 'Sector 1', county: 'B', sector: '1', postalCode: '010101' };
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_efactura', STRIPE_WEBHOOK_SECRET: 'whsec_efactura',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
-  SPINE_INVOICING_PROVIDER: 'efactura', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_DOMAIN: 'spine.test',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_efactura', STRIPE_WEBHOOK_SECRET: 'whsec_efactura',
+  SPINE_INVOICING_PROVIDER: 'spine', SPINE_EFACTURA: 'on', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_DOMAIN: 'spine.test',
   ANAF_CLIENT_ID: 'client-id', ANAF_CLIENT_SECRET: 'client-secret', SPINE_EFACTURA_REDIRECT_URI: 'https://spine.test/api/admin/efactura/callback', SPINE_EFACTURA_KEY: KEY.toString('base64'),
 };
 
@@ -545,7 +544,7 @@ describe('Spine’s own e-Factura link', () => {
       const note = (over: Record<string, string | undefined> = {}) => {
         const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
         const config = loadInvoicingConfig(loadBillingConfig(env), env);
-        return config.enabled && config.issuer === 'efactura' ? config.direct.zeroVat.note : 'not efactura';
+        return config.enabled && config.issuer === 'spine' ? config.direct.zeroVat.note : 'not spine';
       };
       expect(note()).toBe('Scutit de TVA conform art. 310 din Codul fiscal');
       expect(note({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA' })).toBe('Scutit de TVA');
@@ -555,7 +554,7 @@ describe('Spine’s own e-Factura link', () => {
     it('are read whole, with the sealing key checked before the process starts', () => {
       expect(problemsWith({})).toBe('');
       const config = loadInvoicingConfig(loadBillingConfig(), process.env);
-      expect(config).toMatchObject({ enabled: true, issuer: 'efactura', efactura: true, direct: { mode: 'test', series: 'SPN', publicUrl: 'https://spine.test', zeroVat: { category: 'O' } } });
+      expect(config).toMatchObject({ enabled: true, issuer: 'spine', efactura: true, mail: true, direct: { mode: 'test', series: 'SPN', publicUrl: 'https://spine.test', zeroVat: { category: 'O' } } });
       expect(problemsWith({ SPINE_EFACTURA_KEY: Buffer.alloc(8).toString('base64') })).toContain('32 random bytes');
       expect(problemsWith({ SPINE_EFACTURA_REDIRECT_URI: 'http://spine.test/cb' })).toContain('https');
       expect(problemsWith({ SPINE_EFACTURA_MODE: 'live' })).toContain('test or prod');

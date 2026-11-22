@@ -62,12 +62,44 @@ describe.runIf(records)('the owner’s emergency card', () => {
       const res = await call('POST', '/api/emergency/translate', { language: 'de' });
       expect(res.statusCode).toBe(200);
       expect(res.json().second).toEqual({ language: 'de', allergies: ['DE[penicillin]'], conditions: ['DE[hipotiroidism]'], medications: ['DE[Levotiroxină 50 µg]'], notes: 'DE[Port stimulator]' });
+      expect(res.json().missing).toBe(0);
       expect(asked).toHaveLength(1);
       expect(asked[0]!.target).toBe('German');
       // Names and phone numbers are not sent to the model.
       expect(JSON.stringify(asked[0]!.bundle)).not.toContain('Jane Example');
       expect(JSON.stringify(asked[0]!.bundle)).not.toContain('+40 700');
       expect((await call('GET', '/api/emergency')).json().card.second).toBeNull();
+    });
+
+    // A model that leaves a line out is asked again for that line alone, and a line it never gives is counted, so the page can say so instead of showing an empty box.
+    const leavesOut = (give: (attempt: number, id: string) => boolean) => {
+      let attempt = 0;
+      resetChatLlm({ translate: async (bundle: TranslationBundle, target: string) => {
+        asked.push({ bundle, target });
+        const n = attempt++;
+        return { ...bundle, notes: null, measurements: bundle.measurements.filter(m => give(n, m.id)).map(m => ({ id: m.id, name: `DE[${m.name}]` })) };
+      } } as unknown as ChatLlm);
+    };
+
+    it('asks again for a line the model left out, and gives all of them', async () => {
+      await call('PUT', '/api/emergency', { ...CARD_BODY, allergies: ['penicillin'], conditions: ['hipotiroidism'] });
+      leavesOut((attempt, id) => attempt > 0 || id !== 'a0');
+      const res = await call('POST', '/api/emergency/translate', { language: 'de' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().second).toMatchObject({ language: 'de', allergies: ['DE[penicillin]'], conditions: ['DE[hipotiroidism]'] });
+      expect(res.json().missing).toBe(0);
+      expect(asked).toHaveLength(2);
+      expect(asked[1]!.bundle.measurements.map(m => m.id)).toEqual(['a0']);
+    });
+
+    it('says how many lines it could not translate, and keeps the ones it could', async () => {
+      await call('PUT', '/api/emergency', { ...CARD_BODY, allergies: ['penicillin'], conditions: ['hipotiroidism'] });
+      leavesOut((_attempt, id) => id !== 'a0');
+      const res = await call('POST', '/api/emergency/translate', { language: 'de' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().second).toMatchObject({ allergies: [], conditions: ['DE[hipotiroidism]'] });
+      expect(res.json().missing).toBe(1);
+      expect(asked).toHaveLength(2);
     });
 
     it('is kept with the card once the owner saves it, and is in the code that works with no signal', async () => {

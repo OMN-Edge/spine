@@ -23,7 +23,7 @@ describe('the relay pass', () => {
     expect(verifyToken(SECRET, token, 1_000_000 + 30_000)).toEqual({ userId: 'user-1' });
     expect(verifyToken(SECRET, token, 1_000_000 + 61_000)).toBeNull();
     expect(verifyToken('another-secret-another-secret-another-secret', token, 1_000_000)).toBeNull();
-    const [h, , s] = token.split('.');
+    const [h, s] = token.split('.');
     const forged = `${h}.${Buffer.from(JSON.stringify({ sub: 'user-2', exp: 9_999_999_999 })).toString('base64url')}.${s}`;
     expect(verifyToken(SECRET, forged)).toBeNull();
     expect(verifyToken(SECRET, 'not.a.token')).toBeNull();

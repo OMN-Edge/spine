@@ -61,6 +61,7 @@ To work on the code: [docs/developing.md](docs/developing.md).
 - [docs/key-hierarchy.md](docs/key-hierarchy.md): the key hierarchy and trust boundaries, who can see what ([docs/crypto-design.md](docs/crypto-design.md) is the build plan)
 - [docs/requirements.md](docs/requirements.md): what it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repository)
 - [docs/configuration.md](docs/configuration.md): every environment variable
+- [docs/open-registration.md](docs/open-registration.md): what protects an instance that anyone can sign up to, what does not yet, and what each missing protection would cost
 
 **Change it**
 

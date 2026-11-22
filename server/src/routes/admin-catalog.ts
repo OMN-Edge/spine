@@ -5,7 +5,7 @@ import { logger } from 'spine-core/logger.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { CatalogError, drift, loadCatalog, publish, setPrice, setProduct, type Period } from 'spine-billing/products.js';
-import { adoptConfigured, configuredPrices, CURRENCY, PROVIDER_PREFIX, SPINE_PRODUCTS } from '../plans/products.js';
+import { CURRENCY, PROVIDER_PREFIX, SPINE_PRODUCTS } from '../plans/products.js';
 
 type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
@@ -25,10 +25,8 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
     if (!config) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
     const provider = billingProvider(config);
     const products = await loadCatalog(SPINE_PRODUCTS, provider);
-    const links = await getAccountsStore().catalog.links(provider.id);
-    const adoptable = configuredPrices(config).filter(f => !links.some(l => l.provider_price_id === f.providerPriceId)).length;
     return reply.header('Cache-Control', 'no-store').send({
-      enabled: true, provider: provider.id, environment: config.environment, canPublish: !!provider.catalog, currency: CURRENCY, adoptable,
+      enabled: true, provider: provider.id, environment: config.environment, canPublish: !!provider.catalog, currency: CURRENCY,
       products: products.map(p => ({
         id: p.id, name: p.name, description: p.description, on_sale: p.on_sale === 1, in_step: p.inStep, periods: p.template.periods,
         prices: p.prices.map(v => ({ period: v.period, currency: v.currency, amount_minor: v.current.amount_minor, version: v.current.version, sent: v.providerPriceId !== null, earlier: v.earlier.map(e => ({ version: e.version, amount_minor: e.amount_minor })) })),
@@ -66,20 +64,6 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
       logger.info('the catalog was sent to the payment provider', { event: 'catalog_publish', account: req.userId, failed: reports.filter(r => r.state === 'failed').length });
       return reply.header('Cache-Control', 'no-store').send({ reports });
     } catch (err) { return fail(reply, err); }
-  });
-
-  app.post('/api/admin/catalog/adopt', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const config = enabled();
-    if (!config) return reply.status(404).send({ error: 'this instance has no plans' });
-    try {
-      const adopted = await adoptConfigured(config);
-      logger.info('the prices named in the environment were taken into the catalog', { event: 'catalog_adopt', account: req.userId, adopted });
-      return reply.send({ adopted });
-    } catch (err) {
-      if (err instanceof CatalogError) return fail(reply, err);
-      logger.warn('the prices named in the environment could not be read', { reason: err instanceof Error ? err.message : String(err) });
-      return reply.status(502).send({ error: 'the payment provider could not be asked about its prices' });
-    }
   });
 
   app.post('/api/admin/catalog/check', { preHandler: [requireAuth, onlyAdmins], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (_req, reply) => {

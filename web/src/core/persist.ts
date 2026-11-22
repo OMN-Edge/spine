@@ -263,6 +263,23 @@ export class Persistence {
   private fetching = new Map<string, Promise<void>>();
 
   /**
+   * How many files this device fetches at once. A screen of page pictures asks for all of them together, and the server lets an account have a few reads open (SECURITY.md S-58,
+   * eight unless the operator says more), refusing the rest: the device keeps its own asks fewer than that, so nothing is refused and the rest wait their turn.
+   */
+  private static readonly FETCHES_AT_ONCE = 6;
+  private fetchesOpen = 0;
+  private fetchQueue: Array<() => void> = [];
+  private async takeFetchSlot(): Promise<void> {
+    if (this.fetchesOpen < Persistence.FETCHES_AT_ONCE) { this.fetchesOpen++; return; }
+    await new Promise<void>(resolve => this.fetchQueue.push(resolve)); // the slot is handed over, not freed and taken again
+  }
+  private giveFetchSlot(): void {
+    const next = this.fetchQueue.shift();
+    if (next) next();
+    else this.fetchesOpen--;
+  }
+
+  /**
    * Brings a file in without stopping the core: fetched and opened the ordinary way, in parallel with others, and put where the file layer
    * will find it. A read does it synchronously if nobody asked first (`fill`), which holds up every other request until the file is here,
    * so what is known to be needed (a page image) is asked for before the request that reads it. Never throws: a file that cannot be brought
@@ -275,7 +292,9 @@ export class Persistence {
     let run = this.fetching.get(path);
     if (!run) {
       run = (async () => {
-        const { plaintext } = await this.store.get(part.objectId, 'blob');
+        await this.takeFetchSlot();
+        let plaintext: Uint8Array;
+        try { ({ plaintext } = await this.store.get(part.objectId, 'blob')); } finally { this.giveFetchSlot(); }
         if ((await this.hash(plaintext)) !== part.hash) throw new Error('a file is not what was saved');
         memory.supply(path, plaintext);
       })().catch(() => undefined).finally(() => { this.fetching.delete(path); });

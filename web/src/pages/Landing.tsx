@@ -174,7 +174,8 @@ function Step({ n, title, children, last = false }: { n: number; title: string; 
   return (
     <li className={`relative grid grid-cols-[58px_1fr] gap-5 sm:grid-cols-[76px_1fr] sm:gap-7 ${last ? '' : 'pb-12'}`}>
       <span><StepVertebra n={n} /></span>
-      {!last && <span aria-hidden="true" className="absolute left-[14px] top-[48px] h-1 w-[30px] rounded-sm bg-ink/15 sm:left-[19px] sm:w-[38px]" />}
+      {/* The spine runs on from one vertebra to the next, down the middle of the column they sit in. */}
+      {!last && <span aria-hidden="true" className="absolute bottom-1 left-[27px] top-[40px] w-1 rounded-sm bg-ink/15 sm:left-[36px] sm:top-[52px]" />}
       <div>
         <h3 className="font-display text-xl">{title}</h3>
         <p className="mt-2 max-w-xl leading-relaxed text-ink/70">{children}</p>

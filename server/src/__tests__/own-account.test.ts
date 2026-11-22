@@ -183,41 +183,38 @@ describe('starting over', () => {
     return { ...u, cookie, old, live, mirrored };
   }
 
-  it('erases the records, their files and the backup’s copy, keeps the account, and puts the new vault in the same step', async () => {
+  it('erases the records, their files and the backup’s copy, and keeps the account with its password, its vault’s keys and its passkeys', async () => {
     const u = await withVault('wipe@spine.test');
     await call('POST', '/api/auth/reauth', u.cookie, { password: TEST_PASSWORD });
-    const fresh = { auth_value: fakeAuthValue(), keys: fakeVaultKeys() };
 
-    const res = await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email, ...fresh });
+    const res = await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ wiped: true, objects: 1 });
 
     const store = getAccountsStore();
     expect(await store.users.findById(u.id)).not.toBeNull();
-    expect((await store.vault.getKeys(u.id))?.kdf_salt).toBe(fresh.keys.kdf_salt);
+    // The vault's keys stay as they are: the same password and recovery kit open the now empty vault.
+    expect((await store.vault.getKeys(u.id))?.kdf_salt).toBe(u.old.kdf_salt);
     expect(await store.vault.list(u.id, 0)).toEqual([]);
     expect(existsSync(u.live)).toBe(false);
     expect(existsSync(u.mirrored)).toBe(false);
-    // The passkey still signs in, but the vault it opened is gone; nobody is let into a profile that no longer exists.
-    expect((await store.users.listPasskeys(u.id)).map(p => [p.id, p.wrapped_key])).toEqual([['cred-0001', null]]);
+    // The passkey still opens the vault; nobody is let into a profile that no longer exists.
+    expect((await store.users.listPasskeys(u.id)).map(p => [p.id, p.wrapped_key])).toEqual([['cred-0001', 'sealed-account-key']]);
     expect(await store.delegations.invites(u.id, new Date().toISOString())).toEqual([]);
-    // Every sign-in ended, this one too; the new master password is the way in, and the old password is not.
+    // Every sign-in ended, this one too; the same password signs in again.
     expect((await call('GET', '/api/auth/sessions', u.cookie)).statusCode).toBe(401);
-    expect((await call('POST', '/api/auth/login', undefined, { email: u.email, password: TEST_PASSWORD })).statusCode).toBe(401);
-    expect((await call('POST', '/api/auth/login', undefined, { email: u.email, password: fresh.auth_value })).statusCode).toBe(200);
+    expect((await call('POST', '/api/auth/login', undefined, { email: u.email, password: TEST_PASSWORD })).statusCode).toBe(200);
   });
 
-  it('asks for the password typed lately, the address written out and the new vault, and changes nothing otherwise', async () => {
+  it('asks for the password typed lately and the address written out, and changes nothing otherwise', async () => {
     const u = await withVault('wipe-refused@spine.test');
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 11 * 60_000);
     await getAccountsStore().sessions.touch(u.id, (await getAccountsStore().sessions.list(u.id))[0].id, new Date().toISOString());
-    const fresh = { auth_value: fakeAuthValue(), keys: fakeVaultKeys() };
-    expect((await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email, ...fresh })).statusCode).toBe(403);
+    expect((await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email })).statusCode).toBe(403);
     await call('POST', '/api/auth/reauth', u.cookie, { password: TEST_PASSWORD });
-    expect((await call('POST', '/api/account/wipe', u.cookie, { confirm: 'someone@else.test', ...fresh })).statusCode).toBe(400);
-    expect((await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email })).statusCode).toBe(400);
-    expect((await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email, auth_value: 'short', keys: fresh.keys })).statusCode).toBe(400);
+    expect((await call('POST', '/api/account/wipe', u.cookie, { confirm: 'someone@else.test' })).statusCode).toBe(400);
+    expect((await call('POST', '/api/account/wipe', u.cookie, {})).statusCode).toBe(400);
     expect((await getAccountsStore().vault.getKeys(u.id))?.kdf_salt).toBe(u.old.kdf_salt);
     expect(existsSync(join(u.live, 'object-0001'))).toBe(true);
   });
@@ -229,7 +226,7 @@ describe('starting over', () => {
     const readOnly = [join(u.mirrored, '..'), u.mirrored];
     for (const folder of readOnly) chmodSync(folder, 0o555);
     try {
-      const res = await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email, auth_value: fakeAuthValue(), keys: fakeVaultKeys() });
+      const res = await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email });
       expect(res.statusCode).toBe(500);
     } finally {
       for (const folder of readOnly) chmodSync(folder, 0o755);

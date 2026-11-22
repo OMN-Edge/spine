@@ -70,6 +70,8 @@ export default function Emergency() {
       const done = await api.emergency.translate(second.language);
       setSecond({ language: done.second.language, allergies: done.second.allergies.join('\n'), conditions: done.second.conditions.join('\n'), medications: done.second.medications.join('\n'), notes: done.second.notes });
       setSaved(false);
+      // A line the model could not do is for the owner to write: said, and not left as an empty box.
+      if (done.missing > 0) setError(t('Some lines could not be translated: write them yourself, or press Translate again.'));
     } catch (err) {
       setError(err instanceof ApiError && err.code === 'translation_off' ? t('Translation is switched off here: write the second language yourself.') : t('The card could not be translated right now. You can write the second language yourself.'));
     } finally { setTranslating(false); }

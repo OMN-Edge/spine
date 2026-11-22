@@ -258,9 +258,9 @@ export function SealDiagram() {
 /** A step's number, set in a vertebra: the numbers are the order the three steps are taken in. */
 export function StepVertebra({ n }: { n: number }) {
   return (
-    <span aria-hidden="true" className="relative inline-block h-11 w-[76px] text-accent">
+    <span aria-hidden="true" className="relative inline-block h-[34px] w-[58px] text-accent sm:h-11 sm:w-[76px]">
       <svg viewBox="0 0 76 44" className="absolute inset-0 h-full w-full"><path d={vertebraPath(0, 0, 76, 44)} fill="currentColor" /></svg>
-      <span className="absolute inset-0 grid place-items-center font-display text-lg text-paper">{n}</span>
+      <span className="absolute inset-0 grid place-items-center font-display text-base text-paper sm:text-lg">{n}</span>
     </span>
   );
 }

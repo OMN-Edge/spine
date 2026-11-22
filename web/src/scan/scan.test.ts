@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cornersOf, defaultQuad, quadOf } from './detect';
+import { cornersOf, defaultQuad, looksLikeThePage, quadArea, quadOf } from './detect';
 import { blackAndWhite, enhance, greyscale, otsuCutoff } from './enhance';
 import { newRaster } from './image';
 
@@ -17,6 +17,20 @@ describe('the page, as the screen holds it', () => {
     const q = defaultQuad(1000, 500, 0.1);
     expect(q[0]).toEqual({ x: 100, y: 50 });
     expect(q[2]).toEqual({ x: 900, y: 450 });
+  });
+});
+
+describe('whether what was found is the page', () => {
+  it('measures a quad, whatever the order of its corners', () => {
+    expect(quadArea(defaultQuad(1000, 500, 0))).toBe(500_000);
+    expect(quadArea([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 4 }, { x: 0, y: 4 }])).toBe(40);
+  });
+
+  it('takes the frame less a margin and a card that fills half of it, and not a small corner of the picture', () => {
+    expect(looksLikeThePage(defaultQuad(1170, 2532), 1170, 2532)).toBe(true);
+    expect(looksLikeThePage([{ x: 60, y: 330 }, { x: 1110, y: 330 }, { x: 1110, y: 1830 }, { x: 60, y: 1830 }], 1170, 2532)).toBe(true);
+    // The few pixels a header bar's text or a stamp makes: cutting to this left a page of 67 by 25 pixels.
+    expect(looksLikeThePage([{ x: 80, y: 90 }, { x: 147, y: 90 }, { x: 147, y: 115 }, { x: 80, y: 115 }], 1170, 2532)).toBe(false);
   });
 });
 

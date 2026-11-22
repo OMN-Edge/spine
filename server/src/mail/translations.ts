@@ -76,7 +76,7 @@ const ro: Record<string, string> = {
 
   'Recovery of your account by email was turned on': 'Recuperarea contului prin e-mail a fost activată',
   'Recovery of your account by email was turned off': 'Recuperarea contului prin e-mail a fost dezactivată',
-  'Your records were erased and your account started over with a new password': 'Documentele tale au fost șterse, iar contul a fost reluat de la zero cu o parolă nouă',
+  'Your records were erased and your account started over, with the same password': 'Documentele tale au fost șterse, iar contul a fost reluat de la zero, cu aceeași parolă',
   'Your seat in a shared plan was ended by the account that pays for it: your records are untouched and your account has its own plan again': 'Locul tău într-un plan comun a fost încheiat de contul care îl plătește: documentele tale sunt neatinse, iar contul are din nou propriul plan',
   '{email} accepted your invitation and holds a seat in your plan': '{email} a acceptat invitația ta și ocupă un loc în planul tău',
   '{email} gave up its seat in your plan': '{email} a renunțat la locul din planul tău',
@@ -191,7 +191,7 @@ const fr: Record<string, string> = {
 
   'Recovery of your account by email was turned on': 'La récupération du compte par e-mail a été activée',
   'Recovery of your account by email was turned off': 'La récupération du compte par e-mail a été désactivée',
-  'Your records were erased and your account started over with a new password': 'Vos documents ont été effacés et votre compte a repris à zéro avec un nouveau mot de passe',
+  'Your records were erased and your account started over, with the same password': 'Vos documents ont été effacés et votre compte a repris à zéro, avec le même mot de passe',
   'Your seat in a shared plan was ended by the account that pays for it: your records are untouched and your account has its own plan again': 'Votre place dans un abonnement partagé a été retirée par le compte qui le paie : vos documents sont intacts et votre compte a de nouveau son propre abonnement',
   '{email} accepted your invitation and holds a seat in your plan': '{email} a accepté votre invitation et occupe une place dans votre abonnement',
   '{email} gave up its seat in your plan': '{email} a quitté sa place dans votre abonnement',
@@ -306,7 +306,7 @@ const de: Record<string, string> = {
 
   'Recovery of your account by email was turned on': 'Die Wiederherstellung Ihres Kontos per E-Mail wurde eingeschaltet',
   'Recovery of your account by email was turned off': 'Die Wiederherstellung Ihres Kontos per E-Mail wurde ausgeschaltet',
-  'Your records were erased and your account started over with a new password': 'Ihre Dokumente wurden gelöscht und Ihr Konto wurde mit einem neuen Passwort neu begonnen',
+  'Your records were erased and your account started over, with the same password': 'Ihre Dokumente wurden gelöscht und Ihr Konto wurde mit demselben Passwort neu begonnen',
   'Your seat in a shared plan was ended by the account that pays for it: your records are untouched and your account has its own plan again': 'Ihr Platz in einem gemeinsamen Tarif wurde vom zahlenden Konto beendet: Ihre Dokumente sind unberührt und Ihr Konto hat wieder einen eigenen Tarif',
   '{email} accepted your invitation and holds a seat in your plan': '{email} hat Ihre Einladung angenommen und belegt einen Platz in Ihrem Tarif',
   '{email} gave up its seat in your plan': '{email} hat den Platz in Ihrem Tarif aufgegeben',

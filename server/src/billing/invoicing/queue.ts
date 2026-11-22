@@ -18,7 +18,7 @@ import { vatOf } from './vat.js';
 import { vatTreatment } from 'spine-anaf/index.js';
 
 /**
- * The queue of invoices (`spine-billing`, `invoicing/queue.ts`) with Spine's settings: which issuer the operator named, made once for the process, the context a pass runs in, and the
+ * The queue of invoices (`spine-billing`, `invoicing/queue.ts`) with Spine's settings: which provider the operator named, made once for the process, the context a pass runs in, and the
  * entry points the payment route and the hourly job call. What the queue does with an invoice is the package's.
  */
 export * from 'spine-billing/invoicing/queue.js';
@@ -30,7 +30,7 @@ let made: { key: string; issuer: InvoiceIssuer; efactura: Efactura | null } | nu
 function build(config: Active): NonNullable<typeof made> {
   const key = JSON.stringify([config.issuer, config.issuer === 'billyou' ? config.billyou : { ...config.direct, key: config.direct.key.toString('base64') }, config.vatPercent]);
   if (made?.key === key) return made;
-  if (config.issuer === 'efactura') {
+  if (config.issuer === 'spine') {
     const { exemptNote } = config;
     const efactura = openEfactura({
       ...config.direct, seller: () => sellerOf(getAccountsStore()),
@@ -45,11 +45,18 @@ function build(config: Active): NonNullable<typeof made> {
 
 export function issuerFor(config: Active): InvoiceIssuer { return build(config).issuer; }
 
-/** Spine's own e-Factura link, where that is the issuer: the operator's page and the PDF route use it; null where invoices go through a service or are off. */
+/** Spine's own numbering, documents and PDFs, where Spine is the provider (with e-Factura on or off): the PDF route uses it; null where a service numbers the invoices or billing is off. */
 export function efacturaFromSettings(env: NodeJS.ProcessEnv = process.env): Efactura | null {
   const billing = loadBillingConfig(env);
   const config = loadInvoicingConfig(billing, env);
-  return config.enabled && config.issuer === 'efactura' ? build(config).efactura : null;
+  return config.enabled && config.issuer === 'spine' ? build(config).efactura : null;
+}
+
+/** Spine's own link to ANAF, where Spine is the provider and sends to e-Factura (`SPINE_EFACTURA=on`): the operator's authorisation page uses it; null otherwise. */
+export function anafFromSettings(env: NodeJS.ProcessEnv = process.env): Efactura | null {
+  const billing = loadBillingConfig(env);
+  const config = loadInvoicingConfig(billing, env);
+  return config.enabled && config.issuer === 'spine' && config.efactura ? build(config).efactura : null;
 }
 
 

@@ -43,8 +43,8 @@ export default function AdminCatalog() {
         {view && !view.canPublish && <p className="mt-3 text-sm text-ink/70">{t('{provider} has its prices made in its own dashboard, so they are not changed here.', { provider })}</p>}
         {view?.canPublish && (
           <CatalogActions
-            provider={provider} adoptable={view.adoptable ?? 0} busy={busy}
-            firstRun={firstRun(view)} publishable={(view.products ?? []).some(p => p.prices.some(x => !x.sent) || p.in_step)}
+            provider={provider} busy={busy}
+            publishable={(view.products ?? []).some(p => p.prices.some(x => !x.sent) || p.in_step)}
             onPublish={() => void run(async () => {
               const { reports } = await api.admin.publishCatalog();
               const failed = reports.filter(r => r.state === 'failed');
@@ -56,14 +56,13 @@ export default function AdminCatalog() {
                 ? { kind: 'error', text: differences.map(d => t('{product}, {period}: here {expected}, at {provider} {found}.', { product: d.product, period: period(d.period), provider, expected: format.money(d.expectedMinor, view.currency ?? 'EUR'), found: d.foundMinor === null ? t('not found') : format.money(d.foundMinor, view.currency ?? 'EUR') })).join(' · ') }
                 : { kind: 'ok', text: t('Everything matches {provider}.', { provider }) });
             })}
-            onImport={() => void run(async () => { const r = await api.admin.adoptCatalog(); setNotice({ kind: 'ok', text: t('Imported {count} prices.', { count: String(r.adopted) }) }); })}
           />
         )}
         {view?.canPublish && (
           <ul className="mt-5 grid gap-4">
             {(view.products ?? []).map(p => (
               <ProductCard
-                key={p.id} product={p} currency={view.currency ?? 'EUR'} busy={busy} period={period} importable={firstRun(view)}
+                key={p.id} product={p} currency={view.currency ?? 'EUR'} busy={busy} period={period}
                 onRename={name => run(async () => { await api.admin.saveProduct(p.id, { name }); })}
                 onSale={on => run(async () => { await api.admin.saveProduct(p.id, { on_sale: on }); })}
                 onSave={changes => run(async () => { for (const c of changes) await api.admin.setPrice(p.id, c.period, c.amountMinor); })}
@@ -79,32 +78,25 @@ export default function AdminCatalog() {
 const pill = 'rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50 disabled:hover:bg-transparent';
 const primary = 'rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-50';
 
-/** The three things done with the whole catalog, each one word, and a line that says what they do. */
-/** The first time here: prices are on sale at the provider (named in the environment) and the catalog holds none of them yet, so the one thing to do is bring them in. */
-export const firstRun = (view: { adoptable?: number; products?: Array<{ prices: unknown[] }> }): boolean => (view.adoptable ?? 0) > 0 && (view.products ?? []).every(p => p.prices.length === 0);
-
-export function CatalogActions({ provider, adoptable, busy, firstRun: first = false, publishable = true, onPublish, onCheck, onImport }: { provider: string; adoptable: number; busy: boolean; firstRun?: boolean; publishable?: boolean; onPublish: () => void; onCheck: () => void; onImport: () => void }) {
+/** The two things done with the whole catalog, each one word, and a line that says what they do. */
+export function CatalogActions({ provider, busy, publishable = true, onPublish, onCheck }: { provider: string; busy: boolean; publishable?: boolean; onPublish: () => void; onCheck: () => void }) {
   const { t } = useI18n();
   return (
     <div className="mt-4">
-      {first && <p className="mb-3 rounded-lg bg-honey/20 px-4 py-3 text-sm text-ink">{t('{count} prices are on sale at {provider} but not in the catalog yet. Import them to edit them here.', { count: String(adoptable), provider })}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {adoptable > 0 && first && <button type="button" disabled={busy} onClick={onImport} className={primary} title={t('Bring in the prices already in use at {provider}', { provider })}>{t('Import ({count})', { count: String(adoptable) })}</button>}
-        <button type="button" disabled={busy || !publishable} onClick={onPublish} className={first || !publishable ? pill : primary} title={t('Send the new prices to {provider}', { provider })}>{t('Publish')}</button>
+        <button type="button" disabled={busy || !publishable} onClick={onPublish} className={publishable ? primary : pill} title={t('Send the new prices to {provider}', { provider })}>{t('Publish')}</button>
         <button type="button" disabled={busy} onClick={onCheck} className={pill} title={t('Compare the prices with what {provider} holds', { provider })}>{t('Check')}</button>
-        {adoptable > 0 && !first && <button type="button" disabled={busy} onClick={onImport} className={pill} title={t('Bring in the prices already in use at {provider}', { provider })}>{t('Import ({count})', { count: String(adoptable) })}</button>}
       </div>
       <p className="mt-2 text-xs text-ink/60">
         {t('Publish sends the new prices to {provider}. Check compares them with what {provider} holds.', { provider })}
-        {adoptable > 0 && ` ${t('Import brings in the {count} prices already in use there.', { count: String(adoptable) })}`}
       </p>
     </div>
   );
 }
 
 /** One product: its name and whether it is on sale, and each price as a field with where it is at the provider. One Save for the prices that were changed. */
-export function ProductCard({ product, currency, busy, period, importable = false, onRename, onSale, onSave }: {
-  product: CatalogProduct; currency: string; busy: boolean; period: (p: string) => string; importable?: boolean;
+export function ProductCard({ product, currency, busy, period, onRename, onSale, onSave }: {
+  product: CatalogProduct; currency: string; busy: boolean; period: (p: string) => string;
   onRename: (name: string) => Promise<void>; onSale: (on: boolean) => Promise<void>; onSave: (changes: Array<{ period: Period; amountMinor: number }>) => Promise<void>;
 }) {
   const { t } = useI18n();
@@ -150,7 +142,7 @@ export function ProductCard({ product, currency, busy, period, importable = fals
                 <span className="uppercase tracking-wide text-ink/60">{period(p)}</span>
                 {state === 'sent' && <span className="rounded bg-accent/15 px-2 py-0.5 text-accent">{t('Sent')}</span>}
                 {state === 'waiting' && <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700">{t('Not sent')}</span>}
-                {state === 'none' && <span className="text-ink/50">{importable ? t('Not in the catalog yet') : t('No price')}</span>}
+                {state === 'none' && <span className="text-ink/50">{t('No price')}</span>}
               </div>
               <label className="mt-2 flex items-center gap-1.5">
                 <span className="text-sm text-ink/60" aria-hidden="true">{symbol}</span>

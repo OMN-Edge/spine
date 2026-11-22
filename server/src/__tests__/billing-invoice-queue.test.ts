@@ -51,7 +51,7 @@ describe('the queue of invoices', () => {
     const ref = await queued();
     expect(await processInvoice(ref, ctx(f, T0))).toBe('done');
     expect(f.drafts).toEqual([{ ...draftOf(ref, SALE, CONFIG), id: ref }]);
-    expect(f.drafts[0]).toMatchObject({ id: ref, currency: 'EUR', sendEmail: true, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1, vatPercent: 21 }] });
+    expect(f.drafts[0]).toMatchObject({ id: ref, currency: 'EUR', sendEmail: false, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1, vatPercent: 21 }] });
     expect(await row(ref)).toMatchObject({ state: 'done', issuer_ref: 'inv_1', series: 'SPN', number: '00001', last_error: null });
     expect(Object.keys((await row(ref))!).join()).not.toMatch(/name|email|address|amount/);
     // Done is done: asked again, nothing is issued.
@@ -71,23 +71,23 @@ describe('the queue of invoices', () => {
     expect(f.drafts.map(d => d.lines[0]!.vatPercent)).toEqual([21, 0]);
   });
 
-  it('tells the account once that the invoice is made, where the issuer sends the buyer nothing itself, and never fails the invoice if the telling fails', async () => {
+  it('tells the account once that the invoice is made, where Spine is to tell the buyer (the issuer never mails), and never fails the invoice if the telling fails', async () => {
     const f = fake([MADE]);
     const ref = await queued(T0, 'user-told');
     const told: Array<{ ref: string; userId: string | null; number: string; credit: boolean }> = [];
-    expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }, { mail: false }))).toBe('done');
-    expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }, { mail: false }))).toBe('done');
+    expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
+    expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
     expect(told).toEqual([{ ref, userId: 'user-told', number: 'SPN-00001', credit: false }]);
-    // An issuer that mails the buyer itself (the service's own mail) is not told of.
+    // With the mail off nobody is told of, and no issuer is asked to mail either.
     const g = fake([MADE]);
     const other = await queued(T0, 'user-told');
     const none: unknown[] = [];
-    await processInvoice(other, ctx(g, T0, { made: async d => { none.push(d); } }, { mail: true }));
+    await processInvoice(other, ctx(g, T0, { made: async d => { none.push(d); } }, { mail: false }));
     expect(none).toEqual([]);
     // A mail that cannot be sent leaves the invoice made.
     const h = fake([MADE]);
     const broken = await queued(T0, 'user-told');
-    expect(await processInvoice(broken, ctx(h, T0, { made: async () => { throw new Error('mailer down'); } }, { mail: false }))).toBe('done');
+    expect(await processInvoice(broken, ctx(h, T0, { made: async () => { throw new Error('mailer down'); } }, { mail: true }))).toBe('done');
   });
 
   it('sends it to e-Factura when the operator asked, and says so when ANAF refuses it', async () => {

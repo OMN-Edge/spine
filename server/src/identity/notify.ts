@@ -34,7 +34,7 @@ export function newSignInMail(to: Recipient, at: string): MailMessage {
 export const CHANGES = {
   emailRecoveryOn: 'Recovery of your account by email was turned on',
   emailRecoveryOff: 'Recovery of your account by email was turned off',
-  wiped: 'Your records were erased and your account started over with a new password',
+  wiped: 'Your records were erased and your account started over, with the same password',
   seatRemoved: 'Your seat in a shared plan was ended by the account that pays for it: your records are untouched and your account has its own plan again',
   seatTaken: '{email} accepted your invitation and holds a seat in your plan',
   seatLeft: '{email} gave up its seat in your plan',

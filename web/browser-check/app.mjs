@@ -56,14 +56,14 @@ const anchors = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-anchors-'
 fs.copyFileSync(path.join(root, 'core/src/__tests__/fixtures/chain-root.der'), path.join(anchors, 'root.der'));
 const env = {
   SPINE_TRUST_ANCHORS_DIR: anchors,
-  PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'app-check-secret-app-check-secret-1234', PORT: String(port), SPINE_PARSER: 'text',
+  PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'app-check-secret-app-check-secret-1234', PORT: String(port), SPINE_PARSER: process.env.SPINE_CHECK_IMAGES === '1' ? 'hybrid' : 'text',
+  ...(process.env.SPINE_CHECK_IMAGES === '1' ? { SPINE_OCR: 'off', SPINE_MULTIMODAL_ENABLED: 'true' } : {}), // the settings of the live service: a page with no text goes to the model as an image
   ...(REAL ? modelEnv : standIn), // the model settings are the .env's alone in real mode: the relay and the server must describe the same targets
   SPINE_RELAY_URL: relay.url, SPINE_RELAY_SECRET: RELAY_SECRET,
   SPINE_DOMAIN: `localhost:${front}`, // where passkeys belong: the address the browser uses
   SPINE_DEMO_UPLOADS: 'on', // a visitor may read a few files of their own in the demo (SECURITY.md M-39)
   // Plans on, with invented settings for the payment provider (no checkout is started here), so the account page shows a plan and the seats of a shared one (M-52).
   SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'app', 'check'].join('_'), STRIPE_WEBHOOK_SECRET: ['whsec', 'app', 'check'].join('_'),
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding', SPINE_STRIPE_PRICE_FAMILY_YEAR: 'pri_family_year', SPINE_STRIPE_PRICE_FAMILY_MONTH: 'pri_family_month',
 };
 // An invented two-page file with a text layer.
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-files-')); // not in the server's data directory: that is searched below
@@ -169,7 +169,7 @@ const decodeQr = async (page, selector) => {
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) { if (!failed) explain(); failed = true; console.log(`     page says: ${seen().replace(/\s+/g, ' ').slice(0, 300)}`); } };
 try {
   // The demo, before any account exists: the app with the sample records, in this browser only, and nothing of it reaches the server.
-  {
+  if (process.env.SPINE_CHECK_FAST !== '1') { // SPINE_CHECK_FAST=1 skips the demo, for a run that is about one's own uploads
     const ctx = await browser.createBrowserContext();
     const d = await ctx.newPage();
     d.on('pageerror', e => diagnostics.push(`demo page error: ${e.message}`));
@@ -361,6 +361,182 @@ try {
   check(relay.calls.every(c => Object.keys(c).sort().join() === 'bytes_in,model,ms,status,task' && c.status === 200), 'the relay noted only the task, the model, the status and the sizes');
   check(relay.started.some(e => e.event === 'relay ready' && e.provider && 'endpoint' in e && 'region' in e), 'the relay said once, at start, which provider, model, endpoint and region it calls');
   await wait(3000); // the save
+
+  // A photo of a page, where images are read (a phone's screenshot as a PNG, and the same as a JPEG, which is how one arrives after being sent): the Scan screen makes it a page, and the
+  // page is shown at about the size of the picture, not as a small or empty one.
+  if (process.env.SPINE_CHECK_IMAGES === '1' && !process.env.SPINE_CHECK_ZIP) {
+    const cases = [{ name: 'a PNG screenshot', mime: 'image/png', file: 'photo.png' }, { name: 'a JPEG screenshot', mime: 'image/jpeg', file: 'photo.jpg' }];
+    for (const [n, c] of cases.entries()) {
+      const data = await p.evaluate(mime => {
+        const cv = document.createElement('canvas'); cv.width = 1170; cv.height = 2532;
+        const g = cv.getContext('2d');
+        g.fillStyle = '#f2f2f7'; g.fillRect(0, 0, cv.width, cv.height);
+        g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, 230);
+        g.fillStyle = '#111111'; g.font = '64px sans-serif'; g.fillText('Prescriptie ochelari', 80, 150);
+        g.fillStyle = '#ffffff'; g.fillRect(60, 330, 1050, 1500);
+        g.fillStyle = '#111111'; g.font = '56px sans-serif';
+        ['OD -1.25   OS -1.50', 'Distanta pupilara 63', 'Dr. Exemplu, oftalmologie', 'Valabila 12 luni'].forEach((line, i) => g.fillText(line, 120, 460 + i * 130));
+        return cv.toDataURL(mime, 0.92).split(',')[1];
+      }, c.mime);
+      const photo = path.join(sandbox, c.file);
+      fs.writeFileSync(photo, Buffer.from(data, 'base64'));
+      await click('Upload');
+      await waitFor('Drag & drop');
+      await (await p.$('input[type=file]')).uploadFile(photo);
+      // A photo (not a picture made on a screen) has its corners shown to check first.
+      if (c.mime === 'image/jpeg') {
+        check(await waitFor('Use this page', 60000), `${c.name} is taken to the scan screen with its corners to check`);
+        await click('Use this page');
+      }
+      check(await waitFor('page as one document', 60000), `${c.name} is taken to the scan screen, with its page ready to save`);
+      await click('Save 1 page');
+      let opened = false;
+      for (let t = 0; t < 90000 && !opened; t += 500) { opened = (await p.evaluate(() => location.pathname)).startsWith('/documents/'); if (!opened) await wait(500); }
+      check(opened, `${c.name}, saved from the scan screen, is read on the device and opens as a document`);
+      if (opened) {
+        await wait(4000);
+        const pics = await p.evaluate(() => [...document.querySelectorAll('img')].filter(i => i.src.startsWith('blob:')).map(i => ({ w: i.naturalWidth, h: i.naturalHeight })));
+        check(pics.length > 0 && pics.every(x => x.w * x.h >= 0.5 * 1170 * 2532), `the page of ${c.name} is shown at about the size of the picture (${JSON.stringify(pics)}, the picture is 1170 by 2532)`);
+      }
+      if (n < cases.length - 1) { await click('Timeline'); await waitFor('Radiografie pulmonară'); }
+    }
+  }
+
+  // A zip of PDFs scanned with a phone (a picture on each page, no text), where images are read: the pages are shown with their pictures on the grouping screen, not as empty frames.
+  if (process.env.SPINE_CHECK_IMAGES === '1') {
+    console.log('     zip step: start');
+    const sizes = [[590, 1250], [400, 1180]]; // tall pages, in points
+    const jpegs = await p.evaluate(dims => dims.map(([w, h], n) => {
+      const cv = document.createElement('canvas'); cv.width = w * 3; cv.height = h * 3;
+      const g = cv.getContext('2d'); g.fillStyle = '#fdfdfb'; g.fillRect(0, 0, cv.width, cv.height);
+      g.fillStyle = '#222222'; g.font = '90px sans-serif';
+      ['Prescriptie ochelari', `pagina ${n + 1}`, 'OD -1.25   OS -1.50'].forEach((line, i) => g.fillText(line, 100, 300 + i * 160));
+      return cv.toDataURL('image/jpeg', 0.9).split(',')[1];
+    }), sizes);
+    const scanned = await PDFDocument.create();
+    for (const [n, [w, h]] of sizes.entries()) {
+      const image = await scanned.embedJpg(Buffer.from(jpegs[n], 'base64'));
+      scanned.addPage([w, h]).drawImage(image, { x: 0, y: 0, width: w, height: h });
+    }
+    const scans = path.join(sandbox, 'scans');
+    fs.mkdirSync(scans, { recursive: true });
+    fs.writeFileSync(path.join(scans, 'Prescriptie ochelari.pdf'), await scanned.save());
+    console.log('     zip step: pdf made');
+    const scanZip = process.env.SPINE_CHECK_ZIP ?? path.join(sandbox, 'scans.zip'); // a zip of one's own scans can be named, to see how they come out
+    if (!process.env.SPINE_CHECK_ZIP) execFileSync('zip', ['-j', '-q', scanZip, path.join(scans, 'Prescriptie ochelari.pdf')]);
+    const hrefs = () => p.evaluate(() => [...document.querySelectorAll('a')].filter(e => e.innerText.trim().startsWith('Check the grouping')).map(e => e.getAttribute('href')));
+    await click('Timeline'); await waitFor('Radiografie pulmonară');
+    await click('Upload');
+    await waitFor('Drag & drop');
+    await wait(1500);
+    const was = await hrefs(); // the waiting ones are listed on this page, so they are read here
+    console.log('     zip step: on the upload page, choosing the file');
+    await (await p.$('input[type=file]')).uploadFile(scanZip);
+    console.log('     zip step: file chosen');
+    let fresh = [];
+    // A zip of one's own (named by SPINE_CHECK_ZIP) may hold many PDFs: wait until the waiting ones stop coming, then look at every one.
+    const many = !!process.env.SPINE_CHECK_ZIP;
+    for (let t = 0, steady = 0, count = 0; t < (many ? 1500000 : 120000); t += 500) {
+      fresh = (await hrefs()).filter(h => !was.includes(h));
+      if (!many && fresh.length) break;
+      steady = fresh.length === count && fresh.length > 0 ? steady + 500 : 0; count = fresh.length;
+      if (many && steady >= 60000) break;
+      if (many && !fresh.length && t >= 90000) break; // a one-page upload is read at once and has no grouping to check
+      await wait(500);
+    }
+    check(fresh.length > 0 || process.env.SPINE_CHECK_CONFIRM_ALL === '1', 'a zip of scanned PDFs is read on the device and waits to have its grouping checked');
+    // One's own zip taken all the way, as a person does it: every grouping approved from the upload page, how long each waits to leave the list, and then every document's page looked at.
+    if (process.env.SPINE_CHECK_CONFIRM_ALL === '1') {
+      console.log(`     ${fresh.length} uploads wait to be checked`);
+      const toUpload = async () => { await click('Upload'); await waitFor('Drag & drop'); await wait(1500); };
+      const waited = [];
+      for (const [n, href] of fresh.entries()) {
+        if (!(await hrefs()).includes(href)) await toUpload();
+        if (!(await hrefs()).includes(href)) { console.log(`     ${n + 1}: already gone before it was approved`); continue; }
+        await (await p.evaluateHandle(h => [...document.querySelectorAll('a')].find(e => e.getAttribute('href') === h), href)).asElement().click();
+        if (!(await waitFor('Grouping is right', 30000))) { console.log(`     ${n + 1}: the grouping screen did not open`); continue; }
+        await click('Grouping is right');
+        await toUpload();
+        const t0 = Date.now();
+        while ((await hrefs()).includes(href) && Date.now() - t0 < 90000) await wait(500);
+        waited.push(Date.now() - t0);
+      }
+      console.log(`     seconds each approved grouping stayed in the list: ${JSON.stringify(waited.map(ms => +(ms / 1000).toFixed(1)))}`);
+      check(waited.every(ms => ms < 15000), `an approved grouping leaves the list within seconds, however many uploads wait (the longest stayed ${Math.max(0, ...waited) / 1000} s)`);
+      // Everything is read in the end, and every document shows the picture of its page.
+      for (let t = 0; t < 600000; t += 3000) { await toUpload(); if (!/Reading/.test(await text())) break; await wait(3000); }
+      await click('Timeline');
+      await wait(3000);
+      const docs = [];
+      for (let t = 0; t < 120000; t += 2000) {
+        for (const h of await p.evaluate(() => [...document.querySelectorAll('a')].map(a => a.getAttribute('href') ?? '').filter(h => h.startsWith('/documents/')))) if (!docs.includes(h)) docs.push(h);
+        const more = await p.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => /Show more|Load more|More documents/i.test(x.innerText)); b?.click(); return !!b; });
+        if (!more) break;
+        await wait(1500);
+      }
+      console.log(`     ${docs.length} documents on the timeline`);
+      const pictureCheck = async label => {
+        const blank = [];
+        for (const [n, h] of docs.slice(0, 60).entries()) {
+          await p.evaluate(x => { history.pushState(null, '', x); dispatchEvent(new PopStateEvent('popstate')); }, h);
+          await waitFor('Show original', 15000);
+          await wait(label === 'at first' ? 2500 : 4500);
+          const shown = await p.evaluate(() => [...document.querySelectorAll('img')].filter(i => i.src.startsWith('blob:') || i.getAttribute('src')).map(i => i.complete && i.naturalWidth > 0));
+          if (!shown.some(Boolean)) { blank.push(h.slice(-8)); console.log(`     ${label}: ${n + 1}/${docs.length} ${h.slice(-8)}: no page picture (${JSON.stringify(shown)})`); }
+        }
+        check(blank.length === 0, `${label}, every document shows the picture of its PDF page (${blank.length} of ${Math.min(60, docs.length)} did not)`);
+      };
+      await pictureCheck('at first');
+      // And the next day: after a reload and the unlock, the pictures come back from the vault, large as they are.
+      await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
+      check(await waitFor('Open your records'), 'after a reload the key is gone and is asked for again');
+      await type('input[type=password]', MASTER); await click('Open');
+      await waitFor('Timeline', 60000);
+      await wait(3000);
+      await pictureCheck('after a reload');
+      fresh = [];
+    }
+    if (many) {
+      console.log(`     ${fresh.length} uploads wait to be checked`);
+      const bad = [];
+      for (const [n, href] of fresh.entries()) {
+        if (!(await hrefs()).includes(href)) { await click('Timeline'); await waitFor('Radiografie pulmonară'); await click('Upload'); await waitFor('Drag & drop'); await wait(1500); }
+        await (await p.evaluateHandle(h => [...document.querySelectorAll('a')].find(e => e.getAttribute('href') === h), href)).asElement().click();
+        await waitFor('Grouping is right', 30000);
+        await wait(3000);
+        // Every picture is scrolled to and given a moment: one far down a long page is only loaded once it is near. What stays empty is looked at: does it have an address, and does the address still work.
+        const probe = () => p.evaluate(async () => {
+          const out = [];
+          for (const i of [...document.querySelectorAll('img')]) {
+            i.scrollIntoView({ block: 'center' });
+            await new Promise(r => setTimeout(r, 250));
+            let works = null;
+            if (i.getAttribute('src')) works = await fetch(i.src).then(r => r.ok, () => false);
+            out.push({ ok: i.complete && i.naturalWidth > 0, w: i.naturalWidth, h: i.naturalHeight, src: !!i.getAttribute('src'), works, alt: (i.alt || '').slice(0, 30) });
+          }
+          return out;
+        });
+        let pics = await probe();
+        if (pics.some(x => !x.ok)) { await wait(2500); pics = await probe(); }
+        const title = await p.evaluate(() => document.querySelector('h1')?.innerText?.slice(0, 50) ?? '');
+        const empty = pics.filter(x => !x.ok);
+        console.log(`     ${n + 1}/${fresh.length} ${href.slice(-8)} "${title}": ${pics.length} pictures, ${empty.length} empty${empty.length ? ' ' + JSON.stringify(empty.slice(0, 4).map(x => `${x.src ? 'has address' : 'no address'}, ${x.works === null ? '-' : x.works ? 'address works' : 'address dead'}, ${x.alt}`)) : ''}`);
+        if (empty.length) bad.push(href);
+        await click('Upload'); await waitFor('Drag & drop'); await wait(1000);
+      }
+      check(bad.length === 0, `every upload of the named zip shows its pages with their pictures (${bad.length} have empty frames)`);
+      fresh = [];
+    }
+    if (fresh.length) {
+      await (await p.evaluateHandle(h => [...document.querySelectorAll('a')].find(e => e.getAttribute('href') === h), fresh[0])).asElement().click();
+      await waitFor('Grouping is right', 30000);
+      await wait(4000);
+      const pics = await p.evaluate(() => [...document.querySelectorAll('img')].filter(i => i.src.startsWith('blob:')).map(i => ({ w: i.naturalWidth, h: i.naturalHeight })));
+      check(pics.length >= 2 && pics.every(x => x.w >= 300 && x.h >= 800), `the scanned pages are shown with their pictures on the grouping screen (${JSON.stringify(pics)}${process.env.SPINE_CHECK_ZIP ? ', from the named zip' : ', the pages are 590 by 1250 and 400 by 1180 points'})`);
+    }
+  }
+
+  if (process.env.SPINE_CHECK_STOP_AFTER_PHOTO === '1') { console.log(failed ? 'stopped after the photo step (failed)' : 'stopped after the photo step (ok)'); await browser.close(); server.kill(); proxy.close(); relay.close(); fs.rmSync(data, { recursive: true, force: true }); fs.rmSync(sandbox, { recursive: true, force: true }); process.exit(failed ? 1 : 0); }
 
   // Sharing: a link is a sealed copy; the key is in the address after the #; a stranger's browser opens it with no account.
   p.on('dialog', d => void d.accept());
@@ -1028,6 +1204,19 @@ try {
     await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.includes('Put it on the card'))?.querySelector('input'))).asElement().click();
     await click('Save the profile');
     check(await waitFor('Saved'), 'the card is saved');
+    // A second language: asking for the card's words in it fills the boxes at once, for the person to correct, and nothing is kept until they save (the stand-in model gives each word back as T[word]).
+    const allergyBox = second => p.evaluateHandle(two => [...document.querySelectorAll('label')].find(l => /^Allergies/.test(l.innerText.trim()) && l.innerText.includes('(') === two)?.querySelector('textarea') ?? null, second);
+    await (await allergyBox(false)).asElement().type('penicilină');
+    await choose('Second language', 'English');
+    await click('Translate the card');
+    let translated = '';
+    for (let t = 0; t < 20000 && !translated; t += 250) { translated = await p.evaluate(el => el?.value ?? '', await allergyBox(true)); if (!translated) await wait(250); }
+    check(translated === 'T[penicilină]', `asking for the card in a second language fills its boxes at once, before anything is saved (${JSON.stringify(translated)})`);
+    await choose('Second language', 'None');
+    await (await allergyBox(false)).asElement().click({ clickCount: 3 });
+    await p.keyboard.press('Backspace');
+    await click('Save the profile');
+    await waitFor('Saved');
     await click('Turn the card on');
     check(await waitFor('The card is on', 20000) && /\/share\/[A-Za-z0-9-]+#[A-Za-z0-9_-]{43}/.test(await text()), 'turning it on gives an address that holds its key');
     const addressOf = async () => (/\/share\/[A-Za-z0-9-]+#[A-Za-z0-9_-]{43}/.exec(await text()) ?? [''])[0];

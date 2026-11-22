@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { isSupportedLanguage } from 'spine-core/languages.js';
 import { deleteAccount, wipeAccount } from '../identity/index.js';
-import { AUTH_VALUE, parseVaultKeys } from '../vault-keys.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { currentOperator } from '../operator.js';
 import { HEALTH_CONSENT_VERSION, LEGAL_DOCS, TERMS_VERSION, consentNeeded, legalText, type LegalDoc } from '../legal.js';
@@ -79,21 +78,16 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     return reply.send({ deleted: true, ...summary });
   });
 
-  // Starting over: every record, file, share and the old vault go, the account stays, with the new, empty vault the device made
+  // Starting over: every record, file and share go, the account stays with its password, its vault's keys and its sign-in methods
   // (`wipeAccount`). Asked for as a deletion is, because nothing of it can be brought back; every device is signed out, this one too, and
-  // the next sign-in is with the new master password. The owner is told by mail, as of a password change.
-  app.post<{ Body: { confirm?: unknown; auth_value?: unknown; keys?: unknown } }>('/api/account/wipe', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
+  // the next sign-in is with the same password, to an empty archive. The owner is told by mail.
+  app.post<{ Body: { confirm?: unknown } }>('/api/account/wipe', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
     const user = await getAccountsStore().users.findById(req.userId);
     if (!user) return reply.status(401).send({ error: 'not authenticated' });
     if (typeof req.body?.confirm !== 'string' || req.body.confirm.trim().toLowerCase() !== user.email.toLowerCase()) {
       return reply.status(400).send({ error: 'type your email address to confirm' });
     }
-    const keys = parseVaultKeys(req.body?.keys);
-    const authValue = req.body?.auth_value;
-    if (!keys || typeof authValue !== 'string' || !AUTH_VALUE.test(authValue)) {
-      return reply.status(400).send({ error: 'the new keys are not in the expected form' });
-    }
-    const summary = await wipeAccount(req.userId, { authValue, keys });
+    const summary = await wipeAccount(req.userId);
     logger.info('an account was wiped by its owner', { objects: summary.objects });
     mailAfter(req, user.id, securityChangeMail(user, 'wiped', new Date().toISOString()), 'wipe');
     await req.session.destroy();

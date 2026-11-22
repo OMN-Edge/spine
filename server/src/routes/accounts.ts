@@ -30,6 +30,7 @@ import { removeAllObjects } from '../vault-files.js';
 import { checkSecondFactor, hasSecondFactor } from '../identity/index.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { grantInvitation } from '../plans/invitations.js';
+import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { sendWelcome, stopLifecycleMail, userOfUnsubscribeToken } from '../lifecycle.js';
 
 /**
@@ -121,6 +122,14 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       });
   };
 
+  /** Whether this month's estimated AI cost, all accounts together, has reached `SPINE_AI_CEILING_EUR` (unset: never). One count is read, and only after the limits on sign-ups have passed. */
+  const aiCeilingReached = async (): Promise<boolean> => {
+    const limit = Number(process.env.SPINE_AI_CEILING_EUR);
+    if (!(limit > 0)) return false;
+    const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(new Date().toISOString().slice(0, 7)));
+    return spent / 1e6 >= limit;
+  };
+
   // What the sign-in page needs to know before anyone is signed in.
   app.get('/api/auth/options', async (_req, reply) => {
     return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator() });
@@ -132,6 +141,8 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       { preHandler: [perSource, perAddress, mailCap, signupCap] },
       async (req, reply) => {
         const { email, password, consent_health_data: health, accept_terms: terms } = req.body ?? {};
+        // At the monthly ceiling on what the instance may spend on AI, new accounts wait: each comes with a trial, and a flood or a farm of sign-ups is what adds them (docs/open-registration.md).
+        if (registration === 'open' && (await aiCeilingReached())) return reply.status(503).send({ error: 'Spine is not taking new accounts just now. Please try again later.', code: 'signups_paused' });
         // With a vault the device sends the value it derived from the password, and the keys it made; the server never sees the password.
         const vault = req.body?.auth_value !== undefined || req.body?.keys !== undefined;
         const keys = vault ? parseVaultKeys(req.body?.keys) : null;

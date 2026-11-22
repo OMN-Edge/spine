@@ -30,8 +30,7 @@ const ADAPTERS: Adapter[] = [(() => {
     name: 'stripe',
     transactionId: 'cs_1',
     env: {
-      SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_contract', STRIPE_WEBHOOK_SECRET: SECRET,
-      SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
+      SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_contract', STRIPE_WEBHOOK_SECRET: SECRET,
     },
     // A completed Checkout Session does not carry its line items: the adapter asks for them, and the prices on them are what count.
     prepare: () => { vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ object: 'list', data: [{ price: { id: 'pri_year' } }] })))); },
@@ -103,19 +102,19 @@ describe('choosing the provider', () => {
 
   it('is stripe when nothing is said, and an unknown name stops the start rather than being guessed', () => {
     const none: string[] = [];
-    const { SPINE_BILLING_PROVIDER: _said, ...unsaid } = stripeEnv;
-    expect(readBillingConfig(unsaid, 'public', none)).toMatchObject({ enabled: true, provider: 'stripe', environment: 'sandbox', prices: { year: 'pri_year', month: 'pri_month', founding: 'pri_founding' } });
+    const { SPINE_PAYMENT_PROVIDER: _said, ...unsaid } = stripeEnv;
+    expect(readBillingConfig(unsaid, 'public', none)).toMatchObject({ enabled: true, provider: 'stripe', environment: 'sandbox' });
     expect(none).toEqual([]);
 
     const unknown: string[] = [];
-    readBillingConfig({ ...stripeEnv, SPINE_BILLING_PROVIDER: 'cheques' }, 'public', unknown);
-    expect(unknown).toContain('SPINE_BILLING_PROVIDER is "cheques"; the only provider is stripe');
-    expect(() => { if (unknown.length) throw new ConfigError(unknown); }).toThrow(/SPINE_BILLING_PROVIDER/);
+    readBillingConfig({ ...stripeEnv, SPINE_PAYMENT_PROVIDER: 'cheques' }, 'public', unknown);
+    expect(unknown).toContain('SPINE_PAYMENT_PROVIDER is "cheques"; the only provider is stripe');
+    expect(() => { if (unknown.length) throw new ConfigError(unknown); }).toThrow(/SPINE_PAYMENT_PROVIDER/);
   });
 
   it('needs Stripe’s own settings', () => {
     const missing: string[] = [];
     readBillingConfig({ SPINE_BILLING: 'on' }, 'public', missing);
-    expect(missing).toEqual(expect.arrayContaining(['SPINE_BILLING=on needs STRIPE_SECRET_KEY', 'SPINE_BILLING=on needs STRIPE_WEBHOOK_SECRET', 'SPINE_BILLING=on needs SPINE_STRIPE_PRICE_YEAR']));
+    expect(missing).toEqual(expect.arrayContaining(['SPINE_BILLING=on needs STRIPE_SECRET_KEY', 'SPINE_BILLING=on needs STRIPE_WEBHOOK_SECRET']));
   });
 });

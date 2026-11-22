@@ -24,10 +24,18 @@ function engine() {
 
 const asImageData = (r: Raster) => new ImageData(new Uint8ClampedArray(r.data.buffer as ArrayBuffer, r.data.byteOffset, r.data.byteLength), r.width, r.height);
 
-/** The page's four corners in the picture's own pixels, or null if none was found. */
+/** The area a quad encloses (the shoelace sum), in the picture's own pixels. */
+export const quadArea = (q: Quad): number => Math.abs(q.reduce((sum, p, i) => { const n = q[(i + 1) % q.length]; return sum + p.x * n.y - n.x * p.y; }, 0)) / 2;
+
+/** The least of the picture a page found in it covers: a small corner of it (a card, a header bar, a block of text) is not the page, and cutting to it leaves a page of a few pixels. */
+export const MIN_PAGE_SHARE = 0.25;
+export const looksLikeThePage = (q: Quad, width: number, height: number): boolean => quadArea(q) >= MIN_PAGE_SHARE * width * height;
+
+/** The page's four corners in the picture's own pixels, or null if none was found (or what was found is too small to be the page). */
 export async function detectDocument(src: Raster): Promise<Quad | null> {
   const result = await (await engine()).scan(asImageData(src), { mode: 'detect' });
-  return result.success && result.corners ? quadOf(result.corners) : null;
+  const quad = result.success && result.corners ? quadOf(result.corners) : null;
+  return quad && looksLikeThePage(quad, src.width, src.height) ? quad : null;
 }
 
 /** The page cut out of the picture and straightened, whatever size the corners make it. */

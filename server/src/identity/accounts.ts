@@ -188,21 +188,16 @@ export async function deleteAccount(userId: string): Promise<DeletedAccount> {
 }
 
 /**
- * Start over: everything the account holds goes, as `deleteAccount` removes it, but the account itself stays, with its address, second
- * factor, passkeys and plan (`users.wipe` says what goes), and a new, empty vault takes the old one's place. The new vault is made on the
- * device (a new master password and recovery kit) and installed here in the same step, because the master password is the account's
- * credential: with the old vault's keys gone and no new ones, the next sign-in would derive nothing and the account could not be entered.
- * The same order as a deletion, files first and the backup's copy first of all, so a failure there leaves everything as it was; the new
- * credential is checked and hashed before anything is removed. Every sign-in ends (setting the password moves its version).
+ * Start over: everything the account holds goes, as `deleteAccount` removes it, but the account itself stays, with its address, password, vault keys
+ * (the master password and recovery kit that open the vault, the passkeys that open it), second factor and plan (`users.wipe` says what goes). The vault
+ * is emptied, not remade: the same keys open the now empty archive, so there is nothing new to keep safe. The same order as a deletion, files first and
+ * the backup's copy first of all, so a failure there leaves everything as it was. Every sign-in ends (the sessions are among what goes).
  */
-export async function wipeAccount(userId: string, fresh: { authValue: string; keys: VaultKeys }): Promise<DeletedAccount> {
+export async function wipeAccount(userId: string): Promise<DeletedAccount> {
   const store = getAccountsStore();
   const summary = await describeAccount(userId);
-  const passwordHash = await hashPassword(fresh.authValue);
   await removeFiles(userId);
   await store.users.wipe(userId);
-  await store.users.setPassword(userId, passwordHash);
-  await store.vault.putKeys(userId, fresh.keys, new Date().toISOString());
   return summary;
 }
 
