@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import { takeTokenFromUrl } from '../auth';
+import { takeTokenFromUrl, useAuth } from '../auth';
 import AuthCard, { buttonClass, inputClass, Notice } from '../components/AuthCard';
 import RecoveryKit from '../components/RecoveryKit';
+import Working from '../components/Working';
 import { useI18n } from '../i18n';
 import { checkPasswordPolicy } from '../crypto/password-policy';
 import { createAccountKeys, resetProof, resetWithRecovery, type NewAccount, type VaultKeyPayload } from '../crypto/keys';
@@ -22,6 +23,7 @@ export default function Reset() {
   const { t } = useI18n();
   // Read once, on first render. StrictMode renders twice, but the second read would
   // find the fragment already removed, so keep the first.
+  const { setAuthenticated } = useAuth();
   const token = useRef<string | null>(null);
   if (token.current === null) token.current = takeTokenFromUrl();
 
@@ -107,12 +109,15 @@ export default function Reset() {
     setError('');
     try {
       await api.auth.resetVault(token.current ?? '', fresh, true, code);
+      // The records are gone and every session is ended: whatever of this browser was signed in stops asking the core for them.
+      setAuthenticated(false);
       setDone(true);
     } catch (err) { failed(err); } finally { setBusy(false); }
   };
 
   return (
     <AuthCard title={t('Choose a new password')} footer={<p><Link to="/login" className="text-brand-600">{t('Go to sign in')}</Link></p>}>
+      {busy && fresh && <Working text={t('Erasing your records…')} />}
       {done ? (
         <Notice kind="ok">{t('Your password is changed. You have been signed out everywhere; sign in with the new one.')}</Notice>
       ) : mode.kind === 'bad' ? (
@@ -176,7 +181,7 @@ export default function Reset() {
               value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
           )}
           {error && <Notice kind="error">{error}</Notice>}
-          <button type="submit" disabled={!understood || busy} className={`${buttonClass} disabled:opacity-50`}>{t('Continue')}</button>
+          <button type="submit" disabled={!understood || busy} className={`${buttonClass} disabled:opacity-50`}>{busy ? t('Making your keys…') : t('Continue')}</button>
           <button type="button" onClick={() => { setErasing(false); setError(''); }} className="mt-4 text-sm text-gray-500 hover:underline">{t('I have my recovery kit')}</button>
         </form>
       )}

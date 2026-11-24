@@ -8,6 +8,8 @@ export interface ParserPage {
 
 export interface ParseInput {
   sourceFileId: string;
+  /** What the plan charges the pages under, when it is not the upload's id: a read the owner asks for again names a new key, so it is charged (`llm/types.ts: CallMeta`). */
+  readKey?: string;
   /** The original file, for parsers that read it directly. */
   filePath: string;
   pages: ParserPage[];

@@ -1,10 +1,10 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
-import { CHAT_MESSAGE, TRANSLATED_PAGE, meterKey, type Meter } from 'spine-core/billing/plans.js';
+import { meterKey } from 'spine-core/billing/plans.js';
 import { logger } from 'spine-core/logger.js';
 import { getMailer } from '../mail/index.js';
 import { fairUseOf, watchOf } from './fair-use.js';
 import { linkPosition } from './links.js';
-import { costKey, type Family } from './cost.js';
+import { costKey, poolCostKey, type Family } from './cost.js';
 import { windowMonths } from './window.js';
 import type { Standing } from './seat.js';
 import { settingOf } from '../operator-settings.js';
@@ -35,12 +35,12 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
   const used = (user: string, key: string) => store.usage.aiUsed(user, key);
   const year = windowMonths(standing.subscription, now);
 
-  const meterUsed = (meter: Meter) => used(holder, meterKey(meter, e, now, pooled));
   const yearly = (meter: 'messages' | 'translated') => store.usage.aiUsedMany(holder, year.map(m => meterKey(meter, e, new Date(`${m}-15T00:00:00Z`), pooled)));
+  const families: Family[] = ['reading', 'chat', 'translation'];
+  const euros = (await Promise.all(families.map(f => used(userId, costKey(f, month))))).reduce((a, b) => a + b, 0) / 1e6;
   const links = await linkPosition(userId, now, standing);
   const readings: Reading[] = [
-    { label: 'chat, this month', used: await meterUsed('chat'), limit: fair.monthly.messages * CHAT_MESSAGE, window: month },
-    { label: 'translation, this month', used: await meterUsed('translation'), limit: fair.monthly.translatedPages * TRANSLATED_PAGE, window: month },
+    { label: 'AI cost, this month', used: pooled ? await used(holder, poolCostKey(month)) : euros * 1e6, limit: fair.monthly.euros * 1e6, window: month },
     { label: 'questions, this year', used: await yearly('messages'), limit: fair.yearly.messages, window: `year-${year[0]}` },
     { label: 'translated pages, this year', used: await yearly('translated'), limit: fair.yearly.translatedPages, window: `year-${year[0]}` },
     ...(links ? [
@@ -49,9 +49,6 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
       { label: 'link traffic, this year', used: links.yearBytes, limit: links.ceiling.yearBytes, window: `year-${year[0]}` },
     ] : []),
   ];
-
-  const families: Family[] = ['reading', 'chat', 'translation'];
-  const euros = (await Promise.all(families.map(f => used(userId, costKey(f, month))))).reduce((a, b) => a + b, 0) / 1e6;
 
   const said: string[] = [];
   const say = async (kind: string, window: string, detail: Record<string, unknown>) => {

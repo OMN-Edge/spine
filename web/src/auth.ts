@@ -22,6 +22,8 @@ export interface AuthContextValue {
   startDemo: (language: import('./api').DemoLanguage) => Promise<void>;
   /** Ends the demo; what was in it is gone. */
   leaveDemo: () => Promise<void>;
+  /** The demo was opened at `/demo` from a browser signed in to an account (a tab of its own): leaving it goes back to that account's records. */
+  demoFromAccount: boolean;
   /** What the visitor may upload of their own in the demo, or null where the operator has not let them (SECURITY.md M-39). */
   demoUploads: { uploads: number; pages: number } | null;
   /** Whether the visitor has agreed, in this demo, to their files being read by the model; asked before the first upload. */
@@ -43,6 +45,7 @@ export const AuthContext = createContext<AuthContextValue>({
   demo: false,
   startDemo: async () => {},
   leaveDemo: async () => {},
+  demoFromAccount: false,
   demoUploads: null,
   demoAgreed: false,
   agreeDemo: () => {},

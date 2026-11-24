@@ -4,6 +4,8 @@
  * file of a few hundred bytes took gigabytes and the tab died, again at the next start, because the upload was found still processing.
  */
 export const RENDER_SCALE = 200 / 72;
+/** The JPEG quality a page image is kept at: the small print of a lab result stays sharp, and the page is a tenth of its PNG. */
+export const PAGE_JPEG_QUALITY = 0.85;
 /** Pages in one PDF. A record of a hospital stay is a few dozen; this is far above any that is not made to be a bomb. */
 export const MAX_PDF_PAGES = 500;
 /** Pixels of one page image at the render scale: A2 at 200 DPI. A larger page is drawn smaller, not refused. */

@@ -173,6 +173,16 @@ describe('checkContinuation', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Invented Name/);
   });
 
+  it('does not ask again when the reply ended at its token cap: the same ask is cut off at the same place, and the minutes are spent again', async () => {
+    const warn = vi.fn();
+    const cutOff = Object.assign(new OutputParserException('the model answered, but not in a form that could be read'), { finish: 'MAX_TOKENS' });
+    const { clients, prompts } = fakeClients([cutOff, { is_continuation: true, confidence: 0.8, reasoning: 'never asked' }]);
+    resetChatLlm(buildChatLlm(clients, { ...config, logger: { info: () => {}, warn } }));
+    expect(await checkContinuation('a', 'b')).toEqual(CONTINUATION_FALLBACK);
+    expect(prompts).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith('llm response was not valid JSON', expect.objectContaining({ cutOff: true }));
+  });
+
   it('lets a transport error propagate — the pipeline records the job as failed', async () => {
     install([new Error('503 from provider')]);
     await expect(checkContinuation('a', 'b')).rejects.toThrow('503 from provider');

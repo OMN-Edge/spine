@@ -41,7 +41,7 @@ describe('pages that carry from month to month', () => {
     // Free keeps three pages a month, nine at most; Essential five, fifteen at most.
     expect(PLANS.free.allowance.pages).toBe(3);
     expect(PLANS.free.carryMonths).toBe(3);
-    expect(PLANS.essential.allowance.pages).toBe(5);
+    expect(PLANS.essential.allowance.pages).toBe(10);
     expect(PLANS.essential.carryMonths).toBe(3);
     expect(PLANS.trial.carryMonths).toBe(1);
   });

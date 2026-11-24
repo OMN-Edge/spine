@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import { logger } from 'spine-core/logger.js';
-import { COUNTS, FOUNDING_LIMIT, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count } from 'spine-core/billing/plans.js';
+import { COUNTS, FOUNDING_LIMIT, isUpgrade, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count, type PaidPlan } from 'spine-core/billing/plans.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { loadPrices } from '../billing/catalog.js';
 import { billingProvider, MANAGE_ACTIONS, type Buyer, type ManageAction } from '../billing/provider.js';
@@ -26,6 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { grantOnce, mayBuy, topupLeft, type Addon } from '../plans/addons.js';
 import { currentOperator } from '../operator.js';
 import { pageInfo, pagingOf } from './paging.js';
+import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck, type CodeProblem } from '../billing/codes.js';
 
 /** The billing configuration with what the operator's catalog has on sale (`plans/products.ts`): what the pricing page shows and a checkout charges. */
 async function pricesConfig(): Promise<Priced | { enabled: false }> {
@@ -159,7 +160,13 @@ export async function billingRoutes(app: FastifyInstance) {
       features: { translation: e.translation, chat: e.chat, linking: e.linking, related: e.related, files_export: e.filesExport, approval_mode: e.approvalMode, delegation: e.delegation },
       people: { limit: e.profiles },
       // What the app holds itself to, because the server cannot count into sealed records (`core/src/plan-limits.ts`).
-      limits: { pages: e.keptPages === null ? null : e.keptPages + (await keptBonus(store, req.userId)), pages_bonus: e.keptPages === null ? 0 : await keptBonus(store, req.userId) },
+      // While pages of a top-up are left, the plan's limit on pages kept does not stop them being added: they were paid for, and each one added is still counted against the
+      // top-up by the relay, which refuses once it is used (the vault's bytes stay limited too). Once it is, the limit holds again; nothing kept is ever taken away.
+      limits: await (async () => {
+        if (e.keptPages === null) return { pages: null, pages_bonus: 0, topup_left: 0 };
+        const [bonus, left] = await Promise.all([keptBonus(store, req.userId), topupLeft(store, req.userId)]);
+        return { pages: left > 0 ? null : e.keptPages + bonus, pages_bonus: bonus, topup_left: left };
+      })(),
       seats: { limit: e.seats },
       prices: await loadPrices(config),
       essential: !!config.essential,
@@ -271,51 +278,155 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   // Starts a purchase: a transaction at the provider for the price the account is offered, and where to send the person to pay it.
-  app.post<{ Body: { interval?: unknown; plan?: unknown; addon?: unknown } }>('/api/billing/checkout', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+  /**
+   * What a purchase is: the provider's price for a plan and period, or for a thing bought once, with what keeps the account from buying it (a plan it already has, a plan not sold
+   * here, a top-up not for its plan). The checkout and its preview ask the same, so the page shows what the checkout will charge.
+   */
+  const purchaseOf = async (userId: string, body: { interval?: unknown; plan?: unknown; addon?: unknown }) => {
     const config = await pricesConfig();
-    if (!config.enabled) return reply.status(404).send({ error: 'this instance has no plans' });
-    const wanted = req.body?.addon;
-    if (wanted !== undefined) {
-      // The thing bought once, a top-up of pages, for the plans it is meant for; an account with a subscription needs nothing more to buy it.
-      if (wanted !== 'page_topup') return reply.status(400).send({ error: 'addon must be page_topup' });
-      const addon: Addon = wanted;
-      const price = config.addons.pageTopup;
-      if (!price) return reply.status(400).send({ error: 'this is not sold here', code: 'plan_not_offered' });
-      const standing = await standingOf(getAccountsStore(), req.userId, new Date());
-      if (!standing || !mayBuy(addon, standing.entitlements.plan)) return reply.status(409).send({ error: 'this is not for the account’s plan', code: 'plan_not_offered' });
-      const buyer = await buyerOf(req.userId);
-      if (needsDetails(config) && !buyer?.hasDetails) return reply.status(409).send({ error: 'the billing details are needed first', code: 'billing_details_required' });
-      try {
-        const url = await billingProvider(config).createCheckout(price, req.userId, addon, buyer);
-        await getAccountsStore().metrics.bump(`checkout_started_${addon}`, day());
-        return reply.send({ url });
-      } catch (err) {
-        logger.warn('a checkout could not be started', { reason: err instanceof Error ? err.message : String(err) });
-        return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
-      }
-    }
-    const interval = req.body?.interval;
-    if (interval !== 'month' && interval !== 'year') return reply.status(400).send({ error: 'interval must be month or year' });
-    const plan = req.body?.plan === 'family' ? 'family' : req.body?.plan === 'essential' ? 'essential' : 'premium';
-    if (plan === 'family' && !config.family) return reply.status(400).send({ error: 'the family plan is not sold here', code: 'plan_not_offered' });
-    if (plan === 'essential' && !config.essential) return reply.status(400).send({ error: 'the Essential plan is not sold here', code: 'plan_not_offered' });
+    if (!config.enabled) return { ok: false, status: 404, body: { error: 'this instance has no plans' } } as const;
     const store = getAccountsStore();
     const now = new Date();
-    const sub = await store.billing.get(req.userId);
-    if (subscriptionEntitles(sub, now)) return reply.status(409).send({ error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' });
+    if (body.addon !== undefined) {
+      // The thing bought once, a top-up of pages, for the plans it is meant for; an account with a subscription needs nothing more to buy it.
+      if (body.addon !== 'page_topup') return { ok: false, status: 400, body: { error: 'addon must be page_topup' } } as const;
+      const addon: Addon = body.addon;
+      const price = config.addons.pageTopup;
+      if (!price) return { ok: false, status: 400, body: { error: 'this is not sold here', code: 'plan_not_offered' } } as const;
+      const standing = await standingOf(store, userId, now);
+      if (!standing || !mayBuy(addon, standing.entitlements.plan)) return { ok: false, status: 409, body: { error: 'this is not for the account’s plan', code: 'plan_not_offered' } } as const;
+      return { ok: true, config, price, addon, plan: null, interval: null, founding: false } as const;
+    }
+    const interval = body.interval;
+    if (interval !== 'month' && interval !== 'year') return { ok: false, status: 400, body: { error: 'interval must be month or year' } } as const;
+    const plan = body.plan === 'family' ? 'family' : body.plan === 'essential' ? 'essential' : 'premium';
+    if (plan === 'family' && !config.family) return { ok: false, status: 400, body: { error: 'the family plan is not sold here', code: 'plan_not_offered' } } as const;
+    if (plan === 'essential' && !config.essential) return { ok: false, status: 400, body: { error: 'the Essential plan is not sold here', code: 'plan_not_offered' } } as const;
+    const sub = await store.billing.get(userId);
+    if (subscriptionEntitles(sub, now)) return { ok: false, status: 409, body: { error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' } } as const;
     // The founding price goes to the first places on the yearly plan; it is locked for as long as the subscription runs.
     const founding = plan === 'premium' && interval === 'year' && (await store.billing.foundingHeld()) < FOUNDING_LIMIT;
     const price = plan === 'family' ? config.family![interval] : plan === 'essential' ? config.essential![interval] : founding ? config.prices.founding : interval === 'year' ? config.prices.year : config.prices.month;
-    if (!price) return reply.status(400).send({ error: 'this is not sold here', code: 'plan_not_offered' });
-    const buyer = await buyerOf(req.userId);
-    if (needsDetails(config) && !buyer?.hasDetails) return reply.status(409).send({ error: 'the billing details are needed first', code: 'billing_details_required' });
+    if (!price) return { ok: false, status: 400, body: { error: 'this is not sold here', code: 'plan_not_offered' } } as const;
+    return { ok: true, config, price, addon: null, plan, interval, founding } as const;
+  };
+
+  /** The code typed for a purchase, checked (`billing/codes.ts`): its own words where it cannot be used. Null where none was typed. */
+  const codeFor = async (userId: string, typed: unknown, provider: ReturnType<typeof billingProvider>, price: string): Promise<CodeCheck | null> => {
+    if (typed === undefined || typed === null || typed === '') return null;
+    if (typeof typed !== 'string' || !provider.codes) return { ok: false, problem: 'code_unknown' };
+    const [reading, paid] = await Promise.all([provider.readPrice(price), getAccountsStore().billing.firstPaymentAt(userId)]);
+    return checkCode(provider.codes, typed.trim(), { productId: reading.productId ?? null, paidBefore: !!paid });
+  };
+  const problemBody = (problem: CodeProblem) => ({ error: CODE_PROBLEMS[problem], code: problem });
+
+  // What the checkout page shows before the person pays: the price, a code and what it changes, what is paid today and at the next payment, and the billing details held.
+  app.get<{ Querystring: { plan?: string; interval?: string; addon?: string; code?: string } }>('/api/billing/checkout', { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const purchase = await purchaseOf(req.userId, req.query);
+    if (!purchase.ok) return reply.status(purchase.status).send(purchase.body);
+    const provider = billingProvider(purchase.config);
     try {
-      const url = await billingProvider(config).createCheckout(price, req.userId, undefined, buyer);
-      await store.metrics.bump('checkout_started', day(now));
+      const [reading, checked, customer] = await Promise.all([provider.readPrice(purchase.price), codeFor(req.userId, req.query.code, provider, purchase.price), getAccountsStore().billing.customerOf(req.userId)]);
+      const details = customer ? await provider.readBuyer(customer) : null;
+      const code = checked?.ok ? checked.code : null;
+      const order = orderOf(Math.round(reading.amount * 100), purchase.interval, code);
+      const renewsOn = purchase.interval ? new Date(Date.now() + (purchase.interval === 'year' ? 365 : 30) * 86_400_000).toISOString().slice(0, 10) : null;
+      return reply.header('Cache-Control', 'no-store').send({
+        plan: purchase.plan, interval: purchase.interval, addon: purchase.addon, founding: purchase.founding, currency: reading.currency.toUpperCase(),
+        price_minor: order.priceMinor, discount_minor: order.discountMinor, today_minor: order.todayMinor, renews_minor: order.renewsMinor, renews_on: renewsOn,
+        code: code ? { code: code.code, percent_off: code.percentOff, duration: code.duration, months: code.months } : null,
+        code_problem: checked && !checked.ok ? problemBody(checked.problem) : null,
+        details,
+      });
+    } catch (err) {
+      logger.warn('a checkout could not be priced', { reason: err instanceof Error ? err.message : String(err) });
+      return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
+    }
+  });
+
+  app.post<{ Body: { interval?: unknown; plan?: unknown; addon?: unknown; code?: unknown } }>('/api/billing/checkout', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const purchase = await purchaseOf(req.userId, req.body ?? {});
+    if (!purchase.ok) return reply.status(purchase.status).send(purchase.body);
+    const buyer = await buyerOf(req.userId);
+    if (needsDetails(purchase.config) && !buyer?.hasDetails) return reply.status(409).send({ error: 'the billing details are needed first', code: 'billing_details_required' });
+    const provider = billingProvider(purchase.config);
+    try {
+      const checked = await codeFor(req.userId, req.body?.code, provider, purchase.price);
+      if (checked && !checked.ok) return reply.status(409).send(problemBody(checked.problem));
+      const url = await provider.createCheckout(purchase.price, req.userId, purchase.addon ?? undefined, buyer, checked?.code.id);
+      await getAccountsStore().metrics.bump(purchase.addon ? `checkout_started_${purchase.addon}` : 'checkout_started', day());
+      if (checked) await getAccountsStore().metrics.bump('checkout_with_code', day());
       return reply.send({ url });
     } catch (err) {
       logger.warn('a checkout could not be started', { reason: err instanceof Error ? err.message : String(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
+    }
+  });
+
+  /**
+   * A change of plan made now, on the subscription the account pays: to a higher plan on the same interval, or to the yearly price from the monthly
+   * (`isUpgrade`), charged at once for what is left of the period, with what was paid for it counted. Only the account that pays changes it; a member of
+   * a family plan is told to ask that account. Moving down, or from yearly to monthly, is not offered here (it would pay back; the provider's page does it
+   * at renewal). The founding price is a price of Premium's yearly plan: a move to another plan leaves it, and the preview says so.
+   */
+  const changeOf = async (userId: string, plan: unknown, interval: unknown) => {
+    const config = await pricesConfig();
+    if (!config.enabled) return { ok: false, error: 404, body: { error: 'this instance has no plans' } } as const;
+    if (plan !== 'essential' && plan !== 'premium' && plan !== 'family') return { ok: false, error: 400, body: { error: 'plan must be essential, premium or family' } } as const;
+    if (interval !== 'month' && interval !== 'year') return { ok: false, error: 400, body: { error: 'interval must be month or year' } } as const;
+    const store = getAccountsStore();
+    const now = new Date();
+    const standing = await standingOf(store, userId, now);
+    if (standing?.seat === 'member') return { ok: false, error: 403, body: { error: 'the account that pays for the plan changes it', code: 'not_the_payer' } } as const;
+    const sub = await store.billing.get(userId);
+    if (!sub || !subscriptionEntitles(sub, now) || !sub.subscription_id || sub.provider !== config.provider || !sub.interval || sub.cancel_scheduled) {
+      return { ok: false, error: 409, body: { error: 'this account has no running subscription to change', code: 'no_subscription' } } as const;
+    }
+    const from = sub.plan as PaidPlan;
+    if (!isUpgrade(from, sub.interval, plan, interval)) return { ok: false, error: 409, body: { error: 'only a change to a higher plan, or to yearly, is made here', code: 'not_an_upgrade' } } as const;
+    const price = plan === 'family' ? config.family?.[interval] : plan === 'essential' ? config.essential?.[interval] : interval === 'year' ? config.prices.year : config.prices.month;
+    if (!price) return { ok: false, error: 400, body: { error: 'this is not sold here', code: 'plan_not_offered' } } as const;
+    return { ok: true, config, sub: { ...sub, subscription_id: sub.subscription_id }, price, from, founding_lost: sub.founding && !(plan === 'premium' && interval === 'year') } as const;
+  };
+  /** The moment the change is counted from: the preview's, sent back with the change so it costs what was shown, if it is recent. */
+  const CHANGE_WINDOW_S = 15 * 60;
+  const changeAt = (given: unknown, now = Math.floor(Date.now() / 1000)): number | null =>
+    typeof given === 'number' && Number.isInteger(given) && given <= now + 5 && now - given <= CHANGE_WINDOW_S ? given : null;
+
+  app.get<{ Querystring: { plan?: string; interval?: string } }>('/api/billing/change', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const change = await changeOf(req.userId, req.query.plan, req.query.interval);
+    if (!change.ok) return reply.status(change.error).send(change.body);
+    const at = Math.floor(Date.now() / 1000);
+    try {
+      const preview = await billingProvider(change.config).previewChange(change.sub.subscription_id, change.price, at);
+      return reply.header('Cache-Control', 'no-store').send({
+        plan: req.query.plan, interval: req.query.interval, at, from: { plan: change.from, interval: change.sub.interval },
+        due_now: { minor: preview.dueNowMinor, currency: preview.currency }, renews: { minor: preview.renewsMinor, currency: preview.currency, at: preview.renewsAt },
+        founding_lost: change.founding_lost,
+      });
+    } catch (err) {
+      logger.warn('a change of plan could not be priced', { reason: err instanceof Error ? err.message : String(err) });
+      return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
+    }
+  });
+
+  app.post<{ Body: { plan?: unknown; interval?: unknown; at?: unknown } }>('/api/billing/change', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const change = await changeOf(req.userId, req.body?.plan, req.body?.interval);
+    if (!change.ok) return reply.status(change.error).send(change.body);
+    const at = changeAt(req.body?.at);
+    if (at === null) return reply.status(409).send({ error: 'the price shown is out of date; look at it again', code: 'preview_expired' });
+    const provider = billingProvider(change.config);
+    try {
+      // One change for one preview: pressing twice, or a retry, is not charged twice.
+      const outcome = await provider.changePlan(change.sub.subscription_id, change.price, at, `change:${req.userId}:${change.price}:${at}`);
+      if (outcome.status === 'confirm') return reply.send({ changed: false, confirm_url: outcome.url });
+      // Applied here as its message would be, so the plan is the new one when the page asks; the message, when it comes, says the same.
+      await applyProviderEvent(provider.id, outcome.event, await plansFor(change.config));
+      await getAccountsStore().metrics.bump(`plan_changed_${String(req.body?.plan)}`, day());
+      return reply.send({ changed: true, plan: req.body?.plan, interval: req.body?.interval });
+    } catch (err) {
+      logger.warn('a change of plan could not be made', { reason: err instanceof Error ? err.message : String(err) });
+      return reply.status(502).send({ error: 'the payment provider could not be reached; nothing was changed. Try again in a moment' });
     }
   });
 

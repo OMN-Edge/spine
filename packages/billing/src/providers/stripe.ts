@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
-import type { BillingDetails, BillingProvider, Buyer, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, WebhookRead } from '../provider.js';
+import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, ChangePreview, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, WebhookRead } from '../provider.js';
 
 /** The API version every request asks for, so a change Stripe makes later cannot change what this code reads. A webhook endpoint pins its own (set it to this one). */
 export const STRIPE_VERSION = '2026-10-28.endive';
@@ -45,12 +45,39 @@ function parseEvent(rawBody: string): StripeEvent | null {
   }
 }
 
-/** What an invoice's line says Stripe wrote for a subscription ("1 × Spine Premium (at €4.99 / month)"), as the plain product name a checkout's line gives: what is before "(at …)" and after the count. */
+/** What an invoice's line says Stripe wrote for a subscription ("1 × Spine Premium (at €4.99 / month)", or a change of plan's "Remaining time on Spine Family after …"), as the plain product name a checkout's line gives. */
 function invoiceLineName(description: unknown): unknown {
-  return typeof description === 'string' ? description.replace(/^\d+\s*[×x]\s*/, '').replace(/\s*\(at [^)]*\)\s*$/, '').trim() || description : description;
+  if (typeof description !== 'string') return description;
+  // A change of plan's lines are "Remaining time on Spine Family after 22 Nov 2026" and "Unused time on Spine Premium after …": the plan is the name.
+  const prorated = /^(?:Remaining|Unused) time on (.+?) after .+$/.exec(description.trim());
+  if (prorated) return prorated[1];
+  return description.replace(/^\d+\s*[×x]\s*/, '').replace(/\s*\(at [^)]*\)\s*$/, '').trim() || description;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+/** A promotion code as Stripe gives it (its coupon expanded), as Spine names a discount code; null for one that is not a percentage off (a code made by hand in Stripe for an amount). */
+function codeOf(promo: Record<string, unknown>): DiscountCode | null {
+  const coupon = ((promo.promotion as { coupon?: unknown } | undefined)?.coupon ?? promo.coupon) as Record<string, unknown> | string | undefined;
+  if (!coupon || typeof coupon !== 'object') return null;
+  const id = typeof promo.id === 'string' ? promo.id : null;
+  const code = typeof promo.code === 'string' ? promo.code : null;
+  const pct = coupon.percent_off;
+  const duration = coupon.duration;
+  if (!id || !code || typeof pct !== 'number' || (duration !== 'once' && duration !== 'repeating' && duration !== 'forever')) return null;
+  const products = (coupon.applies_to as { products?: unknown } | null | undefined)?.products;
+  const restrictions = (promo.restrictions ?? {}) as { first_time_transaction?: unknown };
+  return {
+    id, code, percentOff: pct, duration,
+    months: typeof coupon.duration_in_months === 'number' ? coupon.duration_in_months : null,
+    productIds: Array.isArray(products) && products.length > 0 ? products.filter((p): p is string => typeof p === 'string') : null,
+    firstTimeOnly: restrictions.first_time_transaction === true,
+    maxRedemptions: typeof promo.max_redemptions === 'number' ? promo.max_redemptions : null,
+    timesRedeemed: typeof promo.times_redeemed === 'number' ? promo.times_redeemed : 0,
+    expiresAt: typeof promo.expires_at === 'number' ? new Date(promo.expires_at * 1000).toISOString() : null,
+    active: promo.active === true && coupon.valid !== false,
+  };
+}
+
 /** An id that may come bare or expanded into the object it names. */
 const idOf = (v: unknown): string | null => str(v) ?? (v && typeof v === 'object' ? str((v as { id?: unknown }).id) : null);
 const isoOfUnix = (v: unknown): string | null => (typeof v === 'number' && Number.isFinite(v) ? new Date(v * 1000).toISOString() : null);
@@ -198,15 +225,15 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
     },
 
     /** A Checkout Session on Stripe's own page, naming the account (as the session's reference and on the subscription it makes); the answer is its address. */
-    async createCheckout(priceId: string, user: string, addon?: string, buyer?: Buyer): Promise<string> {
-      const back = presentation.returnUrl();
+    async createCheckout(priceId: string, user: string, addon?: string, buyer?: Buyer, codeId?: string): Promise<string> {
       const params: Record<string, string> = {
         mode: addon ? 'payment' : 'subscription',
         'line_items[0][price]': priceId,
         'line_items[0][quantity]': '1',
         client_reference_id: user,
-        success_url: back,
-        cancel_url: back,
+        // Paid: Spine's page that waits for this payment to be confirmed and says what it gave; left without paying: back where the plans are chosen.
+        success_url: presentation.returnUrl('done', addon ?? 'plan'),
+        cancel_url: presentation.returnUrl('back'),
       };
       // Without the billing details (a Stripe account that does not issue invoices through Spine) the page asks for the address; with them the customer holds it.
       if (!buyer?.hasDetails) params.billing_address_collection = 'required';
@@ -220,6 +247,8 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       // An account that has a customer at Stripe buys as that customer; a new one is made by the session, and is given the account's address so the form is filled in.
       if (buyer?.customerId) params.customer = buyer.customerId;
       else if (buyer?.email) params.customer_email = buyer.email;
+      // A code the person typed on Spine's checkout, already checked there: Stripe applies it, and its page shows it. Its own box for codes is not offered, so one field holds them.
+      if (codeId) params['discounts[0][promotion_code]'] = codeId;
       const out = await call('POST', '/v1/checkout/sessions', params);
       const url = str(out.url) ?? '';
       if (!url.startsWith('https://')) throw new Error('the payment provider gave no checkout address');
@@ -295,8 +324,22 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       if (!name || !email || !country || !currency) throw new Error('a payment the provider returned has no buyer or currency to invoice');
       const raw = session
         ? ((out.line_items as { data?: Array<{ description?: unknown; amount_total?: unknown; quantity?: unknown }> } | undefined)?.data ?? []).map(l => ({ name: l.description, amount: l.amount_total, quantity: l.quantity }))
-        : ((out.lines as { data?: Array<{ description?: unknown; amount?: unknown; quantity?: unknown }> } | undefined)?.data ?? []).map(l => ({ name: invoiceLineName(l.description), amount: l.amount, quantity: l.quantity }));
-      const lines = raw.flatMap(l => (str(l.name) && typeof l.amount === 'number' && l.amount > 0 ? [{ name: str(l.name)!, amountMinor: l.amount, quantity: typeof l.quantity === 'number' && l.quantity >= 1 ? l.quantity : 1 }] : []));
+        // A line's `amount` on an invoice is before its discounts, which are listed beside it (`discount_amounts`): the invoice is for what was paid, so they are taken off.
+        : ((out.lines as { data?: Array<{ description?: unknown; amount?: unknown; quantity?: unknown; discount_amounts?: Array<{ amount?: unknown }> | null }> } | undefined)?.data ?? []).map(l => ({
+          name: invoiceLineName(l.description), quantity: l.quantity,
+          amount: typeof l.amount === 'number' ? l.amount - (l.discount_amounts ?? []).reduce((sum, d) => sum + (typeof d.amount === 'number' ? d.amount : 0), 0) : l.amount,
+        }));
+      const listed = raw.flatMap(l => (str(l.name) && typeof l.amount === 'number' && l.amount > 0 ? [{ name: str(l.name)!, amountMinor: l.amount, quantity: typeof l.quantity === 'number' && l.quantity >= 1 ? l.quantity : 1 }] : []));
+      // A change of plan charged now (a proration) is a line for the rest of the period on the new price and a credit for what was left of the old: the
+      // invoice is for what was paid, so it is one line, named for the new plan, of the amount the buyer paid, never the new price in full.
+      const credited = raw.some(l => typeof l.amount === 'number' && l.amount < 0);
+      const paid = typeof out.amount_paid === 'number' ? out.amount_paid : typeof out.total === 'number' ? out.total : 0;
+      // A discount on the whole invoice rather than on its lines, or anything else that makes the lines add up to another amount than was paid, is treated as a change
+      // of plan is: one line, of what was paid. An invoice never says another amount than the payment.
+      const adds = listed.reduce((sum, l) => sum + l.amountMinor, 0) === paid;
+      const lines = !session && (credited || (paid > 0 && !adds))
+        ? (paid > 0 && listed.length > 0 ? [{ name: [...listed].sort((x, y) => y.amountMinor - x.amountMinor)[0]!.name, amountMinor: paid, quantity: 1 }] : [])
+        : listed;
       if (lines.length === 0) throw new Error('a payment the provider returned has nothing to invoice');
       const paidAt = isoOfUnix(session ? out.created : (out.status_transitions as { paid_at?: unknown } | undefined)?.paid_at) ?? isoOfUnix(out.created) ?? new Date().toISOString();
       const taxId = str(heldMeta.tax_id) ?? str(details?.tax_ids?.[0]?.value);
@@ -340,6 +383,41 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
      * its lookup key (the key of the catalog's version, which is never reused for another amount). Amounts are what the buyer pays, tax included (`tax_behavior: inclusive`), as the
      * invoice is made from.
      */
+    codes: {
+      async create(input: NewDiscountCode): Promise<DiscountCode> {
+        const coupon = await call('POST', '/v1/coupons', {
+          percent_off: String(input.percentOff), duration: input.duration, name: input.code,
+          ...(input.duration === 'repeating' && input.months ? { duration_in_months: String(input.months) } : {}),
+          ...Object.fromEntries((input.productIds ?? []).map((id, i) => [`applies_to[products][${i}]`, id])),
+        }, `code:${input.code}:coupon`);
+        const couponId = str(coupon.id);
+        if (!couponId) throw new Error('the payment provider made no coupon');
+        const made = await call('POST', '/v1/promotion_codes', {
+          code: input.code, 'promotion[type]': 'coupon', 'promotion[coupon]': couponId,
+          ...(input.maxRedemptions ? { max_redemptions: String(input.maxRedemptions) } : {}),
+          ...(input.expiresAt ? { expires_at: String(Math.floor(Date.parse(input.expiresAt) / 1000)) } : {}),
+          ...(input.firstTimeOnly ? { 'restrictions[first_time_transaction]': 'true' } : {}),
+          'expand[0]': 'promotion.coupon.applies_to',
+        }, `code:${input.code}:promotion`);
+        const code = codeOf(made);
+        if (!code) throw new Error('the payment provider made no promotion code');
+        return code;
+      },
+      async find(typed: string): Promise<DiscountCode | null> {
+        const out = await call('GET', '/v1/promotion_codes', { code: typed, limit: '10', 'expand[0]': 'data.promotion.coupon.applies_to' });
+        const found = ((out.data as Array<Record<string, unknown>> | undefined) ?? []).map(codeOf).filter((c): c is DiscountCode => !!c);
+        // Several codes may have been made with the same words over time: the one on, else the newest.
+        return found.find(c => c.active) ?? found[0] ?? null;
+      },
+      async list(): Promise<DiscountCode[]> {
+        const out = await call('GET', '/v1/promotion_codes', { limit: '100', 'expand[0]': 'data.promotion.coupon.applies_to' });
+        return ((out.data as Array<Record<string, unknown>> | undefined) ?? []).map(codeOf).filter((c): c is DiscountCode => !!c);
+      },
+      async deactivate(id: string): Promise<void> {
+        await call('POST', `/v1/promotion_codes/${encodeURIComponent(id)}`, { active: 'false' });
+      },
+    },
+
     catalog: {
       async ensureProduct(input: { key: string; name: string; description: string | null }): Promise<string> {
         const found = await call('GET', `/v1/products/${encodeURIComponent(input.key)}`).catch(err => {
@@ -388,5 +466,52 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       const interval = (price.recurring as { interval?: unknown } | null | undefined)?.interval;
       return { amount: minor / 10 ** digits, currency, interval: typeof interval === 'string' ? interval : null, productId: idOf(price.product) };
     },
+
+    async previewChange(subscriptionId: string, priceId: string, at: number): Promise<ChangePreview> {
+      const { item, customer, sameInterval, periodEnd } = await itemOf(subscriptionId, priceId);
+      const preview = await call('POST', '/v1/invoices/create_preview', {
+        customer, subscription: subscriptionId,
+        'subscription_details[items][0][id]': item, 'subscription_details[items][0][price]': priceId,
+        'subscription_details[proration_behavior]': 'always_invoice', 'subscription_details[proration_date]': String(at),
+      });
+      const price = await call('GET', `/v1/prices/${encodeURIComponent(priceId)}`);
+      const currency = str(preview.currency)?.toUpperCase();
+      const due = typeof preview.amount_due === 'number' ? preview.amount_due : preview.total;
+      if (!currency || typeof due !== 'number' || typeof price.unit_amount !== 'number') throw new Error('the payment provider gave no price for the change');
+      // The same interval keeps the date it renews on; another starts a new period now.
+      const interval = (price.recurring as { interval?: unknown } | null | undefined)?.interval;
+      const next = new Date(at * 1000);
+      if (!sameInterval) { if (interval === 'year') next.setUTCFullYear(next.getUTCFullYear() + 1); else next.setUTCMonth(next.getUTCMonth() + 1); }
+      return { dueNowMinor: Math.max(0, due), currency, renewsMinor: price.unit_amount, renewsAt: sameInterval ? periodEnd : next.toISOString() };
+    },
+
+    async changePlan(subscriptionId: string, priceId: string, at: number, key: string): Promise<ChangeOutcome> {
+      const { item } = await itemOf(subscriptionId, priceId);
+      // Charged now for what is left of the period, and only applied once that payment goes through (`pending_if_incomplete`): a card that is
+      // declined or a bank that asks leaves the plan as it was, and the invoice open on Stripe's page for the buyer to pay.
+      const sub = await call('POST', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+        'items[0][id]': item, 'items[0][price]': priceId,
+        proration_behavior: 'always_invoice', proration_date: String(at), payment_behavior: 'pending_if_incomplete', 'expand[0]': 'latest_invoice',
+      }, key);
+      if (sub.pending_update) {
+        const url = str((sub.latest_invoice as { hosted_invoice_url?: unknown } | null | undefined)?.hosted_invoice_url);
+        if (!url?.startsWith('https://')) throw new Error('the payment provider asked for a confirmation and gave no page for it');
+        return { status: 'confirm', url };
+      }
+      return { status: 'done', event: subscriptionEvent({ id: `change_${subscriptionId}_${at}`, type: 'customer.subscription.updated', created: Math.floor(Date.now() / 1000), data: { object: sub } }) };
+    },
   };
+
+  /** The subscription's one item (Spine's subscriptions have one price), its customer, and whether the new price repeats as often as the one it has. */
+  async function itemOf(subscriptionId: string, priceId: string): Promise<{ item: string; customer: string; sameInterval: boolean; periodEnd: string | null }> {
+    const sub = await call('GET', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`);
+    const items = ((sub.items as { data?: StripeItem[] & Array<{ id?: unknown }> } | undefined)?.data ?? []) as Array<StripeItem & { id?: unknown }>;
+    const item = items.length === 1 ? str(items[0]!.id) : null;
+    const customer = idOf(sub.customer);
+    if (!item || !customer) throw new Error('the subscription is not one this change can be made to');
+    const price = await call('GET', `/v1/prices/${encodeURIComponent(priceId)}`);
+    const now = items[0]!.price?.recurring?.interval;
+    const next = (price.recurring as { interval?: unknown } | null | undefined)?.interval;
+    return { item, customer, sameInterval: now === next, periodEnd: isoOfUnix(items[0]!.current_period_end) ?? isoOfUnix(sub.current_period_end) };
+  }
 }

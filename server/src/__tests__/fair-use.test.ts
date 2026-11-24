@@ -9,7 +9,8 @@ import { logger } from 'spine-core/logger.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { createRelayGate, FAIR_USE_MESSAGE } from '../plans/gate.js';
-import { fairUseOf, resetFairUse } from '../plans/fair-use.js';
+import { fairUseOf, pricesOf, resetFairUse } from '../plans/fair-use.js';
+import { microEuros } from '../plans/cost.js';
 import { watchAccount, resetWatch } from '../plans/watch.js';
 import { standingOf } from '../plans/seat.js';
 import { windowMonths } from '../plans/window.js';
@@ -58,16 +59,17 @@ describe('the hidden fair-use ceilings', () => {
   const add = (user: string, key: string, amount: number) => store().usage.aiAdd(user, key, amount);
 
   describe('what they are, and where they are kept', () => {
-    it('are the ceilings of the brief: monthly as a burst guard, yearly for questions, translated pages and link traffic, and Family at twice Premium’s', () => {
+    it('are the ceilings of the brief: monthly one in euros of what the AI cost and the link traffic, yearly for questions, translated pages and link traffic, and Family at twice Premium’s', () => {
       const p = fairUseOf('premium');
-      expect(p.monthly).toMatchObject({ messages: 600, translatedPages: 800, linkViews: 5000, linkBytes: 50 * GB });
+      expect(p.monthly).toEqual({ euros: 20, linkViews: 5000, linkBytes: 50 * GB });
       expect(p.yearly).toEqual({ messages: 2400, translatedPages: 3000, linkBytes: 100 * GB });
       const f = fairUseOf('family');
-      expect(f.monthly).toMatchObject({ messages: 1200, translatedPages: 1600, linkViews: 10000, linkBytes: 100 * GB });
+      expect(f.monthly).toEqual({ euros: 40, linkViews: 10000, linkBytes: 100 * GB });
       expect(f.yearly).toEqual({ messages: 4800, translatedPages: 6000, linkBytes: 200 * GB });
-      // Essential asks questions and does not translate; the trial has visible totals for both and no hidden ceiling for them.
-      expect(fairUseOf('essential')).toEqual({ monthly: { ...p.monthly, translatedPages: 0 }, yearly: { ...p.yearly, translatedPages: 0 } });
-      expect(fairUseOf('trial').monthly).toMatchObject({ messages: 1e9, translatedPages: 1e9, linkViews: 5000, readingMultiple: 2 });
+      // Essential asks questions and does not translate, at half Premium's euros; the trial has visible totals for both and no yearly ceiling for them; the free plan's reading is a euro.
+      expect(fairUseOf('essential')).toEqual({ monthly: { ...p.monthly, euros: 10 }, yearly: { ...p.yearly, translatedPages: 0 } });
+      expect(fairUseOf('trial').monthly).toMatchObject({ euros: 5, linkViews: 5000 });
+      expect(fairUseOf('free').monthly.euros).toBe(1);
       // Link opens are monthly only.
       expect(Object.keys(p.yearly)).not.toContain('linkViews');
     });
@@ -87,13 +89,27 @@ describe('the hidden fair-use ceilings', () => {
     });
 
     it('keep the built-in value for one the file gets wrong, and for a file that is not JSON', () => {
-      config({ premium: { yearly: { messages: -1, translatedPages: 'many', nonsense: 4 }, monthly: { messages: 700 } } });
+      // A value of the old kind (questions or translated pages a month, the reading multiple) is no longer one, and is left unused.
+      config({ premium: { yearly: { messages: -1, translatedPages: 'many', nonsense: 4 }, monthly: { messages: 700, readingMultiple: 9, euros: 30 } } });
       expect(fairUseOf('premium').yearly).toEqual({ messages: 2400, translatedPages: 3000, linkBytes: 100 * GB });
-      expect(fairUseOf('premium').monthly.messages).toBe(700);
+      expect(fairUseOf('premium').monthly).toEqual({ euros: 30, linkViews: 5000, linkBytes: 50 * GB });
       process.env.SPINE_FAIR_USE_FILE = file;
       fs.writeFileSync(file, '{ not json');
       const t = new Date(Date.now() + 5000); fs.utimesSync(file, t, t);
-      expect(fairUseOf('premium').monthly.messages).toBe(600);
+      expect(fairUseOf('premium').monthly.euros).toBe(20);
+    });
+
+    it('name a price for a model apart from the default pair, and ignore one that is not a pair of numbers', () => {
+      config({ prices: { inputPerMillionEur: 2, models: { 'gemini-x': { inputPerMillionEur: 0.5, outputPerMillionEur: 3 }, 'broken': { inputPerMillionEur: 'a' } } } });
+      expect(pricesOf('gemini-x')).toEqual({ inputPerMillionEur: 0.5, outputPerMillionEur: 3 });
+      expect(pricesOf('another')).toMatchObject({ inputPerMillionEur: 2, outputPerMillionEur: 8.61 });
+      expect(pricesOf('broken')).toMatchObject({ inputPerMillionEur: 2 });
+      expect(pricesOf(null)).toMatchObject({ inputPerMillionEur: 2 });
+      // A call costs the provider's tokens at the price of the model that was asked, and where none were counted, the bytes at a quarter a token.
+      const million = { inputTokens: 1_000_000, outputTokens: 1_000_000 };
+      expect(microEuros({ inBytes: 0, outBytes: 0, model: 'gemini-x', usage: million })).toEqual({ tokens: 2_000_000, micro: 3_500_000, measured: true });
+      expect(microEuros({ inBytes: 0, outBytes: 0, model: 'another', usage: million }).micro).toBe(Math.round(1e6 * 2 + 1e6 * 8.61));
+      expect(microEuros({ inBytes: 4000, outBytes: 1200, model: 'gemini-x' })).toEqual({ tokens: 1000 + 250, micro: Math.round(1000 * 0.5 + 250 * 3), measured: false });
     });
   });
 
@@ -131,10 +147,10 @@ describe('the hidden fair-use ceilings', () => {
       expect(await at(now).admit(user.id, 'extraction', { pages: 2 })).toBeNull();
     });
 
-    it('refuses at the monthly burst guard too, in the same words, without waiting for the year', async () => {
+    it('refuses at the monthly ceiling in euros too, in the same words, without waiting for the year', async () => {
       const user = await account();
       const now = '2027-06-15T12:00:00Z';
-      await add(user.id, '2027-06:chat', fairUseOf('premium').monthly.messages * 800);
+      await add(user.id, '2027-06:eur', fairUseOf('premium').monthly.euros * 1e6);
       expect(await at(now).admit(user.id, 'chat')).toMatchObject({ code: 'fair_use', error: FAIR_USE_MESSAGE });
       // The next month starts again.
       expect(await at('2027-07-01T00:00:00Z').admit(user.id, 'chat')).toBeNull();

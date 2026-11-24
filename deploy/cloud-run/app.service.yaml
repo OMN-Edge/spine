@@ -62,7 +62,6 @@ spec:
             # The models the relay offers, the same as on the relay: the server tells each device which one to ask for. Without them a device asks for the built-in default,
             # which the relay refuses ("that model is not offered") and every reading waits for "the reading service".
             - { name: SPINE_LLM_MODEL, value: gemini-3.5-flash }
-            - { name: SPINE_LLM_MODELS, value: "gemini-3.7-flash=Gemini 3.7 Flash,gemini-3.5-flash=Gemini 3.5 Flash" }
             # Photos, the camera and scanned PDFs: a page with no text layer is sent to the model as an image, through the relay (SECURITY.md M-7), the same as deploy/gcp/env.example.
             # Off unless all of this says so; the privacy notice says images are sent for a scan.
             - { name: SPINE_PARSER, value: hybrid }

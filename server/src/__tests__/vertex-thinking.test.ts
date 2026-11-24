@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { OutputParserException } from '@langchain/core/output_parsers';
 import { buildTaskSpecs } from 'spine-core/llm/tasks.js';
 import type { ChatLlmConfig } from 'spine-core/llm/index.js';
 import { buildVertexTasks } from '../llm/adapters/vertex-tasks.js';
@@ -26,7 +27,7 @@ function fakeChat(delay: (n: number) => number, refuses: (fields: Record<string,
           const n = sent.push('thinkingBudget' in fields ? 'budget' : 'thinkingLevel' in fields ? 'level' : 'none') - 1;
           await new Promise(resolve => setTimeout(resolve, delay(n)));
           if (refuses(fields)) throw new Error('Request failed with status code 400');
-          return { regions: [] };
+          return { raw: { usage_metadata: { input_tokens: 10, output_tokens: 5 }, response_metadata: { finishReason: 'STOP' } }, parsed: { regions: [] } };
         },
       };
     }
@@ -60,5 +61,46 @@ describe('turning thinking off on Gemini', () => {
     await clients.page.invoke([]);
 
     expect(sent).toEqual(['budget', 'level']);
+  });
+});
+
+describe('thinking for extraction', () => {
+  /** A stand-in that records the thinking setting of each request and refuses the level when told to. */
+  function recording(refuseLevel: boolean, answer: () => unknown = () => ({ raw: { usage_metadata: { input_tokens: 1200, output_tokens: 300 }, response_metadata: { finishReason: 'STOP' } }, parsed: { title: 'T' } })) {
+    const sent: Array<Record<string, unknown>> = [];
+    class Chat {
+      constructor(private readonly fields: Record<string, unknown>) {}
+      withStructuredOutput() {
+        const fields = this.fields;
+        return { invoke: async () => {
+          sent.push({ ...(fields.maxOutputTokens === 2048 ? { thinkingLevel: fields.thinkingLevel, thinkingBudget: fields.thinkingBudget } : {}) });
+          if (refuseLevel && 'thinkingLevel' in fields) throw new Error('Request failed with status code 400');
+          return answer();
+        } };
+      }
+    }
+    return { Chat: Chat as never, sent };
+  }
+
+  it('lets extraction think a little, so a long answer keeps its room, and falls back to a small budget where the level is refused', async () => {
+    const one = recording(false);
+    await buildVertexTasks(config, buildTaskSpecs(config), 'example.invalid', one.Chat, one.Chat).extraction.invoke([]);
+    expect(one.sent).toEqual([{ thinkingLevel: 'LOW', thinkingBudget: undefined }]);
+    const two = recording(true);
+    await buildVertexTasks(config, buildTaskSpecs(config), 'example.invalid', two.Chat, two.Chat).extraction.invoke([]);
+    expect(two.sent).toEqual([{ thinkingLevel: 'LOW', thinkingBudget: undefined }, { thinkingLevel: undefined, thinkingBudget: 1024 }]);
+  });
+
+  it('reports the tokens the provider counted, and says a reply that did not parse is incomplete, with why it ended', async () => {
+    const reported: unknown[] = [];
+    const ok = recording(false);
+    const result = await buildVertexTasks(config, buildTaskSpecs(config), 'example.invalid', ok.Chat, ok.Chat).extraction.invoke([], { configurable: { onUsage: (u: unknown) => reported.push(u) } });
+    expect(result).toEqual({ title: 'T' });
+    expect(reported).toEqual([{ inputTokens: 1200, outputTokens: 300, finish: 'STOP' }]);
+    const cut = recording(false, () => ({ raw: { usage_metadata: { input_tokens: 900, output_tokens: 2048 }, response_metadata: { finishReason: 'MAX_TOKENS' } }, parsed: null }));
+    const err = await buildVertexTasks(config, buildTaskSpecs(config), 'example.invalid', cut.Chat, cut.Chat).extraction.invoke([], { configurable: { onUsage: (u: unknown) => reported.push(u) } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OutputParserException);
+    expect(err).toMatchObject({ finish: 'MAX_TOKENS' });
+    expect(reported.at(-1)).toEqual({ inputTokens: 900, outputTokens: 2048, finish: 'MAX_TOKENS' });
   });
 });

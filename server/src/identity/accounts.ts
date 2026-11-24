@@ -12,7 +12,8 @@ import { createUserToken, hashUserToken } from './user-tokens.js';
 import { hashPassword } from './passwords.js';
 import type { MailMessage } from '../mail/index.js';
 import { composeMail } from '../mail/layout.js';
-import { recipientLanguage, tm, tmn, type Recipient } from '../mail/i18n.js';
+import { recipientLanguage, recipientTimeZone, tm, tmn, type Recipient } from '../mail/i18n.js';
+import { mailCountry, mailMoment } from '../mail/when.js';
 
 /**
  * How long a link works. Verification can sit in an inbox overnight; a reset is
@@ -91,20 +92,21 @@ export function resetMail(to: Recipient, link: string): MailMessage {
     to,
     subject: tm(lang, 'Reset your password'),
     heading: tm(lang, 'Reset your password'),
-    intro: [tm(lang, 'Choose a new password:')],
+    intro: [tm(lang, 'Someone asked to reset the password of your Spine account. Use the button to choose a new one.'), tm(lang, 'Have your recovery kit at hand. Only the kit opens what you keep in Spine under a new password: without it, the reset can only start your account over, empty.')],
     action: { label: tm(lang, 'Choose a new password'), url: link },
-    outro: [tm(lang, 'The link works once and expires in one hour. If you did not ask for this, ignore this message — your password has not changed.')],
+    outro: [tm(lang, 'The link works once and expires in one hour. If you did not ask for this, ignore this message: your password has not changed.')],
   });
 }
 
 /** Said when someone opens the owner's card; the wording names no record, because the mail is the provider's to see (SECURITY.md P8). */
 export function cardOpenedMail(to: Recipient, at: string, country: string | null): MailMessage {
   const lang = recipientLanguage(to);
+  const when = mailMoment(lang, at, recipientTimeZone(to));
   return composeMail({
     to,
     subject: tm(lang, 'Your Spine card was opened'),
     heading: tm(lang, 'Your Spine card was opened'),
-    intro: [country ? tm(lang, 'Your Spine card was opened at {at} (UTC), from {country}.', { at, country }) : tm(lang, 'Your Spine card was opened at {at} (UTC).', { at })],
+    intro: [country ? tm(lang, 'Your Spine card was opened on {when}, from {country}.', { when, country: mailCountry(lang, country) }) : tm(lang, 'Your Spine card was opened on {when}.', { when })],
     action: { label: tm(lang, 'Open Spine'), url: signInLink() },
     outro: [tm(lang, 'If you, or someone you showed it to, opened it, there is nothing to do. If not, sign in, open the card and turn it off.')],
   });
@@ -149,7 +151,7 @@ export function accessRequestMail(to: Recipient, link: string, requestedAt: stri
     heading: tm(lang, 'Someone is waiting for your approval'),
     intro: [tm(lang, 'A link you shared was opened in a browser that is waiting for your approval:')],
     action: { label: tm(lang, 'Review the request'), url: link },
-    details: [[tm(lang, 'Requested at'), requestedAt], ...(ip ? [[tm(lang, 'From address'), ip] as [string, string]] : [])],
+    details: [[tm(lang, 'Requested on'), mailMoment(lang, requestedAt, recipientTimeZone(to))], ...(ip ? [[tm(lang, 'IP address'), ip] as [string, string]] : [])],
     outro: [tm(lang, 'Sign in to approve or deny it. If you do not expect this, deny it, or revoke the link from the Share links page.')],
   });
 }

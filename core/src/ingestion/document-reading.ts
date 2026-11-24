@@ -33,24 +33,27 @@ function pageBlock(page: PageSummary, budget: number): string {
 }
 
 /** The document's pages in order, packed into chunks that each fit the window. One chunk for nearly every document. */
-/** The chunks a document is read in, each with how many pages it holds, which the plan counts as pages read (`CallMeta`). */
-export function chunkPages(pages: PageSummary[], budget: number): Array<{ text: string; pages: number }> {
-  const chunks: Array<{ text: string; pages: number }> = [];
+/** The chunks a document is read in, each with how many pages it holds and which (the file's own page numbers), which the plan counts as pages read (`CallMeta`). */
+export function chunkPages(pages: PageSummary[], budget: number): Array<{ text: string; pages: number; sourcePages: number[] }> {
+  const chunks: Array<{ text: string; pages: number; sourcePages: number[] }> = [];
   let current: string[] = [];
+  let numbers: number[] = [];
   let size = 0;
   for (const page of pages) {
     const block = pageBlock(page, budget);
     const added = current.length === 0 ? block.length : block.length + 2; // the blank line between pages
     if (current.length > 0 && size + added > budget) {
-      chunks.push({ text: current.join('\n\n'), pages: current.length });
+      chunks.push({ text: current.join('\n\n'), pages: current.length, sourcePages: numbers });
       current = [block];
+      numbers = [page.source_page];
       size = block.length;
     } else {
       current.push(block);
+      numbers.push(page.source_page);
       size += added;
     }
   }
-  if (current.length > 0) chunks.push({ text: current.join('\n\n'), pages: current.length });
+  if (current.length > 0) chunks.push({ text: current.join('\n\n'), pages: current.length, sourcePages: numbers });
   return chunks;
 }
 
@@ -116,6 +119,8 @@ export async function readDocument(
   documentId: string,
   pages: PageSummary[],
   model?: string,
+  /** What the plan charges these pages under: the upload's id, or a new key for a read someone asked for again (a page is charged once for a key). */
+  readKey?: string,
 ): Promise<DocumentReading> {
   const store = getStore();
 
@@ -128,7 +133,8 @@ export async function readDocument(
   const knownTags = (await store.tags.listFor(userId)).map(t => t.name);
   // What the owner wrote on this document helps a new reading, and is kept through it.
   const ownerNotes = (await store.documents.findFor(userId, documentId))?.user_notes ?? null;
-  for (const chunk of chunkPages(pages, llmContextChars())) extractions.push(await extractFields(chunk.text, knownTests, model, knownTags, ownerNotes, chunk.pages));
+  const key = readKey ?? (await store.documents.findFor(userId, documentId))?.source_file_id;
+  for (const chunk of chunkPages(pages, llmContextChars())) extractions.push(await extractFields(chunk.text, knownTests, model, knownTags, ownerNotes, chunk.pages, key ? { upload: key, pages: chunk.sourcePages } : undefined));
   const extraction = mergeExtractions(extractions);
 
   // Where on its page a supporting phrase is, as a box; null when it cannot be pinned down.
@@ -224,7 +230,7 @@ export async function storeReading(tx: Store, userId: string, documentId: string
  * is better than writing "extraction failed" over it. This is the part that waits on the
  * model, so documents can be read in parallel.
  */
-async function readExisting(userId: string, documentId: string, model?: string): Promise<DocumentReading | null> {
+async function readExisting(userId: string, documentId: string, model?: string, fresh = false): Promise<DocumentReading | null> {
   const store = getStore();
   const doc = await store.documents.findFor(userId, documentId);
   if (!doc) return null;
@@ -236,8 +242,12 @@ async function readExisting(userId: string, documentId: string, model?: string):
   if (pages.length === 0) return null;
 
   try {
-    const reading = await readDocument(userId, documentId, pages, model);
-    return reading.extraction === EXTRACTION_FALLBACK ? null : reading;
+    const reading = await readDocument(userId, documentId, pages, model, fresh ? `${doc.source_file_id}-r${Date.now().toString(36)}` : doc.source_file_id);
+    // A reading that failed is not written over what the document has: a reading, or what a regrouped document kept of the one it was cut from. A document that has nothing
+    // (the pipeline's, with no title or summary yet) takes it, and shows as one to read again by hand: left unread it would say 'being read' for good, and the next start
+    // would ask the model the same again.
+    if (reading.extraction === EXTRACTION_FALLBACK) return doc.needs_reading && !doc.title && !doc.ai_summary ? reading : null;
+    return reading;
   } catch (err) {
     // The model could not be asked: not this document's fault, and the caller decides whether to wait (`readDocumentsOrWait`).
     if (modelWait(err)) throw err;
@@ -283,7 +293,7 @@ async function applyReading(userId: string, documentId: string, reading: Documen
 /** Reads one document again and, if that worked, replaces what it held. */
 export async function rereadDocument(userId: string, documentId: string, model?: string): Promise<boolean> {
   // Asked for by the owner, who is told it did not work and can ask again; the document keeps what it had.
-  const reading = await readExisting(userId, documentId, model).catch(() => null);
+  const reading = await readExisting(userId, documentId, model, true).catch(() => null);
   if (!reading) return false;
   await applyReading(userId, documentId, reading);
   return true;
@@ -294,7 +304,7 @@ export async function rereadDocument(userId: string, documentId: string, model?:
  * setting; the writes then happen one after another. Whether each one worked, in the order given.
  */
 export async function rereadDocuments(userId: string, documentIds: string[], model?: string): Promise<boolean[]> {
-  return (await readDocumentsOrWait(userId, documentIds, model)).read;
+  return (await readDocumentsOrWait(userId, documentIds, model, true)).read;
 }
 
 /**
@@ -302,9 +312,9 @@ export async function rereadDocuments(userId: string, documentIds: string[], mod
  * limit, an outage), which asking again later can change, or null. A document not read keeps what it had, and one never read stays
  * `needs_reading`.
  */
-export async function readDocumentsOrWait(userId: string, documentIds: string[], model?: string): Promise<{ read: boolean[]; wait: unknown }> {
+export async function readDocumentsOrWait(userId: string, documentIds: string[], model?: string, fresh = false): Promise<{ read: boolean[]; wait: unknown }> {
   let wait: unknown = null;
-  const readings = await mapLimit(documentIds, llmConcurrency(), id => readExisting(userId, id, model).catch((err: unknown) => {
+  const readings = await mapLimit(documentIds, llmConcurrency(), id => readExisting(userId, id, model, fresh).catch((err: unknown) => {
     wait ??= err;
     return null;
   }));

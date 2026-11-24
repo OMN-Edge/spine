@@ -3,7 +3,7 @@ import { DB_KEY, DEFAULTS, DEFAULT_PRICES, DEFAULT_WATCH, fairUseView, forgetFai
 
 /**
  * Changing the hidden fair-use ceilings from the admin page (`plans/fair-use.ts` says what they are and why they are hidden): an **administrator
- * only**, never the marketing role, and the numbers are never sent to anyone else. A change names one value by its path (`premium.monthly.messages`,
+ * only**, never the marketing role, and the numbers are never sent to anyone else. A change names one value by its path (`premium.monthly.euros`,
  * `watch.fractionOfCeiling`, `prices.inputPerMillionEur`) and is checked against the values that exist and a bound before it is kept in the database,
  * where the instances read it within half a minute. Forgetting a value (null) gives back the file's or the built-in one.
  */
@@ -14,11 +14,9 @@ export interface FairUseRow { path: string; label: string; unit: 'count' | 'byte
 export interface FairUseSection { title: string; rows: FairUseRow[] }
 
 const LABELS: Record<string, [string, FairUseRow['unit']]> = {
-  'monthly.messages': ['Questions a month', 'count'],
-  'monthly.translatedPages': ['Translated pages a month', 'count'],
+  'monthly.euros': ['What AI may cost an account in a month', 'euros'],
   'monthly.linkViews': ['Link opens a month', 'count'],
   'monthly.linkBytes': ['Link traffic a month', 'bytes'],
-  'monthly.readingMultiple': ['Pages read: times what the plan allows', 'multiple'],
   'yearly.messages': ['Questions in 12 months', 'count'],
   'yearly.translatedPages': ['Translated pages in 12 months', 'count'],
   'yearly.linkBytes': ['Link traffic in 12 months', 'bytes'],
@@ -51,7 +49,7 @@ function boundOf(path: unknown): { path: string[]; max: number; min: number } | 
   const parts = path.split('.');
   if (parts[0] === 'watch' && parts.length === 2 && parts[1] === 'fractionOfCeiling') return { path: parts, min: 0.05, max: 1 };
   if (parts[0] === 'prices' && parts.length === 2 && (parts[1] === 'inputPerMillionEur' || parts[1] === 'outputPerMillionEur')) return { path: parts, min: 0, max: 1000 };
-  if (parts.length === 3 && (PLANS as readonly string[]).includes(parts[0]!) && `${parts[1]}.${parts[2]}` in LABELS) return { path: parts, min: 0, max: parts[2] === 'readingMultiple' ? 100 : MAX };
+  if (parts.length === 3 && (PLANS as readonly string[]).includes(parts[0]!) && `${parts[1]}.${parts[2]}` in LABELS) return { path: parts, min: 0, max: parts[2] === 'euros' ? 100_000 : MAX };
   return null;
 }
 
@@ -73,6 +71,27 @@ export async function changeFairUse(store: AccountsStore, path: unknown, value: 
   const leaf = bound.path[bound.path.length - 1]!;
   if (value === null) delete node[leaf]; else node[leaf] = value;
   for (const [parent, k] of chain.reverse()) if (Object.keys(parent[k] as object).length === 0) delete parent[k];
+  if (Object.keys(doc).length === 0) await store.settings.clear(DB_KEY); else await store.settings.set(DB_KEY, JSON.stringify(doc), now);
+  forgetFairUseOverrides();
+  await syncFairUse(store);
+  return null;
+}
+
+/**
+ * A model's own price, in euros for a million tokens in and out (`prices.models.<model>` of the same setting): both together, since one without the other is not used. `null` forgets it, and
+ * the default pair applies again. Answers what is wrong, or null.
+ */
+export async function changeModelPrice(store: AccountsStore, model: unknown, price: { input: unknown; output: unknown } | null, now: string): Promise<string | null> {
+  if (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}$/.test(model)) return 'not a model id';
+  const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1000;
+  if (price !== null && !(ok(price.input) && ok(price.output))) return 'a price is a number of euros from 0 to 1000';
+  let doc: Record<string, unknown> = {};
+  try { const text = (await store.settings.all()).find(r => r.key === DB_KEY)?.value; if (text) doc = JSON.parse(text) as Record<string, unknown>; } catch { doc = {}; }
+  const prices = (doc.prices && typeof doc.prices === 'object' ? doc.prices : {}) as Record<string, unknown>;
+  const models = (prices.models && typeof prices.models === 'object' ? prices.models : {}) as Record<string, unknown>;
+  if (price === null) delete models[model]; else models[model] = { inputPerMillionEur: price.input, outputPerMillionEur: price.output };
+  if (Object.keys(models).length > 0) prices.models = models; else delete prices.models;
+  if (Object.keys(prices).length > 0) doc.prices = prices; else delete doc.prices;
   if (Object.keys(doc).length === 0) await store.settings.clear(DB_KEY); else await store.settings.set(DB_KEY, JSON.stringify(doc), now);
   forgetFairUseOverrides();
   await syncFairUse(store);

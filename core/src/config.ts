@@ -69,7 +69,9 @@ const DEFAULT_MAX_TOKENS_CONTINUATION = 1024;
 // A document with many values (a lab panel) needs room to list them all.
 // A lab bulletin with 40 analytes needs about 6,500 tokens of JSON, measured on Gemini 3.8 Flash; 4096 cut it off
 // mid-reply, and Gemini 2.5 Pro spent 1,900 more on thinking. The cap is a ceiling: only what is generated is paid for.
-const DEFAULT_MAX_TOKENS_EXTRACTION = 16384;
+// A long panel of results (a hundred values and more) is more than 16,000 tokens of answer, and an answer cut off at the cap is no answer: it came back as the
+// service not answering and the file waited to be read again for good. The most the models allow (Gemini's 65,536; the Anthropic adapter takes at most 64,000).
+const DEFAULT_MAX_TOKENS_EXTRACTION = 65536;
 /**
  * The only limit on how much text goes into one request: the model's context window, in
  * characters, with headroom for the answer and the prompt. 300,000 characters is about
@@ -81,7 +83,8 @@ const DEFAULT_CONTEXT_CHARS = 300_000;
 const DEFAULT_CONCURRENCY = 4;
 // A dense scanned page (about 100 lines) is 15,000 characters of text and was cut off at 4096 on Gemini 3.8 Flash,
 // and read whole at 8192. A ceiling, not a target: a normal page uses a fraction of it.
-const DEFAULT_MAX_TOKENS_PAGE = 16384;
+// A page of dense small print and tables, read from its image, can be long: the answer is cut off at the cap, which is no answer.
+const DEFAULT_MAX_TOKENS_PAGE = 32768;
 const DEFAULT_MAX_RETRIES = 2;
 
 function positiveInteger(

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type BillingView } from './api';
 import { msg } from './i18n';
 import { device } from './core/client';
+import type { Need, PaidPlan } from 'spine-core/billing/plans';
 
 /**
  * What the signed-in account's plan is, for the screens that say so. `null` while it is being read, and `{ enabled: false }` on an instance
@@ -63,12 +64,35 @@ export function planRefusal(err: unknown): string | null {
   return null;
 }
 
+/** What a refusal from the plan was about, for the upgrade dialog to offer the plan that gives it (`planFor`), or null where no plan change would help or it cannot tell. */
+export function planNeed(err: unknown): Need | null {
+  const text = err instanceof Error ? err.message : '';
+  if (/plan.s AI processing is used up/i.test(text)) return 'reading';
+  if (/another live share is not part of the account.s plan/i.test(text)) return 'shares';
+  if (/approving visitors is not part of the account.s plan/i.test(text)) return 'approval';
+  if (/more pages are not part of the account.s plan/i.test(text)) return 'pages';
+  if (/another person is not part of the account.s plan/i.test(text)) return 'people';
+  if (/letting another account in is not part of the account.s plan/i.test(text)) return 'delegation';
+  return null;
+}
+
+const UPGRADE = 'spine:upgrade';
+/** What the upgrade dialog is opened for: something the plan did not give (`need`), or a plan the person chose to move to. */
+export type UpgradeRequest = { need: Need } | { plan: PaidPlan; interval: 'month' | 'year' };
+/** Opens the upgrade dialog (`UpgradeHost`, drawn once by the app) wherever a limit was met. */
+export const requestUpgrade = (request: UpgradeRequest): void => { window.dispatchEvent(new CustomEvent<UpgradeRequest>(UPGRADE, { detail: request })); };
+export const onUpgradeRequest = (handler: (request: UpgradeRequest) => void): (() => void) => {
+  const listener = (e: Event) => handler((e as CustomEvent<UpgradeRequest>).detail);
+  window.addEventListener(UPGRADE, listener);
+  return () => window.removeEventListener(UPGRADE, listener);
+};
+
 const PLAN_TEXT = {
   trial: msg('You have used all the trial gives for this. Your archive stays visible and you can export it; become a Founding member or choose a plan on your account page to go on.'),
   allowance: msg('The AI reading in your plan is used up for now. It starts again next month, or you can upgrade on your account page.'),
   shares: msg('Your plan has one share link at a time. Revoke it, or upgrade on your account page for more.'),
   approval: msg('Approving visitors before they see a link is part of the paid plan. See your account page.'),
-  people: msg('Your plan keeps the records of one person. A plan for the family adds more; see your account page.'),
+  people: msg('Every person your plan allows is already kept. A plan for the family keeps up to six; see your account page.'),
   fairUse: msg('This account has reached its fair-use limit. Contact support.'),
   pages: msg('Your plan keeps a limited number of pages, and that many are kept. Invitations add more, and the paid plans keep as many as you like; see your account page.'),
   peopleTaken: msg('Every person your plan holds is taken, across all the accounts that share it. Remove one, or ask the account that pays about a larger plan.'),

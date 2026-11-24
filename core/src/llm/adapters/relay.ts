@@ -1,4 +1,5 @@
 import { RunnableLambda } from '@langchain/core/runnables';
+import { OutputParserException } from '@langchain/core/output_parsers';
 import { BaseChatModel, type BaseChatModelCallOptions } from '@langchain/core/language_models/chat_models';
 import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
 import { AIMessageChunk, HumanMessage, coerceMessageLikeToMessage, mapChatMessagesToStoredMessages, mapStoredMessagesToChatMessages, type BaseMessage } from '@langchain/core/messages';
@@ -22,19 +23,57 @@ export function useRelayHooks(next: RelayHooks): void { hooks = next; }
 
 /** An error the relay answered with, said in the interface's terms. */
 async function refusal(res: Response): Promise<Error> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+  const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string; finish?: string };
   if (body.code === 'blocked') return new LlmBlockedError(body.error ?? 'the model refused');
+  if (body.code === 'incomplete') return Object.assign(new OutputParserException(body.error ?? 'the model answered, but not in a form that could be read'), { finish: body.finish ?? null });
   return Object.assign(new Error(`the model service answered ${res.status}${body.error ? `: ${body.error}` : ''}`), { status: res.status, code: body.code });
 }
 
+/**
+ * The body of an answer. A call the relay kept alive (`holdOpen` there: a long one, answered 200 at once so Safari does not drop it) carries
+ * its failure in the body, with the status it would have had, so it is thrown as a refusal would be; a connection lost while the body was
+ * still coming is the service not answering, as a failed fetch is.
+ */
+async function answerOf<T>(res: Response, signal?: AbortSignal): Promise<T> {
+  const body = (await res.json().catch((err: unknown) => {
+    if (signal?.aborted || err instanceof SyntaxError) throw err;
+    throw new ModelUnreachableError(err);
+  })) as T & { error?: string; code?: string; status?: number; finish?: string };
+  if (body && typeof body.error === 'string' && typeof body.status === 'number') {
+    if (body.code === 'blocked') throw new LlmBlockedError(body.error);
+    // The model answered, but not in a form that could be read: the same parse failure the device has always handled (asked once more, then degraded), not a service to wait for.
+    if (body.code === 'incomplete') throw Object.assign(new OutputParserException(body.error), { finish: body.finish ?? null });
+    throw Object.assign(new Error(`the model service answered ${body.status}: ${body.error}`), { status: body.status, code: body.code });
+  }
+  return body;
+}
+
 export type { CallMeta };
+
+/**
+ * The pages a call reads, as the relay takes them: the upload's key and the page numbers as ranges ("1-3,5"), so the plan charges a page once for an upload
+ * however many times it is read (`relay/relay.ts: readsOf`). Nothing of what is on the pages; none when there are too many to name.
+ */
+export function readsHeader(reads: CallMeta['reads']): string | null {
+  if (!reads || reads.pages.length === 0) return null;
+  const pages = [...new Set(reads.pages.filter(n => Number.isInteger(n) && n >= 1 && n <= 9999))].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  for (let i = 0; i < pages.length; ) {
+    let j = i;
+    while (j + 1 < pages.length && pages[j + 1] === pages[j]! + 1) j++;
+    ranges.push(j > i ? `${pages[i]}-${pages[j]}` : String(pages[i]));
+    i = j + 1;
+  }
+  const value = `${reads.upload}:${ranges.join(',')}`;
+  return /^[A-Za-z0-9_.-]{8,80}:/.test(value) && ranges.length <= 201 && value.length <= 1000 ? value : null;
+}
 
 export async function postToRelay(endpoint: string, path: string, body: unknown, signal?: AbortSignal, meta: CallMeta = {}): Promise<Response> {
   const token = await hooks.tokenProvider?.();
   if (!token) throw new LlmConfigError('this device has no pass for the model service');
   const res = await (hooks.fetchImpl ?? fetch)(`https://${endpoint}${path}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}) },
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(readsHeader(meta.reads) ? { 'x-spine-reads': readsHeader(meta.reads)! } : {}) },
     body: JSON.stringify(body),
     signal,
   }).catch((err: unknown) => {
@@ -88,7 +127,7 @@ class RelayAgent extends BaseChatModel<AgentOptions> {
   }
 
   async _generate(messages: BaseMessage[], options: this['ParsedCallOptions']): Promise<ChatResult> {
-    const { message } = (await (await this.request(messages, options, false)).json()) as { message: Parameters<typeof mapStoredMessagesToChatMessages>[0][number] };
+    const { message } = await answerOf<{ message: Parameters<typeof mapStoredMessagesToChatMessages>[0][number] }>(await this.request(messages, options, false), options.signal);
     const [ai] = mapStoredMessagesToChatMessages([message]);
     return { generations: [{ text: typeof ai.content === 'string' ? ai.content : '', message: ai }] };
   }
@@ -126,7 +165,7 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
     // The relay's adapter bound the schema and the token cap; the answer comes back parsed.
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
       const res = await postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)) }, options?.signal, options?.configurable);
-      return ((await res.json()) as { result: unknown }).result;
+      return (await answerOf<{ result: unknown }>(res, options?.signal)).result;
     });
   }
   return clients;

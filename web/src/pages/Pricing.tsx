@@ -37,7 +37,8 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
   // Every account starts on the trial: the way in is offered to a person who has no account, and not to one who has (the plans below have their own buttons).
   const cta = authenticated ? null : { to: '/register', label: t('Start with three months free') };
   // The trial is the one way in, and says so once, above the plans. A plan's own button says what it is: where it goes with the plan named, to be found on the account page.
-  const toPlan = (plan: 'free' | 'essential' | 'premium' | 'family', label: string) => ({ to: authenticated ? (plan === 'free' ? '/account' : '/account?buy') : `/register?plan=${plan}`, label });
+  // Signed in, a plan goes to the checkout for the period chosen here; signed out, to making an account, which says the plan chosen.
+  const toPlan = (plan: 'free' | 'essential' | 'premium' | 'family', label: string) => ({ to: authenticated ? (plan === 'free' ? '/account' : `/checkout?plan=${plan}&interval=${period}`) : `/register?plan=${plan}`, label });
 
   return (
     <PublicPage options={options}>
@@ -94,7 +95,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                   bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: 150 }) : null}
                   features={[
                     [true, t('The emergency card')],
-                    [true, t('About 5 pages of AI reading a month, kept for up to three months')],
+                    [true, t('About 10 pages of AI reading a month, kept for up to three months')],
                     [true, t('2 GB of storage, and no limit on the pages you keep')],
                     [true, t('Questions about your records, connections between documents, and related documents')],
                     [true, t('Share links, and approving visitors before they see one: no monthly limit for normal use')],

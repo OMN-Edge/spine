@@ -36,10 +36,11 @@ describe('the invoice document', () => {
     }
   });
 
-  it('shows the seller\'s county, phone and every account with its bank and BIC, and that it is valid without a stamp', async () => {
+  it('shows the seller\'s county, phone and every account with its bank and BIC, and does not say it is valid without a stamp (art. 319 alin. (29) makes none a requirement)', async () => {
     const seller = { ...SELLER, county: 'CJ', city: 'Cluj-Napoca', phone: '+40 700 000 000', accounts: [{ iban: 'RO49AAAA1B31007593840000', bank: 'Banca Exemplu', bic: 'EXMPRO22', currency: 'RON' }, { iban: 'RO12BBBB1B31007593840001', bank: 'Banca Exemplu', bic: 'EXMPRO22', currency: 'EUR' }] };
     const text = spaced(await textOf(await renderInvoicePdf(doc({ seller }))));
-    for (const shown of ['RO-CJ', '+40 700 000 000', 'RO49AAAA1B31007593840000 (RON)', 'RO12BBBB1B31007593840001 (EUR)', 'BIC EXMPRO22', 'Valid without stamp or signature', 'Gültig ohne Stempel und Unterschrift']) expect(text).toContain(shown);
+    for (const shown of ['RO-CJ', '+40 700 000 000', 'RO49AAAA1B31007593840000 (RON)', 'RO12BBBB1B31007593840001 (EUR)', 'BIC EXMPRO22']) expect(text).toContain(shown);
+    for (const absent of ['stamp', 'Stempel', 'ștampil', 'signature']) expect(text).not.toContain(absent);
   });
 
   it('stands a single bank and IBAN as the one account where there is no list of them', async () => {
@@ -96,6 +97,17 @@ describe('the invoice document', () => {
     const text = await textOf(await renderInvoicePdf(doc({ currency: 'RON', rate: undefined, lines: [{ name: 'Spine Premium', quantity: 1, netMinor: 4900, vatPercent: 0 }] })));
     expect(text).toContain('No VAT charged');
     expect(text).not.toContain('VAT 0%');
+  });
+
+  it('shows the VAT taken out of the price once the seller is registered: 16,52 and 3,47 of the 19,99 the buyer paid, with no mention of an exemption', async () => {
+    const buyer = { name: 'Maria Ionescu', country: 'RO', city: 'Cluj-Napoca', county: 'CJ', street: 'Strada Florilor 7' };
+    const text = spaced(await textOf(await renderInvoicePdf(doc({ buyer, currency: 'EUR', rate: 5, lines: [{ name: 'Spine page top-up (100 pages)', quantity: 1, netMinor: 1652, vatPercent: 21 }] }))));
+    for (const shown of ['16,52', '3,47', '19,99', 'VAT 21%', 'Spine page top-up (100 pages)']) expect(text).toContain(shown);
+    expect(text).not.toContain('No VAT charged');
+    expect(text).not.toContain('art. 310');
+    // The credit note of it is the same amounts, for the invoice it reverses.
+    const credit = spaced(await textOf(await renderInvoicePdf(doc({ kind: 'credit', id: 'SPN-00043', reverses: 'SPN-00042', buyer, currency: 'EUR', rate: 5, lines: [{ name: 'Spine page top-up (100 pages)', quantity: 1, netMinor: 1652, vatPercent: 21 }] }))));
+    for (const shown of ['16,52', '3,47', '19,99', 'SPN-00042']) expect(credit).toContain(shown);
   });
 
   it('makes a credit note that names the invoice it reverses and says it was refunded, not paid', async () => {

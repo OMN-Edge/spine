@@ -26,8 +26,8 @@ export interface BillingDetails {
 
 /** What the application says about how a checkout looks and where the buyer returns, since the words and the pages are its own. */
 export interface Presentation {
-  /** Where the provider sends the buyer back to, as an absolute address, asked at each checkout. */
-  returnUrl(): string;
+  /** Where the provider's pages send the person back: after paying (`done`, told what was bought), on leaving the payment without paying (`back`), and from the customer's own page (none). */
+  returnUrl(where?: 'done' | 'back', bought?: string): string;
   /** The words the buyer ticks before paying and the language of the provider's page, for the buyer's language (a code the application uses); `locale` null leaves the provider's own choice. */
   checkoutWords(language: string | null | undefined): { consent: string; locale: string | null };
   /** What a customer record holds, as billing details: the application's own rules for when they are complete; null if they are not. */
@@ -87,8 +87,48 @@ export interface Sale {
   lines: Array<{ name: string; amountMinor: number; quantity: number }>;
 }
 
+/** What moving a subscription to another price costs now: what is due at once (the new price for the rest of the period, less what is left of the old), and what it renews at, when. */
+export interface ChangePreview { dueNowMinor: number; currency: string; renewsMinor: number; renewsAt: string | null }
+
+/**
+ * A change made: applied (the payment went through, and what the subscription is now, as its message would say), or waiting for the buyer to confirm
+ * the payment on the provider's page (a bank that asks, a card that was declined), when nothing has changed yet.
+ */
+export type ChangeOutcome = { status: 'done'; event: ProviderEvent } | { status: 'confirm'; url: string };
+
 /** What the provider says one of its prices is: the amount in the major unit, its currency, and how often it repeats (null for a thing bought once). */
 export interface PriceReading { amount: number; currency: string; interval: string | null; /** The provider's id of the product it belongs to, when it says. */ productId?: string | null }
+
+/**
+ * A discount code a buyer types: a percentage off, for the first payment (`once`), a number of months (`repeating`) or as long as the subscription runs (`forever`), for some products
+ * or all, until a day, a number of times, and, where `firstTimeOnly`, only for a customer who has paid nothing before. The provider holds it and applies it to what it charges.
+ */
+export interface DiscountCode {
+  id: string;
+  code: string;
+  percentOff: number;
+  duration: 'once' | 'repeating' | 'forever';
+  /** For `repeating`, how many months. */
+  months: number | null;
+  /** The provider's products it is for; null for all. */
+  productIds: string[] | null;
+  firstTimeOnly: boolean;
+  maxRedemptions: number | null;
+  timesRedeemed: number;
+  /** An ISO time, or null for none. */
+  expiresAt: string | null;
+  active: boolean;
+}
+export type NewDiscountCode = Pick<DiscountCode, 'code' | 'percentOff' | 'duration' | 'months' | 'productIds' | 'firstTimeOnly' | 'maxRedemptions' | 'expiresAt'>;
+
+/** The codes the provider holds (`codes` of a provider): made, found by what is typed, listed, and turned off (never deleted: the payments that used one still name it). */
+export interface ProviderCodes {
+  create(input: NewDiscountCode): Promise<DiscountCode>;
+  /** The code a person typed, whatever its case, active or not; null where there is none. */
+  find(code: string): Promise<DiscountCode | null>;
+  list(): Promise<DiscountCode[]>;
+  deactivate(id: string): Promise<void>;
+}
 
 /** What a price is, as the catalog sends it to a provider: the key it can be found again by, the product it belongs to, how often it repeats (`once` for a thing bought once) and its amount, tax included, in the minor unit. */
 export interface ProviderPriceInput { key: string; productId: string; period: 'month' | 'year' | 'once'; currency: string; amountMinor: number }
@@ -114,7 +154,7 @@ export interface BillingProvider {
   /** Checks a delivery's signature over the raw body, and says what it means (a provider may need to ask something of its own API to say it). */
   readWebhook(headers: IncomingHttpHeaders, rawBody: string, now?: number): Promise<WebhookRead>;
   /** A purchase of one price by one account (and what for, when it is a thing bought once); the answer is where to send the person to pay it. */
-  createCheckout(priceId: string, userId: string, addon?: string, buyer?: Buyer): Promise<string>;
+  createCheckout(priceId: string, userId: string, addon?: string, buyer?: Buyer, codeId?: string): Promise<string>;
   /** The provider's page where the customer changes the card, switches plan, cancels and reads invoices, opened where `action` says. A link is made at once and not kept: it carries a login that does not last. */
   manageUrl(customerId: string, subscriptionId: string | null, action: ManageAction): Promise<string>;
   /** What a payment was, read from the provider by the reference its event gave (`saleRef`): nothing of the buyer is kept here between the event and the invoice. */
@@ -129,8 +169,17 @@ export interface BillingProvider {
   lastPaid(subscriptionId: string): Promise<{ amountMinor: number; currency: string } | null>;
   /** What the provider says about one price the operator named (`catalog.ts` keeps it for a while and checks the set). */
   readPrice(id: string): Promise<PriceReading>;
+  /** What moving the subscription to `priceId` at `at` (unix seconds, kept so the change costs what the preview said) costs now and renews at. */
+  previewChange(subscriptionId: string, priceId: string, at: number): Promise<ChangePreview>;
+  /**
+   * Moves the subscription to `priceId` at once, charging what is left of the period at `at` to the saved payment method, and changes nothing unless that
+   * payment goes through. Made once for `key`.
+   */
+  changePlan(subscriptionId: string, priceId: string, at: number, key: string): Promise<ChangeOutcome>;
   /** Where the catalog's products and prices are sent. */
   readonly catalog?: ProviderCatalog;
+  /** The discount codes, where the provider holds them. */
+  readonly codes?: ProviderCodes;
 }
 
 /** The active provider, from the settings. The one place that knows which adapters exist. */

@@ -109,6 +109,8 @@ function addColumnsInPlace(db: Database): void {
   if (accounts.length > 0 && !accounts.includes('email_second_factor')) db.exec('ALTER TABLE users ADD COLUMN email_second_factor INTEGER NOT NULL DEFAULT 0');
   // The language the account's mail and screens start in: unset for every account from before.
   if (accounts.length > 0 && !accounts.includes('language')) db.exec('ALTER TABLE users ADD COLUMN language TEXT');
+  // The time zone a mail writes times in: unset for every account from before.
+  if (accounts.length > 0 && !accounts.includes('time_zone')) db.exec('ALTER TABLE users ADD COLUMN time_zone TEXT');
 
   // The emergency card is a sealed bundle of its own kind; every earlier bundle is a share.
   const bundles = columnsOf(db, 'shared_bundles');

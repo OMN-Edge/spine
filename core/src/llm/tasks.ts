@@ -33,9 +33,11 @@ export interface TaskSpec {
   /**
    * `none` for a task that is classifying or copying, where deliberation adds only cost. A model
    * that thinks before it answers spends its output budget on that first, so a long think can leave
-   * no room for the answer. `default` leaves it to the model. Providers that do not think ignore it.
+   * no room for the answer. `low` is for copying a document into fields: a little thought for the odd
+   * layout, and the budget left for the long answer a panel of a hundred values needs. `default` leaves
+   * it to the model. Providers that do not think ignore it.
    */
-  reasoning: 'none' | 'default';
+  reasoning: 'none' | 'low' | 'default';
   jsonSchema: Record<string, unknown>;
 }
 
@@ -81,7 +83,7 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
     extraction: {
       name: 'extraction',
       maxTokens: config.maxTokens.extraction,
-      reasoning: 'default',
+      reasoning: 'low',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.extraction) as Record<string, unknown>,
     },
     page: {

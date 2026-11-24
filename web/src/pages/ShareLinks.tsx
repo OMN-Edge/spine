@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { planRefusal } from '../billing';
+import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, type Document, type Episode, type ShareLink, type ShareRequest } from '../api';
 import { episodeName } from '../components/episode';
 import { useOnDataChanged } from '../dataChanged';
@@ -195,6 +195,9 @@ export default function ShareLinks() {
       setNewUrl('');
       const plan = planRefusal(err);
       setError(plan ? t(plan) : err instanceof Error ? err.message : t('Could not create the link'));
+      // What the plan does not give is offered at once, with the plan that gives it and what it costs now.
+      const need = planNeed(err);
+      if (need) requestUpgrade({ need });
     } finally {
       setCreating(false);
     }

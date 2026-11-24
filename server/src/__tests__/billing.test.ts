@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { CHAT_MESSAGE, PAGE, PLANS, TRANSLATED_PAGE, TRIAL_MONTHS } from 'spine-core/billing/plans.js';
+import { PAGE, PLANS, TRIAL_MONTHS } from 'spine-core/billing/plans.js';
+import { costKey, euroKey, tokenKey } from '../plans/cost.js';
 import { fairUseOf } from '../plans/fair-use.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID, TEST_PASSWORD } from './helpers/seed.js';
@@ -10,7 +11,7 @@ import { createRelayGate } from '../plans/gate.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { loadPrices, resetCatalog } from '../billing/catalog.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
-import { topupLeft } from '../plans/addons.js';
+import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
 import { REWARD_PAGES } from '../plans/invitations.js';
 import { loadConfig } from '../config.js';
 import { withCatalog } from '../plans/products.js';
@@ -200,6 +201,26 @@ describe('plans and payment', () => {
       expect(await vaultBytesFor(OWNER_ID)).toBeGreaterThan(1024 ** 3);
       const cookieOld = await loginAs(app, old.email, old.password);
       expect((await get('/api/billing', { cookie: cookieOld })).json()).toMatchObject({ plan: 'free', ai: { period: 'month', reading: { allowance: 3, monthly: 3 }, chat: { allowance: 0 }, translation: { allowance: 0 } }, shares: { limit: 1 }, features: { translation: false } });
+    });
+  });
+
+  describe('pages of a top-up left on the free plan', () => {
+    it('lift the limit on pages kept while any are left, are read once the month’s are used, and the limit holds again once they are used up', async () => {
+      on();
+      const gate = () => createRelayGate(() => getAccountsStore());
+      const old = await createTestUser('topped@spine.test', { createdAt: LONG_AGO });
+      const cookie = await loginAs(app, old.email, old.password);
+      const limits = async () => (await get('/api/billing', { cookie })).json().limits;
+      expect(await limits()).toMatchObject({ pages: 50, topup_left: 0 });
+      // Bought on a plan that has since ended: the pages are still the account's.
+      await getAccountsStore().usage.aiAdd(old.id, 'once:topup:granted', 100);
+      expect(await limits()).toMatchObject({ pages: null, topup_left: 100 });
+      const month = new Date().toISOString().slice(0, 7);
+      await getAccountsStore().usage.aiAdd(old.id, `${month}:pages`, 3); // the free plan's month is used
+      expect(await gate().admit(old.id, 'extraction')).toBeNull();
+      await getAccountsStore().usage.aiAdd(old.id, 'once:topup:used', 100);
+      expect(await limits()).toMatchObject({ pages: 50, topup_left: 0 });
+      expect(await gate().admit(old.id, 'extraction')).toMatchObject({ code: 'allowance_used' });
     });
   });
 
@@ -477,11 +498,17 @@ describe('plans and payment', () => {
       for (const task of ['extraction', 'translation', 'chat'] as const) expect(await gate().admit('no-such-account', task), task).toMatchObject({ status: 402, code: 'plan_required' });
     });
 
-    it('lets a trial run everything, and counts what a call cost', async () => {
+    it('lets a trial run everything, and counts what a call cost, in euros from the provider’s own count of tokens', async () => {
       const user = await createTestUser('gate-trial@spine.test');
       expect(await gate().admit(user.id, 'translation')).toBeNull();
-      await gate().settle(user.id, 'extraction', 10 * 1024);
-      expect(await getAccountsStore().usage.aiUsed(user.id, 'trial')).toBe(100 + 125 * 10);
+      const month = new Date().toISOString().slice(0, 7);
+      // The default price: 1.43 a million tokens in and 8.61 out. A page image is a thousand or two tokens, whatever its bytes: the count is the provider's, not a guess from the size.
+      await gate().settle(user.id, 'extraction', 10 * 1024, { usage: { inputTokens: 4000, outputTokens: 1000 }, model: 'gemini-3.5-flash' });
+      expect(await getAccountsStore().usage.aiUsed(user.id, costKey('reading', month))).toBe(Math.round(4000 * 1.43 + 1000 * 8.61));
+      expect(await getAccountsStore().usage.aiUsed(user.id, tokenKey('reading', month))).toBe(5000);
+      // With no count from the provider, the bytes are estimated as tokens (a quarter each).
+      await gate().settle(user.id, 'embed', 4000, { outBytes: 200 });
+      expect(await getAccountsStore().usage.aiUsed(user.id, tokenKey('reading', month))).toBe(5000 + 1000);
     });
 
     it('keeps the free plan to reading, up to its allowance', async () => {
@@ -525,37 +552,85 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'embed')).toBeNull();
     });
 
-    it('lets Essential ask questions and not translate, and counts its pages five a month', async () => {
+    it('lets Essential ask questions and not translate, and counts its pages ten a month', async () => {
       const user = await paidAccount('gate-essential@spine.test', 'essential');
       expect(await gate().admit(user.id, 'agent', { work: 'question-ess-0001' })).toBeNull();
       expect(await gate().admit(user.id, 'linking')).toBeNull();
       expect(await gate().admit(user.id, 'translation')).toMatchObject({ status: 402, code: 'plan_required' });
-      await getAccountsStore().usage.aiAdd(user.id, `${new Date().toISOString().slice(0, 7)}:pages`, 5 * 3);
+      await getAccountsStore().usage.aiAdd(user.id, `${new Date().toISOString().slice(0, 7)}:pages`, PLANS.essential.allowance.pages * 3);
       // Its yearly plan gives 150 pages once, used after the month's with nothing to tick.
       expect(await gate().admit(user.id, 'extraction')).toBeNull();
       await getAccountsStore().usage.aiAdd(user.id, 'once:import', PLANS.essential.allowance.import);
       expect(await gate().admit(user.id, 'extraction')).toMatchObject({ code: 'allowance_used' });
     });
 
-    it('holds reading to twice what the plan lets be added this month, the import released this month inside it', async () => {
+    it('charges a page once for an upload, however many times it is read again: a scan read as an image and then as text, a file started over; a read asked for again is charged', async () => {
+      const user = await paidAccount('gate-once@spine.test');
+      const month = new Date().toISOString().slice(0, 7);
+      const store = getAccountsStore();
+      const pages = () => store.usage.aiUsed(user.id, `${month}:pages`);
+      // A scan of two pages: each read as an image, then the document's text read for its details. Two pages in all, not four.
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0001', pages: [1] } });
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0001', pages: [2] } });
+      await gate().settle(user.id, 'extraction', 9000, { pages: 2, reads: { upload: 'upload-0001', pages: [1, 2] } });
+      expect(await pages()).toBe(2);
+      // The tab was ended and the file started over: the same pages again add nothing, though the model was asked again.
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0001', pages: [1] } });
+      await gate().settle(user.id, 'extraction', 9000, { pages: 2, reads: { upload: 'upload-0001', pages: [1, 2] } });
+      expect(await pages()).toBe(2);
+      // Another upload of the file, or a read the owner asked for again (a new key): charged.
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0002', pages: [1] } });
+      await gate().settle(user.id, 'extraction', 9000, { pages: 2, reads: { upload: 'upload-0001-rm1abc', pages: [1, 2] } });
+      expect(await pages()).toBe(2 + 1 + 2);
+      // A document of three pages, one of them already charged: two are added. A call that names no pages is counted by its size, as it was.
+      await gate().settle(user.id, 'extraction', 0, { reads: { upload: 'upload-0002', pages: [1, 2, 3] } });
+      expect(await pages()).toBe(5 + 2);
+      await gate().settle(user.id, 'extraction', 9001);
+      expect(await pages()).toBe(7 + 4);
+    });
+
+    it('lets a read of pages already charged through when the plan’s pages are used up, and turns away one that adds a page', async () => {
+      const store = getAccountsStore();
+      const free = await createTestUser('gate-once-free@spine.test', { createdAt: LONG_AGO });
+      await gate().settle(free.id, 'extraction', 0, { reads: { upload: 'upload-0003', pages: [1, 2, 3] } });
+      expect(await store.usage.aiUsed(free.id, `${new Date().toISOString().slice(0, 7)}:pages`)).toBe(3);
+      // The three pages of the plan are used. The same upload started over is let through; another upload, one more page of it, and a call that names none are not.
+      expect(await gate().admit(free.id, 'extraction', { reads: { upload: 'upload-0003', pages: [1, 2, 3] } })).toBeNull();
+      expect(await gate().admit(free.id, 'page', { reads: { upload: 'upload-0003', pages: [2] } })).toBeNull();
+      expect(await gate().admit(free.id, 'extraction', { reads: { upload: 'upload-0003', pages: [3, 4] } })).toMatchObject({ code: 'allowance_used' });
+      expect(await gate().admit(free.id, 'extraction', { reads: { upload: 'upload-0004', pages: [1] } })).toMatchObject({ code: 'allowance_used' });
+      expect(await gate().admit(free.id, 'extraction')).toMatchObject({ code: 'allowance_used' });
+    });
+
+    it('holds an account to one ceiling in euros of what its AI use cost this month, whatever it was spent on, and the plans each have their own', async () => {
       const store = getAccountsStore();
       const month = new Date().toISOString().slice(0, 7);
-      // Essential, yearly: five pages and the whole import of 150, so twice 155 pages; the import is not blocked by a ceiling made of the month's five.
-      const essential = await paidAccount('gate-reading-ess@spine.test', 'essential');
-      await store.usage.aiAdd(essential.id, month, 154 * PAGE);
-      expect(await gate().admit(essential.id, 'extraction', { pages: 1 })).toBeNull();
-      await store.usage.aiAdd(essential.id, month, 156 * PAGE);
+      const euros = (n: number) => Math.round(n * 1e6);
+      // Premium: twenty euros. Spent on reading, it stops reading, questions and translation alike, in the same neutral words with no number.
+      const premium = await paidAccount('gate-euros-premium@spine.test');
+      await store.usage.aiAdd(premium.id, euroKey(month), euros(fairUseOf('premium').monthly.euros - 0.5));
+      for (const task of ['extraction', 'chat', 'agent', 'translation'] as const) expect(await gate().admit(premium.id, task)).toBeNull();
+      await store.usage.aiAdd(premium.id, euroKey(month), euros(0.5));
+      for (const task of ['extraction', 'embed', 'chat', 'agent', 'translation'] as const) expect(await gate().admit(premium.id, task)).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
+      // Essential: half of that. The trial and the free plan have their own, and a euro is the free plan's.
+      const essential = await paidAccount('gate-euros-ess@spine.test', 'essential');
+      await store.usage.aiAdd(essential.id, euroKey(month), euros(fairUseOf('essential').monthly.euros));
       expect(await gate().admit(essential.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'fair_use' });
-      // The trial: twice its 100 pages in all.
-      const trial = await createTestUser('gate-reading-trial@spine.test');
-      await store.usage.aiAdd(trial.id, 'trial', 199 * PAGE);
+      const trial = await createTestUser('gate-euros-trial@spine.test');
+      await store.usage.aiAdd(trial.id, euroKey(month), euros(fairUseOf('trial').monthly.euros - 0.01));
       expect(await gate().admit(trial.id, 'embed')).toBeNull();
-      await store.usage.aiAdd(trial.id, 'trial', PAGE);
+      await store.usage.aiAdd(trial.id, euroKey(month), euros(0.01));
       expect(await gate().admit(trial.id, 'embed')).toMatchObject({ code: 'fair_use' });
-      // Free: twice its three pages.
-      const free = await createTestUser('gate-reading-free@spine.test', { createdAt: LONG_AGO });
-      await store.usage.aiAdd(free.id, month, 6 * PAGE);
+      const free = await createTestUser('gate-euros-free@spine.test', { createdAt: LONG_AGO });
+      await store.usage.aiAdd(free.id, euroKey(month), euros(1));
+      // The estimates the months before were kept as (by the size of a request: a page image counted a hundred times too many tokens) do not count towards it.
+      const old = await paidAccount('gate-euros-old@spine.test');
+      await store.usage.aiAdd(old.id, costKey('reading', month), euros(500));
+      expect(await gate().admit(old.id, 'extraction', { pages: 1 })).toBeNull();
       expect(await gate().admit(free.id, 'continuation')).toMatchObject({ code: 'fair_use' });
+      // The next month starts again.
+      const later = new Date(); later.setUTCDate(15); later.setUTCMonth(later.getUTCMonth() + 1);
+      expect(await createRelayGate(() => store, () => later).admit(premium.id, 'extraction', { pages: 1 })).toBeNull();
     });
 
     it('counts what is read, asked and translated apart, and what is not a page is not counted as one', async () => {
@@ -573,26 +648,13 @@ describe('plans and payment', () => {
       // With no word from the device, the pages are guessed from the size of the text, at least one.
       await gate_.settle(user.id, 'extraction', 9001);
       expect(await store.usage.aiUsed(user.id, `${month}:pages`)).toBe(4 + 4);
-      // Each kind of call is also counted in the cost ceiling of its own kind.
-      expect(await store.usage.aiUsed(user.id, month)).toBeGreaterThan(0);
+      // What each kind of call cost is kept by the kind of work, in millionths of a euro.
+      expect(await store.usage.aiUsed(user.id, costKey('reading', month))).toBeGreaterThan(0);
       await gate_.settle(user.id, 'agent', 8 * 1024);
-      expect(await store.usage.aiUsed(user.id, `${month}:chat`)).toBe(256);
+      expect(await store.usage.aiUsed(user.id, costKey('chat', month))).toBeGreaterThan(0);
       await gate_.settle(user.id, 'translation', 2048);
-      expect(await store.usage.aiUsed(user.id, `${month}:translation`)).toBe(330);
-    });
-
-    it('stops a kind of work only at the ceiling no use of an archive reaches, and says so neutrally, with no number', async () => {
-      const user = await paidAccount('gate-ceiling@spine.test');
-      const month = new Date().toISOString().slice(0, 7);
-      const store = getAccountsStore();
-      await store.usage.aiAdd(user.id, `${month}:chat`, fairUseOf('premium').monthly.messages * CHAT_MESSAGE);
-      expect(await gate().admit(user.id, 'chat')).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
-      expect(await gate().admit(user.id, 'agent')).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
-      expect(await gate().admit(user.id, 'extraction')).toBeNull();
-      expect(await gate().admit(user.id, 'translation')).toBeNull();
-      await store.usage.aiAdd(user.id, `${month}:translation`, fairUseOf('premium').monthly.translatedPages * TRANSLATED_PAGE);
-      expect(await gate().admit(user.id, 'translation')).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
-      expect(await gate().admit(user.id, 'extraction')).toBeNull();
+      expect(await store.usage.aiUsed(user.id, costKey('translation', month))).toBeGreaterThan(0);
+      expect(await store.usage.aiUsed(user.id, tokenKey('chat', month))).toBeGreaterThan(0);
     });
 
     it('counts a chat question once however many calls it takes, and never refuses a question for want of an allowance', async () => {
@@ -624,10 +686,10 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'translation', { work: 'translation-cccc-3', pages: 400 })).toBeNull();
     });
 
-    it('holds a device that never tells the truth about what it sends to the cost ceiling behind the counts', async () => {
+    it('holds a device that never tells the truth about what it sends to the ceiling in euros behind the counts', async () => {
       const user = await paidAccount('gate-backstop@spine.test');
       const month = new Date().toISOString().slice(0, 7);
-      await getAccountsStore().usage.aiAdd(user.id, `${month}:chat`, fairUseOf('premium').monthly.messages * CHAT_MESSAGE);
+      await getAccountsStore().usage.aiAdd(user.id, euroKey(month), Math.round(fairUseOf('premium').monthly.euros * 1e6));
       expect(await gate().admit(user.id, 'agent', { work: 'question-cccc-0003' })).toMatchObject({ code: 'fair_use' });
     });
 
@@ -864,10 +926,10 @@ describe('plans and payment', () => {
       const user = await granted('addon-race@spine.test', 'premium');
       const answers = await Promise.all([bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race')]);
       expect(answers.map(r => r.statusCode)).toEqual([200, 200, 200]);
-      expect(await topupLeft(store(), user.id)).toBe(250);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 
-    it('adds 250 pages once the month’s are used, and they last past the month', async () => {
+    it('adds 100 pages once the month’s are used, and they last past the month', async () => {
       on();
       await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const user = await granted('addon-topup@spine.test', 'essential');
@@ -878,16 +940,16 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
       await bought(user.id, 'pri_topup', 'txn_topup_1');
       await bought(user.id, 'pri_topup', 'txn_topup_1');
-      expect(await topupLeft(store(), user.id)).toBe(250);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toBeNull();
       await gate().settle(user.id, 'extraction', 4096, { pages: 10 });
-      expect(await topupLeft(store(), user.id)).toBe(240);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES - 10);
       expect(await store().usage.aiUsed(user.id, `${month}:pages`)).toBe(15);
-      await gate().settle(user.id, 'extraction', 4096, { pages: 240 });
+      await gate().settle(user.id, 'extraction', 4096, { pages: TOPUP_PAGES - 10 });
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
       // A new month has its own pages again, and what the top-up left is still there for after them.
       await bought(user.id, 'pri_topup', 'txn_topup_2');
-      expect(await topupLeft(store(), user.id)).toBe(250);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 
     it('is applied to the account the payment names, never to one that is gone or unnamed', async () => {

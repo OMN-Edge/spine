@@ -72,7 +72,7 @@ describe('mail to an account', () => {
     await app.inject({ method: 'POST', url: '/api/auth/forgot', payload: { email: EMAIL } });
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].subject).toBe('Setzen Sie Ihr Passwort zurück');
-    expect(sent[0].text).toContain('Wählen Sie ein neues Passwort:');
+    expect(sent[0].text).toContain('Wählen Sie über die Schaltfläche ein neues.');
   });
 
   it('is in English for an account with no language, or one the mail is not written in', async () => {
@@ -80,5 +80,29 @@ describe('mail to an account', () => {
     await app.inject({ method: 'POST', url: '/api/auth/forgot', payload: { email: EMAIL } });
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].subject).toBe('Reset your password');
+  });
+});
+
+describe('the time zone', () => {
+  const setZone = (cookie: string | undefined, time_zone: unknown) => app.inject({ method: 'PUT', url: '/api/account/time-zone', payload: { time_zone } as object, headers: cookie ? { cookie } : {} });
+
+  it('is told by the signed-in browser, kept, and the time in the next mail about the account is on that clock', async () => {
+    const { id } = await createTestUser(EMAIL);
+    const cookie = await loginAs(app, EMAIL);
+    expect((await getAccountsStore().users.findById(id))?.time_zone ?? null).toBeNull();
+    expect((await setZone(cookie, 'Europe/Bucharest')).statusCode).toBe(200);
+    const user = (await getAccountsStore().users.findById(id))!;
+    expect(user.time_zone).toBe('Europe/Bucharest');
+    const { newSignInMail } = await import('../identity/index.js');
+    expect(newSignInMail(user, '2026-11-22T14:05:00Z').text).toContain('16:05 (Eastern European Standard Time)');
+    expect((await setZone(cookie, null)).statusCode).toBe(200);
+    expect((await getAccountsStore().users.findById(id))?.time_zone).toBeNull();
+  });
+
+  it('needs a session and refuses what is not a zone', async () => {
+    await createTestUser(EMAIL);
+    expect((await setZone(undefined, 'Europe/Bucharest')).statusCode).toBe(401);
+    const cookie = await loginAs(app, EMAIL);
+    for (const bad of ['Europe/Nowhere', 'x'.repeat(80), 5, {}, undefined, "UTC'; drop table users"]) expect((await setZone(cookie, bad)).statusCode).toBe(400);
   });
 });

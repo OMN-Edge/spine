@@ -5,7 +5,8 @@ import { watchOf } from './plans/fair-use.js';
  * The settings the operator changes from the admin page, kept in the database (`operator_settings`) so they work on a host with no disk and change
  * without a release or a restart. Each has a default here, and the ones that had a variable keep it as the next fallback, so a deployment that set
  * one goes on as it was: **the admin page's value, else the variable, else the default**. Everything else stays in the environment: secrets, the
- * payment provider's prices, the model, the mailer, who may sign up and who is an administrator, which are not for a web page to change.
+ * payment provider's prices, the mailer, who may sign up and who is an administrator, which are not for a web page to change.
+ * (The model of each provider, and what each model costs, are kept in this table too, as text and as one JSON setting, and have a page of their own: `relay/ai-models.ts`, `plans/fair-use.ts`.)
  * A value is checked against its bounds before it is kept; a value that is not a setting, or out of bounds, is refused.
  */
 export interface SettingDef {

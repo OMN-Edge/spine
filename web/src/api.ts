@@ -175,15 +175,6 @@ export interface DocumentTypeGuide {
 }
 
 /** A document an upload produced, as the upload endpoints list it. */
-/** A model that can be picked for a reading; the default is what uploads use. */
-export interface ModelChoice {
-  id: string;
-  label: string;
-  default: boolean;
-  /** Where a reading with this model would go. */
-  endpoint: string | null;
-}
-
 export interface UploadDocument {
   id: string;
   title: string | null;
@@ -216,6 +207,21 @@ export interface UploadSummary {
   hidden_documents?: number;
   /** It, or documents of it, wait for the reading service and are read by themselves at `retry_at`. */
   waiting?: ModelWaiting | null;
+  /** Its documents are being read now (the grouping was confirmed), and how far that is. */
+  reading_now?: boolean;
+  reading_progress?: { read: number; documents: number } | null;
+}
+
+/** The analysis of a mixed upload, while it runs (`regroup/jobs.ts`). */
+export interface RegroupJobState { status: 'running' | 'done' | 'failed'; step: string; progress: number; started_at: string; finished_at?: string }
+/** What it found: groups of pages that belong together, each with how sure the model was and why (`regroup/analyze.ts`). Groups the upload already has are not listed. */
+export interface RegroupPlanView {
+  created_at: string;
+  pages_considered: number;
+  pages_unreadable: number;
+  groups: Array<{ page_ids: string[]; page_numbers: number[]; status: 'validated' | 'uncertain' | 'unchecked'; confidence: number; title: string | null; reason: string; from_documents: string[] }>;
+  unchanged_groups: number;
+  model_calls: number;
 }
 
 export interface UploadLayout extends UploadSummary {
@@ -652,7 +658,7 @@ export interface BillingView {
   invite?: { token: string; pages: number; reward_pages: number; rewarded: number; max: number };
   features?: { translation: boolean; chat: boolean; linking: boolean; related: boolean; files_export: boolean; approval_mode: boolean; delegation: boolean };
   people?: { limit: number };
-  limits?: { pages: number | null; /** The pages of it that invitations added to the plan's own. */ pages_bonus?: number };
+  limits?: { pages: number | null; /** The pages of it that invitations added to the plan's own. */ pages_bonus?: number; /** Top-up pages left, which lift the limit until they are used. */ topup_left?: number };
   /** A purchase asks for the billing details first (the operator issues the invoices). */
   billing_details?: boolean;
   /** Whether to offer withdrawing from the purchase (the fourteen days), until when, and whether a request is open. */
@@ -680,9 +686,56 @@ export interface InvoiceSeller {
 export interface OperatorSetting { key: string; label: string; help: string; unit: 'count' | 'percent' | 'euros' | 'days'; min: number; max: number; fallback: number | null; env?: string; value: number | null; source: 'admin' | 'environment' | 'default'; updated_at: string | null }
 
 /** The hidden fair-use ceilings as the admin page edits them: each value with the built-in one and where the value in force comes from. */
+/** What the checkout page shows before the person pays (`GET /api/billing/checkout`). Amounts in the minor unit. */
+export interface CheckoutPreview {
+  plan: 'essential' | 'premium' | 'family' | null;
+  interval: 'month' | 'year' | null;
+  addon: 'page_topup' | null;
+  founding: boolean;
+  currency: string;
+  price_minor: number;
+  discount_minor: number;
+  today_minor: number;
+  /** The next payment; null for a thing bought once. */
+  renews_minor: number | null;
+  renews_on: string | null;
+  code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months: number | null } | null;
+  code_problem: { code: string; error: string } | null;
+  details: import('spine-core/billing/billing-details').BillingDetails | null;
+}
+
+/** A discount code as the admin's Codes page shows it. */
+export interface AdminCode {
+  id: string; code: string; percentOff: number; duration: 'once' | 'repeating' | 'forever'; months: number | null;
+  products: Array<'essential' | 'premium' | 'family' | 'page_topup'> | null; firstTimeOnly: boolean; maxRedemptions: number | null; timesRedeemed: number; expiresAt: string | null; active: boolean;
+}
+
+/** What the AI page of the admin shows (`server/src/routes/admin-ai.ts`). */
+export interface AdminAiPage {
+  providers: Array<{ id: string; label: string; suggestions: string[]; model: string | null; running: boolean }>;
+  /** What the relay runs now; null where it did not answer. */
+  relay: { provider: string | null; model: string | null; environment_model: string | null; chosen: boolean } | null;
+  prices: {
+    default: { input: number; output: number };
+    models: Array<{ model: string; input: number; output: number }>;
+    fetched_at: string | null;
+    problems: string[];
+    proposals: Array<{ model: string; provider: string; name: string; inputPerMillionEur: number; outputPerMillionEur: number; inputUsd: number; outputUsd: number; rate: number; source?: 'page' | 'model'; current: { input: number; output: number; own: boolean } }>;
+  };
+  /** What the relay found when a model was just saved. */
+  check?: { configured: boolean; reached: boolean | null } | null;
+}
+
 export interface FairUseSection { title: string; rows: Array<{ path: string; label: string; unit: 'count' | 'bytes' | 'multiple' | 'fraction' | 'euros'; value: number; builtin: number; source: 'admin' | 'file or default' }> }
 
 /** The operator's numbers (the server's `GET /api/admin/dashboard`). */
+/** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
+export interface AdminChecklist {
+  steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null }>;
+  issues: Array<{ id: 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals' | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
+  can_act: boolean;
+}
+
 export interface AdminDashboard {
   generated_at: string;
   windows: Record<'today' | 'days7' | 'days30', Record<string, number>>;
@@ -746,6 +799,12 @@ export interface CatalogView {
   }>;
 }
 
+/** What this browser holds of the records, dropped after they were erased on the server: the open core and its memory, and the sealed copy. Nothing in it is worth saving. */
+async function forgetThisDevice(): Promise<void> {
+  await vaultState.lock(true).catch(() => undefined);
+  await clearSealedCache();
+}
+
 export const api = {
   emergency: {
     get: () => req<EmergencyView>('/api/emergency'),
@@ -769,7 +828,10 @@ export const api = {
     pricing: () => req<Pricing>('/api/pricing'),
     get: () => req<BillingView>('/api/billing'),
     /** Where to send the person to pay: the provider's checkout, on a page of its own. */
-    checkout: (interval: 'month' | 'year', plan: 'essential' | 'premium' | 'family' = 'premium') => post<{ url: string }>('/api/billing/checkout', { interval, plan }),
+    checkout: (interval: 'month' | 'year', plan: 'essential' | 'premium' | 'family' = 'premium', code?: string) => post<{ url: string }>('/api/billing/checkout', { interval, plan, ...(code ? { code } : {}) }),
+    /** What the checkout page shows before paying: the price, a typed code and what it changes, what is paid today and at the next payment, and the billing details held. */
+    checkoutPreview: (what: { plan: 'essential' | 'premium' | 'family'; interval: 'month' | 'year' } | { addon: 'page_topup' }, code?: string) =>
+      req<CheckoutPreview>(`/api/billing/checkout?${new URLSearchParams({ ...('addon' in what ? { addon: what.addon } : { plan: what.plan, interval: what.interval }), ...(code ? { code } : {}) })}`),
     /** The billing details an invoice needs: whether a purchase asks for them (where the operator issues invoices), and what is held, read from the payment provider. */
     details: () => req<{ required: boolean; details: import('spine-core/billing/billing-details').BillingDetails | null }>('/api/billing/details'),
     saveDetails: (details: import('spine-core/billing/billing-details').BillingDetails) => put<{ ok: true }>('/api/billing/details', details),
@@ -778,8 +840,14 @@ export const api = {
     /** The account's invoices, and the address of one's PDF (asked for when it is pressed, since it does not last). */
     invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean }> } & Paged>(`/api/billing/invoices?page=${page}&limit=${limit}`),
     invoicePdf: (ref: string) => post<{ url: string }>('/api/billing/invoices/pdf', { ref }),
-    /** The thing bought once: 250 more pages. */
-    addon: (addon: 'page_topup') => post<{ url: string }>('/api/billing/checkout', { addon }),
+    /** The thing bought once: 100 more pages. */
+    addon: (addon: 'page_topup', code?: string) => post<{ url: string }>('/api/billing/checkout', { addon, ...(code ? { code } : {}) }),
+    /** What changing the subscription to a higher plan, or to yearly, costs now (for what is left of the period) and renews at. `at` goes back with the change. */
+    previewChange: (plan: 'essential' | 'premium' | 'family', interval: 'month' | 'year') =>
+      req<{ plan: string; interval: string; at: number; from: { plan: string; interval: string }; due_now: { minor: number; currency: string }; renews: { minor: number; currency: string; at: string | null }; founding_lost: boolean }>(`/api/billing/change?plan=${plan}&interval=${interval}`),
+    /** Makes the change, charged now to the saved card: done, or the provider's page where the payment is confirmed (nothing changes until it is). */
+    change: (plan: 'essential' | 'premium' | 'family', interval: 'month' | 'year', at: number) =>
+      post<{ changed: true; plan: string; interval: string } | { changed: false; confirm_url: string }>('/api/billing/change', { plan, interval, at }),
     /** The provider's page for the subscription: its overview, or straight to cancelling or to the card. */
     portal: (action?: 'cancel' | 'payment_method') => post<{ url: string }>('/api/billing/portal', action ? { action } : {}),
   },
@@ -800,6 +868,8 @@ export const api = {
     role: () => req<{ role: 'admin' | 'reader' | null }>('/api/admin/role'),
     /** What the operator looks at: counts and the plans accounts are on, never a person (the server's `dashboard.ts`). */
     dashboard: () => req<AdminDashboard>('/api/admin/dashboard'),
+    /** The Overview's checklist (the server's `admin-checklist.ts`): the setup steps and what needs the operator now, as ids and numbers; the page holds the words. */
+    checklist: () => req<AdminChecklist>('/api/admin/checklist'),
     /** The settings the admin page changes: what applies, where it comes from, and whether this account may change them. */
     settings: () => req<{ settings: OperatorSetting[]; can_edit: boolean }>('/api/admin/settings'),
     /** Who the invoices are made out by, whether this account may change it, and which provider numbers them (and Spine's series where it is Spine). */
@@ -816,6 +886,16 @@ export const api = {
     saveSeller: (seller: InvoiceSeller) => put<{ seller: InvoiceSeller | null }>('/api/admin/seller', seller),
     setSetting: (key: string, value: number | null) => put<{ settings: OperatorSetting[] }>('/api/admin/settings', { key, value }),
     /** The hidden fair-use ceilings, for an administrator only (the server's `plans/fair-use-admin.ts`). */
+    ai: () => req<AdminAiPage>('/api/admin/ai'),
+    codes: () => req<{ codes: AdminCode[]; products: Array<'essential' | 'premium' | 'family' | 'page_topup'> }>('/api/admin/codes'),
+    makeCode: (code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months?: number | null; products: string[]; first_time_only: boolean; max_redemptions: number | null; expires_on: string | null }) =>
+      post<{ code: AdminCode }>('/api/admin/codes', code),
+    codeOff: (id: string) => post<{ ok: true }>(`/api/admin/codes/${encodeURIComponent(id)}/off`, {}),
+    /** Chooses the model of a provider (null: the environment's); saved only after the relay says the provider is configured and answers. */
+    setAiModel: (provider: string, model: string | null) => put<AdminAiPage>('/api/admin/ai/model', { provider, model }),
+    fetchAiPrices: () => post<AdminAiPage>('/api/admin/ai/prices/fetch', {}),
+    applyAiPrice: (model: string) => post<AdminAiPage>('/api/admin/ai/prices/apply', { model }),
+    setAiPrice: (model: string, input: number | null, output?: number) => put<AdminAiPage>('/api/admin/ai/prices', { model, input, ...(output === undefined ? {} : { output }) }),
     fairUse: () => req<{ sections: FairUseSection[] }>('/api/admin/fair-use'),
     setFairUse: (path: string, value: number | null) => put<{ sections: FairUseSection[] }>('/api/admin/fair-use', { path, value }),
     /** The invoices the operator owes: how many in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold (the server's `billing/invoicing/`). */
@@ -953,6 +1033,8 @@ export const api = {
     setEmailRecovery: (enabled: boolean) => put<{ ok: boolean; email_recovery: boolean }>('/api/account/email-recovery', { enabled }),
     /** The language the account's mail is written in and its screens start in. */
     setLanguage: (language: string | null) => put<{ ok: boolean; language: string | null }>('/api/account/language', { language }),
+    /** The browser's time zone, so a mail says a time on the reader's clock. */
+    setTimeZone: (timeZone: string) => put<{ ok: boolean }>('/api/account/time-zone', { time_zone: timeZone }),
     /** The keys are made on the device; the server gets the derived credential and the sealed keys, never the password. */
     register: (email: string, account: { authValue: string; keys: VaultKeyPayload }, consent: { health_data: boolean; terms: boolean }, ref?: string, language?: string, by?: string) =>
       post<{ ok: boolean; message: string; pending?: boolean }>('/api/auth/register', { email, auth_value: account.authValue, keys: account.keys, consent_health_data: consent.health_data, accept_terms: consent.terms, ref, language, by }),
@@ -1001,8 +1083,12 @@ export const api = {
     reset: (token: string, password: string, code?: string) =>
       post<{ ok: boolean }>('/api/auth/reset', { token, password, code: code || undefined }),
     /** `proof` is the signature a reset by the recovery kit carries (`resetProof`); starting over (`erase`) has none to give. */
-    resetVault: (token: string, change: { authValue: string; keys: VaultKeyPayload }, erase = false, code?: string, proof?: string) =>
-      post<{ ok: boolean }>('/api/auth/reset', { token, auth_value: change.authValue, keys: change.keys, erase: erase || undefined, code: code || undefined, proof }),
+    resetVault: async (token: string, change: { authValue: string; keys: VaultKeyPayload }, erase = false, code?: string, proof?: string) => {
+      const result = await post<{ ok: boolean }>('/api/auth/reset', { token, auth_value: change.authValue, keys: change.keys, erase: erase || undefined, code: code || undefined, proof });
+      // Starting over erased the records: what this browser still holds of them (the open core, the sealed copy) goes too, or the next sign-in shows them.
+      if (erase) await forgetThisDevice();
+      return result;
+    },
     /** A new master password: the same keys sealed under a new master key, here, so the records stay readable. */
     changePassword: async (current: string, next: string) => {
       const session = await vaultState.unlock(current);
@@ -1181,23 +1267,28 @@ export const api = {
       req<{ id: string; page_number: number; raw_text: string | null; extraction_source: string | null }>(`/api/pages/${pageId}`),
     /** Read chosen pages with the model, then extract the documents they belong to again. */
     /** `model`: each page image goes to a model. `configured`: read the pages the way an upload does. */
-    startAiReading: (id: string, pageIds: string[], model?: string, strategy: 'model' | 'configured' = 'model', thinking = false) =>
+    startAiReading: (id: string, pageIds: string[], strategy: 'model' | 'configured' = 'model', thinking = false) =>
       req<AiReadingJob>(`/api/source-files/${id}/ai-reading`, {
         method: 'POST',
-        body: JSON.stringify({ page_ids: pageIds, ...(model ? { model } : {}), ...(strategy === 'configured' ? { strategy } : {}), ...(thinking ? { thinking } : {}) }),
+        body: JSON.stringify({ page_ids: pageIds, ...(strategy === 'configured' ? { strategy } : {}), ...(thinking ? { thinking } : {}) }),
       }),
     aiReading: (id: string) => req<AiReadingJob | { status: 'idle' }>(`/api/source-files/${id}/ai-reading`),
     /** One upload's pages and how they are grouped into documents. */
     get: (id: string) => req<UploadLayout>(`/api/source-files/${id}`),
+    /** Sorting a mixed upload's pages automatically: start the analysis (nothing changes), see how it is going and the plan it found, and make the groups the owner chose. */
+    regroupAnalyze: (id: string) => post<RegroupJobState>(`/api/source-files/${id}/regroup/analyze`, {}),
+    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null }>(`/api/source-files/${id}/regroup`),
+    /** The page is in front again: work that waits for the model to answer is tried now. */
+    retryWaiting: () => post<{ retried: number }>('/api/source-files/retry-waiting', {}),
+    regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(`/api/source-files/${id}/regroup`, { groups }),
     status: (id: string) =>
-      req<{ status: string; progress: number; step: string; error?: string; grouping_confirmed?: boolean; reading?: boolean; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(`/api/source-files/${id}/status`),
+      req<{ status: string; progress: number; step: string; error?: string; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(`/api/source-files/${id}/status`),
     capabilities: () =>
       req<{
         /** `connected`: whether any model can be called here; false on a device whose server has no relay. */
         aiReading: { enabled: boolean; provider: string; endpoint: string | null; connected?: boolean };
         /** How an upload is read here: the parser, whether local OCR is on, and whether it can send page images. */
         reading: { mode: 'text' | 'ocr' | 'hybrid' | 'multimodal'; ocr: boolean; images: boolean };
-        models: ModelChoice[];
         /** Whether documents can be found by meaning on this server. */
         similarity?: { enabled: boolean };
         /** Which features send content to the model provider on this server. */
@@ -1278,7 +1369,7 @@ export const api = {
     /** Delete the account and everything in it. Asks for the password again if it has not been typed lately. */
     remove: async (confirm: string) => {
       const result = await post<{ deleted: boolean }>('/api/account/delete', { confirm });
-      await clearSealedCache();
+      await forgetThisDevice();
       return result;
     },
     /**
@@ -1287,7 +1378,7 @@ export const api = {
      */
     wipe: async (confirm: string) => {
       const result = await post<{ wiped: boolean }>('/api/account/wipe', { confirm });
-      await clearSealedCache();
+      await forgetThisDevice();
       return result;
     },
   },

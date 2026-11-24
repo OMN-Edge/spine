@@ -3,7 +3,7 @@ import { VaultSession, type Delegations } from '../crypto/vault-client';
 import { showInviteCode } from '../crypto/delegation';
 import { vaultState } from '../crypto/vault-state';
 import { device } from '../core/client';
-import { planRefusal } from '../billing';
+import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import type { Person } from '../core/client';
 import { mayHaveOwnAccount } from 'spine-core/family';
 import { Notice } from './AuthCard';
@@ -54,7 +54,7 @@ export default function ProfileAccess({ person }: { person: Person }) {
 
   const run = async (work: () => Promise<unknown>, failed: string) => {
     setError(''); setBusy(true);
-    try { await work(); await load(); } catch (err) { const plan = planRefusal(err); setError(plan ?? failed); } finally { setBusy(false); }
+    try { await work(); await load(); } catch (err) { const plan = planRefusal(err); setError(plan ?? failed); const need = planNeed(err); if (need) requestUpgrade({ need }); } finally { setBusy(false); }
   };
 
   if (!session) return null;

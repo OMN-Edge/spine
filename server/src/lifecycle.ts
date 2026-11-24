@@ -6,6 +6,7 @@ import { logger } from 'spine-core/logger.js';
 import { composeMail } from './mail/layout.js';
 import { getMailer, type MailMessage } from './mail/index.js';
 import { recipientLanguage, tm, type Recipient } from './mail/i18n.js';
+import { mailDay } from './mail/when.js';
 import { standingOf } from './plans/seat.js';
 import { billingOn } from './billing/config.js';
 import { settingOf } from './operator-settings.js';
@@ -48,7 +49,7 @@ export function welcomeMail(to: Recipient): MailMessage {
     heading: tm(lang, 'Welcome to Spine'),
     intro: [tm(lang, 'Your account is ready.'), tm(lang, 'The first step is to add the documents you already have. Spine reads them, sorts them and puts them on a timeline.')],
     action: { label: tm(lang, 'Add your documents'), url: publicUrl('/upload') },
-    outro: [tm(lang, 'Spine never puts what is in your records in an email.')],
+    kind: 'news',
   });
 }
 
@@ -60,7 +61,9 @@ export function nudgeMail(to: Recipient, userId: string): MailMessage {
     heading: tm(lang, 'Had an appointment lately?'),
     intro: [tm(lang, 'If you did, add its documents now, while you remember what they are for.')],
     action: { label: tm(lang, 'Add documents'), url: publicUrl('/upload') },
-    outro: [tm(lang, 'You get this reminder now and then. To stop it, open this address:'), unsubscribeLink(userId)],
+    outro: [tm(lang, 'You get this reminder now and then.')],
+    kind: 'news',
+    unsubscribe: unsubscribeLink(userId),
   });
 }
 
@@ -75,10 +78,11 @@ export function trialEndsMail(to: Recipient, userId: string, s: TrialSummary): M
     to,
     subject: tm(lang, 'Your Spine trial ends in two weeks'),
     heading: tm(lang, 'Your Spine trial ends in two weeks'),
-    intro: [tm(lang, 'Your trial ends on {date}. Your archive stays visible and you can export it; after that only adding more and asking are held back.', { date: s.endsOn }), fits],
+    intro: [tm(lang, 'Your trial ends on {date}. After that you can still see and export everything you added; adding documents and asking questions need a plan.', { date: mailDay(lang, s.endsOn) }), fits],
     details: [[tm(lang, 'Pages read'), String(s.pages)], [tm(lang, 'Questions asked'), String(s.questions)], [tm(lang, 'Pages translated'), String(s.translated)]],
     action: { label: tm(lang, 'See the plans'), url: publicUrl('/account') },
-    outro: [tm(lang, 'To stop messages like this one, open this address:'), unsubscribeLink(userId)],
+    kind: 'news',
+    unsubscribe: unsubscribeLink(userId),
   });
 }
 

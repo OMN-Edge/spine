@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { modelWait, ModelUnreachableError } from '../llm/availability.js';
 import { LlmBlockedError } from '../llm/types.js';
-import { modelAnswered, waitForModel } from '../ingestion/model-wait.js';
+import { forgetWaits, modelAnswered, retryWaitingNow, waitForModel } from '../ingestion/model-wait.js';
 
 const NOW = Date.UTC(2026, 10, 2, 5, 59);
 const relay = (status: number, code?: string) => Object.assign(new Error(`the model service answered ${status}`), { status, code });
@@ -47,5 +47,27 @@ describe('the plan to try again', () => {
     modelAnswered('k');
     expect(waitForModel('k', relay(503), again, NOW)?.retry_at).toBe(at(60_000));
     expect(waitForModel('other', relay(400), again, NOW)).toBeNull();
+  });
+});
+
+describe('trying again when the page is back in front, and forgetting a deleted upload', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('asks now what waits for the model to answer, not what waits for a limit, and nothing once its upload is gone', () => {
+    vi.useFakeTimers({ now: NOW });
+    modelAnswered('k'); // the plan the test above left
+    const outage = vi.fn(); const limit = vi.fn(); const gone = vi.fn();
+    waitForModel('read:up-1', relay(503), outage, NOW);
+    waitForModel('read:up-2', relay(429), limit, NOW);
+    waitForModel('upload:up-3', new ModelUnreachableError(new TypeError('Load failed')), gone, NOW);
+    forgetWaits('up-3');
+    expect(retryWaitingNow()).toBe(1);
+    vi.advanceTimersByTime(0);
+    expect(outage).toHaveBeenCalledTimes(1);
+    expect(limit).not.toHaveBeenCalled();
+    // The deleted upload's plan is gone: not now, and not when its wait would have ended.
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(gone).not.toHaveBeenCalled();
+    modelAnswered('read:up-1'); forgetWaits('up-2');
   });
 });

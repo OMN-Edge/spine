@@ -11,6 +11,7 @@ import { scheduleEpisodes } from '../episodes/index.js';
 import { readDocumentsOrWait } from './document-reading.js';
 import { getAccountsStore, getStore } from '../store/index.js';
 import { modelAnswered, waitForModel, type ModelWaiting } from './model-wait.js';
+import { CLAIM_SECONDS, holdWork } from '../work.js';
 import { readDigitalSigners, readSignatures } from './signatures.js';
 
 /**
@@ -47,8 +48,8 @@ export const getReadingJob = (sourceFileId: string): ReadingJob | undefined => j
 export const isReadingUpload = (sourceFileId: string): boolean => jobs.get(sourceFileId)?.status === 'running';
 
 /**
- * Reads every document of the upload that still needs it and, if `confirm`, confirms the grouping when that is over: the documents
- * then appear, are embedded and looked at for links. A document the model could not read stays marked, so it can be read again; it
+ * Reads every document of the upload that still needs it and, if `confirm` (the owner has just confirmed the grouping, which the route has already recorded), embeds the documents and looks for their links when that is over:
+ * each document appears in the timeline when it has been read, never before. A document the model could not read stays marked, so it can be read again; it
  * does not hold the others back. One it could not be asked about (a daily limit, an outage) is read again by itself later, and the
  * job says `waiting` until then. Runs in the background; a restart stops it, and the next start continues (`resumeUnreadDocuments`).
  */
@@ -76,6 +77,17 @@ function begin(sourceFileId: string, confirm: boolean): ReadingJob {
 }
 
 async function run(userId: string, sourceFileId: string, confirm: boolean, job: ReadingJob): Promise<void> {
+  // One device reads an upload's documents at a time (`work.ts`): one that finds them claimed waits, and looks again when the claim would have run out.
+  const held = await holdWork(`read:${sourceFileId}`);
+  if (!held) {
+    job.status = 'waiting'; job.step = 'being read on another device';
+    setTimeout(() => startReadingUpload(userId, sourceFileId, false), (CLAIM_SECONDS / 2) * 1000);
+    return;
+  }
+  try { await runHeld(userId, sourceFileId, confirm, job); } finally { held.release(); }
+}
+
+async function runHeld(userId: string, sourceFileId: string, confirm: boolean, job: ReadingJob): Promise<void> {
   {
     const store = getStore();
     try {
@@ -124,6 +136,8 @@ async function run(userId: string, sourceFileId: string, confirm: boolean, job: 
     } catch (err) {
       logger.warn('reading an upload failed', { sourceFileId, error: describeError(err) });
       job.status = 'failed'; job.step = 'failed'; job.error = describeError(err); job.finished_at = new Date().toISOString();
+      // Nothing could be read, so nothing is shown: the grouping asks to be confirmed again, which reads it again.
+      if (confirm) await store.sourceFiles.setGroupingConfirmed(userId, sourceFileId, false).catch(() => undefined);
     }
   }
 }

@@ -96,7 +96,7 @@ describe.each([
     // The buyer is told by Spine, with a link and nothing attached; the service sends no mail of its own.
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe(buyer.email);
-    expect(sent[0]!.subject).toContain(FIRST);
+    expect(sent[0]!.text).toContain(FIRST);
     expect(JSON.stringify(sent[0])).not.toMatch(/attachment|4900|49[.,]00/);
     expect(anafCalls).toEqual([]);
     if (provider === 'billyou') {
@@ -222,7 +222,7 @@ describe('a payment invoiced by Billyou, e-Factura on', () => {
     expect(submitted).toBeGreaterThan(made);
     expect(calls.some(c => c.includes('/send'))).toBe(false);
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.subject).toContain('BLU-00009');
+    expect(sent[0]!.text).toContain('BLU-00009');
   });
 
   it('keeps asking while ANAF is deciding and stops for the operator where it refuses', async () => {

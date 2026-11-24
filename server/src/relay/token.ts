@@ -33,3 +33,9 @@ export function verifyToken(secret: string, token: string, now = Date.now()): { 
     return null;
   }
 }
+
+/** The subject of the pass the Spine server gives itself, for a minute, to ask the relay what it runs and whether a provider is configured (`/v1/check`): no account's, and no plan applies to it. */
+export const OPERATOR_PASS = 'operator:check';
+
+/** Where the relay answers the operator's page (`relay.ts`, `ask.ts`). */
+export const CHECK_PATH = '/v1/check';

@@ -22,6 +22,7 @@ import { applyRegroup, RegroupError } from '../ingestion/regroup.js';
 import { openQuestions } from '../matching/index.js';
 import { guessTitle } from '../ingestion/title-guess.js';
 import { getReadingJob, isReadingUpload, readLater, startReadingUpload } from '../ingestion/read-upload.js';
+import { forgetWaits, retryWaitingNow } from '../ingestion/model-wait.js';
 import { getRegroupJob, isAnalysingPages, startRegroupAnalysis } from '../regroup/jobs.js';
 import type { Document } from '../types.js';
 
@@ -32,6 +33,12 @@ function documentSummary(doc: Document) {
     id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, provider: doc.provider,
     page_start: doc.page_start, page_end: doc.page_end, reviewed: doc.reviewed, needs_reading: !!doc.needs_reading,
   };
+}
+
+/** How far the reading of an upload's documents has got, while it runs: what the page says in place of a question. */
+function readingProgress(sourceFileId: string): { read: number; documents: number } | null {
+  const job = getReadingJob(sourceFileId);
+  return job?.status === 'running' ? { read: job.read, documents: job.documents } : null;
 }
 
 /** One request cannot ask for an unbounded number of images to be sent. */
@@ -56,7 +63,8 @@ export async function sourceFileRoutes(app: HttpApp) {
         // so an upload that is nothing but hidden pages can still be opened and brought back.
         const everything = await store.documents.listFor(req.userId, { ...filter, includeHidden: true });
         const waiting = getJobStatus(upload.id)?.waiting ?? getReadingJob(upload.id)?.waiting ?? null;
-        return { ...upload, documents, hidden_documents: everything.length - documents.length, waiting };
+        // Whether the documents are being read now, so a list drawn just after the owner confirmed the grouping says so and does not ask again; how far that is.
+        return { ...upload, documents, hidden_documents: everything.length - documents.length, waiting, reading_now: isReadingUpload(upload.id), reading_progress: readingProgress(upload.id) };
       }),
     );
     return reply.send(withDocuments.sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)));
@@ -127,16 +135,23 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     const file = await store.sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status === 'pending' || file.status === 'processing' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
+    // Refused only while something is running on it. An upload that waits for the model (to read its pages, or its documents) is not:
+    // its wait is forgotten with it, so nothing comes back for it.
+    if (getJobStatus(id)?.status === 'processing' || isReadingPages(id) || ((file.status === 'pending' || file.status === 'processing') && !getJobStatus(id)?.waiting)) {
       return reply.status(409).send({ error: 'this file is still being processed' });
     }
+    forgetWaits(id);
     removeUploadFiles(req.userId, file);
     await store.sourceFiles.delete(req.userId, id);
     return reply.send({ deleted: true });
   });
 
+  // The page is in front again: what waits for the model to answer is asked now rather than when its wait ends. A phone drops a call that is
+  // out while its page is in the background, after the model answered it, and that reads as the service not answering (`retryWaitingNow`).
+  app.post('/api/source-files/retry-waiting', async (_req, reply) => reply.send({ retried: retryWaitingNow() }));
+
   // The owner has checked how the pages were grouped and it is right. Until then the upload's documents are out of the
-  // timeline, search, shares and trends. Now they appear, are embedded and are looked at for links.
+  // timeline, search, shares and trends. Now they may appear, each when it has been read; then they are embedded and looked at for links.
   app.post<{ Params: { id: string } }>('/api/source-files/:id/grouping/confirm', async (req, reply) => {
     const { id } = req.params;
     const store = getStore();
@@ -150,7 +165,11 @@ export async function sourceFileRoutes(app: HttpApp) {
     // The documents are read now, once, for the grouping the owner approved (SECURITY.md M-29); they appear when that is over.
     // An upload with nothing left to read (an older one, a restored one) is confirmed at once.
     const waiting = (await store.documents.listFor(req.userId, { sourceFileId: id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).some(d => d.needs_reading);
-    if (waiting) return reply.status(202).send({ confirmed: false, reading: startReadingUpload(req.userId, id, true) });
+    if (waiting) {
+      // The owner's decision is recorded now, and the page does not ask again. The documents are read in the background, and each appears in the timeline when it is read (a document nothing has been read from is not shown).
+      await store.sourceFiles.setGroupingConfirmed(req.userId, id, true);
+      return reply.status(202).send({ confirmed: true, reading: startReadingUpload(req.userId, id, true) });
+    }
 
     await store.sourceFiles.setGroupingConfirmed(req.userId, id, true);
     scheduleSync(req.userId);
@@ -357,6 +376,7 @@ export async function sourceFileRoutes(app: HttpApp) {
       grouping_confirmed: row.grouping_confirmed,
       // The documents are being read (a one-page upload starts that itself), so the grouping is about to be confirmed: not a question.
       reading: isReadingUpload(id),
+      reading_progress: readingProgress(id),
       // Waiting for the model (a daily limit, an outage): the upload, or its unread documents, are read by themselves at `retry_at`.
       waiting: job?.waiting ?? getReadingJob(id)?.waiting ?? null,
       documents,

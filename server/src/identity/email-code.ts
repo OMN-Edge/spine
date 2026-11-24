@@ -34,7 +34,7 @@ export function signInCodeMail(to: Recipient, code: string): MailMessage {
     subject: tm(lang, 'Your sign-in code'),
     heading: tm(lang, 'Your sign-in code'),
     intro: [tm(lang, 'Type this code in the page where you just entered your password:')],
-    details: [[tm(lang, 'Code'), code]],
+    code,
     outro: [tm(lang, 'The code works once and expires in five minutes. If you did not just try to sign in, someone knows your password: reset it.')],
   });
 }

@@ -4,6 +4,7 @@ import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID } from './helpers/seed.js';
+import { verifyToken } from '../relay/token.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 
 const K = (c: string) => c.repeat(100).slice(0, 100);
@@ -152,6 +153,29 @@ describe('letting another account into a profile', () => {
     expect((await call('GET', `/api/delegated/${grantId}/objects`, guest)).statusCode).toBe(404);
     expect((await call('POST', `/api/delegations/${grantId}/state`, owner, { state: 'active' })).statusCode).toBe(200);
     expect((await call('GET', `/api/delegated/${grantId}/objects`, guest)).statusCode).toBe(200);
+  });
+
+  it('gives a guardian the pass to the model service in the owner’s name, so what is read in the profile is charged to the owner, and gives it to no one else', async () => {
+    const secret = 'g'.repeat(40);
+    Object.assign(process.env, { SPINE_RELAY_URL: 'https://relay.example.run.app', SPINE_RELAY_SECRET: secret });
+    const own = (await call('GET', '/api/relay/token', guest)).json();
+    expect(verifyToken(secret, own.token)).toEqual({ userId: guestId });
+    const pass = await call('GET', `/api/delegated/${grantId}/relay-token`, guest);
+    expect(pass.statusCode).toBe(200);
+    expect(verifyToken(secret, pass.json().token)).toEqual({ userId: OWNER_ID });
+    // Not the owner's through the grant (it is the delegate's), and not while the grant is paused.
+    expect((await call('GET', `/api/delegated/${grantId}/relay-token`, owner)).statusCode).toBe(404);
+    expect((await call('POST', `/api/delegations/${grantId}/state`, owner, { state: 'paused' })).statusCode).toBe(200);
+    expect((await call('GET', `/api/delegated/${grantId}/relay-token`, guest)).statusCode).toBe(404);
+    expect((await call('POST', `/api/delegations/${grantId}/state`, owner, { state: 'active' })).statusCode).toBe(200);
+    // A viewer writes nothing, and reads with their own pass.
+    await invite('viewer', 'q'.repeat(43), 'z'.repeat(43));
+    const viewer = await createTestUser('viewer-pass@spine.test');
+    const cookie = await loginAs(app, viewer.email, viewer.password);
+    const claimed = (await call('POST', '/api/delegations/claim', cookie, { id: 'q'.repeat(43), proof: 'z'.repeat(43) })).json();
+    await complete(cookie, claimed.grant.id, K('e'));
+    expect((await call('GET', `/api/delegated/${claimed.grant.id}/relay-token`, cookie)).statusCode).toBe(404);
+    await call('DELETE', `/api/delegations/${claimed.grant.id}`, cookie);
   });
 
   it('is read-only for a viewer', async () => {

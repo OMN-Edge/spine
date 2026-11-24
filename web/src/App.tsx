@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { lockPage } from './page-lock';
 import { Routes, Route, Link, NavLink, useNavigate, useLocation, useParams, Navigate } from 'react-router-dom';
-import { api, type DemoLanguage } from './api';
+import { api, demoLanguageOf, type DemoLanguage } from './api';
 import { AuthContext, useAuth } from './auth';
 import Login from './pages/Login';
 import Landing from './pages/Landing';
@@ -29,6 +29,9 @@ import Scan from './pages/Scan';
 import Pricing from './pages/Pricing';
 import Emergency from './pages/Emergency';
 import Profiles from './pages/Profiles';
+import Plans from './pages/Plans';
+import Checkout from './pages/Checkout';
+import CheckoutDone from './pages/CheckoutDone';
 import Invite from './pages/Invite';
 import Family from './pages/Family';
 import { pendingInvite } from './invite';
@@ -71,6 +74,7 @@ import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { wherePersonWas } from './safe-path';
 import { ScrollToHash } from './scroll-to-hash';
 import { AccountMenu, MORE_LINKS, MoreMenu, ReviewBadge, useReviewCount } from './components/TopBarMenus';
+import { UpgradeHost } from './components/UpgradeDialog';
 
 /** The pages in the bar itself, in the order of the work: what is kept, adding to it, checking it, showing it, finding in it. The rest are under More. */
 const NAV_LINKS = [
@@ -91,7 +95,7 @@ const NOT_IN_DEMO = new Set(['/upload', '/share', '/emergency']);
 let signedOutOnPurpose = false;
 
 function Layout({ children }: { children: React.ReactNode }) {
-  const { email, setAuthenticated, demo, leaveDemo, demoUploads } = useAuth();
+  const { email, setAuthenticated, demo, leaveDemo, demoUploads, demoFromAccount } = useAuth();
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
@@ -143,7 +147,8 @@ function Layout({ children }: { children: React.ReactNode }) {
     navigate('/login');
   };
 
-  const leave = async () => { await leaveDemo(); navigate('/'); };
+  // A demo opened from an account goes back to it: the page is loaded again, and the account's records open as they do on any load.
+  const leave = async () => { if (demoFromAccount) { window.location.assign('/'); return; } await leaveDemo(); navigate('/'); };
   // Where the operator lets visitors read files of their own, the demo has Upload too.
   const links = demo ? NAV_LINKS.filter(link => !NOT_IN_DEMO.has(link.to) || (link.to === '/upload' && demoUploads)) : NAV_LINKS;
   const more = demo ? MORE_LINKS.filter(link => !NOT_IN_DEMO.has(link.to)) : MORE_LINKS;
@@ -308,6 +313,33 @@ function NotInDemo({ children }: { children: React.ReactNode }) {
   return demo ? <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div> : <>{children}</>;
 }
 
+/**
+ * `/demo`: the demo in a tab of its own, as the empty timeline of an account opens it. The tab never opens the account's records (the app
+ * starts it signed out), so the invented records and the person's own never meet in one archive.
+ */
+function DemoStart() {
+  const { t, lang } = useI18n();
+  const { authenticated, demo, startDemo } = useAuth();
+  const navigate = useNavigate();
+  const [failed, setFailed] = useState(false);
+  const started = useRef(false);
+  useEffect(() => {
+    if (authenticated || started.current) return;
+    if (demo) { navigate('/', { replace: true }); return; }
+    started.current = true;
+    startDemo(demoLanguageOf(lang)).then(() => navigate('/', { replace: true })).catch((err: unknown) => { console.warn('the demo could not start:', (err as Error)?.message); setFailed(true); });
+  }, [authenticated, demo, startDemo, lang, navigate]);
+  if (authenticated) return <Navigate to="/" replace />;
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center gap-3 px-4 text-center text-sm">
+      {failed ? <>
+        <p role="alert" className="text-red-700">{t('The demo could not start in this browser. Try again, or another browser.')}</p>
+        <a href="/demo" className="text-brand-600 hover:underline">{t('Try again')}</a>
+      </> : <p className="text-gray-400">{t('Opening…')}</p>}
+    </div>
+  );
+}
+
 export default function App() {
   const { t, applyLang } = useI18n();
   const [authenticated, setAuthenticatedState] = useState(false);
@@ -330,6 +362,9 @@ export default function App() {
   }, []);
   // The demo: the device's core, started with no vault, holding the sample records until the page is left.
   const [demo, setDemo] = useState(false);
+  // A tab loaded at /demo is the demo's alone: it stays signed out even where the browser is signed in, and remembers that it was, to go back.
+  const [demoTab] = useState(() => window.location.pathname === '/demo');
+  const [demoFromAccount, setDemoFromAccount] = useState(false);
   const [demoUploads, setDemoUploads] = useState<{ uploads: number; pages: number } | null>(null);
   const [demoAgreed, setDemoAgreed] = useState(false);
   const startDemo = useCallback(async (language: DemoLanguage) => {
@@ -356,7 +391,11 @@ export default function App() {
 
   useEffect(() => {
     api.auth.me()
-      .then(r => { setAuthenticated(r.authenticated, r.email); if (r.authenticated) takeLanguage(r.language); })
+      .then(r => {
+        if (demoTab) { setDemoFromAccount(r.authenticated); return; }
+        setAuthenticated(r.authenticated, r.email);
+        if (r.authenticated) takeLanguage(r.language);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
     // Once, at load: a later sign-in reads it with the consent check below.
@@ -374,6 +413,23 @@ export default function App() {
     });
     return () => onLanguageChosen(null);
   }, [authenticated, demo]);
+
+  // The zone this browser's clock is in, told once a session, so a mail about the account says a time as the reader reads it. Not in the demo, which has no account.
+  useEffect(() => {
+    // After the person has agreed to what they must (a refused call would not be sent again this session).
+    if (!authenticated || demo || consentNeeded !== null) return;
+    let zone = '';
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* a browser that cannot say: the mail says UTC */ }
+    if (zone) api.auth.setTimeZone(zone).catch(() => {});
+  }, [authenticated, demo, consentNeeded]);
+
+  // Back in front (a phone switched back to the tab): a model call dropped while the page was in the background is asked again now, not in minutes.
+  useEffect(() => {
+    if (deviceState !== 'open') return;
+    const back = () => { if (document.visibilityState === 'visible') api.sourceFiles.retryWaiting().catch(() => {}); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [deviceState]);
 
   // Whenever someone is signed in, ask what they still have to agree to (a new account, or a text that changed).
   useEffect(() => {
@@ -399,7 +455,7 @@ export default function App() {
   if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div>;
 
   return (
-    <AuthContext.Provider value={{ authenticated, email, setAuthenticated, consentNeeded, consentGiven: () => setConsentNeeded(null), language: accountLanguage, vaultNeeded, vaultMade: () => setVaultNeeded(false), deviceState, deviceOpened: () => setDeviceState('open'), demo, startDemo, leaveDemo, demoUploads, demoAgreed, agreeDemo: () => setDemoAgreed(true) }}>
+    <AuthContext.Provider value={{ authenticated, email, setAuthenticated, consentNeeded, consentGiven: () => setConsentNeeded(null), language: accountLanguage, vaultNeeded, vaultMade: () => setVaultNeeded(false), deviceState, deviceOpened: () => setDeviceState('open'), demo, startDemo, leaveDemo, demoFromAccount, demoUploads, demoAgreed, agreeDemo: () => setDemoAgreed(true) }}>
       {/* Chat asks the device's core, which answers 423 until the vault is open: asked sooner, the panel is switched off for good. */}
       <ChatProvider key={people} authenticated={(authenticated && deviceState === 'open') || demo}>
       <GuideProvider enabled={authenticated && deviceState === 'open' && !demo}>
@@ -427,6 +483,7 @@ export default function App() {
         <Route path="/forgot" element={<Forgot />} />
         <Route path="/reset" element={<Reset />} />
         <Route path="/share/:id" element={<ShareRouter />} />
+        <Route path="/demo" element={<DemoStart />} />
         <Route path="/" element={authenticated || demo ? <PrivateRoute><Timeline /></PrivateRoute> : <Landing />} />
         <Route path="/upload" element={<PrivateRoute inDemo={!!demoUploads}><Upload /></PrivateRoute>} />
         <Route path="/uploads/:id" element={<PrivateRoute><UploadPages /></PrivateRoute>} />
@@ -445,6 +502,9 @@ export default function App() {
         <Route path="/invite" element={<Invite />} />
         <Route path="/family" element={<Family />} />
         <Route path="/profiles" element={<PrivateRoute inDemo={false}><Profiles /></PrivateRoute>} />
+        <Route path="/plans" element={<PrivateRoute inDemo={false}><Plans /></PrivateRoute>} />
+        <Route path="/checkout" element={<PrivateRoute inDemo={false}><Checkout /></PrivateRoute>} />
+        <Route path="/checkout/done" element={<PrivateRoute inDemo={false}><CheckoutDone /></PrivateRoute>} />
         <Route path="/emergency" element={<PrivateRoute inDemo={false}><Emergency /></PrivateRoute>} />
         <Route path="/share" element={<PrivateRoute inDemo={false}><ShareLinks /></PrivateRoute>} />
         <Route path="/share-links/:id" element={<PrivateRoute inDemo={false}><ShareLinkDetail /></PrivateRoute>} />
@@ -452,6 +512,7 @@ export default function App() {
         <Route path="/account" element={<PrivateRoute inDemo={false}><Account /></PrivateRoute>} />
         <Route path="/account/invoices" element={<PrivateRoute inDemo={false}><Invoices /></PrivateRoute>} />
       </Routes>
+      {authenticated && !demo && <UpgradeHost />}
       </GuideProvider>
       </ChatProvider>
     </AuthContext.Provider>

@@ -178,6 +178,14 @@ try {
   const actx = SECTIONS.has('acc') ? await browser.createBrowserContext() : null;
   const p = actx ? await newPage(actx, DESKTOP, 'en') : null;
   const h = p ? helpers(p) : null;
+  /** /admin at desktop and phone width; with ADMIN_ONLY=1 the only shots after the owner's sign-in. */
+  const adminShots = async () => {
+    for (const r of ['/admin', '/admin/subscriptions', '/admin/products', '/admin/invoices', '/admin/accounts', '/admin/ai', '/admin/settings']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7)}`); }
+    // The VAT switch ticked: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
+    await h.go('/admin/invoices'); await wait(2000);
+    await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('The company is registered for VAT'))?.querySelector('input')?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
+    await p.setViewport(PHONE); for (const r of ['/admin', '/admin/accounts']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7)}`); } await p.setViewport(DESKTOP);
+  };
   if (SECTIONS.has('acc')) for (const [tag, vp, lang] of [['d', DESKTOP, 'en'], ['m', PHONE, 'en'], ['ro', DESKTOP, 'ro']]) {
     if (tag === 'd') {
       await p.goto(base + '/login', { waitUntil: 'networkidle0' });
@@ -189,9 +197,9 @@ try {
       await h.waitFor('Protect your records');
       const pw = await p.$$('input[type=password]'); await pw[0].type(MASTER); await pw[1].type(MASTER); await h.press('Continue');
       await h.waitFor('recovery kit'); await (await p.$('input[type=checkbox]')).click(); await h.press('Continue');
-      await h.waitFor('Explore with sample records', 30000);
-      await h.press('Explore with sample records');
-      await h.waitFor('Cardiology', 180000); await wait(5000);
+      // An account no longer takes the sample records in (b50da31): its screens are shot empty.
+      await h.waitFor('Timeline', 30000); await wait(3000);
+      if (process.env.ADMIN_ONLY) { await adminShots(); break; }
     } else {
       await p.setViewport(vp);
       await p.evaluate(l => localStorage.setItem('spine.lang', l), lang);
@@ -260,11 +268,7 @@ try {
         await h.go('/share'); await wait(2000); await h.shot('acc-d-share-list');
       } catch (e) { log('share flow failed', e.message); }
       await h.go('/review'); await p.evaluate(() => [...document.querySelectorAll('a')].find(a => a.getAttribute('href')?.startsWith('/documents/') || a.getAttribute('href')?.startsWith('/uploads/'))?.click()); await wait(2500); await h.shot('acc-d-review-item');
-      for (const r of ['/admin', '/admin/subscriptions', '/admin/products', '/admin/invoices', '/admin/accounts', '/admin/settings']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7)}`); }
-      // The VAT switch ticked: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
-      await h.go('/admin/invoices'); await wait(2000);
-      await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('The company is registered for VAT'))?.querySelector('input')?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
-      await p.setViewport(PHONE); for (const r of ['/admin', '/admin/accounts']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7)}`); } await p.setViewport(DESKTOP);
+      await adminShots();
       await h.go('/episodes'); await p.evaluate(() => [...document.querySelectorAll('a,button')].find(a => /episode/i.test(a.getAttribute('href') ?? ''))?.click()); await wait(1500);
       await h.go('/'); await wait(1000);
       // A touch viewport reloads the page (Puppeteer), which locks the records again: open them with the master password before asking.

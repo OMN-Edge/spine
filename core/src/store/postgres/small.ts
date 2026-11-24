@@ -54,6 +54,19 @@ export function usageRepository(q: Query): UsageRepository {
       return (await one(q, 'SELECT 1 AS yes FROM ai_seen WHERE user_id = $1 AND key = $2', [owner(userId), key])) !== null;
     },
 
+    async claimWork(userId, workId, device, until, now) {
+      const id = owner(userId);
+      await q(`INSERT INTO work_claims (user_id, work_id, device, until) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id, work_id) DO UPDATE SET device = excluded.device, until = excluded.until WHERE work_claims.until < $5 OR work_claims.device = excluded.device`, [id, workId, device, until, now]);
+      return (await one<{ device: string }>(q, 'SELECT device FROM work_claims WHERE user_id = $1 AND work_id = $2', [id, workId]))?.device === device;
+    },
+
+    async releaseWork(userId, workId, device, now) {
+      const id = owner(userId);
+      await q('DELETE FROM work_claims WHERE user_id = $1 AND work_id = $2 AND device = $3', [id, workId, device]);
+      await q('DELETE FROM work_claims WHERE user_id = $1 AND until < $2', [id, new Date(Date.parse(now) - 24 * 3600e3).toISOString()]);
+    },
+
     async see(userId, key, at) {
       const id = owner(userId);
       const fresh = (await changed(q, 'INSERT INTO ai_seen (user_id, key, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, key, at])) === 1;

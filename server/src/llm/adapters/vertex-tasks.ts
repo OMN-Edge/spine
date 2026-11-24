@@ -1,4 +1,5 @@
 import { RunnableLambda } from '@langchain/core/runnables';
+import { sinkOf, takeStructured } from '../usage.js';
 import { AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import { ChatGenerationChunk } from '@langchain/core/outputs';
 import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
@@ -84,7 +85,10 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
   // guess from its name, so the budget goes first and a 400 is tried once more with the level; the one that
   // worked is used from then on, by that task only (a page is an image, the others text). Claude on Vertex has no such option.
   const gemini = /^gemini/i.test(config.model);
-  const thinkingVariants: Array<Record<string, unknown>> = [{ thinkingBudget: thinkingBudgetFor(config.model) }, { thinkingLevel: 'MINIMAL' }];
+  // `none` turns thinking off, `low` leaves a little: for a task that copies a long document into fields, where thinking at length used the cap before the answer was written.
+  const variantsOf = (reasoning: 'none' | 'low'): Array<Record<string, unknown>> => (reasoning === 'low'
+    ? [{ thinkingLevel: 'LOW' }, { thinkingBudget: 1024 }]
+    : [{ thinkingBudget: thinkingBudgetFor(config.model) }, { thinkingLevel: 'MINIMAL' }]);
 
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
@@ -107,16 +111,17 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
       endpoint,
       maxOutputTokens: task.maxTokens,
       ...(gemini ? { safetySettings: SAFETY_SETTINGS } : {}),
-      ...(task.reasoning === 'none' && gemini ? thinking : {}),
+      ...(task.reasoning !== 'default' && gemini ? thinking : {}),
       maxRetries: config.maxRetries,
       authOptions: { projectId: config.project },
-    }).withStructuredOutput(task.jsonSchema, { name: task.name });
+    }).withStructuredOutput(task.jsonSchema, { name: task.name, includeRaw: true });
+    const thinkingVariants = variantsOf(task.reasoning === 'low' ? 'low' : 'none');
     const structured = thinkingVariants.map(clientWith);
-    const canSwitch = task.reasoning === 'none' && gemini;
+    const canSwitch = task.reasoning !== 'default' && gemini;
     let variant = 0;
 
     type Input = Parameters<(typeof structured)[number]['invoke']>[0];
-    const call = async (input: Input) => {
+    const send = async (input: Input) => {
       // The one this call sent, not `variant` as it is when the answer comes: calls run side by side, and one that
       // switched while this one was out would otherwise send this one back with the setting that was just refused.
       const tried = variant;
@@ -140,7 +145,8 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
         }
       }
     };
-    clients[task.name] = RunnableLambda.from(call);
+    // The answer comes with the raw message beside it, so the tokens the provider counted reach the relay (`llm/usage.ts`).
+    clients[task.name] = RunnableLambda.from(async (input: Input, options?: { configurable?: Record<string, unknown> }) => takeStructured(await send(input), sinkOf(options)));
   }
 
   return clients;

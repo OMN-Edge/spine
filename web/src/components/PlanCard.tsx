@@ -71,7 +71,7 @@ export default function PlanCard() {
     setAsking({ start: null, initial: await api.billing.details().then(r => r.details).catch(() => null) });
   };
 
-  const { plan, subscription, ai, vault, shares, prices, founding_left: foundingLeft, family } = billing;
+  const { plan, subscription, ai, vault, shares, prices } = billing;
   const sub = subscription;
   const name = plan === 'family' ? t('Family') : plan === 'premium' ? t('Premium') : plan === 'essential' ? t('Essential') : plan === 'trial' ? t('Free trial') : t('Free');
   // The amounts are Stripe's, in the currency of its prices; where it cannot say what they are, nothing is offered for sale.
@@ -139,6 +139,7 @@ export default function PlanCard() {
             {importLeft(billing) > 0 && <span className="block text-xs text-gray-500">{t('{n} of them are the one-off allowance for your archive that comes with the yearly plan. They are used after this month’s pages.', { n: importLeft(billing) })}</span>}
           </li>
         )}
+        {!!billing.limits?.topup_left && billing.limits.pages === null && plan === 'free' && <li>{t('You still have {n} pages of a top-up: you can add them on the free plan too, beyond the pages it keeps.', { n: billing.limits.topup_left })}</li>}
         {!!billing.limits?.pages_bonus && <li>{t('Pages you can keep: {n}, with {bonus} from invitations', { n: billing.limits.pages!, bonus: billing.limits.pages_bonus })}</li>}
         {vault && <li>{t('Storage: {used} of {limit} used', { used: format.bytes(vault.used_bytes), limit: format.bytes(vault.limit_bytes) })}{bar(vault.used_bytes, vault.limit_bytes)}</li>}
         {billing.people && <li>{t('People: up to {n}', { n: billing.people.limit })}</li>}
@@ -151,40 +152,16 @@ export default function PlanCard() {
       {error && <Notice kind="error">{error}</Notice>}
       {billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (reading.nearly || billing.addons.page_topup.pages_left > 0) && (
         <div className="space-y-1 mb-3">
-          <p className="text-sm text-gray-700">{t('Running out of pages? A top-up adds 250 pages that do not expire with the month.')}</p>
-          <button disabled={busy} onClick={() => go(() => api.billing.addon('page_topup'))} className={buttonClass}>{t('Add 250 pages for {price}', { price: money(prices.addons.page_topup) })}</button>
+          <p className="text-sm text-gray-700">{t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')}</p>
+          <Link to="/checkout?addon=page_topup" className={`${buttonClass} inline-block text-center`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
         </div>
       )}
       {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, become a Founding member or choose a plan.')}</p>}
-      {!paid && prices && !offer && (
-        <p className="mb-3 text-sm"><Link to="/pricing" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Compare plans')}</Link></p>
-      )}
-      {!paid && prices && offer && (
-        <div className="space-y-3 mb-3">
-          {billing.essential && prices.essential && (
-            <div className="space-y-1">
-              <p className="text-sm text-gray-700">{t('Essential: five pages a month and questions about your records; with the yearly plan, 150 extra pages once, for your medical archive.')}</p>
-              <button disabled={busy} onClick={() => go(() => api.billing.checkout('year', 'essential'))} className={buttonClass}>{t('Essential for {price} a year', { price: money(prices.essential.year) })}</button>
-              <button disabled={busy} onClick={() => go(() => api.billing.checkout('month', 'essential'))} className="block text-sm text-brand-600 hover:underline">{t('or {price} a month', { price: money(prices.essential.month) })}</button>
-            </div>
-          )}
-          <div className="space-y-2">
-            <button disabled={busy} onClick={() => go(() => api.billing.checkout('year'))} className={buttonClass}>
-              {foundingLeft ? t('Premium for {price} a year (founding price, {regular} after)', { price: money(prices.founding.year), regular: money(prices.premium.year) }) : t('Premium for {price} a year', { price: money(prices.premium.year) })}
-            </button>
-            <button disabled={busy} onClick={() => go(() => api.billing.checkout('month'))} className="block text-sm text-brand-600 hover:underline">
-              {t('or {price} a month', { price: money(prices.premium.month) })}
-            </button>
-          </div>
-          {family && prices.family && (
-            <div className="space-y-1">
-              <p className="text-sm text-gray-700">{t('For a family, with up to six people, children and teenagers among them:')}</p>
-              <button disabled={busy} onClick={() => go(() => api.billing.checkout('year', 'family'))} className={buttonClass}>{t('Family for {price} a year', { price: money(prices.family.year) })}</button>
-              <button disabled={busy} onClick={() => go(() => api.billing.checkout('month', 'family'))} className="block text-sm text-brand-600 hover:underline">{t('or {price} a month', { price: money(prices.family.month) })}</button>
-            </div>
-          )}
-          <p className="text-xs text-gray-500">{t('Renews until you cancel, and you can cancel at any time. In the first 14 days you can have your money back.')} <Link to="/pricing" className="underline">{t('What is included')}</Link></p>
-        </div>
+      {/* The plans, and buying one, are their own pages (`/plans`, then `/checkout`): here, a way there, made prominent when the trial nears its end or a total is used up. */}
+      {!paid && prices && (
+        <p className="mb-3 text-sm">
+          <Link to="/plans" className={offer ? `${buttonClass} inline-block w-auto text-center` : 'rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50'}>{t('Choose a plan')}</Link>
+        </p>
       )}
       {billing.invite && (
         <div className="space-y-1 mb-3">
@@ -194,10 +171,11 @@ export default function PlanCard() {
         </div>
       )}
       {billing.can_manage && (
-        <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-          <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={sub?.status === 'past_due' ? buttonClass : 'text-brand-600 hover:underline'}>{t('Update payment method')}</button>
-          {!sub?.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel subscription')}</button>}
-          <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Manage billing, invoices and cancellation')}</button>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          {/* A payment that did not go through comes first: the card is changed on the provider's page. */}
+          {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>}
+          {paid && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Change plan')}</Link>}
+          <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Manage subscription')}</button>
           {billing.billing_details && <button disabled={busy} onClick={() => void changeDetails()} className="text-brand-600 hover:underline">{t('Change billing details')}</button>}
           {billing.withdrawal?.allowed && <button disabled={busy} onClick={() => setWithdrawing(true)} className="text-brand-600 hover:underline">{t('Withdraw from this purchase')}</button>}
         </div>

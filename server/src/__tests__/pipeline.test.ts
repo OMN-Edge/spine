@@ -282,8 +282,9 @@ describe('pipeline — error handling', () => {
     const id = uuidv4();
     await insertSourceFile(id);
 
-    // Don't resolve so the job stays 'processing'
-    mockRasterizePdf.mockReturnValueOnce(new Promise(() => {}));
+    // Held until the end, so the job stays 'processing'; then let go, so it does not keep the one slot the next uploads wait for.
+    let release!: (err: Error) => void;
+    mockRasterizePdf.mockReturnValueOnce(new Promise((_, reject) => { release = reject; }));
 
     startIngestionJob(id, OWNER_ID);
     const firstJob = getJobStatus(id);
@@ -293,6 +294,8 @@ describe('pipeline — error handling', () => {
     const secondJob = getJobStatus(id);
 
     expect(firstJob).toBe(secondJob);
+    release(new Error('the test is over'));
+    await waitForJob(id).catch(() => undefined);
   });
 });
 

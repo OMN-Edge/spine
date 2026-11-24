@@ -26,7 +26,7 @@ export class ModelUnreachableError extends Error {
 }
 
 /** The relay's own codes (relay/protocol.ts): `rejected` is a provider that turned the request down, which asking again would not change. */
-const FINAL_CODES = new Set(['blocked', 'rejected']);
+const FINAL_CODES = new Set(['blocked', 'rejected', 'incomplete']);
 
 export function modelWait(err: unknown, now: number = Date.now()): ModelWait | null {
   if (err instanceof LlmBlockedError) return null;

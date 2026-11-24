@@ -25,7 +25,7 @@ describe('the mail layout', () => {
 
   it('lists details and reads in order as text', () => {
     const m = accessRequestMail('a@example.org', 'https://x.example/share-requests/1', '2026-01-01T00:00:00Z', '203.0.113.9');
-    expect(m.html).toContain('Requested at');
+    expect(m.html).toContain('Requested on');
     expect(m.text.indexOf('A link you shared')).toBeLessThan(m.text.indexOf('https://x.example/share-requests/1'));
     expect(m.text).toContain('203.0.113.9');
   });

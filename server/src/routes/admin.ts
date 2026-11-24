@@ -6,6 +6,7 @@ import { adminEmails, marketingEmails } from '../config.js';
 import { approvedMail, deleteAccount, signInLink } from '../identity/index.js';
 import { getMailer } from '../mail/index.js';
 import { dashboardOf, type Dashboard } from '../dashboard.js';
+import { checklistOf, forgetChecks } from '../admin-checklist.js';
 import { changeSetting, operatorSettings } from '../operator-settings.js';
 import { changeFairUse, fairUseSections } from '../plans/fair-use-admin.js';
 import { syncFairUse } from '../plans/fair-use.js';
@@ -18,6 +19,8 @@ import { euSalesTotals } from 'spine-billing/invoicing/threshold.js';
 import { usedSince } from '../usage-report.js';
 import { suggestedRefund } from 'spine-billing/withdrawal-share.js';
 import { adminCatalogRoutes } from './admin-catalog.js';
+import { adminAiRoutes } from './admin-ai.js';
+import { adminCodesRoutes } from './admin-codes.js';
 import { changeSeller, sellerOf } from '../billing/invoicing/seller.js';
 import { loadInvoicingConfig } from '../billing/invoicing/config.js';
 import { buildJournal, periodBounds } from '../billing/invoicing/journal.js';
@@ -62,12 +65,19 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const user = await getAccountsStore().users.findById(req.userId);
     if (!user || !readers().has(user.email.toLowerCase())) return reply.status(403).send({ error: 'only an administrator can do this' });
   };
-  app.get('/api/admin/dashboard', { preHandler: [requireAuth, onlyReaders] }, async (_req, reply) => {
+  const numbers = async (): Promise<Dashboard> => {
     if (!memo || Date.now() - memo.at > 60_000) {
       working ??= dashboardOf(getAccountsStore()).finally(() => { working = null; });
       memo = { at: Date.now(), value: await working };
     }
-    return reply.header('Cache-Control', 'no-store').send(memo.value);
+    return memo.value;
+  };
+  app.get('/api/admin/dashboard', { preHandler: [requireAuth, onlyReaders] }, async (_req, reply) => reply.header('Cache-Control', 'no-store').send(await numbers()));
+
+  // The Overview's checklist (`admin-checklist.ts`): the setup steps left and what needs the operator now, as ids and numbers. The marketing role sees it too; the pages it leads to say who may act.
+  app.get('/api/admin/checklist', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
+    const user = await getAccountsStore().users.findById(req.userId);
+    return reply.header('Cache-Control', 'no-store').send({ ...(await checklistOf(getAccountsStore(), numbers)), can_act: !!user && admins().has(user.email.toLowerCase()) });
   });
 
   // The invoices the operator owes (docs/billing.md): how many are in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold. A
@@ -141,6 +151,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
 
   // What is sold and for how much (`billing/products.ts`): the catalog an administrator edits and sends to the payment provider.
   await adminCatalogRoutes(app, onlyAdmins);
+  await adminAiRoutes(app, onlyAdmins);
+  await adminCodesRoutes(app, onlyAdmins);
 
   // Buyers' requests to withdraw from a purchase. The operator decides each: pays back (all of the last payment, or an amount) and ends the plan, or declines with a reason.
   // The refund then reaches `charge.refunded`, which has the invoice reversed. The buyer is told either way.
@@ -190,7 +202,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       const paid = await billingProvider(config).withdraw({ subscriptionId: sub.subscription_id, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}` });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));
-      if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language }, `${(paid.refundedMinor / 100).toFixed(2)} ${paid.currency}`));
+      if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language }, paid.refundedMinor, paid.currency));
       return reply.send({ ok: true, refunded: paid.refundedMinor / 100, currency: paid.currency });
     } catch (err) {
       logger.warn('a withdrawal could not be paid back', { reason: err instanceof Error ? err.message : String(err) });
@@ -262,6 +274,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
     const problem = await changeVat(getAccountsStore(), req.body, new Date().toISOString(), { oss: issuer === 'spine' });
     if (problem) return reply.status(400).send({ error: problem });
+    forgetChecks('turnover');
     logger.info('the VAT settings were changed', { event: 'invoice_vat', account: req.userId });
     return reply.send({ vat: await vatOf(getAccountsStore()) });
   });

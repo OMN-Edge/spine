@@ -156,7 +156,7 @@ Evidence that pages belong together: the same patient, the same date or visit, t
 Rules:
 - Be conservative. Pages that merely share a theme (two cardiology letters from different visits) are NOT one document. If you are not fairly sure, say they are not coherent.
 - If they are coherent, "order" lists every label once, in the order to read the pages, using page numbers on the pages when there are any; "title" is a short title in the language of the pages; "groups" is empty.
-- If they are not coherent, "groups" divides EVERY label, once, into groups that each hold together (a group may be a single page); "order" is empty.
+- If they are not coherent, "groups" divides EVERY label, once, into groups that each hold together (a group may be a single page), each group listing its labels in the order to read them; "order" is empty.
 - "confidence" is 0 to 1 for your verdict. "reason" is one short sentence, in the language of the pages, saying what decided it. Do not copy a person's name or number into the reason.
 - Labels are the ones in square brackets, exactly as given.
 

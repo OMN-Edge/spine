@@ -428,6 +428,14 @@ export class VaultSession {
 
   setGrantState(id: string, state: 'active' | 'paused'): Promise<unknown> { return this.json(`/api/delegations/${encodeURIComponent(id)}/state`, 'POST', { state }); }
 
+  /**
+   * Ends a grant I gave without replacing the profile's key: for a profile about to be removed with everything in it, where a new key would protect nothing.
+   * (`revoke` is the one for a profile that stays: the other person's key opened it, and must not any more.)
+   */
+  async endGrant(id: string): Promise<void> {
+    await this.json(`/api/delegations/${encodeURIComponent(id)}/revoke`, 'POST');
+  }
+
   /** Ends a grant I gave, and replaces the profile's key so what the other person's key opened stays closed from now on. */
   async revoke(id: string): Promise<void> {
     const { profile_id: profileId } = await this.json<{ profile_id: string }>(`/api/delegations/${encodeURIComponent(id)}/revoke`, 'POST');

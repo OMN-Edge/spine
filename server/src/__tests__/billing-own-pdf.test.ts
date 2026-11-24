@@ -102,7 +102,7 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     await store().billing.queueInvoice('cs_own_a', b.id, T0);
     expect(await processInvoice('cs_own_a', context(T0))).toBe('done');
     const kept = JSON.parse((await store().billing.invoiceDocument('cs_own_a'))!);
-    expect(kept).toMatchObject({ kind: 'invoice', id: 'TEST-00022', issueDate: '2026-11-15', currency: 'EUR', note: 'Payment cs_own_a', seller: { name: 'Exemplu Software SRL' }, buyer: { name: 'Jonas Beispiel', country: 'DE' } });
+    expect(kept).toMatchObject({ kind: 'invoice', id: 'TEST-00022', issueDate: '2026-11-15', currency: 'EUR', seller: { name: 'Exemplu Software SRL' }, buyer: { name: 'Jonas Beispiel', country: 'DE' } });
     // The seller changes: the invoice already made keeps the seller it was made with.
     await app.inject({ method: 'PUT', url: '/api/admin/seller', headers: { cookie: admin }, payload: { ...SELLER, name: 'Another Company SRL' } });
     const link = (await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'cs_own_a' } })).json().url as string;
@@ -111,8 +111,9 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     const text = await textOf(pdf.rawPayload);
-    for (const shown of ['TEST-00022', 'Exemplu Software SRL', 'RO-CJ', 'RO49 AAAA 1B31 0075 9384 0000 (RON)', 'BIC EXMPRO22', '+40 700 000 000', 'Jonas Beispiel', 'Rechnung', 'Payment cs_own_a', 'Valid without stamp or signature']) expect(text).toContain(shown);
+    for (const shown of ['TEST-00022', 'Exemplu Software SRL', 'RO-CJ', 'RO49 AAAA 1B31 0075 9384 0000 (RON)', 'BIC EXMPRO22', '+40 700 000 000', 'Jonas Beispiel', 'Rechnung']) expect(text).toContain(shown);
     expect(text).not.toContain('Another Company');
+    expect(text).not.toContain('cs_own_a'); // the payment provider's id is not printed for the buyer
     // A link that is not signed for this invoice gives nothing.
     expect((await app.inject({ method: 'GET', url: '/api/billing/invoice-pdf/cs_own_a?t=1.nope' })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: link.replace('cs_own_a', 'cs_other') })).statusCode).toBe(404);

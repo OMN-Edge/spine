@@ -8,7 +8,7 @@ import { DICTIONARIES } from './translations.js';
  *
  * Mail is written in the four languages the screens are; an account in any other language of the list gets English mail.
  */
-export type Recipient = string | { email: string; language?: string | null };
+export type Recipient = string | { email: string; language?: string | null; time_zone?: string | null };
 
 export const recipientEmail = (to: Recipient): string => (typeof to === 'string' ? to : to.email);
 
@@ -17,6 +17,9 @@ export const recipientLanguage = (to: Recipient): InterfaceLanguage => {
   const language = typeof to === 'string' ? null : to.language;
   return isInterfaceLanguage(language) ? language : 'en';
 };
+
+/** The zone the reader's clock is in, if the account's browser has said (`mail/when.ts` writes times in it). */
+export const recipientTimeZone = (to: Recipient): string | null => (typeof to === 'string' ? null : to.time_zone ?? null);
 
 /** English strings looked up in a language that has no translation of them, collected so a test can list them. */
 export const missing = new Set<string>();

@@ -166,7 +166,7 @@ describe('the two stages of reading an upload (M-29)', () => {
     expect(messages[0].data).toMatchObject({ reading_pending: true, looks_mixed: true, doctors_added: [], tests_new: [] });
   });
 
-  it('confirming reads the documents first and shows them only afterwards; confirming again does not read twice', async () => {
+  it('confirming is recorded at once, and each document is shown only when it has been read; confirming again does not read twice', async () => {
     const upload = await grouped();
     const { readUpload } = await import('spine-core/ingestion/read-upload.js');
     const { resetChatLlm } = await import('spine-core/llm/index.js');
@@ -176,16 +176,16 @@ describe('the two stages of reading an upload (M-29)', () => {
     } as unknown as ChatLlm);
 
     const res = await app.inject({ method: 'POST', url: `/api/source-files/${upload}/grouping/confirm`, headers: { cookie } });
-    expect(res.statusCode).toBe(202); // not confirmed yet: the documents are being read
-    expect(res.json().confirmed).toBe(false);
-    // Still out of the timeline until the reading is over.
-    expect((await getStore().documents.listFor(OWNER_ID, { limit: 50, offset: 0 })).filter(d => d.source_file_id === upload)).toHaveLength(0);
-
-    // The background run ends; waiting for the same work through the awaitable entry.
-    for (let i = 0; i < 100 && !(await getStore().sourceFiles.findFor(OWNER_ID, upload))!.grouping_confirmed; i++) await new Promise(r => setTimeout(r, 20));
+    expect(res.statusCode).toBe(202); // the decision is recorded at once; the documents are being read
+    expect(res.json().confirmed).toBe(true);
     expect((await getStore().sourceFiles.findFor(OWNER_ID, upload))!.grouping_confirmed).toBe(true);
-    const docs = (await getStore().documents.listFor(OWNER_ID, { limit: 50, offset: 0 })).filter(d => d.source_file_id === upload);
+    // The background reading ends, and each document appears when it has been read.
+    const shown = async () => (await getStore().documents.listFor(OWNER_ID, { limit: 50, offset: 0 })).filter(d => d.source_file_id === upload);
+    for (let i = 0; i < 100 && (await shown()).length < 2; i++) await new Promise(r => setTimeout(r, 20));
+    const docs = await shown();
     expect(docs.map(d => [d.title, !!d.needs_reading])).toEqual([['Read title', false], ['Read title', false]]);
+    const { getReadingJob } = await import('spine-core/ingestion/read-upload.js');
+    for (let i = 0; i < 100 && getReadingJob(upload)?.status === 'running'; i++) await new Promise(r => setTimeout(r, 20));
     expect(read).toHaveLength(2);
 
     expect((await app.inject({ method: 'POST', url: `/api/source-files/${upload}/grouping/confirm`, headers: { cookie } })).json()).toEqual({ confirmed: true });

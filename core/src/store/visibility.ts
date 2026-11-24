@@ -6,19 +6,25 @@
  *  - A document is *set aside* when it has pages and the owner has hidden every one of them. A document with no pages at all is not set
  *    aside: nothing was hidden.
  *  - The documents of an upload are held back until the owner has confirmed how its pages were grouped.
- *  - A document is shown when it is neither.
+ *  - A document is *blank* while nothing has been read from it and nobody has given it a title: it still `needs_reading` and has none. A blank document is not shown (what is shown of it
+ *    would be nothing); it appears when it is read, or when its details are filled in by hand. One that was read before and is read again after an edit keeps its title, so it stays.
+ *  - A document is shown when it is none of these.
  */
 export function isSetAside(pages: ReadonlyArray<{ hidden: boolean }>): boolean {
   return pages.length > 0 && pages.every(p => p.hidden);
 }
 
-export function isVisible(document: { pages: ReadonlyArray<{ hidden: boolean }>; groupingConfirmed: boolean }): boolean {
-  return !isSetAside(document.pages) && document.groupingConfirmed;
+export function isBlank(document: { needsReading: boolean; title: string | null }): boolean {
+  return document.needsReading && !(document.title ?? '').trim();
+}
+
+export function isVisible(document: { pages: ReadonlyArray<{ hidden: boolean }>; groupingConfirmed: boolean; blank?: boolean }): boolean {
+  return !isSetAside(document.pages) && document.groupingConfirmed && !document.blank;
 }
 
 /** What `includeHidden` and `includeUnconfirmed` (the regrouping and upload screens) change about "shown". */
 export function isListed(
-  document: { pages: ReadonlyArray<{ hidden: boolean }>; groupingConfirmed: boolean },
+  document: { pages: ReadonlyArray<{ hidden: boolean }>; groupingConfirmed: boolean; blank?: boolean },
   options: { includeHidden?: boolean; includeUnconfirmed?: boolean } = {},
 ): boolean {
   if (options.includeHidden) return true;

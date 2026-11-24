@@ -41,6 +41,7 @@ import { guideRoutes } from 'spine-core/routes/guide';
 import { emergencyRoutes } from 'spine-core/routes/emergency';
 import { reminderRoutes } from 'spine-core/routes/reminders';
 import { shareRoutes } from 'spine-core/routes/share';
+import { CLAIM_SECONDS, useSaveNow, useWorkClaims } from 'spine-core/work';
 
 /**
  * Starts the core: the server's store and route files, running in this page or worker, on SQLite in memory. One person is "signed in":
@@ -170,6 +171,18 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
       if (!locked) void inject({ method: 'POST', url: '/api/share-links/refresh' }).catch(() => undefined);
     }, FOLLOW_AFTER_MS);
   };
+  // A zip's files are kept, then saved to the vault, and only then read (`spine-core/work`): saving now is this flush. Reading a waiting upload is claimed
+  // at the server first, so with the account open on two devices one reads it (SECURITY.md M-55); the device's id is made for this start of the core.
+  if (persistence) {
+    useSaveNow(() => flush());
+    const device = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+    const ask = async (work: string, release: boolean): Promise<boolean> => {
+      const res = await fetch('/api/vault/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(release ? { work, device, release: true } : { work, device, seconds: CLAIM_SECONDS }) });
+      if (!res.ok) throw new Error(`the claim was not answered (${res.status})`);
+      return ((await res.json()) as { held: boolean }).held;
+    };
+    useWorkClaims({ claim: work => ask(work, false), release: async work => { await ask(work, true); } });
+  }
   // A page image is fetched before the route reads it, so several can arrive at once and nothing else waits for them (`Persistence.ensure`).
   const imageOf = /^\/api\/pages\/([^/?#]+)\/image(?:[?#]|$)/;
   const inject = async (request: InjectRequest) => {
@@ -192,6 +205,8 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
     useReminderHost(null);
     if (remindTimer) clearInterval(remindTimer);
     useRequestAuth(null);
+    useSaveNow(null);
+    useWorkClaims(null);
     memory.useLoader(null);
     memory.clear();
     resetStore(null);

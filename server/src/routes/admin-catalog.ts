@@ -6,6 +6,7 @@ import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { CatalogError, drift, loadCatalog, publish, setPrice, setProduct, type Period } from 'spine-billing/products.js';
 import { CURRENCY, PROVIDER_PREFIX, SPINE_PRODUCTS } from '../plans/products.js';
+import { forgetChecks } from '../admin-checklist.js';
 
 type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
@@ -61,6 +62,7 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
     if (!config) return reply.status(404).send({ error: 'this instance has no plans' });
     try {
       const reports = await publish(SPINE_PRODUCTS, billingProvider(config), { prefix: PROVIDER_PREFIX });
+      forgetChecks('prices');
       logger.info('the catalog was sent to the payment provider', { event: 'catalog_publish', account: req.userId, failed: reports.filter(r => r.state === 'failed').length });
       return reply.header('Cache-Control', 'no-store').send({ reports });
     } catch (err) { return fail(reply, err); }

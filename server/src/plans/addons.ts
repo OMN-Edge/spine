@@ -2,13 +2,13 @@ import type { AccountsStore } from 'spine-core/store/types.js';
 import type { PlanId } from 'spine-core/billing/plans.js';
 
 /**
- * The one thing that is bought once and not by subscription, and what it leaves behind: **the page top-up**, 250 more pages for adding, for Essential, Premium
+ * The one thing that is bought once and not by subscription, and what it leaves behind: **the page top-up**, 100 more pages for adding, for Essential, Premium
  * and Family. They are used once the month's allowance (and what has carried) is, and they do not run out at the end of a month. The invitation bonus
  * (`invitations.ts`) adds pages the same way. They are counted on the buyer's own account in the usage counters (numbers, never content), apart from the
  * month's, so nothing forgets them. Each purchase is applied once, whatever number of times the payment provider tells of it (`grantOnce`).
  */
 export type Addon = 'page_topup';
-export const TOPUP_PAGES = 250;
+export const TOPUP_PAGES = 100;
 
 const TOPUP_GRANTED = 'once:topup:granted';
 const TOPUP_USED = 'once:topup:used';

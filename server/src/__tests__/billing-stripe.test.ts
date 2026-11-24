@@ -133,7 +133,7 @@ describe('what a completed checkout means', () => {
 });
 
 describe('starting a checkout', () => {
-  it('opens a subscription on Stripe\'s own page, naming the account on the session and on the subscription, and coming back to the account page', async () => {
+  it('opens a subscription on Stripe\'s own page, naming the account on the session and on the subscription, coming back to the page that waits for the payment, or to the plans when left unpaid', async () => {
     const calls = stripeApi({ json: { url: 'https://checkout.stripe.com/c/pay/cs_test_1' } });
     expect(await provider.createCheckout('pri_year', 'user-1', undefined, { customerId: null, email: 'someone@example.test' })).toBe('https://checkout.stripe.com/c/pay/cs_test_1');
     const call = calls[0]!;
@@ -142,7 +142,7 @@ describe('starting a checkout', () => {
     expect(call.headers).toMatchObject({ authorization: `Bearer ${KEY}`, 'stripe-version': STRIPE_VERSION, 'content-type': 'application/x-www-form-urlencoded' });
     expect(Object.fromEntries(call.form)).toEqual({
       mode: 'subscription', 'line_items[0][price]': 'pri_year', 'line_items[0][quantity]': '1', client_reference_id: 'user-1',
-      success_url: 'https://spine.example.org/account', cancel_url: 'https://spine.example.org/account', billing_address_collection: 'required',
+      success_url: 'https://spine.example.org/checkout/done?bought=plan', cancel_url: 'https://spine.example.org/plans', billing_address_collection: 'required',
       'subscription_data[metadata][user_id]': 'user-1', customer_email: 'someone@example.test',
       'consent_collection[terms_of_service]': 'required', 'custom_text[terms_of_service_acceptance][message]': withdrawalConsent('en'),
     });
@@ -273,6 +273,16 @@ describe('a payment the operator invoices', () => {
   it('reads a renewal’s buyer and lines from its invoice, and the day it was paid', async () => {
     stripeApi({ json: { id: 'in_1', currency: 'eur', created: unix('2026-03-01T00:00:00Z'), status_transitions: { paid_at: unix('2026-03-04T05:06:07Z') }, customer_name: 'Eva Test', customer_email: 'eva@spine.test', customer_address: { country: 'FR' }, customer_tax_ids: [], lines: { data: [{ description: 'Spine Premium', amount: 4900, quantity: 1 }] } } });
     expect(await provider.readSale('in_1')).toMatchObject({ paidAt: '2026-03-04T05:06:07.000Z', currency: 'EUR', buyer: { name: 'Eva Test', country: 'FR' }, lines: [{ amountMinor: 4900 }] });
+  });
+
+  it('invoices a discounted renewal for what was paid: a line’s amount is before its discounts, which Stripe lists beside it', async () => {
+    // The shape a sandbox preview returned for a 30% coupon on a 19,99 price: the line's amount 1999, its discount 600, and 1399 paid.
+    const line = { description: 'Spine page top-up (100 pages)', amount: 1999, quantity: 1, discount_amounts: [{ amount: 600, discount: 'di_1' }] };
+    stripeApi({ json: { id: 'in_d', currency: 'eur', amount_paid: 1399, total: 1399, created: unix('2026-03-01T00:00:00Z'), customer_name: 'Eva Test', customer_email: 'eva@spine.test', customer_address: { country: 'FR' }, lines: { data: [line] } } });
+    expect((await provider.readSale('in_d')).lines).toEqual([{ name: 'Spine page top-up (100 pages)', amountMinor: 1399, quantity: 1 }]);
+    // Lines that do not add up to the payment (a discount on the whole invoice, say) are one line of what was paid.
+    stripeApi({ json: { id: 'in_e', currency: 'eur', amount_paid: 3430, total: 3430, created: unix('2026-03-01T00:00:00Z'), customer_name: 'Eva Test', customer_email: 'eva@spine.test', customer_address: { country: 'FR' }, lines: { data: [{ description: 'Spine Premium', amount: 4900, quantity: 1 }] } } });
+    expect((await provider.readSale('in_e')).lines).toEqual([{ name: 'Spine Premium', amountMinor: 3430, quantity: 1 }]);
   });
 
   it('names a renewal’s line by the product, as a checkout does, and not as Stripe words a subscription’s line', async () => {
@@ -472,5 +482,43 @@ describe('the catalog sent to Stripe', () => {
     await catalog.archivePrice('price_have');
     expect(`${calls[0]!.method} ${new URL(calls[0]!.url).pathname}`).toBe('POST /v1/prices/price_have');
     expect(Object.fromEntries(calls[0]!.form)).toEqual({ active: 'false' });
+  });
+});
+
+describe('changing the plan of a subscription', () => {
+  const held = subscription({ items: { data: [{ id: 'si_1', price: { id: 'pri_month', recurring: { interval: 'month' } }, current_period_end: unix('2026-04-04T05:06:07Z') }] } });
+  const family = { id: 'pri_family_month', unit_amount: 1299, currency: 'eur', recurring: { interval: 'month' } };
+  const at = unix('2026-03-20T00:00:00Z');
+
+  it('previews what is due now for the rest of the period and what it renews at, on the date it renews', async () => {
+    const calls = stripeApi({ json: held }, { json: family }, { json: { amount_due: 412, currency: 'eur' } }, { json: family });
+    expect(await provider.previewChange('sub_1', 'pri_family_month', at)).toEqual({ dueNowMinor: 412, currency: 'EUR', renewsMinor: 1299, renewsAt: '2026-04-04T05:06:07.000Z' });
+    const preview = calls[2]!;
+    expect(preview.url).toBe('https://api.stripe.com/v1/invoices/create_preview');
+    expect(Object.fromEntries(preview.form)).toMatchObject({ customer: 'cus_1', subscription: 'sub_1', 'subscription_details[items][0][id]': 'si_1', 'subscription_details[items][0][price]': 'pri_family_month', 'subscription_details[proration_behavior]': 'always_invoice', 'subscription_details[proration_date]': String(at) });
+  });
+
+  it('changes the price now, charged at once and applied only once paid, made once for its key, and says what the subscription is now', async () => {
+    const after = { ...held, items: { data: [{ id: 'si_1', price: { id: 'pri_family_month', recurring: { interval: 'month' } }, current_period_end: unix('2026-04-04T05:06:07Z') }] }, pending_update: null };
+    const calls = stripeApi({ json: held }, { json: family }, { json: after });
+    const outcome = await provider.changePlan('sub_1', 'pri_family_month', at, 'change:user-1:family');
+    expect(outcome).toMatchObject({ status: 'done', event: { kind: 'subscription', subscriptionId: 'sub_1', priceIds: ['pri_family_month'], userId: 'user-1' } });
+    const change = calls[2]!;
+    expect(change.url).toBe('https://api.stripe.com/v1/subscriptions/sub_1');
+    expect(Object.fromEntries(change.form)).toMatchObject({ 'items[0][id]': 'si_1', 'items[0][price]': 'pri_family_month', proration_behavior: 'always_invoice', proration_date: String(at), payment_behavior: 'pending_if_incomplete' });
+    expect(change.headers['idempotency-key']).toBe('change:user-1:family');
+  });
+
+  it('sends the buyer to Stripe’s page for the payment when the bank asks or the card is declined, and nothing has changed yet', async () => {
+    stripeApi({ json: held }, { json: family }, { json: { ...held, pending_update: { subscription_items: [] }, latest_invoice: { hosted_invoice_url: 'https://invoice.stripe.com/i/acct/x' } } });
+    expect(await provider.changePlan('sub_1', 'pri_family_month', at, 'k')).toEqual({ status: 'confirm', url: 'https://invoice.stripe.com/i/acct/x' });
+  });
+
+  it('invoices a change of plan as one line, named for the new plan, of what was paid, and not the new price in full', async () => {
+    stripeApi({ json: { id: 'in_change', currency: 'eur', amount_paid: 412, created: unix('2026-03-20T00:00:00Z'), customer_name: 'Eva Test', customer_email: 'eva@spine.test', customer_address: { country: 'FR' }, lines: { data: [
+      { description: 'Remaining time on Spine Family after 20 Mar 2026', amount: 1007, quantity: 1 },
+      { description: 'Unused time on Spine Premium after 20 Mar 2026', amount: -595, quantity: 1 },
+    ] } } });
+    expect((await provider.readSale('in_change')).lines).toEqual([{ name: 'Spine Family', amountMinor: 412, quantity: 1 }]);
   });
 });

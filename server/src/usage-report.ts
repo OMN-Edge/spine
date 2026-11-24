@@ -1,5 +1,5 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
-import { CHAT_MESSAGE, TRANSLATED_PAGE, linkKey, meterKey } from 'spine-core/billing/plans.js';
+import { linkKey, meterKey } from 'spine-core/billing/plans.js';
 import { standingOf } from './plans/seat.js';
 import { fairUseOf, syncFairUse } from './plans/fair-use.js';
 import { windowMonths } from './plans/window.js';
@@ -41,9 +41,8 @@ export async function usageReport(store: AccountsStore, month: string, now: Date
     const holder = pooled ? standing.holder : user.id;
     const own = (key: string) => store.usage.aiUsed(user.id, key);
     const costs = await Promise.all(FAMILIES.map(f => own(costKey(f, month))));
-    const [messages, translated, chatCost, translationCost, views, bytes, chatTokens, translationTokens, storage] = await Promise.all([
+    const [messages, translated, views, bytes, chatTokens, translationTokens, storage] = await Promise.all([
       own(meterKey('messages', e, when)), own(meterKey('translated', e, when)),
-      store.usage.aiUsed(holder, meterKey('chat', e, when, pooled)), store.usage.aiUsed(holder, meterKey('translation', e, when, pooled)),
       store.usage.aiUsed(holder, linkKey('views', when, standing.seat !== 'none')), store.usage.aiUsed(holder, linkKey('egress', when, standing.seat !== 'none')),
       own(tokenKey('chat', month)), own(tokenKey('translation', month)), store.vault.usage(user.id),
     ]);
@@ -55,7 +54,7 @@ export async function usageReport(store: AccountsStore, month: string, now: Date
       email: user.email, plan: e.plan, euros: costs.reduce((a, b) => a + b, 0) / 1e6, messages, translatedPages: translated,
       pagesRead: await own(meterKey('pages', e, when)), linkOpens: views, linkBytes: bytes, storageBytes: storage.bytes, chatTokens, translationTokens,
       nearest: Math.max(
-        share(chatCost, fair.monthly.messages * CHAT_MESSAGE), share(translationCost, fair.monthly.translatedPages * TRANSLATED_PAGE),
+        share(costs.reduce((a, b) => a + b, 0), fair.monthly.euros * 1e6),
         share(views, fair.monthly.linkViews), share(bytes, fair.monthly.linkBytes),
         share(await yearly('messages'), fair.yearly.messages), share(await yearly('translated'), fair.yearly.translatedPages), share(yearBytes, fair.yearly.linkBytes),
       ),

@@ -12,10 +12,11 @@ export function getJobStatus(sourceFileId: string): JobStatus | null {
 }
 
 /**
- * How many uploads are worked on at once. Reading or restoring a file is heavy (poppler, OCR, and model calls), and a zip
- * can bring hundreds of files in one request, so the rest wait their turn instead of all starting together.
+ * How many uploads are worked on at once: one. Reading or restoring a file is heavy (its pages drawn, OCR, model calls), and a zip
+ * can bring hundreds of files in one request, so the rest wait their turn instead of all starting together. It is done in a browser tab,
+ * where two at once were enough, on a phone, for the tab to be ended and every file started over at the next load.
  */
-const CONCURRENT_JOBS = 2;
+const CONCURRENT_JOBS = 1;
 let running = 0;
 const waiting: Array<() => void> = [];
 

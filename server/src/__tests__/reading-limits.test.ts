@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { buildTestApp } from './helpers/app.js';
 import { seedPage, seedSourceFile, OWNER_ID } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
-import { chunkPages, mergeExtractions, readDocument } from 'spine-core/ingestion/document-reading.js';
+import { chunkPages, mergeExtractions, readDocument, readDocumentsOrWait, rereadDocument } from 'spine-core/ingestion/document-reading.js';
 import { EXTRACTION_FALLBACK } from 'spine-core/llm/types.js';
 import type { PageSummary } from 'spine-core/store/index.js';
 
@@ -209,5 +209,54 @@ describe('documents are read in parallel, bounded by the concurrency setting', (
     const { rereadDocuments } = await import('spine-core/ingestion/document-reading.js');
     expect(await rereadDocuments(OWNER_ID, ids)).toEqual([true, false, true]);
     expect((await getStore().documents.findFor(OWNER_ID, ids[1]))!.title).toBe('Doc 2');
+  });
+});
+
+describe('what a reading tells the plan, and what becomes of one that failed', () => {
+  // `kept` is what the document holds already: a reading, or what a regrouped document kept of the one it was cut from. The pipeline's own has nothing.
+  const documentOf = async (sourceFileId: string, needsReading: boolean, kept = false) => {
+    const id = uuidv4();
+    await getStore().documents.create(OWNER_ID, { id, sourceFileId, pageStart: 1, pageEnd: 2, ...(kept ? { title: 'Its old title', aiSummary: 'its old summary' } : {}), needsReading });
+    return id;
+  };
+
+  it('names the pages of the file each part of a document reads, under the upload’s key', async () => {
+    const pages = [4, 5, 6].map(n => page(n, 'x'.repeat(4000)));
+    expect(chunkPages(pages, 10_000).map(c => c.sourcePages)).toEqual([[4, 5], [6]]);
+    mockExtractFields.mockResolvedValue(extraction('Doc'));
+    process.env.SPINE_LLM_CONTEXT_CHARS = '10000';
+    await readDocument(OWNER_ID, uuidv4(), pages, undefined, 'upload-key-0001');
+    expect(mockExtractFields.mock.calls.map(c => c[6])).toEqual([{ upload: 'upload-key-0001', pages: [4, 5] }, { upload: 'upload-key-0001', pages: [6] }]);
+  });
+
+  it('is under the upload’s own key for the first reading, and under a new one for a read the owner asked for again, which is charged', async () => {
+    const sf = await seedSourceFile({ status: 'done' });
+    await seedPage(sf, { pageNumber: 1, rawText: 'one' });
+    await seedPage(sf, { pageNumber: 2, rawText: 'two' });
+    const id = await documentOf(sf, true);
+    mockExtractFields.mockResolvedValue(extraction('Doc'));
+    await readDocumentsOrWait(OWNER_ID, [id]);
+    expect(mockExtractFields.mock.calls[0]![6]).toEqual({ upload: sf, pages: [1, 2] });
+    await rereadDocument(OWNER_ID, id);
+    const again = mockExtractFields.mock.calls[1]![6] as { upload: string; pages: number[] };
+    expect(again.upload).toMatch(new RegExp(`^${sf}-r[a-z0-9]+$`));
+    expect(again.pages).toEqual([1, 2]);
+  });
+
+  it('is written for a document never read, so it shows as one to read again and is not left “being read” for good, and never over a reading a document has', async () => {
+    const sf = await seedSourceFile({ status: 'done' });
+    await seedPage(sf, { pageNumber: 1, rawText: 'one' });
+    await seedPage(sf, { pageNumber: 2, rawText: 'two' });
+    const fresh = await documentOf(sf, true);
+    const had = await documentOf(sf, false, true);
+    const regrouped = await documentOf(sf, true, true);
+    mockExtractFields.mockResolvedValue(EXTRACTION_FALLBACK);
+    const { read, wait } = await readDocumentsOrWait(OWNER_ID, [fresh, had, regrouped]);
+    expect(read).toEqual([true, false, false]);
+    expect(wait).toBeNull();
+    const store = getStore();
+    expect(await store.documents.findFor(OWNER_ID, fresh)).toMatchObject({ needs_reading: 0, ai_summary: EXTRACTION_FALLBACK.ai_summary });
+    expect(await store.documents.findFor(OWNER_ID, had)).toMatchObject({ ai_summary: 'its old summary' });
+    expect(await store.documents.findFor(OWNER_ID, regrouped)).toMatchObject({ ai_summary: 'its old summary', needs_reading: 1 });
   });
 });

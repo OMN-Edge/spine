@@ -8,7 +8,7 @@ import { useI18n } from '../i18n';
 import { Combobox } from '../components/Combobox';
 import { useScreen } from '../components/ChatProvider';
 import DocumentFilters from '../components/DocumentFilters';
-import { SampleBanner, SampleOffer, useSampleRecords } from '../components/SampleRecords';
+import { DemoLink, SampleBanner, useSampleRecords } from '../components/SampleRecords';
 import { useAuth } from '../auth';
 import GuideTip, { GetStarted } from '../components/GuideTip';
 import { useGuide } from '../guide';
@@ -38,10 +38,15 @@ export default function Timeline() {
   const [filter, setFilter] = useState<Record<string, string>>(() => { const start: Record<string, string> = {}; const episode = params.get('episode'); if (episode) start.episode = episode; return start; });
   // Uploads whose pages wait for the owner to confirm the grouping: their documents are not in this list yet.
   const [waiting, setWaiting] = useState(0);
+  // Uploads still being read (their pages, or their documents after the grouping was confirmed, or waiting to try the model again): their documents appear here as they are read.
+  const [reading, setReading] = useState(0);
   useEffect(() => {
     api.sourceFiles.list()
-      .then(uploads => setWaiting(uploads.filter(u => u.status === 'done' && u.grouping_confirmed === false && (u.documents.length > 0 || !!u.hidden_documents)).length))
-      .catch(() => setWaiting(0));
+      .then(uploads => {
+        setWaiting(uploads.filter(u => u.status === 'done' && u.grouping_confirmed === false && (u.documents.length > 0 || !!u.hidden_documents)).length);
+        setReading(uploads.filter(u => u.status === 'pending' || u.status === 'processing' || (u.status === 'done' && u.grouping_confirmed !== false && (!!u.reading_now || !!u.waiting || u.documents.some(d => d.needs_reading)))).length);
+      })
+      .catch(() => { setWaiting(0); setReading(0); });
   }, []);
 
   useEffect(() => {
@@ -118,6 +123,13 @@ export default function Timeline() {
         </GuideTip>
       )}
 
+      {reading > 0 && (
+        <div role="status" className="mb-6 rounded-lg bg-brand-50 border border-brand-200 px-4 py-3 text-sm text-brand-900 flex flex-wrap items-center justify-between gap-2">
+          <span>{tn(reading, '{n} upload is being read. Its documents appear here as each is read.', '{n} uploads are being read. Their documents appear here as each is read.')}</span>
+          <Link to="/upload" className="shrink-0 text-brand-600 hover:underline font-medium">{t('See the uploads')}</Link>
+        </div>
+      )}
+
       {waiting > 0 && (
         <div role="status" className="mb-6 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>{tn(waiting, '{n} upload is waiting for you to check how its pages were grouped. Its documents appear here once you confirm.', '{n} uploads are waiting for you to check how their pages were grouped. Their documents appear here once you confirm.')}</span>
@@ -129,9 +141,10 @@ export default function Timeline() {
         <p className="text-gray-400 text-sm">{t('Loading…')}</p>
       ) : docs.length === 0 ? (
         <div className="text-center py-16 text-gray-400">
-          <p className="text-lg mb-2">{t('No documents yet')}</p>
-          {!demo && <Link to="/upload" className="text-brand-600 text-sm hover:underline">{t('Upload your first file')} →</Link>}
-          {samples.state && !samples.state.loaded && <SampleOffer onChange={samples.refresh} />}
+          <p className="text-lg mb-2">{reading > 0 || waiting > 0 ? t('No documents here yet') : t('No documents yet')}</p>
+          {!demo && reading === 0 && waiting === 0 && <Link to="/upload" className="text-brand-600 text-sm hover:underline">{t('Upload your first file')} →</Link>}
+          {/* The demo, in a tab of its own, for an archive that is empty: not one whose first upload is still being read or checked. */}
+          {!demo && reading === 0 && waiting === 0 && <DemoLink />}
         </div>
       ) : (
         <div className="space-y-8">

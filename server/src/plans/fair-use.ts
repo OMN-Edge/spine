@@ -16,47 +16,45 @@ import type { AccountsStore } from 'spine-core/store/types.js';
  * On a plan with seats the numbers are the plan's, for the household.
  */
 export interface MonthlyCeilings {
-  /** Questions a month. */
-  messages: number;
-  /** Pages translated a month. */
-  translatedPages: number;
+  /** What an account's AI use may cost in a month, in euros, as the provider counted it (`plans/cost.ts`): the one ceiling on reading, questions and translation together. */
+  euros: number;
   /** Times a month the links are opened. */
   linkViews: number;
   /** Bytes a month the links and the owner's own downloads send. */
   linkBytes: number;
-  /** The cost ceiling on reading, as a multiple of what the plan's pages cost. */
-  readingMultiple: number;
 }
 export interface YearlyCeilings { messages: number; translatedPages: number; linkBytes: number }
 export interface FairUse { monthly: MonthlyCeilings; yearly: YearlyCeilings }
 /** What the operator is told about, and at what: an account's AI cost in a month, and how near it is to a ceiling. */
 export interface Watch { aiEurosPerMonth: number; fractionOfCeiling: number }
-/** What a million tokens cost, in euros, for the estimate of what an account's AI use costs (a token is about four bytes of what is sent and returned). */
-export interface Prices { inputPerMillionEur: number; outputPerMillionEur: number }
+/** What a million tokens cost, in euros, going in and coming out (a model's thinking is output). */
+export interface Price { inputPerMillionEur: number; outputPerMillionEur: number }
+/** `models` is a price for each model that is not the default one, by the name the model is asked for by (`gemini-3.5-flash`): the provider's price list changes, and this is where it is kept up to date. */
+export interface Prices extends Price { models: Record<string, Price> }
 
 const GB = 1024 ** 3;
 const PREMIUM: FairUse = {
-  monthly: { messages: 600, translatedPages: 800, linkViews: 5000, linkBytes: 50 * GB, readingMultiple: 2 },
+  monthly: { euros: 20, linkViews: 5000, linkBytes: 50 * GB },
   yearly: { messages: 2400, translatedPages: 3000, linkBytes: 100 * GB },
 };
 const twice = (f: FairUse): FairUse => ({
-  monthly: { ...f.monthly, messages: f.monthly.messages * 2, translatedPages: f.monthly.translatedPages * 2, linkViews: f.monthly.linkViews * 2, linkBytes: f.monthly.linkBytes * 2 },
+  monthly: { euros: f.monthly.euros * 2, linkViews: f.monthly.linkViews * 2, linkBytes: f.monthly.linkBytes * 2 },
   yearly: { messages: f.yearly.messages * 2, translatedPages: f.yearly.translatedPages * 2, linkBytes: f.yearly.linkBytes * 2 },
 });
 /** No ceiling: the trial's questions and translated pages have totals the person sees, which stop first. */
 const NONE = 1e9;
 export const DEFAULTS: Record<PlanId, FairUse> = {
-  // The free plan has no questions and no translation, and its links are limited by the plan itself: only its reading has a ceiling.
-  free: { monthly: { messages: 0, translatedPages: 0, linkViews: 0, linkBytes: 0, readingMultiple: 2 }, yearly: { messages: 0, translatedPages: 0, linkBytes: 0 } },
-  // The trial counts questions and translated pages in visible totals, so it has no hidden ceiling for them; its pages read still do (twice its 150).
-  trial: { monthly: { ...PREMIUM.monthly, messages: NONE, translatedPages: NONE }, yearly: { ...PREMIUM.yearly, messages: NONE, translatedPages: NONE } },
-  // Essential asks questions but does not translate: no translated pages, and the same ceilings as Premium for the rest.
-  essential: { monthly: { ...PREMIUM.monthly, translatedPages: 0 }, yearly: { ...PREMIUM.yearly, translatedPages: 0 } },
+  // The free plan has no questions and no translation, and its links are limited by the plan itself: only its reading costs anything, and a euro is far more than its pages do.
+  free: { monthly: { euros: 1, linkViews: 0, linkBytes: 0 }, yearly: { messages: 0, translatedPages: 0, linkBytes: 0 } },
+  // The trial counts questions and translated pages in visible totals, so it has no yearly ceiling for them; what it may cost in a month is bounded in euros.
+  trial: { monthly: { ...PREMIUM.monthly, euros: 5 }, yearly: { ...PREMIUM.yearly, messages: NONE, translatedPages: NONE } },
+  // Essential asks questions but does not translate: no translated pages, and half Premium's euros.
+  essential: { monthly: { ...PREMIUM.monthly, euros: 10 }, yearly: { ...PREMIUM.yearly, translatedPages: 0 } },
   premium: PREMIUM,
   family: twice(PREMIUM),
 };
 export const DEFAULT_WATCH: Watch = { aiEurosPerMonth: 15, fractionOfCeiling: 0.8 };
-export const DEFAULT_PRICES: Prices = { inputPerMillionEur: 1.43, outputPerMillionEur: 8.61 };
+export const DEFAULT_PRICES: Prices = { inputPerMillionEur: 1.43, outputPerMillionEur: 8.61, models: {} };
 
 export interface Loaded { fairUse: Record<PlanId, FairUse>; watch: Watch; prices: Prices }
 let loaded: { at: number; mtime: number; value: Loaded } | null = null;
@@ -108,7 +106,16 @@ export function merge(base: Loaded, file: unknown): Loaded {
     fill(out.fairUse[plan].yearly, p.yearly, `${plan}.yearly`);
   }
   fill(out.watch, raw.watch, 'watch');
-  fill(out.prices, raw.prices, 'prices');
+  const prices = (raw.prices && typeof raw.prices === 'object' ? raw.prices : {}) as Record<string, unknown>;
+  const { models, ...pair } = prices;
+  fill(out.prices, pair, 'prices');
+  if (models && typeof models === 'object') {
+    for (const [name, v] of Object.entries(models as Record<string, unknown>)) {
+      const p = v as Partial<Price> | null;
+      if (p && positive(p.inputPerMillionEur) && positive(p.outputPerMillionEur)) out.prices.models[name] = { inputPerMillionEur: p.inputPerMillionEur, outputPerMillionEur: p.outputPerMillionEur };
+      else logger.warn('a model price is not used', { setting: `prices.models.${name}` });
+    }
+  }
   return out;
 }
 
@@ -132,7 +139,8 @@ function current(env: NodeJS.ProcessEnv = process.env): Loaded {
 
 export const fairUseOf = (plan: PlanId): FairUse => current().fairUse[plan];
 export const watchOf = (): Watch => current().watch;
-export const pricesOf = (): Prices => current().prices;
+/** What a model costs: its own price where the file names it, else the default pair. */
+export const pricesOf = (model?: string | null): Price => { const p = current().prices; return (model ? p.models[model] : undefined) ?? p; };
 /** Tests: forget what was read, so the next call reads the file again. */
 export function resetFairUse(): void { loaded = null; checked = 0; overrides = null; overridesText = ''; overridesAt = 0; }
 

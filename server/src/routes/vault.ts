@@ -103,6 +103,22 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
     },
   );
 
+  // Which of the account's devices reads a waiting upload (SECURITY.md M-55): a device claims one before reading it, renews the claim while it reads and lets it go
+  // after, so two devices open on one account do not both read it and pay twice. Ids only: an upload's (or `read:` and its id), and a random one the device made.
+  const workId = /^(read:)?[A-Za-z0-9_-]{1,64}$/;
+  const deviceId = /^[A-Za-z0-9_-]{8,64}$/;
+  const CLAIM_MAX_SECONDS = 10 * 60;
+  app.post<{ Body: { work?: unknown; device?: unknown; seconds?: unknown; release?: unknown } }>('/api/vault/work', { preHandler: requireAuth, config: { rateLimit: { max: 600, timeWindow: '10 minutes' } } }, async (req, reply) => {
+    const { work, device, seconds, release } = req.body ?? {};
+    if (typeof work !== 'string' || !workId.test(work) || typeof device !== 'string' || !deviceId.test(device)) return reply.status(400).send({ error: 'work and device must be ids' });
+    const store = getAccountsStore();
+    const now = new Date();
+    if (release === true) { await store.usage.releaseWork(req.userId, work, device, now.toISOString()); return reply.send({ held: false }); }
+    const span = typeof seconds === 'number' && Number.isInteger(seconds) && seconds > 0 ? Math.min(seconds, CLAIM_MAX_SECONDS) : CLAIM_MAX_SECONDS;
+    const held = await store.usage.claimWork(req.userId, work, device, new Date(now.getTime() + span * 1000).toISOString(), now.toISOString());
+    return reply.send({ held });
+  });
+
   app.get<{ Querystring: { since?: string } }>('/api/vault/objects', { preHandler: requireAuth }, (req, reply) => listObjects(req, reply, req.userId));
 
   app.get<{ Params: { id: string } }>('/api/vault/objects/:id', { preHandler: requireAuth }, (req, reply) => getObject(req as unknown as ObjectReq, reply, req.userId));

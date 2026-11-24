@@ -9,8 +9,10 @@ import { z } from 'zod';
  *   it may call and answers `{ message }`, or, when `stream` is set, one JSON line a piece (`StreamLine`).
  * - `POST /v1/embed`: texts in, one vector each out.
  * Errors are `{ error, code? }` with a status; `code: 'blocked'` means the model refused these words, `code: 'rejected'` (502) that the
- *   provider turned the request down (a 4xx of its own), and `code: 'unavailable'` (503) that it did not answer, or answered that it
- *   could not. A device tries the last again later and not the first two (`llm/availability.ts`).
+ *   provider turned the request down (a 4xx of its own), `code: 'incomplete'` (502) that it answered but not in a form that could be read (a reply cut
+ *   off at its token cap, say: the device reads it as the parse failure it is, asks once more and then degrades), and `code: 'unavailable'` (503) that it did
+ *   not answer, or answered that it could not. A device tries the last again later and not the others (`llm/availability.ts`).
+ * - `x-spine-work`, `x-spine-pages` and `x-spine-reads` (`<upload key>:<pages as ranges>`) tell the plan's counts what a call belongs to; none says what is in it.
  */
 export const TASK_PATH = /^\/v1\/task\/([A-Za-z]+)$/;
 export const EMBED_PATH = '/v1/embed';

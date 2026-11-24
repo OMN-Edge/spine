@@ -7,6 +7,9 @@ import { loadConfig, loadMailConfig, loadRegistrationMode } from '../config.js';
 import { resetMail, verificationMail } from '../identity/index.js';
 import { invoiceReadyMail } from '../billing/invoice-mail.js';
 
+/** A mail's own words, without the footer every mail ends with (why it was sent, that it never carries the records, how to reach the operator). */
+const bodyOf = (text: string) => text.split('\n--\n')[0];
+
 describe('createMailer — the registry', () => {
   it('lists the adapters that exist', () => {
     expect(MAILERS.sort()).toEqual(['brevo', 'none']);
@@ -165,7 +168,7 @@ describe('the mail text', () => {
 
   it('mentions nothing clinical', () => {
     for (const m of messages) {
-      expect(`${m.subject} ${m.text}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor/i);
+      expect(`${m.subject} ${bodyOf(m.text)}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor/i);
     }
   });
 
@@ -177,17 +180,21 @@ describe('the mail text', () => {
 });
 
 describe('the mail about an invoice', () => {
-  it('names the document and links to the account page, in the account’s language, with nothing attached, no amount and nothing clinical', () => {
+  it('thanks the buyer, names the document and links to the account’s invoices page, in the account’s language, with nothing attached, no amount and nothing clinical', () => {
     for (const language of ['en', 'ro', 'fr', 'de']) {
       for (const credit of [false, true]) {
         const m = invoiceReadyMail({ email: 'a@b.co', language }, 'SPN-00042', credit);
-        expect(`${m.subject} ${m.text}`).toContain('SPN-00042');
-        expect(m.text).toContain('/account');
-        expect(`${m.subject} ${m.text}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|€|EUR|RON/i);
+        expect(m.text).toContain('SPN-00042');
+        expect(m.text).toContain('/account/invoices');
+        // A thank-you, not a report on the invoicing: no word of the tax authority's space, and the subject does not announce a document's state.
+        expect(`${m.subject} ${bodyOf(m.text)}`).not.toMatch(/ANAF|SPV|e-Factura/i);
+        expect(m.subject).not.toContain('SPN-00042');
+        expect(`${m.subject} ${bodyOf(m.text)}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|€|EUR|RON/i);
         expect(Object.keys(m).sort()).toEqual(['html', 'subject', 'text', 'to']);
       }
     }
-    expect(invoiceReadyMail({ email: 'a@b.co', language: 'de' }, 'SPN-00042', false).subject).toBe('Ihre Rechnung SPN-00042 liegt bereit');
-    expect(invoiceReadyMail({ email: 'a@b.co', language: 'ro' }, 'SPN-00042', true).subject).toBe('Nota ta de credit SPN-00042 este gata');
+    expect(invoiceReadyMail({ email: 'a@b.co', language: 'en' }, 'SPN-00042', false).subject).toBe('Thank you for your purchase');
+    expect(invoiceReadyMail({ email: 'a@b.co', language: 'de' }, 'SPN-00042', false).subject).toBe('Vielen Dank für Ihren Kauf');
+    expect(invoiceReadyMail({ email: 'a@b.co', language: 'ro' }, 'SPN-00042', true).subject).toBe('Rambursarea ta');
   });
 });

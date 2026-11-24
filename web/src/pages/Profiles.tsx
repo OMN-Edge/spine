@@ -4,8 +4,9 @@ import { sodium, toB64 } from '../crypto/sodium';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { device, UnsavedChangesError } from '../core/client';
-import { changeProfile, openPerson, personLabel, useProfiles } from '../profiles';
-import { planRefusal } from '../billing';
+import { changeProfile, LastPersonError, openPerson, personLabel, removePerson, useProfiles } from '../profiles';
+import { askForPassword } from '../reauth';
+import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { buttonClass, inputClass, Notice } from '../components/AuthCard';
 import { DateInput } from '../components/DateInput';
 import ProfileAccess from '../components/ProfileAccess';
@@ -32,6 +33,10 @@ export default function Profiles() {
   const [error, setError] = useState('');
   const [unsaved, setUnsaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The person being deleted, and what was typed to confirm it (their name, as shown).
+  const [removing, setRemoving] = useState<{ id: string; typed: string } | null>(null);
+  // The shared records being left: asked once, because Leave sits beside Open and ends the access until someone invites this account again.
+  const [leaving, setLeaving] = useState<string | null>(null);
   // An invitation followed from a link, or a code typed below: who it is from is looked up before anything is used.
   const [pending, setPending] = useState(pendingInvite() ?? '');
   const [invitation, setInvitation] = useState<{ ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; expiresAt: string } | 'invalid' | null>(null);
@@ -176,9 +181,30 @@ export default function Profiles() {
     } finally { setBusy(false); }
   };
 
+  /** The password, if it has not been typed lately: asked for before anything is erased, as the erase of the account does. */
+  const typedLately = async (): Promise<boolean> => {
+    try {
+      const { fresh } = await api.auth.reauthStatus();
+      return fresh || (await askForPassword());
+    } catch { return false; }
+  };
+
+  const erasePerson = async (id: string) => {
+    setError('');
+    if (!(await typedLately())) return;
+    setBusy(true);
+    try {
+      await removePerson(id);
+      setRemoving(null); setEditing(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof UnsavedChangesError ? t('Some of the latest changes are not saved yet.') : err instanceof LastPersonError ? t('The only person this account keeps cannot be deleted. To start over, erase the records on the Account page.') : t('Could not delete these records. Try again.'));
+    } finally { setBusy(false); }
+  };
+
   const leave = async (id: string) => {
     setError(''); setBusy(true);
-    try { await vaultState.session()?.leave(id.replace(/^grant:/, '')); await device.reloadKeys(); await refresh(); } catch { setError(t('Could not leave')); } finally { setBusy(false); }
+    try { await vaultState.session()?.leave(id.replace(/^grant:/, '')); await device.reloadKeys(); setLeaving(null); await refresh(); } catch { setError(t('Could not leave')); } finally { setBusy(false); }
   };
 
   const open = async (id: string, force = false) => {
@@ -205,6 +231,9 @@ export default function Profiles() {
     } catch (err) {
       const plan = planRefusal(err);
       setError(plan ? t(plan) : t('Could not add this person'));
+      // What the plan does not give is offered at once, with the plan that gives it and what it costs now.
+      const need = planNeed(err);
+      if (need) requestUpgrade({ need });
     } finally { setBusy(false); }
   };
 
@@ -269,10 +298,13 @@ export default function Profiles() {
               </span>
               <span className="shrink-0 flex gap-3 text-sm">
                 {p.id !== people.current && <button disabled={busy} onClick={() => void open(p.id)} className="text-brand-600 hover:underline">{t('Open')}</button>}
-                {p.shared ? <button disabled={busy} onClick={() => void leave(p.id)} className="text-red-600 hover:underline">{t('Leave')}</button>
+                {p.shared ? (leaving === p.id
+                  ? <><button disabled={busy} onClick={() => void leave(p.id)} className="text-red-600 hover:underline">{t('Yes, leave')}</button><button disabled={busy} onClick={() => setLeaving(null)} className="text-gray-500 hover:underline">{t('Cancel')}</button></>
+                  : <button disabled={busy} onClick={() => setLeaving(p.id)} className="text-red-600 hover:underline">{t('Leave')}</button>)
                   : <button className="text-gray-500 hover:underline" onClick={() => setEditing(editing?.id === p.id ? null : { id: p.id, name: p.name === 'Me' ? '' : p.name, born: p.born ?? '' })}>{t('Edit')}</button>}
               </span>
             </div>
+            {leaving === p.id && <p className="mt-2 text-sm text-red-800 bg-red-50 rounded-lg px-3 py-2">{t('Leave these records? You will not be able to open them until {owner} invites you again.', { owner: p.shared?.owner ?? '' })}</p>}
             {p.shared?.role === 'self' && isAdult(p.born) && (
               <div className="mt-2 text-sm bg-brand-50 rounded-lg px-3 py-2 text-brand-900">
                 <p className="font-medium">{t('You are 18: these records can be yours.')}</p>
@@ -294,6 +326,19 @@ export default function Profiles() {
                 <button type="submit" disabled={busy} className={buttonClass}>{t('Save')}</button>
                 <button type="button" className="ml-3 text-sm text-gray-500 hover:underline" onClick={() => setEditing(null)}>{t('Cancel')}</button>
               </form>
+            )}
+            {editing?.id === p.id && !p.shared && people.profiles.filter(x => !x.shared).length > 1 && (
+              removing?.id === p.id ? (
+                <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                  <p className="font-medium">{t('Delete {name} for good?', { name: personLabel(p.name, t) })}</p>
+                  <p className="mt-1">{t('Everything kept for them is erased: the documents, files and notes, their share links and emergency card, and the access of anyone you let in. This cannot be undone. Export their records first if you want a copy.')}</p>
+                  <label className="mt-2 block">{t('Type {name} to confirm', { name: personLabel(p.name, t) })}
+                    <input className={inputClass} value={removing.typed} autoComplete="off" onChange={e => setRemoving({ id: p.id, typed: e.target.value })} />
+                  </label>
+                  <button type="button" disabled={busy || removing.typed.trim().toLowerCase() !== personLabel(p.name, t).toLowerCase()} onClick={() => void erasePerson(p.id)} className="mt-2 rounded bg-red-600 px-4 py-1.5 text-white hover:bg-red-700 disabled:opacity-50">{busy ? t('Deleting…') : t('Delete for good')}</button>
+                  <button type="button" disabled={busy} className="ml-3 text-gray-700 hover:underline" onClick={() => setRemoving(null)}>{t('Cancel')}</button>
+                </div>
+              ) : <button type="button" className="mt-4 text-sm text-red-600 hover:underline" onClick={() => setRemoving({ id: p.id, typed: '' })}>{t('Delete this person')}</button>
             )}
             {!p.shared && <ProfileAccess person={p} />}
           </li>

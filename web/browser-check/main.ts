@@ -62,9 +62,27 @@ useDigests(browserDigests); // what the core registers when it starts: the share
     doc.addPage([5000, 5000]);
     fs.writeFileSync('/data/originals/big.pdf', await doc.save());
     const [only] = await rasterizePdf('big', '/data/originals/big.pdf');
-    const bitmap = await createImageBitmap(new Blob([fs.readFileSync(only.image_path)], { type: 'image/png' }));
+    const bitmap = await createImageBitmap(new Blob([fs.readFileSync(only.image_path)], { type: 'image/jpeg' }));
     if (bitmap.width * bitmap.height > 25_000_000 * 1.01) throw new Error(`a page of 5000 by 5000 points was drawn as ${bitmap.width} by ${bitmap.height} pixels`);
     return { width: bitmap.width, height: bitmap.height };
+  });
+  // A scanned page is noise to PNG: drawn as one it was some 12 MB, held in the tab until saved, and a phone reading a zip of them was ended by
+  // Safari and started every file over. It is drawn as a JPEG of about a megabyte.
+  await step(out, 'scan-page', async () => {
+    const noise = new OffscreenCanvas(1240, 1754);
+    const context = noise.getContext('2d')!;
+    const pixels = context.createImageData(noise.width, noise.height);
+    for (let i = 0; i < pixels.data.length; i += 4) { const v = 200 + Math.floor(Math.random() * 56); pixels.data[i] = v; pixels.data[i + 1] = v - 4; pixels.data[i + 2] = v - 10; pixels.data[i + 3] = 255; }
+    context.putImageData(pixels, 0, 0);
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([595, 842]);
+    page.drawImage(await doc.embedPng(new Uint8Array(await (await noise.convertToBlob({ type: 'image/png' })).arrayBuffer())), { x: 0, y: 0, width: 595, height: 842 });
+    fs.writeFileSync('/data/originals/scan.pdf', await doc.save());
+    const [only] = await rasterizePdf('scan', '/data/originals/scan.pdf');
+    const image = fs.readFileSync(only.image_path);
+    if (image[0] !== 0xff || image[1] !== 0xd8) throw new Error(`the page was not drawn as a JPEG (${only.image_path})`);
+    if (image.length > 2_500_000) throw new Error(`a scanned A4 page was drawn as ${image.length} bytes`);
+    return { bytes: image.length };
   });
   await step(out, 'many-pages', async () => {
     const doc = await PDFDocument.create();

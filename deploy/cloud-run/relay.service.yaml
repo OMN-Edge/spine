@@ -44,7 +44,6 @@ spec:
             - { name: SPINE_LLM_REGION, value: eu }
             - { name: SPINE_LLM_PROJECT, value: PROJECT_ID }
             - { name: SPINE_LLM_MODEL, value: gemini-3.5-flash }
-            - { name: SPINE_LLM_MODELS, value: "gemini-3.7-flash=Gemini 3.7 Flash,gemini-3.5-flash=Gemini 3.5 Flash" }
             - { name: SPINE_EMBEDDINGS, value: vertex }
             # Plans on: the relay reads the same accounts database as the server (SECURITY.md S-64)
             # - { name: SPINE_BILLING, value: "on" }

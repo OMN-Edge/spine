@@ -322,9 +322,26 @@ try {
   check(await waitFor('recovery kit'), 'and shows the recovery kit');
   await (await p.$('input[type=checkbox]')).click(); await click('Continue');
   check(await waitFor('Timeline', 30000) && !(await text()).includes('Open your records'), 'the records open with the master password just chosen, without asking for it again');
-  check(await waitFor('Explore with sample records'), 'the empty timeline is shown from the device');
-  await click('Explore with sample records');
-  check(await waitFor('Radiografie pulmonară', 120000), 'sample records are written on the device');
+  check(await waitFor('Look around the demo first'), 'the empty timeline is shown from the device, and offers the demo instead of sample records in the account');
+  {
+    // The demo opens in a tab of its own, signed in or not: the invented records are there, and the account is not opened in it.
+    const d = await browser.newPage();
+    await d.goto(`http://localhost:${front}/demo`, { waitUntil: 'networkidle0' });
+    let shown = '';
+    for (let t = 0; t < 120000 && !hasText(shown, 'Radiografie pulmonară'); t += 500) { await wait(500); shown = await d.evaluate(() => document.body.innerText); }
+    check(hasText(shown, 'Radiografie pulmonară') && shown.includes('Back to your records'), 'the demo opened from the account is in its own tab, with a way back to the records');
+    await d.close();
+    await wait(1000);
+    check(!hasText(await text(), 'Radiografie pulmonară'), 'and the account\u2019s own archive is still empty');
+  }
+  // What follows needs records in the account: the sample archive, written through the device's core as the route has always written it.
+  const core = (await p.workers()).find(w => w.url().includes('core.worker'));
+  await core.evaluate(() => self.onmessage({ data: { id: 1e9, type: 'request', method: 'POST', url: '/api/demo', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ language: 'ro' }) } }));
+  // They are written in the background; the timeline is asked again by going to another page of the app and back (no reload, which locks the records).
+  const revisit = () => p.evaluate(async () => { for (const to of ['/upload', '/']) { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); await new Promise(r => setTimeout(r, 300)); } });
+  let samplesIn = false;
+  for (let t = 0; t < 120000 && !samplesIn; t += 3000) { await revisit(); samplesIn = await waitFor('Radiografie pulmonară', 2500); }
+  check(samplesIn, 'sample records are written on the device');
   for (let t = 0; t < (REAL ? 60000 : 4000) && !relay.calls.some(c => c.task === 'embed'); t += 500) await wait(500);
   check(relay.calls.some(c => c.task === 'embed'), 'each document is embedded through the relay, for search by meaning');
   await (await p.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.getAttribute('href')?.startsWith('/documents/')))).asElement().click();
@@ -868,7 +885,7 @@ try {
       await waitFor2('recovery kit');
       await (await q.$('input[type=checkbox]')).click(); await click2('Continue');
       await waitFor2('Timeline', 30000); // the records open with the password just chosen
-      check(await waitFor2('Explore with sample records'), 'a second, empty account is ready on another device');
+      check(await waitFor2('Look around the demo first'), 'a second, empty account is ready on another device');
       await click2('Upload');
       await waitFor2('Drag & drop');
       await (await q.$('input[type=file]')).uploadFile(zipPath);
@@ -1151,7 +1168,7 @@ try {
     await click('Add');
     check(await waitFor('Child', 15000) && (await text()).includes('Open now'), 'another person is added next to the first');
     await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(li => li.innerText.includes('Child'))?.querySelector('button'))).asElement().click();
-    check(await waitFor('Explore with sample records', 30000), "the other person's records start empty, apart from the first person's");
+    check(await waitFor('Look around the demo first', 30000), "the other person's records start empty, apart from the first person's");
     check(!hasText(await text(), 'Radiografie pulmonară'), "and none of the first person's documents are in them");
     check((await text()).includes('Child'), "the page says whose records are open");
     check(!(await text()).includes('Open your records'), 'opening them did not ask for the master password');
@@ -1162,6 +1179,24 @@ try {
     check(await waitFor('Add a person'), 'and from it the page of people');
     await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(li => !li.innerText.includes('Open now'))?.querySelector('button'))).asElement().click();
     check(await waitFor('Radiografie pulmonară', 30000), "the first person's records are back, as they were");
+
+    // A person can be deleted, with everything kept for them: the name is typed to confirm, the password is asked for if it was not typed lately, and the others stay.
+    await openPeople();
+    await type('input[aria-label=Name]', 'Temporary');
+    await click('Add');
+    check(await waitFor('Temporary', 15000), 'a person to delete is added');
+    await p.evaluate(() => [...document.querySelectorAll('li')].find(li => li.innerText.includes('Temporary'))?.querySelectorAll('button').forEach(b => { if (b.innerText.trim() === 'Edit') b.click(); }));
+    check(await waitFor('Delete this person', 5000), 'a person has a Delete button in their edit panel');
+    await click('Delete this person');
+    check(await waitFor('Type Temporary to confirm', 5000), 'which asks for the name to be typed');
+    check(await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Delete for good')?.disabled === true), 'and does not delete before it is');
+    await p.type('[role=alert] input', 'Temporary');
+    await click('Delete for good');
+    for (let t = 0; t < 4000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); break; } await wait(250); }
+    let gone = false;
+    for (let t = 0; t < 45000 && !gone; t += 500) { gone = !(await text()).includes('Temporary') && (await text()).includes('Add a person'); if (!gone) await wait(500); }
+    check(gone, 'the person is deleted, with their records');
+    check(await p.evaluate(() => [...document.querySelectorAll('li')].some(li => li.innerText.includes('Child')) && [...document.querySelectorAll('li')].some(li => li.innerText.includes('Open now'))), 'the others are still there, and one of them is open');
 
     // A child's records carry a birth date, kept sealed with them; without a real date they are refused.
     await openPeople();
@@ -1343,6 +1378,11 @@ try {
       check(listed, 'accepting the invitation works');
       check(sawNotice, 'and the page says whose records are open now, and where to switch');
       check(/only read/.test(await qText()), 'the person is listed as shared by the owner, as someone the guest can only read');
+      // Leaving shared records is asked once: Leave sits beside Open, and a tap that ends the access until the owner invites again must not happen by mistake.
+      await qClick('Leave');
+      check(await qWait('Leave these records?', 5000) && (await qText()).includes('Shared by check@example.com'), 'Leave asks before it ends the access, which is still there');
+      await qClick('Cancel');
+      check(!(await qText()).includes('Leave these records?') && (await qText()).includes('Shared by check@example.com'), 'and cancelling leaves it as it was');
       // Spent: the same code does not work a second time, typed by hand.
       await q.type('input[aria-label="The code"]', inviteCode); await qClick('See the invitation');
       check(await qWait('This invitation cannot be used', 15000), 'the code does not work twice');
@@ -1382,7 +1422,7 @@ try {
     await click('Done');
     // The parent has Alex's records open when the teenager takes them over.
     await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(l => l.innerText.startsWith('Alex Example'))?.querySelector('button'))).asElement().click();
-    check(await waitFor('Explore with sample records', 30000), "the parent opens Alex's records");
+    check(await waitFor('Look around the demo first', 30000), "the parent opens Alex's records");
     {
       const tctx = await browser.createBrowserContext();
       const q = await tctx.newPage();

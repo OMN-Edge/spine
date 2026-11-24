@@ -113,6 +113,8 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
   // The records are the profile's own; for one let in through a grant, its id at the owner's vault and the grant's session carry them.
   const records = view ? view.profileId : profileId;
   currentProfile = profileId;
+  // What a guardian reads in a person's records is charged to the account that holds them (a viewer writes nothing, so asks with their own pass): the pass for the model service comes through the grant (server/src/routes/delegation.ts).
+  useTokenUrl(view && knownProfiles.find(p => p.id === profileId)?.shared?.role !== 'viewer' ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/relay-token` : '/api/relay/token');
   // What was fetched before is read from this device, so a reload brings in only what changed (SECURITY.md M-43). None where the browser has no storage.
   s.useCache(await openSealedCache(profileId), listed);
   trace('starting the core');
@@ -176,8 +178,8 @@ async function rereadPeople(): Promise<void> {
 }
 
 /**
- * The sample archive is made with the build (`scripts/demo-archive.mjs`) and fetched from this origin when the sample is asked for: by the demo with no account, and by an account's
- * own "Explore with sample records". Registered once for the worker, whichever way it is started.
+ * The sample archive is made with the build (`scripts/demo-archive.mjs`) and fetched from this origin when the sample is asked for: by the demo, which has no account (an account
+ * opens it in a tab of its own). Registered once for the worker, whichever way it is started.
  */
 const demoBase = `${import.meta.env?.BASE_URL ?? '/'}demo/clinic/`;
 useDemoSource({

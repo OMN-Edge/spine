@@ -110,7 +110,7 @@ describe('code', () => {
   const TEST_ONLY = new Set([
     'resetEmbedder', 'resetAiReadings', 'resetChatLlm', 'resetParser', 'resetRegroupJobs', 'resetServerClock', 'resetMailer', 'resetFairUse', 'resetCatalog', 'resetWatch', // between tests
     'settleLinking', 'settleSync', 'readUpload', // the same work as the started one, waiting for it
-    'createStore', 'hasStoreFactory', 'currentClockOffset', 'useNodeTools', 'asPlugin', 'SLICE_BUILT', 'SLICE_NEVER', 'isListed', // test setup and contract suites
+    'createStore', 'hasStoreFactory', 'currentClockOffset', 'useNodeTools', 'asPlugin', 'SLICE_BUILT', 'SLICE_NEVER', 'isListed', 'isBlank', // test setup and contract suites
     'base32Decode', 'newRecoveryKey', // pure helpers with their own tests
     'openSync', 'closeSync', 'readSync', // the in-memory filesystem's Node-shaped surface
     'NOTICE_TITLES', // marks strings for the translation dictionaries only

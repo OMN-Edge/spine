@@ -9,6 +9,8 @@ import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
 import { processDueInvoices } from './billing/invoicing/queue.js';
 import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
+import { watchVatCeiling } from './billing/invoicing/ceiling.js';
+import { watchPrices } from './plans/price-watch.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -37,6 +39,10 @@ export const JOBS: Job[] = [
   { name: 'issuing the invoices that are owed', run: () => processDueInvoices() },
   // Sales to consumers in other EU countries against the yearly threshold (docs/billing.md): the operator is told at 70% and 90%.
   { name: 'watching the EU sales threshold', run: () => watchEuThreshold(getAccountsStore()) },
+  // The turnover of the year against the ceiling of art. 310 (395,000 lei) that makes the company a VAT payer: the operator is told at 70%, 90% and when it is reached; nothing once registered.
+  { name: 'watching the ceiling for VAT registration', run: () => watchVatCeiling(getAccountsStore()) },
+  // What the models in use cost on the providers' price pages, against what the estimate uses: proposals for the admin page, and the operator told once of a difference; nothing is applied.
+  { name: 'reading the model prices', run: () => watchPrices(getAccountsStore()) },
   // The estimated AI cost of the month against SPINE_AI_BUDGET_EUR; nothing without it.
   { name: 'watching the AI budget', run: () => watchBudget(getAccountsStore()) },
   // Where the country file is kept in the bucket, once a day; nothing anywhere else.

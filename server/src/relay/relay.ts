@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { UsageRepository } from 'spine-core/store/types.js';
+import { OutputParserException } from '@langchain/core/output_parsers';
 import { mapChatMessagesToStoredMessages, mapStoredMessagesToChatMessages, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { LLM_TASKS, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
@@ -8,7 +9,8 @@ import type { Embedder } from 'spine-core/embedding/types.js';
 import { EMBED_PATH, TASK_PATH, embedRequest, taskRequest, type StreamLine } from 'spine-core/relay/protocol.js';
 import type { RelayGate } from '../plans/gate.js';
 import type { RelayTask } from 'spine-core/billing/plans.js';
-import { verifyToken } from './token.js';
+import { CHECK_PATH, OPERATOR_PASS, verifyToken } from './token.js';
+import { usageOf, type ModelUsage } from '../llm/usage.js';
 
 /**
  * The relay: the one thing between a device and the model provider (docs/relay.md, SECURITY.md M-35). A device cannot hold Spine's
@@ -25,6 +27,8 @@ export interface RelayConfig {
   secret: string;
   /** The address the app is served from, which the browser needs to be told it may call this service. */
   allowedOrigin: string;
+  /** How long a call runs before the connection is kept alive with a space now and then (`holdOpen`); tests set it short. */
+  keepAliveMs?: number;
   /** Calls a user may make a day. */
   dailyCalls: number;
   /** Calls one share may make a day (a recipient's translations and questions): its pass is for `share:<id>`, counted apart from any account. */
@@ -45,6 +49,13 @@ export interface RelayConfig {
   /** The clients for a model id (the default when undefined), or null when that model is not offered. */
   clients: (model: string | undefined) => TaskClients | null;
   embedder: () => Embedder;
+  /**
+   * What the relay answers the operator's page (`POST /v1/check`, the pass of `OPERATOR_PASS` only): with a provider and a model, whether that provider is configured and answers for it;
+   * with `prices`, what its model reads of an excerpt of a price page (`price-reader.ts`); with nothing, what the relay runs now. Absent: the route says it is not there.
+   */
+  operator?: (input: Record<string, unknown> | null) => Promise<Record<string, unknown>>;
+  /** The model a call is made with, given the one the device named (null: none): the one chosen on the admin page stands for the environment's default. Its price is the call's price. */
+  modelUsed?: (named: string | null) => string | null;
   log?: (line: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -62,9 +73,9 @@ export function createRelay(config: RelayConfig) {
   const now = config.now ?? Date.now;
   const log = config.log ?? (() => undefined);
 
-  const reply = (res: ServerResponse, status: number, error: string, code?: string) => {
+  const reply = (res: ServerResponse, status: number, error: string, code?: string, extra: Record<string, unknown> = {}) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    res.end(JSON.stringify(code ? { error, code } : { error }));
+    res.end(JSON.stringify(code ? { error, code, ...extra } : { error }));
   };
 
   /** Counts a call against the user's day; false if there is none left. A demo call counts against its address and against every demo's. */
@@ -95,8 +106,10 @@ export function createRelay(config: RelayConfig) {
    * in the code (protocol.ts): the provider turned the request itself down (a 4xx of its own: `rejected`), or it did not answer or was
    * busy (`unavailable`), which a device tries again later. The provider's status goes in the log, so an operator can tell them apart.
    */
-  const failure = (err: unknown): { status: number; error: string; code: string; provider_status: number | null } => {
+  const failure = (err: unknown): { status: number; error: string; code: string; provider_status: number | null; finish?: string | null } => {
     if (err instanceof LlmBlockedError) return { status: 422, error: 'the model refused these words', code: 'blocked', provider_status: null };
+    // The model answered, but not in a form that could be read (a reply cut off at its token cap, say): asking the same again gives the same, so a device does not wait it out.
+    if (err instanceof OutputParserException) return { status: 502, error: 'the model answered, but not in a form that could be read', code: 'incomplete', provider_status: null, finish: (err as { finish?: string | null }).finish ?? null };
     const provider = providerStatus(err);
     if (provider !== null && provider >= 400 && provider < 500 && provider !== 408 && provider !== 429) {
       return { status: 502, error: 'the model provider turned the request down', code: 'rejected', provider_status: provider };
@@ -106,8 +119,33 @@ export function createRelay(config: RelayConfig) {
   /** A call the device gave up on (the page closed, a reload) is logged as such, not as the provider failing: nginx's 499. */
   const CLOSED = 499;
 
+  /**
+   * Keeps a long call's connection alive. Safari (on a Mac and on an iPhone) drops a request that has received nothing for about a minute
+   * ("The network connection was lost"), and reading a document can take longer: the model answered, the device never heard it, and asked
+   * (and paid) again. So a call still running after a while is answered 200 at once and sent a space now and then, which JSON allows before
+   * the value; the answer, or the failure with its status (`{ error, code, status }`), follows in the body. A call that ends sooner is answered
+   * as it always was. `done` stops it and says whether the headers went.
+   */
+  const holdOpen = (res: ServerResponse): (() => boolean) => {
+    let beats = 0;
+    const timer = setInterval(() => {
+      if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.write(' ');
+      beats++;
+    }, config.keepAliveMs ?? 15_000);
+    return () => { clearInterval(timer); return beats > 0; };
+  };
+  const answer = (res: ServerResponse, body: unknown) => {
+    if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+
+  /** What a call used, as the provider counted it, kept for the plan's cost (`plans/cost.ts`) and the log: numbers only. */
+  interface Used { usage?: ModelUsage }
+  const usageFields = (u?: ModelUsage) => (u ? { tokens_in: u.inputTokens, tokens_out: u.outputTokens, ...(u.finish ? { finish: u.finish } : {}) } : {});
+
   /** Each runner answers whether the call succeeded, which is when it is charged to the plan. */
-  async function runTask(task: LlmTask, req: IncomingMessage, res: ServerResponse, payload: Buffer, started: number): Promise<boolean> {
+  async function runTask(task: LlmTask, req: IncomingMessage, res: ServerResponse, payload: Buffer, started: number, used: Used): Promise<boolean> {
     const parsed = taskRequest.safeParse(safeJson(payload));
     if (!parsed.success) { reply(res, 400, 'not a request this service understands'); return false; }
     const { model, messages, tools, stream } = parsed.data;
@@ -121,19 +159,20 @@ export function createRelay(config: RelayConfig) {
 
     try {
       if (task !== 'agent') {
-        const result = await clients[task].invoke(history, { signal: abort.signal });
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({ result }));
-        log({ ...label, status: 200, bytes_in: payload.length, ms: now() - started });
+        const done = holdOpen(res);
+        const result = await clients[task].invoke(history, { signal: abort.signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; } } }).finally(done);
+        answer(res, { result });
+        log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
         return true;
       }
       const agent = clients.agent as unknown as BaseChatModel & { bindTools?: (t: unknown[]) => BaseChatModel };
       const bound = tools && tools.length > 0 && agent.bindTools ? agent.bindTools(tools) : agent;
       if (!stream) {
-        const message = (await bound.invoke(history, { signal: abort.signal })) as AIMessage;
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({ message: mapChatMessagesToStoredMessages([message])[0] }));
-        log({ ...label, status: 200, bytes_in: payload.length, ms: now() - started });
+        const done = holdOpen(res);
+        const message = (await bound.invoke(history, { signal: abort.signal }).finally(done)) as AIMessage;
+        used.usage = usageOf(message) ?? undefined;
+        answer(res, { message: mapChatMessagesToStoredMessages([message])[0] });
+        log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
         return true;
       }
       // Streamed: one JSON line a piece. Once the status is sent, a failure can only be said in a line.
@@ -142,6 +181,8 @@ export function createRelay(config: RelayConfig) {
       let fromProvider: number | null = null;
       try {
         for await (const chunk of await bound.stream(history, { signal: abort.signal })) {
+          const reported = usageOf(chunk);
+          if (reported) used.usage = reported;
           const line: StreamLine = { chunk: { content: chunk.content, tool_call_chunks: (chunk as { tool_call_chunks?: unknown[] }).tool_call_chunks, additional_kwargs: chunk.additional_kwargs, response_metadata: chunk.response_metadata, usage_metadata: (chunk as { usage_metadata?: unknown }).usage_metadata, id: chunk.id } };
           res.write(`${JSON.stringify(line)}\n`);
         }
@@ -152,12 +193,17 @@ export function createRelay(config: RelayConfig) {
         if (!abort.signal.aborted) res.write(`${JSON.stringify({ error: f.error, code: f.code } satisfies StreamLine)}\n`);
       }
       res.end();
-      log({ ...label, status, ...(fromProvider !== null ? { provider_status: fromProvider } : {}), bytes_in: payload.length, ms: now() - started });
+      log({ ...label, status, ...(fromProvider !== null ? { provider_status: fromProvider } : {}), ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
       return status === 200;
     } catch (err) {
       const f = failure(err);
-      if (!res.headersSent) reply(res, f.status, f.error, f.code); else res.end();
-      log({ ...label, status: abort.signal.aborted ? CLOSED : f.status, ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
+      // Headers already sent: a kept-alive call (its failure goes in the body, with the status it would have had) or a stream (which says it in its last line).
+      // For an answer that did not parse, why it ended (a reply cut at its token cap is not made whole by asking again: a device does not).
+      const why = f.finish ? { finish: f.finish } : {};
+      if (!res.headersSent) reply(res, f.status, f.error, f.code, why);
+      else if (res.getHeader('content-type') === 'application/json') res.end(JSON.stringify({ error: f.error, code: f.code, status: f.status, ...why }));
+      else res.end();
+      log({ ...label, status: abort.signal.aborted ? CLOSED : f.status, ...(f.code === 'incomplete' ? { code: f.code, finish: f.finish ?? null } : {}), ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
       return false;
     }
   }
@@ -181,6 +227,22 @@ export function createRelay(config: RelayConfig) {
     }
   }
 
+  /** The operator's page asks what the relay runs, or whether a provider is set up for a model: only with its own pass, and nothing is counted. */
+  async function handleOperator(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ''))?.[1];
+    const who = bearer ? verifyToken(config.secret, bearer, now()) : null;
+    if (!who || who.userId !== OPERATOR_PASS || !config.operator) return reply(res, who ? 403 : 401, 'not for this pass');
+    // An excerpt of a price page is the largest thing asked: a few thousand characters.
+    const payload = await body(req, 64 * 1024);
+    if (!payload) return reply(res, 413, 'too large');
+    const input = safeJson(payload);
+    const asked = input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).length > 0 ? (input as Record<string, unknown>) : null;
+    const answer = await config.operator(asked).catch(() => null);
+    if (!answer) return reply(res, 500, 'the relay could not check');
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(answer));
+  }
+
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = now();
     res.setHeader('access-control-allow-origin', config.allowedOrigin);
@@ -190,12 +252,13 @@ export function createRelay(config: RelayConfig) {
     res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     res.setHeader('referrer-policy', 'no-referrer');
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'authorization, content-type, x-spine-work, x-spine-pages', 'access-control-max-age': '600' });
+      res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'authorization, content-type, x-spine-work, x-spine-pages, x-spine-reads', 'access-control-max-age': '600' });
       return void res.end();
     }
     if (req.method === 'GET' && req.url === '/healthz') return reply(res, 200, 'ok');
 
     const path = (req.url ?? '').split('?', 1)[0];
+    if (req.method === 'POST' && path === CHECK_PATH) return handleOperator(req, res);
     const task = TASK_PATH.exec(path)?.[1];
     const isEmbed = path === EMBED_PATH;
     if (req.method !== 'POST' || (!isEmbed && !(task && (LLM_TASKS as readonly string[]).includes(task)))) return reply(res, 404, 'not a call this service makes');
@@ -214,12 +277,18 @@ export function createRelay(config: RelayConfig) {
     // A share's pass is given to whoever holds its link, so it runs only what a recipient does: reading, translating, asking and searching
     // (S-48). Turned away before it is counted, so a refused call does not use the share's day.
     if (who.userId.startsWith('share:') && !SHARE_TASKS.has(relayTask)) return refuse(403, 'a share’s pass does not run this call', 'task_not_for_share');
+    // The server's own pass for the operator's page runs no task: it asks `/v1/check` and nothing else.
+    if (who.userId === OPERATOR_PASS) return refuse(403, 'this pass does not run this call', 'task_not_for_operator');
     // A demo reads uploads and nothing else (S-49).
     if (who.userId.startsWith('demo:') && !DEMO_TASKS.has(relayTask)) return refuse(403, 'a demo’s pass does not run this call', 'task_not_for_demo');
     // A request over what this kind of pass needs is turned away before it is counted, when its length is known.
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > bodyLimit(who.userId)) return refuse(413, 'too large', 'too_large');
-    if (!(await spend(who.userId))) return refuse(429, 'the daily allowance of model calls is used up');
+    // With plans on, an account's own calls are limited by what its plan gives (the pages, then the hidden ceiling in euros of what the model cost: plans/gate.ts), not by
+    // a count of calls: the small calls around reading are not pages, and a big zip used the day's count with the plan's pages left. A share link and a demo have no plan, so
+    // their daily counts stay.
+    const planned = !!config.gate && !who.userId.startsWith('share:') && !who.userId.startsWith('demo:');
+    if (!planned && !(await spend(who.userId))) return refuse(429, 'the daily allowance of model calls is used up');
     // What the device says about the call for the plan's counts (plans/gate.ts): a random id for the piece of work it belongs to, how many pages
     // it covers. Shapes are checked; none is logged.
     const asked = String(req.headers['x-spine-work'] ?? '');
@@ -227,6 +296,7 @@ export function createRelay(config: RelayConfig) {
     const call = {
       work: /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : null,
       pages: Number.isInteger(pagesSaid) && pagesSaid >= 1 && pagesSaid <= 1000 ? pagesSaid : null,
+      reads: readsOf(String(req.headers['x-spine-reads'] ?? '')),
     };
     const refusal = await config.gate?.admit(who.userId, relayTask, call);
     if (refusal) return refuse(refusal.status, refusal.error, refusal.code);
@@ -235,9 +305,34 @@ export function createRelay(config: RelayConfig) {
     if (!payload) return reply(res, 413, 'too large');
     // What was written back, for the estimate of what the call cost (the relay keeps no content, so a count of bytes is what it has).
     const wrote = req.socket.bytesWritten;
-    const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started);
-    if (ok) await config.gate?.settle(who.userId, relayTask, payload.length, { ...call, outBytes: req.socket.bytesWritten - wrote }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
+    const used: Used = {};
+    const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started, used);
+    if (ok) await config.gate?.settle(who.userId, relayTask, payload.length, { ...call, outBytes: req.socket.bytesWritten - wrote, model: (config.modelUsed ?? (m => m))(modelOf(payload)), usage: used.usage ? { inputTokens: used.usage.inputTokens, outputTokens: used.usage.outputTokens } : undefined }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
   };
+}
+
+/** The model a request names, or null for the default: the price of the call is the price of that model. */
+function modelOf(payload: Buffer): string | null {
+  const model = (safeJson(payload) as { model?: unknown } | null)?.model;
+  return typeof model === 'string' && model.length <= 200 ? model : null;
+}
+
+/**
+ * The pages a call reads, as the device says: `<upload>:<pages>`, the upload's id and the page numbers as ranges ("1-3,5"). A page is charged to the plan once for an upload,
+ * however many times it is read again (a tab ended by a phone, a file started over), and a deliberate re-read names a new upload key, so it is charged. Anything that does not
+ * fit this shape is ignored, and the call is counted as it was before.
+ */
+export function readsOf(header: string): { upload: string; pages: number[] } | null {
+  const m = /^([A-Za-z0-9_.-]{8,80}):(\d{1,4}(?:-\d{1,4})?(?:,\d{1,4}(?:-\d{1,4})?){0,200})$/.exec(header);
+  if (!m) return null;
+  const pages = new Set<number>();
+  for (const part of m[2]!.split(',')) {
+    const [from, to = from] = part.split('-').map(Number) as [number, number?];
+    if (!(from >= 1) || !(to! >= from) || to! - from > 1000) return null;
+    for (let n = from; n <= to!; n++) pages.add(n);
+    if (pages.size > 1000) return null;
+  }
+  return { upload: m[1]!, pages: [...pages] };
 }
 
 function safeJson(payload: Buffer): unknown {

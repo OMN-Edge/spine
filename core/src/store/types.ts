@@ -175,6 +175,8 @@ export interface UserRecord {
   email_second_factor: number;
   /** The language the account's mail and screens start in (one of `SUPPORTED_LANGUAGES`), or null until one is chosen or taken from the browser at sign-up. */
   language: string | null;
+  /** The IANA time zone the account's browser reports, so a mail can say a time in it; null until a signed-in page has told it. */
+  time_zone?: string | null;
   created_at: string;
   health_consent_at: string | null;
   health_consent_version: string | null;
@@ -254,6 +256,8 @@ export interface UserRepository {
   setEmailSecondFactor(id: string, on: boolean): Promise<void>;
   /** The account's language (the caller has checked it is a supported one); null clears it. */
   setLanguage(id: string, language: string | null): Promise<void>;
+  /** The time zone a mail writes times in (an IANA name, checked by the route), or null. */
+  setTimeZone(id: string, timeZone: string | null): Promise<void>;
   createToken(token: NewUserToken): Promise<void>;
   /**
    * Spends a token and returns whose it was, or null if it is unknown, the wrong
@@ -1267,6 +1271,13 @@ export interface UsageRepository {
   aiUsedMany(userId: string, periods: string[]): Promise<number>;
   /** Whether the account has already been counted for this random id (a chat question), without counting it. */
   seen(userId: string, key: string): Promise<boolean>;
+  /**
+   * Claims a piece of the account's work (a waiting upload, by its id) for one of its devices until `until`: granted when nobody holds it, the holder's
+   * claim ran out (`until` before `now`), or the device already holds it (a renewal). Atomic. Answers whether `device` holds it now.
+   */
+  claimWork(userId: string, workId: string, device: string, until: string, now: string): Promise<boolean>;
+  /** Lets go of a claim the device holds; one another device holds is left alone. Claims that ran out a day ago are forgotten. */
+  releaseWork(userId: string, workId: string, device: string, now: string): Promise<void>;
   /** Notes the id at `at` and answers whether it is new (true) or was there already; ids older than two days are forgotten. Atomic. */
   see(userId: string, key: string, at: string): Promise<boolean>;
 }

@@ -88,11 +88,11 @@ describe('the dashboard', () => {
     // Never shown to the marketing role or to anyone not signed in.
     expect((await get()).statusCode).toBe(401);
     expect((await get(asMarketing)).statusCode).toBe(403);
-    expect((await put(asMarketing, 'premium.monthly.messages', 5)).statusCode).toBe(403);
+    expect((await put(asMarketing, 'premium.monthly.euros', 5)).statusCode).toBe(403);
     const row = (res: { json: () => { sections: Array<{ rows: Array<{ path: string; value: number; source: string }> }> } }, path: string) => res.json().sections.flatMap(s => s.rows).find(r => r.path === path)!;
-    expect(row(await get(asAdmin), 'premium.monthly.messages')).toMatchObject({ value: 600, source: 'file or default' });
+    expect(row(await get(asAdmin), 'premium.monthly.euros')).toMatchObject({ value: 20, source: 'file or default' });
     // Bounds: a value that exists, a number, inside its range.
-    for (const [path, value] of [['premium.monthly.nothing', 5], ['nobody.monthly.messages', 5], ['premium.monthly.messages', -1], ['premium.monthly.messages', 'many'], ['watch.fractionOfCeiling', 2], ['premium.monthly.readingMultiple', 1000], ['__proto__.x', 1], [42, 1]] as Array<[unknown, unknown]>) {
+    for (const [path, value] of [['premium.monthly.nothing', 5], ['nobody.monthly.euros', 5], ['premium.monthly.euros', -1], ['premium.monthly.euros', 'many'], ['watch.fractionOfCeiling', 2], ['premium.monthly.euros', 1_000_000], ['__proto__.x', 1], [42, 1]] as Array<[unknown, unknown]>) {
       expect((await put(asAdmin, path, value)).statusCode, String(path)).toBe(400);
     }
     // A change binds the relay at once on this instance, with no file.
@@ -117,13 +117,13 @@ describe('the dashboard', () => {
     const change = (url: string, payload: object, headers: Record<string, string> = {}) => app.inject({ method: 'PUT', url, headers: { cookie: asAdmin, ...headers }, payload });
     // From another site, with the cookie: refused before anything is looked at.
     expect((await change('/api/admin/settings', { key: 'target.accounts', value: 10 }, { 'sec-fetch-site': 'cross-site' })).statusCode).toBe(403);
-    expect((await change('/api/admin/fair-use', { path: 'premium.monthly.messages', value: 1 }, { origin: 'https://evil.example', host: 'spine.example' })).statusCode).toBe(403);
+    expect((await change('/api/admin/fair-use', { path: 'premium.monthly.euros', value: 1 }, { origin: 'https://evil.example', host: 'spine.example' })).statusCode).toBe(403);
     // A session whose password was typed more than ten minutes ago is asked for it again.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 11 * 60_000);
     try {
       await store().sessions.touch((await store().users.findByEmail(ADMIN))!.id, (await store().sessions.list((await store().users.findByEmail(ADMIN))!.id))[0]!.id, new Date().toISOString());
-      for (const [url, payload] of [['/api/admin/settings', { key: 'target.accounts', value: 10 }], ['/api/admin/fair-use', { path: 'premium.monthly.messages', value: 1 }]] as const) {
+      for (const [url, payload] of [['/api/admin/settings', { key: 'target.accounts', value: 10 }], ['/api/admin/fair-use', { path: 'premium.monthly.euros', value: 1 }]] as const) {
         const res = await change(url, payload);
         expect(res.statusCode, url).toBe(403);
         expect(res.json(), url).toMatchObject({ code: 'reauth_required' });

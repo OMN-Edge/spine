@@ -103,14 +103,15 @@ export async function groupPages(features: PageFeatures[], sim: number[][], judg
     if (verdict.coherent) {
       const order = toIndices(verdict.order);
       settled.push({
-        pages: order.length === cluster.length ? order : readingOrder(cluster, features),
+        pages: readingOrder(cluster, features, order),
         status: verdict.confidence >= CONFIDENT ? 'validated' : 'uncertain', confidence: verdict.confidence, title: verdict.title, reason: verdict.reason,
       });
       continue;
     }
     // The model divided them: its division replaces the clustering's. Each part with several pages is its own group.
     for (const part of verdict.groups.map(toIndices)) {
-      if (part.length >= 2) settled.push({ pages: readingOrder(part, features), status: 'validated', confidence: verdict.confidence, title: null, reason: verdict.reason });
+      // The verdict's reason says why the cluster was divided, not why this part holds together: shown under the part it would contradict it.
+      if (part.length >= 2) settled.push({ pages: readingOrder(part, features, part), status: 'validated', confidence: verdict.confidence, title: null, reason: '' });
       else for (const i of part) alone.add(i);
     }
   }
@@ -126,7 +127,7 @@ export async function groupPages(features: PageFeatures[], sim: number[][], judg
     const verdict = await ask([...target.pages, page]);
     if (verdict?.coherent && verdict.confidence >= CONFIDENT) {
       const order = toIndices(verdict.order);
-      target.pages = order.length === target.pages.length + 1 ? order : readingOrder([...target.pages, page], features);
+      target.pages = readingOrder([...target.pages, page], features, order);
       target.confidence = Math.min(target.confidence, verdict.confidence);
       alone.delete(page);
     }

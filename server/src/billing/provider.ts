@@ -19,7 +19,7 @@ export function withdrawalConsent(lang: ReturnType<typeof recipientLanguage>): s
 
 
 const presentation: Presentation = {
-  returnUrl: () => publicUrl('/account'),
+  returnUrl: (where, bought) => (where === 'done' ? publicUrl(`/checkout/done?bought=${encodeURIComponent(bought ?? 'plan')}`) : where === 'back' ? publicUrl('/plans') : publicUrl('/account')),
   checkoutWords: language => {
     const lang = recipientLanguage({ email: '', language });
     return { consent: withdrawalConsent(lang), locale: lang !== 'en' || language === 'en' ? lang : null };

@@ -6,7 +6,8 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { topupLeft } from '../plans/addons.js';
 import { createRelayGate } from '../plans/gate.js';
-import { INSTANCE, instanceCostKey } from '../plans/cost.js';
+import { fairUseOf } from '../plans/fair-use.js';
+import { INSTANCE, costKey, instanceCostKey, poolCostKey } from '../plans/cost.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 
@@ -104,9 +105,11 @@ describe('seats in a shared plan', () => {
       await gate.settle(member.id, 'extraction', 10 * 1024);
       const month = new Date().toISOString().slice(0, 7);
       // The plan's pool is the payer's, and the member's own meter is the member's; the payer’s own is untouched.
-      expect(await store().usage.aiUsed(payer.id, `pool:${month}`)).toBe(100 + 125 * 10);
-      expect(await store().usage.aiUsed(member.id, month)).toBe(100 + 125 * 10);
-      expect(await store().usage.aiUsed(payer.id, month)).toBe(0);
+      // What the call cost is the member's own, and the household's, held under the payer: the plan's one ceiling in euros is the household's.
+      const cost = (await store().usage.aiUsed(member.id, costKey('reading', month)));
+      expect(cost).toBeGreaterThan(0);
+      expect(await store().usage.aiUsed(payer.id, poolCostKey(month))).toBe(cost);
+      expect(await store().usage.aiUsed(payer.id, costKey('reading', month))).toBe(0);
       // Every call's estimated cost is also added to one count for the whole instance, which the monthly ceiling on sign-ups reads (signup-caps.test.ts).
       const before = await store().usage.aiUsed(INSTANCE, instanceCostKey(month));
       await gate.settle(member.id, 'extraction', 10 * 1024);
@@ -180,8 +183,24 @@ describe('seats in a shared plan', () => {
       const gate = createRelayGate(() => store());
       const month = new Date().toISOString().slice(0, 7);
       await gate.settle('share:share-seat-meter', 'translation', 2048);
-      expect(await store().usage.aiUsed(member.id, `${month}:translation`)).toBe(330);
-      expect(await store().usage.aiUsed(payer.id, `pool:${month}:translation`)).toBe(330);
+      const cost = await store().usage.aiUsed(member.id, costKey('translation', month));
+      expect(cost).toBeGreaterThan(0);
+      expect(await store().usage.aiUsed(payer.id, poolCostKey(month))).toBe(cost);
+    });
+
+    it('holds the household to the plan’s one ceiling in euros of what its AI cost, every account of it alike', async () => {
+      on();
+      const payer = await account('family');
+      const member = await account();
+      await join(payer, member);
+      const gate = createRelayGate(() => store());
+      const month = new Date().toISOString().slice(0, 7);
+      const ceiling = Math.round(fairUseOf('family').monthly.euros * 1e6);
+      await store().usage.aiAdd(payer.id, poolCostKey(month), ceiling - 1000);
+      expect(await gate.admit(member.id, 'extraction', { pages: 1 })).toBeNull();
+      await store().usage.aiAdd(payer.id, poolCostKey(month), 1000);
+      for (const who of [member, payer]) expect(await gate.admit(who.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'fair_use' });
+      expect(await gate.admit(member.id, 'chat')).toMatchObject({ code: 'fair_use' });
     });
 
     it('shares storage over the accounts, and leaves share links to each: what one has left is what the others did not take', async () => {

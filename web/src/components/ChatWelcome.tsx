@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HELP_TOPICS, START_TOPICS, helpTopic } from 'spine-core/help';
-import { api, demoLanguageOf } from '../api';
-import { announceChange, useOnDataChanged } from '../dataChanged';
+import { api } from '../api';
+import { useOnDataChanged } from '../dataChanged';
 import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
 
@@ -24,33 +24,16 @@ export function ChatWelcome({ suggestions, onAsk, onHelp, onLeave, busy }: {
   onLeave: () => void;
   busy: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const guide = useGuide();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  // Sample records already added (from the timeline, say) are not offered again.
+  // An account that took the sample records in before they moved to the demo has records to ask about.
   const [samplesIn, setSamplesIn] = useState(false);
   const greeting = !!guide?.state && showsGreeting(guide.isDone('welcome'), guide.state.progress.uploads, samplesIn);
   const readSamples = () => { api.demo.state().then(s => setSamplesIn(s.loaded)).catch(() => undefined); };
   useEffect(readSamples, []);
   useOnDataChanged(readSamples);
   const finish = () => guide?.done('welcome');
-
-  const samples = async () => {
-    setLoading(true); setError('');
-    try {
-      const state = await api.demo.state();
-      if (!state.loaded) await api.demo.load(demoLanguageOf(lang));
-      announceChange();
-      finish();
-      navigate('/');
-      onLeave();
-    } catch {
-      setError(t('The sample records could not be added. Try again.'));
-    }
-    setLoading(false);
-  };
 
   const topics = (
     <div className="flex flex-wrap gap-2">
@@ -70,9 +53,8 @@ export function ChatWelcome({ suggestions, onAsk, onHelp, onLeave, busy }: {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => { finish(); navigate('/upload'); onLeave(); }} className="rounded-full bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700">{t('Add a document')}</button>
-          <button type="button" onClick={() => void samples()} disabled={loading} className="rounded-full border border-brand-200 bg-brand-50 px-3.5 py-1.5 text-xs font-medium text-brand-700 transition hover:bg-brand-100 disabled:opacity-50">{loading ? t('Setting up…') : t('Look around with sample records')}</button>
+          <a href="/demo" target="_blank" rel="noopener" className="rounded-full border border-brand-200 bg-brand-50 px-3.5 py-1.5 text-xs font-medium text-brand-700 transition hover:bg-brand-100">{t('Look around the demo')}</a>
         </div>
-        {error && <p className="text-xs text-red-600" role="alert">{error}</p>}
         <p className="pt-1 text-xs text-gray-500">{t('Or ask how it works:')}</p>
         {topics}
       </div>

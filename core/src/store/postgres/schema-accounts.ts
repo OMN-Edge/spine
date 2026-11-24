@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
   email_recovery INTEGER NOT NULL DEFAULT 1,
   email_second_factor INTEGER NOT NULL DEFAULT 0,
   language TEXT,
+  time_zone TEXT,
   created_at TEXT NOT NULL,
   health_consent_at TEXT,
   health_consent_version TEXT,
@@ -136,6 +137,7 @@ ALTER TABLE vault_keys ADD COLUMN IF NOT EXISTS reset_verifier TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_recovery INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_second_factor INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS time_zone TEXT;
 
 CREATE TABLE IF NOT EXISTS vault_objects (
   user_id TEXT NOT NULL REFERENCES users(id),
@@ -309,6 +311,16 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawal_open ON withdrawal_requests(user_id) WHERE state = 'requested';
 
 -- AI processing an account has used in a period ('trial', or 'YYYY-MM'), in thousandths of a page. Only a number, never what was read.
+-- Which of an account's devices is reading a waiting upload, until when (SECURITY.md M-55): an upload's id and a device's random id, nothing of what is
+-- in it. A device claims one before reading it and lets it go after, so two devices open on one account do not both read it and pay twice.
+CREATE TABLE IF NOT EXISTS work_claims (
+  user_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  device TEXT NOT NULL,
+  until TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_id)
+);
+
 CREATE TABLE IF NOT EXISTS ai_usage (
   user_id TEXT NOT NULL,
   period TEXT NOT NULL,

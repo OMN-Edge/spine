@@ -28,7 +28,7 @@ export type Body =
   | { kind: 'sickleave'; fields: Array<[string, string]>; code: string; days: string; series: string }
   | { kind: 'invoice'; title: string; fields: Array<[string, string]>; lines: Array<[string, string, string]>; total: string };
 
-export interface Page { provider: Provider; patient: Patient; date: string; doctor: { name: string; role: string; code: string } | null; body: Body; scan?: boolean; docNo: string }
+export interface Page { provider: Provider; patient: Patient; date: string; doctor: { name: string; role: string; code: string } | null; body: Body; scan?: boolean; docNo: string; /** false leaves "pag. k/n" off the footer, as many real letters do. */ pageMarks?: boolean }
 
 type Doc = InstanceType<typeof PDFDocument>;
 const W = 595.28, H = 841.89, M = 44;
@@ -55,7 +55,7 @@ function logo(doc: Doc, p: Provider, x: number, y: number, size: number, onDark:
   doc.restore();
 }
 
-function letterhead(doc: Doc, p: Provider, docNo: string, page: number, pages: number) {
+function letterhead(doc: Doc, p: Provider, docNo: string, page: number, pages: number, marks = true) {
   const dark = p.logo !== 'plain';
   if (p.key === 'cabinet') {
     // a family doctor's plain header: name in the accent colour, a thin rule, contact on the right
@@ -71,7 +71,7 @@ function letterhead(doc: Doc, p: Provider, docNo: string, page: number, pages: n
     doc.rect(0, 92, W, 4).fill(p.tint);
     doc.font('R').fontSize(8).fillColor('#555').text(`${p.address} · ${p.contact}`, M, 102);
   }
-  doc.font('R').fontSize(8).fillColor('#777').text(`${docNo}  ·  pag. ${page}/${pages}`, W - M - 200, H - 30, { width: 200, align: 'right' });
+  doc.font('R').fontSize(8).fillColor('#777').text(marks ? `${docNo}  ·  pag. ${page}/${pages}` : docNo, W - M - 200, H - 30, { width: 200, align: 'right' });
   doc.moveTo(M, H - 38).lineTo(W - M, H - 38).lineWidth(0.5).stroke('#bbbbbb');
   doc.font('R').fontSize(7.5).fillColor('#888').text(`${p.name} · ${p.address}`, M, H - 30, { width: W - 2 * M - 210 });
 }
@@ -226,7 +226,7 @@ function draw(doc: Doc, page: Page) {
       doc.font('R').fontSize(7.5).fillColor('#777').text(`${page.docNo}  ·  ${p.name}`, M, H - 52);
       continue;
     }
-    letterhead(doc, p, page.docNo, pg, total);
+    letterhead(doc, p, page.docNo, pg, total, page.pageMarks !== false);
     let y = 122;
     if (body.kind === 'discharge') {
       if (pg === 1) { doc.font('B').fontSize(15).fillColor('#111').text(body.title, M, y); y += 26; y = patientBox(doc, p, patient, body.fields, y); }

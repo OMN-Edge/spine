@@ -86,6 +86,30 @@ describe('validating with the model', () => {
     // Everything in one cluster, as a loose threshold would make it; the model says how it really divides.
     const { groups } = await groupPages(f, similarityMatrix(f), truthful(), { threshold: -0.9, maxGroup: 20 });
     expect(groups.map(g => g.pages.map(i => pages[i].id).sort().join('')).sort()).toEqual(['a1a2a3', 'd1d2', 'r1r2']);
+    // The model's reason says why the cluster was divided; under one of its parts it would say the pages are different documents.
+    expect(groups.map(g => g.reason)).not.toContain('different documents');
+  });
+
+  it('keeps the order the model reads a part in when its pages carry no "page k of n", and the pages\' own numbers when they do', async () => {
+    // Two letters with no page numbers on them, shuffled: L1 page 2 comes before page 1 in the upload.
+    const LETTER = (who: string, part: string) => text([`Clinica Exemplu Scrisoare medicala ${who}`, part]);
+    const mixed = [
+      { id: 'x2', raw_text: LETTER('cardiologie', 'Recomandari: continua tratamentul, control peste 6 luni.') },
+      { id: 'y1', raw_text: LETTER('urologie', 'Motivul prezentarii: colica renala dreapta.') },
+      { id: 'x1', raw_text: LETTER('cardiologie', 'Motivul prezentarii: control dupa externare.') },
+      { id: 'y2', raw_text: LETTER('urologie', 'Concluzii: litiaza renala, hidratare.') },
+    ].map((p, i) => ({ ...p, page_number: i + 1 }));
+    const f = mixed.map(featuresOf);
+    const label = (id: string) => `P${mixed.find(p => p.id === id)!.page_number}`;
+    // The model divides everything into the two letters, each in the order to read it.
+    const judge: Judge = async given => (given.length > 2
+      ? { coherent: false, confidence: 0.9, groups: [[label('x1'), label('x2')], [label('y1'), label('y2')]], order: [], title: null, reason: 'two letters' }
+      : { coherent: true, confidence: 0.9, groups: [], order: given.map(g => g.id), title: null, reason: 'one letter' });
+    const { groups } = await groupPages(f, similarityMatrix(f), judge, { threshold: -0.9, maxGroup: 20 });
+    expect(groups.map(g => g.pages.map(i => mixed[i].id))).toContainEqual(['x1', 'x2']);
+    // With "Pagina k din n" on every page, those numbers win over any order given.
+    const lab = [LAB(3), LAB(1), LAB(2)].map((raw_text, i) => featuresOf({ id: `l${i}`, page_number: i + 1, raw_text }));
+    expect(readingOrder([0, 1, 2], lab, [0, 1, 2])).toEqual([1, 2, 0]);
   });
 
   it('marks a group unchecked when the model gives no verdict or the budget is spent, and never invents one', async () => {

@@ -5,8 +5,11 @@ import { api, ApiError, type AdminDashboard } from '../api';
 import { useAuth } from '../auth';
 import AdminAccounts from '../components/AdminAccounts';
 import AdminDashboardView from '../components/AdminDashboard';
+import AdminChecklistView from '../components/AdminChecklist';
 import AdminSettings from '../components/AdminSettings';
 import AdminFairUse from '../components/AdminFairUse';
+import AdminAi from '../components/AdminAi';
+import AdminCodes from '../components/AdminCodes';
 import AdminInvoices from '../components/AdminInvoices';
 import AdminSeller from '../components/AdminSeller';
 import AdminInvoiceExport from '../components/AdminInvoiceExport';
@@ -22,7 +25,7 @@ import { LogoMark } from '../components/Logo';
 
 /**
  * The operator's pages, `/admin` and the ones under it, apart from the app: no records and no menu of the app's, only the numbers (`server/src/dashboard.ts`) and what the
- * operator decides, in a menu of its own: the overview, the subscriptions (and the withdrawals), the invoices (and the e-Factura link), the accounts waiting for approval and the settings.
+ * operator decides, in a menu of its own: the overview (with the checklist of setup steps left and what needs the operator now), the subscriptions (and the withdrawals), the invoices (and the e-Factura link), the accounts waiting for approval and the settings.
  * It signs in as everything else does and comes back here. Who may see it is the server's to say (`SPINE_ADMIN_EMAILS`, and `SPINE_MARKETING_EMAILS` for
  * the numbers); anyone else is told it is not for them and sees nothing. It is not linked from anywhere and is kept out of search (`robots.txt`).
  */
@@ -35,8 +38,10 @@ export default function Admin() {
     { to: '/admin', label: t('Overview') },
     { to: '/admin/subscriptions', label: t('Subscriptions') },
     { to: '/admin/products', label: t('Products') },
+    { to: '/admin/codes', label: t('Codes') },
     { to: '/admin/invoices', label: t('Invoices') },
     { to: '/admin/accounts', label: t('Accounts') },
+    { to: '/admin/ai', label: t('AI') },
     { to: '/admin/settings', label: t('Settings') },
   ];
   const [data, setData] = useState<AdminDashboard | null>(null);
@@ -88,11 +93,13 @@ export default function Admin() {
         {state === 'failed' && <p className="text-red-700">{t('Could not load the numbers.')}</p>}
         {state === 'ok' && data && (
           <Routes>
-            <Route index element={<AdminDashboardView data={data} />} />
+            <Route index element={<div className="space-y-12"><AdminChecklistView /><AdminDashboardView data={data} /></div>} />
             <Route path="subscriptions" element={<><AdminSubscriptions /><div className="mt-14"><AdminWithdrawals /></div></>} />
             <Route path="products" element={<AdminCatalog />} />
+            <Route path="codes" element={<AdminCodes />} />
             <Route path="invoices" element={<><AdminInvoices /><div className="mt-14"><AdminInvoiceExport /></div><div className="mt-14"><AdminSeller /></div><div className="mt-14"><AdminVat /></div><div className="mt-14"><AdminEfactura /></div></>} />
             <Route path="accounts" element={<AdminAccounts />} />
+            <Route path="ai" element={<AdminAi />} />
             <Route path="settings" element={<><AdminSettings onChanged={() => void reload()} /><div className="mt-14"><AdminFairUse /></div></>} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>

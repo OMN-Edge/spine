@@ -22,5 +22,11 @@ export const NOT_SET_ASIDE = `NOT (
  */
 export const UPLOAD_CONFIRMED = `EXISTS (SELECT 1 FROM source_files sf WHERE sf.id = d.source_file_id AND sf.user_id = d.user_id AND sf.grouping_confirmed = 1)`;
 
-/** What every listing of the owner's documents means by "shown": not set aside, and its upload's grouping confirmed. */
-export const VISIBLE = `(${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED})`;
+/**
+ * A document nothing has been read from and nobody has titled is blank: it is not shown until it is read (or titled by hand). A document read before and read again after an edit keeps its title and stays.
+ * The upload and regrouping screens ask for blank ones anyway (`includeUnconfirmed`).
+ */
+export const NOT_BLANK = `(d.needs_reading = 0 OR (d.title IS NOT NULL AND TRIM(d.title) <> ''))`;
+
+/** What every listing of the owner's documents means by "shown": not set aside, its upload's grouping confirmed, and not blank. */
+export const VISIBLE = `(${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED} AND ${NOT_BLANK})`;

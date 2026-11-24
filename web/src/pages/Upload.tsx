@@ -17,8 +17,10 @@ import { useFormat } from '../format';
 import type { I18n } from '../i18n';
 import { useAuth } from '../auth';
 import GuideTip from '../components/GuideTip';
+import { requestUpgrade } from '../billing';
+import KeepOpen from '../components/KeepOpen';
 
-interface UploadResult {
+export interface UploadResult {
   id?: string;
   status?: string;
   skipped?: boolean;
@@ -36,6 +38,18 @@ interface ZipSummary {
   accepted?: number;
   duplicates: number;
   refused?: number;
+}
+
+/**
+ * What a batch of answers asks of the page: the uploads to follow, and the files left out because they were already in the archive, which are said in a
+ * line and never drawn as a card (a card for something that was not uploaded is gone at the next load). A zip says it for its own files.
+ */
+export function outcomeOf(results: UploadResult[]): { followed: UploadResult[]; known: Array<string | null> } {
+  const zipped = results.some(r => r.zip);
+  return {
+    followed: results.filter(r => !r.zip && !r.skipped && !!r.id),
+    known: zipped ? [] : results.filter(r => r.skipped && r.reason === 'duplicate').map(r => r.filename ?? null),
+  };
 }
 
 /** Why a file was not added, for the reasons the server gives. */
@@ -62,12 +76,14 @@ interface JobState {
   groupingConfirmed?: boolean;
   /** Its documents are being read, after which the grouping is confirmed (a one-page upload is read without asking). */
   reading?: boolean;
+  /** How many of its documents have been read, while they are being read. */
+  readingProgress?: { read: number; documents: number } | null;
   /** It, or documents of it, wait for the reading service and are read by themselves later. */
   waiting?: ModelWaiting | null;
 }
 
 /** A row for an upload the server already knows about. */
-function fromHistory(upload: UploadSummary): JobState {
+export function fromHistory(upload: UploadSummary): JobState {
   const finished = upload.status === 'done' || upload.status === 'error';
   return {
     key: upload.id,
@@ -81,6 +97,9 @@ function fromHistory(upload: UploadSummary): JobState {
     hiddenDocuments: upload.hidden_documents ?? 0,
     groupingConfirmed: upload.grouping_confirmed ?? true,
     waiting: upload.waiting ?? null,
+    // Drawn just after the grouping was confirmed, it is being read: not a question, and not asked again while the first poll is on its way.
+    reading: !!upload.reading_now,
+    readingProgress: upload.reading_progress ?? null,
   };
 }
 
@@ -129,8 +148,16 @@ const pagesOf = (doc: UploadDocument, t: I18n['t']) =>
   pageRef(doc.page_start, doc.page_end, t);
 
 /** An upload read and cut into documents that is waiting for the owner to confirm the cut. */
-const needsGrouping = (job: JobState): boolean =>
+export const needsGrouping = (job: JobState): boolean =>
   job.status === 'done' && !job.reading && job.groupingConfirmed === false && (job.documents.length > 0 || !!job.hiddenDocuments);
+
+/** Its documents are being read, or wait to be (the grouping is confirmed and some are not read yet): the upload is not done until they are, whatever else the server's status says of its pages. */
+export const beingRead = (job: JobState): boolean =>
+  job.status === 'done' && job.groupingConfirmed !== false && (!!job.reading || job.documents.some(d => d.needs_reading));
+const shownStatus = (job: JobState): string => (beingRead(job) ? 'processing' : job.status);
+/** The bar of a row being read says how many of its documents are read; otherwise the server's progress. */
+const shownProgress = (job: JobState): number =>
+  beingRead(job) && job.readingProgress && job.readingProgress.documents > 0 ? Math.round((job.readingProgress.read / job.readingProgress.documents) * 100) : job.progress;
 
 function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The first upload waiting for its grouping: where the Get started list leads. */ anchor?: boolean; onRetry: () => void; onDeleted: () => void }) {
   const i18n = useI18n();
@@ -144,8 +171,8 @@ function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The
     <div id={anchor ? 'grouping' : undefined} className="bg-white border border-gray-200 rounded-lg px-4 py-3 scroll-mt-24">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium text-gray-900 truncate">{heading(job, i18n, titleOf)}</p>
-        <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full font-medium ${CHIP[job.status] ?? 'bg-brand-100 text-brand-700'}`}>
-          {t(STATUS_NAME[job.status] ?? job.status)}
+        <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full font-medium ${CHIP[shownStatus(job)] ?? 'bg-brand-100 text-brand-700'}`}>
+          {t(STATUS_NAME[shownStatus(job)] ?? shownStatus(job))}
         </span>
       </div>
       {(job.documents.length > 0 || !!job.hiddenDocuments) && (
@@ -177,7 +204,7 @@ function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The
           )}
         </ul>
       )}
-      {job.status === 'done' && job.reading && <p className="mt-1 text-xs text-gray-400">{t('Reading document…')}</p>}
+      {job.status === 'done' && job.reading && <p role="status" className="mt-1 text-xs text-gray-400">{job.readingProgress && job.readingProgress.documents > 1 ? t('Reading documents: {read} of {n}', { read: job.readingProgress.read, n: job.readingProgress.documents }) : t('Reading document…')}</p>}
       {needsGrouping(job) && (
         <div role="status" className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>{t('Check how the pages were grouped. These documents stay out of your timeline, search and shares until you confirm it.')}</span>
@@ -186,8 +213,14 @@ function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The
       )}
       {job.waiting && <ModelWaitNote waiting={job.waiting} className="mt-2" />}
       {job.documents.length === 0 && !job.waiting && <p className="text-xs text-gray-400 mt-0.5">{job.step}</p>}
-      {job.status === 'error' && <p className="text-xs text-red-500 mt-1">{t(FAILURE_TEXT[failureKind(job.error)])}</p>}
-      {(job.documents.length > 0 || !!job.hiddenDocuments || job.status === 'done' || job.status === 'error') && (
+      {job.status === 'error' && (
+        <p className="text-xs text-red-500 mt-1">
+          {t(FAILURE_TEXT[failureKind(job.error)])}
+          {/* A plan that keeps no more pages, or whose reading is used up: the plan that gives more, and what it costs now, in one press. */}
+          {(failureKind(job.error) === 'plan' || failureKind(job.error) === 'allowance') && <> <button type="button" onClick={() => requestUpgrade({ need: failureKind(job.error) === 'plan' ? 'pages' : 'reading' })} className="font-medium underline">{t('See the plan that gives more')}</button></>}
+        </p>
+      )}
+      {(job.documents.length > 0 || !!job.hiddenDocuments || job.status === 'done' || job.status === 'error' || !!job.waiting) && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           {job.status === 'error' && (
             <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{t('Try again')}</button>
@@ -198,7 +231,7 @@ function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The
           {(job.documents.length > 0 || !!job.hiddenDocuments) && (
             <Link to={`/uploads/${job.fileId}`} className="text-brand-600 hover:underline">{t('Pages and grouping')}</Link>
           )}
-          {(job.status === 'done' || job.status === 'error') && (
+          {(job.status === 'done' || job.status === 'error' || !!job.waiting) && (
             <DeleteUpload fileId={job.fileId} documents={job.documents.length} onDeleted={onDeleted} />
           )}
         </div>
@@ -247,6 +280,8 @@ export default function Upload() {
   useEffect(countOwn, [countOwn]);
   const [dragging, setDragging] = useState(false);
   const [jobs, setJobs] = useState<JobState[]>([]);
+  // Files just chosen, and whether they are still being kept on this device: the bar that asks to keep Spine open until they are saved (`KeepOpen`).
+  const [chosen, setChosen] = useState<{ files: number; keeping: boolean }>({ files: 0, keeping: false });
   // The Get started list leads to the first upload waiting for its grouping (`#grouping`); the page scrolls there once the uploads are listed.
   const firstWaiting = jobs.find(needsGrouping);
   const { hash, state: locationState } = useLocation();
@@ -258,6 +293,8 @@ export default function Upload() {
   }, [hash, firstWaiting]);
   // Files the server would not take, by name.
   const [refused, setRefused] = useState<Array<{ name: string; reason: string }>>([]);
+  // Files that were already in the archive: said in a line, not drawn as a card that goes away at the next load. A zip says it for its own files.
+  const [skippedAsKnown, setSkippedAsKnown] = useState<Array<string | null>>([]);
   // What each zip turned out to be.
   const [zips, setZips] = useState<ZipSummary[]>([]);
   // The rows of the last drop or zip, counted together in one block (batch.ts).
@@ -285,7 +322,7 @@ export default function Upload() {
     const interval = setInterval(async () => {
       try {
         const s = await api.sourceFiles.status(fileId);
-        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, waiting: s.waiting ?? null });
+        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null });
         // Followed until the documents have been read too, so a grouping confirmed by that is not left asking; and while it waits for the
         // reading service, so the row changes when that is over.
         const open = openWhenRead.current === fileId ? documentToOpen(s) : null;
@@ -331,26 +368,19 @@ export default function Upload() {
     const zipped = results.flatMap(r => (r.zip ? [r.zip] : []));
     setRefused(prev => (replace ? refusals : [...prev, ...refusals]));
     setZips(prev => (replace ? zipped : [...prev, ...zipped]));
+    const { followed, known } = outcomeOf(results);
+    setSkippedAsKnown(prev => (replace ? known : [...prev, ...known]));
 
-    results.forEach((r, i) => {
+    followed.forEach((r, i) => {
       const key = `${Date.now()}-${i}`;
-      if (r.zip) return;
-      if (r.skipped && r.existing_id) {
-        newJobs.push({ key, fileId: r.existing_id, status: 'duplicate', progress: 100, step: 'skipped (duplicate)', documents: [] });
-        // Name it by what is already in the archive.
-        api.sourceFiles.status(r.existing_id)
-          .then(s => update(key, { documents: s.documents ?? [] }))
-          .catch(() => {});
-      } else if (r.id) {
-        newJobs.push({ key, fileId: r.id, status: 'processing', progress: 0, step: 'queued', documents: [] });
-        pollStatus(key, r.id);
-      }
+      newJobs.push({ key, fileId: r.id!, status: 'processing', progress: 0, step: 'queued', documents: [] });
+      pollStatus(key, r.id!);
     });
 
     if (replace) setBatchKeys(newJobs.map(j => j.key));
     setJobs(prev => [...newJobs.reverse(), ...prev]);
     countOwn();
-  }, [pollStatus, update, t, countOwn]);
+  }, [pollStatus, t, countOwn]);
 
   // Pictures are scanned first: the page found, its corners moved if need be, then saved as one document (pages/Scan.tsx); which ones is
   // scan/route.ts's to say. Whatever else was chosen goes as it always did. The demo has no scanning, so its pictures go as they are.
@@ -359,7 +389,16 @@ export default function Upload() {
     const routed = demo ? { scan: [], upload: files } : await routeFiles(files);
     const photoFiles = routed.scan;
     const others = routed.upload;
-    if (others.length > 0) handleResults(await api.sourceFiles.upload(others));
+    if (others.length > 0) {
+      // A zip is many files: what the bar counts is what it holds once it is opened, so it says files while it works and is right once it answered.
+      setChosen({ files: others.length, keeping: true });
+      try {
+        const results = (await api.sourceFiles.upload(others)) as UploadResult[];
+        const kept = results.filter(r => 'id' in r && !!(r as { id?: string }).id).length;
+        setChosen({ files: Math.max(kept, others.length === 1 ? 1 : 0), keeping: false });
+        handleResults(results);
+      } catch (err) { setChosen({ files: 0, keeping: false }); throw err; }
+    }
     if (photoFiles.length > 0) navigate('/scan', { state: { files: photoFiles } });
   }, [demo, handleResults, navigate]);
 
@@ -373,6 +412,7 @@ export default function Upload() {
     <div className="max-w-2xl mx-auto">
       <h1 className="mb-6 font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Upload')}</h1>
 
+      {!demo && <KeepOpen files={chosen.files} keeping={chosen.keeping} />}
       {demo && demoUploads && <DemoUploadNotice limits={demoUploads} used={ownUploads} agreed={demoAgreed} agree={agreeDemo} />}
       {!(demo && (!demoAgreed || (demoUploads && ownUploads >= demoUploads.uploads))) && (<>
 
@@ -429,6 +469,14 @@ export default function Upload() {
                 : t('{name}: {accepted} added, {duplicates} already in your archive, {refused} skipped.', { name: z.filename ?? 'ZIP', accepted: z.accepted ?? 0, duplicates: z.duplicates, refused: z.refused ?? 0 })}
             </p>
           ))}
+        </div>
+      )}
+
+      {skippedAsKnown.length > 0 && (
+        <div role="status" className="mt-4 bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-900">
+          {skippedAsKnown.length === 1 && skippedAsKnown[0]
+            ? t('{name} was skipped: it is already in your archive.', { name: skippedAsKnown[0] })
+            : tn(skippedAsKnown.length, '{n} file was skipped: it is already in your archive.', '{n} files were skipped: they are already in your archive.')}
         </div>
       )}
 
@@ -495,9 +543,9 @@ export default function Upload() {
           <SpineLog
             items={jobs.map(job => ({
               id: job.key,
-              state: STATE[job.status] ?? 'working',
-              progress: job.progress,
-              label: `${heading(job, i18n)}: ${t(STATUS_NAME[job.status] ?? job.status)}`,
+              state: STATE[shownStatus(job)] ?? 'working',
+              progress: shownProgress(job),
+              label: `${heading(job, i18n)}: ${t(STATUS_NAME[shownStatus(job)] ?? shownStatus(job))}`,
               children: <UploadRow job={job} anchor={job.key === firstWaiting?.key} onRetry={() => retry(job)} onDeleted={() => setJobs(prev => prev.filter(j => j.fileId !== job.fileId))} />,
             }))}
           />

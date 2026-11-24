@@ -81,7 +81,7 @@ export function standInClients(results: Partial<Record<LlmTask, unknown>> = {}):
   for (const task of Object.values(buildTaskSpecs(loadLlmConfig({})))) {
     clients[task.name] = task.name === 'agent'
       ? new StandInAgent(calls) as unknown as TaskClients['agent']
-      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); return results[task.name] ?? (task.name === 'translation' ? translatedCardWords(input) : null) ?? valueFor(task.jsonSchema); });
+      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' ? translatedCardWords(input) : null) ?? valueFor(task.jsonSchema); });
   }
   return { clients, calls };
 }

@@ -4,7 +4,7 @@ import { getMailer } from '../mail/index.js';
 import { issueToken, MIN_SECRET_LENGTH } from '../relay/token.js';
 
 /** How long a pass to the relay lasts: long enough for a reading to finish, short enough that a stolen one is nearly useless. */
-const PASS_MS = 10 * 60 * 1000;
+export const PASS_MS = 10 * 60 * 1000;
 
 /**
  * Settings the device takes from the server: how the model calls are made, which features are on, and where the relay is. Only these

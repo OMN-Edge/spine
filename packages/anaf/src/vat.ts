@@ -49,3 +49,10 @@ export function vatTreatment(country: string, onDate: string, settings: VatSetti
   const home = EU_VAT_RATES.RO!;
   return { percent: c === 'RO' || !settings.oss ? home : EU_VAT_RATES[c]!, zeroVat: { category: 'O' } };
 }
+
+/**
+ * The ceiling of art. 310 alin. (1) of the Fiscal Code, in lei: a company whose yearly turnover (the operations whose place is Romania) stays under it may stay unregistered for VAT; reaching it,
+ * it must apply for registration (alin. (6)), and the invoice that takes it over carries VAT. 395,000 lei from 1 September 2025 (OG 22/2025; it was 300,000), read in ANAF's notes: the consolidated text
+ * was not read (`.workspace/legal/LEDGER.md`, 3.1), so this is the one place to mend it if the accountant says otherwise.
+ */
+export const VAT_CEILING_LEI = 395_000;

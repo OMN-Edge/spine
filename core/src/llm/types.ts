@@ -9,7 +9,15 @@ import type { SupportedLanguage } from '../languages.js';
  * work (a chat question, a document's translation into a language), so the plan counts the work once; `pages` is how many pages the call reads or
  * translates. Neither is a word of what is sent, and the relay does not log them.
  */
-export interface CallMeta { work?: string; pages?: number }
+export interface CallMeta {
+  work?: string;
+  pages?: number;
+  /**
+   * The pages of an upload the call reads (`upload` is a key for the reading, not a file's name): the plan charges a page once for each key, so a file read again after a
+   * crash costs nothing more, while a read the owner asks for again names a new key and is charged. Page numbers are the upload's own.
+   */
+  reads?: { upload: string; pages: number[] };
+}
 
 /**
  * The LLM interface. Stateless, single-turn calls — no chaining, no agent loop,
@@ -28,7 +36,8 @@ export interface ChatLlm {
   /** `knownTests`: canonical test names already in the archive, so the same test is named the same way. */
   /** `ownerNotes`: what the owner wrote on the document, as context (never as a source of values). */
   /** `pages`: how many pages the text covers, which the plan counts (`CallMeta`). */
-  extractFields(documentText: string, knownTests?: string[], knownTags?: string[], ownerNotes?: string | null, pages?: number): Promise<ExtractionResult>;
+  /** `reads`: which pages of which reading they are, so the plan charges each once (`CallMeta`). */
+  extractFields(documentText: string, knownTests?: string[], knownTags?: string[], ownerNotes?: string | null, pages?: number, reads?: CallMeta['reads']): Promise<ExtractionResult>;
   /**
    * Read one page image: the text on it and where. **This is the only call that
    * sends an image off the host** (SECURITY.md M-7), so it is reached only through
@@ -36,7 +45,7 @@ export interface ChatLlm {
    * Null if the model's answer could not be used.
    */
   /** `thinking`: let the model think before it answers (slower and dearer; for handwriting and dense pages). */
-  readPage(imagePath: string, options?: { thinking?: boolean }): Promise<PageReading | null>;
+  readPage(imagePath: string, options?: { thinking?: boolean; reads?: CallMeta['reads'] }): Promise<PageReading | null>;
   /**
    * Read the doctors' names, specialties and professional codes off signature stamps: small images cut
    * from a document's last page, never a whole page. **The second call that sends an image off the host**

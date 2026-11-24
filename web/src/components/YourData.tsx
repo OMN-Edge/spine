@@ -7,6 +7,7 @@ import { buttonClass, inputClass, Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useBilling } from '../billing';
 import { downloadFromDevice } from '../core/client';
+import Working from './Working';
 
 type Capabilities = Awaited<ReturnType<typeof api.sourceFiles.capabilities>>;
 
@@ -23,6 +24,8 @@ export default function YourData() {
   const [wipeConfirm, setWipeConfirm] = useState('');
   const [wipeError, setWipeError] = useState('');
   const [busy, setBusy] = useState(false);
+  // What the covering screen says while the request runs (the password may be asked for first, and the answer takes a moment).
+  const [erasing, setErasing] = useState<'records' | 'account'>('records');
   const [error, setError] = useState('');
   useEffect(() => { api.sourceFiles.capabilities().then(setCaps).catch(() => undefined); }, []);
 
@@ -34,13 +37,26 @@ export default function YourData() {
     await downloadFromDevice('/api/export', 'spine-export.zip');
   };
 
+  /** The password, if it has not been typed lately, asked for before anything covers the screen: the erase routes ask for it, and its dialog must be seen. */
+  const typedLately = async (): Promise<boolean> => {
+    try {
+      const { fresh } = await api.auth.reauthStatus();
+      return fresh || (await askForPassword());
+    } catch { return false; }
+  };
+
   const remove = async () => {
     setError('');
-    try { await api.account.remove(confirm); setAuthenticated(false); } catch (err) { setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
+    if (!(await typedLately())) return;
+    setErasing('account');
+    setBusy(true);
+    try { await api.account.remove(confirm); setAuthenticated(false); } catch (err) { setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); } finally { setBusy(false); }
   };
 
   const wipe = async () => {
     setWipeError('');
+    if (!(await typedLately())) return;
+    setErasing('records');
     setBusy(true);
     // Every device is signed out, this one too; the next sign-in is with the same password, to an empty archive.
     try { await api.account.wipe(wipeConfirm); setAuthenticated(false); } catch (err) { setWipeError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); } finally { setBusy(false); }
@@ -90,7 +106,8 @@ export default function YourData() {
       {billing?.enabled && billing.seat === 'organizer' && <p className="text-xs text-gray-600 mb-2">{t('If other accounts hold a seat in your plan, their seats end when this account is deleted.')}</p>}
       <input value={confirm} onChange={e => setConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />
       {error && <Notice kind="error">{error}</Notice>}
-      <button type="button" onClick={remove} disabled={!typed(confirm)} className={`${buttonClass} bg-red-700 hover:bg-red-800 disabled:opacity-50`}>{t('Delete my account')}</button>
+      <button type="button" onClick={remove} disabled={!typed(confirm) || busy} className={`${buttonClass} bg-red-700 hover:bg-red-800 disabled:opacity-50`}>{t('Delete my account')}</button>
+      {busy && <Working text={erasing === 'account' ? t('Deleting your account…') : t('Erasing your records…')} />}
     </section>
   );
 }

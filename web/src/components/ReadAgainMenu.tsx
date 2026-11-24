@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { type Page } from '../api';
 import { useAiReading } from './AiReading';
-import ModelPicker, { useModels } from './ModelPicker';
 import { loadReading, whereTo } from './aiTarget';
 import { useI18n } from '../i18n';
 
@@ -13,8 +12,7 @@ import { useI18n } from '../i18n';
  *     it with this server's settings (the text layer, then OCR, then a model for what is left, depending on
  *     how it is set up). The grouping is kept. Useful after an update, when the pages are grouped right and
  *     only the reading and the details should be redone.
- * Either one then extracts the document's details again. Choosing one opens a panel with what it will do
- * and a model picker; nothing runs until it is confirmed. A fragment, not a block: it sits in a row with
+ * Either one then extracts the document's details again. Choosing one opens a panel with what it will do; nothing runs until it is confirmed. The model is the operator's choice (the AI page of the admin), not the person's. A fragment, not a block: it sits in a row with
  * the Review button and its panel takes a line of its own.
  */
 type Action = 'page' | 'document';
@@ -34,9 +32,7 @@ export default function ReadAgainMenu({
   // Which page of this document is in view (the first is 1), not its number in the file.
   const position = Math.max(1, pages.findIndex(p => p.id === page?.id) + 1);
   const { target, busy, start } = useAiReading();
-  const models = useModels();
   const [reading, setReading] = useState<Reading>(null);
-  const [model, setModel] = useState<string | undefined>(undefined);
   const [thinking, setThinking] = useState(false);
   const [menu, setMenu] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
@@ -55,8 +51,7 @@ export default function ReadAgainMenu({
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
   }, [menu]);
 
-  const chosenEndpoint = models.find(m => m.id === model)?.endpoint;
-  const where = target ? (chosenEndpoint ? whereTo({ provider: target.provider, endpoint: chosenEndpoint }) : whereTo(target)) : '';
+  const where = target ? whereTo(target) : '';
 
   /** What reading the whole document does on this server, in the words of how it is set up. */
   const wholeDocument = () => {
@@ -78,8 +73,8 @@ export default function ReadAgainMenu({
   const confirm = async () => {
     setError('');
     try {
-      if (action === 'page' && page) await start([page.id], model, 'model', thinking);
-      else if (action === 'document') await start(pages.map(p => p.id), model, 'configured');
+      if (action === 'page' && page) await start([page.id], 'model', thinking);
+      else if (action === 'document') await start(pages.map(p => p.id), 'configured');
       setAction(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('Could not start'));
@@ -126,7 +121,6 @@ export default function ReadAgainMenu({
               : wholeDocument()}
           </p>
           <p className="mt-1 text-xs text-gray-500">{replaces}</p>
-          <ModelPicker models={models} value={model} onChange={setModel} />
           {action === 'page' && (
             <label className="mt-3 flex items-start gap-2 text-sm text-gray-700">
               <input type="checkbox" checked={thinking} onChange={e => setThinking(e.target.checked)} className="mt-0.5" />

@@ -13,7 +13,7 @@ export const SPINE_PRODUCTS: ProductTemplate[] = [
   { id: 'essential', ...subscription, name: 'Spine Essential' },
   { id: 'family', ...subscription, name: 'Spine Family' },
   { id: 'founding', periods: ['year'], currencies: [CURRENCY], name: 'Spine Premium, founding price', required: true },
-  { id: 'page_topup', periods: ['once'], currencies: [CURRENCY], name: '250 more pages' },
+  { id: 'page_topup', periods: ['once'], currencies: [CURRENCY], name: '100 more pages' },
 ];
 
 /** What the prefix of the provider's keys is, so Spine's products and prices are found again there and nothing else is touched. */

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { isSupportedLanguage } from 'spine-core/languages.js';
+import { isTimeZone } from '../mail/when.js';
 import { deleteAccount, wipeAccount } from '../identity/index.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { currentOperator } from '../operator.js';
@@ -57,6 +58,15 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     if (language !== null && !isSupportedLanguage(language)) return reply.status(400).send({ error: 'language must be a supported language code, or null' });
     await getAccountsStore().users.setLanguage(req.userId, language);
     return reply.send({ ok: true, language });
+  });
+
+  // The time zone the browser reports, so a mail says a time as the reader's clock does (a new sign-in at 16:05, not 14:05 UTC). Not a
+  // security setting either; anything Intl does not know as a zone is refused, and null clears it.
+  app.put<{ Body: { time_zone?: unknown } }>('/api/account/time-zone', { preHandler: [requireAuth, app.rateLimit({ max: 30, timeWindow: '10 minutes' })] }, async (req, reply) => {
+    const zone = req.body?.time_zone;
+    if (zone !== null && !isTimeZone(zone)) return reply.status(400).send({ error: 'time_zone must be an IANA time zone, or null' });
+    await getAccountsStore().users.setTimeZone(req.userId, zone);
+    return reply.send({ ok: true, time_zone: zone });
   });
 
   // Leaving (GDPR Art. 17, FR-EXP-02): the account, its records and the files, at once. Asks for the password again and for the

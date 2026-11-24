@@ -85,7 +85,7 @@ export type UploadOutcome =
  * A file that has just been written to `filePath` becomes an upload, or is refused and removed: only what can be
  * read is kept, and a copy of one already held is not. Shared by a file sent on its own and one found in a zip.
  */
-export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null }): Promise<UploadOutcome> {
+export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null }, options: { /** Kept but not read yet: the caller starts it (a zip's files, once all are saved). */ hold?: boolean } = {}): Promise<UploadOutcome> {
   const store = getStore();
   // A HEIC photo, a Word document or a text file is made into a JPEG or a PDF first; the file kept is the converted one,
   // the checksum stays that of what was sent so a repeat is still recognised.
@@ -134,7 +134,7 @@ export async function acceptFile(userId: string, file: { id: string; path: strin
     checksum: file.checksum,
     chatConversationId: file.chatConversationId ?? null,
   });
-  startIngestionJob(file.id, userId);
+  if (!options.hold) startIngestionJob(file.id, userId);
   return { id: file.id, status: 'processing' };
 }
 

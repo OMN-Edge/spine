@@ -43,11 +43,12 @@ describe('an upload cannot make the server write more than it will keep', () => 
 });
 
 describe('a zip full of files does not start them all at once', () => {
-  it('works on a few at a time and the rest wait', async () => {
+  it('works on one at a time and the rest wait', async () => {
     let running = 0; let peak = 0;
     const work = () => runQueued(async () => { running += 1; peak = Math.max(peak, running); await new Promise(r => setTimeout(r, 15)); running -= 1; });
     await Promise.all(Array.from({ length: 12 }, work));
-    expect(peak).toBeLessThanOrEqual(2);
+    // One: on a phone two at once ended the tab, and every file started over at the next load.
+    expect(peak).toBe(1);
     expect(running).toBe(0);
   });
 });

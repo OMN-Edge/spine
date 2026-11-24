@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { LastPersonError, removePerson, type RemovalDeps } from './profiles';
+import type { Person } from './core/client';
+
+/**
+ * Removing a person: their records are opened first so the share links and the emergency card they made are ended, the access of anyone let in is ended, another
+ * person's records are opened, and only then is everything kept for them erased, the person last. A failure on the way leaves the person as they were.
+ */
+const person = (id: string, shared = false): Person => ({ id, name: id, ...(shared ? { shared: { owner: 'o@example.test', role: 'guardian' as const } } : {}) }) as Person;
+
+function fake(over: Partial<RemovalDeps> = {}, current = 'a') {
+  const calls: string[] = [];
+  const deps: RemovalDeps = {
+    people: async () => ({ profiles: [person('a'), person('b'), person('c'), person('grant:x', true)], current }),
+    open: async (id, force) => { calls.push(`open ${id}${force ? ' forced' : ''}`); },
+    links: async () => [{ id: 'l1', revoked: false }, { id: 'l2', revoked: true }],
+    revokeLink: async id => { calls.push(`revoke link ${id}`); },
+    takeDownCard: async () => { calls.push('card down'); },
+    grants: async () => [{ id: 'g1', profile_id: 'b', state: 'active' }, { id: 'g2', profile_id: 'c', state: 'active' }, { id: 'g3', profile_id: 'b', state: 'revoked' }],
+    endGrant: async id => { calls.push(`end grant ${id}`); },
+    erase: async id => { calls.push(`erase ${id}`); },
+    reload: async () => { calls.push('reload'); },
+    ...over,
+  };
+  return { deps, calls };
+}
+
+describe('removing a person', () => {
+  it('opens them, ends their links, card and access, opens another, and only then erases them', async () => {
+    const { deps, calls } = fake();
+    await removePerson('b', deps);
+    expect(calls).toEqual(['open b', 'revoke link l1', 'card down', 'end grant g1', 'open a forced', 'erase b', 'reload']);
+  });
+
+  it('does not open them again when they are open already, and goes to another person (not one let in) afterwards', async () => {
+    const { deps, calls } = fake({}, 'a');
+    await removePerson('a', deps);
+    expect(calls[0]).toBe('revoke link l1');
+    expect(calls).toContain('open b forced');
+    expect(calls).not.toContain('open grant:x forced');
+  });
+
+  it('never removes the only person the account keeps, or one it does not keep', async () => {
+    const only = fake({ people: async () => ({ profiles: [person('a'), person('grant:x', true)], current: 'a' }) });
+    await expect(removePerson('a', only.deps)).rejects.toBeInstanceOf(LastPersonError);
+    await expect(removePerson('grant:x', only.deps)).rejects.toBeInstanceOf(LastPersonError);
+    expect(only.calls).toEqual([]);
+  });
+
+  it('erases nothing when ending a link or an access fails, and goes on with the card down even if it was not up', async () => {
+    const failing = fake({ revokeLink: async () => { throw new Error('offline'); } });
+    await expect(removePerson('b', failing.deps)).rejects.toThrow('offline');
+    expect(failing.calls.some(c => c.startsWith('erase'))).toBe(false);
+    const ending = fake({ endGrant: async () => { throw new Error('offline'); }, takeDownCard: async () => { throw new Error('no card'); } });
+    await expect(removePerson('b', ending.deps)).rejects.toThrow('offline');
+    expect(ending.calls.some(c => c.startsWith('erase'))).toBe(false);
+  });
+
+  it('stops before anything is ended when their records could not be opened (changes not saved yet)', async () => {
+    const { deps, calls } = fake({ open: async () => { throw new Error('some changes are not saved yet'); } });
+    await expect(removePerson('b', deps)).rejects.toThrow('not saved');
+    expect(calls).toEqual([]);
+  });
+});

@@ -1,7 +1,7 @@
 import { LIFETIMES } from '../lifetimes';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { planRefusal } from '../billing';
+import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, type Document, type ShareLinkChange, type ShareLinkDetail as Detail, type ShareLinkEvent } from '../api';
 import { useChat } from '../components/ChatProvider';
 import ShareRequestCard from '../components/ShareRequestCard';
@@ -71,6 +71,9 @@ export default function ShareLinkDetail() {
     } catch (err) {
       const plan = planRefusal(err);
       setError(plan ? t(plan) : err instanceof Error ? err.message : t('Could not save'));
+      // What the plan does not give is offered at once, with the plan that gives it and what it costs now.
+      const need = planNeed(err);
+      if (need) requestUpgrade({ need });
     } finally {
       setBusy(false);
     }

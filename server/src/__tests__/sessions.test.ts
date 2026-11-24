@@ -239,7 +239,8 @@ describe('telling the owner', () => {
     expect(sent.map(m => m.subject)).toEqual(['A security setting on your account changed']);
     expect(sent[0].text).toMatch(/password was changed/i);
     for (const m of sent) {
-      expect(`${m.subject} ${m.text}`).not.toMatch(/document|record|diagnos|result|medical|health|doctor|scan/i);
+      // The mail's own words; the footer every mail ends with says that no record is ever in one.
+      expect(`${m.subject} ${m.text.split('\n--\n')[0]}`).not.toMatch(/document|record|diagnos|result|medical|health|doctor|scan/i);
     }
   });
 

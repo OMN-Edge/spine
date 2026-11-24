@@ -12,6 +12,8 @@ import { type SessionData } from '../identity/index.js';
 import { OBJECT_ID, readObject, removeObject, writeObject } from '../vault-files.js';
 import { sealed } from '../vault-keys.js';
 import { tellDates } from './reminders.js';
+import { PASS_MS, relaySettings } from './relay.js';
+import { issueToken } from '../relay/token.js';
 import { deleteObject, getObject, listObjects, putObject, type ObjectReq, type ObjectScope } from './vault.js';
 
 /**
@@ -194,6 +196,18 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
     return deleteObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+  });
+
+  // The pass to the relay for reading in this profile: in the name of the account that holds the profile, so what is read here is charged to the owner's plan and
+  // ceiling, never to the one let in (a guardian who also has records of their own keeps their own pages for those). Only a grant that may write reads; a viewer's does not.
+  // The pass lasts minutes, so a grant ended or paused stops the charging at the next one.
+  app.get<{ Params: { grant: string } }>('/api/delegated/:grant/relay-token', { preHandler: gate }, async (req, reply) => {
+    const s = await scopeOf(req);
+    if (!s || !s.scope.write) return reply.status(404).send({ error: 'not found' });
+    const settings = relaySettings();
+    if (!settings) return reply.status(503).send({ error: 'this instance has no relay for model calls', code: 'no_relay' });
+    const { token, expiresAt } = issueToken(settings.secret, s.ownerId, PASS_MS);
+    return reply.header('Cache-Control', 'no-store').send({ token, expires_at: expiresAt });
   });
 
   // A guardian's device, or the person's own, tells the dates of the reminders of that profile, which are the owner's to be mailed (SECURITY.md M-53).

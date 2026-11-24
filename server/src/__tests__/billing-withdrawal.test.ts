@@ -124,7 +124,7 @@ describe('withdrawing from a purchase', () => {
     expect(await store().billing.withdrawal(id)).toMatchObject({ state: 'refunded', refunded_minor: 499 });
     const accepted = sent.find(m => m.subject === 'Your withdrawal was accepted');
     expect(accepted?.to).toBe(b.email);
-    expect(accepted?.text).toContain('4.99 EUR');
+    expect(accepted?.text).toContain('€4.99');
     // Decided: a second decision is refused.
     expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund' } })).statusCode).toBe(409);
 

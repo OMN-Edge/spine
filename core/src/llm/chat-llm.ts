@@ -53,8 +53,10 @@ async function invokeValidated<T>(
       // degrade as for a schema failure. Anything else (auth, network, a 5xx) is a real failure and
       // propagates. The message is not logged: it quotes the reply, which can hold document text.
       if (!(err instanceof OutputParserException)) throw err;
-      logger.warn('llm response was not valid JSON', { task, provider: config.provider, model: config.model, attempt });
-      if (attempt === UNPARSEABLE_ATTEMPTS) return null;
+      // A reply that ended at its token cap is cut off, and the same ask is cut off at the same place: asking again would only spend the minutes again.
+      const cut = /max_?tokens|length/i.test(String((err as { finish?: unknown }).finish ?? ''));
+      logger.warn('llm response was not valid JSON', { task, provider: config.provider, model: config.model, attempt, ...(cut ? { cutOff: true } : {}) });
+      if (cut || attempt === UNPARSEABLE_ATTEMPTS) return null;
     }
   }
   const parsed = schema.safeParse(raw);
@@ -91,7 +93,7 @@ async function pageForModel(imagePath: string): Promise<{ mime: string; data: st
     return { mime: 'image/jpeg', data: jpeg.toString('base64') };
   } catch (err) {
     logger.warn('a page could not be shrunk for the model; sending it as stored', { error: err instanceof Error ? err.message : String(err) });
-    return { mime: 'image/png', data: (await fileSystem().readFile(imagePath)).toString('base64') };
+    return { mime: /\.jpe?g$/i.test(imagePath) ? 'image/jpeg' : 'image/png', data: (await fileSystem().readFile(imagePath)).toString('base64') };
   }
 }
 
@@ -112,7 +114,7 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       return validated ?? CONTINUATION_FALLBACK;
     },
 
-    async extractFields(documentText, knownTests = [], knownTags = [], ownerNotes = null, pages): Promise<ExtractionResult> {
+    async extractFields(documentText, knownTests = [], knownTags = [], ownerNotes = null, pages, reads): Promise<ExtractionResult> {
       const validated = await invokeValidated(
         clients,
         config,
@@ -120,7 +122,7 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
         'extraction',
         buildExtractionPrompt(documentText, knownTests, knownTags, ownerNotes),
         TASK_SCHEMAS.extraction,
-        pages ? { pages } : undefined,
+        pages || reads ? { ...(pages ? { pages } : {}), ...(reads ? { reads } : {}) } : undefined,
       );
 
       return validated ?? EXTRACTION_FALLBACK;
@@ -226,7 +228,7 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       });
 
       const validated = await invokeValidated(
-        clients, config, log, options?.thinking ? 'pageThinking' : 'page', [message], TASK_SCHEMAS.page,
+        clients, config, log, options?.thinking ? 'pageThinking' : 'page', [message], TASK_SCHEMAS.page, options?.reads ? { reads: options.reads } : undefined,
       );
       if (!validated) return null;
 

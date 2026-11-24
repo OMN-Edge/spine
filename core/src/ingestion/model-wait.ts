@@ -14,7 +14,7 @@ export interface ModelWaiting {
   retry_at: string;
 }
 
-const plans = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> }>();
+const plans = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout>; again: () => void; reason: ModelWait['reason'] }>();
 
 /** Plans `again` for when the model can be asked, if `err` is a failure to wait out; null (and nothing planned) if it is not. */
 export function waitForModel(key: string, err: unknown, again: () => void, now: number = Date.now()): ModelWaiting | null {
@@ -24,7 +24,7 @@ export function waitForModel(key: string, err: unknown, again: () => void, now: 
   if (previous) clearTimeout(previous.timer);
   const attempts = (previous?.attempts ?? 0) + 1;
   const at = wait.until ?? now + BACKOFF_MS[Math.min(attempts, BACKOFF_MS.length) - 1];
-  plans.set(key, { attempts, timer: setTimeout(again, Math.max(0, at - now)) });
+  plans.set(key, { attempts, timer: setTimeout(again, Math.max(0, at - now)), again, reason: wait.reason });
   return { reason: wait.reason, retry_at: new Date(at).toISOString() };
 }
 
@@ -34,4 +34,29 @@ export function modelAnswered(key: string): void {
   if (!plan) return;
   clearTimeout(plan.timer);
   plans.delete(key);
+}
+
+/**
+ * Tries now what waits for the model to answer again (`unavailable`), not what waits for a limit or a plan. Called when the page comes back to
+ * the front: a phone drops a call that is out while its page is in the background, the model having answered it, and that reads as the service
+ * not answering. Asking again at once, rather than in up to fifteen minutes, is the same call the wait would have made. Answers how many.
+ */
+export function retryWaitingNow(): number {
+  let n = 0;
+  for (const plan of plans.values()) {
+    if (plan.reason !== 'unavailable') continue;
+    clearTimeout(plan.timer);
+    plan.timer = setTimeout(plan.again, 0);
+    n++;
+  }
+  return n;
+}
+
+/** Forgets the plans whose key mentions this piece of work (an upload deleted while it waited): nothing is tried for it again. */
+export function forgetWaits(id: string): void {
+  for (const [key, plan] of plans) {
+    if (!key.includes(id)) continue;
+    clearTimeout(plan.timer);
+    plans.delete(key);
+  }
 }

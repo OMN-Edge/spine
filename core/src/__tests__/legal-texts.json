@@ -1,12 +1,12 @@
 {
   "versions": {
-    "HEALTH": "2026-11-26",
+    "HEALTH": "2026-11-27",
     "TERMS": "2026-11-25"
   },
   "texts": {
     "privacy": {
       "consent": "HEALTH",
-      "sha256": "e46a03fd64c32680aeb1b0a8751eb87d75b83efb4b68e594eaab480f8a3800ca"
+      "sha256": "5115ebdca7890e9c2b34a4c8631a53c3abfedd099fd181a7dd932f103776c94e"
     },
     "purpose": {
       "consent": "HEALTH",

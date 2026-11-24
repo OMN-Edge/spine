@@ -130,6 +130,24 @@ describe('the invoice as e-Factura takes it', () => {
     expect(t.groups).toHaveLength(1);
   });
 
+  it('takes the VAT out of what the buyer paid once the seller is registered, and adds none on top: 19,99 at 21% is 16,52 and 3,47, and the buyer still pays 19,99', () => {
+    const lines = netLines([{ name: 'Spine page top-up', amountMinor: 1999, quantity: 1, vatPercent: 21 }]);
+    expect(lines).toEqual([{ name: 'Spine page top-up', quantity: 1, netMinor: 1652, vatPercent: 21 }]);
+    expect(totalsOf({ lines, zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 1652, vatMinor: 347, grossMinor: 1999 });
+    // Not registered: nothing is taken out, and the total is what was paid.
+    expect(totalsOf({ lines: netLines([{ name: 'Spine page top-up', amountMinor: 1999, quantity: 1, vatPercent: 0 }]), zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 1999, vatMinor: 0, grossMinor: 1999 });
+    // The VAT of a total is the rate of the net, rounded (BR-CO-17), so for a few prices no net and VAT add up to exactly what was paid: the invoice is a cent off, never more (Premium, 49,00 a
+    // year at 21%, is 40,50 and 8,51, 49,01). Every price of the catalog, at the rates a buyer can be charged, is within a cent.
+    for (const paid of [249, 899, 1999, 2490, 3900, 4900, 8900]) {
+      for (const percent of [19, 21, 25.5]) {
+        const t = totalsOf({ lines: netLines([{ name: 'x', amountMinor: paid, quantity: 1, vatPercent: percent }]), zeroVat: { category: 'O' } });
+        expect(t.netMinor + t.vatMinor).toBe(t.grossMinor);
+        expect(Math.abs(t.grossMinor - paid)).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(totalsOf({ lines: netLines([{ name: 'Premium, yearly', amountMinor: 4900, quantity: 1, vatPercent: 21 }]), zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 4050, vatMinor: 851, grossMinor: 4901 });
+  });
+
   it.runIf(hasXmllint)('is valid UBL 2.1 for an invoice, a credit note, a taxed invoice in euro and a company, by the OASIS schemas', () => {
     const cases: Array<[UblDocument, 'Invoice' | 'CreditNote']> = [
       [draft(), 'Invoice'],

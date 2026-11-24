@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS users (
   email_second_factor INTEGER NOT NULL DEFAULT 0,
   -- A language code from SUPPORTED_LANGUAGES (core/src/languages.ts); NULL until chosen. The account's mail is written in it and the screens start in it.
   language TEXT,
+  -- The IANA time zone the account's browser reports (Europe/Bucharest), so a mail says a time in it; NULL until a signed-in page has told it.
+  time_zone TEXT,
   created_at TEXT NOT NULL,
   -- Consent to process health data (GDPR Art. 9(2)(a)) and acceptance of the terms: separate acts, each with the version of the
   -- text that was shown. NULL until given; an account without them is held at the consent screen (CR-GDPR-01).
@@ -338,6 +340,16 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawal_open ON withdrawal_requests(user_id) WHERE state = 'requested';
 
 -- AI processing an account has used in a period ('trial', or 'YYYY-MM'), in thousandths of a page. Only a number, never what was read.
+-- Which of an account's devices is reading a waiting upload, until when (SECURITY.md M-55): an upload's id and a device's random id, nothing of what is
+-- in it. A device claims one before reading it and lets it go after, so two devices open on one account do not both read it and pay twice.
+CREATE TABLE IF NOT EXISTS work_claims (
+  user_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  device TEXT NOT NULL,
+  until TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_id)
+);
+
 CREATE TABLE IF NOT EXISTS ai_usage (
   user_id TEXT NOT NULL,
   period TEXT NOT NULL,

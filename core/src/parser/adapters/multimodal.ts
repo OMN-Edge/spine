@@ -41,7 +41,7 @@ export function createMultimodalParser(deps: ParserDeps, config: Pick<ParserConf
           sourceFileId: input.sourceFileId,
           page: image.page_number,
         });
-        const reading = await deps.readPage(image.image_path);
+        const reading = await deps.readPage(image.image_path, { upload: input.readKey ?? input.sourceFileId, pages: [image.page_number] });
         if (!reading) {
           throw new Error(`page ${image.page_number} could not be read: the model's answer was not usable`);
         }

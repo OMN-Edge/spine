@@ -534,6 +534,23 @@ describe('import of an ordinary zip', () => {
     expect(again[0].zip).toMatchObject({ kind: 'plain', accepted: 0, duplicates: 2 });
   });
 
+  it('keeps every file of the zip and saves them to the vault before any is read, so a page closed in the middle loses nothing saved', async () => {
+    mockStartJob.mockClear();
+    const { useSaveNow } = await import('spine-core/work.js');
+    const atSave: Array<{ started: number; kept: number }> = [];
+    useSaveNow(async () => {
+      const kept = (await getStore().sourceFiles.listFor(OWNER_ID)).filter(f => ['held-a.pdf', 'held-b.pdf'].includes(f.original_filename ?? '')).length;
+      atSave.push({ started: mockStartJob.mock.calls.length, kept });
+    });
+    try {
+      const zip = await zipOf([{ name: 'held-a.pdf', data: makePdf(['held a']) }, { name: 'held-b.pdf', data: makePdf(['held b']) }]);
+      expect((await upload(cookie, 'held.zip', zip)).statusCode).toBe(200);
+      // Both were kept when the save was asked for, and none had started to be read; both start after.
+      expect(atSave).toEqual([{ started: 0, kept: 2 }]);
+      expect(mockStartJob).toHaveBeenCalledTimes(2);
+    } finally { useSaveNow(null); }
+  });
+
   it('treats a manifest.json that is not an export as an ordinary file, and an empty zip as empty', async () => {
     const odd = await zipOf([{ name: 'manifest.json', data: Buffer.from('{"name":"a web app"}') }, { name: 'x.pdf', data: makePdf(['x']) }]);
     const results = (await upload(cookie, 'app.zip', odd)).json() as Array<Record<string, any>>;

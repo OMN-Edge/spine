@@ -9,6 +9,8 @@ import { startRestore } from './import-file.js';
 import { LinkRestore } from './import-links.js';
 import { restoreDirectory } from './directory.js';
 import { ZipReader, ZipTooLarge } from './zip-read.js';
+import { saveNow } from '../work.js';
+import { startIngestionJob } from '../ingestion/pipeline.js';
 
 /**
  * A zip that was uploaded. Two kinds, told apart by what is in it and not by its name:
@@ -169,6 +171,9 @@ async function importPlain(userId: string, zip: ZipReader, filename: string | nu
   const results: Entry[] = [];
   const summary = { kind: 'plain', filename, files: 0, accepted: 0, duplicates: 0, refused: 0 };
   let total = 0;
+  // The files are kept first, all of them, and saved to the vault; only then are they read. Saving is the part that needs the page open, and it is
+  // short; a page closed after it loses nothing, since any device that opens the account reads what waits (`work.ts`).
+  const held: string[] = [];
 
   for (const entry of candidates.slice(0, MAX_PLAIN_ENTRIES)) {
     const ext = path.extname(entry.name).toLowerCase().slice(0, 8);
@@ -178,8 +183,8 @@ async function importPlain(userId: string, zip: ZipReader, filename: string | nu
     try {
       const saved = await zip.extractTo(entry.name, filePath, Math.min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - total));
       total += saved.bytes;
-      const outcome = await acceptFile(userId, { id: fileId, path: filePath, filename: shown, checksum: saved.checksum });
-      if ('id' in outcome) summary.accepted += 1;
+      const outcome = await acceptFile(userId, { id: fileId, path: filePath, filename: shown, checksum: saved.checksum }, { hold: true });
+      if ('id' in outcome) { summary.accepted += 1; if (!outcome.retried) held.push(outcome.id); }
       else if (outcome.reason === 'duplicate') summary.duplicates += 1;
       else summary.refused += 1;
       results.push(outcome);
@@ -191,6 +196,8 @@ async function importPlain(userId: string, zip: ZipReader, filename: string | nu
     }
   }
   if (candidates.length > MAX_PLAIN_ENTRIES) summary.refused += candidates.length - MAX_PLAIN_ENTRIES;
+  await saveNow();
+  for (const id of held) startIngestionJob(id, userId);
   if (summary.files === 0) return [{ skipped: true, reason: 'zip_empty', filename }];
   return [{ zip: summary }, ...results];
 }

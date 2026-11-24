@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, demoLanguageOf } from '../api';
+import { api } from '../api';
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
 
 /**
- * Sample records (FR-ACC-03): invented documents to explore before uploading anything real. `Offer` is the button on an empty
- * archive; `Banner` tells, while they are in the archive, that they are samples and takes them away in one step.
+ * Sample records (FR-ACC-03): invented documents to explore before uploading anything real. An account looks at them in the demo, in a tab
+ * of its own (`DemoLink`), never in its own archive, where they would sit among real records, in its shares, exports and answers.
+ * `Banner` is for an account that took them in before that: it says they are samples and takes them away in one step.
  */
 export function useSampleRecords() {
   const [state, setState] = useState<{ loaded: boolean; processing: boolean } | null>(null);
@@ -20,22 +21,13 @@ export function useSampleRecords() {
   return { state, refresh };
 }
 
-export function SampleOffer({ onChange }: { onChange: () => void }) {
-  const { t, lang } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const load = async () => {
-    setBusy(true); setError('');
-    try { await api.demo.load(demoLanguageOf(lang)); onChange(); } catch (err) { setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
-    setBusy(false);
-  };
+/** The demo, opened in a new tab: the account's own records stay as they are in this one. */
+export function DemoLink() {
+  const { t } = useI18n();
   return (
     <div className="mt-6">
-      <button type="button" onClick={load} disabled={busy} className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:border-brand-300 disabled:opacity-50">
-        {busy ? t('Setting up…') : t('Explore with sample records')}
-      </button>
-      <p className="mt-2 text-xs text-gray-500">{t('A few invented documents about nobody, so you can look around first. You can remove them in one step.')}</p>
-      {error && <p className="mt-2 text-xs text-red-600" role="alert">{error}</p>}
+      <a href="/demo" target="_blank" rel="noopener" className="inline-block rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:border-brand-300">{t('Look around the demo first')}</a>
+      <p className="mt-2 text-xs text-gray-500">{t('It opens in a new tab with invented records. Nothing from it comes into your account.')}</p>
     </div>
   );
 }

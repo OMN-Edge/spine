@@ -7,6 +7,9 @@ import { billingOn } from '../billing/config.js';
 import { createRelayGate } from '../plans/gate.js';
 import { createRelay } from './relay.js';
 import { MIN_SECRET_LENGTH } from './token.js';
+import { isProvider, resolveModel, storedModels } from './ai-models.js';
+import { checkProvider } from './provider-check.js';
+import { priceQuestion, readPrices } from './price-reader.js';
 
 /**
  * The relay service: what `main.ts` (and the check's `testing/stand-in-relay.ts`) start once they have registered a store and the providers
@@ -54,14 +57,29 @@ export function serveRelay(): void {
   const llm = loadLlmConfig();
   if (llm.provider === 'relay') throw new Error('SPINE_LLM_PROVIDER=relay would make the relay call itself; name the provider it should use');
   const made = new Map<string, TaskClients>();
-  /** The models offered, each built once; the default when no model is named. */
+  // The model the admin page chose for this provider stands for the environment's (`ai-models.ts`), read again every half minute from the store the relay shares with the server;
+  // a relay with a store of its own never sees it, and says so when the page asks what it runs.
+  let current = llm.model;
+  let chosen = false;
+  const refresh = async (): Promise<void> => {
+    try {
+      const stored = isProvider(llm.provider) ? (await storedModels(getAccountsStore()))[llm.provider] : undefined;
+      current = stored ?? llm.model;
+      chosen = !!stored;
+    } catch { /* the environment's model stands */ }
+  };
+  void refresh();
+  setInterval(() => void refresh(), 30_000).unref();
+  /** The model a call uses: none named, or the environment's default (what a device that started before a change still says), is the current one. */
+  const resolve = (named: string | null | undefined): string => resolveModel(named, llm.model, current);
+  /** The models offered, each built once; the current one when no model is named. */
   function clients(model: string | undefined): TaskClients | null {
-    const id = model || llm.model;
-    const choice = llm.models.find(c => c.id === id);
+    const id = resolve(model);
+    const choice = id === current ? { id, label: id } : llm.models.find(c => c.id === id);
     if (!choice) return null;
     let have = made.get(id);
     if (!have) {
-      have = createTaskClients({ ...llm, model: id, ...(choice.region ? { region: choice.region, endpoint: choice.endpoint } : {}) });
+      have = createTaskClients({ ...llm, model: id, ...('region' in choice && choice.region ? { region: choice.region, endpoint: choice.endpoint } : {}) });
       made.set(id, have);
     }
     return have;
@@ -75,7 +93,7 @@ export function serveRelay(): void {
   if (held.length > 0) console.warn(JSON.stringify({ time: new Date().toISOString(), event: 'relay holds secrets that are the server\'s', names: held, fix: 'unset them for this process (systemd UnsetEnvironment, compose environment) or give the relay an environment of its own' }));
   // Residency has to be observable (SECURITY.md P8, M-8): say once where the calls go, and what a day allows. No content and no credential in it.
   console.log(JSON.stringify({
-    time: new Date().toISOString(), event: 'relay ready', provider: llm.provider, model: llm.model, endpoint: llm.endpoint ?? null, region: llm.region ?? null,
+    time: new Date().toISOString(), event: 'relay ready', provider: llm.provider, model: llm.model, chosen_on_the_admin_page: 'read every 30 seconds', endpoint: llm.endpoint ?? null, region: llm.region ?? null,
     embeddings: embeddings.adapter === 'none' ? null : { endpoint: embeddings.endpoint ?? null, region: embeddings.region ?? null }, ...allowances,
   }));
 
@@ -95,6 +113,21 @@ export function serveRelay(): void {
     maxBodyBytes: 32 * 1024 * 1024,
     maxShareBodyBytes: count(process.env.SPINE_RELAY_SHARE_MAX_KB, 512) * 1024,
     clients,
+    modelUsed: named => (named ? resolve(named) : current),
+    // What the admin page asks (`routes/admin-ai.ts`): what runs here, and whether a provider is set up for a model.
+    operator: async input => {
+      if (!input) return { provider: llm.provider, model: current, environment_model: llm.model, chosen };
+      if ('prices' in input) {
+        // A price page read by this relay's model, for the operator's page: refused unless it is an excerpt of the expected shape.
+        const question = priceQuestion.safeParse(input.prices);
+        const chat = clients(undefined)?.agent;
+        if (!question.success || !chat) return { prices: [], refused: true };
+        const prices = await readPrices(chat, question.data, AbortSignal.timeout(60_000)).catch(() => null);
+        console.log(JSON.stringify({ time: new Date().toISOString(), event: 'price page read for the operator', provider: question.data.provider, models: question.data.models.length, answered: prices?.length ?? 0 }));
+        return { prices: prices ?? [], refused: prices === null };
+      }
+      return { ...(await checkProvider({ provider: input.provider, model: input.model }, llm)) };
+    },
     embedder: getEmbedder,
     // One line a call, and never a word of what it carried.
     log: line => console.log(JSON.stringify({ time: new Date().toISOString(), ...line })),

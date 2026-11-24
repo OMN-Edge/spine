@@ -9,6 +9,9 @@ import { resetMailer, type MailMessage } from '../mail/index.js';
 import { remindCardReviews } from '../routes/shared.js';
 import { resetChatLlm, type ChatLlm, type TranslationBundle } from 'spine-core/llm/index.js';
 
+/** A mail's own words, without the footer every mail ends with (why it was sent, that it never carries the records, how to reach the operator). */
+const bodyOf = (text: string) => text.split('\n--\n')[0];
+
 const records = holdsRecordsInThisRun();
 const CARD_ID = 'c0ffee00-0000-4000-8000-000000000001';
 const CARD_BODY = { name: 'Jane Example', allergies: ['penicillin'], contacts: [{ name: 'Sam', relation: 'partner', phone: '+40 700 000 000' }] };
@@ -339,7 +342,7 @@ describe('the sealed card at the server', () => {
     expect((await open()).statusCode).toBe(204);
     await vi.waitFor(() => expect(mails).toHaveLength(1));
     expect(mails[0].to).toBe('owner@spine.test');
-    expect(`${mails[0].subject} ${mails[0].text}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
+    expect(`${mails[0].subject} ${bodyOf(mails[0].text)}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
     expect((await getAccountsStore().shared.pendingOpens(OWNER_ID, 10)).length).toBe(2);
     const totals = Object.fromEntries((await getAccountsStore().metrics.totals('2000-01-01')).map(t => [t.name, t.total]));
     expect(totals.card_opened).toBeGreaterThanOrEqual(2);
@@ -355,7 +358,7 @@ describe('the sealed card at the server', () => {
     expect(await remindCardReviews(new Date(created + year + 3600e3))).toBe(1);
     expect(mails).toHaveLength(1);
     expect(mails[0].to).toBe('owner@spine.test');
-    expect(`${mails[0].subject} ${mails[0].text}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
+    expect(`${mails[0].subject} ${bodyOf(mails[0].text)}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
     expect(await remindCardReviews(new Date(created + year + 2 * 3600e3))).toBe(0); // once, not every hour
     expect(await remindCardReviews(new Date(created + 2 * year + 7200e3))).toBe(1); // and again the year after, if still nothing
 

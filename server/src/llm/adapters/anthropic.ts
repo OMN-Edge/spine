@@ -1,6 +1,8 @@
 import { ChatAnthropic } from '@langchain/anthropic';
 import type { TaskClients, TaskSpecs } from 'spine-core/llm/tasks.js';
+import { RunnableLambda } from '@langchain/core/runnables';
 import { LlmConfigError, type ChatLlmConfig } from 'spine-core/llm/types.js';
+import { sinkOf, takeStructured } from '../usage.js';
 
 /**
  * Anthropic's direct API. No EU-only processing commitment, so this adapter is
@@ -22,12 +24,16 @@ export function createAnthropicChat(
   for (const task of Object.values(tasks)) {
     const model = new ChatAnthropic({
       model: config.model,
-      maxTokens: task.maxTokens,
+      maxTokens: Math.min(task.maxTokens, 64_000), // what the Anthropic models take as an answer; a larger cap is refused
       maxRetries: config.maxRetries,
       anthropicApiUrl: `https://${config.endpoint}`,
     });
     // The agent is the chat model as it is: the graph binds its tools. Every other task is bound to its schema.
-    clients[task.name] = task.name === 'agent' ? (model as unknown as TaskClients[typeof task.name]) : model.withStructuredOutput(task.jsonSchema, { name: task.name });
+    if (task.name === 'agent') { clients.agent = model as unknown as TaskClients['agent']; continue; }
+    // With the raw message beside the parsed answer, so the tokens the provider counted reach the relay (`llm/usage.ts`).
+    const structured = model.withStructuredOutput(task.jsonSchema, { name: task.name, includeRaw: true });
+    clients[task.name] = RunnableLambda.from(async (input: Parameters<typeof structured.invoke>[0], options?: { signal?: AbortSignal; configurable?: Record<string, unknown> }) =>
+      takeStructured(await structured.invoke(input, { signal: options?.signal }), sinkOf(options)));
   }
 
   return clients;

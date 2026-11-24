@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { v4 as uuid } from 'uuid';
 import type { Change, ResolvedShareLink, Store } from '../store/types.js';
-import { isListed } from '../store/visibility.js';
+import { isBlank, isListed } from '../store/visibility.js';
 
 /**
  * What every store must do, through the interface and nothing else. `describeStoreContract` is run once for each adapter
@@ -24,7 +24,7 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
     afterEach(async () => { await store.close(); });
 
     /** An upload with pages, and one document over them, made as the pipeline makes them. */
-    async function document(user: string, o: { title?: string; summary?: string; date?: string | null; pages?: number; hidden?: boolean[]; confirmed?: boolean; tags?: string[]; upload?: string } = {}) {
+    async function document(user: string, o: { title?: string; summary?: string; date?: string | null; pages?: number; hidden?: boolean[]; confirmed?: boolean; tags?: string[]; upload?: string; needsReading?: boolean } = {}) {
       const sourceFileId = o.upload ?? uuid();
       if (!o.upload) {
         await store.sourceFiles.create(user, { id: sourceFileId, uploadedAt: new Date().toISOString(), originalFilename: 'scan.pdf', filePath: '/tmp/x.pdf', mimeType: 'application/pdf', checksum: uuid() });
@@ -40,7 +40,7 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
         if (o.hidden?.[n - 1]) await store.pages.setHidden(user, id, true);
       }
       const id = uuid();
-      await store.documents.create(user, { id, sourceFileId, pageStart: 1, pageEnd: Math.max(pageCount, 1), title: o.title ?? null, docDate: o.date === undefined ? '2026-01-15' : o.date, provider: 'Example Clinic', docType: 'lab_result', aiSummary: o.summary ?? 'A lab result.' });
+      await store.documents.create(user, { id, sourceFileId, pageStart: 1, pageEnd: Math.max(pageCount, 1), title: o.title ?? null, docDate: o.date === undefined ? '2026-01-15' : o.date, provider: 'Example Clinic', docType: 'lab_result', aiSummary: o.summary ?? 'A lab result.', ...(o.needsReading ? { needsReading: true } : {}) });
       if (o.tags?.length) await store.tags.setForDocument(user, id, o.tags);
       return { id, sourceFileId, pageIds };
     }
@@ -147,6 +147,22 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
             const pages = (c.hidden ?? (c.pages === 0 ? [] : [false])).map(hidden => ({ hidden }));
             const shown = (await list(A, options)).includes(made.id);
             expect(shown).toBe(isListed({ pages: c.pages === 0 ? [] : pages, groupingConfirmed: c.confirmed }, options));
+          });
+        }
+      }
+
+      // A document nothing has been read from and nobody has titled is not shown: what would be shown of it is nothing. One read before, and read again after an edit, keeps its title and stays.
+      for (const c of [
+        { name: 'unread and untitled', needsReading: true, title: undefined },
+        { name: 'unread and given a title by hand', needsReading: true, title: 'Typed by hand' },
+        { name: 'unread, its title only blanks', needsReading: true, title: '   ' },
+        { name: 'read', needsReading: false, title: undefined },
+      ]) {
+        for (const options of [{}, { includeUnconfirmed: true }]) {
+          it(`${c.name}, asked for with ${JSON.stringify(options)}`, async () => {
+            const made = await document(A, { needsReading: c.needsReading, ...(c.title === undefined ? {} : { title: c.title }), confirmed: true });
+            const blank = isBlank({ needsReading: c.needsReading, title: c.title ?? null });
+            expect((await list(A, options)).includes(made.id)).toBe(isListed({ pages: [{ hidden: false }], groupingConfirmed: true, blank }, options));
           });
         }
       }
