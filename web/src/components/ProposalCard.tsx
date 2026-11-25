@@ -3,7 +3,7 @@ import { api, type DetailChange, type DocRef, type DoctorEntry, type LibraryEntr
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { documentTitle, pageRange } from '../titles';
+import { documentTitle, pageRange, tagName } from '../titles';
 import { useListTitles } from '../useListTitles';
 import { useChat } from './ChatProvider';
 import LinkWhyLine from './LinkWhy';
@@ -72,13 +72,13 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   const changeLine = (c: DetailChange, i: number) => {
     const empty = t('(empty)');
     switch (c.what) {
-      case 'field_update': return <li key={i}><span className="text-gray-500">{c.label}:</span> <del className="text-gray-400">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
+      case 'field_update': return <li key={i}><span className="text-gray-500">{c.label}:</span> <del className="text-gray-500">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
       case 'field_add': return <li key={i}>{t('Add')} <span className="text-gray-500">{c.label}:</span> <strong className="font-semibold">{c.to}</strong></li>;
-      case 'result_update': return <li key={i}><span className="text-gray-500">{c.name}:</span> <del className="text-gray-400">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
+      case 'result_update': return <li key={i}><span className="text-gray-500">{c.name}:</span> <del className="text-gray-500">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
       case 'result_add': return <li key={i}>{t('Add')} <span className="text-gray-500">{c.name}:</span> <strong className="font-semibold">{c.to}</strong></li>;
-      case 'result_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.name}:</span> <del className="text-gray-400">{c.from}</del></li>;
-      case 'field_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.label}:</span> <del className="text-gray-400">{c.from}</del></li>;
-      default: return <li key={i}><span className="text-gray-500">{detailName(c.what)}:</span> <del className="text-gray-400">{c.from ?? empty}</del> → <strong className="font-semibold">{c.to ?? empty}</strong></li>;
+      case 'result_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.name}:</span> <del className="text-gray-500">{c.from}</del></li>;
+      case 'field_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.label}:</span> <del className="text-gray-500">{c.from}</del></li>;
+      default: return <li key={i}><span className="text-gray-500">{detailName(c.what)}:</span> <del className="text-gray-500">{c.from ?? empty}</del> → <strong className="font-semibold">{c.to ?? empty}</strong></li>;
     }
   };
 
@@ -102,8 +102,8 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
           {proposal.items.map(item => (
             <li key={item.document.id} className="break-words">
               {title(item.document)}:{' '}
-              {item.add.map(tag => <span key={`+${tag}`} className="mr-1 rounded bg-green-100 px-1 text-green-800">+ {tag}</span>)}
-              {item.remove.map(tag => <span key={`-${tag}`} className="mr-1 rounded bg-red-100 px-1 text-red-800">− {tag}</span>)}
+              {item.add.map(tag => <span key={`+${tag}`} className="mr-1 rounded bg-green-100 px-1 text-green-800">+ {tagName(tag, t)}</span>)}
+              {item.remove.map(tag => <span key={`-${tag}`} className="mr-1 rounded bg-red-100 px-1 text-red-800">− {tagName(tag, t)}</span>)}
             </li>
           ))}
         </ul>,
@@ -211,8 +211,8 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
     case 'update_share': {
       return shell(t('Change the link “{name}”', { name: proposal.link.label ?? t('A share link') }),
         <ul className="space-y-1 break-words">
-          {proposal.label && <li><span className="text-gray-500">{t('Name')}:</span> <del className="text-gray-400">{proposal.label.from ?? t('(empty)')}</del> → <strong className="font-semibold">{proposal.label.to ?? t('(empty)')}</strong></li>}
-          {proposal.expires && <li><span className="text-gray-500">{t('Works until')}:</span> <del className="text-gray-400">{format.date(proposal.link.expires_at)}</del> → <strong className="font-semibold">{format.date(new Date(Date.now() + proposal.expires.to_days * 86_400_000).toISOString())}</strong> <span className="text-gray-400">({tn(proposal.expires.to_days, '{n} day from now', '{n} days from now')})</span></li>}
+          {proposal.label && <li><span className="text-gray-500">{t('Name')}:</span> <del className="text-gray-500">{proposal.label.from ?? t('(empty)')}</del> → <strong className="font-semibold">{proposal.label.to ?? t('(empty)')}</strong></li>}
+          {proposal.expires && <li><span className="text-gray-500">{t('Works until')}:</span> <del className="text-gray-500">{format.date(proposal.link.expires_at)}</del> → <strong className="font-semibold">{format.date(new Date(Date.now() + proposal.expires.to_days * 86_400_000).toISOString())}</strong> <span className="text-gray-500">({tn(proposal.expires.to_days, '{n} day from now', '{n} days from now')})</span></li>}
           {proposal.added.map(d => <li key={`+${d.id}`}><span className="rounded bg-green-100 px-1 text-green-800">+</span> {title(d)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</li>)}
           {proposal.removed.map(d => <li key={`-${d.id}`}><span className="rounded bg-red-100 px-1 text-red-800">−</span> {title(d)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</li>)}
           {proposal.total_after !== null && <li className="text-gray-500">{tn(proposal.total_after, 'It will share {n} document.', 'It will share {n} documents.')}</li>}
@@ -288,7 +288,7 @@ function ShareCard({ proposal, state, setState, shell }: {
           <li key={d.id} className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate">{documentTitle({ ...d, title: titleOf(d) }, t)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</span>
             {docs.length > 1 && state === 'waiting' && (
-              <button type="button" onClick={() => setDocs(prev => prev.filter(x => x.id !== d.id))} aria-label={t('Remove from this link')} title={t('Remove from this link')} className="shrink-0 rounded px-1.5 text-gray-400 hover:bg-white hover:text-red-600">×</button>
+              <button type="button" onClick={() => setDocs(prev => prev.filter(x => x.id !== d.id))} aria-label={t('Remove from this link')} title={t('Remove from this link')} className="shrink-0 rounded px-1.5 text-gray-500 hover:bg-white hover:text-red-600">×</button>
             )}
           </li>
         ))}

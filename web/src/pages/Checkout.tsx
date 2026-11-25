@@ -105,7 +105,7 @@ export default function Checkout() {
             ) : (
               <>
                 <div className="flex items-baseline justify-between gap-3"><h2 className="font-medium text-gray-900">{t('Billing details')}</h2><button type="button" onClick={() => setEditing(true)} className="text-sm text-brand-600 hover:underline">{t('Change')}</button></div>
-                {details ? <Details d={details} /> : <p className="mt-2 text-sm text-gray-400">{t('Loading…')}</p>}
+                {details ? <Details d={details} /> : <p className="mt-2 text-sm text-gray-500">{t('Loading…')}</p>}
               </>
             )}
           </section>

@@ -7,7 +7,7 @@ import { vaultState } from '../crypto/vault-state';
 import { showCode } from '../crypto/enrolment';
 
 /**
- * Letting another phone or computer open the records without the master password typed there (TR-CRY-05, SECURITY.md M-41). This device
+ * Letting another phone or computer open the records without the password typed there (TR-CRY-05, SECURITY.md M-41). This device
  * shows a one-time code; the other one asks with it; the person sees what asked and approves it here. The code is never sent to the server.
  */
 export default function AddDevice() {
@@ -68,7 +68,7 @@ export default function AddDevice() {
   return (
     <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6" aria-labelledby="add-device">
       <h2 id="add-device" className="font-medium text-gray-900 mb-1">{t('Add a device')}</h2>
-      <p className="text-xs text-gray-500 mb-4">{t('Open your records on another phone or computer without typing your master password there. This device shows a one-time code, you enter it on the other one, and you approve it here. The records stay encrypted: the code makes a key on each device, and only a sealed copy is kept, for ten minutes.')}</p>
+      <p className="text-xs text-gray-500 mb-4">{t('Open your records on another phone or computer without typing your password there. This device shows a one-time code, you enter it on the other one, and you approve it here. The records stay encrypted: the code makes a key on each device, and only a sealed copy is kept, for ten minutes.')}</p>
       {outcome === 'approved' && <Notice kind="ok">{t('Approved. The other device is opening your records.')}</Notice>}
       {outcome === 'refused' && <Notice kind="ok">{t('Refused. Nothing was shared with that device.')}</Notice>}
       {outcome === 'expired' && !code && <Notice kind="ok">{t('The code is no longer valid.')}</Notice>}

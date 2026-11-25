@@ -16,7 +16,7 @@ vi.mock('spine-core/ingestion/document-reading.js', async importOriginal => {
     readDocumentsOrWait: async (_user: string, ids: string[]) => {
       gate.calls += 1;
       await new Promise<void>(resolve => { gate.release = resolve; });
-      return { read: ids.map(() => true), wait: null };
+      return { read: ids.map(() => true), wait: null, unread: [] };
     },
   };
 });

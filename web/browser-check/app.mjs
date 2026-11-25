@@ -56,6 +56,9 @@ const anchors = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-anchors-'
 fs.copyFileSync(path.join(root, 'core/src/__tests__/fixtures/chain-root.der'), path.join(anchors, 'root.der'));
 const env = {
   SPINE_TRUST_ANCHORS_DIR: anchors,
+  // The flows here reach the grouping check with short files of two documents, which is what they look at: such a file waits for it as a longer
+  // one does (live reads a file of fewer than six pages without asking; `pipeline.test.ts` holds that).
+  SPINE_GROUPING_CHECK_FROM: '2',
   PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'app-check-secret-app-check-secret-1234', PORT: String(port), SPINE_PARSER: process.env.SPINE_CHECK_IMAGES === '1' ? 'hybrid' : 'text',
   ...(process.env.SPINE_CHECK_IMAGES === '1' ? { SPINE_OCR: 'off', SPINE_MULTIMODAL_ENABLED: 'true' } : {}), // the settings of the live service: a page with no text goes to the model as an image
   ...(REAL ? modelEnv : standIn), // the model settings are the .env's alone in real mode: the relay and the server must describe the same targets
@@ -121,7 +124,11 @@ const proxy = http.createServer((req, res) => {
 const serverLogPath = path.join(data, 'server.log');
 const serverLog = fs.openSync(serverLogPath, 'w');
 const server = spawn('node', ['dist/index.js'], { cwd: path.join(root, 'server'), env, stdio: ['ignore', serverLog, serverLog] });
-await new Promise(r => setTimeout(r, 3000));
+// The server listens after a few seconds, more on a busy machine: wait for its first answer, not for a count of seconds.
+for (let t = 0; t < 30000; t += 250) {
+  if (await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false)) break;
+  await new Promise(r => setTimeout(r, 250));
+}
 
 let staticFailed = false;
 // What the browser may keep: the files with a hash in their name for good (a reload then asks about the page and nothing else), the page itself never.
@@ -184,8 +191,21 @@ try {
     await d.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
     const from = asked.length;
     await press('Try the demo');
-    check(await waitDemo('This is a demo with invented records'), 'the front page opens the demo with no account');
+    check(await waitDemo('A demo with invented records'), 'the front page opens the demo with no account');
     check(await waitDemo('Radiografie pulmonară', 120000), 'and the demo shows the sample records (an invented archive of thirty-eight documents, in Romanian)');
+    // Above the demo's timeline, in the place of an account's first steps: what to try, each line a way into something the demo does.
+    check(await waitDemo('Open a blood test and see what was read from it') && !hasText(await said(), 'Get started'), 'the demo offers things to try where an account has its first steps');
+    await press('Open a blood test');
+    for (let t = 0; t < 30000 && !(await d.evaluate(() => location.pathname)).startsWith('/documents/'); t += 250) await pause(250);
+    check((await d.evaluate(() => location.pathname)).startsWith('/documents/') && await waitDemo('Extracted fields', 60000), 'its first line opens a blood test, with what was read from it');
+    await go('/');
+    await waitDemo('Follow one value from one blood test to the next');
+    await press('Follow one value');
+    let points = 0;
+    for (let t = 0; t < 30000 && points < 3; t += 250) { points = await d.evaluate(() => document.querySelectorAll('svg[role=img] circle').length); if (points < 3) await pause(250); }
+    check((await d.evaluate(() => location.pathname)) === '/trends' && points >= 3, `its second opens one value drawn across its results (${points} points)`);
+    await go('/');
+    await waitDemo('Radiografie pulmonară', 30000);
     const nav = await d.evaluate(() => [...document.querySelectorAll('nav a, nav button')].map(e => e.innerText.trim()).filter(Boolean));
     check(nav.includes('Upload') && !nav.includes('Share') && !nav.includes('Sign out') && nav.includes('Leave the demo'), `and offers uploading, but no sharing or account (${nav.join(', ')})`);
     // The list shows a title in the screen's language as soon as its translation is read, so on a quick machine the link may already say the English one.
@@ -252,7 +272,11 @@ try {
     await d.reload({ waitUntil: 'networkidle0' });
     await waitDemo('Open your records');
     await d.type('input[type=password]', MASTER); await press('Open');
-    const countDocs = () => d.evaluate(() => new Set([...document.querySelectorAll('a')].map(a => a.getAttribute('href')).filter(h => h?.startsWith('/documents/'))).size);
+    // An upload of several documents lists them behind "Show the 5 documents": opened before counting.
+    const countDocs = () => d.evaluate(() => {
+      for (const b of document.querySelectorAll('button[aria-expanded="false"]')) if (b.innerText.startsWith('Show the')) b.click();
+      return new Set([...document.querySelectorAll('a')].map(a => a.getAttribute('href')).filter(h => h?.startsWith('/documents/'))).size;
+    });
     let docs = 0;
     for (let t = 0; t < 30000 && (docs = await countDocs()) < 3; t += 500) await pause(500);
     await pause(1000);
@@ -317,12 +341,26 @@ try {
   check(await waitFor('Before you start'), 'the first sign-in asks for consent');
   for (const c of await p.$$('input[type=checkbox]')) await c.click();
   await click('Agree and continue');
-  check(await waitFor('Protect your records'), 'then asks for a master password');
+  check(await waitFor('Protect your records'), 'then asks for a password');
   const pw = await p.$$('input[type=password]'); await pw[0].type(MASTER); await pw[1].type(MASTER); await click('Continue');
   check(await waitFor('recovery kit'), 'and shows the recovery kit');
   await (await p.$('input[type=checkbox]')).click(); await click('Continue');
-  check(await waitFor('Timeline', 30000) && !(await text()).includes('Open your records'), 'the records open with the master password just chosen, without asking for it again');
+  check(await waitFor('Timeline', 30000) && !(await text()).includes('Open your records'), 'the records open with the password just chosen, without asking for it again');
   check(await waitFor('Look around the demo first'), 'the empty timeline is shown from the device, and offers the demo instead of sample records in the account');
+  {
+    // The first step asks the one thing the card and a share link start from, where the person is: no other page is opened for it.
+    const steps = 'section[aria-label="Get started"]';
+    check(await waitFor('Whose documents are these?') && !(await p.$(`${steps} a[href="/upload"]`)), 'the first step asks whose documents these are, in place, before the next is offered');
+    await type(`${steps} input[autocomplete="name"]`, 'Jane Example');
+    await p.evaluate(sel => [...document.querySelectorAll(`${sel} button`)].find(b => b.innerText.trim() === 'Save')?.click(), steps);
+    let named = false;
+    for (let t = 0; t < 15000 && !named; t += 250) {
+      named = await p.evaluate(sel => !!document.querySelector('button[title="Whose records are open"]')?.innerText.includes('Jane Example') && !document.querySelector(`${sel} input`), steps);
+      if (!named) await wait(250);
+    }
+    check(named, 'the name typed there is saved: the top bar says whose records are open');
+    check(!!(await p.$(`${steps} a[href="/upload"]`)), 'and the step after it, adding a document, is the one offered');
+  }
   {
     // The demo opens in a tab of its own, signed in or not: the invented records are there, and the account is not opened in it.
     const d = await browser.newPage();
@@ -650,13 +688,20 @@ try {
     const callsBefore = relay.calls.length;
     await g3.goBack().catch(() => undefined);
     await g3Wait('Chest X-ray — left lower lobe consolidation');
-    const box = await g3.$('input[aria-label="Language"]');
+    // The language is its own name and an arrow; for someone a link was sent to its list is every language, with a box to type a name in.
+    const box = await g3.$('button[aria-haspopup="listbox"]');
     check(!!box, 'the recipient is offered a choice of language');
-    if (box) {
-      await box.click({ clickCount: 3 });
-      // the sample documents are Romanian, so a Romanian reader has nothing to translate: Italian is a language none is kept in, and goes to the model
-      await box.type('Ital');
+    const pick = async name => {
+      await box.click();
+      const search = await g3.waitForSelector('input[aria-label="Search languages"]', { timeout: 5000 }).catch(() => null);
+      if (!search) return false;
+      await search.type(name);
       await g3.keyboard.press('Enter');
+      return true;
+    };
+    if (box) {
+      // the sample documents are Romanian, so a Romanian reader has nothing to translate: Italian is a language none is kept in, and goes to the model
+      check(await pick('Ital'), 'and every language is there to be found by name');
       let said = false;
       for (let t = 0; t < (REAL ? 90000 : 30000) && !said; t += 1000) { await wait(1000); said = /Translated into|Translating into|Se traduce|Tradus/.test(await g3.evaluate(() => document.body.innerText)); }
       if (!said) console.log('     recipient page:', (await g3.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 500), '| console:', g3Console.slice(-4));
@@ -665,11 +710,9 @@ try {
       for (let t = 0; t < (REAL ? 90000 : 5000) && !relay.calls.slice(callsBefore).some(c => c.task === 'translation'); t += 1000) await wait(1000);
       const translations = relay.calls.slice(callsBefore).filter(c => c.task === 'translation').length;
       check(translations > 0, `the translation went to the model through the relay (${translations} call(s))`);
-      check((await box.evaluate(e => e.value)).includes('Ital'), 'and the language they picked is the one shown');
+      check((await box.evaluate(e => e.innerText)).includes('Ital'), 'and the language they picked is the one shown');
       // Back to English, for the rest of the checks.
-      await box.click({ clickCount: 3 });
-      await box.type('Eng');
-      await g3.keyboard.press('Enter');
+      await pick('Eng');
       await wait(1500);
     }
     await (await g3.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray — left lower lobe consolidation')))).asElement()?.click();
@@ -987,7 +1030,7 @@ try {
     await d.type('input[type=email]', 'check@example.com'); await d.type('input[type=password]', MASTER); await dClick('Sign in');
     check(await dWait('We can’t reach your vault right now.', 60000), 'when the vault cannot be reached after the password was accepted, the screen says so');
     const failed = await dText();
-    check(!failed.includes('not the master password') && !failed.includes('Type your master password') && failed.includes('no need to change it'), 'it does not send the person to the password, and says the password was accepted');
+    check(!failed.includes('not your password') && !failed.includes('Type your password') && failed.includes('no need to change it'), 'it does not send the person to the password, and says the password was accepted');
     const report = await d.evaluate(() => document.querySelector('details pre')?.textContent ?? '');
     check(failed.includes('Copy details for support') && report.includes('Failed at: vault'), 'it offers the details for support, and shows what is copied');
     check(report.length > 0 && !report.includes('@') && !report.includes('check@example') && !report.includes(MASTER), 'and those details hold no address and no password');
@@ -1033,7 +1076,7 @@ try {
     const dClick = async label => { const h = await d.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase())), label); await h.asElement().click(); };
     await d.goto(`http://localhost:${front}/login`, { waitUntil: 'networkidle0' });
     await d.type('input[type=email]', 'check@example.com'); await d.type('input[type=password]', MASTER); await dClick('Sign in');
-    check(await dWait('Radiografie pulmonară', 60000), 'a second device signing in with the master password sees the records the first device saved');
+    check(await dWait('Radiografie pulmonară', 60000), 'a second device signing in with the password sees the records the first device saved');
 
     const removeTag = async (page, read, name) => {
       await page.evaluate(async () => { // within the page: a reload would lock it. The Library is under More in the top bar.
@@ -1048,9 +1091,10 @@ try {
       await page.evaluate(() => [...document.querySelectorAll('[role=alertdialog] button')].find(b => b.innerText.trim() === 'Remove tag').click());
       for (let t = 0; t < 10000 && !(await read()).includes('Removed.'); t += 250) await wait(250);
     };
-    // The page being left open on the first device is the one that is told; the tag is removed on it through the same screen.
-    await removeTag(p, text, 'oncology');
-    await removeTag(d, dText, 'vaccine');
+    // The page being left open on the first device is the one that is told; the tag is removed on it through the same screen. A starting tag is listed
+    // by the name the screen shows it under (`tagName`), not the stored one.
+    await removeTag(p, text, 'Oncology');
+    await removeTag(d, dText, 'Vaccine');
     check((await text()).includes('Removed.') && (await dText()).includes('Removed.'), 'each device removes a tag of its own');
 
     // Within a few polls each has the other's removal.
@@ -1064,15 +1108,15 @@ try {
     for (const [page, read, who] of [[p, text, 'first'], [d, dText, 'second']]) {
       await page.goto(`http://localhost:${front}/library`, { waitUntil: 'networkidle0' });
       if (await page.$('input[type=password]')) { await page.type('input[type=password]', MASTER); await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open')?.click()); }
-      for (let t = 0; t < 20000 && !(await read()).includes('allergy'); t += 250) await wait(250);
+      for (let t = 0; t < 20000 && !(await read()).includes('Allergy'); t += 250) await wait(250);
       const listed = await read();
-      check(listed.includes('allergy') && !listed.includes('oncology') && !listed.includes('vaccine'), `the ${who} device has both removals and keeps the other tags`);
+      check(listed.includes('Allergy') && !listed.includes('Oncology') && !listed.includes('Vaccine'), `the ${who} device has both removals and keeps the other tags`);
     }
     check(dErrors.length === 0, `no errors on the second device${dErrors.length ? `: ${dErrors[0]}` : ''}`);
     await ctx.close();
   }
 
-  // A third device is let in by the first with a one-time code, with no master password typed on it: the first shows the code on the account
+  // A third device is let in by the first with a one-time code, with no password typed on it: the first shows the code on the account
   // page, the new one enters it, the first sees what asked and approves it, and the new one opens the same records. The server never has the code.
   {
     const ctx = await browser.createBrowserContext();
@@ -1110,7 +1154,7 @@ try {
     check(pairingQr === `http://localhost:${front}/pair#${code}` || pairingQr === `http://localhost:${front}/pair#${code.replace(/-/g, '')}`, `the code beside it, read back from the QR code, opens the pairing page with that code (${pairingQr || 'unreadable'})`);
 
     await e.goto(`http://localhost:${front}/pair`, { waitUntil: 'networkidle0' });
-    await e.type('input[placeholder="Code"]', code);
+    await e.type('input[autocapitalize="characters"]', code);
     await clickIn(e, 'Continue');
     const waiting = await eWait('Waiting for you to approve');
     check(waiting, 'the new device waits for the other to approve it');
@@ -1119,14 +1163,14 @@ try {
     check(!hasText(await eText(), 'Radiografie pulmonară'), 'the new device has nothing until it is approved');
     await clickIn(p, 'Approve');
     await confirmIfAsked(p);
-    check(await eWait('Radiografie pulmonară', 60000), 'once approved, the new device opens the same records without a master password typed on it');
+    check(await eWait('Radiografie pulmonară', 60000), 'once approved, the new device opens the same records without a password typed on it');
     check(await e.$('input[type=password]') === null, 'and no password field was shown to it');
     check(await waitFor('Approved', 15000), 'the first device says it was approved');
 
     // The code worked once.
     const again = await ctx.newPage();
     await again.goto(`http://localhost:${front}/pair`, { waitUntil: 'networkidle0' });
-    await again.type('input[placeholder="Code"]', code);
+    await again.type('input[autocapitalize="characters"]', code);
     await clickIn(again, 'Continue');
     check(await (async () => { for (let t = 0; t < 15000; t += 250) { if ((await again.evaluate(() => document.body.innerText)).includes('not valid, or it has expired')) return true; await wait(250); } return false; })(), 'the same code does not work a second time');
     // What the server holds is sealed: it never saw the code or the key it makes.
@@ -1158,7 +1202,7 @@ try {
   }
 
   // Records for more than one person: a second person starts empty, is opened and saved apart, and the first person's records are back on
-  // opening them again, without the master password being asked for again.
+  // opening them again, without the password being asked for again.
   {
     await openAccount();
     check(await waitFor('See and add people'), 'the account page offers people');
@@ -1171,7 +1215,7 @@ try {
     check(await waitFor('Look around the demo first', 30000), "the other person's records start empty, apart from the first person's");
     check(!hasText(await text(), 'Radiografie pulmonară'), "and none of the first person's documents are in them");
     check((await text()).includes('Child'), "the page says whose records are open");
-    check(!(await text()).includes('Open your records'), 'opening them did not ask for the master password');
+    check(!(await text()).includes('Open your records'), 'opening them did not ask for the password');
     await (await p.waitForSelector('button[title="Whose records are open"]', { visible: true })).click();
     check(await waitFor('Add or manage people', 5000) && (await p.evaluate(() => [...document.querySelectorAll('[role=menu] [role=menuitemradio]')].length)) === 2, 'the name in the header opens a menu of the people, both of them');
     check(await p.evaluate(() => { const m = document.querySelector('[role=menu]'); const r = m.getBoundingClientRect(); const e = document.elementFromPoint(r.right - 6, r.bottom - 6); return !!e && m.contains(e); }), 'and the menu is drawn over whatever is beside it, the chat panel included');
@@ -1233,7 +1277,7 @@ try {
     await waitFor('Write an emergency card');
     await click('Write an emergency card');
     check(await waitFor('Official details'), 'the emergency card is written under Share links');
-    await type('input[autocomplete="name"]', 'Jane Example');
+    check(await p.$eval('input[autocomplete="name"]', el => el.value) === 'Jane Example', 'the card starts from the name said on the first screen: it is written once');
     await click('Add a detail');
     await type('input[aria-label="Number or value"]', '1234567890123');
     await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.includes('Put it on the card'))?.querySelector('input'))).asElement().click();
@@ -1360,7 +1404,7 @@ try {
       check(await qWait('Before you start', 20000), 'the second account is asked to agree first');
       for (const c of await q.$$('input[type=checkbox]')) await c.click();
       await qClick('Agree and continue');
-      check(await qWait('Protect your records', 20000), 'and to choose a master password of its own');
+      check(await qWait('Protect your records', 20000), 'and to choose a password of its own');
       const qpw = await q.$$('input[type=password]'); await qpw[0].type(GUEST_MASTER); await qpw[1].type(GUEST_MASTER); await qClick('Continue');
       check(await qWait('recovery kit', 20000), 'and keeps its own recovery kit');
       await (await q.$('input[type=checkbox]')).click(); await qClick('Continue');
@@ -1547,7 +1591,7 @@ try {
       check(!asked.some(u => u.includes('/family') && u.includes('.')), 'and the secret was never in a request the browser made');
       await qClick('Sign in');
       await q.waitForSelector('input[type=email]', { visible: true });
-      // The account has its vault already, so its master password is what it signs in with.
+      // The account has its vault already, so its password is what it signs in with.
       await q.type('input[type=email]', 'guest@example.com'); await q.type('input[type=password]', GUEST_MASTER); await qClick('Sign in');
       check(await qWait('Timeline', 40000), 'the second account signs in and its records open');
       check(await qWait('You have an invitation to a shared plan waiting', 40000), 'once in, a note says an invitation to a shared plan is waiting');
@@ -1599,6 +1643,7 @@ try {
     await click('Add a passkey on this device');
     await reauth();
     check(await waitFor(`${new Date().getFullYear()}`, 15000) && (await text()).includes('added '), 'a passkey is added');
+    check(await waitFor('This passkey can open your records', 5000), 'and the page says at once that it can open the records');
     await click('Open my records with it');
     await reauth();
     const opens = await waitFor('opens your records', 15000);
@@ -1610,8 +1655,8 @@ try {
     check(await waitFor('Sign in with a passkey'), 'signed out');
     check(!(await p.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).includes('spine-sealed'), 'and signing out removes the sealed objects kept in the browser');
     await click('Sign in with a passkey');
-    check(await waitFor('Radiografie pulmonară', 30000), 'signing in with the passkey opens the records, with no master password typed');
-    check(!(await text()).includes('Open your records'), 'and the master password is not asked for');
+    check(await waitFor('Radiografie pulmonară', 30000), 'signing in with the passkey opens the records, with no password typed');
+    check(!(await text()).includes('Open your records'), 'and the password is not asked for');
 
     // After a reload the key is gone again; the passkey opens it from the unlock screen.
     await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });

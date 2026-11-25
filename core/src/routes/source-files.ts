@@ -10,6 +10,7 @@ import { similarityEnabled } from '../similarity/index.js';
 import { removeUploadFiles } from '../ingestion/remove-upload.js';
 import { rawPhotoPath } from '../ingestion/raw-originals.js';
 import { readDocumentsOrWait } from '../ingestion/document-reading.js';
+import { repairPageSizes } from '../ingestion/page-size-repair.js';
 import { scheduleLinking } from '../linking/index.js';
 import { scheduleSync } from '../similarity/index.js';
 import { aiReadingAllowed, getParser } from '../parser/index.js';
@@ -32,6 +33,8 @@ function documentSummary(doc: Document) {
   return {
     id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, provider: doc.provider,
     page_start: doc.page_start, page_end: doc.page_end, reviewed: doc.reviewed, needs_reading: !!doc.needs_reading,
+    // Asked about and not read: the page says so and offers to read it again, where it would have said it is being read.
+    read_failure: doc.needs_reading ? doc.read_failure ?? null : null,
   };
 }
 
@@ -77,11 +80,13 @@ export async function sourceFileRoutes(app: HttpApp) {
     const upload = await store.sourceFiles.findFor(req.userId, req.params.id);
     if (!upload) return reply.status(404).send({ error: 'not found' });
 
-    const pages = await store.pages.listForSourceFile(req.userId, upload.id);
+    // A page stored with a size that is not its picture's is measured again here, once: the grid below is laid out by these.
+    const pages = await repairPageSizes(req.userId, await store.pages.listForSourceFile(req.userId, upload.id));
     const documents = await store.documents.listFor(req.userId, { sourceFileId: upload.id, limit: 1000, offset: 0, includeHidden: true });
     return reply.send({
       id: upload.id,
       uploaded_at: upload.uploaded_at,
+      original_filename: upload.original_filename,
       status: upload.status,
       error_message: upload.error_message,
       page_count: upload.page_count,
@@ -148,7 +153,7 @@ export async function sourceFileRoutes(app: HttpApp) {
 
   // The page is in front again: what waits for the model to answer is asked now rather than when its wait ends. A phone drops a call that is
   // out while its page is in the background, after the model answered it, and that reads as the service not answering (`retryWaitingNow`).
-  app.post('/api/source-files/retry-waiting', async (_req, reply) => reply.send({ retried: retryWaitingNow() }));
+  app.post<{ Body: { plan?: unknown } }>('/api/source-files/retry-waiting', async (req, reply) => reply.send({ retried: retryWaitingNow({ plan: req.body?.plan === true }) }));
 
   // The owner has checked how the pages were grouped and it is right. Until then the upload's documents are out of the
   // timeline, search, shares and trends. Now they may appear, each when it has been read; then they are embedded and looked at for links.
@@ -175,6 +180,23 @@ export async function sourceFileRoutes(app: HttpApp) {
     scheduleSync(req.userId);
     scheduleLinking(req.userId, (await store.documents.listFor(req.userId, { sourceFileId: id, limit: 1000, offset: 0 })).map(d => d.id));
     return reply.send({ confirmed: true });
+  });
+
+  // "Read again": the documents of an upload that could not be read (`read_failure`) go back to waiting to be read, and are read in the
+  // background as after a confirmation. Nothing else asks the model about them again, so this is the owner's.
+  app.post<{ Params: { id: string } }>('/api/source-files/:id/read-again', async (req, reply) => {
+    const { id } = req.params;
+    const store = getStore();
+    const file = await store.sourceFiles.findFor(req.userId, id);
+    if (!file) return reply.status(404).send({ error: 'not found' });
+    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id) || isReadingUpload(id)) {
+      return reply.status(409).send({ error: 'this file is still being processed' });
+    }
+    const failed = (await store.documents.listFor(req.userId, { sourceFileId: id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).filter(d => d.needs_reading && d.read_failure);
+    for (const doc of failed) await store.documents.update(req.userId, doc.id, { needs_reading: true });
+    // Before the grouping is confirmed nothing is read (SECURITY.md M-29): they are read with the others when it is.
+    if (failed.length === 0 || !file.grouping_confirmed) return reply.send({ documents: failed.length, reading: null });
+    return reply.status(202).send({ documents: failed.length, reading: startReadingUpload(req.userId, id, false) });
   });
 
   // Extract the details of some of an upload's documents again, from the text already read (no image
@@ -370,6 +392,9 @@ export async function sourceFileRoutes(app: HttpApp) {
       : [];
     return reply.send({
       status: row.status,
+      // Known once the file's pages have been made: the row says it while the upload is still being prepared.
+      page_count: row.page_count,
+      original_filename: row.original_filename,
       progress: job?.progress ?? (row.status === 'done' ? 100 : 0),
       step: job?.step ?? row.status,
       error: row.error_message,

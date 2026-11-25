@@ -2,19 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Combobox } from '../components/Combobox';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type UploadDocument, type UploadLayout } from '../api';
+import { couldNotBeRead, readingOutcome, UNREAD_REASON, unreadReason } from '../processing';
 import { useOnDataChanged } from '../dataChanged';
 import SpineLog from '../components/SpineLog';
 import PagePreview from '../components/PagePreview';
 import { sourceLabel } from '../components/pageSource';
 import { documentByline, documentTitle, pageRange } from '../titles';
 import DeleteUpload from '../components/DeleteUpload';
-import ModelWaitNote from '../components/ModelWaitNote';
+import ModelWaitNote, { MorePages } from '../components/ModelWaitNote';
+import { useHelpOffer } from '../components/ChatProvider';
 import { useFormat } from '../format';
-import { useBilling } from '../billing';
+import { assistantInPlan, useBilling } from '../billing';
 import { readingEstimate } from '../reading-estimate';
 import { useI18n } from '../i18n';
 import DeviceImg from '../components/DeviceImg';
-import { RegroupPreview, RegroupToolbar, useRegroup } from '../components/AutoRegroup';
+import { RegroupPreview, RegroupToolbar, SortButton, useRegroup } from '../components/AutoRegroup';
 
 /**
  * One upload's pages, grouped into the documents they were read as, for fixing the
@@ -25,6 +27,14 @@ import { RegroupPreview, RegroupToolbar, useRegroup } from '../components/AutoRe
  *
  * Page images are the full-size scans, loaded lazily as they scroll into view.
  */
+/**
+ * Whether the page offers the controls that regroup (join, split, move, hide, turn, sort): while the grouping is asked about, once the person
+ * asked to change it, or while changed documents wait to be read again; never while the documents are being read, which the change would undo.
+ */
+export function regroupsNow(state: { unconfirmed: boolean; changing: boolean; changed: number; reading?: string }): boolean {
+  return (state.unconfirmed || state.changing || state.changed > 0) && state.reading !== 'running';
+}
+
 export default function UploadPages() {
   const { t, tn, tx } = useI18n();
   const billing = useBilling();
@@ -44,6 +54,8 @@ export default function UploadPages() {
   });
   // Before the grouping is confirmed nothing is read, so there is nothing to press Done for: the server marks the documents it changes.
   const unconfirmed = layout?.grouping_confirmed === false;
+  // While the grouping waits, the assistant offers to say what this page is, where to look first and whether anything is mixed up: where the plan has the assistant.
+  useHelpOffer(unconfirmed && assistantInPlan(billing) && layout ? layout.id : null);
   const track = (update: (prev: string[]) => string[]) => { if (!unconfirmed) setPending(update); };
   useEffect(() => {
     try { sessionStorage.setItem(pendingKey, JSON.stringify(pending)); } catch { /* the list still works without it */ }
@@ -52,6 +64,8 @@ export default function UploadPages() {
   const [confirm, setConfirm] = useState<{ verb: string; button: string; run: () => void; titles: string[] } | null>(null);
   // Dragging a page: which one, and which place it is over.
   const [dragging, setDragging] = useState<string | null>(null);
+  // After the grouping is confirmed the page only shows it; "Change the grouping" brings the controls back.
+  const [changing, setChanging] = useState(false);
   // "Sort automatically": while its suggestion is open it is drawn in place of the documents, and nothing else can be changed.
   const sorting = useRegroup(id ?? '');
   const [over, setOver] = useState<string | null>(null);
@@ -213,14 +227,22 @@ export default function UploadPages() {
   useEffect(() => {
     if (started.current && reading?.status === 'done' && layout?.grouping_confirmed) {
       started.current = false;
-      setNotice(<>{tx('Grouping confirmed. The documents were read and are in your timeline and waiting in {review}.', { review: <Link to="/review" className="text-brand-600 hover:underline">{t('Review')}</Link> })}</>);
+      const review = <Link to="/review" className="text-brand-600 hover:underline">{t('Review')}</Link>;
+      // The sentence says what happened: a document that could not be read is not in the timeline, and says so on its card below.
+      const outcome = readingOutcome(layout.documents);
+      setNotice(outcome === 'read'
+        ? <>{tx('Grouping confirmed. The documents were read and are in your timeline and waiting in {review}.', { review })}</>
+        : outcome === 'partly'
+        ? <>{tx('Grouping confirmed. The documents that were read are in your timeline and waiting in {review}. Those that could not be read say so below.', { review })}</>
+        : t('Grouping confirmed, but none of the documents could be read. Each says so below.'));
     }
-  }, [reading?.status, layout?.grouping_confirmed, tx, t]);
+  }, [reading?.status, layout, tx, t]);
 
   const confirmGrouping = async () => {
     if (!id) return;
     setBusy(t('Confirming the grouping'));
     setNotice('');
+    setChanging(false);
     try {
       const result = await api.sourceFiles.confirmGrouping(id);
       if (result.reading) {
@@ -238,10 +260,18 @@ export default function UploadPages() {
     }
   };
 
+  // The documents of this upload that could not be read are read again, in the background; the page follows it as after a confirmation.
+  const readAgain = async () => {
+    if (!id) return;
+    try { await api.sourceFiles.readAgain(id); } catch { /* being read already: the page shows it */ }
+    load();
+  };
+
   const finish = async () => {
     if (!id || pending.length === 0) return;
     setBusy(t('Reading the changed documents'));
     setNotice('');
+    setChanging(false);
     try {
       const { results } = await api.sourceFiles.extract(id, pending);
       const failed = results.filter(r => r.reread === 'failed').map(r => r.id);
@@ -268,11 +298,15 @@ export default function UploadPages() {
   };
 
   if (error) return <p className="text-red-500 text-sm">{error}</p>;
-  if (!layout) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (!layout) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  // How many pages reading this uses of what is left (U-10): in the bar when more than is left, under "What this means" otherwise.
+  const estimate = readingEstimate(billing, layout.pages.filter(p => !p.hidden).length);
 
   // A suggestion open, or something running: the documents wait.
   const previewing = !!sorting.suggestions && sorting.suggestions.length > 0;
   const blocked = !!busy || previewing;
+  // The controls that regroup: while the grouping is asked about, or once the person asked to change it; never while its documents are being read.
+  const editing = regroupsNow({ unconfirmed, changing, changed: pending.length, reading: reading?.status });
 
   const pagesOf = (doc: UploadDocument) =>
     layout.pages.filter(p => p.page_number >= doc.page_start && p.page_number <= doc.page_end);
@@ -281,14 +315,20 @@ export default function UploadPages() {
         <div className="max-w-4xl mx-auto">
       <Link to="/upload" className="text-sm text-gray-500 hover:text-gray-700">← {t('Uploads')}</Link>
       <div className="mt-2 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
-        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Pages and grouping')}</h1>
-        <DeleteUpload fileId={layout.id} documents={layout.documents.length} label={t('Delete this upload')} onDeleted={() => navigate('/upload')} />
+        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words min-w-0">{unconfirmed && layout.original_filename ? layout.original_filename : t('Pages and grouping')}</h1>
+        {!unconfirmed && !editing && reading?.status !== 'running' && layout.documents.length > 0 && (
+          <button type="button" onClick={() => setChanging(true)} className="text-sm text-brand-700 hover:underline">{t('Change the grouping')}</button>
+        )}
       </div>
-      <p className="text-sm text-gray-500 mt-1 mb-4">
-        {t('Uploaded {date}', { date: format.date(layout.uploaded_at) })} · {tn(layout.pages.length, '{n} page', '{n} pages')} · {tn(layout.documents.length, '{n} document', '{n} documents')}
-      </p>
+      {!unconfirmed && (
+        <p className="text-sm text-gray-500 mt-1 mb-4">
+          {[layout.original_filename, t('Uploaded {date}', { date: format.date(layout.uploaded_at) }), tn(layout.pages.length, '{n} page', '{n} pages'), tn(layout.documents.length, '{n} document', '{n} documents')].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      {unconfirmed && <div className="mb-4" />}
 
       {/* One bar, the one thing to do next: confirm the grouping, read the changed documents again, or wait for the reading. */}
+      {/* Reading this needs more pages than are left: said in the bar, where the button that starts the reading is, not folded under "What this means". */}
       {layout.status === 'done' && (unconfirmed || pending.length > 0 || reading?.status === 'running') && (
         <div className={`mb-4 rounded-lg border p-3 text-sm ${unconfirmed ? 'border-amber-300 bg-amber-50' : 'border-brand-200 bg-brand-50'}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -297,34 +337,20 @@ export default function UploadPages() {
                 ? t('Reading the documents… {read} of {total}', { read: reading.read, total: reading.documents })
                 : pending.length > 0
                   ? tn(pending.length, '{n} document changed. Read it again when you have finished grouping.', '{n} documents changed. Read them again when you have finished grouping.')
-                  : t('Check how the pages are grouped, then confirm. Nothing is read until you do.')}
+                  : tn(layout.documents.length, 'Spine cut these {pages} pages into {n} document. Look through them, then confirm.', 'Spine cut these {pages} pages into {n} documents. Look through them, then confirm.', { pages: layout.pages.length })}
+              {unconfirmed && pending.length === 0 && reading?.status !== 'running' && estimate && estimate.short > 0 && (
+                <span id="reading-estimate" className="block mt-1">
+                  {tn(estimate.pages, 'Reading this takes about {n} page and you can add {left} now. The rest is kept and read when you have more pages.', 'Reading this takes about {n} pages and you can add {left} now. The rest is kept and read when you have more pages.', { left: estimate.left })}{' '}
+                  <MorePages billing={billing} className="font-medium underline" />
+                </span>
+              )}
             </p>
             {reading?.status !== 'running' && (pending.length > 0
               ? <button type="button" disabled={blocked} onClick={finish} className="shrink-0 rounded-lg bg-brand-600 px-4 py-1.5 text-white hover:bg-brand-700 disabled:opacity-50">{t('Read them again')}</button>
-              : <button type="button" onClick={confirmGrouping} disabled={blocked || layout.documents.length === 0} className="shrink-0 rounded-lg bg-brand-600 px-4 py-1.5 text-white hover:bg-brand-700 disabled:opacity-50">{t('Grouping is right')}</button>)}
+              : <button type="button" onClick={confirmGrouping} disabled={blocked || layout.documents.length === 0} className="shrink-0 rounded-lg bg-brand-600 px-4 py-1.5 text-white hover:bg-brand-700 disabled:opacity-50">{estimate && estimate.short > 0 ? t('Grouping is right, read what fits') : t('Grouping is right')}</button>)}
           </div>
           {reading?.status === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('The documents could not be read. Press “Grouping is right” to try again.')}</p>}
           {sorting.suggestions && sorting.suggestions.length > 0 && <p className="mt-1 text-xs text-gray-600">{t('Apply or cancel the suggestion below first.')}</p>}
-          {unconfirmed && (
-            <details className="mt-1 text-amber-950">
-              <summary className="cursor-pointer text-xs text-amber-800 hover:underline">{t('What this means')}</summary>
-              <div className="mt-1 space-y-1 text-xs">
-                <p>{t('Look at which pages the documents hold. Split, join or move pages if it is wrong. Until you confirm it, these documents stay out of your timeline, search, shares and trends, and cannot be marked reviewed.')}</p>
-                <p>{t('Split a document between two pages, join it to the one before, or drag a page to another place or document. Nothing is read until you confirm the grouping.')}</p>
-                {(() => {
-                  const estimate = readingEstimate(billing, layout.pages.filter(p => !p.hidden).length);
-                  if (!estimate) return null;
-                  return (
-                    <p id="reading-estimate">
-                      {estimate.short === 0
-                        ? tn(estimate.pages, 'Reading this uses about {n} page of the {left} you can add.', 'Reading this uses about {n} pages of the {left} you can add.', { left: estimate.left })
-                        : tn(estimate.pages, 'Reading this takes about {n} page and you can add {left} now. The rest waits until you have more pages.', 'Reading this takes about {n} pages and you can add {left} now. The rest waits until you have more pages.', { left: estimate.left })}
-                    </p>
-                  );
-                })()}
-              </div>
-            </details>
-          )}
         </div>
       )}
 
@@ -349,7 +375,7 @@ export default function UploadPages() {
       {reading?.status === 'waiting' && reading.waiting && <ModelWaitNote waiting={reading.waiting} className="mb-4" />}
 
       {layout.status === 'done' && layout.documents.length > 1 && (
-        <RegroupToolbar regroup={sorting} locked={blocked || reading?.status === 'running'} />
+        <RegroupToolbar regroup={sorting} pages={layout.pages.filter(p => !p.hidden).length} />
       )}
 
       <div aria-live="polite" className={`text-sm space-y-2 ${busy || notice ? 'mb-4' : ''}`}>
@@ -367,7 +393,7 @@ export default function UploadPages() {
           }}
         />
       ) : layout.documents.length === 0 ? (
-        <p className="text-gray-400 text-sm">{t('This upload produced no documents.')}</p>
+        <p className="text-gray-500 text-sm">{t('This upload produced no documents.')}</p>
       ) : (
         <SpineLog
           items={layout.documents.map((doc, index) => ({
@@ -375,10 +401,22 @@ export default function UploadPages() {
             state: doc.reviewed ? 'done' : 'unreviewed',
             children: (
               <>
+              {/* Between two documents, one control: join this one to the one above. */}
+              {editing && index > 0 && !dragging && (
+                <div className="-mt-1 mb-2 flex items-center gap-3 text-xs text-gray-500">
+                  <span className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+                  <button type="button" disabled={blocked}
+                    onClick={() => ask('Joining', layout.documents[index - 1].id, { action: 'merge', with_document_id: doc.id }, [layout.documents[index - 1], doc])}
+                    className="rounded-full border border-gray-300 bg-white px-3 py-1 text-gray-700 hover:border-brand-300 hover:text-brand-700 disabled:opacity-50">
+                    {t('Join with the one above')}
+                  </button>
+                  <span className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+                </div>
+              )}
               {dragging && (
                 <div
                   {...zone(`new:${doc.id}`, { new_document: true, before_document_id: doc.id })}
-                  className={`mb-2 rounded-lg border-2 border-dashed px-3 py-2 text-center text-xs transition-colors ${over === `new:${doc.id}` ? 'border-brand-400 bg-brand-50 text-brand-700' : 'border-gray-300 text-gray-400'}`}
+                  className={`mb-2 rounded-lg border-2 border-dashed px-3 py-2 text-center text-xs transition-colors ${over === `new:${doc.id}` ? 'border-brand-400 bg-brand-50 text-brand-700' : 'border-gray-300 text-gray-500'}`}
                 >
                   {t('Drop here to make it a document of its own')}
                 </div>
@@ -401,31 +439,32 @@ export default function UploadPages() {
                   </div>
                 )}
                 <div className={`p-4 ${doc.hidden ? 'text-gray-500' : ''}`}>
-                <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+                {/* On a phone "More" sits under the line, on the left: the chat's button floats over the right edge. */}
+                <div className="flex flex-col items-start gap-2 mb-3 sm:flex-row sm:flex-wrap sm:justify-between">
+                  {/* Before it is read a document has no title: it is named by its place and its pages, not by a guess shown as if it were known. */}
                   <div className="min-w-0">
-                    <Link to={`/documents/${doc.id}`} className={`text-sm font-medium hover:text-brand-700 ${doc.hidden ? 'text-gray-600' : 'text-gray-900'}`}>
-                      {doc.needs_reading && !doc.title && doc.title_guess ? <span className="italic" title={t('A guess from the first line of its first page. The real title comes when the document is read.')}>{doc.title_guess}</span> : documentTitle(doc, t)}
-                    </Link>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      {[documentByline(doc, t, format.date), pageRange(doc.page_start, doc.page_end, t)]
-                        .filter(Boolean).join(' · ')}
-                    </p>
+                    {doc.needs_reading
+                      ? <p className={`text-sm font-medium ${doc.hidden ? 'text-gray-600' : 'text-gray-900'}`}>{t('Document {n}', { n: index + 1 })} · <span className="font-normal text-gray-600">{pageRange(doc.page_start, doc.page_end, t)}</span></p>
+                      : (
+                        <>
+                          <Link to={`/documents/${doc.id}`} className={`text-sm font-medium hover:text-brand-700 ${doc.hidden ? 'text-gray-600' : 'text-gray-900'}`}>{documentTitle(doc, t)}</Link>
+                          <p className="text-xs text-gray-500 mt-0.5">{[documentByline(doc, t, format.date), pageRange(doc.page_start, doc.page_end, t)].filter(Boolean).join(' · ')}</p>
+                        </>
+                      )}
                   </div>
-                  {index > 0 && (
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      onClick={() => ask('Joining', layout.documents[index - 1].id, { action: 'merge', with_document_id: doc.id }, [layout.documents[index - 1], doc])}
-                      className="shrink-0 text-xs text-brand-600 border border-brand-200 rounded-lg px-2.5 py-1 hover:bg-brand-50 disabled:opacity-50"
-                    >
-                      {t('Join with previous')}
-                    </button>
+                  {editing && !doc.hidden && (
+                    <details className="relative shrink-0 text-xs">
+                      <summary className="cursor-pointer list-none rounded-lg border border-gray-200 px-2.5 py-1 text-gray-700 hover:bg-gray-50">{t('More')} ▾</summary>
+                      <div className="absolute right-0 z-10 mt-1 w-44 rounded-lg border border-gray-200 bg-white p-1 shadow-md">
+                        <button type="button" disabled={blocked} onClick={() => setDocumentHidden(doc, true)} className="block w-full rounded px-2.5 py-1.5 text-left text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Hide document')}</button>
+                      </div>
+                    </details>
                   )}
                 </div>
 
                 <div
                   className={`flex flex-wrap items-stretch gap-y-3 rounded-lg ${over === `end:${doc.id}` ? 'bg-brand-50 ring-2 ring-brand-300' : ''}`}
-                  {...zone(`end:${doc.id}`, { document_id: doc.id, before_page_id: null })}
+                  {...(editing ? zone(`end:${doc.id}`, { document_id: doc.id, before_page_id: null }) : {})}
                 >
                   {pagesOf(doc).map((page, i) => {
                     const here = `${doc.id}:${page.id}`;
@@ -436,14 +475,14 @@ export default function UploadPages() {
                           {...zone(here, { document_id: doc.id, before_page_id: page.id })}
                           className={`flex items-stretch rounded transition-all ${dragging ? (over === here ? 'w-8 bg-brand-200' : 'w-4 bg-gray-100') : ''}`}
                         >
-                          {i > 0 && !dragging && (
+                          {editing && i > 0 && !dragging && (
                             <button
                               type="button"
                               disabled={blocked}
                               onClick={() => ask('Splitting', doc.id, { action: 'split', at_page: page.page_number }, [doc])}
-                              aria-label={t('Split before page {n}', { n: page.page_number })}
-                              title={t('Split before page {n}', { n: page.page_number })}
-                              className="group mx-1 w-10 sm:w-6 flex flex-col items-center justify-center text-gray-300 hover:text-brand-600 focus:text-brand-600 disabled:opacity-40"
+                              aria-label={t('Split here, before page {n}', { n: page.page_number })}
+                              title={t('Split here')}
+                              className="group mx-1 w-10 sm:w-6 flex flex-col items-center justify-center text-gray-500 hover:text-brand-600 focus:text-brand-600 disabled:opacity-40"
                             >
                               <span className="flex-1 border-l-2 border-dashed border-current" aria-hidden="true" />
                               <svg viewBox="0 0 24 24" className="h-4 w-4 my-1" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
@@ -454,7 +493,7 @@ export default function UploadPages() {
                           )}
                         </div>
                         <figure
-                          draggable={!blocked}
+                          draggable={editing && !blocked}
                           onDragStart={e => {
                             e.dataTransfer.setData('text/plain', page.id);
                             e.dataTransfer.effectAllowed = 'move';
@@ -462,8 +501,8 @@ export default function UploadPages() {
                             window.setTimeout(() => setDragging(page.id), 0);
                           }}
                           onDragEnd={() => { setDragging(null); setOver(null); }}
-                          {...zone(here, { document_id: doc.id, before_page_id: page.id })}
-                          className={`w-20 sm:w-24 ${blocked ? '' : 'cursor-grab active:cursor-grabbing'} ${page.hidden ? 'opacity-50' : ''} ${dragging === page.id ? 'opacity-30' : ''}`}
+                          {...(editing ? zone(here, { document_id: doc.id, before_page_id: page.id }) : {})}
+                          className={`w-[38vw] max-w-[10rem] sm:w-24 ${!editing || blocked ? '' : 'cursor-grab active:cursor-grabbing'} ${page.hidden ? 'opacity-50' : ''} ${dragging === page.id ? 'opacity-30' : ''}`}
                         >
                           {/* A div, not a button: a button swallows the drag in some browsers. */}
                           <div
@@ -471,8 +510,12 @@ export default function UploadPages() {
                             onClick={() => setPreview(layout.pages.findIndex(p => p.id === page.id))}
                             onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPreview(layout.pages.findIndex(p => p.id === page.id)); } }}
                             aria-label={t('Open page {n} larger', { n: page.page_number })}
-                            className="block w-full rounded focus:outline-none focus:ring-2 focus:ring-brand-500 hover:ring-2 hover:ring-brand-200"
+                            className="relative block w-full rounded focus:outline-none focus:ring-2 focus:ring-brand-500 hover:ring-2 hover:ring-brand-200"
                           >
+                            {/* A mark a phone shows, where a hover ring is not: a press opens the page large. */}
+                            <span aria-hidden="true" className="pointer-events-none absolute right-1 top-1 rounded-full bg-white/90 p-1 text-gray-700 shadow-sm">
+                              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round"><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5M11 8.5v5M8.5 11h5" /></svg>
+                            </span>
                             <DeviceImg
                               src={`/api/pages/${page.id}/image?r=${page.rotation}`}
                               alt=""
@@ -484,7 +527,7 @@ export default function UploadPages() {
                             />
                           </div>
                           <figcaption
-                            className="text-[11px] text-gray-400 text-center mt-1"
+                            className="text-[11px] text-gray-500 text-center mt-1"
                             title={page.source_page !== page.page_number ? t('Page {n} of the file, moved here', { n: page.source_page }) : undefined}
                           >
                             {page.page_number}
@@ -495,16 +538,7 @@ export default function UploadPages() {
                               </span>
                             )}
                           </figcaption>
-                          <button
-                            type="button" disabled={blocked} onClick={() => setHidden(page.id, !page.hidden)}
-                            className="block w-full text-center text-[11px] text-gray-400 hover:text-gray-700 hover:underline disabled:opacity-50"
-                          >
-                            {page.hidden ? t('Show') : t('Hide')}
-                          </button>
-                          <div className="flex justify-center gap-3 text-[11px] text-gray-400">
-                            <button type="button" disabled={blocked} onClick={() => turnPage(page.id, 270)} aria-label={t('Turn page {n} anticlockwise', { n: page.page_number })} title={t('Turn anticlockwise')} className="hover:text-gray-700 disabled:opacity-50">↺</button>
-                            <button type="button" disabled={blocked} onClick={() => turnPage(page.id, 90)} aria-label={t('Turn page {n} clockwise', { n: page.page_number })} title={t('Turn clockwise')} className="hover:text-gray-700 disabled:opacity-50">↻</button>
-                          </div>
+                          {page.hidden && <p className="text-center text-[11px] text-gray-500">{t('Hidden')}</p>}
                         </figure>
                       </div>
                     );
@@ -519,14 +553,16 @@ export default function UploadPages() {
                 </div>
 
                 <div className="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-start gap-x-6 gap-y-2">
-                  {doc.needs_reading
-                    ? <span className="text-xs text-gray-400" aria-disabled="true">{t('Not read yet')}</span>
+                  {couldNotBeRead(doc) && layout.grouping_confirmed !== false && reading?.status !== 'running'
+                    ? (
+                      <span className="text-xs text-amber-700" title={t(UNREAD_REASON[unreadReason([doc])])}>
+                        {t('Could not be read')}{' '}
+                        <button type="button" disabled={blocked} onClick={readAgain} className="ml-2 text-brand-600 hover:underline disabled:opacity-50">{t('Read again')}</button>
+                      </span>
+                    )
+                    : doc.needs_reading
+                    ? <span className="text-xs text-gray-500" aria-disabled="true">{reading?.status === 'running' ? t('Being read…') : t('Not read yet')}</span>
                     : <Link to={`/documents/${doc.id}`} className="text-xs text-brand-600 hover:underline">{t('View document')}</Link>}
-                  {!doc.hidden && (
-                    <button type="button" disabled={blocked} onClick={() => setDocumentHidden(doc, true)} className="text-xs text-gray-500 hover:text-gray-800 hover:underline disabled:opacity-50">
-                      {t('Hide document')}
-                    </button>
-                  )}
                   {pending.includes(doc.id) && <span className="text-xs text-amber-700">{t('Changed: read again when you finish')}</span>}
                 </div>
                 </div>
@@ -539,11 +575,17 @@ export default function UploadPages() {
       {dragging && (
         <div
           {...zone('new:end', { new_document: true, before_document_id: null })}
-          className={`mt-2 rounded-lg border-2 border-dashed px-3 py-2 text-center text-xs transition-colors ${over === 'new:end' ? 'border-brand-400 bg-brand-50 text-brand-700' : 'border-gray-300 text-gray-400'}`}
+          className={`mt-2 rounded-lg border-2 border-dashed px-3 py-2 text-center text-xs transition-colors ${over === 'new:end' ? 'border-brand-400 bg-brand-50 text-brand-700' : 'border-gray-300 text-gray-500'}`}
         >
           {t('Drop here to make it the last document')}
         </div>
       )}
+
+      {/* What is done to the whole upload, out of the way of the one question: sorting a mixed scan, and deleting it. */}
+      <div className="mt-8 flex flex-wrap items-baseline justify-end gap-x-5 gap-y-2 border-t border-gray-200 pt-4">
+        {editing && layout.status === 'done' && layout.documents.length > 1 && <SortButton regroup={sorting} locked={blocked} />}
+        <DeleteUpload fileId={layout.id} documents={layout.documents.length} label={t('Delete this upload')} onDeleted={() => navigate('/upload')} />
+      </div>
 
       {preview !== null && (
         <PagePreview
@@ -555,14 +597,22 @@ export default function UploadPages() {
             const doc = layout.documents.find(d => page.page_number >= d.page_start && page.page_number <= d.page_end);
             // The preview only shows. What was extracted from the page, and reading it again, are on the document.
             return (
-              <div className="flex flex-col items-center gap-3 w-full max-w-sm">
-                {doc && (
-                  <Link to={`/documents/${doc.id}?page=${page.page_number}`} className="text-sm text-brand-300 hover:text-brand-200">
-                    {t('Open this page in its document')} →
+              <div className="mx-auto flex flex-col items-stretch gap-3 w-full max-w-sm">
+                {doc && !doc.needs_reading && (
+                  <Link to={`/documents/${doc.id}?page=${page.page_number}`} className="text-center text-sm text-snow underline hover:text-snow/80">
+                    {t('Open this page in its document')}
                   </Link>
                 )}
+                {/* What is done to one page: turned, for a scan fed in sideways, or hidden, for a blank or a cover. */}
+                {editing && !blocked && (
+                  <div className="grid grid-cols-3 gap-2 text-sm">
+                    <button type="button" onClick={() => turnPage(page.id, 270)} aria-label={t('Turn page {n} anticlockwise', { n: page.page_number })} className="rounded-lg border border-white/30 px-3 py-1 hover:bg-white/10">↺ {t('Turn left')}</button>
+                    <button type="button" onClick={() => turnPage(page.id, 90)} aria-label={t('Turn page {n} clockwise', { n: page.page_number })} className="rounded-lg border border-white/30 px-3 py-1 hover:bg-white/10">↻ {t('Turn right')}</button>
+                    {(() => { const hidden = !!layout.pages.find(p => p.id === page.id)?.hidden; return <button type="button" onClick={() => setHidden(page.id, !hidden)} className="rounded-lg border border-white/30 px-3 py-1 hover:bg-white/10">{hidden ? t('Show this page') : t('Hide this page')}</button>; })()}
+                  </div>
+                )}
                 {/* Dragging does not work on a touch screen: this is the same move, chosen from a list. */}
-                {!blocked && (
+                {editing && !blocked && (
                   <Combobox
                     className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white text-gray-900" ariaLabel={t('Move this page to…')} placeholder={t('Move this page to…')} value=""
                     options={[
@@ -580,7 +630,8 @@ export default function UploadPages() {
           }}
           caption={page => {
             const doc = layout.documents.find(d => page.page_number >= d.page_start && page.page_number <= d.page_end);
-            return doc ? documentTitle(doc, t) : t('Not part of a document');
+            // Before it is read a document has no title: named as its card names it.
+            return doc ? (doc.needs_reading ? `${t('Document {n}', { n: layout.documents.indexOf(doc) + 1 })} · ${pageRange(doc.page_start, doc.page_end, t)}` : documentTitle(doc, t)) : t('Not part of a document');
           }}
         />
       )}

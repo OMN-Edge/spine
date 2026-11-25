@@ -8,11 +8,12 @@ import { LlmBlockedError } from './types.js';
  * - `limit`: a daily allowance is used up (the relay's, for the account or the share); try after midnight UTC,
  *   when the day's count starts again.
  * - `plan`: what the plan gives is used up (its pages, or a trial's total); the plan's period is longer than a day and an upgrade lifts it, so the work
- *   is kept and one call a day finds out.
+ *   is kept and one call a day finds out (and one at once when the plan changes: `retryWaitingNow`).
+ * - `fair_use`: the account's hidden ceiling (`plans/fair-use.ts`); no plan lifts it, so the work is kept and one call a day finds out.
  * - `unavailable`: the relay or the provider did not answer, or answered that it could not; try again soon, then less often.
  */
 export interface ModelWait {
-  reason: 'limit' | 'plan' | 'unavailable';
+  reason: 'limit' | 'plan' | 'fair_use' | 'unavailable';
   /** The earliest time worth trying again (ms since the epoch), when the reason says; otherwise the caller backs off. */
   until?: number;
 }
@@ -36,7 +37,7 @@ export function modelWait(err: unknown, now: number = Date.now()): ModelWait | n
   if (typeof code === 'string' && FINAL_CODES.has(code)) return null;
   // 429: the relay's daily allowance. 402: the plan's (its period may be longer than a day; one call a day to find out costs nothing).
   if (status === 429) return { reason: 'limit', until: nextUtcDay(now) };
-  if (status === 402) return { reason: 'plan', until: nextUtcDay(now) };
+  if (status === 402) return { reason: code === 'fair_use' ? 'fair_use' : 'plan', until: nextUtcDay(now) };
   // 401: the relay's pass ran out, and the device fetches a new one with the next call. 408 and 5xx: the relay or the provider did not answer.
   if (status === 401 || status === 408 || status >= 500) return { reason: 'unavailable' };
   return null;

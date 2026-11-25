@@ -61,7 +61,7 @@ export default function PublicShareView() {
 
   if (!shareId) return null;
   if (state === 'open') return <SharedContent shareId={shareId} />;
-  if (state === 'checking') return <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div>;
+  if (state === 'checking') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
   if (state === 'gone' || state === 'broken' || state === 'limit' || state === 'paused') {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -99,7 +99,7 @@ export default function PublicShareView() {
           </>
         )}
         {state === 'denied' && <p className="text-gray-500 text-sm" role="alert">{t('The owner did not approve this request.')}</p>}
-        <div className="mt-6 flex items-center justify-center gap-2"><LanguageSwitcher /><ThemeSwitcher /></div>
+        <div className="mt-6 flex items-center justify-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
       </div>
     </div>
   );
@@ -162,7 +162,7 @@ function SharedContent({ shareId }: { shareId: string }) {
   }, [shareId, lang, translating, metaReady, t]);
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div>;
+    return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
   }
 
   if (error) {
@@ -193,9 +193,9 @@ function SharedContent({ shareId }: { shareId: string }) {
         <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0">
             <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
-            <p className="text-sm text-gray-400 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
+            <p className="text-sm text-gray-500 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
           </div>
-          <div className="flex items-center gap-2"><LanguageSwitcher /><ThemeSwitcher /></div>
+          <div className="flex items-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
         </div>
 
         {!openId && view === 'documents' && <ShareOverview overview={about?.overview ?? null} createdAt={about?.created_at} expiresAt={about?.expires_at} count={docs.length} years={dated.length > 0 ? [dated[0]!, dated[dated.length - 1]!] : null} />}
@@ -229,7 +229,7 @@ function SharedContent({ shareId }: { shareId: string }) {
         ) : openId && shareId ? (
           <SharedDocumentView shareId={shareId} id={openId} translating={translating} original={original} titleOf={docId => (original ? null : docs.find(d => d.id === docId)?.translation?.title)} onBack={() => setParams({}, { replace: false })} />
         ) : docs.length === 0 ? (
-          <p className="text-gray-400">{t('No documents in this share.')}</p>
+          <p className="text-gray-500">{t('No documents in this share.')}</p>
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -262,13 +262,13 @@ function SharedContent({ shareId }: { shareId: string }) {
           </>
         )}
 
-        <p className="text-xs text-gray-300 text-center mt-10">
+        <p className="text-xs text-gray-500 text-center mt-10">
           {about?.expires_at ? t('This link is open until {date}.', { date: format.date(about.expires_at) }) : t('This link was shared for a specific consultation and expires automatically.')}
         </p>
-        <p className="text-xs text-gray-400 text-center mt-2">
+        <p className="text-xs text-gray-500 text-center mt-2">
           {t('Opening this link is recorded for the person who shared it: the time, the country it was opened from and which document you open. Your address is not kept.')}
         </p>
-        <p className="text-xs text-gray-400 text-center mt-2">
+        <p className="text-xs text-gray-500 text-center mt-2">
           {landingUrl
             ? <a href={fromShare(landingUrl)} target="_blank" rel="noopener noreferrer" className="hover:underline">{t('Shared securely via Spine')}</a>
             : t('Shared securely via Spine')}
@@ -326,7 +326,7 @@ function SharedDocumentView({ shareId, id, translating, original, titleOf, onBac
 
   const back = <button type="button" onClick={onBack} className="text-sm text-gray-500 hover:text-gray-800 mb-4">← {t('All documents')}</button>;
   if (error) return <div>{back}<p className="text-sm text-red-600">{error}</p></div>;
-  if (!data) return <div>{back}<p className="text-sm text-gray-400">{t('Loading…')}</p></div>;
+  if (!data) return <div>{back}<p className="text-sm text-gray-500">{t('Loading…')}</p></div>;
 
   const { document: doc, fields, measurements, doctors, pages, tags } = data;
   const useIt = tr.showing && !original && !showOriginal ? tr.translation : null;
@@ -517,9 +517,9 @@ function SharedTrends({ shareId, names, name }: { shareId: string; names: TrendN
   if (!name) return <TestList names={names} hrefFor={canonical => `?view=trends&name=${encodeURIComponent(canonical)}`} />;
   return (
     <div>
-      <Link to="?view=trends" className="text-xs text-gray-400 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
+      <Link to="?view=trends" className="text-xs text-gray-500 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
       {error ? <p className="text-sm text-red-600" role="alert">{error}</p>
-        : !series ? <p className="text-sm text-gray-400">{t('Loading…')}</p>
+        : !series ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
         : <SeriesBody series={series} documentHref={id => `?d=${id}`} />}
     </div>
   );

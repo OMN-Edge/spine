@@ -85,6 +85,9 @@ export async function seedPage(
     pageNumber?: number;
     imagePath?: string;
     rawText?: string;
+    /** What the page-to-page step said of this page and the one before, and how sure it was. */
+    isContinuation?: boolean | null;
+    continuationConfidence?: number | null;
   } = {},
 ) {
   const id = overrides.id ?? uuidv4();
@@ -98,8 +101,8 @@ export async function seedPage(
     rawText: overrides.rawText ?? 'page text',
     elements: [],
     extractionSource: 'native_text',
-    isContinuation: null,
-    continuationConfidence: null,
+    isContinuation: overrides.isContinuation ?? null,
+    continuationConfidence: overrides.continuationConfidence ?? null,
     continuationReasoning: null,
   });
   return id;

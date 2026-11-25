@@ -41,7 +41,7 @@ export const SLICE = {
   documents: {
     copy: ['id', 'user_id', 'source_file_id', 'page_start', 'page_end', 'title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'reviewed', 'language', 'owner_edited'],
     set: { needs_reading: 0 },
-    left: [],
+    left: ['read_failure'], // a document in a copy has been read
   },
   extracted_fields: {
     copy: ['id', 'user_id', 'document_id', 'page_id', 'label', 'value', 'group_no', 'owner_edited'],

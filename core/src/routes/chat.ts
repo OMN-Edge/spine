@@ -223,7 +223,7 @@ export async function chatRoutes(app: HttpApp) {
         // The relay's daily allowance for the account is used up: say so, rather than that the question failed.
         if (modelWait(err)?.reason === 'limit') return { status: 429, error: 'the daily allowance of model calls is used up; it starts again at midnight UTC' };
         // The plan's own words (its total is used up) are the relay's and quote nothing: they reach the screen as they are.
-        if (modelWait(err)?.reason === 'plan' && PLAN_CODES.has((err as { code?: unknown }).code as string)) return { status: 402, error: err instanceof Error ? err.message : 'the plan’s AI processing is used up' };
+        if ((modelWait(err)?.reason === 'plan' || modelWait(err)?.reason === 'fair_use') && PLAN_CODES.has((err as { code?: unknown }).code as string)) return { status: 402, error: err instanceof Error ? err.message : 'the plan’s AI processing is used up' };
         return { status: 502, error: 'could not answer just now' };
       }
       if (!answered) return { status: 502, error: 'could not answer just now' };

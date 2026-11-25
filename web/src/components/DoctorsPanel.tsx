@@ -35,10 +35,10 @@ export function DoctorsList({ doctors, plain = false }: { doctors: Array<Pick<Do
           <>
             <span className="min-w-0">
               <span className="font-medium text-gray-900 break-words">{d.name}</span>
-              {d.specialty && <span className="block text-gray-400">{d.specialty}</span>}
+              {d.specialty && <span className="block text-gray-500">{d.specialty}</span>}
               {!plain && !!d.signature_verified && <span className="block text-green-700" title={t('The certificates in the file lead to an authority this server trusts')}>{t('Digital signature verified')}</span>}
               {/* Printed on the documents that name the doctor, so a share's reader is shown it too. */}
-              {d.license_code && <span className="block text-gray-400" title={t('Professional code')}>{t('Code {code}', { code: d.license_code })}</span>}
+              {d.license_code && <span className="block text-gray-500" title={t('Professional code')}>{t('Code {code}', { code: d.license_code })}</span>}
             </span>
             <span className="text-gray-500 shrink-0">{t(ROLE_LABELS[d.role] ?? ROLE_LABELS.other)}</span>
           </>
@@ -88,9 +88,9 @@ export function DoctorsEditor({ rows, known, onChange, onAdd, onRemove }: {
               }}
               newLabel={name => t('Add “{name}” as a new doctor', { name })}
             />
-            <button type="button" aria-label={t('Remove doctor')} className="text-gray-400 hover:text-red-600 px-1" onClick={() => onRemove(r.key)}>✕</button>
+            <button type="button" aria-label={t('Remove doctor')} className="text-gray-500 hover:text-red-600 px-1" onClick={() => onRemove(r.key)}>✕</button>
           </div>
-          {r.code && <p className="text-xs text-gray-400" title={t('Professional code')}>{t('Code {code}', { code: r.code })}</p>}
+          {r.code && <p className="text-xs text-gray-500" title={t('Professional code')}>{t('Code {code}', { code: r.code })}</p>}
           <div className="grid grid-cols-2 gap-2">
             <input aria-label={t('Specialty')} placeholder={t('Specialty')} className={cell} value={r.specialty} onChange={e => onChange(r.key, { specialty: e.target.value })} />
             <Combobox
@@ -100,7 +100,7 @@ export function DoctorsEditor({ rows, known, onChange, onAdd, onRemove }: {
           </div>
         </div>
       ))}
-      {rows.length === 0 && <p className="text-xs text-gray-400">{t('No doctors')}</p>}
+      {rows.length === 0 && <p className="text-xs text-gray-500">{t('No doctors')}</p>}
       <button type="button" onClick={onAdd} className="text-xs text-brand-600 hover:underline">+ {t('Add doctor')}</button>
     </div>
   );

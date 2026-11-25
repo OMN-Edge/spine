@@ -64,7 +64,7 @@ export interface RelayConfig {
 const DEMO_TOTAL = 'demo:*';
 
 /** What a demo visitor's browser asks for: reading the files it uploads, and nothing else (SECURITY.md M-39, S-49). */
-const DEMO_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'grouping']);
+const DEMO_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'grouping', 'summary']);
 
 /** What a recipient's browser asks the relay for: translations, questions (the agent and the plain answer) and the search's embeddings. */
 const SHARE_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['translation', 'chat', 'agent', 'embed']);
@@ -106,10 +106,10 @@ export function createRelay(config: RelayConfig) {
    * in the code (protocol.ts): the provider turned the request itself down (a 4xx of its own: `rejected`), or it did not answer or was
    * busy (`unavailable`), which a device tries again later. The provider's status goes in the log, so an operator can tell them apart.
    */
-  const failure = (err: unknown): { status: number; error: string; code: string; provider_status: number | null; finish?: string | null } => {
+  const failure = (err: unknown): { status: number; error: string; code: string; provider_status: number | null; finish?: string | null; longest?: number } => {
     if (err instanceof LlmBlockedError) return { status: 422, error: 'the model refused these words', code: 'blocked', provider_status: null };
     // The model answered, but not in a form that could be read (a reply cut off at its token cap, say): asking the same again gives the same, so a device does not wait it out.
-    if (err instanceof OutputParserException) return { status: 502, error: 'the model answered, but not in a form that could be read', code: 'incomplete', provider_status: null, finish: (err as { finish?: string | null }).finish ?? null };
+    if (err instanceof OutputParserException) return { status: 502, error: 'the model answered, but not in a form that could be read', code: 'incomplete', provider_status: null, finish: (err as { finish?: string | null }).finish ?? null, ...lengthOf(err) };
     const provider = providerStatus(err);
     if (provider !== null && provider >= 400 && provider < 500 && provider !== 408 && provider !== 429) {
       return { status: 502, error: 'the model provider turned the request down', code: 'rejected', provider_status: provider };
@@ -148,7 +148,7 @@ export function createRelay(config: RelayConfig) {
   async function runTask(task: LlmTask, req: IncomingMessage, res: ServerResponse, payload: Buffer, started: number, used: Used): Promise<boolean> {
     const parsed = taskRequest.safeParse(safeJson(payload));
     if (!parsed.success) { reply(res, 400, 'not a request this service understands'); return false; }
-    const { model, messages, tools, stream } = parsed.data;
+    const { model, messages, tools, stream, max_tokens } = parsed.data;
     const clients = config.clients(model);
     if (!clients) { reply(res, 400, 'that model is not offered'); return false; }
     const label = { task, model: model ?? 'default' };
@@ -160,7 +160,7 @@ export function createRelay(config: RelayConfig) {
     try {
       if (task !== 'agent') {
         const done = holdOpen(res);
-        const result = await clients[task].invoke(history, { signal: abort.signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; } } }).finally(done);
+        const result = await clients[task].invoke(history, { signal: abort.signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; }, ...(max_tokens ? { maxTokens: max_tokens } : {}) } }).finally(done);
         answer(res, { result });
         log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
         return true;
@@ -198,12 +198,13 @@ export function createRelay(config: RelayConfig) {
     } catch (err) {
       const f = failure(err);
       // Headers already sent: a kept-alive call (its failure goes in the body, with the status it would have had) or a stream (which says it in its last line).
-      // For an answer that did not parse, why it ended (a reply cut at its token cap is not made whole by asking again: a device does not).
-      const why = f.finish ? { finish: f.finish } : {};
+      // For an answer that did not parse, why it ended (a reply cut at its token cap is not made whole by asking again: a device does not) and
+      // how long its longest piece of text is: a number, from which the device tells an answer that ran away from one that was only long.
+      const why = { ...(f.finish ? { finish: f.finish } : {}), ...(f.longest !== undefined ? { longest: f.longest } : {}) };
       if (!res.headersSent) reply(res, f.status, f.error, f.code, why);
       else if (res.getHeader('content-type') === 'application/json') res.end(JSON.stringify({ error: f.error, code: f.code, status: f.status, ...why }));
       else res.end();
-      log({ ...label, status: abort.signal.aborted ? CLOSED : f.status, ...(f.code === 'incomplete' ? { code: f.code, finish: f.finish ?? null } : {}), ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
+      log({ ...label, status: abort.signal.aborted ? CLOSED : f.status, ...(f.code === 'incomplete' ? { code: f.code, finish: f.finish ?? null, ...(f.longest !== undefined ? { longest: f.longest } : {}), ...(max_tokens ? { max_tokens } : {}) } : {}), ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
       return false;
     }
   }
@@ -337,6 +338,12 @@ export function readsOf(header: string): { upload: string; pages: number[] } | n
 
 function safeJson(payload: Buffer): unknown {
   try { return JSON.parse(payload.toString('utf8')); } catch { return null; }
+}
+
+/** How long the longest piece of text in an unread answer is, as the adapter measured it (`llm/usage.ts`): a count, never the text. */
+function lengthOf(err: unknown): { longest?: number } {
+  const longest = (err as { longest?: unknown }).longest;
+  return typeof longest === 'number' && Number.isFinite(longest) && longest >= 0 ? { longest: Math.floor(longest) } : {};
 }
 
 /**

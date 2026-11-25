@@ -45,7 +45,7 @@ export default function DoctorPage() {
   }, [id, load]);
 
   if (missing) return <p className="text-red-500 text-sm">{t('Doctor not found')}</p>;
-  if (!doctor) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (!doctor) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true); setError(''); setMessage('');
@@ -78,14 +78,14 @@ export default function DoctorPage() {
 
   return (
     <div className="space-y-4">
-      <Link to="/doctors" className="text-xs text-gray-400 hover:text-gray-600 block">← {t('All doctors')}</Link>
+      <Link to="/doctors" className="text-xs text-gray-500 hover:text-gray-600 block">← {t('All doctors')}</Link>
 
       <div className="bg-white border border-gray-200 rounded-lg p-4">
         {form === null ? (
           <>
             <h1 className="font-display text-2xl font-normal text-gray-900 break-words">{doctor.name}</h1>
             <p className="text-sm text-gray-500">{[doctor.specialty ? names.specialty(doctor.specialty) : null, doctor.clinic].filter(Boolean).join(' · ') || t('No specialty or clinic yet')}</p>
-            {doctor.license_code && <p className="text-xs text-gray-400">{t('Code {code}', { code: doctor.license_code })}</p>}
+            {doctor.license_code && <p className="text-xs text-gray-500">{t('Code {code}', { code: doctor.license_code })}</p>}
             <button className="text-sm text-brand-600 hover:underline mt-3" onClick={() => { setMessage(''); setForm({ name: doctor.name, specialty: doctor.specialty ?? '', clinic: doctor.clinic ?? '', license_code: doctor.license_code ?? '' }); }}>{t('Edit')}</button>
           </>
         ) : (
@@ -96,7 +96,7 @@ export default function DoctorPage() {
             <div>
               <label htmlFor="l" className={label}>{t('Professional code')}</label>
               <input id="l" className={input} placeholder={t('Printed beside the signature, e.g. X12345')} value={form.license_code} onChange={e => setForm({ ...form, license_code: e.target.value })} />
-              <p className="text-xs text-gray-400 mt-1">{t('Signature stamps are pictures, so this is rarely read from a scan. Entering it here lets a later document with the same code join this entry whatever the name looks like.')}</p>
+              <p className="text-xs text-gray-500 mt-1">{t('Signature stamps are pictures, so this is rarely read from a scan. Entering it here lets a later document with the same code join this entry whatever the name looks like.')}</p>
             </div>
             <div className="flex gap-2">
               <button onClick={save} disabled={busy} className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Save')}</button>
@@ -119,7 +119,7 @@ export default function DoctorPage() {
                 <li key={d.id}>
                   <Link to={`/documents/${d.id}`} className="flex items-baseline justify-between gap-3 py-2 hover:bg-gray-50">
                     <span className="text-sm text-gray-900 truncate">{documentTitle({ ...d, title: titleOf(d) ?? d.title }, t)}</span>
-                    <span className="text-xs text-gray-400 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
+                    <span className="text-xs text-gray-500 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
                   </Link>
                 </li>
               ))}
@@ -132,13 +132,13 @@ export default function DoctorPage() {
 
       <div className="bg-white border border-gray-200 rounded-lg p-4">
         <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Documents')}</h2>
-        {doctor.documents.length === 0 ? <p className="text-xs text-gray-400">{t('No document names this doctor.')}</p> : (
+        {doctor.documents.length === 0 ? <p className="text-xs text-gray-500">{t('No document names this doctor.')}</p> : (
           <ul className="divide-y divide-gray-100">
             {doctor.documents.map(d => (
               <li key={`${d.id}-${d.role}`}>
                 <Link to={`/documents/${d.id}`} className="flex items-baseline justify-between gap-3 py-2 hover:bg-gray-50">
                   <span className="text-sm text-gray-900 truncate">{documentTitle({ ...d, title: titleOf(d) }, t)}</span>
-                  <span className="text-xs text-gray-400 shrink-0">{t(ROLE_LABELS[d.role])} · {d.doc_date ? format.date(d.doc_date) : t('no date')}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{t(ROLE_LABELS[d.role])} · {d.doc_date ? format.date(d.doc_date) : t('no date')}</span>
                 </Link>
               </li>
             ))}

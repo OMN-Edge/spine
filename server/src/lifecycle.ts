@@ -129,7 +129,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
       // Two weeks before the trial ends, once: what was done, and the plan that fits.
       if (billing) {
         const standing = await standingOf(store, user.id, now);
-        const end = Date.parse(trialEnd(user.created_at));
+        const end = Date.parse(trialEnd(user));
         if (standing?.entitlements.plan === 'trial' && end - now.getTime() <= TRIAL_MAIL_DAYS * DAY_MS && (await claim(store, user.id, TRIAL))) {
           const [pages, questions, translated] = await Promise.all(['total:pages', 'total:messages', 'total:translated'].map(k => store.usage.aiUsed(user.id, k)));
           const summary = { endsOn: new Date(end).toISOString().slice(0, 10), pages: pages!, questions: questions!, translated: translated!, fits: 'free' as const };

@@ -188,15 +188,19 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     const docs = (await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 })).sort((a, b) => a.page_start - b.page_start);
     const pages = await store.pages.listForSourceFile(s.userId, held.id);
     const unread = pages.filter(p => !p.hidden && !p.raw_text?.trim()).map(p => p.page_number);
-    const lines = docs.map(d => `${s.registry.label(d)}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pages.find(p => p.page_number >= d.page_start && p.page_number <= d.page_end && !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
+    // Where the page-to-page step was least sure whether a page went on from the one before: what to look at first, with no model.
+    const unsure = pages.filter(p => !p.hidden && p.page_number > 1 && p.continuation_confidence !== null).sort((a, b) => a.continuation_confidence! - b.continuation_confidence!).slice(0, 3)
+      .map(p => `between pages ${p.page_number - 1} and ${p.page_number} (${p.continuation_confidence!.toFixed(2)}, ${p.is_continuation ? 'kept together' : 'cut there'})`);
+    const lines = docs.map(d => `${s.registry.label(d)}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pages.find(p => p.page_number >= d.page_start && p.page_number <= d.page_end && !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
     return s.budget.take([
       `${upload}: ${held.file_name ? `“${clip(held.file_name, 60)}”, ` : ''}${held.status}, ${pages.length} pages, ${held.grouping_confirmed ? 'grouping confirmed' : 'grouping NOT yet confirmed (its documents are out of the timeline and search until it is)'}`,
       lines.length ? `Documents:\n${lines.join('\n')}` : 'No documents.',
       unread.length ? `Pages with no text read from them: ${unread.slice(0, 40).join(', ')}.` : 'Every page has text.',
+      ...(unsure.length ? [`Where the grouping was least sure (its own certainty, 0 to 1, from when the pages were first cut; the person may have moved pages since; for you to rank what to look at, never a number to tell the person): ${unsure.join('; ')}.`] : []),
     ].join('\n'));
   }, {
     name: 'get_upload',
-    description: 'One upload with its documents (each gets a label such as D4 you can then open or change), their page ranges, types and dates, and which pages had no text. Use it to check what an upload became.',
+    description: 'One upload with its documents (each gets a label such as D4 you can then open or change), their page ranges, types and dates, which pages had no text, and the places the grouping was least sure of. Use it to check what an upload became, and to say which documents to look at first.',
     schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
   });
 
@@ -356,6 +360,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (unknown.length > 0 || docs.length === 0) return UNKNOWN(document);
     const doc = docs[0];
     // Its details do not exist yet: they are read when the person confirms the grouping, and that reading would replace a correction.
+    if (doc.needs_reading && doc.read_failure) return `${s.registry.label(doc)} COULD NOT BE READ: the reading gave nothing that could be kept, so it has no details to correct. The person can have it read again from the Upload page. Nothing was proposed.`;
     if (doc.needs_reading) return `${s.registry.label(doc)} is NOT READ YET: its title, date and details are read when the person confirms the grouping, so there is nothing to correct before then. Nothing was proposed.`;
 
     const patch: Record<string, unknown> = {};

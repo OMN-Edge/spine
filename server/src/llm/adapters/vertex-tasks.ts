@@ -1,5 +1,5 @@
 import { RunnableLambda } from '@langchain/core/runnables';
-import { sinkOf, takeStructured } from '../usage.js';
+import { capOf, sinkOf, takeStructured } from '../usage.js';
 import { AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import { ChatGenerationChunk } from '@langchain/core/outputs';
 import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
@@ -121,12 +121,14 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
     let variant = 0;
 
     type Input = Parameters<(typeof structured)[number]['invoke']>[0];
-    const send = async (input: Input) => {
+    // A call that asks for less than the task's cap is sent with it (a call option stands over the constructor's): a device may lower it, never raise it.
+    const send = async (input: Input, cap: number) => {
+      const lowered = cap < task.maxTokens ? ({ maxOutputTokens: cap } as Parameters<(typeof structured)[number]['invoke']>[1]) : undefined;
       // The one this call sent, not `variant` as it is when the answer comes: calls run side by side, and one that
       // switched while this one was out would otherwise send this one back with the setting that was just refused.
       const tried = variant;
       try {
-        return await structured[tried].invoke(input);
+        return await structured[tried].invoke(input, lowered);
       } catch (err) {
         // The library throws these as an error of a class it does not export, worded "Finish reason: RECITATION",
         // "Prompt blocked: SAFETY": the model refused these words. Said in the seam's terms.
@@ -134,7 +136,7 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
         if (!canSwitch || !(err instanceof Error) || !/status code 400/.test(err.message)) throw err;
         const other = 1 - tried;
         try {
-          const result = await structured[other].invoke(input);
+          const result = await structured[other].invoke(input, lowered);
           if (variant !== other) {
             variant = other;
             (config.logger ?? logger).info('the model took the other way of turning thinking off', { model: config.model, task: task.name, setting: Object.keys(thinkingVariants[other])[0] });
@@ -146,7 +148,7 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
       }
     };
     // The answer comes with the raw message beside it, so the tokens the provider counted reach the relay (`llm/usage.ts`).
-    clients[task.name] = RunnableLambda.from(async (input: Input, options?: { configurable?: Record<string, unknown> }) => takeStructured(await send(input), sinkOf(options)));
+    clients[task.name] = RunnableLambda.from(async (input: Input, options?: { configurable?: Record<string, unknown> }) => takeStructured(await send(input, capOf(options, task.maxTokens)), sinkOf(options)));
   }
 
   return clients;

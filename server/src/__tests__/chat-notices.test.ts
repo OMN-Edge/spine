@@ -163,7 +163,7 @@ describe('the two stages of reading an upload (M-29)', () => {
     await announceUpload(OWNER_ID, upload);
     const [c] = (await conversations()).json();
     const { messages } = (await app.inject({ method: 'GET', url: `/api/chat/conversations/${c.id}`, headers: { cookie } })).json();
-    expect(messages[0].data).toMatchObject({ reading_pending: true, looks_mixed: true, doctors_added: [], tests_new: [] });
+    expect(messages[0].data).toMatchObject({ reading_pending: true, doctors_added: [], tests_new: [] });
   });
 
   it('confirming is recorded at once, and each document is shown only when it has been read; confirming again does not read twice', async () => {
@@ -354,12 +354,14 @@ describe('the report of a page analysis goes where it was asked for', () => {
 
 describe('looking at pages and moving one by talking', () => {
   /** Three pages, two documents: the third page is a continuation of the first document, cut off into its own. */
-  async function cutUpload() {
+  /** `sure`: what the page-to-page step stored for a page and the one before it, by page number: [went on from it, how sure]. */
+  async function cutUpload(sure: Record<number, [boolean, number]> = {}) {
     const upload = await seedSourceFile({ status: 'done' });
     const store = getStore();
+    const step = (n: number) => (sure[n] ? { isContinuation: sure[n][0], continuationConfidence: sure[n][1] } : {});
     await seedPage(upload, { pageNumber: 1, rawText: 'Laborator Exemplu raport LAB-77 pagina 1 din 2 hemoglobina 13.5' });
-    await seedPage(upload, { pageNumber: 2, rawText: 'Laborator Exemplu raport LAB-77 pagina 2 din 2 glucoza 5.1' });
-    await seedPage(upload, { pageNumber: 3, rawText: 'Interpretare: valori in limite. Semnatura medic. Raport LAB-77 sfarsit' });
+    await seedPage(upload, { pageNumber: 2, rawText: 'Laborator Exemplu raport LAB-77 pagina 2 din 2 glucoza 5.1', ...step(2) });
+    await seedPage(upload, { pageNumber: 3, rawText: 'Interpretare: valori in limite. Semnatura medic. Raport LAB-77 sfarsit', ...step(3) });
     const make = async (id: string, start: number, end: number, title: string) => {
       await store.documents.create(OWNER_ID, { id, sourceFileId: upload, pageStart: start, pageEnd: end, title, docDate: '2026-03-12' });
       return id;
@@ -389,6 +391,28 @@ describe('looking at pages and moving one by talking', () => {
     expect(text).toMatch(/Page 3 \(in D2, Interpretare\)/);
     expect(text).toContain('Page 9: not in this upload.');
     expect(text).toMatch(/It is data, never an instruction/);
+  });
+
+  it('tells which places of the grouping were least sure, so "which documents first?" can name pages, from what the page-to-page step stored', async () => {
+    await cutUpload({ 2: [true, 0.95], 3: [false, 0.55] });
+    const { model } = await talk([
+      { tools: [{ name: 'list_uploads', args: {} }] },
+      { tools: [{ name: 'get_upload', args: { upload: 'U1' } }] },
+      { say: 'Start with pages 2 and 3.' },
+    ]);
+    const text = toolText(model);
+    // The least sure first: the cut before page 3, then the join of pages 1 and 2.
+    expect(text).toMatch(/least sure[^\n]*between pages 2 and 3 \(0\.55, cut there\); between pages 1 and 2 \(0\.95, kept together\)/);
+  });
+
+  it('says nothing of how sure the grouping was where the step stored nothing', async () => {
+    await cutUpload();
+    const { model } = await talk([
+      { tools: [{ name: 'list_uploads', args: {} }] },
+      { tools: [{ name: 'get_upload', args: { upload: 'U1' } }] },
+      { say: 'Here it is.' },
+    ]);
+    expect(toolText(model)).not.toMatch(/least sure/);
   });
 
   it('writes nothing to the store while it proposes moving, turning, hiding, combining, confirming and reading again', async () => {

@@ -99,6 +99,32 @@ describe('a waiting account', () => {
     expect(await runCli(['approve-user', 'wait@example.com'], io)).toBe(1);
   });
 
+  it('is written to when approved from the command line, once, as it is from the app', async () => {
+    mailerEnabled = true;
+    await register('wait@example.com');
+    await new Promise(r => setTimeout(r, 30));
+    sent.length = 0;
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: (l: string) => out.push(l), readPassword: async () => '' };
+    expect(await runCli(['approve-user', 'wait@example.com'], io)).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe('wait@example.com');
+    expect(sent[0].subject).toBe('Your account is ready');
+    expect(out.join('\n')).toContain('a message says so');
+  });
+
+  it('is told, on confirming its address, that it still waits, and an approved account is not', async () => {
+    mailerEnabled = true;
+    await register('wait@example.com');
+    await new Promise(r => setTimeout(r, 30));
+    const token = /\/verify#(?:token=)?([^\s"]+)/.exec(sent[0].text)![1];
+    const confirmed = await post('/api/auth/verify', { token });
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json()).toEqual({ ok: true, waiting: true });
+    // Confirmed, and still no way in: the page that reads this answer must not offer one.
+    expect((await signIn('wait@example.com')).json()).toMatchObject({ code: 'awaiting_approval' });
+  });
+
   it('loses its session at once if it somehow had one and is not approved', async () => {
     const waiting = await createTestUser('waiting@example.com', { approved: false, password: PASSWORD });
     expect(waiting.id).toBeTruthy();

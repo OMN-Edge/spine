@@ -100,7 +100,7 @@ export default function SeatsCard() {
               {view.members.map(m => (
                 <li key={m.id} className="p-2 text-sm">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate">{m.email} <span className="text-gray-400">· {day(m.joined_at)}</span></span>
+                    <span className="min-w-0 truncate">{m.email} <span className="text-gray-500">· {day(m.joined_at)}</span></span>
                     {asking !== m.id && <button onClick={() => setAsking(m.id)} className="shrink-0 text-xs text-brand-600 hover:underline">{t('Remove')}</button>}
                   </div>
                   {asking === m.id && (

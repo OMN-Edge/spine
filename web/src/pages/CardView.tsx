@@ -63,14 +63,14 @@ export default function CardView({ id }: { id: string }) {
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto px-4 py-6">
-        <div className="flex justify-end gap-2 mb-4"><LanguageSwitcher /><ThemeSwitcher /></div>
+        <div className="flex justify-end gap-2 mb-4"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
         {state !== 'loading' && !card && (
           <div className="bg-white border border-gray-200 rounded-lg p-6 text-center">
             <p className="text-gray-900 font-medium mb-1">{t('This card is not available.')}</p>
             <p className="text-sm text-gray-500">{state === 'locked' ? t('Scan the code on the card again, or ask its owner.') : t('Its owner may have turned it off.')}</p>
           </div>
         )}
-        {state === 'loading' && !card && <p className="text-center text-gray-400">{t('Loading…')}</p>}
+        {state === 'loading' && !card && <p className="text-center text-gray-500">{t('Loading…')}</p>}
         {card && (
           <article className="bg-white border-2 border-red-500 rounded-lg p-5 space-y-4">
             <header>

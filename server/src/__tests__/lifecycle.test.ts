@@ -7,6 +7,7 @@ import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { nudgeMail, planThatFits, sendLifecycleMail, sendWelcome, trialEndsMail, unsubscribeToken, userOfUnsubscribeToken } from '../lifecycle.js';
 import { JOBS } from '../jobs.js';
 import { settingOf } from '../operator-settings.js';
+import { mailDay } from '../mail/when.js';
 
 const BILLING = { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test' };
 const DAY = 24 * 3600e3;
@@ -103,6 +104,22 @@ describe('the mail about using Spine', () => {
     expect(mail.text).toContain('/unsubscribe#');
     await sendLifecycleMail(store());
     expect(to(near.email)).toHaveLength(1);
+  });
+
+  it('counts the two weeks from the trial of an account that waited, which starts on the day it was approved', async () => {
+    Object.assign(process.env, BILLING);
+    const day = (n: number) => new Date(Date.now() - n * DAY).toISOString();
+    // Asked for 80 days ago and approved 30 days ago: its trial has two months left, so nothing is due. Approved 80 days ago, it is.
+    const late = await createTestUser('life-waited-late@spine.test', { createdAt: day(85), approved: false });
+    const early = await createTestUser('life-waited-early@spine.test', { createdAt: day(85), approved: false });
+    await store().users.approve(late.id, day(30));
+    await store().users.approve(early.id, day(80));
+    await sendLifecycleMail(store());
+    expect(to(late.email).filter(m => m.subject === 'Your Spine trial ends in two weeks')).toHaveLength(0);
+    const mail = to(early.email).find(m => m.subject === 'Your Spine trial ends in two weeks');
+    const end = new Date(day(80));
+    end.setUTCMonth(end.getUTCMonth() + 3);
+    expect(mail?.text).toContain(`Your trial ends on ${mailDay('en', end.toISOString().slice(0, 10))}.`);
   });
 
   it('runs in a job that has plans on and none of the payment provider’s settings, as the hourly job and the relay are deployed', async () => {

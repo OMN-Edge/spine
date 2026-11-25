@@ -36,6 +36,10 @@ describe('what the upgrade dialog offers', () => {
     expect(upgradeChoice({ need: 'people' }, view({ plan: 'family' }))).toMatchObject({ target: null, mode: 'top' });
   });
 
+  it('offers a trial whose pages are used up the least paid plan, not “the most there is”', () => {
+    expect(upgradeChoice({ need: 'reading' }, view({ plan: 'trial', subscription: null }))).toEqual({ target: 'essential', interval: 'year', mode: 'buy' });
+  });
+
   it('takes a plan and an interval the person chose on the plan card as they are', () => {
     expect(upgradeChoice({ plan: 'premium', interval: 'year' }, view({}))).toEqual({ target: 'premium', interval: 'year', mode: 'change' });
   });

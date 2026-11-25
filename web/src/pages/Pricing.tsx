@@ -5,7 +5,7 @@ import { api, type Pricing as PricingData } from '../api';
 import { useAuth } from '../auth';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { Actions, PublicPage, usePublicOptions, type PublicOptions } from '../components/PublicPage';
+import { Closing, PublicPage, usePublicOptions, type PublicOptions } from '../components/PublicPage';
 import { FamilySpines } from '../components/PublicDrawings';
 import { TRIAL_TOTALS } from 'spine-core/billing/plans';
 import { FOUNDING_PLACES, foundingStage } from '../founding';
@@ -44,8 +44,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
     <PublicPage options={options}>
       <section className="landing-grid border-b border-ink/10">
         <div className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 sm:pt-20">
-          <p className="text-sm font-medium text-accent">{t('Plans and prices')}</p>
-          <h1 className="mt-4 max-w-3xl font-display text-[clamp(2.3rem,5vw,3.6rem)] font-normal leading-[1.06] tracking-[-0.015em]">
+          <h1 className="max-w-3xl font-display text-[clamp(2.3rem,5vw,3.6rem)] font-normal leading-[1.06] tracking-[-0.015em]">
             {t('Pay for what you add. Everything you keep stays yours to use.')}
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-relaxed text-ink/75">
@@ -60,8 +59,6 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
         <>
           <p className="mx-auto max-w-6xl px-4 pt-6 text-sm text-ink/60 sm:px-6">{t('Prices include VAT where it applies.')}</p>
           <Trial cta={cta} />
-
-          {pricing.founding_left ? <Founding price={money(prices.founding.year)} regular={money(prices.premium.year)} left={pricing.founding_left} /> : null}
 
           <section className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
             <div className="flex flex-wrap items-end justify-between gap-6">
@@ -123,6 +120,9 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
             </p>
           </section>
 
+          {/* Under the plans, so the price it lowers has been seen first. */}
+          {pricing.founding_left ? <Founding price={money(prices.founding.year)} regular={money(prices.premium.year)} left={pricing.founding_left} /> : null}
+
           {pricing.family && prices.family && (
             <section id="family" className="mx-auto max-w-6xl scroll-mt-6 px-4 pt-14 sm:px-6">
               <div className="grid items-center gap-10 rounded-lg border border-ink/10 bg-honey/[0.09] p-6 sm:p-10 lg:grid-cols-[1.1fr_1fr]">
@@ -166,12 +166,9 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
         </>
       )}
 
-      <section className="mt-16 border-t border-ink/10">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 px-4 py-16 sm:px-6 lg:flex-row lg:items-end">
-          <h2 className="max-w-xl font-display text-[clamp(2rem,4.2vw,3.2rem)] font-normal leading-[1.08]">{t('See it with invented records first.')}</h2>
-          <Actions options={options} />
-        </div>
-      </section>
+      <div className="mt-16">
+        <Closing options={options} title={t('See it with invented records first.')} />
+      </div>
     </PublicPage>
   );
 }

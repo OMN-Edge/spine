@@ -46,6 +46,10 @@ for (const [name, [scale, mirror]] of Object.entries(scales)) {
   }
 }
 
+// Amber's darkest shades, and the next ones a border takes, are a red-brown, so a warning on the dark page read as an error (the review of
+// 2026-11-25): there its tints and borders are an olive brown, which stays a warning. Text on them is amber's pale end, as before.
+Object.assign(dark, { '--c-amber-50': channels('#29261a'), '--c-amber-100': channels('#353020'), '--c-amber-200': channels('#5c5226'), '--c-amber-300': channels('#7a6b2c') });
+
 // White is the surface of cards and fields (and the text on a strong button, which is dark when the button is light); `snow` stays white
 // for what is dark in both themes: the page viewer, the camera, the handles over a photo.
 colors.white = 'rgb(var(--c-white) / <alpha-value>)';

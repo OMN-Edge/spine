@@ -151,7 +151,7 @@ try {
     await ctx.close();
   }
 
-  // 3. A fresh account: consent, master password, recovery kit, empty timeline
+  // 3. A fresh account: consent, password, recovery kit, empty timeline
   if (SECTIONS.has('onb')) {
     const ctx = await browser.createBrowserContext();
     const p = await newPage(ctx, DESKTOP);
@@ -271,7 +271,7 @@ try {
       await adminShots();
       await h.go('/episodes'); await p.evaluate(() => [...document.querySelectorAll('a,button')].find(a => /episode/i.test(a.getAttribute('href') ?? ''))?.click()); await wait(1500);
       await h.go('/'); await wait(1000);
-      // A touch viewport reloads the page (Puppeteer), which locks the records again: open them with the master password before asking.
+      // A touch viewport reloads the page (Puppeteer), which locks the records again: open them with the password before asking.
       if (await p.$('input[type=password]')) { await p.type('input[type=password]', MASTER); await p.evaluate(() => document.querySelector('form button[type=submit]')?.click()); await wait(8000); }
       await p.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith('Ask your records')); b?.click(); }); await wait(1500); await h.shot('acc-d-chat', '', false);
       // The greeting stands while the person has no upload of their own; a help topic puts it away, and a new conversation then offers the questions drawn from the records.

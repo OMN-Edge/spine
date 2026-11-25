@@ -99,13 +99,10 @@ try {
   await (await p.$('input[type=file]')).uploadFile(mixedFile);
   check(await waitFor('Check the grouping', REAL ? 300000 : 120000), 'the mixed upload waits for its grouping');
   await press('Check the grouping');
-  check(await waitFor('Sort automatically', 30000), 'the grouping screen has one status bar and the Sort automatically line');
+  check(await waitFor('Sort automatically', 30000), 'the grouping screen has one status bar, and Sort automatically at its foot');
   const top = await text();
-  check(top.includes('Check how the pages are grouped, then confirm') && !top.includes('Is this grouping right?'), 'the status bar says the one thing to do, and the old block is gone');
+  check(top.includes('Look through them, then confirm') && !top.includes('What this means'), 'the status bar asks the one question, and nothing is folded under it');
   await shot('sort-1-grouping');
-  await press('What this means'); await wait(400);
-  await shot('sort-2-what-this-means', false);
-  await press('What this means');
 
   await press('Sort automatically');
   await wait(1200);

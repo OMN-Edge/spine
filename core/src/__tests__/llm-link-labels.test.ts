@@ -10,7 +10,7 @@ import type { ChatLlmConfig, LlmTask, TaskClients } from '../llm/index.js';
 const config: ChatLlmConfig = { provider: 'fake', model: 'fake', maxTokens: { continuation: 256, extraction: 2048, page: 4096 }, maxRetries: 0, contextChars: 300_000, logger: { info: () => {}, warn: () => {} } };
 const llmAnswering = (answer: unknown) => {
   const client = (task: LlmTask) => RunnableLambda.from(async () => (task === 'linking' ? answer : {}));
-  const tasks = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'linking', 'grouping', 'chat', 'agent'] as const;
+  const tasks = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'linking', 'grouping', 'summary', 'chat', 'agent'] as const;
   return buildChatLlm(Object.fromEntries(tasks.map(t => [t, client(t)])) as unknown as TaskClients, config);
 };
 const cards = [{ id: '1', text: 'a' }, { id: '2', text: 'b' }];

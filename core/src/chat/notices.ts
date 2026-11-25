@@ -6,7 +6,6 @@ import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { refOf, type DocRef } from './proposals.js';
 import { suggestDuplicates } from '../doctors.js';
-import { looksMixed } from '../regroup/analyze.js';
 import { openQuestions, testsIntroduced } from '../matching/index.js';
 
 /**
@@ -32,6 +31,8 @@ export interface UploadNoticeData {
   unread_pages: number;
   /** Documents with no date. */
   undated_documents: number;
+  /** Documents the model was asked about and that could not be read (`read_failure`): they are out of the list above, and read again from the Upload page. */
+  unread_documents?: number;
   /** Whether the grouping still waits for the owner to confirm it. */
   grouping_pending: boolean;
   /** Whether the documents still have to be read (the first notice of an upload: that waits for the grouping to be confirmed). */
@@ -44,7 +45,6 @@ export interface UploadNoticeData {
   /** Tests this upload introduced, by name, that no other document has. */
   tests_new: string[];
   /** The pages' own text suggests some of them belong with pages of other documents. A cheap local look, not the analysis. */
-  looks_mixed: boolean;
   /** Matches that wait for the owner's answer when the report is written (the page asks again, live, for the ones still open). */
   matches_open: number;
 }
@@ -66,17 +66,18 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
   if (!file || (file.status !== 'done' && file.status !== 'error')) return;
 
   const pages = await store.pages.listForSourceFile(userId, sourceFileId);
-  const docs = file.status === 'done'
+  const held = file.status === 'done'
     ? (await store.documents.listFor(userId, { sourceFileId, includeUnconfirmed: true, limit: 1000, offset: 0 })).sort((a, b) => a.page_start - b.page_start)
     : [];
+  // A document given up on (`read_failure`) is not waiting to be read: it is counted, and left out of what was read.
+  const failed = held.filter(d => d.needs_reading && d.read_failure);
+  const docs = held.filter(d => !failed.includes(d));
   const waiting = file.status === 'done' && docs.some(d => d.needs_reading);
-  // Before the documents are read there are no doctors, tests or dates to report, but whether the pages look mixed is a look at their own
-  // text and is exactly what the owner needs now, to decide whether to have the grouping checked.
+  // Before the documents are read there are no doctors, tests or dates to report.
   const unreadExtras = {
     doctors_added: [] as string[], doctors_matched: 0, possible_duplicates: [] as Array<[string, string]>, tests_new: [] as string[], matches_open: 0,
-    looks_mixed: looksMixed(pages, docs.map(d => ({ id: d.id, page_ids: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id) }))).mixed,
   };
-  const extras = file.status === 'done' && waiting ? unreadExtras : file.status === 'done' ? await whatItFound(userId, sourceFileId, file.uploaded_at, docs, pages) : { doctors_added: [], doctors_matched: 0, possible_duplicates: [] as Array<[string, string]>, tests_new: [], looks_mixed: false, matches_open: 0 };
+  const extras = file.status === 'done' && waiting ? unreadExtras : file.status === 'done' ? await whatItFound(userId, sourceFileId, file.uploaded_at, docs, pages) : { doctors_added: [], doctors_matched: 0, possible_duplicates: [] as Array<[string, string]>, tests_new: [], matches_open: 0 };
   const data: UploadNoticeData = {
     upload_id: sourceFileId,
     state: file.status === 'done' ? 'done' : 'failed',
@@ -86,6 +87,7 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
     more_documents: Math.max(0, docs.length - LISTED),
     unread_pages: pages.filter(p => !p.hidden && !p.raw_text?.trim()).length,
     undated_documents: waiting ? 0 : docs.filter(d => !d.doc_date).length,
+    ...(failed.length > 0 ? { unread_documents: failed.length } : {}),
     grouping_pending: file.status === 'done' && !file.grouping_confirmed,
     reading_pending: waiting,
     ...extras,
@@ -102,11 +104,11 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
       waiting ? `Nothing has been read from the documents yet: their titles, dates, fields and results are read once the owner confirms the grouping. They cover pages ${docs.slice(0, LISTED).map(d => `${d.page_start}-${d.page_end}${firstLine(d, pages) ? ` (starts with “${firstLine(d, pages)}”)` : ''}`).join('; ')}${data.more_documents ? `, and ${data.more_documents} more` : ''}.` : docs.length > 0 ? `They are: ${docs.slice(0, LISTED).map(d => d.title ?? 'untitled').join('; ')}${data.more_documents ? `; and ${data.more_documents} more` : ''}.` : '',
       data.grouping_pending ? 'The grouping is waiting for the owner to confirm it; until then the documents are out of the timeline and search.' : '',
       data.unread_pages ? `${data.unread_pages} page${data.unread_pages === 1 ? ' has' : 's have'} no text that could be read.` : '',
+      failed.length ? `${failed.length} more document${failed.length === 1 ? '' : 's'} (pages ${failed.slice(0, LISTED).map(d => `${d.page_start}-${d.page_end}`).join('; ')}) could not be read: the model gave no answer that could be kept. The owner can have ${failed.length === 1 ? 'it' : 'them'} read again from the Upload page.` : '',
       data.undated_documents ? `${data.undated_documents} document${data.undated_documents === 1 ? ' has' : 's have'} no date.` : '',
       data.doctors_added.length || data.doctors_matched ? `Doctors: ${data.doctors_added.length} new (${data.doctors_added.slice(0, 6).join('; ')}), ${data.doctors_matched} already in the directory.` : '',
       data.matches_open ? `${data.matches_open} match${data.matches_open === 1 ? '' : 'es'} need the owner's answer (the same doctor, test, tag or clinic written two ways, or a professional code that differs); the report asks them one by one.` : '',
       data.tests_new.length ? `New tests (named by no other document): ${data.tests_new.slice(0, 10).join(', ')}.` : '',
-      data.looks_mixed ? 'By their text, some pages look as if they belong with pages of other documents, so the grouping may be worth checking.' : '',
     ].filter(Boolean).join(' ');
 
   // In the conversation the file was attached in, if there is one: the person is waiting for it there. Else in Activity.
@@ -181,7 +183,7 @@ export function announceRegroupLater(userId: string, sourceFileId: string, conve
 
 /**
  * What reading an upload added to the archive, for the owner to see at once: the doctors it brought (and how many it found already
- * there), pairs that may be duplicates, the tests no other document has, and a cheap local look at whether its pages are mixed.
+ * there), pairs that may be duplicates, and the tests no other document has.
  * A doctor is "new" if the directory entry was made while this upload was being read.
  */
 async function whatItFound(userId: string, sourceFileId: string, since: string, docs: Array<{ id: string; page_start: number; page_end: number }>, pages: Array<{ id: string; page_number: number; raw_text: string | null; hidden?: boolean | number }>) {
@@ -201,6 +203,5 @@ async function whatItFound(userId: string, sourceFileId: string, since: string, 
   const file = await store.sourceFiles.findFor(userId, sourceFileId);
   const tests_new = (await testsIntroduced(userId, { grouping_confirmed: file?.grouping_confirmed ?? true }, docs)).introduced.map(t => t.canonical).slice(0, 12);
 
-  const documents = docs.map(d => ({ id: d.id, page_ids: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id) }));
-  return { doctors_added: added.map(([, v]) => v.name).slice(0, 12), doctors_matched: linked.size - added.length, possible_duplicates, tests_new, looks_mixed: looksMixed(pages, documents).mixed, matches_open: (await openQuestions(userId, sourceFileId)).length };
+  return { doctors_added: added.map(([, v]) => v.name).slice(0, 12), doctors_matched: linked.size - added.length, possible_duplicates, tests_new, matches_open: (await openQuestions(userId, sourceFileId)).length };
 }

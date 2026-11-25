@@ -54,7 +54,7 @@ export default function ShareLinkDetail() {
   useOnDataChanged(() => { void load(); });
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
-  if (!data || !id) return <p className="text-sm text-gray-400">{t('Loading…')}</p>;
+  if (!data || !id) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
   const { link, documents, access, requests, events } = data;
   const expired = new Date(link.expires_at) < new Date();
   const active = !link.revoked && !expired;
@@ -181,7 +181,7 @@ export default function ShareLinkDetail() {
         </div>
         {!data.scope_ok && <p className="text-sm text-red-600 mb-2">{t('This link cannot be read, so it shares nothing.')}</p>}
         {picking ? (
-          all === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p> : (
+          all === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
             <>
               <DocumentPicker docs={all} chosen={chosen} onChange={setChosen} />
               <div className="mt-3 flex gap-2">
@@ -190,16 +190,16 @@ export default function ShareLinkDetail() {
               </div>
             </>
           )
-        ) : documents.length === 0 ? <p className="text-sm text-gray-400">{t('No documents in this share.')}</p> : (
+        ) : documents.length === 0 ? <p className="text-sm text-gray-500">{t('No documents in this share.')}</p> : (
           <ul className="divide-y divide-gray-100 text-sm">
-            {documents.map(d => <li key={d.id} className="py-1.5 truncate"><Link to={`/documents/${d.id}`} className="text-gray-900 hover:text-brand-700">{documentTitle({ ...d, title: titleOf(d) }, t)}</Link>{d.doc_date && <span className="text-gray-400"> · {d.doc_date}</span>}</li>)}
+            {documents.map(d => <li key={d.id} className="py-1.5 truncate"><Link to={`/documents/${d.id}`} className="text-gray-900 hover:text-brand-700">{documentTitle({ ...d, title: titleOf(d) }, t)}</Link>{d.doc_date && <span className="text-gray-500"> · {d.doc_date}</span>}</li>)}
           </ul>
         )}
       </section>
 
       <section className={box} aria-labelledby="activity">
         <h2 id="activity" className="font-medium text-gray-900 mb-3">{t('Who has read it')}</h2>
-        {access.total === 0 ? <p className="text-sm text-gray-400">{t('Nobody has opened it yet.')}</p> : (
+        {access.total === 0 ? <p className="text-sm text-gray-500">{t('Nobody has opened it yet.')}</p> : (
           <>
             <p className="text-sm text-gray-700 mb-3">
               {tn(link.view_count, 'Opened {n} time', 'Opened {n} times')} · {t('first {date}', { date: when(access.first_at!) })} · {t('last {date}', { date: when(access.last_at!) })}
@@ -225,8 +225,8 @@ export default function ShareLinkDetail() {
       <section className={box} aria-labelledby="history">
         <h2 id="history" className="font-medium text-gray-900 mb-3">{t('History')}</h2>
         <ol className="space-y-1.5 text-sm">
-          {events.map((e, i) => <li key={i} className="flex gap-3"><span className="shrink-0 text-xs text-gray-400 w-36">{when(e.at)}</span><span className="text-gray-700 break-words min-w-0">{eventLine(e)}</span></li>)}
-          {events.length === 0 && <li className="text-gray-400">{t('Nothing recorded yet.')}</li>}
+          {events.map((e, i) => <li key={i} className="flex gap-3"><span className="shrink-0 text-xs text-gray-500 w-36">{when(e.at)}</span><span className="text-gray-700 break-words min-w-0">{eventLine(e)}</span></li>)}
+          {events.length === 0 && <li className="text-gray-500">{t('Nothing recorded yet.')}</li>}
         </ol>
         {active && <p className="mt-3 text-xs text-gray-500">{t('Changes apply at once to everyone who holds the link.')}</p>}
       </section>

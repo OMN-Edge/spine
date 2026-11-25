@@ -167,6 +167,27 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
         }
       }
 
+      // Why a document is still unread is said of an unread document only: anything that sets it to be read, or says it was, forgets it.
+      it('a document keeps why it could not be read until it is to be read again, or is read', async () => {
+        const made = await document(A, { needsReading: true, confirmed: true });
+        const why = async () => (await store.documents.findFor(A, made.id))!.read_failure;
+        expect(await why()).toBeNull();
+        await store.documents.update(A, made.id, { read_failure: 'runaway' });
+        expect(await why()).toBe('runaway');
+        await store.documents.update(A, made.id, { title: 'Typed by hand' });
+        expect(await why()).toBe('runaway');
+        await store.documents.update(A, made.id, { needs_reading: true });
+        expect(await why()).toBeNull();
+        await store.documents.update(A, made.id, { read_failure: 'runaway' });
+        await store.documents.update(A, made.id, { needs_reading: false });
+        expect(await why()).toBeNull();
+        // Only a reason this code knows is kept, and nobody else's document is told one.
+        await store.documents.update(A, made.id, { read_failure: 'a line of the document' as never });
+        expect(await why()).toBeNull();
+        await store.documents.update(B, made.id, { read_failure: 'refused' });
+        expect(await why()).toBeNull();
+      });
+
       it('bringing a hidden page back brings the document back', async () => {
         const made = await document(A, { hidden: [true] });
         expect(await list(A)).toEqual([]);

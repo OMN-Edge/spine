@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
   language TEXT,
   time_zone TEXT,
   created_at TEXT NOT NULL,
+  approved_at TEXT,
   health_consent_at TEXT,
   health_consent_version TEXT,
   terms_accepted_at TEXT,
@@ -138,6 +139,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_recovery INTEGER NOT NULL DEFAU
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_second_factor INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS time_zone TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS approved_at TEXT;
 
 CREATE TABLE IF NOT EXISTS vault_objects (
   user_id TEXT NOT NULL REFERENCES users(id),

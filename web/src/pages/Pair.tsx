@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
-import AuthCard, { buttonClass, inputClass, Notice } from '../components/AuthCard';
+import AuthCard, { buttonClass, Field, Notice } from '../components/AuthCard';
 import { useI18n } from '../i18n';
 import { vaultState } from '../crypto/vault-state';
 
@@ -57,10 +57,10 @@ export default function Pair() {
         </>
       ) : (
         <form onSubmit={submit}>
-          <p className="text-sm text-gray-600 mb-3">{t('Open your records here without your master password. On a device where you are signed in, open Account, choose “Add a device” and enter the code it shows.')}</p>
-          <input
-            type="text" placeholder={t('Code')} autoComplete="off" autoFocus spellCheck={false} autoCapitalize="characters"
-            value={code} onChange={e => setCode(e.target.value)} className={`${inputClass} font-mono tracking-wider`}
+          <p className="text-sm text-gray-600 mb-3">{t('Open your records here without your password. On a device where you are signed in, open Account, choose “Add a device” and enter the code it shows.')}</p>
+          <Field
+            label={t('Code')} type="text" autoComplete="off" autoFocus spellCheck={false} autoCapitalize="characters" className="font-mono tracking-wider"
+            value={code} onChange={e => setCode(e.target.value)}
           />
           {error && <Notice kind="error">{error}</Notice>}
           <button type="submit" className={buttonClass} disabled={!code.trim()}>{t('Continue')}</button>

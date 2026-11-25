@@ -14,7 +14,7 @@ const HEADER_BYTES = 200;
 
 export type Family = 'reading' | 'chat' | 'translation';
 export const FAMILY_OF: Record<RelayTask, Family> = {
-  continuation: 'reading', extraction: 'reading', page: 'reading', pageThinking: 'reading', stamps: 'reading', grouping: 'reading', linking: 'reading', embed: 'reading',
+  continuation: 'reading', extraction: 'reading', page: 'reading', pageThinking: 'reading', stamps: 'reading', grouping: 'reading', summary: 'reading', linking: 'reading', embed: 'reading',
   translation: 'translation', chat: 'chat', agent: 'chat',
 };
 

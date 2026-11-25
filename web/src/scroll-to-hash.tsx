@@ -18,6 +18,12 @@ export function scrollFor(hash: string, navigation: 'PUSH' | 'REPLACE' | 'POP'):
   return navigation === 'POP' ? { to: 'stay' } : { to: 'top' };
 }
 
+/** Puts a section on the screen. A part of a page that is folded (`<details>`) is opened first, so the link shows what it names. */
+export function reveal(el: Pick<Element, 'tagName' | 'scrollIntoView'>): void {
+  if (el.tagName === 'DETAILS') (el as HTMLDetailsElement).open = true;
+  el.scrollIntoView({ block: 'start' });
+}
+
 /**
  * Where the screen is after a link. The router changes the page without the browser's own work: it neither jumps to a fragment (`/account#shared`) nor goes back to the top, so
  * a link followed from the middle of one page opened the next at the same height. A section is looked for until it is there or `WAIT_MS` has passed, since it often appears once
@@ -33,7 +39,7 @@ export function ScrollToHash() {
     const started = Date.now();
     const look = () => {
       const el = document.getElementById(plan.id);
-      if (el) { el.scrollIntoView({ block: 'start' }); return true; }
+      if (el) { reveal(el); return true; }
       return false;
     };
     if (look()) return;

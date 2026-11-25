@@ -35,11 +35,11 @@ export function TestList({ names, hrefFor, label = name => name }: { names: Tren
       <Link to={hrefFor(n.canonical)} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-gray-50">
         <span className="min-w-0">
           <span className="block text-sm font-medium text-gray-900 truncate">{label(n.name)}</span>
-          <span className="block text-xs text-gray-400">{tn(n.count, '{n} value', '{n} values')}{n.latest_taken_on ? ` · ${t('latest {date}', { date: format.date(n.latest_taken_on) })}` : ''}</span>
+          <span className="block text-xs text-gray-500">{tn(n.count, '{n} value', '{n} values')}{n.latest_taken_on ? ` · ${t('latest {date}', { date: format.date(n.latest_taken_on) })}` : ''}</span>
         </span>
         <span className="text-right shrink-0 flex items-center gap-2">
           <FlagBadge flag={n.latest_flag} />
-          <span className="text-sm text-gray-900">{valueWords(n.latest_value_text, t)}{n.unit && <span className="text-gray-400"> {unitWords(n.unit, t)}</span>}</span>
+          <span className="text-sm text-gray-900">{valueWords(n.latest_value_text, t)}{n.unit && <span className="text-gray-500"> {unitWords(n.unit, t)}</span>}</span>
         </span>
       </Link>
     </li>
@@ -50,7 +50,7 @@ export function TestList({ names, hrefFor, label = name => name }: { names: Tren
         type="search" aria-label={t('Filter tests')} placeholder={t('Filter tests…')} value={query} onChange={e => setQuery(e.target.value)}
         className="w-full text-sm border border-gray-300 rounded-lg px-3 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-brand-500"
       />
-      {shown.length === 0 ? <p className="text-sm text-gray-400">{t('No test matches.')}</p> : groups.map(([group, heading]) => {
+      {shown.length === 0 ? <p className="text-sm text-gray-500">{t('No test matches.')}</p> : groups.map(([group, heading]) => {
         const inGroup = shown.filter(n => groupOf(n) === group);
         if (inGroup.length === 0) return null;
         return (
@@ -79,7 +79,7 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
       {drawn > 0 ? (
         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4 mb-3">
           <TrendChart points={series.points} unit={series.unit} documentHref={documentHref} />
-          <p className="text-xs text-gray-400 mt-2">
+          <p className="text-xs text-gray-500 mt-2">
             {t('The shaded band is the reference range printed on the newest value. Select a point to open its document.')}
           </p>
         </div>
@@ -95,7 +95,7 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
       <div className="bg-white border border-gray-200 rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="text-left text-xs text-gray-400">
+            <tr className="text-left text-xs text-gray-500">
               <th className="font-medium px-4 py-2">{t('Date')}</th>
               <th className="font-medium px-2 py-2">{t('Value')}</th>
               <th className="font-medium px-2 py-2">{t('Reference')}</th>
@@ -107,9 +107,9 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
               <tr key={p.id}>
                 <td className="px-4 py-2 whitespace-nowrap text-gray-700">{p.taken_on ? format.date(p.taken_on) : '—'}</td>
                 <td className="px-2 py-2 whitespace-nowrap">
-                  <span className="text-gray-900">{valueWords(p.value_text, t)}</span>{p.unit && <span className="text-gray-400"> {unitWords(p.unit, t)}</span>} <FlagBadge flag={p.flag as Flag | null} />
+                  <span className="text-gray-900">{valueWords(p.value_text, t)}</span>{p.unit && <span className="text-gray-500"> {unitWords(p.unit, t)}</span>} <FlagBadge flag={p.flag as Flag | null} />
                 </td>
-                <td className="px-2 py-2 whitespace-nowrap text-gray-400">{range(p.ref_low, p.ref_high)}</td>
+                <td className="px-2 py-2 whitespace-nowrap text-gray-500">{range(p.ref_low, p.ref_high)}</td>
                 <td className="px-4 py-2"><Link to={documentHref(p.document_id)} className="text-brand-600 hover:underline">{p.document_title ?? t('Document')}</Link></td>
               </tr>
             ))}

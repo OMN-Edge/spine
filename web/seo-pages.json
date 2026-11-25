@@ -5,7 +5,7 @@
   {"path": "/encryption", "title": "Encryption in Spine Vault, in detail", "description": "The algorithms, the levels of keys and what “sealed” means, explained plainly."},
   {"path": "/security-checks", "title": "Spine Vault security checks", "description": "A security claim is only as honest as its limits. Plainly, with nothing left out."},
   {"path": "/families", "title": "Spine Vault for families", "description": "Keep the records of the people you look after, and give them an emergency card."},
-  {"path": "/for-doctors", "title": "Spine Vault for doctors", "description": "Your patient shared their records with you through Spine. They chose what you can see and for how long, and you needed no account."},
+  {"path": "/for-doctors", "title": "Spine Vault for doctors", "description": "A patient sent you a link. It opens in your browser, with no account and nothing to install, and shows their documents in your language."},
   {"path": "/trust", "title": "How to check Spine Vault", "description": "Spine runs in your browser, and your records are encrypted there before the server keeps anything. This page explains how anyone can check the app."},
   {"path": "/pricing", "title": "Plans and prices", "description": "Three months of everything free, then keep the free plan or choose Essential, Premium or Family. Prices include VAT where it applies.", "when": "billing"},
   {"path": "/privacy", "title": "Privacy notice", "description": "What this service keeps about you, what stays sealed on your device, and what you can ask for."},

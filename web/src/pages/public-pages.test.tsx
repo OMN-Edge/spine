@@ -2,13 +2,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { helpTopic } from 'spine-core/help';
+import { PLANS } from 'spine-core/billing/plans';
 import Landing from './Landing';
 import HowItWorks from './HowItWorks';
 import Protection from './Protection';
-import Families from './Families';
+import Families, { FamiliesPage } from './Families';
+import ForDoctors from './ForDoctors';
 import Encryption from './Encryption';
 import SecurityChecks from './SecurityChecks';
+import { EnglishOnly } from './LegalPage';
 import { PricingPage } from './Pricing';
+import { I18nProvider } from '../i18n';
 import type { Pricing as PricingData } from '../api';
 
 /**
@@ -24,7 +28,15 @@ Object.assign(globalThis, {
 });
 
 const render = (page: JSX.Element, path = '/') => renderToStaticMarkup(<MemoryRouter initialEntries={[path]}>{page}</MemoryRouter>);
+
+/** A page as a browser that remembers a language draws it: the provider reads the choice from where the app keeps it. */
+const renderIn = (lang: string, page: JSX.Element, path = '/') => {
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => lang, setItem: () => {} }, configurable: true });
+  try { return render(<I18nProvider>{page}</I18nProvider>, path); } finally { Object.defineProperty(globalThis, 'localStorage', { value: undefined, configurable: true }); }
+};
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+const main = (html: string) => /<main[^>]*>(.*)<\/main>/s.exec(html)?.[1] ?? '';
+const words = (html: string) => text(html).match(/\S+/g)?.length ?? 0;
 
 const PAGES = [
   { name: 'the front page', page: <Landing />, path: '/', title: 'All your medical records, in one place only you can open.' },
@@ -32,7 +44,7 @@ const PAGES = [
   { name: 'protection', page: <Protection />, path: '/protection', title: 'How your records are protected' },
   { name: 'families', page: <Families />, path: '/families', title: 'Spine for families' },
   { name: 'encryption', page: <Encryption />, path: '/encryption', title: 'Encryption, in detail' },
-  { name: 'security in every release', page: <SecurityChecks />, path: '/security-checks', title: 'Checked on every change, reviewed before every release' },
+  { name: 'security checks', page: <SecurityChecks />, path: '/security-checks', title: 'Security checks' },
 ];
 
 describe('the pages before an account', () => {
@@ -83,6 +95,34 @@ describe('the pages before an account', () => {
     expect(render(<Landing />, '/')).toContain('href="/security-checks"');
   });
 
+  it('calls that page by one name: on the page, on the two that link to it, and in the footer, which says who it is for', () => {
+    expect(render(<SecurityChecks />, '/security-checks')).toMatch(/<h1[^>]*>Security checks<\/h1>/);
+    for (const page of [<Landing />, <Protection />]) expect(render(page)).toMatch(/href="\/security-checks"[^>]*>Security checks</);
+    expect(/<footer.*<\/footer>/s.exec(render(<Landing />))?.[0]).toMatch(/href="\/security-checks"[^>]*>Security checks, for specialists</);
+  });
+
+  it('says who can see what before it says how, on the page about protection', () => {
+    const html = render(<Protection />, '/protection');
+    expect(html.indexOf('id="who-can-see"')).toBeGreaterThan(0);
+    expect(html.indexOf('id="who-can-see"')).toBeLessThan(html.indexOf('Locked on your device'));
+  });
+
+  it('ends each page on one closing, the same on all of them', () => {
+    for (const page of [<HowItWorks />, <Families />, <Protection />, <Encryption />, <SecurityChecks />]) {
+      const html = main(render(page));
+      expect(text(html).match(/See it with invented records first\./g)).toHaveLength(1);
+      expect(text(html).match(/Try the demo/g)).toHaveLength(1);
+    }
+  });
+
+  it('says above a legal text that it is in English, in the reader’s language, and nothing to a reader of English', () => {
+    expect(render(<EnglishOnly />)).toBe('');
+    expect(text(renderIn('ro', <EnglishOnly />))).toContain('Acest text este disponibil doar în engleză.');
+    expect(text(renderIn('de', <EnglishOnly />))).toContain('Diesen Text gibt es nur auf Englisch.');
+    // The screens of a reader of Italian are in English, as the text is.
+    expect(renderIn('it', <EnglishOnly />)).toBe('');
+  });
+
   it('says under the headline what Spine is and what it is not, before the page asks for anything', () => {
     const page = text(render(<Landing />, '/'));
     const line = 'Spine is software for keeping, organising and sharing your own documents. It does not diagnose and does not give medical advice.';
@@ -93,20 +133,204 @@ describe('the pages before an account', () => {
 });
 
 /**
- * The plans page, drawn for each thing the server can say. Plans come from Stripe's prices, so the page shows an amount only where it was given one, and
- * says so where it was not.
+ * The front page's opening drawing: a lab report in a language the reader of these screens would call foreign, and what was read from it in
+ * theirs, with the other languages to choose from. One drawing, so no language sees the same pair twice, and the number in the reading is
+ * written as that language writes it. Everything on the paper is invented.
  */
-describe('the front page says what Spine does for a doctor abroad', () => {
-  it('has a line in the hero, a link to the page for doctors, and a section with the same report in two languages, with nothing real in it', () => {
-    const page = text(render(<Landing />, '/'));
-    expect(page).toContain('Your records, in any doctor’s language.');
-    expect(page).toContain('A report from home, read by a doctor abroad');
-    expect(page).toContain('A letter from a clinic abroad, read in your language.');
-    for (const shown of ['Analize de laborator', 'Laborbefund', 'Hemoglobină', 'Hämoglobin', 'not certified translations']) expect(page).toContain(shown);
-    expect(render(<Landing />, '/')).toContain('href="/for-doctors"');
+describe('the front page shows a paper read in another language', () => {
+  const reading = (html: string) => text(/<ul lang="[a-z]+" aria-live="polite">.*?<\/ul>/s.exec(html)?.[0] ?? '');
+  const pressed = (html: string, name: string) => new RegExp(`aria-pressed="(true|false)"[^>]*>${name}<`).exec(html)?.[1];
+
+  it('opens on a Romanian report read in English, with the other languages as buttons and the paper’s own left out', () => {
+    const html = render(<Landing />, '/');
+    expect(html).toContain('<article lang="ro"');
+    for (const printed of ['Clinica Aurora, laborator', 'Hemoglobină', '13,4 g/dL']) expect(text(html)).toContain(printed);
+    expect(text(html)).toContain('Read from this page, in');
+    for (const read of ['Haemoglobin', '13.4 g/dL', 'Ferritin', 'Low', 'Page 1']) expect(reading(html)).toContain(read);
+    expect(pressed(html, 'English')).toBe('true');
+    for (const other of ['Italiano', 'Deutsch', 'Français']) expect(pressed(html, other)).toBe('false');
+    expect(pressed(html, 'Română')).toBeUndefined();
+  });
+
+  it('writes the number as the language of the reading does, under a paper that prints a comma', () => {
+    for (const lang of ['ro', 'de', 'fr']) {
+      const read = reading(renderIn(lang, <Landing />));
+      expect(read).toContain('13,4 g/dL');
+      expect(read).not.toContain('13.4');
+    }
+  });
+
+  it('shows a reader of Romanian a paper that is not in Romanian, read in Romanian', () => {
+    const html = renderIn('ro', <Landing />);
+    expect(html).toContain('<article lang="it"');
+    for (const printed of ['Centro Medico Aurora, laboratorio', 'Referto di analisi', 'Emoglobina']) expect(text(html)).toContain(printed);
+    expect(text(html)).not.toContain('Buletin de analize medicale');
+    for (const read of ['Hemoglobină', 'Feritină', 'Scăzut', 'Pagina 1']) expect(reading(html)).toContain(read);
+    expect(pressed(html, 'Română')).toBe('true');
+    expect(pressed(html, 'Italiano')).toBeUndefined();
+  });
+
+  it('shows a reader of German the Romanian paper read in German, once', () => {
+    const html = renderIn('de', <Landing />);
+    expect(html).toContain('<article lang="ro"');
+    for (const read of ['Hämoglobin', 'Niedrig', 'Seite 1']) expect(reading(html)).toContain(read);
+    expect(text(html).split('Hämoglobin')).toHaveLength(2);
+    expect(pressed(html, 'Deutsch')).toBe('true');
   });
 });
 
+/**
+ * The front page is short: six sections, each a heading, a picture and at most a sentence, and what it left out is one link away, on the page
+ * that says it in full. The count is of every word a visitor can read between the header and the footer, the drawings' own included.
+ */
+describe('the front page shows more than it says', () => {
+  const WORDS = 385;
+
+  it('has six sections and stays inside its count of words', () => {
+    const html = main(render(<Landing />, '/'));
+    expect(html.match(/<section/g)).toHaveLength(6);
+    expect(html.match(/<h[12]/g)).toHaveLength(6);
+    expect(text(html).match(/\S+/g)!.length).toBeLessThanOrEqual(WORDS);
+  });
+
+  it('leads to the page behind each section, and to the two places on them it names', () => {
+    const html = main(render(<Landing />, '/'));
+    for (const href of ['/how-it-works', '/for-doctors', '/protection', '/protection#who-can-see', '/security-checks', '/families', '/how-it-works#card']) expect(html).toContain(`href="${href}"`);
+    expect(render(<Protection />, '/protection')).toContain('id="who-can-see"');
+    expect(render(<HowItWorks />, '/how-it-works')).toContain('id="card"');
+  });
+
+  it('shows a share link to one episode, named by its clinic and its dates and by nothing about the person', () => {
+    const sharing = /<section id="sharing".*?<\/section>/s.exec(render(<Landing />, '/'))?.[0] ?? '';
+    expect(text(sharing)).toContain('or to one episode of care');
+    const slip = text(/<div role="img".*<\/div>/s.exec(sharing)?.[0] ?? '');
+    expect(slip).toMatch(/Clinica Aurora\s*3 Feb – 17 Feb\s*Episode\s*Lab result\s*Imaging\s*Consultation/);
+    expect(slip).toMatch(/Blood test\s*2024\s*Vaccinations\s*2020/);
+  });
+});
+
+/**
+ * How Spine works is the four things a person does with a document, each a heading, a sentence or two and a picture; the long explanation is
+ * folded under each, one tap down, and still in the page a search engine reads. The count is of what a visitor reads with nothing opened,
+ * the drawings' own words and the folds' titles included.
+ */
+describe('how Spine works, in four steps', () => {
+  const html = main(render(<HowItWorks />, '/how-it-works'));
+  const closed = html.replace(/<details[^>]*>(<summary.*?<\/summary>).*?<\/details>/gs, '$1');
+  const STEPS = [['adding', 'Add your papers'], ['reading', 'Check what was read'], ['finding', 'Find and ask'], ['sharing', 'Share with a doctor']];
+  const OPEN_WORDS = 490;
+
+  it('names the four steps at the top, each a link to its place, in the order a document goes through them', () => {
+    const line = /<nav aria-label="On this page".*?<\/nav>/s.exec(html)?.[0] ?? '';
+    expect([...line.matchAll(/href="#([a-z]+)"/g)].map(m => m[1])).toEqual(STEPS.map(s => s[0]));
+    expect(text(line)).toMatch(/1\. Add your papers\s+2\. Check what was read\s+3\. Find and ask\s+4\. Share with a doctor/);
+  });
+
+  it('gives each step a heading, a picture and its detail folded under it', () => {
+    for (const [id, title] of STEPS) {
+      const step = new RegExp(`<section id="${id}".*?</section>`, 's').exec(html)?.[0] ?? '';
+      expect(step, id).toMatch(new RegExp(`<h2[^>]*>${title}</h2>`));
+      expect(step.match(/role="img"|<article lang=/g)?.length, id).toBeGreaterThanOrEqual(1);
+      expect(step.match(/<details/g)?.length, id).toBe(2);
+    }
+    expect(closed.match(/<h2/g)).toHaveLength(6);
+  });
+
+  it('keeps the places other pages link to, and folds none of them open', () => {
+    expect([...html.matchAll(/<(section|details)[^>]*id="([^"]+)"/g)].map(m => `${m[1]}#${m[2]}`))
+      .toEqual(['section#adding', 'details#grouping', 'section#reading', 'section#finding', 'details#asking', 'section#sharing', 'details#card', 'section#questions', 'details#languages']);
+    expect(html).not.toMatch(/<details[^>]* open/);
+  });
+
+  it('can be read from its headings and pictures: what is open stays inside its count of words, and the rest is in the page, folded', () => {
+    expect(words(closed)).toBeLessThanOrEqual(OPEN_WORDS);
+    expect(words(html)).toBeGreaterThan(3 * words(closed));
+  });
+
+  it('leads from sharing to what the doctor sees', () => {
+    expect(/<section id="sharing".*?<\/section>/s.exec(html)?.[0]).toMatch(/href="\/for-doctors"[^>]*>What the doctor sees</);
+  });
+});
+
+/**
+ * The page for the doctor a link was sent to: the four things a doctor asks before opening it, beside a drawing of what opens. The drawing is
+ * true of the product: the documents are translated into the doctor's language, and the page's own words are in one of the four languages the
+ * screens are written in, which Italian is not.
+ */
+describe('the page for doctors', () => {
+  const html = main(render(<ForDoctors />, '/for-doctors'));
+  const drawing = (page: string) => /<div role="img".*?<\/div>/s.exec(page)?.[0] ?? '';
+
+  it('keeps its name, and answers what a doctor asks: an account, the language, how much they see, who knows', () => {
+    expect(html).toMatch(/<h1[^>]*>For doctors<\/h1>/);
+    expect([...html.matchAll(/<dt[^>]*>([^<]+)<\/dt>/g)].map(m => m[1]))
+      .toEqual(['No account, nothing to install', 'The documents in your language, the original a tap away', 'Only what your patient chose', 'Your patient sees that you opened it']);
+  });
+
+  it('says the translation is a machine’s and not a certified one, and that the original prevails', () => {
+    expect(text(html)).toContain('The translation is made by a machine and is not a certified one: the original document prevails');
+  });
+
+  it('says what of an opening is recorded as the shared page itself says it', () => {
+    expect(text(html)).toContain('The time, the country and which documents you open are recorded for them. Your address is not kept.');
+  });
+
+  it('draws the page a reader of Italian opens: the documents’ titles in Italian, the page’s own words in the language of the screens', () => {
+    const page = text(drawing(html));
+    for (const title of ['Esame di laboratorio', 'Diagnostica per immagini', 'Visita']) expect(page).toContain(title);
+    for (const own of ['Read-only shared view', 'Translated into Italian.', 'Show original', 'This link is open until 14 Mar 2027.']) expect(page).toContain(own);
+    expect(page).not.toMatch(/Mostra|Vista condivisa/);
+    const ro = text(drawing(main(renderIn('ro', <ForDoctors />, '/for-doctors'))));
+    for (const own of ['Vizualizare partajată, doar pentru citire', 'Arată originalul', 'Esame di laboratorio']) expect(ro).toContain(own);
+  });
+
+  it('says what Spine is after the answers, and leads to the front page', () => {
+    expect(html.indexOf('What Spine is')).toBeGreaterThan(html.lastIndexOf('</dl>'));
+    expect(html).toContain('href="/?ref=doctors"');
+  });
+});
+
+/**
+ * The families page says each age once, on the line of a child's ages, has a section for an adult, whose records have no ages, and says what
+ * a plan keeps only where the family plan is sold, with the numbers the plans themselves hold.
+ */
+describe('the page for families', () => {
+  const options = { registration: 'open' as const, instance: 'public' as const, billing: true, waitlist: false };
+
+  it('says each age once, with what changes at it', () => {
+    const page = text(main(render(<Families />, '/families')));
+    for (const age of ['From birth', 'From sixteen', 'At eighteen']) expect(page.split(age), age).toHaveLength(2);
+    expect(page).toMatch(/From sixteen\s+You can invite your child in as themselves/);
+    expect(page).toMatch(/At eighteen\s+The records should be theirs\./);
+    expect(page.indexOf('At eighteen')).toBeLessThan(page.indexOf('Looking after them together'));
+  });
+
+  it('has a section for an adult, whose records have no ages: after the child’s and the people let in to them, before the card', () => {
+    const html = render(<Families />, '/families');
+    const page = text(main(html));
+    expect(html).toContain('id="adult"');
+    expect(page).toContain('A parent, or another adult');
+    expect(page).toContain('as you would a child’s, without the ages: nothing changes hands.');
+    expect(page).toContain('They can pause it or end it whenever they like.');
+    expect(page.indexOf('Looking after them together')).toBeLessThan(page.indexOf('A parent, or another adult'));
+    expect(page.indexOf('A parent, or another adult')).toBeLessThan(page.indexOf('A card, and a doctor, for each of them'));
+  });
+
+  it('says what the family plan keeps where it is sold, as the plans count it, and nothing about plans before the server has answered', () => {
+    const sold = text(main(render(<FamiliesPage options={options} familyPlan />, '/families')));
+    expect(sold).toContain(`needs the Family plan: up to ${PLANS.family.profiles} people, across up to ${PLANS.family.seats} accounts.`);
+    expect(render(<FamiliesPage options={options} familyPlan />, '/families')).toContain('href="/pricing#family"');
+    for (const html of [render(<Families />, '/families'), render(<FamiliesPage options={options} familyPlan={false} />, '/families')]) {
+      expect(text(main(html))).not.toContain('Family plan');
+      expect(main(html)).not.toContain('href="/pricing#family"');
+    }
+  });
+});
+
+/**
+ * The plans page, drawn for each thing the server can say. Plans come from Stripe's prices, so the page shows an amount only where it was given one, and
+ * says so where it was not.
+ */
 describe('the plans page', () => {
   const options = { registration: 'open' as const, instance: 'public' as const, billing: true, waitlist: false };
   const prices = { currency: 'EUR', essential: { year: 24.9, month: 2.49 }, premium: { year: 49, month: 4.99 }, founding: { year: 39 }, family: { year: 89, month: 8.99 } };
@@ -123,13 +347,14 @@ describe('the plans page', () => {
     for (const total of ['100', '50', '30']) expect(html).toContain(total);
   });
 
-  it('shows the founding offer above the plans, three plans in a row, and the family plan in a tile of its own below them that the page links to', () => {
+  it('shows three plans in a row, the founding offer under them, and the family plan in a tile of its own below that the page links to', () => {
     const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing');
     const cards = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map(m => text(m[0]).trim());
     expect(cards.map(c => c.split(' ')[0])).toEqual(['Free', 'Essential', 'Premium']);
     for (const card of cards) expect(card.toLowerCase(), card.slice(0, 30)).toContain('emergency card');
-    expect(html.indexOf('Founding members')).toBeLessThan(html.indexOf('Then keep the plan that fits'));
-    expect(html.indexOf('id="family"')).toBeGreaterThan(html.lastIndexOf('</article>'));
+    expect(html.indexOf('Then keep the plan that fits')).toBeLessThan(html.indexOf('<article'));
+    expect(html.indexOf('>Founding members<')).toBeGreaterThan(html.lastIndexOf('</article>'));
+    expect(html.indexOf('id="family"')).toBeGreaterThan(html.indexOf('>Founding members<'));
     expect(html).toContain('href="#family"');
     const family = text(html.slice(html.indexOf('id="family"')));
     expect(family).toContain('€89');

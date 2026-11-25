@@ -58,7 +58,7 @@ function Series({ canonical, others }: { canonical: string; others: TrendName[] 
   }, [canonical]);
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
-  if (!series) return <p className="text-sm text-gray-400">{t('Loading…')}</p>;
+  if (!series) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
   return <SeriesBody series={series} documentHref={id => `/documents/${id}`} after={<MergeTest canonical={canonical} others={others} />} label={names.test} />;
 }
 
@@ -77,16 +77,16 @@ export default function Trends() {
     <div>
       {name ? (
         <>
-          <Link to="/trends" className="text-xs text-gray-400 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
+          <Link to="/trends" className="text-xs text-gray-500 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
           <Series canonical={name} others={(names ?? []).filter(n => n.canonical !== name)} />
         </>
       ) : (
         <>
           <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Trends')}</h1>
           <p className="text-sm text-gray-500 mb-4">{t('Lab values and vitals from your documents, over time.')}</p>
-          {names === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p>
+          {names === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
             : names.length === 0 ? (
-              <div className="text-center py-16 text-gray-400">
+              <div className="text-center py-16 text-gray-500">
                 <p className="text-lg mb-2">{t('No measurements yet')}</p>
                 <p className="text-sm">{t('They appear when a lab result or a note with vitals is read.')}</p>
               </div>

@@ -86,7 +86,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
     },
 
     async approve(id, at) {
-      return (await changed(q, 'UPDATE users SET approved = 1, email_verified_at = COALESCE(email_verified_at, $1) WHERE id = $2 AND approved = 0', [at, id])) === 1;
+      return (await changed(q, 'UPDATE users SET approved = 1, approved_at = $1, email_verified_at = COALESCE(email_verified_at, $1) WHERE id = $2 AND approved = 0', [at, id])) === 1;
     },
 
     async recordConsent(id, consent, at) {

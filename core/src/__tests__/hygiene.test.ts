@@ -68,14 +68,14 @@ describe('screen text', () => {
   "On the server",
   // The page on protection (web/src/pages/Protection.tsx): the master password stays on the device and the server is given only a value derived
   // from it to sign in, which opens nothing (SECURITY.md M-34; ARCHITECTURE.md, "sign-in on a value the browser derives from the master password").
-  "Your master password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.",
+  "Your password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.",
   // The page that says how to check the app (web/src/pages/Trust.tsx): the records are sealed on the device before the server keeps them (M-34),
   // and what the server can see is the privacy notice's section on hosting.
   "Spine runs in your browser, and your records are encrypted there before the server keeps anything. So the question that matters is whether the app your browser received is the published, open-source one. This page explains how anyone can check.",
   "What the server can and cannot see is in the {link}.",
   // Spine's own help (core/src/help.ts): the server holds sealed pieces only (M-34, M-36); the part of an address after # is not sent in a
   // request, which is where a share's key is (M-36); and what reaches a model goes through the relay, which stores and logs none of it (M-35).
-  "Your records are locked on this device with a key made from your master password. The server keeps them only in that locked form and cannot open them.",
+  "Your records are locked on this device with a key made from your password. The server keeps them only in that locked form and cannot open them.",
   "The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it.",
   "Some things need an AI model: reading a document, translating it, finding the documents connected to it, and answering questions here. For those, the text goes to the AI model this server uses (and, when this server reads scans with AI, the picture of a scanned page), through a relay that does not store or log it.",
   // The page on security in every release (SecurityChecks.tsx): each checked against SECURITY.md M-34 to M-37, S-37, S-39, S-42, P8,
@@ -131,6 +131,14 @@ describe('code', () => {
       }
     }
     expect(loose).toEqual([]);
+  });
+
+  // docs/design.md: the lightest grey for words is gray-500 (4.5:1 on the page's ground in both themes). The next lighter one measured
+  // 2.7:1, below what a control's outline needs too, so none lighter is on a screen at all and the rule has no list of exceptions to keep:
+  // a control that cannot be used is the same colour at half strength, not a paler grey.
+  it('colours nothing on a screen with a grey lighter than the floor', () => {
+    const light = prod.filter(f => /^web\/src\/.*\.tsx$/.test(f) && /\btext-gray-[1-4]00\b/.test(read(f)));
+    expect(light).toEqual([]);
   });
 
   it('declares no runtime dependency that nothing in its package names', () => {

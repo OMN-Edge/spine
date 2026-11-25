@@ -1,12 +1,12 @@
 {
   "versions": {
-    "HEALTH": "2026-11-27",
-    "TERMS": "2026-11-25"
+    "HEALTH": "2026-11-28",
+    "TERMS": "2026-11-26"
   },
   "texts": {
     "privacy": {
       "consent": "HEALTH",
-      "sha256": "5115ebdca7890e9c2b34a4c8631a53c3abfedd099fd181a7dd932f103776c94e"
+      "sha256": "00c70123e2f838ebfa2aff17b38635fabca4ff4492bffb1ad359cd5d8150620c"
     },
     "purpose": {
       "consent": "HEALTH",
@@ -14,7 +14,7 @@
     },
     "terms": {
       "consent": "TERMS",
-      "sha256": "d9ae73989f686a876d63d8aced2af437a5e9517793d4d6983fd518e1ac32da63"
+      "sha256": "958c1d206ac790a4cac3246b850ad8f2f071e8e60451da7a6860f81f42293491"
     }
   }
 }

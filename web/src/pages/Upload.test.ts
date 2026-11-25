@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { beingRead, fromHistory, needsGrouping, outcomeOf } from './Upload';
+import { beingRead, fromHistory, leftUnread, needsGrouping, outcomeOf } from './Upload';
 import type { UploadSummary } from '../api';
 
 /** When an upload's row asks the owner to check its grouping: not while its documents are being read after the owner confirmed it, and not for the moment before a first poll says so. */
@@ -33,6 +33,23 @@ describe('an upload row', () => {
     // Every document read: done. Not confirmed yet: the question, not a reading.
     expect(beingRead(fromHistory(upload({ grouping_confirmed: true, documents: [{ ...unread[0]!, needs_reading: false }] })))).toBe(false);
     expect(beingRead(fromHistory(upload()))).toBe(false);
+  });
+
+  it('is done, and says which of its documents could not be read, when the model was asked about them and gave nothing: it does not wait for them', () => {
+    const one = { id: 'd1', title: null, doc_type: null, doc_date: null, provider: null, page_start: 1, page_end: 2, reviewed: false, needs_reading: true };
+    const failed = { ...one, id: 'd2', page_start: 3, page_end: 4, read_failure: 'runaway' as const };
+    const read = { ...one, id: 'd3', title: 'A letter', needs_reading: false };
+    const row = fromHistory(upload({ grouping_confirmed: true, documents: [read, failed] }));
+    expect(beingRead(row)).toBe(false);
+    expect(leftUnread(row).map(d => d.id)).toEqual(['d2']);
+    // With another still waiting to be read, the row is being read, and still names the one that could not be.
+    const mixed = fromHistory(upload({ grouping_confirmed: true, documents: [one, failed] }));
+    expect(beingRead(mixed)).toBe(true);
+    expect(leftUnread(mixed).map(d => d.id)).toEqual(['d2']);
+    // While a reading runs (the owner asked to read again), nothing is offered to be read again; nor before the grouping is confirmed.
+    expect(leftUnread(fromHistory(upload({ grouping_confirmed: true, reading_now: true, documents: [read, failed] })))).toEqual([]);
+    expect(leftUnread(fromHistory(upload({ documents: [read, failed] })))).toEqual([]);
+    expect(needsGrouping(fromHistory(upload({ grouping_confirmed: true, documents: [failed] })))).toBe(false);
   });
 });
 

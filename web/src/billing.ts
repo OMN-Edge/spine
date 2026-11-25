@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type BillingView } from './api';
 import { msg } from './i18n';
 import { device } from './core/client';
-import type { Need, PaidPlan } from 'spine-core/billing/plans';
+import { PLANS, type Need, type PaidPlan } from 'spine-core/billing/plans';
 
 /**
  * What the signed-in account's plan is, for the screens that say so. `null` while it is being read, and `{ enabled: false }` on an instance
@@ -32,6 +32,7 @@ export function useBilling(): BillingView | null {
  */
 export function usePageLimit(enabled: boolean): void {
   const [version, setVersion] = useState(0);
+  const grown = useRef<string | null>(null);
   useEffect(() => {
     const again = () => setVersion(v => v + 1);
     window.addEventListener(PLAN_CHANGED, again);
@@ -40,9 +41,23 @@ export function usePageLimit(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    api.billing.get().then(async v => { if (live) await device.setPlanLimits({ pages: v.enabled ? v.limits?.pages ?? null : null }); }).catch(() => undefined);
+    api.billing.get().then(async v => {
+      if (!live) return;
+      await device.setPlanLimits({ pages: v.enabled ? v.limits?.pages ?? null : null });
+      // What the plan lets be read changed here (a plan chosen, a top-up): what waited for it is read now, as its note promised, not at tomorrow's try.
+      const key = v.enabled ? `${v.plan}:${v.ai?.reading.allowance}:${v.addons?.page_topup.pages_left ?? 0}` : '';
+      if (grown.current !== null && grown.current !== key) await api.sourceFiles.retryWaiting({ plan: true });
+      grown.current = key;
+    }).catch(() => undefined);
     return () => { live = false; };
   }, [enabled, version]);
+}
+
+/** Whether the account's plan has the assistant: yes where there are no plans (self-hosted), no while the plan is not known yet. */
+export function assistantInPlan(billing: BillingView | null): boolean {
+  if (!billing) return false;
+  if (!billing.enabled || !billing.plan) return true;
+  return PLANS[billing.plan].chat;
 }
 
 const PLAN_CHANGED = 'spine:plan-changed';

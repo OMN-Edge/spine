@@ -81,7 +81,10 @@ CREATE TABLE IF NOT EXISTS documents (
   owner_edited TEXT NOT NULL DEFAULT '',
   -- 1: its fields, results and summary have not been read from its pages' text yet (or the pages changed since). Reading waits for
   -- the owner to confirm how the upload's pages are grouped (SECURITY.md M-29); every earlier document counts as read.
-  needs_reading INTEGER NOT NULL DEFAULT 0
+  needs_reading INTEGER NOT NULL DEFAULT 0,
+  -- Why it is still unread after the model was asked twice ('runaway', 'unreadable', 'refused'); NULL while it waits and once it is read.
+  -- Such a document is read again only when the owner asks: a start-up does not ask the model the same thing again.
+  read_failure TEXT
 );
 
 -- Numeric results (lab values, vitals): what trends over time are drawn from. A field is

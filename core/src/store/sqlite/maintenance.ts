@@ -74,7 +74,7 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
         SELECT DISTINCT d.source_file_id AS id, d.user_id
         FROM documents d
         JOIN source_files s ON s.id = d.source_file_id AND s.user_id = d.user_id
-        WHERE d.needs_reading = 1 AND s.status = 'done' AND ${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED}
+        WHERE d.needs_reading = 1 AND d.read_failure IS NULL AND s.status = 'done' AND ${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED}
       `).all() as Array<{ id: string; user_id: string }>;
     },
 

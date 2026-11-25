@@ -57,7 +57,7 @@ export default function Episodes() {
     setLooking(false);
   };
 
-  if (!episodes) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (!episodes) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
   const proposed = episodes.filter(e => e.state === 'proposed');
   const confirmed = episodes.filter(e => e.state === 'confirmed');
 
@@ -68,7 +68,7 @@ export default function Episodes() {
         return (
           <li key={id} className="flex items-center justify-between gap-3">
             <Link to={`/documents/${id}`} className="text-brand-700 hover:underline truncate">{d ? documentTitle(d, t) : t('Document')}</Link>
-            <span className="text-xs text-gray-400 shrink-0">{d?.doc_date ? format.date(d.doc_date) : ''}</span>
+            <span className="text-xs text-gray-500 shrink-0">{d?.doc_date ? format.date(d.doc_date) : ''}</span>
           </li>
         );
       })}
@@ -80,12 +80,12 @@ export default function Episodes() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
         <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Episodes')}</h1>
         <div className="flex gap-3 text-sm">
-          <button type="button" onClick={look} disabled={looking} className="text-brand-600 hover:text-brand-800 disabled:text-gray-400">{looking ? t('Searching…') : t('Search again')}</button>
+          <button type="button" onClick={look} disabled={looking} className="text-brand-600 hover:text-brand-800 disabled:text-gray-500">{looking ? t('Searching…') : t('Search again')}</button>
           <button type="button" onClick={() => setDrafting(d => (d ? null : { title: '', ids: [] }))} className="text-brand-600 hover:text-brand-800">{drafting ? t('Cancel') : t('New episode')}</button>
         </div>
       </div>
       <p className="text-sm text-gray-500 mb-6">{t('An episode groups documents that belong together, such as a visit and its tests. Spine suggests groups from the links between documents, a few weeks at most from one document to the next; it says nothing about the care. Nothing counts until you confirm it.')}</p>
-      <p className="text-xs text-gray-400 -mt-4 mb-6">{t('Search again looks at every document for links once more (it uses AI) and then groups them. What you confirmed or dismissed stays.')}</p>
+      <p className="text-xs text-gray-500 -mt-4 mb-6">{t('Search again looks at every document for links once more (it uses AI) and then groups them. What you confirmed or dismissed stays.')}</p>
       {notice && <p className="text-sm text-red-600 mb-3" role="alert">{notice}</p>}
 
       {drafting && (
@@ -100,7 +100,7 @@ export default function Episodes() {
               <label key={d.id} className="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" checked={drafting.ids.includes(d.id)} onChange={e => setDrafting(x => (x ? { ...x, ids: e.target.checked ? [...x.ids, d.id] : x.ids.filter(i => i !== d.id) } : x))} />
                 <span className="truncate">{documentTitle(d, t)}</span>
-                <span className="text-xs text-gray-400 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
+                <span className="text-xs text-gray-500 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
               </label>
             ))}
           </div>
@@ -136,7 +136,7 @@ export default function Episodes() {
       <section aria-labelledby="yours">
         <h2 id="yours" className="font-medium text-gray-900 mb-3">{t('Your episodes')}</h2>
         {confirmed.length === 0 ? (
-          <p className="text-sm text-gray-400">{t('No episodes yet.')}</p>
+          <p className="text-sm text-gray-500">{t('No episodes yet.')}</p>
         ) : (
           <div className="space-y-3">
             {confirmed.map(ep => (
@@ -174,9 +174,9 @@ function EpisodeCard({ ep, docs, byId, onChange }: { ep: Episode; docs: Document
             <li key={id} className="flex items-center justify-between gap-3">
               <Link to={`/documents/${id}`} className="text-brand-700 hover:underline truncate">{d ? documentTitle(d, t) : t('Document')}</Link>
               <span className="flex items-center gap-3 shrink-0">
-                <span className="text-xs text-gray-400">{d?.doc_date ? format.date(d.doc_date) : ''}</span>
+                <span className="text-xs text-gray-500">{d?.doc_date ? format.date(d.doc_date) : ''}</span>
                 {ep.document_ids.length > 1 && (
-                  <button type="button" aria-label={t('Take out of the episode')} title={t('Take out of the episode')} onClick={() => onChange(() => api.episodes.update(ep.id, { document_ids: ep.document_ids.filter(i => i !== id) }))} className="text-gray-400 hover:text-gray-700">×</button>
+                  <button type="button" aria-label={t('Take out of the episode')} title={t('Take out of the episode')} onClick={() => onChange(() => api.episodes.update(ep.id, { document_ids: ep.document_ids.filter(i => i !== id) }))} className="text-gray-500 hover:text-gray-700">×</button>
                 )}
               </span>
             </li>
@@ -191,7 +191,7 @@ function EpisodeCard({ ep, docs, byId, onChange }: { ep: Episode; docs: Document
             options={[{ value: '', label: t('Add a document…') }, ...free.map(d => ({ value: d.id, label: `${documentTitle(d, t)}${d.doc_date ? ` · ${format.date(d.doc_date)}` : ''}` }))]}
           />
         )}
-        <button type="button" onClick={() => onChange(() => api.episodes.remove(ep.id))} className="text-xs text-gray-400 hover:text-red-600 hover:underline">{t('Remove the episode')}</button>
+        <button type="button" onClick={() => onChange(() => api.episodes.remove(ep.id))} className="text-xs text-gray-500 hover:text-red-600 hover:underline">{t('Remove the episode')}</button>
       </div>
     </div>
   );

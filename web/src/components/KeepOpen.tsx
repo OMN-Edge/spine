@@ -17,7 +17,7 @@ export function stillSaving(wasSaving: boolean, keeping: boolean, unsaved: boole
   return wasSaving && unsaved;
 }
 
-export default function KeepOpen({ files, keeping }: { /** How many files were chosen. */ files: number; /** They are still being kept on this device (the upload has not answered). */ keeping: boolean }) {
+export default function KeepOpen({ files, keeping, settled = false }: { /** How many files were chosen. */ files: number; /** They are still being kept on this device (the upload has not answered). */ keeping: boolean; /** They have been prepared and read (or wait for the person): "the files are read the next time Spine is open" is no longer true. */ settled?: boolean }) {
   const { t, tn } = useI18n();
   const [unsaved, setUnsaved] = useState(device.saveState.unsaved);
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function KeepOpen({ files, keeping }: { /** How many files were c
     return () => { live = false; document.removeEventListener('visibilitychange', back); void lock?.release().catch(() => undefined); };
   }, [busy]);
 
-  if (files === 0) return null;
+  if (files === 0 || (!busy && settled)) return null;
   return busy ? (
     <div role="status" className="mb-4 flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
       <span aria-hidden="true" className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-amber-600 border-t-transparent motion-reduce:animate-none" />

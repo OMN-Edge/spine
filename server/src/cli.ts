@@ -3,7 +3,8 @@ import { formatReport, usageReport } from './usage-report.js';
 import { pathToFileURL } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { RESET_TTL_MS, deleteAccount, describeAccount, issueUserToken, resetLink } from './identity/index.js';
+import { RESET_TTL_MS, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
+import { getMailer } from './mail/index.js';
 import { useAccountsStore } from './store.js';
 import { useModelProviders } from './providers.js';
 import {
@@ -105,7 +106,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       });
 
       io.out(`created ${email}`);
-      io.out('at its first sign-in the account agrees to the privacy notice and the terms (docs/legal/), then chooses its own master password and receives its recovery kit');
+      io.out('at its first sign-in the account agrees to the privacy notice and the terms (docs/legal/), then chooses its own password and receives its recovery kit');
       io.out('the password below only gets the person to that screen; it is replaced there and Spine keeps no copy of the new one');
       if (generated) io.out(`password (shown once): ${password}`);
       return 0;
@@ -215,7 +216,11 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       const user = await store.users.findByEmail(email);
       if (!user) { io.err(`no account for ${email}`); return 1; }
       if (!(await store.users.approve(user.id, new Date().toISOString()))) { io.err(`${email} is not waiting for approval`); return 1; }
-      io.out(`approved ${email}; they can sign in now`);
+      // The page told them they would be written to when the account is ready, so the command writes, as approving in the app does. Waited for:
+      // this process ends with the command. A mail that cannot be sent does not undo the approval; the operator is told to say it themselves.
+      const mailer = getMailer();
+      const told = mailer.enabled && (await mailer.send(approvedMail(user, signInLink())).then(() => true, () => false));
+      io.out(`approved ${email}; they can sign in now${told ? ', and a message says so' : mailer.enabled ? '. The message could not be sent: tell them yourself' : '. No mailer is set up: tell them yourself'}`);
       return 0;
     }
 

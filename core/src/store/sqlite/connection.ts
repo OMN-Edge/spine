@@ -50,6 +50,7 @@ const columnsOf = (db: Database, table: string): string[] =>
  *    owner changed (kept through a re-reading) and whether an upload's grouping has been confirmed (every earlier upload counts as confirmed).
  *  - `source_files.photo_set`: an upload made of several photos bundled into one PDF, which a model reads. Earlier uploads are not.
  *  - `documents.needs_reading`: a document whose fields have not been read yet because its upload's grouping is not confirmed. Earlier documents were read.
+ *  - `documents.read_failure`: why a document could not be read. Null for every earlier document: one still unread is waiting.
  *  - `pages.hidden`: pages the owner has set aside. The search view and one trigger name the column,
  *    and `CREATE ... IF NOT EXISTS` would keep the old versions, so they are dropped here and
  *    the schema, which runs next, makes them again.
@@ -111,6 +112,8 @@ function addColumnsInPlace(db: Database): void {
   if (accounts.length > 0 && !accounts.includes('language')) db.exec('ALTER TABLE users ADD COLUMN language TEXT');
   // The time zone a mail writes times in: unset for every account from before.
   if (accounts.length > 0 && !accounts.includes('time_zone')) db.exec('ALTER TABLE users ADD COLUMN time_zone TEXT');
+  // When an account that waited was approved, so its trial is counted from that day: unset for every account from before.
+  if (accounts.length > 0 && !accounts.includes('approved_at')) db.exec('ALTER TABLE users ADD COLUMN approved_at TEXT');
 
   // The emergency card is a sealed bundle of its own kind; every earlier bundle is a share.
   const bundles = columnsOf(db, 'shared_bundles');
@@ -144,6 +147,7 @@ function addColumnsInPlace(db: Database): void {
   if (documents.length > 0 && !documents.includes('owner_edited')) db.exec("ALTER TABLE documents ADD COLUMN owner_edited TEXT NOT NULL DEFAULT ''");
   // Reading a document waits for the grouping to be confirmed; every earlier document was read when it was made.
   if (documents.length > 0 && !documents.includes('needs_reading')) db.exec('ALTER TABLE documents ADD COLUMN needs_reading INTEGER NOT NULL DEFAULT 0');
+  if (documents.length > 0 && !documents.includes('read_failure')) db.exec('ALTER TABLE documents ADD COLUMN read_failure TEXT');
   for (const table of ['extracted_fields', 'measurements']) {
     const columns = columnsOf(db, table);
     if (columns.length > 0 && !columns.includes('owner_edited')) db.exec(`ALTER TABLE ${table} ADD COLUMN owner_edited INTEGER NOT NULL DEFAULT 0`);

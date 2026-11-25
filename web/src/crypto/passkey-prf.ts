@@ -13,6 +13,14 @@ import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON 
 export const prfSupported = (): boolean =>
   typeof PublicKeyCredential !== 'undefined' && typeof (PublicKeyCredential as { parseRequestOptionsFromJSON?: unknown }).parseRequestOptionsFromJSON === 'function';
 
+/**
+ * Whether a passkey just made said it can open the vault (`prf.enabled` in the answer to its creation). A yes can be believed. Anything
+ * else settles nothing: some devices say nothing when a passkey is made and give the PRF output when asked, and a password manager's
+ * extension that stepped in for the device usually says nothing and gives none. Only asking for the output (`getWithPrf`) settles it.
+ */
+export const saidItOpensRecords = (created: { clientExtensionResults?: unknown }): boolean =>
+  (created.clientExtensionResults as { prf?: { enabled?: unknown } } | undefined)?.prf?.enabled === true;
+
 const LABEL = 'spine/v1/passkey-prf';
 
 /** The fixed input: a hash of a label, so it is 32 bytes and the same on every device. */

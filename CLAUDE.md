@@ -8,6 +8,7 @@ Personal medical document archive running on a Raspberry Pi. Uploads PDFs, uses 
 - **Commit when a unit of work is complete**, not per exchange. Leave in-progress work in the working tree and say what is pending instead of sealing a draft.
 - **Do not hard-wrap prose** in docs or Markdown. A paragraph or list item is one line; the editor wraps it, and a diff shows the sentence that changed.
 - **Structure is checked, not judged.** `docs/structure-rules.md` defines what "clean" means here (rules S1-S16, two known exceptions, E1 and E2); `core/src/__tests__/architecture.test.ts` and `server/scripts/smoke-entrypoints.mjs` enforce it. A change that needs an exception edits the test and that page in the same commit. "Done" for a structural change means those, `check:browser` and `check:app` pass, not only the unit tests.
+- **A check fits the change.** Every commit: the unit tests of what it touched and the type-checks. `check:browser` and `check:app`: when a flow or the structure changed, and before a deploy. The real-model flows: see Tests.
 
 ## Repo layout
 
@@ -166,6 +167,7 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 | To change | Read |
 |---|---|
 | A screen or a flow: who it is for and why | [docs/user-stories.md](docs/user-stories.md) (profiles and stories), then [docs/scenarios.md](docs/scenarios.md) |
+| How a screen looks and reads: colours, type, shapes, drawings, words | [docs/design.md](docs/design.md) |
 | Anything: where the code runs, trust boundaries | [ARCHITECTURE.md](ARCHITECTURE.md) and its detail pages in [docs/architecture/](docs/architecture/README.md) |
 | Routing, auth, share links, storage, providers, static serving | [SECURITY.md](SECURITY.md): the principles and the checklist at its end |
 | The store, SQL, schema, sync | [docs/design-decisions.md](docs/design-decisions.md#records-and-the-store) |
@@ -197,7 +199,7 @@ Each is explained in [docs/design-decisions.md](docs/design-decisions.md); the t
 
 ## Tests
 
-`npm test` runs the suite; `npm run test:coverage -w spine-server` reports coverage of the server's code and the core's through its tests, and fails below the thresholds in `server/vitest.config.ts`. **`npm run test:integration`** (server/) runs the flows against the real model in `.env` and poppler (`src/__integration__/`, `*.it.ts`, `docs/testing.md`): it is never part of `npm test` (which blanks the provider key so a unit test cannot call a model), forces an in-memory database, a temporary data directory and no mailer, and asserts what must hold whatever the model says. Run it after changing a prompt, a tool, the pipeline or the model; when it fails and the unit tests pass, add a unit test for the real state first. A new user-facing flow needs a scenario in `docs/scenarios.md` and, if it depends on what a model returns, an integration flow.
+`npm test` runs the suite; `npm run test:coverage -w spine-server` reports coverage of the server's code and the core's through its tests, and fails below the thresholds in `server/vitest.config.ts`. **`npm run test:integration`** (server/) runs the flows against the real model in `.env` and poppler (`src/__integration__/`, `*.it.ts`, `docs/testing.md`): it is never part of `npm test` (which blanks the provider key so a unit test cannot call a model), forces an in-memory database, a temporary data directory and no mailer, and asserts what must hold whatever the model says. After changing a prompt, a tool, the pipeline or the model, run the flows the change concerns (`npm run test:integration -- src/__integration__/<flow>.it.ts`); the whole suite takes some twenty minutes of real model calls and is run once before a deploy, not for each commit. When a flow fails and the unit tests pass, add a unit test for the real state first. A new user-facing flow needs a scenario in `docs/scenarios.md` and, if it depends on what a model returns, an integration flow.
 
 Intentionally uncovered (integration tests would need real PDFs or live provider credentials):
 - `rasterize.ts` — PDF rasterizer

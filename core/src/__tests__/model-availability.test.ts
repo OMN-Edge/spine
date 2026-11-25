@@ -13,6 +13,12 @@ describe('whether a model call that failed can succeed later', () => {
     expect(modelWait(relay(402, 'allowance_used'), NOW)).toEqual({ reason: 'plan', until: tomorrow });
   });
 
+  it('tells the account’s fair-use ceiling apart from the plan’s allowance: no plan lifts it, and the screens say so', () => {
+    const tomorrow = Date.UTC(2026, 10, 3, 0, 5);
+    expect(modelWait(relay(402, 'fair_use'), NOW)).toEqual({ reason: 'fair_use', until: tomorrow });
+    expect(modelWait(relay(402, 'plan_required'), NOW)).toEqual({ reason: 'plan', until: tomorrow });
+  });
+
   it('tries again soon when the relay or the provider did not answer', () => {
     for (const err of [relay(503, 'unavailable'), relay(502), relay(500), relay(504), relay(408), relay(401), new ModelUnreachableError(new TypeError('Failed to fetch'))]) {
       expect(modelWait(err, NOW)).toEqual({ reason: 'unavailable' });
@@ -69,5 +75,20 @@ describe('trying again when the page is back in front, and forgetting a deleted 
     vi.advanceTimersByTime(60 * 60_000);
     expect(gone).not.toHaveBeenCalled();
     modelAnswered('read:up-1'); forgetWaits('up-2');
+  });
+
+  it('asks now what waits for the plan when the plan changed, not what waits for the day’s limit or the fair-use ceiling', () => {
+    vi.useFakeTimers({ now: NOW });
+    const plan = vi.fn(); const limit = vi.fn(); const fair = vi.fn();
+    waitForModel('read:up-4', relay(402, 'allowance_used'), plan, NOW);
+    waitForModel('read:up-5', relay(429), limit, NOW);
+    waitForModel('read:up-6', relay(402, 'fair_use'), fair, NOW);
+    expect(retryWaitingNow()).toBe(0);
+    expect(retryWaitingNow({ plan: true })).toBe(1);
+    vi.advanceTimersByTime(0);
+    expect(plan).toHaveBeenCalledTimes(1);
+    expect(limit).not.toHaveBeenCalled();
+    expect(fair).not.toHaveBeenCalled();
+    forgetWaits('up-4'); forgetWaits('up-5'); forgetWaits('up-6');
   });
 });

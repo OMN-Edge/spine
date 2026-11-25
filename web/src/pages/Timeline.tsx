@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, type Document } from '../api';
+import { api, type Document, type UploadSummary } from '../api';
+import { awaitsReading } from '../processing';
 import { useOnDataChanged } from '../dataChanged';
 import DocumentCard, { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import SpineLog from '../components/SpineLog';
@@ -10,7 +11,7 @@ import { useScreen } from '../components/ChatProvider';
 import DocumentFilters from '../components/DocumentFilters';
 import { DemoLink, SampleBanner, useSampleRecords } from '../components/SampleRecords';
 import { useAuth } from '../auth';
-import GuideTip, { GetStarted } from '../components/GuideTip';
+import GuideTip, { GetStarted, TryIt } from '../components/GuideTip';
 import { useGuide } from '../guide';
 import { useListTitles } from '../useListTitles';
 
@@ -40,11 +41,15 @@ export default function Timeline() {
   const [waiting, setWaiting] = useState(0);
   // Uploads still being read (their pages, or their documents after the grouping was confirmed, or waiting to try the model again): their documents appear here as they are read.
   const [reading, setReading] = useState(0);
+  const [held, setHeld] = useState(0);
   useEffect(() => {
     api.sourceFiles.list()
       .then(uploads => {
         setWaiting(uploads.filter(u => u.status === 'done' && u.grouping_confirmed === false && (u.documents.length > 0 || !!u.hidden_documents)).length);
-        setReading(uploads.filter(u => u.status === 'pending' || u.status === 'processing' || (u.status === 'done' && u.grouping_confirmed !== false && (!!u.reading_now || !!u.waiting || u.documents.some(d => d.needs_reading)))).length);
+        // An upload that waits for the plan's pages is not being read: it is said apart, with what reads it.
+        const heldByPlan = (u: UploadSummary) => u.waiting?.reason === 'plan' || u.waiting?.reason === 'fair_use';
+        setHeld(uploads.filter(heldByPlan).length);
+        setReading(uploads.filter(u => !heldByPlan(u) && (u.status === 'pending' || u.status === 'processing' || (u.status === 'done' && u.grouping_confirmed !== false && (!!u.reading_now || !!u.waiting || u.documents.some(awaitsReading))))).length);
       })
       .catch(() => { setWaiting(0); setReading(0); });
   }, []);
@@ -116,7 +121,7 @@ export default function Timeline() {
 
       {!demo && samples.state?.loaded && <SampleBanner processing={samples.state.processing} onChange={samples.refresh} />}
 
-      <GetStarted />
+      {demo ? <TryIt /> : <GetStarted />}
       {!loading && docs.length > 0 && (guide?.state?.progress.grouping_confirmed ?? 0) > 0 && (
         <GuideTip tip="tip.read" topic="checking">
           {t('Your documents are here, newest first. Open one to see what was read from it. A value marked “check” is one the AI was not sure of: compare it with the page, and correct it if it is wrong.')}
@@ -130,6 +135,13 @@ export default function Timeline() {
         </div>
       )}
 
+      {held > 0 && (
+        <div role="status" className="mb-6 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>{tn(held, '{n} upload waits for pages to read it with. It is kept, and is read when you have pages.', '{n} uploads wait for pages to read them with. They are kept, and are read when you have pages.')}</span>
+          <Link to="/upload" className="shrink-0 text-brand-600 hover:underline font-medium">{t('See the uploads')}</Link>
+        </div>
+      )}
+
       {waiting > 0 && (
         <div role="status" className="mb-6 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span>{tn(waiting, '{n} upload is waiting for you to check how its pages were grouped. Its documents appear here once you confirm.', '{n} uploads are waiting for you to check how their pages were grouped. Their documents appear here once you confirm.')}</span>
@@ -138,11 +150,11 @@ export default function Timeline() {
       )}
 
       {loading ? (
-        <p className="text-gray-400 text-sm">{t('Loading…')}</p>
+        <p className="text-gray-500 text-sm">{t('Loading…')}</p>
       ) : docs.length === 0 ? (
-        <div className="text-center py-16 text-gray-400">
+        <div className="text-center py-16 text-gray-500">
           <p className="text-lg mb-2">{reading > 0 || waiting > 0 ? t('No documents here yet') : t('No documents yet')}</p>
-          {!demo && reading === 0 && waiting === 0 && <Link to="/upload" className="text-brand-600 text-sm hover:underline">{t('Upload your first file')} →</Link>}
+          {!demo && reading === 0 && waiting === 0 && <Link to="/upload" className="text-brand-600 text-sm hover:underline">{t('Upload your first file')}</Link>}
           {/* The demo, in a tab of its own, for an archive that is empty: not one whose first upload is still being read or checked. */}
           {!demo && reading === 0 && waiting === 0 && <DemoLink />}
         </div>

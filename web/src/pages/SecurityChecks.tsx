@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
-import { Actions, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 
 /**
  * How Spine is kept secure as it changes: the named attacks it is built to resist (each with its CWE or OWASP reference and what stops
@@ -127,7 +127,7 @@ export default function SecurityChecks() {
 
   return (
     <PublicPage options={options}>
-      <PageIntro title={t('Checked on every change, reviewed before every release')}>
+      <PageIntro title={t('Security checks')}>
         {t('Security is not a check Spine passes once a year. It is part of how Spine is built and shipped, what the industry calls a secure development lifecycle: automated security checks on every change, a security review before every release, and a release anyone can verify.')}
       </PageIntro>
 
@@ -160,7 +160,7 @@ export default function SecurityChecks() {
           <p className="mt-3 text-lg text-band-fg/75">{t('A security claim is only as honest as its limits.')}</p>
           <ul className="mt-8 grid max-w-4xl gap-4 sm:grid-cols-2">
             <li>{t('Malware on your own computer or phone, which can read your records while they are open.')}</li>
-            <li>{t('A weak or reused master password: it is the key to everything.')}</li>
+            <li>{t('A weak or reused password: it is the key to everything.')}</li>
             <li>{t('An operator who serves a different app, unless someone checks the app against the published code.')}</li>
             <li>{t('What a recipient has already seen: ending a link stops new reads, not copies.')}</li>
             <li>{t('The AI provider, which sees the text of each call while it runs it. The relay keeps none of it, but it does see it.')}</li>
@@ -178,12 +178,7 @@ export default function SecurityChecks() {
         </p>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }

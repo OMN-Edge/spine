@@ -4,7 +4,7 @@ import { useAuth } from '../auth';
 import { api, type ChatSource, type ChatStep, type TrendName } from '../api';
 import { useFormat } from '../format';
 import { useI18n } from '../i18n';
-import { pageName, useChat } from './ChatProvider';
+import { markOfferSeen, offerSeen, pageName, useChat } from './ChatProvider';
 import Markdown from './Markdown';
 import ProposalCard from './ProposalCard';
 import { draftText, stepText } from './chatSteps';
@@ -40,6 +40,8 @@ export default function ChatPanel() {
   // Files waiting to be sent with the next message: pasted, dropped or chosen.
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
+  // The offers of help put away in this visit (they are remembered on the device too, `offerSeen`).
+  const [putAway, setPutAway] = useState<string[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   // The conversation, or the list of them. Not remembered: the panel opens on the conversation.
   const [view, setView] = useState<'chat' | 'history'>('chat');
@@ -173,19 +175,32 @@ export default function ChatPanel() {
   if (!open && !mounted) {
     // The app started a conversation (an upload finished): a note beside the button says so, and opens it.
     const waiting = conversations?.find(c => c.unread) ?? null;
+    // A page that offers help (an upload whose grouping waits) says so beside the button, once for that upload, on a phone too: the chat is not
+    // opened by itself, since it would cover the page it is about.
+    // It wins over the note of an unread report: arriving from an upload, that report is nearly always unread, and the button still counts it.
+    const offering = chat.enabled && chat.offer && !putAway.includes(chat.offer) && !offerSeen(chat.offer) ? chat.offer : null;
+    const putOfferAway = (key: string) => { markOfferSeen(key); setPutAway(prev => [...prev, key]); };
     // Otherwise, for a person who has not started yet, the welcome is offered the next few times the app is opened, and can be put away.
-    const offerWelcome = !waiting && guide?.welcome === 'note';
+    const offerWelcome = !waiting && !offering && guide?.welcome === 'note';
     return (
       <>
+      {offering && (
+        <div className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 flex max-w-[16rem] items-start gap-1 sm:bottom-16 rounded-xl rounded-br-md border border-brand-200 bg-white py-2 pl-3.5 pr-1.5 text-sm text-gray-800 shadow-md">
+          <button type="button" onClick={() => { putOfferAway(offering); chat.startNew(); chat.setOpen(true); }} className="text-left">
+            {t('Not sure what you are looking at?')} <span className="text-brand-600">{t('Ask the assistant')}</span>
+          </button>
+          <button type="button" onClick={() => putOfferAway(offering)} aria-label={t('Not now')} title={t('Not now')} className="shrink-0 rounded-full px-1.5 text-gray-500 hover:text-gray-700">×</button>
+        </div>
+      )}
       {offerWelcome && (
         <div className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] items-start gap-1 sm:bottom-16 sm:flex rounded-xl rounded-br-md border border-brand-200 bg-white py-2 pl-3.5 pr-1.5 text-sm text-gray-800 shadow-md">
           <button type="button" onClick={() => { chat.startNew(); chat.setOpen(true); }} className="text-left">
-            {t('Getting started')} <span className="text-brand-600">· {t('take a look')}</span>
+            {t('Getting started')}
           </button>
-          <button type="button" onClick={() => guide?.done('welcome')} aria-label={t('Not now')} title={t('Not now')} className="shrink-0 rounded-full px-1.5 text-gray-400 hover:text-gray-700">×</button>
+          <button type="button" onClick={() => guide?.done('welcome')} aria-label={t('Not now')} title={t('Not now')} className="shrink-0 rounded-full px-1.5 text-gray-500 hover:text-gray-700">×</button>
         </div>
       )}
-      {chat.unread > 0 && waiting && (
+      {chat.unread > 0 && waiting && !offering && (
         <button
           type="button" onClick={() => { chat.setOpen(true); void chat.openConversation(waiting.id); }}
           className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] sm:bottom-16 sm:block rounded-xl rounded-br-md border border-brand-200 bg-white px-3.5 py-2 text-left text-sm text-gray-800 shadow-md transition hover:shadow-lg"
@@ -209,7 +224,7 @@ export default function ChatPanel() {
     );
   }
 
-  const iconButton = 'rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700';
+  const iconButton = 'rounded-lg p-1.5 text-gray-500 transition hover:bg-gray-100 hover:text-gray-700';
   const icon = (d: string) => (
     <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
   );
@@ -230,7 +245,7 @@ export default function ChatPanel() {
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : (chat.title ?? t('Ask your records')))}</h2>
-          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-gray-400">
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-gray-500">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
             {t('Looking at: {page}', { page: t(pageName(chat.page, location.pathname)) })}
           </p>
@@ -251,9 +266,9 @@ export default function ChatPanel() {
       {view === 'history' ? (
         <div data-chat-scroll className="overscroll-contain flex-1 overflow-y-auto px-2 py-2">
           {conversations === null ? (
-            <p className="px-2 py-3 text-sm text-gray-400">{t('Loading…')}</p>
+            <p className="px-2 py-3 text-sm text-gray-500">{t('Loading…')}</p>
           ) : conversations.length === 0 ? (
-            <p className="px-2 py-3 text-sm text-gray-400">{t('No conversations yet.')}</p>
+            <p className="px-2 py-3 text-sm text-gray-500">{t('No conversations yet.')}</p>
           ) : (
             <>
               <ul className="space-y-0.5">
@@ -261,7 +276,7 @@ export default function ChatPanel() {
                   <li key={c.id} className={`group flex items-center gap-1 rounded-lg ${c.id === chat.currentId ? 'bg-brand-50' : 'hover:bg-gray-50'}`}>
                     <button type="button" onClick={async () => { await chat.openConversation(c.id); setView('chat'); }} className="min-w-0 flex-1 px-3 py-2 text-left">
                       <span className={`block truncate text-sm text-gray-900 ${c.unread ? 'font-semibold' : ''}`}>{c.unread && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-brand-600 align-middle" aria-label={t('Unread')} />}{c.origin ? t(c.title) : c.title}</span>
-                      <span className="block text-xs text-gray-400">{format.date(c.updated_at)} · {tn(c.message_count, '{n} message', '{n} messages')}</span>
+                      <span className="block text-xs text-gray-500">{format.date(c.updated_at)} · {tn(c.message_count, '{n} message', '{n} messages')}</span>
                     </button>
                     {confirming === c.id ? (
                       <span className="flex shrink-0 items-center gap-2 pr-2 text-xs">
@@ -293,11 +308,7 @@ export default function ChatPanel() {
       ) : (
         <div data-chat-scroll className="overscroll-contain flex-1 space-y-4 overflow-y-auto px-4 py-4">
           {turns.length === 0 && !busy && (
-            <div className="space-y-4">
-              <ChatWelcome suggestions={suggestionsFor(chat.page, t, tests)} busy={busy} onAsk={q => void chat.send(q)} onHelp={topic => void chat.help(topic)} onLeave={follow} />
-              <p className="text-xs leading-relaxed text-gray-400">{t('Answers come only from your own documents, with links to where they came from. They are a reading of what the documents say, not medical advice: ask your doctor what they mean for you.')}</p>
-              <p className="text-xs leading-relaxed text-gray-400">{t('Each question sends your words and the summaries and results of the matching documents (and the text of a few pages when you ask it to sort an upload) to the AI model this server uses. Your conversations are kept in your archive, in History, until you delete them.')}</p>
-            </div>
+            <ChatWelcome suggestions={suggestionsFor(chat.page, t, tests)} busy={busy} onAsk={q => void chat.send(q)} onHelp={topic => void chat.help(topic)} onLeave={follow} />
           )}
           {turns.map((turn, i) => turn.help ? (
             <HelpMessage key={i} topic={turn.help.topic} role={turn.role} />
@@ -350,7 +361,7 @@ export default function ChatPanel() {
           {busy && draft && (
             <div className="text-sm" role="status" aria-live="polite">
               {draft.steps.length > 0 && (
-                <ul className="mb-2 space-y-0.5 text-xs text-gray-400">
+                <ul className="mb-2 space-y-0.5 text-xs text-gray-500">
                   {draft.steps.slice(-3).map((step, n, shown) => (
                     <li key={draft.steps.length - shown.length + n} className={`truncate ${n === shown.length - 1 && !draft.text ? 'text-gray-500' : ''}`}>{stepLine(step)}</li>
                   ))}
@@ -359,7 +370,7 @@ export default function ChatPanel() {
               {draft.text ? (
                 <div className="text-gray-900"><Markdown text={draftText(draft.text)} cite={() => null} /></div>
               ) : (
-                <p className="flex items-center gap-2 text-gray-400">
+                <p className="flex items-center gap-2 text-gray-500">
                   <span className="flex gap-1" aria-hidden="true">
                     {[0, 1, 2].map(d => <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-gray-300" style={{ animationDelay: `${d * 200}ms` }} />)}
                   </span>
@@ -381,14 +392,14 @@ export default function ChatPanel() {
               {files.map((f, i) => (
                 <li key={`${f.name}-${i}`} className="flex max-w-full items-center gap-1 rounded-full border border-gray-200 bg-white py-0.5 pl-2.5 pr-1 text-xs text-gray-700">
                   <span className="truncate">{f.name}</span>
-                  <button type="button" onClick={() => setFiles(prev => prev.filter((_, n) => n !== i))} aria-label={t('Remove this file')} title={t('Remove this file')} className="rounded-full px-1.5 text-gray-400 hover:text-red-600">×</button>
+                  <button type="button" onClick={() => setFiles(prev => prev.filter((_, n) => n !== i))} aria-label={t('Remove this file')} title={t('Remove this file')} className="rounded-full px-1.5 text-gray-500 hover:text-red-600">×</button>
                 </li>
               ))}
             </ul>
           )}
           <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
             <input ref={picker} type="file" multiple accept=".pdf,.zip,.docx,.txt,.heic,.heif,application/pdf,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,image/*" className="hidden" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
-            <button type="button" onClick={() => picker.current?.click()} disabled={busy} title={t('Attach a file')} aria-label={t('Attach a file')} className="-ml-1.5 mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50">
+            <button type="button" onClick={() => picker.current?.click()} disabled={busy} title={t('Attach a file')} aria-label={t('Attach a file')} className="-ml-1.5 mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50">
               <svg viewBox="0 0 24 24" className="h-4.5 w-4.5" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.5l-8.6 8.6a5 5 0 0 1-7-7l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.3-8.3" /></svg>
             </button>
             <textarea
@@ -397,20 +408,20 @@ export default function ChatPanel() {
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer: coarse)').matches) { e.preventDefault(); void send(); } }}
               onPaste={e => { if (e.clipboardData.files.length > 0) { e.preventDefault(); addFiles(e.clipboardData.files); } }}
               aria-label={t('Your question')} placeholder={files.length > 0 ? t('Add a message, or just send…') : t('Ask about your records, or paste a file…')}
-              className="max-h-48 min-h-[2rem] flex-1 resize-none overflow-y-auto bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
+              className="max-h-48 min-h-[2rem] flex-1 resize-none overflow-y-auto bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none"
             />
             {busy ? (
               <button type="button" onClick={chat.stop} title={t('Stop')} aria-label={t('Stop')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-800 text-white transition hover:bg-gray-700">
                 <span className="h-2.5 w-2.5 rounded-sm bg-white" aria-hidden="true" />
               </button>
             ) : (
-              <button type="submit" disabled={!text.trim() && files.length === 0} title={t('Ask')} aria-label={t('Ask')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-400">
+              <button type="submit" disabled={!text.trim() && files.length === 0} title={t('Ask')} aria-label={t('Ask')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-500">
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
               </button>
             )}
           </div>
         </form>
-        <p className="px-4 pb-2 text-[11px] leading-snug text-gray-400">{t('Answers are written by an AI model from your documents and can be wrong: check what matters against the original. It does not say what a result means; ask your doctor.')}</p>
+        <p className="px-4 pb-2 text-[11px] leading-snug text-gray-500">{t('Answers are written by an AI model from your documents and can be wrong: check what matters against the original. It does not say what a result means; ask your doctor.')}</p>
         </>
       )}
     </aside>

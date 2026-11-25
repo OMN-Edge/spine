@@ -231,10 +231,11 @@ function Layout({ children }: { children: React.ReactNode }) {
             ))}
             {!demo && (
               <NavLink to="/scan" className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>
-                {t('Scan')}
+                {/* The same name as the Upload page's button for the camera. */}
+                {t('Take a photo')}
               </NavLink>
             )}
-            <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-400">{t('More')}</p>
+            <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('More')}</p>
             {more.map(link => (
               <NavLink
                 key={link.to} to={link.to}
@@ -245,7 +246,7 @@ function Layout({ children }: { children: React.ReactNode }) {
             ))}
             {!demo && (
               <>
-                <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-400">{t('Account')}</p>
+                <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('Account')}</p>
                 <Link to="/account" className="block py-3 text-base text-gray-600 border-b border-gray-100 truncate">
                   {t('Account')} <span className="text-gray-500">· {email}</span>
                 </Link>
@@ -296,11 +297,11 @@ function PrivateRoute({ children, inDemo = true }: { children: React.ReactNode; 
   if (demo) return inDemo ? <Layout>{children}</Layout> : <Navigate to="/" replace />;
   // Where they were going, so signing in lands there: a mailed link to a request is the case that matters.
   // Until the server has said what this account still has to agree to, nothing is asked of it.
-  if (authenticated && consentNeeded === undefined) return <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div>;
+  if (authenticated && consentNeeded === undefined) return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
   if (authenticated && consentNeeded) return <ConsentGate need={consentNeeded} done={consentGiven} />;
   if (authenticated && vaultNeeded) return <VaultSetup done={vaultMade} />;
-  // The records are sealed in the vault and open only on this device, with the key made from the master password.
-  if (authenticated && deviceState === 'starting') return <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Opening…')}</div>;
+  // The records are sealed in the vault and open only on this device, with the key made from the password.
+  if (authenticated && deviceState === 'starting') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Opening…')}</div>;
   if (authenticated && deviceState === 'locked') return <UnlockScreen opened={deviceOpened} signOut={() => setAuthenticated(false)} />;
   return authenticated ? <Layout><SaveStatus /><SyncNotice /><DemoCarryOver />{children}</Layout> : <Navigate to="/login" replace state={{ from: signedOutOnPurpose ? '/' : wherePersonWas(location) }} />;
 }
@@ -310,7 +311,7 @@ function NotInDemo({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const { demo, leaveDemo } = useAuth();
   useEffect(() => { if (demo) void leaveDemo(); }, [demo, leaveDemo]);
-  return demo ? <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div> : <>{children}</>;
+  return demo ? <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div> : <>{children}</>;
 }
 
 /**
@@ -335,7 +336,10 @@ function DemoStart() {
       {failed ? <>
         <p role="alert" className="text-red-700">{t('The demo could not start in this browser. Try again, or another browser.')}</p>
         <a href="/demo" className="text-brand-600 hover:underline">{t('Try again')}</a>
-      </> : <p className="text-gray-400">{t('Opening…')}</p>}
+      </> : <>
+        <p className="text-gray-700">{t('Opening the demo…')}</p>
+        <p className="text-gray-500">{t('Invented records, in this tab only.')}</p>
+      </>}
     </div>
   );
 }
@@ -452,7 +456,7 @@ export default function App() {
     vaultState.startDevice().then(setDeviceState).catch(() => setDeviceState('locked'));
   }, [authenticated, consentNeeded, vaultNeeded]);
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-400">{t('Loading…')}</div>;
+  if (loading) return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
 
   return (
     <AuthContext.Provider value={{ authenticated, email, setAuthenticated, consentNeeded, consentGiven: () => setConsentNeeded(null), language: accountLanguage, vaultNeeded, vaultMade: () => setVaultNeeded(false), deviceState, deviceOpened: () => setDeviceState('open'), demo, startDemo, leaveDemo, demoFromAccount, demoUploads, demoAgreed, agreeDemo: () => setDemoAgreed(true) }}>

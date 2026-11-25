@@ -61,7 +61,7 @@ describe('follow-up reminders', () => {
   describe('proposing', () => {
     it('proposes one for each instruction a document gives, with its words restated as the document has them, and none that is not asked', async () => {
       const id = await propose([
-        { text: ' control peste 3 luni ', after_months: 3, source_snippet: 'control peste 3 luni', page_number: 1 },
+        { text: ' control peste 3 luni ', after_months: 3, page_number: 1 },
         { text: 'a recommendation with no time', after_months: null },
       ]);
       const mine = (await getStore().reminders.list(OWNER_ID)).filter(r => r.document_id === id);

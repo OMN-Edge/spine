@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, type RelatedDocument, type RelatedReason } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { documentTitle } from '../titles';
+import { documentTitle, tagName } from '../titles';
 
 /**
  * Other documents in the archive that belong with this one, and why: the same test (so its values can be read together),
@@ -38,7 +38,7 @@ export default function RelatedDocuments({ documentId }: { documentId: string })
     switch (r.kind) {
       case 'tests': return t('same test: {names}', { names: r.names.join(', ') });
       case 'doctors': return t('same doctor: {names}', { names: r.names.join(', ') });
-      case 'tags': return t('same tags: {names}', { names: r.names.join(', ') });
+      case 'tags': return t('same tags: {names}', { names: r.names.map(tag => tagName(tag, t)).join(', ') });
       case 'provider': return t('same provider');
       case 'meaning': return t('reads alike');
     }
@@ -48,7 +48,7 @@ export default function RelatedDocuments({ documentId }: { documentId: string })
     <div className="bg-white border border-gray-200 rounded-lg p-4">
       <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Similar documents')}</h2>
       {data.related.length === 0 ? (
-        <p className="text-xs text-gray-400">{t('Looking for documents that read alike…')}</p>
+        <p className="text-xs text-gray-500">{t('Looking for documents that read alike…')}</p>
       ) : (
         <ul className="divide-y divide-gray-100">
           {data.related.map(r => (
@@ -56,7 +56,7 @@ export default function RelatedDocuments({ documentId }: { documentId: string })
               <Link to={`/documents/${r.id}`} className="block py-2 hover:bg-gray-50 rounded-lg px-1">
                 <span className="flex items-baseline justify-between gap-3">
                   <span className="text-sm text-gray-900 truncate">{documentTitle({ ...r, title: r.translated_title || r.title }, t)}</span>
-                  <span className="text-xs text-gray-400 shrink-0">{r.doc_date ? format.date(r.doc_date) : ''}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{r.doc_date ? format.date(r.doc_date) : ''}</span>
                 </span>
                 <span className="block text-xs text-gray-500 mt-0.5">
                   {r.reasons.filter(x => x.kind !== 'tags' && x.kind !== 'provider').map(why).join(' · ')}

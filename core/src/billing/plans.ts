@@ -146,7 +146,11 @@ const addMonths = (iso: string, months: number): Date => {
   return d;
 };
 
-export const trialEnd = (accountCreatedAt: string): string => addMonths(accountCreatedAt, TRIAL_MONTHS).toISOString();
+/** The day an account's trial is counted from: the day it was made, or the day it was approved where it had to wait for that (the wait is not the person's). */
+export const trialStart = (account: { created_at: string; approved_at?: string | null }): string =>
+  account.approved_at && account.approved_at > account.created_at ? account.approved_at : account.created_at;
+
+export const trialEnd = (account: { created_at: string; approved_at?: string | null }): string => addMonths(trialStart(account), TRIAL_MONTHS).toISOString();
 
 /** Whether a subscription gives the paid plan at `now`: running (an end set for a date ahead included), late within the grace, or paused but paid up to a date still ahead. Cancelled at once gives nothing. */
 export function subscriptionEntitles(sub: SubscriptionRecord | null, now: Date): boolean {
@@ -161,12 +165,12 @@ export function subscriptionEntitles(sub: SubscriptionRecord | null, now: Date):
   return end !== null && end > now.getTime();
 }
 
-export function planOf(account: { created_at: string }, sub: SubscriptionRecord | null, now: Date): PlanId {
+export function planOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): PlanId {
   if (sub && subscriptionEntitles(sub, now)) return sub.plan;
-  return now.getTime() < Date.parse(trialEnd(account.created_at)) ? 'trial' : 'free';
+  return now.getTime() < Date.parse(trialEnd(account)) ? 'trial' : 'free';
 }
 
-export function entitlementsOf(account: { created_at: string }, sub: SubscriptionRecord | null, now: Date): Entitlements {
+export function entitlementsOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): Entitlements {
   const plan = planOf(account, sub, now);
   return { plan, ...PLANS[plan] };
 }
@@ -192,7 +196,8 @@ const GIVES: Record<Need, (e: Omit<Entitlements, 'plan'>, current: Omit<Entitlem
   files_export: e => e.filesExport,
   delegation: e => e.delegation,
   seats: (e, c) => e.seats > c.seats,
-  reading: (e, c) => e.allowance.pages > c.allowance.pages,
+  // A trial's pages are one total that does not start again; every paid plan gives pages each month, so any of them is more.
+  reading: (e, c) => c.aiPeriod === 'trial' || e.allowance.pages > c.allowance.pages,
 };
 
 /**
@@ -232,10 +237,10 @@ export const meterKey = (meter: Meter, e: Pick<Entitlements, 'aiPeriod'>, now: D
 };
 
 /** The tasks a relay runs, and the plan feature each needs (none: it is AI processing, which the allowance bounds). */
-export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'linking' | 'grouping' | 'chat' | 'agent' | 'embed';
+export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'linking' | 'grouping' | 'summary' | 'chat' | 'agent' | 'embed';
 
 export const TASK_FEATURE: Record<RelayTask, 'translation' | 'chat' | 'linking' | 'related' | null> = {
-  continuation: null, extraction: null, page: null, pageThinking: null, stamps: null, grouping: null,
+  continuation: null, extraction: null, page: null, pageThinking: null, stamps: null, grouping: null, summary: null,
   translation: 'translation', chat: 'chat', agent: 'chat', linking: 'linking', embed: 'related',
 };
 

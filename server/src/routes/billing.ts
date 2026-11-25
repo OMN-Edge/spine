@@ -131,7 +131,7 @@ export async function billingRoutes(app: FastifyInstance) {
       enabled: true,
       plan: e.plan,
       seat: standing.seat,
-      trial_ends_at: e.plan === 'trial' ? trialEnd(user.created_at) : null,
+      trial_ends_at: e.plan === 'trial' ? trialEnd(user) : null,
       subscription: sub && subscriptionEntitles(sub, now)
         ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? sub.current_period_end : null, renews_at: sub.cancel_scheduled ? null : sub.current_period_end, provider: sub.provider }
         : null,

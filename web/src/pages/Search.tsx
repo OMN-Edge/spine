@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type Document } from '../api';
-import { documentByline, documentTitle, pageRef } from '../titles';
+import { documentByline, documentTitle, pageRef, tagOptions } from '../titles';
 import { useListTitles } from '../useListTitles';
 import SpineLog from '../components/SpineLog';
 import { msg, useI18n } from '../i18n';
@@ -97,7 +97,7 @@ export default function Search() {
                 className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                 options={[
                   { value: '', label: key === 'tag' ? t('Any tag') : t('All types') },
-                  ...(key === 'tag' ? tags.map(name => ({ value: name, label: name })) : Object.entries(DOC_TYPE_LABELS).map(([k, v]) => ({ value: k, label: t(v) }))),
+                  ...(key === 'tag' ? tagOptions(tags, t) : Object.entries(DOC_TYPE_LABELS).map(([k, v]) => ({ value: k, label: t(v) }))),
                 ]}
               />
             ) : (
@@ -113,14 +113,14 @@ export default function Search() {
           className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500" />
       </div>
 
-      {loading && <p className="text-gray-400 text-sm">{t('Searching…')}</p>}
+      {loading && <p className="text-gray-500 text-sm">{t('Searching…')}</p>}
 
       {docs !== null && !loading && (
         docs.length === 0 ? (
-          <p className="text-gray-400 text-sm">{t('No results')}</p>
+          <p className="text-gray-500 text-sm">{t('No results')}</p>
         ) : (
           <div>
-            <p className="text-xs text-gray-400 mb-3">{tn(docs.length, '{n} result', '{n} results')}</p>
+            <p className="text-xs text-gray-500 mb-3">{tn(docs.length, '{n} result', '{n} results')}</p>
             {/* Loose vertebrae: results are taken out of the spine and are not in date order. */}
             <SpineLog
               loose
@@ -141,7 +141,7 @@ export default function Search() {
                           <p className="text-sm text-gray-500 mt-1 line-clamp-2">{summaryOf(doc)}</p>
                         )}
                       </div>
-                      {pageRef(doc.page_start, doc.page_end, t) && <span className="text-xs text-gray-400 shrink-0">{pageRef(doc.page_start, doc.page_end, t)}</span>}
+                      {pageRef(doc.page_start, doc.page_end, t) && <span className="text-xs text-gray-500 shrink-0">{pageRef(doc.page_start, doc.page_end, t)}</span>}
                     </div>
                   </Link>
                 ),

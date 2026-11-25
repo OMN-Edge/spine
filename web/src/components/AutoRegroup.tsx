@@ -54,25 +54,39 @@ export function useRegroup(uploadId: string) {
 }
 export type Regroup = ReturnType<typeof useRegroup>;
 
-/** The line above the documents: the button, how far the search is, or what it found nothing of. */
-export function RegroupToolbar({ regroup, locked }: { regroup: Regroup; locked: boolean }) {
+/**
+ * "Sort automatically", a quiet action beside "Delete this upload", on every upload of several documents: a person who knows the scan was mixed
+ * can run it. No line suggests it: a look at the pages with no model said "mixed" of the review's sixty pages grouped rightly (removed since).
+ */
+export function SortButton({ regroup, locked }: { regroup: Regroup; locked: boolean }) {
+  const { t } = useI18n();
+  if (regroup.running || (regroup.suggestions && regroup.suggestions.length > 0)) return null;
+  return (
+    <button type="button" onClick={() => {
+      void regroup.start(t('The search for groups did not finish. Try again in a moment.'));
+      // The button is at the foot of the page and what it says is above the documents: that is brought into view.
+      window.setTimeout(() => document.getElementById('regroup-status')?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 150);
+    }} disabled={locked}
+      title={t('Spine compares the pages and asks the reading service which belong together, then shows you the documents it would make. Nothing changes until you apply it.')}
+      className="text-sm text-brand-700 hover:underline disabled:opacity-50">
+      {t('Sort automatically')}
+    </button>
+  );
+}
+
+/** Above the documents, while sorting runs or once it found nothing: how far it is, or what it found. Nothing otherwise. */
+export function RegroupToolbar({ regroup, pages }: { regroup: Regroup; pages: number }) {
   const { t } = useI18n();
   const { job, suggestions, error, running } = regroup;
   if (suggestions && suggestions.length > 0) return null;
+  if (!running && !error && job?.status !== 'failed' && !(job?.status === 'done' && suggestions?.length === 0)) return null;
   return (
-    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <span className="text-gray-600">{t('Pages of different documents mixed up?')}</span>
-      {running ? (
+    <div id="regroup-status" className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm scroll-mt-24">
+      {running && (
         <span role="status" className="inline-flex items-center gap-2 text-brand-700">
           <span aria-hidden="true" className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand-500 border-t-transparent motion-reduce:animate-none" />
-          {t('Looking for the documents… {progress}%', { progress: job?.progress ?? 0 })}
+          {t('Comparing {n} pages. This can take a few minutes.', { n: pages })} {job?.progress ? `${job.progress}%` : ''}
         </span>
-      ) : (
-        <button type="button" onClick={() => void regroup.start(t('The search for groups did not finish. Try again in a moment.'))} disabled={locked}
-          title={t('Spine compares the pages and asks the reading service which belong together, then shows you the documents it would make. Nothing changes until you apply it.')}
-          className="rounded-lg border border-brand-200 px-3 py-1 text-brand-700 hover:bg-brand-50 disabled:opacity-50">
-          {t('Sort automatically')}
-        </button>
       )}
       {job?.status === 'done' && suggestions?.length === 0 && (
         <span role="status" className="text-gray-600">{t('Nothing to change: the pages are already grouped as they belong.')} <button type="button" onClick={regroup.close} className="underline">{t('OK')}</button></span>
@@ -106,9 +120,9 @@ function Pages({ pages, onRemove, small }: { pages: UploadLayout['pages']; onRem
 function Sureness({ s }: { s: Suggestion }) {
   const { t } = useI18n();
   return s.status === 'validated'
-    ? <span className="rounded bg-brand-100 px-1.5 text-xs text-brand-800">{t('the model is sure · {n}%', { n: Math.round(s.confidence * 100) })}</span>
+    ? <span className="rounded bg-brand-100 px-1.5 text-xs text-brand-800">{t('likely')}</span>
     : s.status === 'uncertain'
-      ? <span className="rounded bg-amber-100 px-1.5 text-xs text-amber-800">{t('the model is unsure · {n}%', { n: Math.round(s.confidence * 100) })}</span>
+      ? <span className="rounded bg-amber-100 px-1.5 text-xs text-amber-800">{t('unsure')}</span>
       : <span className="rounded bg-gray-100 px-1.5 text-xs text-gray-700">{t('not checked by the model')}</span>;
 }
 
@@ -162,7 +176,8 @@ export function RegroupPreview({ regroup, layout, onApplied }: { regroup: Regrou
       </div>
 
       <ol className="space-y-3">
-        {(showing === 'suggested' ? preview.items : current).map(item => (
+        {/* The suggestion lists what changes; what stays is one line under it, not a card for each document. */}
+        {(showing === 'suggested' ? preview.items.filter(item => item.kind !== 'unchanged') : current).map(item => (
           <li key={item.kind === 'new' ? item.suggestion.key : item.doc.id}>
             {item.kind === 'new' ? (
               <div className="rounded-lg border-2 border-brand-300 bg-white p-3">
@@ -194,12 +209,14 @@ export function RegroupPreview({ regroup, layout, onApplied }: { regroup: Regrou
               <div className={`flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 px-3 py-2 ${showing === 'suggested' ? 'bg-gray-50 text-gray-500' : 'bg-white'}`}>
                 <Pages pages={item.pages} small />
                 <span className="text-sm">{title(item.doc)}</span>
-                {showing === 'suggested' && <span className="text-xs">{t('stays as it is')}</span>}
               </div>
             )}
           </li>
         ))}
       </ol>
+      {showing === 'suggested' && preview.items.some(item => item.kind === 'unchanged') && (
+        <p className="mt-3 text-sm text-gray-600">{tn(preview.items.filter(item => item.kind === 'unchanged').length, '{n} document stays as it is.', '{n} documents stay as they are.')}</p>
+      )}
 
       {showing === 'suggested' && preview.left.length > 0 && (
         <div className="mt-5">

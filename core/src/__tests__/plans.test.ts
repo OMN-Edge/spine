@@ -16,7 +16,18 @@ describe('which plan an account has', () => {
     expect(planOf(created(0), null, now)).toBe('trial');
     expect(planOf(created(60), null, now)).toBe('trial');
     expect(planOf(created(120), null, now)).toBe('free');
-    expect(trialEnd('2026-01-15T00:00:00.000Z').slice(0, 10)).toBe('2026-04-15');
+    expect(trialEnd({ created_at: '2026-01-15T00:00:00.000Z' }).slice(0, 10)).toBe('2026-04-15');
+  });
+
+  it('is counted from the day an account that waited was approved, not the day it was asked for', () => {
+    // Asked for 100 days ago, approved 20 days ago: the three months are the person's, not the wait's.
+    const waited = { ...created(100), approved_at: new Date(now.getTime() - 20 * DAY).toISOString() };
+    expect(planOf(created(100), null, now)).toBe('free');
+    expect(planOf(waited, null, now)).toBe('trial');
+    expect(trialEnd({ created_at: '2026-01-01T00:00:00.000Z', approved_at: '2026-01-10T00:00:00.000Z' }).slice(0, 10)).toBe('2026-04-10');
+    // An approval dated before the account (a clock, a repaired row) never shortens it.
+    expect(trialEnd({ created_at: '2026-01-15T00:00:00.000Z', approved_at: '2026-01-01T00:00:00.000Z' }).slice(0, 10)).toBe('2026-04-15');
+    expect(trialEnd({ created_at: '2026-01-15T00:00:00.000Z', approved_at: null }).slice(0, 10)).toBe('2026-04-15');
   });
 
   it('is Premium while a subscription runs, over the trial or the free plan', () => {

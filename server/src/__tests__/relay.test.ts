@@ -208,7 +208,7 @@ describe('the relay', () => {
   it('lets a share’s pass make only the calls a recipient makes: reading, translating, asking and searching', async () => {
     sharedLimit = 50;
     const pass = mint('share:s1');
-    for (const task of ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'linking', 'grouping']) {
+    for (const task of ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'linking', 'grouping', 'summary']) {
       const res = await post(`/v1/task/${task}`, { messages: messages('x') }, pass);
       expect(res.status, task).toBe(403);
       expect(await res.json(), task).toMatchObject({ code: 'task_not_for_share' });
@@ -233,7 +233,7 @@ describe('the relay', () => {
       expect(res.status, path).toBe(403);
       expect(await res.json(), path).toMatchObject({ code: 'task_not_for_demo' });
     }
-    for (const task of ['continuation', 'extraction', 'page', 'stamps', 'grouping']) expect((await post(`/v1/task/${task}`, { messages: messages('x') }, pass)).status, task).not.toBe(403);
+    for (const task of ['continuation', 'extraction', 'page', 'stamps', 'grouping', 'summary']) expect((await post(`/v1/task/${task}`, { messages: messages('x') }, pass)).status, task).not.toBe(403);
     expect(calls.map(c => c.task)).not.toContain('agent');
   });
 

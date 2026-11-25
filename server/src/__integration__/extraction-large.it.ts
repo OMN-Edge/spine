@@ -20,7 +20,7 @@ describeLive('a long panel of results', () => {
   it('is read in full, in one answer, with the thinking kept low', async () => {
     const started = Date.now();
     const result = await getChatLlm().extractFields(PANEL, [], [], null, 3);
-    console.info(`extraction of ${TESTS.length} results took ${((Date.now() - started) / 1000).toFixed(1)} s, ${result.measurements.length} measurements`);
+    console.info(`extraction of ${TESTS.length} results took ${((Date.now() - started) / 1000).toFixed(1)} s, ${result.measurements.length} measurements, ${JSON.stringify(result).length} characters of answer for ${PANEL.length} of text`);
     expect(result.ai_summary).not.toMatch(/Extraction failed/);
     expect(result.doc_type).toBe('lab_result');
     expect(result.measurements.length).toBeGreaterThanOrEqual(Math.floor(TESTS.length * 0.9));

@@ -2,13 +2,16 @@ import { askForPassword } from './reauth';
 import { credentialFor, deriveKey, vaultState } from './crypto/vault-state';
 import { prepareSignIn, type PasskeyUnlock } from './crypto/vault-client';
 import { rememberKdf } from './crypto/kdf-trust';
-import { getWithPrf, prfSupported } from './crypto/passkey-prf';
+import { getWithPrf, prfSupported, saidItOpensRecords } from './crypto/passkey-prf';
 import { checkPasswordPolicy } from './crypto/password-policy';
 import { rewrapForPassword, wrapForPasskey, type KdfParams, type VaultKeyPayload } from './crypto/keys';
 import { startAuthentication, startRegistration, type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { appFetch } from './core/client';
 import { fromCode, makeOffer, readEnrolmentCode } from './crypto/enrolment';
 import { clearSealedCache } from './crypto/sealed-cache';
+/** Why a document the model was asked about was left unread (core's `READ_FAILURES`). */
+export type ReadFailure = 'runaway' | 'unreadable' | 'refused';
+
 export type DocType =
   | 'lab_result'
   | 'discharge_note'
@@ -47,6 +50,8 @@ export interface Document {
   grouping_confirmed?: boolean;
   /** Nothing has been read from its text yet (its grouping waits, or it is being read now). */
   needs_reading?: boolean | number;
+  /** It was asked about and could not be read: it stays unread until the owner has it read again. */
+  read_failure?: ReadFailure | null;
   /** Its upload is being read at this moment; the details follow. */
   reading?: boolean;
   /** Not read yet because the reading service could not be asked; read by itself at `retry_at`. */
@@ -54,7 +59,7 @@ export interface Document {
 }
 
 /** Work that waits for the reading service (a daily limit, an outage) and is done by itself at `retry_at`. */
-export interface ModelWaiting { reason: 'limit' | 'plan' | 'unavailable'; retry_at: string }
+export interface ModelWaiting { reason: 'limit' | 'plan' | 'fair_use' | 'unavailable'; retry_at: string }
 
 export type Flag = 'low' | 'high' | 'normal';
 export type DoctorRole = 'author' | 'prescriber' | 'referrer' | 'other';
@@ -188,6 +193,8 @@ export interface UploadDocument {
   hidden?: boolean;
   /** Nothing has been read from its text yet: that happens when the grouping is confirmed. */
   needs_reading?: boolean;
+  /** It was asked about and could not be read: it stays unread until the owner has it read again. */
+  read_failure?: ReadFailure | null;
   /** Until then, the first line of its first page, as a label to recognise it by. */
   title_guess?: string | null;
 }
@@ -195,6 +202,8 @@ export interface UploadDocument {
 export interface UploadSummary {
   id: string;
   uploaded_at: string;
+  /** The file's name as it was chosen. */
+  original_filename?: string | null;
   status: 'pending' | 'processing' | 'done' | 'error';
   error_message: string | null;
   page_count: number | null;
@@ -407,9 +416,11 @@ export interface RegroupNotice {
 export interface UploadNotice {
   upload_id: string; state: 'done' | 'failed'; file_name: string | null; pages: number;
   documents: DocRef[]; more_documents: number; unread_pages: number; undated_documents: number; grouping_pending: boolean;
+  /** Documents that could not be read; they are not among `documents`. Absent from the reports written before it was counted. */
+  unread_documents?: number;
   /** The documents have not been read yet: that happens when the grouping is confirmed. */
   reading_pending?: boolean;
-  doctors_added: string[]; doctors_matched: number; possible_duplicates: Array<[string, string]>; tests_new: string[]; looks_mixed: boolean;
+  doctors_added: string[]; doctors_matched: number; possible_duplicates: Array<[string, string]>; tests_new: string[];
   /** Matches waiting for an answer when the report was written; the page asks again, live, for the ones still open. */
   matches_open?: number;
 }
@@ -1020,6 +1031,8 @@ export const api = {
     },
     secondFactor: (code: string) =>
       post<{ ok: boolean; email: string }>('/api/auth/login/second-factor', { code }),
+    /** Another mailed code for the sign-in that is waiting for one: the earlier code stops working, and a sign-in gets only a few. */
+    resendCode: () => post<{ ok: boolean }>('/api/auth/login/resend-code', {}),
     /** Throws `UnsavedChangesError` (and signs nothing out) while changes are not in the vault; `force` is the person's choice to lose them. */
     logout: async (force = false) => {
       await vaultState.lock(force);
@@ -1037,7 +1050,7 @@ export const api = {
     setTimeZone: (timeZone: string) => put<{ ok: boolean }>('/api/account/time-zone', { time_zone: timeZone }),
     /** The keys are made on the device; the server gets the derived credential and the sealed keys, never the password. */
     register: (email: string, account: { authValue: string; keys: VaultKeyPayload }, consent: { health_data: boolean; terms: boolean }, ref?: string, language?: string, by?: string) =>
-      post<{ ok: boolean; message: string; pending?: boolean }>('/api/auth/register', { email, auth_value: account.authValue, keys: account.keys, consent_health_data: consent.health_data, accept_terms: consent.terms, ref, language, by }),
+      post<{ ok: boolean; pending?: boolean }>('/api/auth/register', { email, auth_value: account.authValue, keys: account.keys, consent_health_data: consent.health_data, accept_terms: consent.terms, ref, language, by }),
     /** An account without a vault makes one: the new credential replaces the password the server knew. */
     createVault: (account: { authValue: string; keys: VaultKeyPayload }) => put<{ ok: boolean }>('/api/vault/keys', { auth_value: account.authValue, keys: account.keys }),
     rewrap: (change: { authValue?: string; keys: VaultKeyPayload }) => post<{ ok: boolean }>('/api/vault/keys/rewrap', { auth_value: change.authValue, keys: change.keys }),
@@ -1051,7 +1064,9 @@ export const api = {
       add: async (name: string) => {
         const options = await post<PublicKeyCredentialCreationOptionsJSON>('/api/auth/passkeys/options', {});
         const response = await startRegistration({ optionsJSON: options });
-        return post<{ ok: boolean }>('/api/auth/passkeys', { response, name });
+        await post<{ ok: boolean }>('/api/auth/passkeys', { response, name });
+        // What the passkey's maker answered, for the account page to say at once: a passkey kept by a password manager often cannot open the records.
+        return { saidItOpensRecords: saidItOpensRecords(response) };
       },
       rename: (id: string, name: string) => patch<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, { name }),
       remove: (id: string) => del<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}`),
@@ -1070,15 +1085,16 @@ export const api = {
         // challenge would also end this session, as a sign-in does).
         const challenge = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         const { prf } = await getWithPrf({ challenge, allowCredentials: [{ id, type: 'public-key' }], userVerification: 'required' });
-        if (!prf) throw new ApiError('This passkey cannot open your records on this device.', 0);
+        if (!prf) throw new ApiError('This passkey cannot open your records on this device.', 0, 'passkey_no_prf');
         return put<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}/vault-key`, { wrapped_key: await wrapForPasskey(session.unlocked, prf, id) });
       },
       disableVaultUnlock: (id: string) => put<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}/vault-key`, { wrapped_key: null }),
     },
-    verify: (token: string) => post<{ ok: boolean }>('/api/auth/verify', { token }),
-    resendVerification: (email: string) =>
-      post<{ ok: boolean; message: string }>('/api/auth/resend-verification', { email }),
-    forgot: (email: string) => post<{ ok: boolean; message: string }>('/api/auth/forgot', { email }),
+    /** `waiting` is an address confirmed for an account that is not approved yet: there is no signing in to offer. */
+    verify: (token: string) => post<{ ok: boolean; waiting?: boolean }>('/api/auth/verify', { token }),
+    // The server's own sentence comes with these answers and is read by no page: each says its own, in the reader's language.
+    resendVerification: (email: string) => post<{ ok: boolean }>('/api/auth/resend-verification', { email }),
+    forgot: (email: string) => post<{ ok: boolean }>('/api/auth/forgot', { email }),
     /** `code` is a second-factor code, for an account that has one (S-38). */
     reset: (token: string, password: string, code?: string) =>
       post<{ ok: boolean }>('/api/auth/reset', { token, password, code: code || undefined }),
@@ -1089,7 +1105,7 @@ export const api = {
       if (erase) await forgetThisDevice();
       return result;
     },
-    /** A new master password: the same keys sealed under a new master key, here, so the records stay readable. */
+    /** A new password: the same keys sealed under a new master key, here, so the records stay readable. */
     changePassword: async (current: string, next: string) => {
       const session = await vaultState.unlock(current);
       await api.auth.reauth(current);
@@ -1279,10 +1295,10 @@ export const api = {
     regroupAnalyze: (id: string) => post<RegroupJobState>(`/api/source-files/${id}/regroup/analyze`, {}),
     regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null }>(`/api/source-files/${id}/regroup`),
     /** The page is in front again: work that waits for the model to answer is tried now. */
-    retryWaiting: () => post<{ retried: number }>('/api/source-files/retry-waiting', {}),
+    retryWaiting: (opts: { plan?: boolean } = {}) => post<{ retried: number }>('/api/source-files/retry-waiting', opts),
     regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(`/api/source-files/${id}/regroup`, { groups }),
     status: (id: string) =>
-      req<{ status: string; progress: number; step: string; error?: string; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(`/api/source-files/${id}/status`),
+      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(`/api/source-files/${id}/status`),
     capabilities: () =>
       req<{
         /** `connected`: whether any model can be called here; false on a device whose server has no relay. */
@@ -1301,6 +1317,8 @@ export const api = {
       }),
     /** Delete an upload and everything made from it: documents, pages, the original and its backup copy. */
     remove: (id: string) => req<{ deleted: true }>(`/api/source-files/${id}`, { method: 'DELETE' }),
+    /** Have the documents of an upload that could not be read read again; they are read in the background. */
+    readAgain: (id: string) => req<{ documents: number; reading: unknown }>(`/api/source-files/${id}/read-again`, { method: 'POST' }),
     /** Run a failed upload again, as it was first read. */
     retry: (id: string) => req<{ id: string; status: string }>(`/api/source-files/${id}/retry`, { method: 'POST' }),
     upload: (files: FileList | File[]) => {

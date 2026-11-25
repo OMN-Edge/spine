@@ -165,6 +165,20 @@ describe('proposing a change to a document', () => {
     expect(toolText()).toMatch(/D1 is NOT READ YET[^]*Nothing was proposed/);
   });
 
+  it('says of a document that could not be read that it could not, and where it can be read again, and proposes nothing', async () => {
+    const d = await doc('Unreadable report', 'Unreadable report');
+    await getStore().documents.update(OWNER_ID, d.id, { needs_reading: true });
+    await getStore().documents.update(OWNER_ID, d.id, { read_failure: 'runaway' });
+    const reply = await run([
+      { tools: [{ name: 'search_documents', args: { query: 'unreadable' } }] },
+      { tools: [{ name: 'propose_edit_document', args: { document: 'D1', title: 'Something else' } }] },
+      { say: 'could not' },
+    ]);
+    expect(reply.proposals).toBeUndefined();
+    expect(toolText()).toMatch(/D1 COULD NOT BE READ[^]*read again from the Upload page[^]*Nothing was proposed/);
+    expect(toolText()).not.toMatch(/NOT READ YET/);
+  });
+
   it('proposes tags and reviewed for several documents, and the routes accept them', async () => {
     const a = await doc('Visit A', 'Cardiology A'); const b = await doc('Visit B', 'Cardiology B');
     const reply = await run([

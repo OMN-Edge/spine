@@ -96,13 +96,22 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" role="dialog" aria-modal="true" aria-labelledby="upgrade-title" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
       <div className="w-full max-w-md rounded-lg border border-gray-200 bg-white p-5 shadow-lg">
         <h2 id="upgrade-title" className="font-display text-xl text-gray-900">{title}</h2>
-        {!billing ? <p className="mt-3 text-sm text-gray-400">{t('Loading…')}</p> : done ? (
+        {!billing ? <p className="mt-3 text-sm text-gray-500">{t('Loading…')}</p> : done ? (
           <>
             <p className="mt-3 text-sm text-gray-700" role="status">{t('You now have {plan}. Go on with what you were doing.', { plan: target ? t(PLAN_NAME[target]) : '' })}</p>
             <div className="mt-4"><button type="button" onClick={onClose} className={buttonClass}>{t('Done')}</button></div>
           </>
         ) : !target ? (
-          <p className="mt-3 text-sm text-gray-700">{t('Your plan already gives the most there is of this.')}</p>
+          'need' in request && request.need === 'reading' && billing.addons?.page_topup.buyable ? (
+            <>
+              {/* The top plan's pages ran out: no plan gives more, a top-up does. */}
+              <p className="mt-3 text-sm text-gray-700">{t('Your plan already gives the most pages a month. A top-up adds 100 pages that do not expire with the month.')}</p>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => { onClose(); navigate('/checkout?addon=page_topup'); }} className={buttonClass}>{t('Add 100 pages')}</button>
+                <button type="button" onClick={onClose} className="text-sm text-gray-600 hover:underline">{t('Not now')}</button>
+              </div>
+            </>
+          ) : <p className="mt-3 text-sm text-gray-700">{t('Your plan already gives the most there is of this.')}</p>
         ) : (
           <>
             <p className="mt-3 text-sm text-gray-700">{t(PLAN_GIVES[target])}</p>
@@ -118,7 +127,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
                   <p className="mt-1 text-xs text-gray-500">{t('Today’s amount is the new plan for the rest of this period, less what is left of the one you paid for. It is charged to the card you pay with.')}</p>
                   {preview.founding_lost && <p className="mt-1 text-xs text-amber-800">{t('Your founding price is for Premium yearly: changing plan leaves it.')}</p>}
                 </div>
-              ) : !error ? <p className="mt-4 text-sm text-gray-400">{t('Working out the price…')}</p> : null
+              ) : !error ? <p className="mt-4 text-sm text-gray-500">{t('Working out the price…')}</p> : null
             ) : (
               <div className="mt-4 space-y-1 text-sm">
                 {price(target, 'year') !== null && <p className="text-gray-700">{t('{plan} for {price} a year', { plan: t(PLAN_NAME[target]), price: format.amount(price(target, 'year')!, billing.prices!.currency) })}</p>}

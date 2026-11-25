@@ -158,7 +158,7 @@ The answer is validated leniently (a missing list means none; a reference range 
 
 ### Limits and concurrency
 
-The only cap on the text in a request is the model's context window, `SPINE_LLM_CONTEXT_CHARS` (default 300,000 characters): nothing is shortened to save money or to send less. A document over it is split into chunks at page boundaries (details from the first chunk, tags and fields gathered from all; if any chunk fails the document counts as failed). Pages are labelled with their real numbers so a field lands on the right page, including for documents that start after page 1. Because the whole text now goes to the provider, more document text leaves the host than before (see the egress table).
+The only cap on the text in a request is the model's context window, `SPINE_LLM_CONTEXT_CHARS` (default 300,000 characters): nothing is shortened to save money or to send less. What limits a reading is how much the model reads whole and its answer, which has the task's cap to fit in: a document with more text than that (`partChars`, the cap divided by eight: 8,192 characters by default) is read in parts of whole pages, a part whose answer still does not fit as two halves, and the parts are put together (details from the first part; tags, doctors, results and fields gathered from all; the summary written from the parts' by the `summary` task; if any part fails the document counts as failed). Nobody is asked to split a document. Only a single page over the window is cut. Pages are labelled with their real numbers so a field lands on the right page, including for documents that start after page 1. Because the whole text now goes to the provider, more document text leaves the host than before (see the egress table).
 
 Reading pages, checking page pairs and extracting documents are independent, so they run in parallel, at most `SPINE_LLM_CONCURRENCY` at once (default 4). Only the waiting is parallel: every database write stays sequential, and nothing is written until the model calls for that step have succeeded.
 
@@ -181,7 +181,7 @@ LangChain.js supplies the provider implementations (`@langchain/anthropic`, `@la
 The contract every adapter keeps, so nothing downstream has to guess:
 
 - **One entry per page image, in order.** A blank page is an entry with no elements, not an absence, so the pipeline can pair text with images by page number.
-- **`image_width`/`image_height` are the image's pixel size and every box is in that space.** The text layer's boxes are in PDF points (72 per inch) while the page PNG is 200 DPI, so the text-layer adapter scales them into the image's pixels.
+- **`image_width`/`image_height` are the image's pixel size and every box is in that space.** The text layer's boxes are in PDF points (72 per inch) while the page picture is 200 DPI, so the text-layer adapter scales them into the image's pixels. The size is read from the picture's own bytes as what they are, a PNG or a JPEG (`ingestion/image-size.ts`), never from its name: a PDF's pages are JPEGs kept under `.png` names.
 
 ## Mailer interface
 

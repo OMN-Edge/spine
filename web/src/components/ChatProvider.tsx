@@ -124,6 +124,9 @@ interface ChatApi {
   /** What the current page is, for display. */
   page: string;
   register: (info: ScreenInfo | null) => void;
+  /** A page offers the assistant's help for something on it (an upload whose grouping waits): the note beside the button, once for that key. */
+  offer: string | null;
+  setOffer: (key: string | null) => void;
 }
 
 const ChatContext = createContext<ChatApi | null>(null);
@@ -217,6 +220,7 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
   useEffect(() => { if (unread > 0) void loadConversations(); }, [unread, loadConversations]);
 
   const register = useCallback((info: ScreenInfo | null) => { registered.current = info; }, []);
+  const [offer, setOffer] = useState<string | null>(null);
 
   const send = useCallback(async (text: string, screenExtra?: ScreenInfo) => {
     const question = text.trim();
@@ -312,10 +316,28 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
 
   const value = useMemo<ChatApi>(() => ({
     enabled, open, setOpen, turns, title, origin, currentId, conversations, busy, draft, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations,
-    removeConversation, removeAll, unread, page: screenFromPath(location.pathname).page ?? 'other', register,
-  }), [enabled, open, turns, title, origin, currentId, conversations, busy, draft, unread, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations, removeConversation, removeAll, location.pathname, register]);
+    removeConversation, removeAll, unread, page: screenFromPath(location.pathname).page ?? 'other', register, offer, setOffer,
+  }), [enabled, open, turns, title, origin, currentId, conversations, busy, draft, unread, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations, removeConversation, removeAll, location.pathname, register, offer]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+}
+
+/** A page offers the assistant's help while `key` is set (an upload's id while its grouping waits); cleared when the page goes. */
+export function useHelpOffer(key: string | null) {
+  const setOffer = useChat()?.setOffer;
+  useEffect(() => {
+    setOffer?.(key);
+    return () => setOffer?.(null);
+  }, [key, setOffer]);
+}
+
+const OFFERS_SEEN = 'spine:help-offers-seen';
+/** The offers put away or taken on this device: each is made once. Kept in the browser, a convenience, so a failure only shows it again. */
+export function offerSeen(key: string): boolean {
+  try { return (JSON.parse(localStorage.getItem(OFFERS_SEEN) ?? '[]') as string[]).includes(key); } catch { return false; }
+}
+export function markOfferSeen(key: string): void {
+  try { localStorage.setItem(OFFERS_SEEN, JSON.stringify([...(JSON.parse(localStorage.getItem(OFFERS_SEEN) ?? '[]') as string[]), key].slice(-50))); } catch { /* shown again next time */ }
 }
 
 /** A page tells the chat what it is showing beyond what the address says. Cleared when the page goes. */

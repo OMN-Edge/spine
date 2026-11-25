@@ -123,7 +123,7 @@ try {
   await press('Go to sign in');
   await p.waitForSelector('input[type=email]', { timeout: 30000 });
   await p.type('input[type=email]', 'erase@example.com'); await p.type('input[type=password]', NEW); await press('Sign in');
-  for (let t = 0; t < 30000 && !(await text()).match(/Timeline|master password|Open/); t += 500) await wait(500);
+  for (let t = 0; t < 30000 && !(await text()).match(/Timeline|Type your password|Open/); t += 500) await wait(500);
   if (await p.$('input[type=password]')) { await p.type('input[type=password]', NEW); await p.evaluate(() => document.querySelector('form button[type=submit]')?.click()); }
   await waitFor('Timeline', 60000); await wait(4000);
   } else {
@@ -145,7 +145,7 @@ try {
 
   // 3. Sign in again: an empty archive at once, without a reload.
   await p.type('input[type=email]', 'erase@example.com'); await p.type('input[type=password]', password); await press('Sign in');
-  for (let t = 0; t < 30000 && !(await text()).match(/Timeline|master password|Open/); t += 500) await wait(500);
+  for (let t = 0; t < 30000 && !(await text()).match(/Timeline|Type your password|Open/); t += 500) await wait(500);
   if (await p.$('input[type=password]')) { await p.type('input[type=password]', MASTER); await p.evaluate(() => document.querySelector('form button[type=submit]')?.click()); }
   await waitFor('Timeline', 60000); await wait(4000);
   }

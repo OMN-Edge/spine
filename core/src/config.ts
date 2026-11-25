@@ -131,6 +131,8 @@ export interface ParserEnvConfig {
   ocrEnabled: boolean;
   /** Pages read at once when images go to the model. Local OCR is always one at a time. */
   concurrency: number;
+  /** An upload of fewer pages than this is read without waiting for its grouping to be checked (`SPINE_GROUPING_CHECK_FROM`). */
+  groupingCheckFrom: number;
 }
 
 export interface EmbeddingEnvConfig {
@@ -256,6 +258,7 @@ export function readParserConfig(env: Settings, problems: string[]): ParserEnvCo
     ocrMinConfidence: number('SPINE_OCR_MIN_CONFIDENCE', 85, 0, 100),
     ocrMaxLowShare: number('SPINE_OCR_MAX_LOW_SHARE', 0.1, 0, 1),
     concurrency: Math.trunc(number('SPINE_LLM_CONCURRENCY', DEFAULT_CONCURRENCY, 1, 16)),
+    groupingCheckFrom: Math.trunc(number('SPINE_GROUPING_CHECK_FROM', 6, 2, 100000)),
     ocrLangs,
     ocrEnabled: !/^(0|false|no|off)$/i.test(env.SPINE_OCR ?? ''),
   };
@@ -461,9 +464,23 @@ export function llmConcurrency(env: Settings = settings()): number {
   return loadParserConfig(env).concurrency;
 }
 
+/**
+ * From how many pages an upload cut into several documents waits for its grouping to be checked (`SPINE_GROUPING_CHECK_FROM`, default 6).
+ * A shorter one is cut by the page-to-page step and each part read as its own document at once: a few pages are quick to look through on
+ * their own pages, and "Pages and grouping" still regroups them.
+ */
+export function groupingCheckFrom(env: Settings = settings()): number {
+  return loadParserConfig(env).groupingCheckFrom;
+}
+
 /** The context window in characters, the only cap on the text sent in one request. */
 export function llmContextChars(env: Settings = settings()): number {
   return loadLlmConfig(env).contextChars;
+}
+
+/** The most tokens one reading's answer may take (`SPINE_LLM_MAX_TOKENS_EXTRACTION`): what the parts of a long document are sized by (`llm/answer-room.ts`). */
+export function llmExtractionCap(env: Settings = settings()): number {
+  return loadLlmConfig(env).maxTokens.extraction;
 }
 
 /**

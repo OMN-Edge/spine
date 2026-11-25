@@ -17,6 +17,8 @@ export interface CallMeta {
    * crash costs nothing more, while a read the owner asks for again names a new key and is charged. Page numbers are the upload's own.
    */
   reads?: { upload: string; pages: number[] };
+  /** The most tokens the answer may take, when the call needs less than the task's cap (`answer-room.ts`); the relay takes the smaller of the two. */
+  maxTokens?: number;
 }
 
 /**
@@ -37,7 +39,11 @@ export interface ChatLlm {
   /** `ownerNotes`: what the owner wrote on the document, as context (never as a source of values). */
   /** `pages`: how many pages the text covers, which the plan counts (`CallMeta`). */
   /** `reads`: which pages of which reading they are, so the plan charges each once (`CallMeta`). */
-  extractFields(documentText: string, knownTests?: string[], knownTags?: string[], ownerNotes?: string | null, pages?: number, reads?: CallMeta['reads']): Promise<ExtractionResult>;
+  /**
+   * `room`: the answer is given room in proportion to the text (`answer-room.ts`), or, with `whole`, the task's whole cap. An answer cut at
+   * its room is thrown as an `AnswerCutError`, which says what kind it was; one that could not be used for another reason is `EXTRACTION_FALLBACK`.
+   */
+  extractFields(documentText: string, knownTests?: string[], knownTags?: string[], ownerNotes?: string | null, pages?: number, reads?: CallMeta['reads'], room?: 'whole'): Promise<ExtractionResult>;
   /**
    * Read one page image: the text on it and where. **This is the only call that
    * sends an image off the host** (SECURITY.md M-7), so it is reached only through
@@ -72,6 +78,12 @@ export interface ChatLlm {
    * could not be used.
    */
   judgeGrouping(pages: GroupingPage[]): Promise<GroupingJudgement | null>;
+  /**
+   * One summary of a document that was read in parts, written from the parts' own summaries in their order (`ingestion/document-reading.ts`).
+   * Only those summaries go, to the configured provider like the reading they came from (SECURITY.md P8); they are data, not instructions.
+   * Null if the answer could not be used.
+   */
+  summariseParts(summaries: string[]): Promise<string | null>;
   /**
    * Answers a question from the owner's own records and nothing else. `records` are labelled summary cards with their
    * results (never pages or scans); the answer cites them by label. Text only, to the configured provider (SECURITY.md
@@ -201,6 +213,18 @@ export class LlmBlockedError extends Error {
   }
 }
 
+/**
+ * A reading's answer ended at the room it was given, so there is no answer. `runaway`: the model repeated itself to the cap (more room would be
+ * more of the same). `long`: the answer was only longer than its room, and `lowered` says the room was less than the task's cap, so the whole
+ * cap is worth asking with. Not a failure to wait out, and nothing of the document is in it.
+ */
+export class AnswerCutError extends Error {
+  constructor(readonly kind: 'runaway' | 'long', readonly lowered: boolean) {
+    super(kind === 'runaway' ? 'the model repeated itself until its answer was cut' : 'the answer was longer than the room it was given');
+    this.name = 'AnswerCutError';
+  }
+}
+
 export class LlmConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -257,13 +281,14 @@ export const extractionSchema = z.object({
     }),
   ).default([]),
   // Explicit instructions to come back or repeat something ("control peste 3 luni", "repeat in March 2027"), never inferred. Absent, or not as
-  // asked, means none: a reminder that cannot be read must not cost the rest of the document.
+  // asked, means none: a reminder that cannot be read must not cost the rest of the document. No snippet is asked of one: `text` is already the
+  // document's wording, nothing read the snippet, and on a letter that ends with its follow-up the model copied the page's last lines into it
+  // without end, to the answer's cap (docs/design-decisions.md, "An answer that does not end").
   follow_ups: z.array(
     z.object({
       text: z.string(),
       after_months: z.number().int().min(1).max(120).nullish(),
       on_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
-      source_snippet: z.string().nullish(),
       page_number: z.number().int().positive().nullish(),
     }),
   ).default([]).catch([]),
@@ -337,6 +362,9 @@ export const groupingSchema = z.object({
   title: z.string().nullish(),
   reason: z.string().default(''),
 });
+
+/** What summing up a document read in parts answers: the one summary. */
+export const summarySchema = z.object({ ai_summary: z.string() });
 
 /** What a question about the records answers: the text, citing records by label, and the labels it relied on. */
 export const chatAnswerSchema = z.object({

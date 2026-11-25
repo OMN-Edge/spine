@@ -39,12 +39,14 @@ export function modelAnswered(key: string): void {
 /**
  * Tries now what waits for the model to answer again (`unavailable`), not what waits for a limit or a plan. Called when the page comes back to
  * the front: a phone drops a call that is out while its page is in the background, the model having answered it, and that reads as the service
- * not answering. Asking again at once, rather than in up to fifteen minutes, is the same call the wait would have made. Answers how many.
+ * not answering. Asking again at once, rather than in up to fifteen minutes, is the same call the wait would have made. With `plan`, what waits for the
+ * plan too: the plan changed (a plan chosen, pages added), and what the screens promised ("read when you choose a plan") is done now, not tomorrow.
+ * Answers how many.
  */
-export function retryWaitingNow(): number {
+export function retryWaitingNow(opts: { plan?: boolean } = {}): number {
   let n = 0;
   for (const plan of plans.values()) {
-    if (plan.reason !== 'unavailable') continue;
+    if (plan.reason !== 'unavailable' && !(opts.plan && plan.reason === 'plan')) continue;
     clearTimeout(plan.timer);
     plan.timer = setTimeout(plan.again, 0);
     n++;

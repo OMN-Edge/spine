@@ -76,7 +76,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="text-[0.95rem] font-medium text-gray-900">{t('Ask about these documents')}</h2>
-          <p className="mt-0.5 text-xs text-gray-400">{t('Only the documents in this share')}</p>
+          <p className="mt-0.5 text-xs text-gray-500">{t('Only the documents in this share')}</p>
         </div>
         <div className="flex shrink-0 gap-3 text-xs">
           {turns.length > 0 && <button type="button" onClick={() => setTurns([])} className="text-gray-500 hover:text-gray-800">{t('Clear')}</button>}
@@ -87,8 +87,8 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {turns.length === 0 && (
           <div className="space-y-3">
-            <p className="text-xs leading-relaxed text-gray-400">{t('Answers come only from the documents in this share, with links to where they came from. They are a reading of what the documents say, not medical advice.')}</p>
-            <p className="text-xs leading-relaxed text-gray-400">{t('Each question sends your words and parts of the shared documents to an AI model. Nothing you ask is kept: closing or reloading this page clears it.')}</p>
+            <p className="text-xs leading-relaxed text-gray-500">{t('Answers come only from the documents in this share, with links to where they came from. They are a reading of what the documents say, not medical advice.')}</p>
+            <p className="text-xs leading-relaxed text-gray-500">{t('Each question sends your words and parts of the shared documents to an AI model. Nothing you ask is kept: closing or reloading this page clears it.')}</p>
           </div>
         )}
         {turns.map((turn, i) => turn.role === 'user' ? (
@@ -105,13 +105,13 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
         {busy && (
           <div className="text-sm" role="status" aria-live="polite">
             {draft && draft.steps.length > 0 && (
-              <ul className="mb-2 space-y-0.5 text-xs text-gray-400">
+              <ul className="mb-2 space-y-0.5 text-xs text-gray-500">
                 {draft.steps.slice(-3).map((step, n) => <li key={draft.steps.length - 3 + n} className="truncate">{stepText(t, step)}</li>)}
               </ul>
             )}
             {draft?.text
               ? <div className="text-gray-900"><Markdown text={draftText(draft.text)} cite={() => null} /></div>
-              : <p className="text-gray-400">{draft?.steps.length ? '' : t('Reading the documents…')}</p>}
+              : <p className="text-gray-500">{draft?.steps.length ? '' : t('Reading the documents…')}</p>}
           </div>
         )}
         <div ref={end} />
@@ -121,13 +121,13 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
         <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5">
           <textarea value={text} onChange={e => setText(e.target.value)} rows={1} maxLength={1000} aria-label={t('Your question')} placeholder={t('Ask about these documents…')}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-            className="max-h-32 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none" />
+            className="max-h-32 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none" />
           {busy
             ? <button type="button" onClick={() => asking.current?.abort()} aria-label={t('Stop')} className="h-8 shrink-0 rounded-full bg-gray-800 px-3 text-sm text-white">{t('Stop')}</button>
             : <button type="submit" disabled={!text.trim()} aria-label={t('Ask')} className="h-8 shrink-0 rounded-full bg-brand-600 px-3 text-sm text-white disabled:opacity-50">{t('Ask')}</button>}
         </div>
       </form>
-      <p className="px-4 pb-2 text-[11px] leading-snug text-gray-400">{t('Answers are written by an AI model from the shared documents and can be wrong: check what matters against the original. It does not say what a result means.')}</p>
+      <p className="px-4 pb-2 text-[11px] leading-snug text-gray-500">{t('Answers are written by an AI model from the shared documents and can be wrong: check what matters against the original. It does not say what a result means.')}</p>
     </aside>
   );
 }

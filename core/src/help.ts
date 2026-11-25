@@ -54,18 +54,18 @@ export const HELP_TOPICS: HelpTopic[] = [
     id: 'privacy',
     question: 'How is my data kept private?',
     paragraphs: [
-      'Your records are locked on this device with a key made from your master password. The server keeps them only in that locked form and cannot open them.',
+      'Your records are locked on this device with a key made from your password. The server keeps them only in that locked form and cannot open them.',
       'Some things need an AI model: reading a document, translating it, finding the documents connected to it, and answering questions here. For those, the text goes to the AI model this server uses (and, when this server reads scans with AI, the picture of a scanned page), through a relay that does not store or log it.',
       'You can export everything, or delete your account and all your records, from the Account page.',
     ],
   },
   {
     id: 'password',
-    question: 'Why does it ask for my master password again?',
+    question: 'Why does it ask for my password again?',
     paragraphs: [
-      'The key that opens your records is made from your master password and is kept only while the page is open. It is never saved, not even on this device, so after a reload or a restart the records are locked again.',
+      'The key that opens your records is made from your password and is kept only while the page is open. It is never saved, not even on this device, so after a reload or a restart the records are locked again.',
       'Staying signed in and opening the records are two different things: you may still be signed in and only be asked to open them. A passkey (Face ID, a fingerprint, a security key) set up on the Account page can open them instead of the password.',
-      'If you forget the master password, your recovery kit is the only way back in: nobody else can open your records for you.',
+      'If you forget the password, your recovery kit is the only way back in: nobody else can open your records for you.',
     ],
   },
   {

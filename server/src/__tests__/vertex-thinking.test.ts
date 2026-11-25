@@ -104,3 +104,63 @@ describe('thinking for extraction', () => {
     expect(reported.at(-1)).toEqual({ inputTokens: 900, outputTokens: 2048, finish: 'MAX_TOKENS' });
   });
 });
+
+describe('the room a call asks for', () => {
+  /** A stand-in that records what each request was made with: the client's own cap, and the cap given with the call. */
+  function recordingChat() {
+    const sent: Array<{ built: unknown; called: unknown }> = [];
+    class Chat {
+      constructor(private readonly fields: Record<string, unknown>) {}
+      withStructuredOutput() {
+        const fields = this.fields;
+        return {
+          invoke: async (_input: unknown, options?: { maxOutputTokens?: number }) => {
+            sent.push({ built: fields.maxOutputTokens, called: options?.maxOutputTokens });
+            return { raw: { usage_metadata: { input_tokens: 10, output_tokens: 5 }, response_metadata: { finishReason: 'STOP' } }, parsed: { title: 'x' } };
+          },
+        };
+      }
+    }
+    return { Chat: Chat as never, sent };
+  }
+
+  it('is sent with the call when it is lower than the task’s cap, and never raises it', async () => {
+    const { Chat, sent } = recordingChat();
+    const clients = buildVertexTasks(config, buildTaskSpecs(config), 'example.invalid', Chat, Chat);
+
+    await clients.extraction.invoke([], { configurable: { maxTokens: 700 } });
+    await clients.extraction.invoke([]);
+    await clients.extraction.invoke([], { configurable: { maxTokens: 2048 } });
+    await clients.extraction.invoke([], { configurable: { maxTokens: 50_000 } });
+
+    expect(sent).toEqual([
+      { built: 2048, called: 700 },
+      { built: 2048, called: undefined },
+      { built: 2048, called: undefined },
+      { built: 2048, called: undefined },
+    ]);
+  });
+
+  it('goes with the second way of turning thinking off too, when the first is refused', async () => {
+    const sent: Array<{ way: string; called: unknown }> = [];
+    class Chat {
+      constructor(private readonly fields: Record<string, unknown>) {}
+      withStructuredOutput() {
+        const fields = this.fields;
+        return {
+          invoke: async (_input: unknown, options?: { maxOutputTokens?: number }) => {
+            sent.push({ way: 'thinkingBudget' in fields ? 'budget' : 'level', called: options?.maxOutputTokens });
+            if (sent.length === 1) throw new Error('Request failed with status code 400');
+            return { raw: { usage_metadata: { input_tokens: 10, output_tokens: 5 }, response_metadata: { finishReason: 'STOP' } }, parsed: { title: 'x' } };
+          },
+        };
+      }
+    }
+    const clients = buildVertexTasks(config, buildTaskSpecs(config), 'example.invalid', Chat as never, Chat as never);
+
+    await clients.extraction.invoke([], { configurable: { maxTokens: 700 } });
+
+    expect(sent.map(s => s.called)).toEqual([700, 700]);
+    expect(new Set(sent.map(s => s.way)).size).toBe(2);
+  });
+});

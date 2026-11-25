@@ -31,7 +31,7 @@ describePipeline('attach a mixed export and follow it to the end', () => {
     // 1. The app reports in the same conversation when reading ends.
     step('waiting for the report');
     const report = await reportOf(w, conversation);
-    const notice = report.data as { state: string; pages: number; documents: unknown[]; grouping_pending: boolean; looks_mixed: boolean; doctors_added: string[]; tests_new: string[]; matches_open: number };
+    const notice = report.data as { state: string; pages: number; documents: unknown[]; grouping_pending: boolean; doctors_added: string[]; tests_new: string[]; matches_open: number };
     expect(notice.state).toBe('done');
     expect(notice.pages).toBe(6);
     expect(notice.documents.length).toBeGreaterThanOrEqual(2);
@@ -40,12 +40,10 @@ describePipeline('attach a mixed export and follow it to the end', () => {
     expect((notice as unknown as { reading_pending: boolean }).reading_pending).toBe(true);
     expect(notice.doctors_added).toEqual([]);
     expect(notice.tests_new).toEqual([]);
-    // The pages of the lab report and the discharge note are apart, and the signals say so.
-    expect(notice.looks_mixed).toBe(true);
     expect((await store.conversations.find(OWNER_ID, conversation))!.unread).toBe(true);
     expect((await store.sourceFiles.findFor(OWNER_ID, upload))!.grouping_confirmed).toBe(false);
 
-    // 2. The owner presses "Check the pages with AI": the analysis runs and reports in the same conversation.
+    // 2. The owner presses "Sort automatically": the analysis runs and reports in the same conversation.
     step('checking the pages with the model');
     expect((await w.app.inject({ method: 'POST', url: `/api/source-files/${upload}/regroup/analyze`, headers: { cookie: w.cookie } })).statusCode).toBe(202);
     const plan = await until('the regrouping plan', async () => (await store.regroupPlans.get(OWNER_ID, upload))?.plan as {
@@ -83,9 +81,12 @@ describePipeline('attach a mixed export and follow it to the end', () => {
     step('confirming the grouping through the assistant');
     const confirming = await ask(w, 'The grouping looks right now. Please confirm it.', { conversation });
     await confirm(w, proposalOf(confirming, 'confirm_grouping'));
-    // Confirming starts the reading of every document, once; they appear when it is over.
-    await until('the documents to be read and the grouping confirmed', async () => (await store.sourceFiles.findFor(OWNER_ID, upload))!.grouping_confirmed);
-    const docs = await store.documents.listFor(OWNER_ID, { sourceFileId: upload, includeUnconfirmed: true, limit: 50, offset: 0 });
+    // Confirming is recorded at once (the page does not ask again) and starts the reading of every document, once; each appears when it is read.
+    expect((await store.sourceFiles.findFor(OWNER_ID, upload))!.grouping_confirmed).toBe(true);
+    const docs = await until('the documents to be read', async () => {
+      const all = await store.documents.listFor(OWNER_ID, { sourceFileId: upload, includeUnconfirmed: true, limit: 50, offset: 0 });
+      return all.every(d => !d.needs_reading) && all;
+    });
     console.log(`[journey] documents: ${docs.map(d => `${d.page_start}-${d.page_end} ${d.doc_type} "${d.title}"`).join(' | ')}`);
     expect(docs.every(d => !d.needs_reading)).toBe(true);
     // A second report says what the reading found: the doctors on the pages were filed, and the tests are new.

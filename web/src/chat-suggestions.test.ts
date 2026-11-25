@@ -22,4 +22,8 @@ describe('the questions the chat offers', () => {
   it('are about the document on a document page', () => {
     expect(suggestionsFor('document', en)).toEqual(['Explain this document in plain words', 'Is anything outside the reference range?']);
   });
+
+  it('are about the grouping on the grouping page: what it is, where to start, and whether anything is mixed up', () => {
+    expect(suggestionsFor('upload_pages', en)).toEqual(['What am I looking at?', 'Which documents should I look at first?', 'Is anything mixed up?']);
+  });
 });

@@ -19,7 +19,7 @@ import GuideTip from '../components/GuideTip';
 import { languageName } from '../i18n/useTranslation';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import { LIFETIMES } from '../lifetimes';
-import { documentByline, documentTitle } from '../titles';
+import { documentByline, documentTitle, tagName, tagOptions } from '../titles';
 import { useListTitles } from '../useListTitles';
 
 const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
@@ -30,7 +30,7 @@ export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'
   try {
     const value = link.scope_value ? JSON.parse(link.scope_value) : null;
     if (link.scope === 'all') return t('All history');
-    if (link.scope === 'tag') return t('Tag: {name}', { name: String(value) });
+    if (link.scope === 'tag') return t('Tag: {name}', { name: tagName(String(value), t) });
     if (link.scope === 'document_ids') return tn(Array.isArray(value) ? value.length : 0, '{n} document', '{n} documents');
     if (link.scope === 'episode') return tn(Array.isArray(value) ? value.length : 0, '{n} episode', '{n} episodes');
     if (link.scope === 'date_range') return `${value?.from ?? ''} – ${value?.to ?? ''}`;
@@ -73,11 +73,11 @@ export function DocumentPicker({ docs, chosen, onChange }: { docs: Document[]; c
         <span>{t('{n} selected', { n: chosen.length })}</span>
         <span className="flex gap-3">
           <button type="button" className="text-brand-600 hover:underline" onClick={() => onChange([...new Set([...chosen, ...shown.map(d => d.id)])])}>{t('Select all shown')}</button>
-          <button type="button" className="text-brand-600 hover:underline disabled:text-gray-300 disabled:no-underline" disabled={chosen.length === 0} onClick={() => onChange([])}>{t('Clear')}</button>
+          <button type="button" className="text-brand-600 hover:underline disabled:opacity-50 disabled:no-underline" disabled={chosen.length === 0} onClick={() => onChange([])}>{t('Clear')}</button>
         </span>
       </div>
       <ul className="max-h-72 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100 bg-white">
-        {shown.length === 0 && <li className="p-3 text-sm text-gray-400">{t('No documents match.')}</li>}
+        {shown.length === 0 && <li className="p-3 text-sm text-gray-500">{t('No documents match.')}</li>}
         {shown.map(d => (
           <li key={d.id}>
             <label className="flex items-start gap-3 px-3 py-2 cursor-pointer hover:bg-gray-50">
@@ -281,7 +281,7 @@ export default function ShareLinks() {
             </label>
             {about.showName && <input aria-label={t('Name shown to the doctor')} placeholder={t('Your name, as the doctor knows it')} value={about.name} maxLength={120} onChange={e => setAbout(a => ({ ...a, name: e.target.value }))} className={input} />}
             {about.showName && !about.name.trim() && <p className="text-xs text-gray-500">{t('Your name is kept in your profile, once, and starts here.')}{' '}<Link to="/emergency" className="text-brand-600 hover:underline">{t('Add it to your profile')}</Link></p>}
-            <label className={`flex items-start gap-2 text-sm ${cardHasNow ? 'text-gray-700' : 'text-gray-400'}`}>
+            <label className={`flex items-start gap-2 text-sm ${cardHasNow ? 'text-gray-700' : 'text-gray-500'}`}>
               <input type="checkbox" disabled={!cardHasNow} checked={about.includeNow && cardHasNow} onChange={e => setAbout(a => ({ ...a, includeNow: e.target.checked }))} className="mt-0.5" />
               <span className="min-w-0 flex-1">
                 {t('Include my health summary')}
@@ -321,18 +321,18 @@ export default function ShareLinks() {
             <div>
               <label htmlFor="s-tag" className={label}>{t('Tag')}</label>
               {tags.length === 0 ? (
-                <p className="text-sm text-gray-400">{t('No tags yet. They are added as documents are read.')}</p>
+                <p className="text-sm text-gray-500">{t('No tags yet. They are added as documents are read.')}</p>
               ) : (
                 <Combobox
                   id="s-tag" value={tag} onChange={setTag} className={input} placeholder={t('Choose a tag…')}
-                  options={tags.map(x => ({ value: x.name, label: x.name }))}
+                  options={tagOptions(tags.map(x => x.name), t)}
                 />
               )}
             </div>
           )}
 
           {scope === 'document_ids' && (
-            docs === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p>
+            docs === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
               : <DocumentPicker docs={docs} chosen={ids} onChange={setIds} />
           )}
 
@@ -342,7 +342,7 @@ export default function ShareLinks() {
                 <label key={e.id} className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" checked={episodeIds.includes(e.id)} onChange={ev => setEpisodeIds(prev => (ev.target.checked ? [...prev, e.id] : prev.filter(x => x !== e.id)))} />
                   <span className="truncate">{episodeName(e, t, format.date)}</span>
-                  <span className="text-xs text-gray-400 shrink-0">{tn(e.document_ids.length, '{n} document', '{n} documents')}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{tn(e.document_ids.length, '{n} document', '{n} documents')}</span>
                 </label>
               ))}
               <p className="text-xs text-gray-500">{t('The link shares what the episode holds when its copy is made, and your device makes the copy again while it is open, so a document added to the episode later is shared once that has happened.')}</p>

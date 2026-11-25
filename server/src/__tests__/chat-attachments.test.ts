@@ -13,7 +13,7 @@ vi.mock('spine-core/ingestion/pipeline.js', () => ({ startIngestionJob: mockStar
 
 /**
  * A file attached in the chat is the ordinary upload, tied to the conversation it was attached in, so what happens to it is
- * reported there; and the report says what reading it added: doctors, possible duplicates, new tests, whether pages look mixed.
+ * reported there; and the report says what reading it added: doctors, possible duplicates, and new tests.
  */
 let app: Awaited<ReturnType<typeof buildTestApp>>;
 let cookie: string;
@@ -91,15 +91,13 @@ describe('attaching a file in the chat', () => {
 });
 
 /** An upload that has been read: documents with the doctors, tests and pages the test gives it. */
-async function readUpload(options: { mixed?: boolean } = {}) {
+async function readUpload() {
   const attached = (await attach([{ file: { name: 'export.pdf', content: pdf(`export ${uuidv4()}`) } }])).json();
   const upload = attached.files[0].upload_id as string;
   await getStore().sourceFiles.setStatus(OWNER_ID, upload, 'done');
   const LAB = (n: number) => `Laborator Exemplu SRL Raport nr. LAB-2026-00417 Pagina ${n} din 2 Data 12.03.2026 Hemoglobina Leucocite Trombocite rezultate ${n}`;
   const DIS = (n: number) => `Spital Exemplu Foaie de externare ADM-884201 Pagina ${n} din 2 Internat 02.04.2026 diagnostic tratament ${n}`;
-  const pages = options.mixed
-    ? [LAB(1), DIS(1), LAB(2), DIS(2)]
-    : [LAB(1), LAB(2), DIS(1), DIS(2)];
+  const pages = [LAB(1), LAB(2), DIS(1), DIS(2)];
   for (const [i, text] of pages.entries()) await seedPage(upload, { pageNumber: i + 1, rawText: text });
   const first = uuidv4(); const second = uuidv4();
   await getStore().documents.create(OWNER_ID, { id: first, sourceFileId: upload, pageStart: 1, pageEnd: 2, docType: 'lab_result', docDate: '2026-03-12' });
@@ -148,16 +146,5 @@ describe('the report of a finished upload', () => {
     expect(data.possible_duplicates).toHaveLength(1);
     expect(data.possible_duplicates[0].sort()).toEqual(['Popescu I.', 'Popescu Ion']);
     expect(data.tests_new).toEqual(['ferritin']);
-  });
-
-  it('notes, from the pages’ own text and with no model, when the documents look cut from mixed pages', async () => {
-    const aligned = await readUpload();
-    await announceUpload(OWNER_ID, aligned.upload);
-    const mixed = await readUpload({ mixed: true });
-    await announceUpload(OWNER_ID, mixed.upload);
-    const notice = async (conversation: string) => (await getStore().conversations.messages(OWNER_ID, conversation)).find(m => m.kind === 'upload')!;
-    expect((await notice(aligned.conversation)).data).toMatchObject({ looks_mixed: false });
-    expect((await notice(mixed.conversation)).data).toMatchObject({ looks_mixed: true });
-    expect((await notice(mixed.conversation)).content).toMatch(/may be worth checking/);
   });
 });

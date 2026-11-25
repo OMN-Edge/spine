@@ -47,7 +47,7 @@ export default function FieldsToCheck() {
   const skip = () => setQueue(q => (q && q.length > 1 ? [...q.slice(1), q[0]!] : q));
 
   if (error && !queue) return <p className="text-sm text-red-700">{error}</p>;
-  if (!queue) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (!queue) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
   const done = total - queue.length;
   return (
     <div className="max-w-3xl">

@@ -127,7 +127,7 @@ export default function PlanCard() {
               : t('You can add {left} pages {when}', { left: reading.left, when: ai.period === 'month' ? t('this month') : t('in the trial') })}
             {ai.reading.own_cap !== undefined && reading.ownNearly && ` · ${t('your part: {left} of {cap} left', { left: Math.max(0, ai.reading.own_cap - (ai.reading.own_used ?? 0)), cap: ai.reading.own_cap })}`}
             {ai.reading.monthly !== undefined && <span className="block text-xs text-gray-500">{t('{n} more every month; what you do not use is kept for up to three months.', { n: ai.reading.monthly })}</span>}
-            {reading.nearly && <span className="block text-xs">{t('You can add more next month, or upgrade.')}</span>}
+            {reading.nearly && <span className="block text-xs">{ai.period === 'month' ? t('You can add more next month, or upgrade.') : t('The trial’s pages do not start again. Choose a plan to add more.')}</span>}
             {bar(ai.reading.used, ai.reading.allowance)}
           </li>
         )}

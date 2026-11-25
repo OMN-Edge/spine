@@ -12,6 +12,11 @@ import { z } from 'zod';
  *   provider turned the request down (a 4xx of its own), `code: 'incomplete'` (502) that it answered but not in a form that could be read (a reply cut
  *   off at its token cap, say: the device reads it as the parse failure it is, asks once more and then degrades), and `code: 'unavailable'` (503) that it did
  *   not answer, or answered that it could not. A device tries the last again later and not the others (`llm/availability.ts`).
+ * - `max_tokens`: the most the answer may take, when the device knows this call needs less than the task's cap (a short document's reading,
+ *   `llm/answer-room.ts`). The relay takes the smaller of it and its own cap: a device can lower what a call may cost, never raise it.
+ * - An `incomplete` answer carries `finish` (why the model stopped) and `longest`: how many characters the longest piece of text in the unread
+ *   answer has. A number, measured in memory and kept nowhere; from it the device tells an answer that ran away (one string repeated to the cap)
+ *   from one that was only long.
  * - `x-spine-work`, `x-spine-pages` and `x-spine-reads` (`<upload key>:<pages as ranges>`) tell the plan's counts what a call belongs to; none says what is in it.
  */
 export const TASK_PATH = /^\/v1\/task\/([A-Za-z]+)$/;
@@ -28,6 +33,8 @@ export const taskRequest = z.object({
   // Declarations only: the relay never runs a tool, it hands them to the model, which may ask the device to.
   tools: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
   stream: z.boolean().optional(),
+  // The most tokens the answer may take, when the device asks for less than the task's cap. Never more: the relay takes the smaller.
+  max_tokens: z.number().int().min(256).max(1_000_000).optional(),
 });
 export type TaskRequest = z.infer<typeof taskRequest>;
 

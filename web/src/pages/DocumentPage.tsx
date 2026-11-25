@@ -10,6 +10,7 @@ import { Combobox, ChipPicker } from '../components/Combobox';
 import { DoctorsEditor, DoctorsList, draftDoctor, type DoctorChoice, type DraftDoctor } from '../components/DoctorsPanel';
 import { AiReadingBanner, AiReadingProvider, useAiReading } from '../components/AiReading';
 import ReadAgainMenu from '../components/ReadAgainMenu';
+import { awaitsReading, couldNotBeRead, UNREAD_REASON, unreadReason } from '../processing';
 import { SOURCE_CHIP } from '../components/pageSource';
 import PageTextPanel from '../components/PageTextPanel';
 import RelatedDocuments from '../components/RelatedDocuments';
@@ -18,7 +19,7 @@ import CareChain from '../components/CareChain';
 import GuideTip from '../components/GuideTip';
 import { useGuide } from '../guide';
 import { useScreen } from '../components/ChatProvider';
-import { DOC_TYPE_NAMES, documentByline, documentTitle, fieldName, isSection, labelFromName, valueLines } from '../titles';
+import { DOC_TYPE_NAMES, documentByline, documentTitle, fieldName, isSection, labelFromName, tagName, tagOptions, valueLines } from '../titles';
 import { LANGUAGES, languageChoice, useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { languageName, useTranslation } from '../i18n/useTranslation';
@@ -175,7 +176,14 @@ export default function DocumentPage() {
 
   // Opened while it is still being read (from an upload's list or the chat's report): its details come when the reading ends, so it is
   // read again every few seconds until then, rather than showing empty sections.
-  const beingRead = !!doc?.reading || (!!doc?.needs_reading && doc.grouping_confirmed !== false);
+  const beingRead = !!doc?.reading || (!!doc && awaitsReading(doc) && doc.grouping_confirmed !== false);
+  // Asked about and not read: nothing reads it until the owner asks, so the page says so and offers that, and does not wait.
+  const unread = !!doc && !beingRead && couldNotBeRead(doc) && doc.grouping_confirmed !== false;
+  const readAgain = useCallback(async () => {
+    if (!doc) return;
+    try { await api.sourceFiles.readAgain(doc.source_file_id); } catch { /* being read already: the page shows it */ }
+    await load();
+  }, [doc?.source_file_id, load]);
   useEffect(() => {
     if (!beingRead || draft !== null) return;
     // Waiting for the reading service takes minutes or hours: asked less often then.
@@ -237,7 +245,7 @@ export default function DocumentPage() {
     l => api.documents.translationKept(doc!.id, l),
   );
 
-  if (loading) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (loading) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
   if (!doc) return <p className="text-red-500 text-sm">{t('Document not found')}</p>;
   // Opened by its address while it is being read: there is nothing to show yet, so it says so and opens itself when the reading ends (the page asks again every few seconds above).
   if (beingRead && draft === null && !doc.title) {
@@ -246,6 +254,19 @@ export default function DocumentPage() {
         <p className="text-gray-900 font-medium">{t('This document is being read.')}</p>
         <p className="text-sm text-gray-500 mt-1">{t('It opens here as soon as it is ready.')}</p>
         <Link to="/upload" className="mt-3 inline-block text-sm text-brand-600 hover:underline">{t('Back to upload')}</Link>
+      </div>
+    );
+  }
+  // Opened by its address after the reading gave nothing: there is nothing to show, so it says why and what to do.
+  if (unread && draft === null && !doc.title) {
+    return (
+      <div className="max-w-md" role="status">
+        <p className="text-gray-900 font-medium">{t('This document could not be read.')}</p>
+        <p className="text-sm text-gray-500 mt-1">{t(UNREAD_REASON[unreadReason([doc])])}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <button type="button" onClick={readAgain} className="rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Read again')}</button>
+          <Link to={`/uploads/${doc.source_file_id}`} className="text-brand-600 hover:underline">{t('Pages and grouping')}</Link>
+        </div>
       </div>
     );
   }
@@ -376,7 +397,7 @@ export default function DocumentPage() {
     // The page's place in this document (the first is 1); its place in the file is the tooltip.
     const sourceAt = docPages.length > 1 ? docPages.findIndex(p => p.id === field.page_id) : -1;
     const unpinned = sourceAt >= 0 && (
-      <span className="text-[11px] text-gray-400 shrink-0" title={`${t('The page it was found on')} · ${t('Page {n} of the file', { n: docPages[sourceAt].page_number })}`}>{t('p. {n}', { n: sourceAt + 1 })}</span>
+      <span className="text-[11px] text-gray-500 shrink-0" title={`${t('The page it was found on')} · ${t('Page {n} of the file', { n: docPages[sourceAt].page_number })}`}>{t('p. {n}', { n: sourceAt + 1 })}</span>
     );
     const select = {
       role: 'button' as const,
@@ -425,7 +446,7 @@ export default function DocumentPage() {
       {/* Left panel */}
       <div className="w-full md:w-96 shrink-0 md:overflow-y-auto flex flex-col gap-4">
         <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
-          <button onClick={() => navigate(-1)} className="text-xs text-gray-400 hover:text-gray-600 mb-3">← {t('Back')}</button>
+          <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-gray-600 mb-3">← {t('Back')}</button>
 
           {doc.grouping_confirmed === false && (
             <div role="status" className="mb-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
@@ -461,11 +482,11 @@ export default function DocumentPage() {
                   )}
                 </p>
               )}
-              {tr.partial && <p className="text-xs text-gray-400 mt-1">{t('Only part of this document could be translated. The rest is shown in the original.')}</p>}
-              {tr.failed && <p className="text-xs text-gray-400 mt-1">{t('Could not translate this document. Showing the original.')}</p>}
+              {tr.partial && <p className="text-xs text-gray-500 mt-1">{t('Only part of this document could be translated. The rest is shown in the original.')}</p>}
+              {tr.failed && <p className="text-xs text-gray-500 mt-1">{t('Could not translate this document. Showing the original.')}</p>}
               {(doc.tags ?? []).length > 0 && (
                 <div className="flex flex-wrap gap-1 mt-2">
-                  {doc.tags!.map(tag => <span key={tag} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{tag}</span>)}
+                  {doc.tags!.map(tag => <span key={tag} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{tagName(tag, t)}</span>)}
                 </div>
               )}
               {summary && <p className={`text-sm text-gray-700 leading-relaxed mt-4 ${pulse(waitingHead)}`}><AiLabel className="mr-1.5" />{summary}</p>}
@@ -478,6 +499,12 @@ export default function DocumentPage() {
               {notice && <p className="text-sm text-green-700 mt-4" role="status">{notice}</p>}
               {beingRead && doc.waiting && <ModelWaitNote waiting={doc.waiting} className="mt-4" />}
               {beingRead && !doc.waiting && <p className="mt-4 rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-800" role="status">{t('This document is being read. Its details appear here when it is done.')}</p>}
+              {unread && (
+                <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+                  {t('It could not be read after its pages changed, so its details are from before.')} {t(UNREAD_REASON[unreadReason([doc])])}{' '}
+                  <button type="button" onClick={readAgain} className="font-medium text-brand-600 hover:underline">{t('Read again')}</button>
+                </p>
+              )}
               {!beingRead && !!doc.needs_reading && doc.grouping_confirmed === false && (
                 <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
                   {t('Its details are read once you confirm how the pages of its upload were grouped.')} <Link to={`/uploads/${doc.source_file_id}`} className="font-medium text-brand-600 hover:underline">{t('Check the grouping')}</Link>
@@ -534,7 +561,7 @@ export default function DocumentPage() {
               <div className="mb-3">
                 <label htmlFor="d-tags" className={label}>{t('Tags')}</label>
                 <ChipPicker
-                  id="d-tags" options={knownTags.map(name => ({ value: name, label: name }))} value={parseTags(draft.tags)}
+                  id="d-tags" options={tagOptions(knownTags, t)} value={parseTags(draft.tags)}
                   onChange={list => set({ tags: list.join(', ') })} placeholder={t('Search or add a tag')} newLabel={name => t('Add the tag “{name}”', { name })}
                 />
               </div>
@@ -611,7 +638,7 @@ export default function DocumentPage() {
 
           {!editing ? (
             fields.length === 0 ? (
-              <p className="text-xs text-gray-400">{t('No fields extracted')}</p>
+              <p className="text-xs text-gray-500">{t('No fields extracted')}</p>
             ) : (
               <div className={`space-y-1 ${pulse(waitingBody)}`}>
                 {fields.filter(f => f.group_no === null).map(renderField)}
@@ -643,7 +670,7 @@ export default function DocumentPage() {
                         <button
                           type="button" onClick={() => setField(f.key, { removed: true })}
                           aria-label={f.label ? t('Remove {name}', { name: fieldName(f.label, t) }) : t('Remove this field')}
-                          className="shrink-0 h-8 w-8 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
+                          className="shrink-0 h-8 w-8 rounded-lg text-gray-500 hover:text-red-600 hover:bg-red-50"
                         >
                           <svg viewBox="0 0 24 24" className="h-4 w-4 mx-auto" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                         </button>
@@ -662,7 +689,7 @@ export default function DocumentPage() {
                   );
                 })}
               </ul>
-              {draft.fields.every(f => f.removed) && <p className="text-xs text-gray-400">{t('No fields')}</p>}
+              {draft.fields.every(f => f.removed) && <p className="text-xs text-gray-500">{t('No fields')}</p>}
               <button
                 type="button" onClick={addField} disabled={pages.length === 0}
                 className="mt-3 text-sm text-brand-600 hover:underline disabled:opacity-50"
@@ -670,7 +697,7 @@ export default function DocumentPage() {
                 + {t('Add a field')}
               </button>
               {draft.fields.some(f => f.removed) && (
-                <p className="text-xs text-gray-400 mt-2">
+                <p className="text-xs text-gray-500 mt-2">
                   {t('{n} removed.', { n: draft.fields.filter(f => f.removed).length })}{' '}
                   <button type="button" className="text-brand-600 hover:underline" onClick={() => setDraft(d => (d ? { ...d, fields: d.fields.map(f => ({ ...f, removed: false })) } : d))}>
                     {t('Undo')}
@@ -699,14 +726,14 @@ export default function DocumentPage() {
                 {t('Discard changes')}
               </button>
             </div>
-            <p className="text-xs text-gray-400">{t('Done saves everything here and marks the document reviewed.')}</p>
+            <p className="text-xs text-gray-500">{t('Done saves everything here and marks the document reviewed.')}</p>
           </div>
         )}
 
         {!editing && (
           <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <Link to="/review" className="text-xs text-gray-400 hover:text-gray-600">{t('Review queue')} →</Link>
-            <button type="button" onClick={() => void downloadFromDevice(`/api/documents/${doc.id}/export`, 'spine-document.zip')} className="text-xs text-gray-400 hover:text-gray-600" title={t('This document and what was read from it, as a ZIP')}>{t('Export')}</button>
+            <Link to="/review" className="text-xs text-gray-500 hover:text-gray-600">{t('Review queue')}</Link>
+            <button type="button" onClick={() => void downloadFromDevice(`/api/documents/${doc.id}/export`, 'spine-document.zip')} className="text-xs text-gray-500 hover:text-gray-600" title={t('This document and what was read from it, as a ZIP')}>{t('Export')}</button>
           </div>
         )}
       </div>
@@ -714,7 +741,7 @@ export default function DocumentPage() {
       {/* Right panel — page images */}
       <div className="flex-1 min-w-0 md:overflow-y-auto">
         {pages.length === 0 ? (
-          <div className="flex items-center justify-center h-full text-gray-400">
+          <div className="flex items-center justify-center h-full text-gray-500">
             <p>{t('No page images available yet')}</p>
           </div>
         ) : (

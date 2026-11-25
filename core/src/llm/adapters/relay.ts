@@ -23,11 +23,15 @@ export function useRelayHooks(next: RelayHooks): void { hooks = next; }
 
 /** An error the relay answered with, said in the interface's terms. */
 async function refusal(res: Response): Promise<Error> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string; finish?: string };
+  const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string; finish?: string; longest?: unknown };
   if (body.code === 'blocked') return new LlmBlockedError(body.error ?? 'the model refused');
-  if (body.code === 'incomplete') return Object.assign(new OutputParserException(body.error ?? 'the model answered, but not in a form that could be read'), { finish: body.finish ?? null });
+  if (body.code === 'incomplete') return unread(body.error ?? 'the model answered, but not in a form that could be read', body);
   return Object.assign(new Error(`the model service answered ${res.status}${body.error ? `: ${body.error}` : ''}`), { status: res.status, code: body.code });
 }
+
+/** An answer that could not be read, with why it ended and how long its longest piece of text was, as the relay says them (`protocol.ts`). */
+const unread = (message: string, body: { finish?: string; longest?: unknown }): Error =>
+  Object.assign(new OutputParserException(message), { finish: body.finish ?? null, longest: typeof body.longest === 'number' ? body.longest : null });
 
 /**
  * The body of an answer. A call the relay kept alive (`holdOpen` there: a long one, answered 200 at once so Safari does not drop it) carries
@@ -38,11 +42,11 @@ async function answerOf<T>(res: Response, signal?: AbortSignal): Promise<T> {
   const body = (await res.json().catch((err: unknown) => {
     if (signal?.aborted || err instanceof SyntaxError) throw err;
     throw new ModelUnreachableError(err);
-  })) as T & { error?: string; code?: string; status?: number; finish?: string };
+  })) as T & { error?: string; code?: string; status?: number; finish?: string; longest?: unknown };
   if (body && typeof body.error === 'string' && typeof body.status === 'number') {
     if (body.code === 'blocked') throw new LlmBlockedError(body.error);
     // The model answered, but not in a form that could be read: the same parse failure the device has always handled (asked once more, then degraded), not a service to wait for.
-    if (body.code === 'incomplete') throw Object.assign(new OutputParserException(body.error), { finish: body.finish ?? null });
+    if (body.code === 'incomplete') throw unread(body.error, body);
     throw Object.assign(new Error(`the model service answered ${body.status}: ${body.error}`), { status: body.status, code: body.code });
   }
   return body;
@@ -162,9 +166,10 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
     if (task.name === 'agent') { clients.agent = new RelayAgent({ endpoint, model: config.model }) as unknown as TaskClients['agent']; continue; }
-    // The relay's adapter bound the schema and the token cap; the answer comes back parsed.
+    // The relay's adapter bound the schema and the token cap; the answer comes back parsed. A call that needs less than the cap says so (`max_tokens`).
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
-      const res = await postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)) }, options?.signal, options?.configurable);
+      const maxTokens = options?.configurable?.maxTokens;
+      const res = await postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)), ...(maxTokens ? { max_tokens: Math.max(256, Math.floor(maxTokens)) } : {}) }, options?.signal, options?.configurable);
       return (await answerOf<{ result: unknown }>(res, options?.signal)).result;
     });
   }

@@ -64,7 +64,7 @@ export default function DocumentCard({ doc, to, owner = true }: {
         </div>
         <div className="hidden text-right shrink-0 sm:block">
           <p className="text-sm text-gray-900">{doc.doc_date ? format.date(doc.doc_date) : '—'}</p>
-          {owner && pageRef(doc.page_start, doc.page_end, t) && <p className="text-xs text-gray-400 mt-0.5">{pageRef(doc.page_start, doc.page_end, t)}</p>}
+          {owner && pageRef(doc.page_start, doc.page_end, t) && <p className="text-xs text-gray-500 mt-0.5">{pageRef(doc.page_start, doc.page_end, t)}</p>}
         </div>
       </div>
     </Link>

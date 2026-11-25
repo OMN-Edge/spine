@@ -1,5 +1,6 @@
 import type { LinkWhy } from '../api';
 import { useI18n } from '../i18n';
+import { tagName } from '../titles';
 
 /**
  * Why two documents are suggested as connected: the signals the data gave, as names and numbers. Never a sentence a model wrote and
@@ -12,7 +13,7 @@ export default function LinkWhyLine({ why }: { why: LinkWhy | null | undefined }
     why.tests && t('same test: {names}', { names: why.tests.join(', ') }),
     why.doctors && t('same doctor: {names}', { names: why.doctors.join(', ') }),
     why.same_provider && t('same provider'),
-    why.tags && t('same tags: {names}', { names: why.tags.join(', ') }),
+    why.tags && t('same tags: {names}', { names: why.tags.map(tag => tagName(tag, t)).join(', ') }),
     why.similarity !== undefined && why.similarity >= 0.5 && t('reads alike'),
     why.days_apart !== undefined && t('dates {n} days apart', { n: why.days_apart }),
   ].filter(Boolean);

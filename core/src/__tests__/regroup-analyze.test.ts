@@ -150,6 +150,21 @@ describe('the plan', () => {
     expect(plan.embeddings).toBe(false);
   });
 
+  it('keeps a proposal that only breaks documents up unticked, however sure the model is, unless the pages print that they belong together', async () => {
+    // Three letters of three pages each, from one clinic, that read alike and print no reference or page count: grouped rightly.
+    const LETTER = (who: string, n: number) => text([`Clinica Teiului Exemplu Scrisoare medicala catre ${who}`, 'Control periodic, tensiune arteriala, analize uzuale', n === 1 ? 'Anamneza si examen clinic' : n === 2 ? 'Rezultate si interpretare' : 'Recomandari si semnatura']);
+    const letters = ['Ana', 'Bogdan', 'Carmen'].flatMap((who, l) => [1, 2, 3].map(n => ({ id: `${who}${n}`, raw_text: LETTER(who, n), page_number: l * 3 + n })));
+    const documents = ['Ana', 'Bogdan', 'Carmen'].map(who => doc(who, [1, 2, 3].map(n => `${who}${n}`)));
+    // A judge that calls any three pages one document, at 100%: the answer seen on the sixty pages of the review.
+    const sure: Judge = async given => ({ coherent: true, confidence: 1, groups: [], order: given.map(g => g.id), title: 'Scrisoare', reason: 'same clinic' });
+    const plan = await planRegrouping(letters, documents, sure, null);
+    expect(plan.groups.length).toBeGreaterThan(0);
+    expect(plan.groups.filter(g => g.status === 'validated')).toEqual([]);
+    // The mixed export above prints its report numbers on every page: the same proposal there stays ticked.
+    const mixed = await planRegrouping(pages, [doc('X', ['a1', 'd1', 'r1']), doc('Y', ['a2', 'r2', 'd2', 'a3'])], truthful(), null);
+    expect(mixed.groups.every(g => g.status === 'validated')).toBe(true);
+  });
+
   it('leaves out a group the upload already has', async () => {
     const documents = [doc('L', ['a1', 'a2', 'a3']), doc('Mixed', ['d1', 'r1', 'r2', 'd2'])];
     const plan = await planRegrouping(pages, documents, truthful(), null);

@@ -14,7 +14,11 @@ describe('the plan that gives what was asked for', () => {
     expect(planFor('files_export', 'essential')).toBe('premium');
     expect(planFor('delegation', 'premium')).toBe('family');
     expect(planFor('reading', 'premium')).toBe('family');
-    expect(planFor('reading', 'trial')).toBe(null);
+    expect(planFor('reading', 'free')).toBe('essential');
+  });
+
+  it('is the least paid plan for a trial’s reading: the trial’s pages are a total that does not start again, and every plan gives pages each month', () => {
+    expect(planFor('reading', 'trial')).toBe('essential');
   });
 
   it('is none above the top plan', () => {

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
-import { Actions, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 
 /**
  * The cryptography, for a reader who wants the specifics: the algorithms, how the keys fit together, what "sealed" means and what is
@@ -30,7 +30,7 @@ export default function Encryption() {
           <P>{t('Your records are not encrypted with your password. They are sealed under keys that are themselves sealed, level by level, up to a key made from your password.')}</P>
         </div>
         <KeyLadder levels={[
-          { name: t('Master key'), from: t('Made from your master password'), text: t('Argon2id, with 64 MiB of memory, 3 passes and a random 16-byte salt, turns your password into a root key, which is split in two. One half is the master key, which never leaves your device. The other is the value you sign in with; it cannot be turned back into the master key or the password.') },
+          { name: t('Master key'), from: t('Made from your password'), text: t('Argon2id, with 64 MiB of memory, 3 passes and a random 16-byte salt, turns your password into a root key, which is split in two. One half is the master key, which never leaves your device. The other is the value you sign in with; it cannot be turned back into the master key or the password.') },
           { name: t('Account key'), from: t('Sealed under the master key, and under the recovery key'), text: t('256 random bits. It is sealed a second time under the recovery key, 256 random bits that exist only in the recovery kit you print.') },
           { name: t('Your key pair'), from: t('Sealed under the account key'), text: t('An X25519 key pair, for letting another account in. Its public half can be shown to anyone; its private half is sealed under the account key.') },
           { name: t('Profile key'), from: t('Sealed under the account key, one for each person'), text: t('256 random bits for each person you keep records for: you, a child, a parent.') },
@@ -81,7 +81,7 @@ export default function Encryption() {
 
       <Section title={t('What encryption cannot do')}>
         <ul className="space-y-3">
-          <Item>{t('Anyone who has your master password can sign in and open your records, so choose one of at least 12 characters that you use nowhere else. Keep the recovery kit as carefully, away from your devices.')}</Item>
+          <Item>{t('Anyone who has your password can sign in and open your records, so choose one of at least 12 characters that you use nowhere else. Keep the recovery kit as carefully, away from your devices.')}</Item>
           <Item>{t('While your records are open on a device, whoever uses that device can read them.')}</Item>
           <Item>{t('For the AI features, the text of a request is decrypted on your device and sent, through the relay, to the AI model. The relay keeps none of it.')}</Item>
           <Item>{t('Your browser runs the app it is sent. You can check it is the published one:')} <TextLink to="/trust">{t('How to check this app')}</TextLink></Item>
@@ -89,12 +89,7 @@ export default function Encryption() {
         </ul>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }

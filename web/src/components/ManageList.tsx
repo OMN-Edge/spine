@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../i18n';
-import { Combobox } from './Combobox';
+import { Combobox, fold, typedValue } from './Combobox';
 
 export interface ManagedItem {
   key: string;
   name: string;
+  /** What is shown in place of the name, where the name is the app's own word and follows the reader's language (a tag every account starts with). */
+  label?: string;
   /** Said beside the name: how many documents or values it holds. */
   count: string;
   /** Where the name leads, if anywhere. */
@@ -34,7 +36,11 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const shown = useMemo(() => items.filter(i => i.name.toLowerCase().includes(query.trim().toLowerCase())), [items, query]);
+  const said = (item: ManagedItem) => item.label ?? item.name;
+  const shown = useMemo(() => items.filter(i => fold(i.label ?? i.name).includes(fold(query.trim()))), [items, query]);
+
+  // The other entries, to merge into: chosen by the name they are shown by, kept by the name they are stored under.
+  const others = (item: ManagedItem) => items.filter(i => i.key !== item.key).map(i => ({ value: i.name, label: said(i), hint: String(i.count) }));
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true); setError(''); setMessage('');
@@ -43,7 +49,7 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
     finally { setBusy(false); }
   };
 
-  if (items.length === 0) return <p className="text-sm text-gray-400">{empty}</p>;
+  if (items.length === 0) return <p className="text-sm text-gray-500">{empty}</p>;
 
   return (
     <div>
@@ -53,20 +59,20 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
       />
       {message && <p className="text-sm text-green-700 mb-3" role="status">{message}</p>}
       {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
-      {shown.length === 0 ? <p className="text-sm text-gray-400">{t('Nothing matches.')}</p> : (
+      {shown.length === 0 ? <p className="text-sm text-gray-500">{t('Nothing matches.')}</p> : (
         <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">
           {shown.map(item => (
             <li key={item.key} className="group px-4 py-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="min-w-0">
                   {item.href
-                    ? <Link to={item.href} className="block text-sm font-medium text-gray-900 hover:text-brand-700 truncate">{item.name}</Link>
-                    : <span className="block text-sm font-medium text-gray-900 truncate">{item.name}</span>}
-                  <span className="block text-xs text-gray-400">{item.count}</span>
+                    ? <Link to={item.href} className="block text-sm font-medium text-gray-900 hover:text-brand-700 truncate">{said(item)}</Link>
+                    : <span className="block text-sm font-medium text-gray-900 truncate">{said(item)}</span>}
+                  <span className="block text-xs text-gray-500">{item.count}</span>
                 </span>
                 {/* Where there is a pointer, the actions show on the row it is over (or one tabbed into), so the list reads as names, not as a column of red. */}
                 <span className="flex gap-3 text-xs shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                  <button type="button" className="text-brand-600 hover:underline" onClick={() => { setError(''); setMessage(''); setRemoving(null); setEditing({ key: item.key, name: item.name }); }}>{t('Rename or merge')}</button>
+                  <button type="button" className="text-brand-600 hover:underline" onClick={() => { setError(''); setMessage(''); setRemoving(null); setEditing({ key: item.key, name: said(item) }); }}>{t('Rename or merge')}</button>
                   <button type="button" className="text-gray-500 hover:text-red-600 hover:underline" onClick={() => { setError(''); setMessage(''); setEditing(null); setRemoving(item.key); }}>{removeLabel}</button>
                 </span>
               </div>
@@ -76,11 +82,11 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
                   <div className="flex gap-2">
                     <Combobox
                       ariaLabel={t('New name')} value={editing.name} commitOnBlur
-                      onChange={v => setEditing({ key: item.key, name: v })} newLabel={name => t('Rename to “{name}”', { name })}
-                      options={items.filter(i => i.key !== item.key).map(i => ({ value: i.name, label: i.name, hint: String(i.count) }))}
+                      onChange={(v, isNew) => setEditing({ key: item.key, name: isNew ? typedValue(others(item), v) : v })} newLabel={name => t('Rename to “{name}”', { name })}
+                      options={others(item)}
                       className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
-                    <button type="submit" disabled={busy || editing.name.trim() === '' || editing.name === item.name} className="shrink-0 bg-brand-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">{t('Save')}</button>
+                    <button type="submit" disabled={busy || editing.name.trim() === '' || editing.name === item.name || editing.name === said(item)} className="shrink-0 bg-brand-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">{t('Save')}</button>
                     <button type="button" onClick={() => setEditing(null)} className="shrink-0 px-2 text-sm text-gray-500">{t('Cancel')}</button>
                   </div>
                   <p className="text-xs text-gray-500 mt-1">{t('A name that is already in the list merges the two.')}</p>

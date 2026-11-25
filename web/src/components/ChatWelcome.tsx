@@ -6,15 +6,81 @@ import { useOnDataChanged } from '../dataChanged';
 import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
 
-const chip = 'rounded-full border border-gray-200 px-3 py-1.5 text-left text-xs text-gray-600 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50';
+// A question is a link, an action a 4px rectangle (docs/design.md): no pill here, which is what a state or a filter looks like.
+const question = 'block text-left text-sm text-brand-700 hover:underline disabled:opacity-50';
+const action = 'rounded px-3.5 py-1.5 text-sm font-medium';
 
 /** The greeting stands while the person has nothing of their own and has not looked around with the sample: once the sample is in, there are records to ask about. */
 export const showsGreeting = (welcomeDone: boolean, uploads: number, samplesIn: boolean): boolean => !welcomeDone && uploads === 0 && !samplesIn;
 
+/** The four questions the greeting offers, of the seven about how Spine works: what a person with nothing here yet asks first. */
+export const GREETING_TOPICS = ['adding', 'checking', 'sharing', 'privacy'];
+
 /**
- * What an empty conversation shows. To someone who has not added anything yet: a welcome, with the first steps as buttons and the
- * questions about how Spine works. To everyone else: questions about their records, and the same questions about Spine underneath.
- * None of it calls a model: the answers about Spine are fixed text (core's help.ts), written into the conversation when asked for.
+ * What an empty conversation shows, apart from how it is decided. `greeting`: a welcome, the two first things to do as buttons, four
+ * questions about how Spine works. Otherwise questions about the person's records, and the questions about Spine underneath. Under
+ * either, one line on what an answer is, with the rest folded.
+ */
+export function WelcomeCard({ greeting, suggestions, busy, onAsk, onHelp, onAdd }: {
+  greeting: boolean;
+  suggestions: string[];
+  busy: boolean;
+  onAsk: (question: string) => void;
+  onHelp: (topic: string) => void;
+  onAdd: () => void;
+}) {
+  const { t } = useI18n();
+  const topics = (ids: string[]) => (
+    <ul className="space-y-1.5">
+      {HELP_TOPICS.filter(topic => ids.includes(topic.id)).map(topic => (
+        <li key={topic.id}><button type="button" disabled={busy} onClick={() => onHelp(topic.id)} className={question}>{t(topic.question)}</button></li>
+      ))}
+    </ul>
+  );
+  const about = (
+    <div className="text-xs leading-relaxed text-gray-500">
+      <p>{t('Answers come only from your own documents, and are not medical advice.')}</p>
+      <details className="mt-1">
+        <summary className="cursor-pointer text-brand-700 hover:underline">{t('More about answers')}</summary>
+        <p className="mt-1.5">{t('Answers come only from your own documents, with links to where they came from. They are a reading of what the documents say, not medical advice: ask your doctor what they mean for you.')}</p>
+        <p className="mt-1.5">{t('Each question sends your words and the summaries and results of the matching documents (and the text of a few pages when you ask it to sort an upload) to the AI model this server uses. Your conversations are kept in your archive, in History, until you delete them.')}</p>
+      </details>
+    </div>
+  );
+
+  if (greeting) {
+    return (
+      <div className="space-y-4">
+        <div className="space-y-2 text-sm text-gray-900">
+          <p className="font-medium">{t('Welcome to Spine')}</p>
+          <p>{t('Spine keeps your medical records in one place, reads them for you, and lets you share them with a doctor when you choose.')}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={onAdd} className={`${action} bg-brand-600 text-white hover:bg-brand-700`}>{t('Add a document')}</button>
+          <a href="/demo" target="_blank" rel="noopener" className={`${action} border border-gray-300 text-gray-800 hover:bg-gray-50`}>{t('Look around the demo')}</a>
+        </div>
+        <p className="pt-1 text-xs text-gray-500">{t('Or ask how it works:')}</p>
+        {topics(GREETING_TOPICS)}
+        {about}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <ul className="space-y-1.5">
+        {suggestions.map(q => <li key={q}><button type="button" disabled={busy} onClick={() => onAsk(q)} className={question}>{q}</button></li>)}
+      </ul>
+      <p className="text-xs text-gray-500">{t('How Spine works:')}</p>
+      {topics(START_TOPICS)}
+      {about}
+    </div>
+  );
+}
+
+/**
+ * What an empty conversation shows. To someone who has not added anything yet: a welcome. To everyone else: questions about their
+ * records. None of it calls a model: the answers about Spine are fixed text (core's help.ts), written into the conversation when asked for.
  */
 export function ChatWelcome({ suggestions, onAsk, onHelp, onLeave, busy }: {
   suggestions: string[];
@@ -24,7 +90,6 @@ export function ChatWelcome({ suggestions, onAsk, onHelp, onLeave, busy }: {
   onLeave: () => void;
   busy: boolean;
 }) {
-  const { t } = useI18n();
   const guide = useGuide();
   const navigate = useNavigate();
   // An account that took the sample records in before they moved to the demo has records to ask about.
@@ -34,41 +99,12 @@ export function ChatWelcome({ suggestions, onAsk, onHelp, onLeave, busy }: {
   useEffect(readSamples, []);
   useOnDataChanged(readSamples);
   const finish = () => guide?.done('welcome');
-
-  const topics = (
-    <div className="flex flex-wrap gap-2">
-      {HELP_TOPICS.filter(topic => START_TOPICS.includes(topic.id)).map(topic => (
-        <button key={topic.id} type="button" disabled={busy} onClick={() => { finish(); onHelp(topic.id); }} className={chip}>{t(topic.question)}</button>
-      ))}
-    </div>
-  );
-
-  if (greeting) {
-    return (
-      <div className="space-y-4">
-        <div className="space-y-2 text-sm text-gray-900">
-          <p className="font-medium">{t('Welcome to Spine')}</p>
-          <p>{t('Spine keeps your medical documents in one place, reads them for you, and lets you share them with a doctor when you choose.')}</p>
-          <p>{t('Where would you like to start?')}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => { finish(); navigate('/upload'); onLeave(); }} className="rounded-full bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-brand-700">{t('Add a document')}</button>
-          <a href="/demo" target="_blank" rel="noopener" className="rounded-full border border-brand-200 bg-brand-50 px-3.5 py-1.5 text-xs font-medium text-brand-700 transition hover:bg-brand-100">{t('Look around the demo')}</a>
-        </div>
-        <p className="pt-1 text-xs text-gray-500">{t('Or ask how it works:')}</p>
-        {topics}
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {suggestions.map(q => <button key={q} type="button" disabled={busy} onClick={() => onAsk(q)} className={chip}>{q}</button>)}
-      </div>
-      <p className="text-xs text-gray-500">{t('How Spine works:')}</p>
-      {topics}
-    </div>
+    <WelcomeCard
+      greeting={greeting} suggestions={suggestions} busy={busy} onAsk={onAsk}
+      onHelp={topic => { finish(); onHelp(topic); }}
+      onAdd={() => { finish(); navigate('/upload'); onLeave(); }}
+    />
   );
 }
 
@@ -87,7 +123,7 @@ export function HelpMessage({ topic, role }: { topic: string; role: 'user' | 'as
   return (
     <div className="space-y-2 text-sm text-gray-900">
       {found.paragraphs.map(p => <p key={p}>{t(p)}</p>)}
-      <p className="text-xs text-gray-400">{t('From Spine’s own help, not written by the AI model.')}</p>
+      <p className="text-xs text-gray-500">{t('From Spine’s own help, not written by the AI model.')}</p>
     </div>
   );
 }

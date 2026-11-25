@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { takeTokenFromUrl, useAuth } from '../auth';
-import AuthCard, { buttonClass, inputClass, Notice } from '../components/AuthCard';
+import { resetError } from '../auth-errors';
+import AuthCard, { buttonClass, Field, Notice } from '../components/AuthCard';
 import RecoveryKit from '../components/RecoveryKit';
 import Working from '../components/Working';
 import { useI18n } from '../i18n';
@@ -12,7 +13,7 @@ import { OpenError } from '../crypto/seal';
 import { readRecoveryKey } from '../crypto/recovery-kit';
 
 type Stored = Pick<VaultKeyPayload, 'wrapped_by_recovery' | 'public_key' | 'wrapped_private_key'>;
-type Mode = { kind: 'loading' } | { kind: 'legacy' } | { kind: 'vault'; stored: Stored } | { kind: 'bad' };
+type Mode = { kind: 'loading' } | { kind: 'legacy' } | { kind: 'vault'; stored: Stored } | { kind: 'bad'; text: string };
 
 /**
  * A reset link. For an account with a vault the password alone cannot be reset: the recovery kit opens the account key, which is then
@@ -37,6 +38,8 @@ export default function Reset() {
   const [startOverOff, setStartOverOff] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  // A problem with the new password is said under the field it is about.
+  const [fieldError, setFieldError] = useState<{ at: 'password' | 'again'; text: string } | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erasing, setErasing] = useState(false);
@@ -44,10 +47,11 @@ export default function Reset() {
   const [fresh, setFresh] = useState<NewAccount | null>(null);
 
   useEffect(() => {
-    if (!token.current) { setMode({ kind: 'bad' }); return; }
+    if (!token.current) { setMode({ kind: 'bad', text: t('This link is incomplete. Use the link from the email in full.') }); return; }
     api.auth.resetKeys(token.current)
       .then(r => { setSecondFactor(r.second_factor === true); setStartOverOff(r.email_recovery === false); setMode(r.vault ? { kind: 'vault', stored: r as unknown as Stored } : { kind: 'legacy' }); })
-      .catch(() => setMode({ kind: 'bad' }));
+      // A link that was used or is too old is said as that, with where to get another: not as a link cut short.
+      .catch(err => setMode({ kind: 'bad', text: resetError(t, err, false) }));
   }, []);
 
   const message = (problem: 'short' | 'long' | 'easy') =>
@@ -55,12 +59,13 @@ export default function Reset() {
       : problem === 'long' ? t('The password is too long.')
       : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.');
 
-  const failed = (err: unknown) => setError(err instanceof Error ? err.message : t('Could not reset the password'));
+  const failed = (err: unknown) => setError(resetError(t, err, code.trim() !== ''));
 
   const submitLegacy = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (password !== again) return setError(t('The two passwords do not match'));
+    setFieldError(null);
+    if (password !== again) return setFieldError({ at: 'again', text: t('The two passwords do not match.') });
     try {
       await api.auth.reset(token.current ?? '', password, code);
       setDone(true);
@@ -68,9 +73,10 @@ export default function Reset() {
   };
 
   const checkNew = (): boolean => {
-    if (password !== again) { setError(t('The two passwords do not match')); return false; }
+    setFieldError(null);
     const problem = checkPasswordPolicy(password);
-    if (problem) { setError(message(problem)); return false; }
+    if (problem) { setFieldError({ at: 'password', text: message(problem) }); return false; }
+    if (password !== again) { setFieldError({ at: 'again', text: t('The two passwords do not match.') }); return false; }
     return true;
   };
 
@@ -115,73 +121,66 @@ export default function Reset() {
     } catch (err) { failed(err); } finally { setBusy(false); }
   };
 
+  // The same two fields on each of the page's three forms, and the same code field where the account has a second factor.
+  const newPassword = (first: boolean) => (
+    <>
+      <Field label={t('New password')} type="password" autoComplete="new-password" autoFocus={first} hint={t('At least 12 characters.')} error={fieldError?.at === 'password' ? fieldError.text : undefined}
+        value={password} onChange={e => setPassword(e.target.value)} />
+      <Field label={t('New password again')} type="password" autoComplete="new-password" error={fieldError?.at === 'again' ? fieldError.text : undefined}
+        value={again} onChange={e => setAgain(e.target.value)} />
+    </>
+  );
+  const codeField = (
+    <Field label={t('Code')} type="text" autoComplete="one-time-code" spellCheck={false} hint={t('Enter the code from your authenticator app, or one of your recovery codes.')}
+      value={code} onChange={e => setCode(e.target.value)} />
+  );
+
   return (
-    <AuthCard title={t('Choose a new password')} footer={<p><Link to="/login" className="text-brand-600">{t('Go to sign in')}</Link></p>}>
+    <AuthCard title={t('Choose a new password')} footer={<p>{mode.kind === 'bad' ? <Link to="/forgot" className="text-brand-600">{t('Ask for a new link')}</Link> : <Link to="/login" className="text-brand-600">{t('Go to sign in')}</Link>}</p>}>
       {busy && fresh && <Working text={t('Erasing your records…')} />}
       {done ? (
         <Notice kind="ok">{t('Your password is changed. You have been signed out everywhere; sign in with the new one.')}</Notice>
       ) : mode.kind === 'bad' ? (
-        <Notice kind="error">{t('This link is incomplete. Use the link from the email in full.')}</Notice>
+        <Notice kind="error">{mode.text}</Notice>
       ) : mode.kind === 'loading' ? (
-        <p className="text-gray-400">{t('Loading…')}</p>
+        <p className="text-gray-500">{t('Loading…')}</p>
       ) : mode.kind === 'legacy' ? (
         <form onSubmit={submitLegacy}>
-          <input type="password" placeholder={t('New password (at least 12 characters)')} autoComplete="new-password" autoFocus
-            value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
-          <input type="password" placeholder={t('New password again')} autoComplete="new-password"
-            value={again} onChange={e => setAgain(e.target.value)} className={inputClass} />
-          {secondFactor && (
-            <input type="text" placeholder={t('Enter the code from your authenticator app, or one of your recovery codes.')} autoComplete="one-time-code" spellCheck={false}
-              value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
-          )}
+          {newPassword(true)}
+          {secondFactor && codeField}
           {error && <Notice kind="error">{error}</Notice>}
           <button type="submit" className={buttonClass}>{t('Change password')}</button>
         </form>
       ) : fresh ? (
         <>
-          {secondFactor && (
-            <input type="text" placeholder={t('Enter the code from your authenticator app, or one of your recovery codes.')} autoComplete="one-time-code" spellCheck={false}
-              value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
-          )}
+          {secondFactor && codeField}
           <RecoveryKit recoveryKey={fresh.recoveryKey} email="" onDone={eraseAndSave} busy={busy} />
           {error && <Notice kind="error">{error}</Notice>}
         </>
       ) : !erasing ? (
         <form onSubmit={submitWithKit}>
           <p className="text-sm text-gray-600 mb-3">{t('Enter your recovery kit and a new password. Your records stay as they are.')}</p>
-          <input type="text" placeholder={t('Recovery kit')} autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus
-            value={kit} onChange={e => setKit(e.target.value)} className={`${inputClass} font-mono`} />
-          <input type="password" placeholder={t('New password (at least 12 characters)')} autoComplete="new-password"
-            value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
-          <input type="password" placeholder={t('New password again')} autoComplete="new-password"
-            value={again} onChange={e => setAgain(e.target.value)} className={inputClass} />
-          {secondFactor && (
-            <input type="text" placeholder={t('Enter the code from your authenticator app, or one of your recovery codes.')} autoComplete="one-time-code" spellCheck={false}
-              value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
-          )}
+          <Field label={t('Recovery kit')} type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus className="font-mono"
+            value={kit} onChange={e => setKit(e.target.value)} />
+          {newPassword(false)}
+          {secondFactor && codeField}
           {error && <Notice kind="error">{error}</Notice>}
-          <button type="submit" disabled={busy} className={`${buttonClass} disabled:opacity-50`}>{busy ? t('Making your keys…') : t('Change password')}</button>
+          <button type="submit" disabled={busy} className={buttonClass}>{busy ? t('Making your keys…') : t('Change password')}</button>
           {startOverOff
             ? <p className="mt-4 text-sm text-gray-500">{t('Recovery by email is turned off for this account, so only your recovery kit can reset it.')}</p>
             : <button type="button" onClick={() => { setErasing(true); setError(''); }} className="mt-4 text-sm text-gray-500 hover:underline">{t('I do not have my recovery kit')}</button>}
         </form>
       ) : (
         <form onSubmit={startOver}>
-          <Notice kind="error">{t('Without the recovery kit your records cannot be opened by anyone, including Spine. You can start again with an empty account; everything stored now will be erased.')}</Notice>
+          <Notice kind="notice">{t('Without the recovery kit your records cannot be opened by anyone, including Spine. You can start again with an empty account; everything stored now will be erased.')}</Notice>
           <label className="flex items-start gap-2 text-sm text-gray-700 my-3">
             <input type="checkbox" checked={understood} onChange={e => setUnderstood(e.target.checked)} className="mt-1" />
             <span>{t('I understand that my records will be erased and cannot be brought back.')}</span>
           </label>
-          <input type="password" placeholder={t('New password (at least 12 characters)')} autoComplete="new-password"
-            value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
-          <input type="password" placeholder={t('New password again')} autoComplete="new-password"
-            value={again} onChange={e => setAgain(e.target.value)} className={inputClass} />
-          {secondFactor && (
-            <input type="text" placeholder={t('Enter the code from your authenticator app, or one of your recovery codes.')} autoComplete="one-time-code" spellCheck={false}
-              value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
-          )}
+          {newPassword(false)}
+          {secondFactor && codeField}
           {error && <Notice kind="error">{error}</Notice>}
-          <button type="submit" disabled={!understood || busy} className={`${buttonClass} disabled:opacity-50`}>{busy ? t('Making your keys…') : t('Continue')}</button>
+          <button type="submit" disabled={!understood || busy} className={buttonClass}>{busy ? t('Making your keys…') : t('Continue')}</button>
           <button type="button" onClick={() => { setErasing(false); setError(''); }} className="mt-4 text-sm text-gray-500 hover:underline">{t('I have my recovery kit')}</button>
         </form>
       )}

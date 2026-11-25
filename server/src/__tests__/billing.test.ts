@@ -192,6 +192,28 @@ describe('plans and payment', () => {
       expect(await loadPrices(await priced())).toBeNull();
     });
 
+    it('counts the three months of an account that waited for approval from the day it was approved', async () => {
+      on();
+      stripe();
+      const DAY = 86_400_000;
+      const asked = new Date(Date.now() - 100 * DAY).toISOString();
+      const approvedOn = new Date(Date.now() - 20 * DAY).toISOString();
+      const store = getAccountsStore();
+      // Two accounts asked for on the same day, a hundred days ago: one waited eighty of them, the other was never made to wait.
+      const waited = await createTestUser('waited@spine.test', { approved: false, createdAt: asked, password: TEST_PASSWORD });
+      const never = await createTestUser('never-waited@spine.test', { createdAt: asked });
+      expect(await store.users.approve(waited.id, approvedOn)).toBe(true);
+      expect((await store.users.findById(waited.id))?.approved_at).toBe(approvedOn);
+      expect((await store.users.findById(never.id))?.approved_at ?? null).toBeNull();
+      expect((await accountEntitlements(waited.id))?.plan).toBe('trial');
+      expect((await accountEntitlements(never.id))?.plan).toBe('free');
+      // The account page is told the same date: three months after the approval.
+      const body = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: await loginAs(app, 'waited@spine.test', TEST_PASSWORD) } })).json();
+      const end = new Date(approvedOn);
+      end.setUTCMonth(end.getUTCMonth() + TRIAL_MONTHS);
+      expect(body).toMatchObject({ plan: 'trial', trial_ends_at: end.toISOString() });
+    });
+
     it('puts an account past its trial on the free plan, with the free plan’s limits', async () => {
       on();
       const old = await createTestUser('old@spine.test', { createdAt: LONG_AGO });
@@ -527,7 +549,7 @@ describe('plans and payment', () => {
       await getAccountsStore().usage.aiAdd(user.id, 'trial:pages', 1);
       for (const task of ['page', 'extraction'] as const) expect(await gate().admit(user.id, task), task).toMatchObject({ code: 'allowance_used' });
       // What is not a page is not counted as one: summaries, links and embeddings are not stopped by the pages, and using what is kept is not stopped.
-      for (const task of ['embed', 'linking', 'continuation', 'grouping', 'stamps', 'translation', 'chat', 'agent'] as const) expect(await gate().admit(user.id, task), task).toBeNull();
+      for (const task of ['embed', 'linking', 'continuation', 'grouping', 'summary', 'stamps', 'translation', 'chat', 'agent'] as const) expect(await gate().admit(user.id, task), task).toBeNull();
     });
 
     it('stops the next question at the trial’s 50 and the next translation at its 30, and tells the account page, with no hidden ceiling in the way', async () => {

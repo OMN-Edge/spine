@@ -77,7 +77,7 @@ export function MoreMenu({ links }: { links: typeof MORE_LINKS }) {
         type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="menu"
         className={`flex items-center gap-1 text-sm ${here ? 'text-gray-900 font-medium' : 'text-gray-600 hover:text-gray-900'}`}
       >
-        {t('More')}<span aria-hidden className="text-gray-400 text-xs">▾</span>
+        {t('More')}<span aria-hidden className="text-gray-500 text-xs">▾</span>
       </button>
       {open && (
         <div role="menu" className="absolute left-0 z-50 mt-2 w-56 rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg">

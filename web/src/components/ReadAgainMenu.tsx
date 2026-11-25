@@ -92,7 +92,7 @@ export default function ReadAgainMenu({
           className="inline-flex h-full items-center gap-1.5 rounded border border-gray-300 bg-white px-3.5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
           {t('Read again')}
-          <svg viewBox="0 0 20 20" className={`h-3.5 w-3.5 text-gray-400 transition-transform ${menu ? 'rotate-180' : ''}`} fill="currentColor" aria-hidden="true">
+          <svg viewBox="0 0 20 20" className={`h-3.5 w-3.5 text-gray-500 transition-transform ${menu ? 'rotate-180' : ''}`} fill="currentColor" aria-hidden="true">
             <path d="M5.2 7.5a.9.9 0 011.3 0L10 11l3.5-3.5a.9.9 0 011.3 1.3l-4.2 4.2a.9.9 0 01-1.3 0L5.2 8.8a.9.9 0 010-1.3z" />
           </svg>
         </button>

@@ -5,7 +5,7 @@ import type { Document } from '../types.js';
 /** A document held twice is one document: never a relative of itself, and only the earliest carries links. */
 const doc = (id: string, over: Partial<Document> = {}): Document => ({
   id, source_file_id: `f-${id}`, page_start: 1, page_end: 1, title: 'Certificat de concediu medical', doc_date: '2025-09-08', provider: 'Spitalul Județean Exemplu', doc_type: 'other',
-  ai_summary: 'Certificat de concediu medical pentru pneumonie lobară, perioada 01.09.2025 – 17.09.2025, 17 zile, eliberat la externare.', user_notes: null, reviewed: false, language: 'ro', needs_reading: false, to_check: 0, ...over,
+  ai_summary: 'Certificat de concediu medical pentru pneumonie lobară, perioada 01.09.2025 – 17.09.2025, 17 zile, eliberat la externare.', user_notes: null, reviewed: false, language: 'ro', needs_reading: false, read_failure: null, to_check: 0, ...over,
 });
 
 describe('a copy', () => {

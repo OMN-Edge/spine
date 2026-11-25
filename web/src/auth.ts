@@ -13,7 +13,7 @@ export interface AuthContextValue {
   /** The account has no vault yet and is asked to make one. */
   vaultNeeded: boolean;
   vaultMade: () => void;
-  /** Whether the records are open on this device (the vault is opened with a key made from the master password). */
+  /** Whether the records are open on this device (the vault is opened with a key made from the password). */
   deviceState: 'starting' | 'locked' | 'open';
   deviceOpened: () => void;
   /** The demo is open: sample records in this browser's memory, with no account and no vault behind them. */

@@ -48,7 +48,7 @@ export default function Sessions() {
                 {row.current && <span className="ml-2 text-xs text-green-700">{t('This browser')}</span>}
               </p>
               <p className="text-xs text-gray-500">{t('Signed in {when}', { when: when(row.created_at) })} · {t('last used {when}', { when: when(row.last_seen_at) })}</p>
-              {row.address && <p className="text-xs text-gray-400 break-all">{row.address}</p>}
+              {row.address && <p className="text-xs text-gray-500 break-all">{row.address}</p>}
             </div>
             {!row.current && (
               <button onClick={() => act(() => api.auth.sessions.end(row.id))} className="text-sm text-red-600 hover:underline shrink-0">{t('End')}</button>

@@ -8,6 +8,7 @@ import { extname } from 'path';
 import { getStore, type DocumentPatch, type MeasurementChange, type NewMeasurement } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { readDocumentsOrWait, rereadDocument } from '../ingestion/document-reading.js';
+import { repairPageSizes } from '../ingestion/page-size-repair.js';
 import { getReadingJob, readLater } from '../ingestion/read-upload.js';
 import { getJobStatus } from '../ingestion/jobs.js';
 import { chooseModel } from '../llm/index.js';
@@ -310,10 +311,12 @@ export async function documentRoutes(app: HttpApp) {
     const doc = await store.documents.findFor(req.userId, id);
     if (!doc) return reply.status(404).send({ error: 'not found' });
 
-    const [fields, tags, pages, measurements, doctors] = await Promise.all([
+    // First, since the marks drawn on a page are fractions of its size: a page stored with a size that is not its picture's is measured
+    // again, once, and what was placed by the wrong size is placed again with it (`ingestion/page-size-repair.ts`).
+    const pages = await repairPageSizes(req.userId, await store.pages.listForDocument(req.userId, id));
+    const [fields, tags, measurements, doctors] = await Promise.all([
       store.fields.listForDocument(req.userId, id),
       store.tags.namesForDocument(req.userId, id),
-      store.pages.listForDocument(req.userId, id),
       store.measurements.listForDocument(req.userId, id),
       store.doctors.forDocument(req.userId, id),
     ]);

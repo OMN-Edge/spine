@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, type TrendName } from '../api';
 import ManageList from '../components/ManageList';
 import { useI18n } from '../i18n';
+import { tagName } from '../titles';
 
 type Tab = 'tags' | 'providers' | 'tests';
 
@@ -47,11 +48,11 @@ export default function Library() {
         ))}
       </nav>
 
-      {tab === 'tags' && (tags === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p> : (
+      {tab === 'tags' && (tags === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
         <ManageList
-          items={tags.map(x => ({ key: String(x.id), name: x.name, count: docs(x.document_count) }))}
+          items={tags.map(x => ({ key: String(x.id), name: x.name, label: tagName(x.name, t), count: docs(x.document_count) })).sort((a, b) => a.label.localeCompare(b.label))}
           filterLabel={t('Filter tags…')} empty={t('No tags yet. They are added as documents are read.')} removeLabel={t('Remove tag')}
-          removeWarning={item => t('Remove the tag "{name}" from every document? The documents stay. Share links that use this tag will share nothing.', { name: item.name })}
+          removeWarning={item => t('Remove the tag "{name}" from every document? The documents stay. Share links that use this tag will share nothing.', { name: item.label ?? item.name })}
           onRename={async (item, name) => {
             const { result } = await api.tags.rename(Number(item.key), name);
             load();
@@ -61,7 +62,7 @@ export default function Library() {
         />
       ))}
 
-      {tab === 'providers' && (providers === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p> : (
+      {tab === 'providers' && (providers === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
         <ManageList
           items={providers.map(x => ({ key: x.name, name: x.name, count: docs(x.document_count) }))}
           filterLabel={t('Filter providers…')} empty={t('No providers yet. They are read from documents.')} removeLabel={t('Clear provider')}
@@ -71,7 +72,7 @@ export default function Library() {
         />
       ))}
 
-      {tab === 'tests' && (tests === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p> : (
+      {tab === 'tests' && (tests === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
         <ManageList
           items={tests.map(x => ({ key: x.canonical, name: x.name, href: `/trends?name=${encodeURIComponent(x.canonical)}`, count: tn(x.count, '{n} value', '{n} values') }))}
           filterLabel={t('Filter tests…')} empty={t('No measurements yet')} removeLabel={t('Delete values')}

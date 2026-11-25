@@ -75,7 +75,7 @@ const clickText = async (label, within = 'button, a') => {
 const typeInto = async (sel, value) => { await p.waitForSelector(sel, { visible: true }); await p.focus(sel); await p.$eval(sel, el => { if ('select' in el) el.select(); }); await p.keyboard.press('Backspace'); await p.type(sel, value); };
 const CODE = `CHECK${Date.now().toString(36).toUpperCase().slice(-5)}`;
 const made = { customer: null, coupon: null };
-/** Goes to a page of the app by its address. A page loaded afresh opens with the records locked (the key is not kept across a load), so the master password is typed again. */
+/** Goes to a page of the app by its address. A page loaded afresh opens with the records locked (the key is not kept across a load), so the password is typed again. */
 const go = async route => {
   await p.goto(`http://localhost:${port}${route}`, { waitUntil: 'networkidle0' });
   if ((await text()).includes('Open your records')) {

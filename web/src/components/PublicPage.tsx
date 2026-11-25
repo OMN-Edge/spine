@@ -54,7 +54,7 @@ export function PublicPage({ options, children, rail = true }: { options: Public
           </nav>
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             {/* On a phone the language and the look are in the menu, so the name and Sign in keep their room. */}
-            <span className="hidden sm:contents"><LanguageSwitcher /><ThemeSwitcher /></span>
+            <span className="hidden sm:contents"><LanguageSwitcher list="screens" /><ThemeSwitcher /></span>
             <Link to="/login" className="border-b-[1.5px] border-ink px-1 py-1.5 text-sm font-medium hover:text-accent hover:border-accent">{t('Sign in')}</Link>
             <button
               type="button" onClick={() => setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-controls="public-menu"
@@ -72,7 +72,7 @@ export function PublicPage({ options, children, rail = true }: { options: Public
             <nav aria-label={t('Pages')} className="mx-auto flex max-w-6xl flex-col px-2 py-2 text-base sm:px-4">
               {links.map(l => <NavLink key={l.to} to={l.to} onClick={() => setMenuOpen(false)} className={navClass}>{l.label}</NavLink>)}
             </nav>
-            <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 pb-3 sm:hidden"><LanguageSwitcher /><ThemeSwitcher /></div>
+            <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 pb-3 sm:hidden"><LanguageSwitcher list="screens" /><ThemeSwitcher /></div>
           </div>
         )}
       </header>
@@ -92,7 +92,7 @@ export function PublicPage({ options, children, rail = true }: { options: Public
           <nav aria-label={t('About Spine')} className="flex flex-col gap-2">
             {links.map(l => <Link key={l.to} to={l.to} className="hover:text-ink hover:underline">{l.label}</Link>)}
             <Link to="/encryption" className="hover:text-ink hover:underline">{t('Encryption, in detail')}</Link>
-            <Link to="/security-checks" className="hover:text-ink hover:underline">{t('Security in every release')}</Link>
+            <Link to="/security-checks" className="hover:text-ink hover:underline">{t('Security checks, for specialists')}</Link>
           </nav>
           <nav aria-label={t('The rules')} className="flex flex-col gap-2">
             <Link to="/privacy" className="hover:text-ink hover:underline">{t('Privacy notice')}</Link>
@@ -119,14 +119,20 @@ export function PageIntro({ title, children }: { title: string; children?: React
   );
 }
 
-/** A section of a page: a heading, and text kept to a readable width. `id` makes it a place a link can point to. */
+/**
+ * A section of a page: a heading, and text kept to a readable width. `id` makes it a place a link can point to. On a wide screen the heading
+ * stands in the margin and the text beside it, as on a printed form, so the left column reads as the page's outline; `wide` (a table, a
+ * drawing) keeps the whole width under its heading.
+ */
 export function Section({ id, title, lead, children, wide = false }: { id?: string; title: string; lead?: ReactNode; children?: ReactNode; wide?: boolean }) {
   return (
     <section id={id} data-rail={title} className="scroll-mt-6 border-t border-ink/15">
-      <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16">
-        <h2 className="max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-[1.14] tracking-[-0.01em]">{title}</h2>
-        {lead && <p className="mt-4 max-w-2xl text-lg leading-relaxed text-ink/70">{lead}</p>}
-        {children && <div className={`mt-6 ${wide ? '' : 'max-w-2xl'}`}>{children}</div>}
+      <div className={`mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-16 ${wide ? '' : 'lg:grid lg:grid-cols-12 lg:gap-x-10'}`}>
+        <h2 className={`max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-[1.14] tracking-[-0.01em] ${wide ? '' : 'lg:col-span-4 lg:text-[1.9rem]'}`}>{title}</h2>
+        <div className={wide ? '' : 'lg:col-span-8'}>
+          {lead && <p className={`mt-4 max-w-2xl text-lg leading-relaxed text-ink/70 ${wide ? '' : 'lg:mt-1'}`}>{lead}</p>}
+          {children && <div className={`mt-6 ${wide ? '' : `max-w-2xl ${lead ? '' : 'lg:mt-1.5'}`}`}>{children}</div>}
+        </div>
       </div>
     </section>
   );
@@ -138,7 +144,7 @@ export function Closing({ options, title }: { options: PublicOptions; title: str
     <section className="border-t border-ink/15">
       <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 px-4 py-20 sm:px-6 lg:flex-row lg:items-end">
         <h2 className="max-w-xl font-display text-[clamp(2.1rem,4.2vw,3.2rem)] font-normal leading-[1.1] tracking-[-0.012em]">{title}</h2>
-        <Actions options={options} />
+        <Actions options={options} note={false} />
       </div>
     </section>
   );
@@ -160,7 +166,7 @@ export const BUTTON = 'rounded border-[1.5px] border-ink bg-ink px-6 py-3.5 font
 export const BUTTON_LINK = 'px-2 py-3.5 font-medium text-ink underline decoration-[1.5px] underline-offset-[6px] hover:text-accent disabled:opacity-50';
 
 /** Signing up or in, and the demo: the app itself with invented records, in this browser only, with no account. */
-export function Actions({ options, className = '' }: { options: PublicOptions; className?: string }) {
+export function Actions({ options, className = '', note = true }: { options: PublicOptions; className?: string; note?: boolean }) {
   const { t, lang } = useI18n();
   const open = options.registration !== 'operator';
   const asks = options.registration === 'approval';
@@ -185,7 +191,7 @@ export function Actions({ options, className = '' }: { options: PublicOptions; c
         {open && <Link to={signUp} className={outline}>{asks ? t('Ask for an account') : t('Create an account')}</Link>}
         {!open && <Link to="/login" className={outline}>{t('Sign in')}</Link>}
       </div>
-      <p className="mt-3 max-w-md text-sm leading-relaxed text-ink/60">{t('The demo opens the app with invented records, in this browser only: no account, and nothing is saved.')}</p>
+      {note && <p className="mt-3 max-w-md text-sm leading-relaxed text-ink/60">{t('Invented records, in this browser only. No account, nothing saved.')}</p>}
       {failed && <p role="alert" className="mt-2 text-sm text-red-700">{t('The demo could not start in this browser. Try again, or another browser.')}</p>}
     </div>
   );

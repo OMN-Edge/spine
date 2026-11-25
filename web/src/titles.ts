@@ -95,6 +95,16 @@ export function documentTitle(doc: Nameable, t: Translate = asWritten): string {
   return doc.provider ? `${type} · ${doc.provider}` : type;
 }
 
+/**
+ * A title as a list shows it: one printed in capitals ("REȚETĂ MEDICALĂ") in sentence case, so a list of them does not shout. The stored
+ * title is not changed; a short one (an acronym such as "RMN") is left as it is.
+ */
+export function listTitle(title: string, locale?: string): string {
+  if (title.length <= 4 || !/\p{Lu}/u.test(title) || /\p{Ll}/u.test(title)) return title;
+  const lower = title.toLocaleLowerCase(locale);
+  return lower.charAt(0).toLocaleUpperCase(locale) + lower.slice(1);
+}
+
 /** The line under a title: who, what and when, skipping what is unknown. */
 export function documentByline(doc: Nameable & { doc_date?: string | null }, t: Translate = asWritten, date: (iso: string) => string = iso => iso): string {
   return [doc.provider, doc.doc_type ? t(DOC_TYPE_NAMES[doc.doc_type] ?? doc.doc_type) : null, doc.doc_date ? date(doc.doc_date) : null]
@@ -114,6 +124,14 @@ export const STARTER_TAG_NAMES: Record<string, string> = {
 export function tagName(tag: string, t: (english: string) => string): string {
   const english = STARTER_TAG_NAMES[tag];
   return english ? t(english) : tag;
+}
+
+/**
+ * Tags as a list offers them: each under the name it is shown by and in that name's order. The value stays the stored name, which is what a
+ * document is filtered by, shared by and saved with: one tag has one name, whatever language its owner reads in.
+ */
+export function tagOptions(names: string[], t: (english: string) => string): Array<{ value: string; label: string }> {
+  return names.map(name => ({ value: name, label: tagName(name, t) })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 type Say = (english: string, values?: Record<string, string | number>) => string;

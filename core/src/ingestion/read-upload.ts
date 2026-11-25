@@ -1,7 +1,6 @@
 import { readsByModel } from '../file-kind.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
-import { llmConcurrency } from '../config.js';
 import { limiter } from '../concurrency.js';
 import { normaliseLicenseCode } from '../doctors.js';
 import { announceUploadLater } from '../chat/notices.js';
@@ -19,6 +18,10 @@ import { readDigitalSigners, readSignatures } from './signatures.js';
  * into documents, using the configured parser and nothing that depends on the grouping. Only when the owner confirms the grouping
  * are the fields, results, summaries and doctors read from each document's text, once, so a grouping that was fixed by hand is not
  * read several times. A document that still `needs_reading` is one this has not read yet (or whose pages changed since).
+ *
+ * A document the model was asked about twice and gave nothing for is given up on (`read_failure`, `document-reading.ts`): it stays unread, the
+ * screens say it could not be read and offer to read it again, and nothing here asks the model about it until the owner does (by reading it
+ * again, or by confirming the grouping again). A document the model could not be asked about is never given up on: it waits.
  */
 export interface ReadingJob {
   /** `waiting`: some documents could not be read because the model could not be asked; they are read by themselves later (`waiting`). */
@@ -49,8 +52,8 @@ export const isReadingUpload = (sourceFileId: string): boolean => jobs.get(sourc
 
 /**
  * Reads every document of the upload that still needs it and, if `confirm` (the owner has just confirmed the grouping, which the route has already recorded), embeds the documents and looks for their links when that is over:
- * each document appears in the timeline when it has been read, never before. A document the model could not read stays marked, so it can be read again; it
- * does not hold the others back. One it could not be asked about (a daily limit, an outage) is read again by itself later, and the
+ * each document appears in the timeline when it has been read, never before. A document the model could not read stays unread and says why, so it can be read again; it
+ * does not hold the others back. With `confirm` the documents given up on before are read too: the owner asked. One it could not be asked about (a daily limit, an outage) is read again by itself later, and the
  * job says `waiting` until then. Runs in the background; a restart stops it, and the next start continues (`resumeUnreadDocuments`).
  */
 export function startReadingUpload(userId: string, sourceFileId: string, confirm: boolean): ReadingJob {
@@ -94,25 +97,23 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
       const file = await store.sourceFiles.findFor(userId, sourceFileId);
       if (!file) throw new Error('the upload is gone');
       const docs = await store.documents.listFor(userId, { sourceFileId, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 });
-      const todo = docs.filter(d => d.needs_reading).sort((a, b) => a.page_start - b.page_start);
+      // What was given up on is read again only when the owner asks: a start-up, or a wait that ended, would ask the model the same thing for the same answer.
+      const todo = docs.filter(d => d.needs_reading && (confirm || !d.read_failure)).sort((a, b) => a.page_start - b.page_start);
       job.documents = todo.length;
 
-      // In groups of the model concurrency, so the progress moves and a stop between groups loses nothing.
-      const readIds: string[] = [];
-      let wait: unknown = null;
-      const step = Math.max(1, llmConcurrency());
-      for (let i = 0; i < todo.length; i += step) {
-        const group = todo.slice(i, i + step);
-        const outcome = await readDocumentsOrWait(userId, group.map(d => d.id));
-        group.forEach((d, k) => { if (outcome.read[k]) readIds.push(d.id); });
-        wait ??= outcome.wait;
-        job.read = i + group.length;
+      // As many at a time as the model concurrency, the next starting when one ends: the count moves by ones, and a document whose reading takes
+      // minutes holds back none of the others (in groups, every group waited for its slowest). Each is written as it is read, so a stop loses nothing.
+      const outcome = await readDocumentsOrWait(userId, todo.map(d => d.id), undefined, false, () => {
+        job.read += 1;
         job.progress = Math.round((job.read / Math.max(1, todo.length)) * 90);
-      }
+      });
+      const readIds = todo.filter((_, k) => outcome.read[k]).map(d => d.id);
+      const wait = outcome.wait;
       // Some could not be read because the model could not be asked: they are read by themselves later, and the owner's confirmation
       // stands (below), so what was read is shown and the rest appear when they are read. Not a failure: nothing is given up.
       const waiting = wait ? readLater(userId, sourceFileId, wait) : null;
-      if (todo.length > 0 && readIds.length === 0 && !waiting) throw new Error('the model could not read any of the documents');
+      // Nothing read, nothing waiting and nothing given up on: there was nothing to read in them (every page set aside), and the grouping is not confirmed over that.
+      if (todo.length > 0 && readIds.length === 0 && !waiting && outcome.unread.length === 0) throw new Error('the model could not read any of the documents');
 
       // Doctors named by a stamp or a signature: they belong to documents, so they are filed once the documents are read.
       job.step = 'reading signatures';
@@ -131,7 +132,7 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
       }
       modelAnswered(`read:${sourceFileId}`);
       job.status = 'done'; job.step = 'complete'; job.progress = 100; job.finished_at = new Date().toISOString();
-      logger.info('an upload was read', { sourceFileId, documents: todo.length, read: readIds.length });
+      logger.info('an upload was read', { sourceFileId, documents: todo.length, read: readIds.length, unread: outcome.unread.length });
       announceUploadLater(userId, sourceFileId, 'read');
     } catch (err) {
       logger.warn('reading an upload failed', { sourceFileId, error: describeError(err) });
@@ -159,7 +160,7 @@ export function readLater(userId: string, sourceFileId: string, err: unknown): M
 
 /**
  * Start-up: reads the documents that uploads whose grouping is confirmed still hold unread, for every account on this core, so a reading
- * that waited for the model, or was stopped by a closed page, goes on. A document the model refused stays unread and is tried again.
+ * that waited for the model, or was stopped by a closed page, goes on. A document given up on (`read_failure`) is not among them.
  */
 export async function resumeUnreadDocuments(): Promise<number> {
   const uploads = await getAccountsStore().maintenance.uploadsWithUnreadDocuments();

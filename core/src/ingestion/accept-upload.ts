@@ -75,7 +75,8 @@ export async function retryFailedUpload(userId: string, id: string): Promise<'st
 }
 
 export type UploadOutcome =
-  | { id: string; status: 'processing'; retried?: true }
+  /** `filename`: what the row is named by at once, before its first poll. */
+  | { id: string; status: 'processing'; retried?: true; filename?: string | null }
   | { skipped: true; reason: 'not_pdf' | 'photo_needs_ai' | 'too_large' | 'too_many'; filename: string | null }
   /** The demo's uploads are used up (`demo/limits.ts`). */
   | { skipped: true; reason: 'demo_limit'; filename: string | null }
@@ -87,6 +88,11 @@ export type UploadOutcome =
  */
 export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null }, options: { /** Kept but not read yet: the caller starts it (a zip's files, once all are saved). */ hold?: boolean } = {}): Promise<UploadOutcome> {
   const store = getStore();
+  // A file named as a PDF that is not one (cut short, damaged, or something else renamed) is refused, not read as text: the person meant a PDF.
+  if (/\.pdf$/i.test(file.filename ?? '') && detectFileKind(file.path) === null) {
+    fileSystem().rmSync(file.path);
+    return { skipped: true, reason: 'not_pdf', filename: file.filename };
+  }
   // A HEIC photo, a Word document or a text file is made into a JPEG or a PDF first; the file kept is the converted one,
   // the checksum stays that of what was sent so a repeat is still recognised.
   if (detectFileKind(file.path) === null) {
@@ -135,7 +141,7 @@ export async function acceptFile(userId: string, file: { id: string; path: strin
     chatConversationId: file.chatConversationId ?? null,
   });
   if (!options.hold) startIngestionJob(file.id, userId);
-  return { id: file.id, status: 'processing' };
+  return { id: file.id, status: 'processing', filename: file.filename };
 }
 
 /**

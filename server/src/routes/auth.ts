@@ -55,6 +55,8 @@ export const DEFAULT_GLOBAL_LOGIN_RATE_LIMIT: InstanceWideRateLimit = {
 export const SECOND_FACTOR_ATTEMPTS = 5;
 /** How long a correct password stays valid while the code is fetched from the phone. */
 export const PENDING_LOGIN_MS = 5 * 60 * 1000;
+/** Codes one pending login may be mailed after its first. */
+export const EMAIL_CODE_RESENDS = 3;
 
 export interface AuthRouteOptions {
   loginRateLimit?: PerSourceRateLimit;
@@ -226,6 +228,50 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded with second factor');
       return reply.send({ ok: true, email: user.email });
+    },
+  );
+
+  // Another code for a login that waits for the mailed one, for a message that did not come. The new code takes the old one's place (one hash is
+  // kept, so the old stops working) and its five minutes start again; the wrong tries so far stay counted. A login is mailed a few codes and
+  // no more, with a count of its own for each user beside that, so this is not a way to guess longer or to fill the owner's mailbox.
+  const resendLimiters = [
+    app.rateLimit(perSource),
+    windowLimiter(
+      { max: 2 * EMAIL_CODE_RESENDS, windowMs: TEN_MINUTES_MS },
+      req => (req.session as SessionData).pending?.userId ?? null,
+      'too many codes asked for, try again later',
+      'sign-in code resends',
+    ),
+  ];
+  app.post(
+    '/api/auth/login/resend-code',
+    { preHandler: resendLimiters },
+    async (req, reply) => {
+      const session = req.session as SessionData;
+      const pending = session.pending;
+      const expired = { error: 'sign in again', code: 'login_expired' };
+      if (!pending || !pending.emailCode || pending.expiresAt < Date.now()) {
+        delete session.pending;
+        return reply.status(401).send(expired);
+      }
+      const user = await getAccountsStore().users.findById(pending.userId);
+      if (!user || !maySignIn(user) || user.auth_version !== pending.authVersion) {
+        delete session.pending;
+        return reply.status(401).send(expired);
+      }
+      const resends = (pending.resends ?? 0) + 1;
+      if (resends > EMAIL_CODE_RESENDS) return reply.status(429).send({ error: 'too many codes for this sign-in, sign in again', code: 'too_many_codes' });
+
+      const code = newEmailCode();
+      try {
+        await getMailer().send(signInCodeMail(user, code));
+      } catch (err) {
+        req.log.error({ userId: user.id, err: err instanceof Error ? err.message : String(err) }, 'could not send the sign-in code');
+        return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
+      }
+      session.pending = { ...pending, expiresAt: Date.now() + PENDING_LOGIN_MS, emailCode: hashEmailCode(user.id, code), resends };
+      req.log.info({ ip: req.ip, userId: user.id, resends }, 'another sign-in code sent by email');
+      return reply.send({ ok: true });
     },
   );
 

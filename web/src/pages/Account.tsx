@@ -77,7 +77,7 @@ export default function Account() {
 
         <h2 id="security" className={heading}>{t('Sign-in and security')}</h2>
         <form onSubmit={submit} className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
-          <h3 className="font-medium text-gray-900 mb-1">{t('Change your master password')}</h3>
+          <h3 className="font-medium text-gray-900 mb-1">{t('Change your password')}</h3>
           <p className="text-sm text-gray-500 mb-4">{t('The one you sign in with and that opens your records.')}</p>
           <input type="password" placeholder={t('Current password')} autoComplete="current-password"
             value={current} onChange={e => setCurrent(e.target.value)} className={inputClass} />

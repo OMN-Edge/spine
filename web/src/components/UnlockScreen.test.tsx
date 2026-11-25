@@ -14,9 +14,9 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#3
 const draw = () => text(renderToStaticMarkup(<MemoryRouter><UnlockScreen opened={() => undefined} signOut={() => undefined} /></MemoryRouter>));
 
 describe('the unlock screen', () => {
-  it('asks for the master password when nothing failed', () => {
+  it('asks for the password when nothing failed', () => {
     vaultState.forgetOpenFailure();
-    expect(draw()).toContain('Type your master password');
+    expect(draw()).toContain('Type your password');
   });
 
   it('says the records did not open, not that the password is wrong, when the core failed after the key was accepted', async () => {
@@ -29,7 +29,7 @@ describe('the unlock screen', () => {
     expect(shown).toContain('Copy details for support');
     expect(shown).toContain('What is copied');
     expect(shown).toContain('Failed at: records');
-    expect(shown).not.toContain('Type your master password');
+    expect(shown).not.toContain('Type your password');
     vaultState.forgetOpenFailure();
   });
 

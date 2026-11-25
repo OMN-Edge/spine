@@ -5,11 +5,11 @@ import SpineLog, { type VertebraState } from '../components/SpineLog';
 import { failureKind } from 'spine-core/failure-kind';
 import { documentTitle, pageRef } from '../titles';
 import { documentToOpen } from '../scan/open-when-read';
-import { documentIsReady } from '../processing';
+import { awaitsReading, couldNotBeRead, documentIsReady, UNREAD_REASON, unreadReason } from '../processing';
 import { batchSummary, isBatch } from '../batch';
 import { whereTo } from '../components/aiTarget';
 import DeleteUpload from '../components/DeleteUpload';
-import ModelWaitNote from '../components/ModelWaitNote';
+import ModelWaitNote, { MorePages } from '../components/ModelWaitNote';
 import { routeFiles } from '../scan/route';
 import { msg, useI18n } from '../i18n';
 import { useListTitles } from '../useListTitles';
@@ -17,7 +17,8 @@ import { useFormat } from '../format';
 import type { I18n } from '../i18n';
 import { useAuth } from '../auth';
 import GuideTip from '../components/GuideTip';
-import { requestUpgrade } from '../billing';
+import { requestUpgrade, useBilling } from '../billing';
+import { readingEstimate } from '../reading-estimate';
 import KeepOpen from '../components/KeepOpen';
 
 export interface UploadResult {
@@ -68,6 +69,10 @@ interface JobState {
   error?: string;
   /** What the upload became. Empty until it has been read. */
   documents: UploadDocument[];
+  /** The file's name as it was chosen; none for a row whose name is not known yet. */
+  name?: string | null;
+  /** How many pages it has, once that is known. */
+  pages?: number | null;
   /** When it was uploaded; absent for a row added in this visit. */
   uploadedAt?: string;
   /** Documents set aside by hiding all their pages: not listed, but the card says so. */
@@ -93,6 +98,8 @@ export function fromHistory(upload: UploadSummary): JobState {
     step: upload.status === 'done' ? 'done' : upload.status === 'error' ? 'failed' : 'processing',
     error: upload.error_message ?? undefined,
     documents: upload.documents,
+    name: upload.original_filename ?? null,
+    pages: upload.page_count ?? null,
     uploadedAt: upload.uploaded_at,
     hiddenDocuments: upload.hidden_documents ?? 0,
     groupingConfirmed: upload.grouping_confirmed ?? true,
@@ -103,45 +110,46 @@ export function fromHistory(upload: UploadSummary): JobState {
   };
 }
 
-const STATE: Record<string, VertebraState> = { done: 'done', error: 'error', duplicate: 'duplicate' };
-
-const CHIP: Record<string, string> = {
-  done: 'bg-green-100 text-green-700',
-  error: 'bg-red-100 text-red-700',
-  duplicate: 'bg-gray-100 text-gray-500',
-};
+/** The rail's mark for a row: still moving, finished, failed or already held. */
+const RAIL: Record<RowState, VertebraState> = { preparing: 'working', reading: 'working', waiting: 'working', check: 'done', unread: 'done', read: 'done', empty: 'done', failed: 'error', duplicate: 'duplicate' };
 
 /** The document with its title in the reader's language where there is one, else its own. */
 const titled = <D extends { title: string | null }>(doc: D, titleOf?: (d: D) => string | null | undefined): D => ({ ...doc, title: titleOf?.(doc) ?? doc.title });
 
 /**
- * A row is named by the documents its upload produced, never by the file name. Until
- * then there is no title to show, so the row says what is happening instead.
+ * A photo's file name says nothing ("IMG_2041.jpg"), nor does the name the photos of a scan are kept under ("scan 2026-11-25 p1 (2 photos).pdf",
+ * `accept-upload.ts`): such an upload is named by its first document once it has one.
  */
-function heading(job: JobState, i18n: I18n, titleOf?: (d: JobState['documents'][number]) => string | null | undefined): string {
-  const { t, tn } = i18n;
-  if (job.documents.length > 1) return tn(job.documents.length, '{n} document', '{n} documents');
-  if (job.documents.length === 1) return documentTitle(titled(job.documents[0], titleOf), t);
-  if (job.status === 'error') return t('Could not read this upload');
-  if (job.status === 'duplicate') return t('Already in your archive');
-  if (job.status === 'done') return job.hiddenDocuments ? t('All documents hidden') : t('No documents found');
-  return t('Reading document…');
+const PHOTO_NAME = /\.(jpe?g|png|heic|heif|webp)$|\(\d+ photos\)\.pdf$/i;
+
+/** The row is named by the file the person chose, always; a scan, which has no name of its own, by its first document. */
+export function rowName(job: JobState, t: I18n['t'], titleOf?: (d: JobState['documents'][number]) => string | null | undefined): string {
+  if (job.name && !PHOTO_NAME.test(job.name)) return job.name;
+  if (job.documents.length > 0) return documentTitle(titled(job.documents[0], titleOf), t);
+  return job.name || t('A file');
+}
+
+/** What the file holds, as far as it is known: its pages, then its documents and those set aside. */
+function holds(job: JobState, { t, tn }: I18n): string {
+  return [
+    job.pages ? tn(job.pages, '{n} page', '{n} pages') : null,
+    job.documents.length > 0 ? tn(job.documents.length, '{n} document', '{n} documents') : null,
+    job.hiddenDocuments ? t('{n} hidden', { n: job.hiddenDocuments }) : null,
+  ].filter(Boolean).join(', ');
 }
 
 /** What a person is told about a failed upload: what happened and what to do, never the technical message. */
 const FAILURE_TEXT = {
   reading_off: msg('Photos cannot be read here, because reading them with AI is switched off. A PDF with text in it works.'),
+  damaged: msg('The file is damaged or is not a PDF.'),
   limit: msg('The limit on reading for today has been reached. Try again tomorrow.'),
   plan: msg('This is not part of your plan. See the plans on your account page.'),
   allowance: msg('The AI reading in your plan is used up for now. It starts again next month, or you can upgrade on your account page.'),
+  trial_allowance: msg('You have used the trial’s pages. They do not start again: choose a plan to add more.'),
+  fair_use: msg('Reading is paused on this account. This file is kept. Write to us and we will look at it.'),
   service: msg('The reading service could not be reached. Try again in a moment.'),
   other: msg('This upload could not be read. Try again in a moment.'),
 } as const;
-
-const STATUS_NAME: Record<string, string> = { done: msg('done'), error: msg('error'), duplicate: msg('duplicate'), processing: msg('processing'), pending: msg('pending') };
-
-/** How many documents an upload lists on its card before "Show all". */
-const LISTED_DOCUMENTS = 5;
 
 /** The pages of a document, or nothing for one of a single page, which "page 1" says nothing about. */
 const pagesOf = (doc: UploadDocument, t: I18n['t']) =>
@@ -153,87 +161,120 @@ export const needsGrouping = (job: JobState): boolean =>
 
 /** Its documents are being read, or wait to be (the grouping is confirmed and some are not read yet): the upload is not done until they are, whatever else the server's status says of its pages. */
 export const beingRead = (job: JobState): boolean =>
-  job.status === 'done' && job.groupingConfirmed !== false && (!!job.reading || job.documents.some(d => d.needs_reading));
-const shownStatus = (job: JobState): string => (beingRead(job) ? 'processing' : job.status);
+  job.status === 'done' && job.groupingConfirmed !== false && (!!job.reading || job.documents.some(awaitsReading));
+/** Its documents that were asked about and could not be read: they say so, and the row offers to read them again. */
+export const leftUnread = (job: JobState): UploadDocument[] =>
+  job.status === 'done' && job.groupingConfirmed !== false && !job.reading ? job.documents.filter(couldNotBeRead) : [];
+/** Where an upload stands, as one of the few states a person needs; the pipeline's own steps (`job.step`) stay for the log. */
+export type RowState = 'preparing' | 'check' | 'reading' | 'waiting' | 'unread' | 'read' | 'empty' | 'failed' | 'duplicate';
+
+export function rowState(job: JobState): RowState {
+  if (job.status === 'error') return 'failed';
+  if (job.status === 'duplicate') return 'duplicate';
+  // An upload whose pages could not be prepared for want of the model is `pending` and waits: it says what for, not "Being prepared…".
+  if (job.waiting) return 'waiting';
+  if (job.status !== 'done') return 'preparing';
+  if (needsGrouping(job)) return 'check';
+  if (job.reading || job.documents.some(awaitsReading)) return 'reading';
+  if (leftUnread(job).length > 0) return 'unread';
+  return job.documents.length > 0 ? 'read' : 'empty';
+}
+
+/** The state in words, for the row and for the rail's label. */
+function stateText(job: JobState, { t }: I18n): string {
+  switch (rowState(job)) {
+    case 'preparing': return t('Being prepared…');
+    case 'check': return t('Waiting for you to check the grouping');
+    case 'reading': return job.readingProgress && job.readingProgress.documents > 1 ? t('Being read… {read} of {n}', { read: job.readingProgress.read, n: job.readingProgress.documents }) : t('Being read…');
+    case 'waiting': return t('Waiting');
+    case 'unread': return t('Could not be read');
+    case 'read': return t('Read');
+    case 'empty': return job.hiddenDocuments ? t('All documents hidden') : t('No documents found');
+    case 'failed': return t('Could not be read');
+    case 'duplicate': return t('Already in your archive');
+  }
+}
+
 /** The bar of a row being read says how many of its documents are read; otherwise the server's progress. */
 const shownProgress = (job: JobState): number =>
-  beingRead(job) && job.readingProgress && job.readingProgress.documents > 0 ? Math.round((job.readingProgress.read / job.readingProgress.documents) * 100) : job.progress;
+  rowState(job) === 'reading' && job.readingProgress && job.readingProgress.documents > 0 ? Math.round((job.readingProgress.read / job.readingProgress.documents) * 100) : job.progress;
 
-function UploadRow({ job, anchor, onRetry, onDeleted }: { job: JobState; /** The first upload waiting for its grouping: where the Get started list leads. */ anchor?: boolean; onRetry: () => void; onDeleted: () => void }) {
+export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted }: { job: JobState; /** The account is on its trial, whose pages do not start again next month. */ trial: boolean; /** The first upload waiting for its grouping: where the Get started list leads. */ anchor?: boolean; onRetry: () => void; onReadAgain: () => void; onDeleted: () => void }) {
   const i18n = useI18n();
   const format = useFormat();
   const { t, tn } = i18n;
-  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState(false);
   const { titleOf } = useListTitles(job.documents.map(d => d.id), false);
-  const listed = showAll ? job.documents : job.documents.slice(0, LISTED_DOCUMENTS);
-  const unlisted = job.documents.length - listed.length;
+  const state = rowState(job);
+  const unread = leftUnread(job);
+  // Its documents are listed once they can be opened: before that the count says what there is, and no row lists "Being read…" over and over.
+  const listable = state === 'read' || state === 'unread';
+  const kind = failureKind(job.error);
+  const second = [holds(job, i18n), job.uploadedAt ? t('uploaded {date}', { date: format.date(job.uploadedAt) }) : null].filter(Boolean).join(', ');
   return (
-    <div id={anchor ? 'grouping' : undefined} className="bg-white border border-gray-200 rounded-lg px-4 py-3 scroll-mt-24">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-gray-900 truncate">{heading(job, i18n, titleOf)}</p>
-        <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full font-medium ${CHIP[shownStatus(job)] ?? 'bg-brand-100 text-brand-700'}`}>
-          {t(STATUS_NAME[shownStatus(job)] ?? shownStatus(job))}
-        </span>
-      </div>
-      {(job.documents.length > 0 || !!job.hiddenDocuments) && (
-        <p className="text-xs text-gray-400 mt-0.5">
-          {job.uploadedAt && <>{t('Uploaded {date}', { date: format.date(job.uploadedAt) })} · </>}
-          {job.documents.length > 0 && <>{tn(job.documents.length, '{n} document', '{n} documents')}</>}
-          {job.documents.length === 1 && pagesOf(job.documents[0], t) && <> · {pagesOf(job.documents[0], t)}</>}
-          {!!job.hiddenDocuments && <>{job.documents.length > 0 && ' · '}{t('{n} hidden', { n: job.hiddenDocuments })}</>}
-        </p>
-      )}
-      {job.documents.length > 1 && (
-        <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2">
-          {listed.map(doc => (
-            <li key={doc.id} className="flex items-baseline justify-between gap-3 text-xs">
-              <span className="min-w-0 truncate text-gray-700">
-                {documentTitle(titled(doc, titleOf), t)}{pagesOf(doc, t) && <span className="text-gray-400"> · {pagesOf(doc, t)}</span>}
-              </span>
-              {documentIsReady(doc, job)
-                ? <Link to={`/documents/${doc.id}`} className="shrink-0 text-brand-600 hover:underline">{t('View document')}</Link>
-                : <span className="shrink-0 text-gray-400" aria-disabled="true">{t('Being read…')}</span>}
-            </li>
-          ))}
-          {job.documents.length > LISTED_DOCUMENTS && (
-            <li>
-              <button type="button" onClick={() => setShowAll(v => !v)} className="text-xs text-gray-500 hover:text-gray-700 hover:underline">
-                {showAll ? t('Show fewer') : t('Show all {n} documents ({more} more)', { n: job.documents.length, more: unlisted })}
-              </button>
-            </li>
-          )}
-        </ul>
-      )}
-      {job.status === 'done' && job.reading && <p role="status" className="mt-1 text-xs text-gray-400">{job.readingProgress && job.readingProgress.documents > 1 ? t('Reading documents: {read} of {n}', { read: job.readingProgress.read, n: job.readingProgress.documents }) : t('Reading document…')}</p>}
-      {needsGrouping(job) && (
+    <div id={anchor ? 'grouping' : `upload-${job.key}`} className="bg-white border border-gray-200 rounded-lg px-4 py-3 scroll-mt-24">
+      <p className="text-sm font-medium text-gray-900 truncate">{rowName(job, t, titleOf)}</p>
+      {second && <p className="text-xs text-gray-500 mt-0.5">{second.charAt(0).toUpperCase() + second.slice(1)}</p>}
+
+      {/* One state, in words. The ones with something to say or do say it in a box. */}
+      {state === 'check' ? (
         <div role="status" className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-          <span>{t('Check how the pages were grouped. These documents stay out of your timeline, search and shares until you confirm it.')}</span>
+          <span><strong className="font-semibold">{stateText(job, i18n)}.</strong> {t('These stay out of your timeline until you confirm how the pages are grouped.')}</span>
           <Link to={`/uploads/${job.fileId}`} className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Check the grouping')}</Link>
         </div>
-      )}
-      {job.waiting && <ModelWaitNote waiting={job.waiting} className="mt-2" />}
-      {job.documents.length === 0 && !job.waiting && <p className="text-xs text-gray-400 mt-0.5">{job.step}</p>}
-      {job.status === 'error' && (
-        <p className="text-xs text-red-500 mt-1">
-          {t(FAILURE_TEXT[failureKind(job.error)])}
+      ) : state === 'waiting' && job.waiting ? (
+        <ModelWaitNote waiting={job.waiting} className="mt-2" />
+      ) : state === 'unread' ? (
+        <div role="status" className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {job.documents.length === 1 ? t('This document could not be read.') : tn(unread.length, '{n} document could not be read.', '{n} documents could not be read.')}{' '}
+            {t(UNREAD_REASON[unreadReason(unread)])}
+          </span>
+          <button type="button" onClick={onReadAgain} className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Read again')}</button>
+        </div>
+      ) : state === 'failed' ? (
+        <p role="status" className="mt-1 text-xs text-red-700">
+          <span className="font-medium">{stateText(job, i18n)}:</span> {t(FAILURE_TEXT[kind === 'allowance' && trial ? 'trial_allowance' : kind])}
           {/* A plan that keeps no more pages, or whose reading is used up: the plan that gives more, and what it costs now, in one press. */}
-          {(failureKind(job.error) === 'plan' || failureKind(job.error) === 'allowance') && <> <button type="button" onClick={() => requestUpgrade({ need: failureKind(job.error) === 'plan' ? 'pages' : 'reading' })} className="font-medium underline">{t('See the plan that gives more')}</button></>}
+          {(kind === 'plan' || kind === 'allowance') && <> <button type="button" onClick={() => requestUpgrade({ need: kind === 'plan' ? 'pages' : 'reading' })} className="font-medium underline">{t('See the plan that gives more')}</button></>}
         </p>
+      ) : (
+        <p role="status" className="mt-1 text-xs text-gray-600">{stateText(job, i18n)}</p>
       )}
-      {(job.documents.length > 0 || !!job.hiddenDocuments || job.status === 'done' || job.status === 'error' || !!job.waiting) && (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          {job.status === 'error' && (
-            <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{t('Try again')}</button>
+
+      {listable && job.documents.length > 1 && (
+        <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="mt-2 text-xs text-brand-600 hover:underline">
+            {open ? t('Hide the documents') : t('Show the {n} documents', { n: job.documents.length })}
+          </button>
+          {open && (
+            <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2">
+              {job.documents.map(doc => (
+                <li key={doc.id} className="flex items-baseline justify-between gap-3 text-xs">
+                  <span className="min-w-0 truncate text-gray-700">
+                    {documentTitle(titled(doc, titleOf), t)}{pagesOf(doc, t) && <span className="text-gray-500"> · {pagesOf(doc, t)}</span>}
+                  </span>
+                  {documentIsReady(doc, job)
+                    ? <Link to={`/documents/${doc.id}`} className="shrink-0 text-brand-600 hover:underline">{t('View document')}</Link>
+                    : <span className="shrink-0 text-amber-700">{t('Could not be read')}</span>}
+                </li>
+              ))}
+            </ul>
           )}
-          {job.documents.length === 1 && (documentIsReady(job.documents[0], job)
-            ? <Link to={`/documents/${job.documents[0].id}`} className="text-brand-600 hover:underline">{t('View document')}</Link>
-            : <span className="text-gray-400" aria-disabled="true">{t('Being read…')}</span>)}
-          {(job.documents.length > 0 || !!job.hiddenDocuments) && (
+        </>
+      )}
+
+      {state !== 'preparing' && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          {state === 'failed' && <button type="button" onClick={onRetry} className="text-brand-600 hover:underline">{t('Try again')}</button>}
+          {listable && job.documents.length === 1 && documentIsReady(job.documents[0], job) && (
+            <Link to={`/documents/${job.documents[0].id}`} className="text-brand-600 hover:underline">{t('View document')}</Link>
+          )}
+          {/* One way to the grouping page: the filled button while the check is waited for, this quiet link otherwise. */}
+          {state !== 'check' && (job.documents.length > 0 || !!job.hiddenDocuments) && (
             <Link to={`/uploads/${job.fileId}`} className="text-brand-600 hover:underline">{t('Pages and grouping')}</Link>
           )}
-          {(job.status === 'done' || job.status === 'error' || !!job.waiting) && (
-            <DeleteUpload fileId={job.fileId} documents={job.documents.length} onDeleted={onDeleted} />
-          )}
+          {state !== 'reading' && state !== 'duplicate' && <DeleteUpload fileId={job.fileId} documents={job.documents.length} onDeleted={onDeleted} />}
         </div>
       )}
     </div>
@@ -279,6 +320,10 @@ export default function Upload() {
   const countOwn = useCallback(() => { if (demo) api.sourceFiles.list().then(list => setOwnUploads(list.filter(u => !u.sample).length)).catch(() => {}); }, [demo]);
   useEffect(countOwn, [countOwn]);
   const [dragging, setDragging] = useState(false);
+  const billing = useBilling();
+  const trial = !!billing?.enabled && billing.ai?.period === 'trial';
+  // Nothing left to read with: said before a file is chosen, not only after it waits.
+  const noPagesLeft = !demo && readingEstimate(billing, 1)?.left === 0;
   const [jobs, setJobs] = useState<JobState[]>([]);
   // Files just chosen, and whether they are still being kept on this device: the bar that asks to keep Spine open until they are saved (`KeepOpen`).
   const [chosen, setChosen] = useState<{ files: number; keeping: boolean }>({ files: 0, keeping: false });
@@ -322,7 +367,7 @@ export default function Upload() {
     const interval = setInterval(async () => {
       try {
         const s = await api.sourceFiles.status(fileId);
-        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null });
+        update(key, { status: s.status, progress: s.progress, step: s.step, error: s.error, documents: s.documents ?? [], ...(s.page_count ? { pages: s.page_count } : {}), ...(s.original_filename ? { name: s.original_filename } : {}), groupingConfirmed: s.grouping_confirmed ?? true, reading: !!s.reading, readingProgress: s.reading_progress ?? null, waiting: s.waiting ?? null });
         // Followed until the documents have been read too, so a grouping confirmed by that is not left asking; and while it waits for the
         // reading service, so the row changes when that is over.
         const open = openWhenRead.current === fileId ? documentToOpen(s) : null;
@@ -345,6 +390,17 @@ export default function Upload() {
     }
   }, [pollStatus, update, t]);
 
+  // "Read again" for the documents of an upload that could not be read: they go back to being read, and the row is followed until that ends.
+  const readAgain = useCallback(async (job: JobState) => {
+    try {
+      await api.sourceFiles.readAgain(job.fileId);
+      update(job.key, { reading: true, documents: job.documents.map(d => (d.read_failure ? { ...d, read_failure: null } : d)) });
+    } catch {
+      // Refused (it is being read already, or is gone): the row says what is true at the next look.
+    }
+    pollStatus(job.key, job.fileId);
+  }, [pollStatus, update]);
+
   // The full history: every upload stays here, named by what it became, so its pages can
   // be regrouped later. Uploads still in progress pick up where they are.
   useEffect(() => {
@@ -352,7 +408,8 @@ export default function Upload() {
       .then(history => {
         setJobs(prev => {
           const known = new Set(prev.map(j => j.fileId));
-          return [...prev, ...history.filter(u => !known.has(u.id)).map(fromHistory)];
+          // In the demo the sample records are not the visitor's uploads: the page is the consent, the place to drop a file, and their own files.
+          return [...prev, ...history.filter(u => !known.has(u.id) && !(demo && u.sample)).map(fromHistory)];
         });
         for (const upload of history) {
           // One waiting for its grouping may be being read right now (a one-page upload), so it is followed until that ends.
@@ -373,12 +430,15 @@ export default function Upload() {
 
     followed.forEach((r, i) => {
       const key = `${Date.now()}-${i}`;
-      newJobs.push({ key, fileId: r.id!, status: 'processing', progress: 0, step: 'queued', documents: [] });
+      newJobs.push({ key, fileId: r.id!, status: 'processing', progress: 0, step: 'queued', documents: [], name: r.filename ?? null });
       pollStatus(key, r.id!);
     });
 
     if (replace) setBatchKeys(newJobs.map(j => j.key));
     setJobs(prev => [...newJobs.reverse(), ...prev]);
+    // On a phone the rows are under the place to drop a file: the newest is brought into view, so what was chosen is seen to arrive.
+    const newest = newJobs[0];
+    if (newest) requestAnimationFrame(() => document.getElementById(`upload-${newest.key}`)?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
     countOwn();
   }, [pollStatus, t, countOwn]);
 
@@ -412,10 +472,16 @@ export default function Upload() {
     <div className="max-w-2xl mx-auto">
       <h1 className="mb-6 font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Upload')}</h1>
 
-      {!demo && <KeepOpen files={chosen.files} keeping={chosen.keeping} />}
+      {!demo && <KeepOpen files={chosen.files} keeping={chosen.keeping} settled={batchKeys.length > 0 && jobs.filter(j => batchKeys.includes(j.key)).every(j => !['preparing', 'reading'].includes(rowState(j)))} />}
       {demo && demoUploads && <DemoUploadNotice limits={demoUploads} used={ownUploads} agreed={demoAgreed} agree={agreeDemo} />}
       {!(demo && (!demoAgreed || (demoUploads && ownUploads >= demoUploads.uploads))) && (<>
 
+      {noPagesLeft && (
+        <p role="status" className="mb-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-900">
+          {t('You have no pages left to read. A file you add is kept, and is read when you have pages.')}{' '}
+          <MorePages billing={billing} className="font-medium underline" />
+        </p>
+      )}
       {/* On a phone the camera is the way in: Scan finds the page, straightens it and saves the pages as one document. Where photos cannot be read there is no such button. */}
       {!demo && photos?.enabled && (
         <Link to="/scan" className="mb-3 flex w-full items-center justify-center gap-2 rounded bg-brand-600 px-4 py-3 font-medium text-white hover:bg-brand-700 sm:hidden">
@@ -438,10 +504,14 @@ export default function Upload() {
           <span className="hidden sm:inline">{photos?.enabled ? t('Drag & drop PDFs, Word files, photos or a zip here') : t('Drag & drop PDFs, Word files or a zip here')}</span>
           <span className="sm:hidden">{photos?.enabled ? t('Tap to choose PDFs, Word files or photos') : t('Tap to choose PDFs or Word files')}</span>
         </p>
-        <p className="hidden text-sm text-gray-400 sm:block">{t('or click to browse')} — {t('up to 200 MB per file')}</p>
+        {/* The click is the zone's own: the button is what a keyboard reaches, and what says a file can be chosen and not only dragged. */}
+        <div className="hidden sm:block">
+          <button type="button" className="rounded border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-50">{t('Choose files')}</button>
+          <p className="mt-2 text-sm text-gray-500">{t('Up to 200 MB a file.')}</p>
+        </div>
         {photos?.onDevice
-          ? <p className="text-xs text-gray-400 mt-2">{t('A photo goes to Scan to be straightened, and is read on this device: nothing of it is sent to a model.')}</p>
-          : photos?.enabled && photos.where && <p className="text-xs text-gray-400 mt-2">{t('A photo is read by an AI model, through a relay that keeps nothing. A PDF with a text layer sends no image.')}</p>}
+          ? <p className="text-xs text-gray-500 mt-2">{t('A photo goes to Scan to be straightened, and is read on this device: nothing of it is sent to a model.')}</p>
+          : photos?.enabled && photos.where && <p className="text-xs text-gray-500 mt-2">{t('A photo is read by an AI model, through a relay that keeps nothing. A PDF with a text layer sends no image.')}</p>}
         <input
           ref={fileRef}
           type="file"
@@ -515,7 +585,7 @@ export default function Upload() {
       {jobs.some(needsGrouping) && (
         <div className="mt-8">
           <GuideTip tip="tip.grouping" topic="grouping">
-            {t('One file often holds several documents. Spine has guessed where each one starts and ends: look at the grouping, fix what is wrong, and confirm it. Only then are the documents read and added to your timeline.')}
+            {t('One file often holds several documents. Spine has guessed where each one starts and ends: look at the grouping and fix what is wrong.')}
           </GuideTip>
         </div>
       )}
@@ -543,10 +613,10 @@ export default function Upload() {
           <SpineLog
             items={jobs.map(job => ({
               id: job.key,
-              state: STATE[shownStatus(job)] ?? 'working',
+              state: RAIL[rowState(job)],
               progress: shownProgress(job),
-              label: `${heading(job, i18n)}: ${t(STATUS_NAME[shownStatus(job)] ?? shownStatus(job))}`,
-              children: <UploadRow job={job} anchor={job.key === firstWaiting?.key} onRetry={() => retry(job)} onDeleted={() => setJobs(prev => prev.filter(j => j.fileId !== job.fileId))} />,
+              label: `${rowName(job, t)}: ${stateText(job, i18n)}`,
+              children: <UploadRow job={job} trial={trial} anchor={job.key === firstWaiting?.key} onRetry={() => retry(job)} onReadAgain={() => readAgain(job)} onDeleted={() => setJobs(prev => prev.filter(j => j.fileId !== job.fileId))} />,
             }))}
           />
         </div>

@@ -31,7 +31,7 @@ export default function Reminders() {
     try { await fn(); } catch (err) { setNotice(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
     await load();
   };
-  if (!rows) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (!rows) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
 
   const of = (status: Reminder['status']) => rows.filter(r => r.status === status);
   const editing = (r: Reminder) => draft[r.id] ?? { text: r.text, due_on: r.due_on };

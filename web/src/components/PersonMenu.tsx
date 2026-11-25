@@ -45,7 +45,7 @@ export default function PersonMenu({ people }: { people: People }) {
           <circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" />
         </svg>
         <span className="truncate font-medium text-gray-900">{current ? personLabel(current.name, t) : t('People')}</span>
-        <span aria-hidden className="text-gray-400 text-xs">▾</span>
+        <span aria-hidden className="text-gray-500 text-xs">▾</span>
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-50 mt-1 w-64 rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg">

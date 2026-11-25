@@ -339,7 +339,7 @@ function buildTools(shared: boolean) {
     return found ? budget.take(helpText(found)) : `No topic "${topic}". The topics are: ${HELP_TOPICS.map(t => t.id).join(', ')}.`;
   }, {
     name: 'explain_spine',
-    description: `How Spine itself works, as the app explains it: use it when the person asks about the app (how to add, group, check or share documents, privacy, the master password, what you can do, where results, doctors, connected documents, episodes and the library come from), not about their records. Answer from it in your own words, citing nothing. Topics: ${HELP_TOPICS.map(t => `${t.id} (${t.question})`).join('; ')}.`,
+    description: `How Spine itself works, as the app explains it: use it when the person asks about the app (how to add, group, check or share documents, privacy, the password, what you can do, where results, doctors, connected documents, episodes and the library come from), not about their records. Answer from it in your own words, citing nothing. Topics: ${HELP_TOPICS.map(t => `${t.id} (${t.question})`).join('; ')}.`,
     schema: z.object({ topic: z.enum(HELP_TOPICS.map(t => t.id) as [string, ...string[]]) }),
   });
 

@@ -34,7 +34,7 @@ Nothing below was read by the application; it is here because it is what would b
 | **Metadata** | `page_number`, `coordinates` (points, with the system size), `filename`, `filetype`, `languages` (detected), `parent_id` (a title and what sits under it), `text_as_html` and `table` structure for `Table` in the layout strategies, `link_urls`/`link_texts`, `emphasized_text_contents`, `detection_class_prob` | Only page number and coordinates were read. |
 | **`hi_res` strategy** | A layout-detection model (YOLOX or similar) and table-structure recognition, with OCR on image regions | Needs torch and the detection model, about 1.7 GB; never installed (`unstructured_inference` was installed with `--no-deps` for the `fast` path). |
 | **`ocr_only` strategy** | Tesseract over every page | Local OCR is run page by page by `parser/ocr.ts` instead, so a text page is never OCR'd. |
-| **Chunking** | `chunk_by_title`, `chunk_by_character`, by-similarity | Not used. Documents are chunked by `SPINE_LLM_CONTEXT_CHARS`. |
+| **Chunking** | `chunk_by_title`, `chunk_by_character`, by-similarity | Not used. Long documents are read in parts of whole pages (`ingestion/document-reading.ts`). |
 | **Other formats** | DOCX, HTML, email, images, XLSX, PPTX and more through other `partition_*` functions | Not used. DOCX, TXT and HEIC are converted on arrival by `ingestion/convert.ts`. |
 | **Table cells** | `Table` elements with rows and columns | Only in `hi_res`. Lab results are read from text by the model into `measurements`. |
 

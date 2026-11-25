@@ -6,10 +6,12 @@ import { OutputParserException } from '@langchain/core/output_parsers';
 import { z } from 'zod';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { ContinuationResult, ExtractionResult } from '../types.js';
-import { buildContinuationPrompt, buildChatPrompt, buildExtractionPrompt, buildGroupingPrompt, buildLinkingPrompt, buildPageReadingPrompt, buildStampReadingPrompt, buildTranslationPrompt } from './prompts.js';
+import { buildContinuationPrompt, buildChatPrompt, buildExtractionPrompt, buildGroupingPrompt, buildLinkingPrompt, buildPageReadingPrompt, buildStampReadingPrompt, buildSummaryPrompt, buildTranslationPrompt } from './prompts.js';
 import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
 import { TASK_SCHEMAS, type LlmTask, type TaskClients } from './tasks.js';
+import { answerAllowance, ranAway } from './answer-room.js';
 import {
+  AnswerCutError,
   CONTINUATION_FALLBACK,
   EXTRACTION_FALLBACK,
   type CallMeta,
@@ -40,6 +42,8 @@ async function invokeValidated<T>(
   prompt: BaseLanguageModelInput,
   schema: z.ZodType<T>,
   meta?: CallMeta,
+  /** What to throw for an answer cut at its token cap, given the length of its longest piece of text (null: not said). Without it a cut answer is no answer, as any unusable one. */
+  cutAs?: (longest: number | null) => Error,
 ): Promise<T | null> {
   let raw: unknown;
   for (let attempt = 1; ; attempt++) {
@@ -55,7 +59,9 @@ async function invokeValidated<T>(
       if (!(err instanceof OutputParserException)) throw err;
       // A reply that ended at its token cap is cut off, and the same ask is cut off at the same place: asking again would only spend the minutes again.
       const cut = /max_?tokens|length/i.test(String((err as { finish?: unknown }).finish ?? ''));
-      logger.warn('llm response was not valid JSON', { task, provider: config.provider, model: config.model, attempt, ...(cut ? { cutOff: true } : {}) });
+      const longest = (err as { longest?: unknown }).longest;
+      logger.warn('llm response was not valid JSON', { task, provider: config.provider, model: config.model, attempt, ...(cut ? { cutOff: true, ...(typeof longest === 'number' ? { longest } : {}), ...(meta?.maxTokens ? { maxTokens: meta.maxTokens } : {}) } : {}) });
+      if (cut && cutAs) throw cutAs(typeof longest === 'number' ? longest : null);
       if (cut || attempt === UNPARSEABLE_ATTEMPTS) return null;
     }
   }
@@ -114,7 +120,11 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       return validated ?? CONTINUATION_FALLBACK;
     },
 
-    async extractFields(documentText, knownTests = [], knownTags = [], ownerNotes = null, pages, reads): Promise<ExtractionResult> {
+    async extractFields(documentText, knownTests = [], knownTags = [], ownerNotes = null, pages, reads, room): Promise<ExtractionResult> {
+      // Room in proportion to the text, so an answer that runs away is stopped in seconds and not at the task's cap (`answer-room.ts`).
+      const cap = config.maxTokens.extraction;
+      const allowance = room === 'whole' ? cap : answerAllowance(documentText.length, cap);
+      const lowered = allowance < cap;
       const validated = await invokeValidated(
         clients,
         config,
@@ -122,7 +132,9 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
         'extraction',
         buildExtractionPrompt(documentText, knownTests, knownTags, ownerNotes),
         TASK_SCHEMAS.extraction,
-        pages || reads ? { ...(pages ? { pages } : {}), ...(reads ? { reads } : {}) } : undefined,
+        pages || reads || lowered ? { ...(pages ? { pages } : {}), ...(reads ? { reads } : {}), ...(lowered ? { maxTokens: allowance } : {}) } : undefined,
+        // A cut answer whose longest text nobody measured (a provider called with no relay between) is taken as long: the whole cap is tried once.
+        longest => new AnswerCutError(longest !== null && ranAway(longest, documentText.length) ? 'runaway' : 'long', lowered),
       );
 
       return validated ?? EXTRACTION_FALLBACK;
@@ -176,6 +188,12 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       const order = once(clean(validated.order));
       for (const p of pages) if (!order.includes(p.id) && validated.coherent) order.push(p.id);
       return { coherent: validated.coherent, confidence: validated.confidence, groups: validated.coherent ? [] : groups, order: validated.coherent ? order : [], title: validated.title?.trim() || null, reason: validated.reason.trim() };
+    },
+
+    async summariseParts(summaries): Promise<string | null> {
+      if (summaries.length === 0) return null;
+      const validated = await invokeValidated(clients, config, log, 'summary', buildSummaryPrompt(summaries), TASK_SCHEMAS.summary);
+      return validated?.ai_summary.trim() || null;
     },
 
     async answerQuestion(question, records, history, language): Promise<ChatAnswer | null> {

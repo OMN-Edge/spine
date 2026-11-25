@@ -188,7 +188,32 @@ describe('pipeline — multi-page merged PDF', () => {
     expect(docs[0].page_end).toBe(3);
   });
 
-  it('splits at a non-continuation page boundary', async () => {
+  it('splits a file at a non-continuation page boundary, and a file this long waits for the owner to check the split', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+
+    mockRasterizePdf.mockResolvedValueOnce([1, 2, 3, 4, 5, 6].map(makePageImage));
+    mockParseDocument.mockResolvedValueOnce(makeParseResult(6));
+    mockCheckContinuation
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.9,  reasoning: 'continues' })
+      .mockResolvedValueOnce({ is_continuation: false, confidence: 0.97, reasoning: 'new doc' })
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.88, reasoning: 'continues' })
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.9,  reasoning: 'continues' })
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.9,  reasoning: 'continues' });
+
+    startIngestionJob(id, OWNER_ID);
+    const job = await waitForJob(id);
+
+    expect(job.status).toBe('done');
+    // Six pages cut into two: the split waits for the owner, and the documents stay out of the listings until then.
+    expect((await getStore().sourceFiles.findFor(OWNER_ID, id))!.grouping_confirmed).toBe(false);
+    expect(await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, limit: 10, offset: 0 })).toHaveLength(0);
+
+    const docs = await documentsFor(id);
+    expect(docs.map(d => `${d.page_start}-${d.page_end}`)).toEqual(['1-2', '3-6']);
+  });
+
+  it('reads a short file cut into several documents at once, each as its own document, with no check asked (SPINE_GROUPING_CHECK_FROM)', async () => {
     const id = uuidv4();
     await insertSourceFile(id);
 
@@ -203,19 +228,14 @@ describe('pipeline — multi-page merged PDF', () => {
       .mockResolvedValueOnce(makeExtraction({ doc_date: '2026-02-05' }));
 
     startIngestionJob(id, OWNER_ID);
-    const job = await waitForJob(id);
+    expect((await waitForJob(id)).status).toBe('done');
 
-    expect(job.status).toBe('done');
-    // Cut into two: the split waits for the owner, and the documents stay out of the listings until then.
-    expect((await getStore().sourceFiles.findFor(OWNER_ID, id))!.grouping_confirmed).toBe(false);
-    expect(await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, limit: 10, offset: 0 })).toHaveLength(0);
-
+    // Four pages, under the six from which a split is asked about: confirmed and read by itself, both documents in the listings.
+    expect(await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, limit: 10, offset: 0 })).toHaveLength(2);
+    expect((await getStore().sourceFiles.findFor(OWNER_ID, id))!.grouping_confirmed).toBe(true);
     const docs = await documentsFor(id);
-    expect(docs).toHaveLength(2);
-    expect(docs[0].page_start).toBe(1);
-    expect(docs[0].page_end).toBe(2);
-    expect(docs[1].page_start).toBe(3);
-    expect(docs[1].page_end).toBe(4);
+    expect(docs.map(d => `${d.page_start}-${d.page_end}`)).toEqual(['1-2', '3-4']);
+    expect(docs.map(d => d.doc_date)).toEqual(['2026-01-10', '2026-02-05']);
   });
 });
 

@@ -1,6 +1,6 @@
 import type { Database } from './driver.js';
 import { LOW_CONFIDENCE } from '../../confidence.js';
-import type { Document } from '../../types.js';
+import { READ_FAILURES, type Document } from '../../types.js';
 import type {
   DocumentFilter,
   DocumentPatch,
@@ -28,7 +28,7 @@ const ORDER = 'ORDER BY d.doc_date DESC NULLS LAST';
  */
 const COLUMNS =
   'd.id, d.source_file_id, d.page_start, d.page_end, d.title, d.doc_date, d.provider, ' +
-  'd.doc_type, d.ai_summary, d.user_notes, d.reviewed, d.language, d.needs_reading, ' +
+  'd.doc_type, d.ai_summary, d.user_notes, d.reviewed, d.language, d.needs_reading, d.read_failure, ' +
   // Values to check: read with low confidence, in a document the owner has not reviewed, and not edited by them (FR-EXT-04).
   `CASE WHEN d.reviewed = 1 THEN 0 ELSE (SELECT COUNT(*) FROM extracted_fields f WHERE f.document_id = d.id AND f.user_id = d.user_id AND f.owner_edited = 0 AND f.confidence < ${LOW_CONFIDENCE}) + ` +
   `(SELECT COUNT(*) FROM measurements m WHERE m.document_id = d.id AND m.user_id = d.user_id AND m.owner_edited = 0 AND m.confidence < ${LOW_CONFIDENCE}) END AS to_check`;
@@ -207,14 +207,19 @@ export function documentRepository(db: Database): DocumentRepository {
 
     async update(userId, id, patch: DocumentPatch) {
       const uid = owner(userId);
+      // Whether it is read changed: why it once could not be is no longer true, unless this patch is the one that says why.
+      if (patch.needs_reading !== undefined && patch.read_failure === undefined) patch = { ...patch, read_failure: null };
       const columns = (Object.keys(patch) as Array<keyof DocumentPatch>).filter(
-        (key): key is UpdatableColumn | 'reviewed' | 'needs_reading' =>
-          key === 'reviewed' || key === 'needs_reading' || (UPDATABLE_COLUMNS as readonly string[]).includes(key),
+        (key): key is UpdatableColumn | 'reviewed' | 'needs_reading' | 'read_failure' =>
+          key === 'reviewed' || key === 'needs_reading' || key === 'read_failure' || (UPDATABLE_COLUMNS as readonly string[]).includes(key),
       );
       if (columns.length === 0) return;
 
       const values = columns.map(key =>
-        key === 'reviewed' ? (patch.reviewed ? 1 : 0) : key === 'needs_reading' ? (patch.needs_reading ? 1 : 0) : (patch[key] as string | null),
+        key === 'reviewed' ? (patch.reviewed ? 1 : 0)
+          : key === 'needs_reading' ? (patch.needs_reading ? 1 : 0)
+          : key === 'read_failure' ? ((READ_FAILURES as readonly string[]).includes(patch.read_failure ?? '') ? patch.read_failure! : null)
+          : (patch[key] as string | null),
       );
       const sets = columns.map(key => `${key} = ?`).join(', ');
       db.prepare(`UPDATE documents SET ${sets} WHERE id = ? AND user_id = ?`).run(...values, id, uid);

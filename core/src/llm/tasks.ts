@@ -7,6 +7,7 @@ import {
   chatAnswerSchema,
   linkingSchema,
   groupingSchema,
+  summarySchema,
   pageReadingSchema,
   stampReadingSchema,
   translationSchema,
@@ -23,7 +24,7 @@ import {
  * provider is constrained with and the zod schema the interface validates against
  * cannot drift apart.
  */
-export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'linking', 'grouping', 'chat', 'agent'] as const;
+export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'linking', 'grouping', 'summary', 'chat', 'agent'] as const;
 export type LlmTask = (typeof LLM_TASKS)[number];
 
 export interface TaskSpec {
@@ -67,6 +68,7 @@ export const TASK_SCHEMAS = {
   translation: translationSchema,
   linking: linkingSchema,
   grouping: groupingSchema,
+  summary: summarySchema,
   chat: chatAnswerSchema,
   // The agent has no answer schema: it is the chat model itself, given tools, and it replies in prose. This only keeps the table whole.
   agent: z.object({}),
@@ -128,6 +130,13 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
       maxTokens: config.maxTokens.continuation,
       reasoning: 'none',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.grouping) as Record<string, unknown>,
+    },
+    // Two or three sentences from the summaries of a long document's parts: short, and nothing to think over.
+    summary: {
+      name: 'summary',
+      maxTokens: config.maxTokens.continuation,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.summary) as Record<string, unknown>,
     },
     // An answer is a few paragraphs at most; the extraction ceiling is only a ceiling. The model may think first: reading
     // a series of results against a question is where it earns it.

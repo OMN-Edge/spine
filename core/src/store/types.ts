@@ -8,6 +8,7 @@ import type {
   Measurement,
   MeasurementFlag,
   Page,
+  ReadFailure,
   ShareLink,
   SourceFile,
   UnstructuredElement,
@@ -178,6 +179,8 @@ export interface UserRecord {
   /** The IANA time zone the account's browser reports, so a mail can say a time in it; null until a signed-in page has told it. */
   time_zone?: string | null;
   created_at: string;
+  /** When the administrator approved an account that had to wait (`SPINE_REGISTRATION=approval`); null for every other account. The trial is counted from it. */
+  approved_at?: string | null;
   health_consent_at: string | null;
   health_consent_version: string | null;
   terms_accepted_at: string | null;
@@ -403,6 +406,13 @@ export interface PageRepository {
    * with it, and it remembers how far it has turned. False if it is not the user's.
    */
   rotate(userId: string, pageId: string, turn: Turn, size: { width: number; height: number }): Promise<boolean>;
+  /**
+   * A page whose stored size was not its picture's gets the true one (`ingestion/page-size-repair.ts`; the caller's transaction), and
+   * what was placed by the wrong one is placed again: the text layer's boxes, which were scaled to it, are scaled to the true one, and a
+   * box of a field or a result that was placed against it from OCR's boxes (the picture's own pixels) is the fraction of the true one.
+   * False if it is not the user's.
+   */
+  remeasure(userId: string, pageId: string, size: { width: number; height: number }): Promise<boolean>;
   /** A page read again: its text, where it is, and how it was read. False if it is not the user's. */
   updateReading(
     userId: string,
@@ -428,7 +438,7 @@ export interface NewPage {
 
 export type PageSummary = Pick<
   Page,
-  'id' | 'page_number' | 'source_page' | 'raw_text' | 'is_continuation' | 'image_width' | 'image_height' | 'extraction_source' | 'hidden' | 'rotation'
+  'id' | 'page_number' | 'source_page' | 'raw_text' | 'is_continuation' | 'continuation_confidence' | 'image_width' | 'image_height' | 'extraction_source' | 'hidden' | 'rotation'
 >;
 export type PageWithoutPath = Omit<Page, 'image_path'>;
 
@@ -531,7 +541,10 @@ export interface DocumentPatch {
   user_notes?: string | null;
   reviewed?: boolean;
   language?: string | null;
+  /** Setting it (a document whose pages changed, or that is to be read again) clears `read_failure` unless the patch names that too. */
   needs_reading?: boolean;
+  /** Why it could not be read; null once it is read, or is to be read again. */
+  read_failure?: ReadFailure | null;
 }
 
 export interface ExtractedFieldRepository {
@@ -1737,7 +1750,7 @@ export interface MaintenanceRepository {
   stalledSourceFiles(): Promise<Array<{ id: string; user_id: string; file_path: string; from_export: boolean }>>;
   /** Startup: fails the stalled uploads except the ones named, which are being started again. */
   failStalledSourceFiles(keep?: string[]): Promise<number>;
-  /** Startup: the uploads, grouping confirmed and not set aside, that still hold a document never read (`needs_reading`): their reading goes on. */
+  /** Startup: the uploads, grouping confirmed and not set aside, that still hold a document never read (`needs_reading`) and not given up on (`read_failure`): their reading goes on. */
   uploadsWithUnreadDocuments(): Promise<Array<{ id: string; user_id: string }>>;
   /**
    * The reminders due on or before `today` and not mailed yet, marked mailed at `at` in the same step, as who to mail and how many each: the account, and

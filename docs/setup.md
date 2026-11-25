@@ -206,7 +206,7 @@ curl -s  https://spine.yourdomain.com/api/auth/options    # JSON about registrat
 Open `https://<your domain>`, sign in, and:
 
 1. **Account → Two-factor sign-in → Set up.** Scan the QR code with an authenticator app, enter the first code, and save the ten recovery codes somewhere safe. It is optional, per user, and worth doing on any instance reachable from the internet.
-2. **Upload** a PDF and watch it split into documents. Review the extracted fields. Your records are read on this device and saved to the server sealed; the first time, you also get a recovery kit, which is the only way back into your records if you forget the master password.
+2. **Upload** a PDF and watch it split into documents. Review the extracted fields. Your records are read on this device and saved to the server sealed; the first time, you also get a recovery kit, which is the only way back into your records if you forget the password.
 3. The language switcher is in the top bar. A document in another language is translated when you open it, and the result is kept; `SPINE_TRANSLATION=off` stops that (see `.env.example`), because translating sends the document's extracted text and your notes to the model provider.
 4. If a scan came out wrong and you enabled `hybrid`, open it and use **Read again → Read page with AI** (or **Read whole document**).
 5. **Share links** creates an expiring link for a doctor, scoped to everything, a tag (picked from a dropdown), documents you pick from a list, or a date range. The recipient needs no account and gets the timeline, the document pages and the trends, read-only; the page images (scans) only if you tick **Include scans** for that link, which is off by default because a scan shows the patient's ID number and phone.
