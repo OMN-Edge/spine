@@ -96,7 +96,8 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                     [true, t('2 GB of storage, and no limit on the pages you keep')],
                     [true, t('Questions about your records, connections between documents, and related documents')],
                     [true, t('Share links, and approving visitors before they see one: no monthly limit for normal use')],
-                    [false, t('No translation of documents: that is part of Premium')],
+                    [true, t('Your lists in your language: each document’s title and summary')],
+                    [false, t('A whole document translated, for you or a doctor: that is part of Premium')],
                   ]}
                 />
               )}

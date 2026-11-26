@@ -24,7 +24,7 @@ import {
  * provider is constrained with and the zod schema the interface validates against
  * cannot drift apart.
  */
-export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'linking', 'grouping', 'summary', 'chat', 'agent'] as const;
+export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'titles', 'linking', 'grouping', 'summary', 'chat', 'agent'] as const;
 export type LlmTask = (typeof LLM_TASKS)[number];
 
 export interface TaskSpec {
@@ -66,6 +66,7 @@ export const TASK_SCHEMAS = {
   pageThinking: pageReadingSchema,
   stamps: stampReadingSchema,
   translation: translationSchema,
+  titles: translationSchema,
   linking: linkingSchema,
   grouping: groupingSchema,
   summary: summarySchema,
@@ -114,6 +115,13 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
     translation: {
       name: 'translation',
       maxTokens: config.maxTokens.extraction,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.translation) as Record<string, unknown>,
+    },
+    // A card's title and summary for a list, in the reader's language: a few lines, and not one of the plan's translated pages.
+    titles: {
+      name: 'titles',
+      maxTokens: config.maxTokens.continuation,
       reasoning: 'none',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.translation) as Record<string, unknown>,
     },

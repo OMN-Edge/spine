@@ -237,16 +237,24 @@ try {
     if (tag === 'd') {
       // a share link made
       await h.go('/share'); await wait(1500);
-      await p.evaluate(() => [...document.querySelectorAll('[role=combobox]')][0]?.click()); await wait(500); await h.shot('acc-d-share-scope-open', '', false); await p.keyboard.press('Escape');
+      await h.go('/share-links/new'); await wait(1500); await h.shot('acc-d-share-step-what', '', false);
       try {
-        await p.type('input[placeholder^="e.g."]', 'Dr. Example — thyroid, for a new endocrinologist');
-        await (await p.waitForFunction(() => [...document.querySelectorAll('[role=combobox]')].find(i => i.getAttribute('aria-label') === 'What to share' && i.offsetParent))).asElement().evaluate(e => { if (e.getAttribute('aria-expanded') !== 'true') e.click(); }); await wait(500);
-        await h.shot('acc-d-share-scope-options', '', false);
-        await (await p.waitForFunction(() => [...document.querySelectorAll('[role=listbox] [role=option]')].find(e => e.innerText.trim() === 'All history'))).asElement().evaluate(e => e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))); await wait(400);
-        await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('Include my health summary'))?.querySelector('input')?.click()); await wait(400);
+        await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.innerText.trim().startsWith('Everything'))?.querySelector('input')?.click()); await wait(400);
+        await h.shot('acc-d-share-step-what-chosen', '', false);
+        await h.press('Next: who reads it'); await wait(500);
+        await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('Add what I take and have now'))?.querySelector('input')?.click()); await wait(400);
+        await h.shot('acc-d-share-step-who');
+        await h.press('Next: how careful'); await wait(500);
         await h.shot('acc-d-share-filled');
-        await h.press('Create link'); await h.waitFor('Link created', 40000); await wait(1500); await h.shot('acc-d-share-created');
-        const link = await p.evaluate(() => [...document.querySelectorAll('input,a,code')].map(e => e.value ?? e.getAttribute('href') ?? e.innerText).find(v => /\/share\/[^/]+#/.test(v ?? '')));
+        await h.press('Create link'); await h.waitFor('Copy the address', 40000); await wait(1500); await h.shot('acc-d-share-created');
+        // The address is copied from the new link's row, as a person copies it; the clipboard is caught on the page.
+        const link = await p.evaluate(async () => {
+          let copied = '';
+          Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { copied = t; } } });
+          [...document.querySelectorAll('.border-l-4 button')].find(b => b.innerText.trim() === 'Copy the address')?.click();
+          for (let i = 0; i < 20 && !copied; i++) await new Promise(r => setTimeout(r, 100));
+          return copied;
+        });
         log('share link', link ? 'found' : 'not found');
         if (link) {
           const url = link.startsWith('http') ? link : base + link;

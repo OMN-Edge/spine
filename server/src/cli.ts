@@ -7,6 +7,7 @@ import { RESET_TTL_MS, approvedMail, deleteAccount, describeAccount, issueUserTo
 import { getMailer } from './mail/index.js';
 import { useAccountsStore } from './store.js';
 import { useModelProviders } from './providers.js';
+import { newReceiptKey } from './relay/receipt-key.js';
 import {
   checkPasswordPolicy,
   generatePassword,
@@ -33,11 +34,13 @@ import {
  *   npm run cli -- list-users
  *   npm run cli -- invoices [retry|settle <reference>]   the invoices that stopped for the operator, the EU consumer sales so far, and what to do about one
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
+ *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
  *   npm run check-embeddings      (with relay.env too: the embedding provider's settings are the relay's)
  *
  * Without --password-stdin a password is generated and printed once. It is never
  * stored anywhere readable and cannot be shown again.
  */
+
 
 export interface CliIo {
   out(line: string): void;
@@ -61,6 +64,7 @@ const USAGE = `usage:
   list-users
   invoices [retry|settle <reference>]
   usage [--month=YYYY-MM] [--top=N]
+  receipt-key
   check-embeddings`;
 
 async function choosePassword(flags: string[], io: CliIo): Promise<{ password: string; generated: boolean }> {
@@ -75,6 +79,13 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   const [command, ...rest] = args;
   const flags = rest.filter(arg => arg.startsWith('--'));
   const positional = rest.filter(arg => !arg.startsWith('--'));
+  if (command === 'receipt-key') {
+    // Printed once and kept nowhere: the seed goes in the relay's settings, the public half in the server's (beside an old one while it is still accepted).
+    const { seed, publicKey } = newReceiptKey();
+    io.out(`SPINE_RELAY_RECEIPT_KEY=${seed}`);
+    io.out(`SPINE_RECEIPT_KEYS=${publicKey}`);
+    return 0;
+  }
   const store = getAccountsStore();
 
   switch (command) {

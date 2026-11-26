@@ -10,12 +10,14 @@ import { MeasurementsList } from '../components/MeasurementsPanel';
 import SpineLog from '../components/SpineLog';
 import SharedChat from '../components/SharedChat';
 import SharedConnections from '../components/SharedConnections';
-import { screensIn, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import { useSharedTerms } from '../useListTitles';
+import { translatedOverview } from 'spine-core/share-overview';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { useShareAccess } from '../core/share/access';
-import { deviceObjectUrl } from '../core/client';
+import { deviceFetch, deviceObjectUrl } from '../core/client';
+import { pagesPdf, pdfName } from '../page-pdf';
 import { Combobox } from '../components/Combobox';
 import { languageName, useTranslation } from '../i18n/useTranslation';
 import AiLabel from '../components/AiLabel';
@@ -62,12 +64,12 @@ export default function PublicShareView() {
   if (!shareId) return null;
   if (state === 'open') return <SharedContent shareId={shareId} />;
   if (state === 'checking') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
-  if (state === 'gone' || state === 'broken' || state === 'limit' || state === 'paused') {
+  if (state === 'gone' || state === 'unknown' || state === 'broken' || state === 'limit' || state === 'paused') {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center max-w-sm">
           <p className="text-gray-900 font-medium mb-2">{t('Link unavailable')}</p>
-          <p className="text-gray-500 text-sm">{state === 'gone' ? t('This link is no longer active.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')}</p>
+          <p className="text-gray-500 text-sm">{state === 'gone' ? t('This link has ended. Ask the person who sent it for a new one.') : state === 'unknown' ? t('This link does not open. It may have ended a while ago, or the address may not be whole. Ask the person who sent it.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')}</p>
         </div>
       </div>
     );
@@ -76,10 +78,10 @@ export default function PublicShareView() {
   return (
     <div className="min-h-screen flex items-center justify-center px-4">
       <div className="max-w-sm w-full text-center">
-        <p className="text-gray-900 font-medium mb-2">{t('Approval needed')}</p>
+        <p className="text-gray-900 font-medium mb-2">{state === 'denied' ? t('Not approved') : t('Approval needed')}</p>
         {state === 'needed' && (
           <>
-            <p className="text-gray-500 text-sm mb-4">{t('The person who shared this asks to approve who opens it. Send them a request; it works in this browser only.')}</p>
+            <p className="text-gray-500 text-sm mb-4">{t('The person who shared this approves each browser before it opens. Send them a request.')}</p>
             <label htmlFor="req-note" className="block text-xs text-gray-500 text-left mb-1">{t('Who are you? (optional)')}</label>
             <input id="req-note" value={note} maxLength={120} onChange={e => setNote(e.target.value)} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mb-3" />
             <button disabled={busy} onClick={async () => { setBusy(true); try { await ask(note); } finally { setBusy(false); } }} className="w-full bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Ask for access')}</button>
@@ -88,7 +90,8 @@ export default function PublicShareView() {
         )}
         {state === 'pending' && (
           <>
-            <p className="text-gray-500 text-sm" role="status">{t('Your request was sent. Keep this page open: it opens when the owner approves.')}</p>
+            <p className="text-gray-500 text-sm" role="status">{t('Your request was sent, for this browser only. It opens here when they approve.')}</p>
+            <p className="text-gray-500 text-sm mt-2">{t('This usually takes as long as it takes them to open their phone. You can leave this page open.')}</p>
             {code && (
               <div className="mt-4">
                 <p className="text-xs text-gray-500">{t('Your code')}</p>
@@ -98,11 +101,24 @@ export default function PublicShareView() {
             )}
           </>
         )}
-        {state === 'denied' && <p className="text-gray-500 text-sm" role="alert">{t('The owner did not approve this request.')}</p>}
+        {state === 'denied' && (
+          <>
+            <p className="text-gray-500 text-sm mb-4" role="alert">{t('The person who shared this did not approve this request. Ask them for a new link, or to approve again.')}</p>
+            <button disabled={busy} onClick={async () => { setBusy(true); try { await ask(note); } finally { setBusy(false); } }} className="border border-gray-300 text-gray-800 rounded px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50">{t('Ask again')}</button>
+          </>
+        )}
         <div className="mt-6 flex items-center justify-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
       </div>
     </div>
   );
+}
+
+/** What the reader is told when the list cannot be read, in their language and never in the server's words (T-62). */
+export function readerFailure(err: unknown, t: (s: string) => string): string {
+  const { status, message } = (err ?? {}) as { status?: number; message?: string };
+  if (status === 410 && message === 'link is not usable') return t('There is nothing in this link to read. Ask the person who sent it.');
+  if (status === 410 || status === 404) return t('This link has ended. Ask the person who sent it for a new one.');
+  return t('This link is not available just now. Try again later.');
 }
 
 /**
@@ -121,12 +137,14 @@ function SharedContent({ shareId }: { shareId: string }) {
   const [metaReady, setMetaReady] = useState(false);
   const [landingUrl, setLandingUrl] = useState<string | null>(null);
   const [chatOn, setChatOn] = useState(false);
-  const [about, setAbout] = useState<{ overview: Awaited<ReturnType<typeof api.publicShare.meta>>['overview']; created_at: string | null; expires_at: string | null } | null>(null);
+  const [about, setAbout] = useState<{ overview: Awaited<ReturnType<typeof api.publicShare.meta>>['overview']; created_at: string | null; expires_at: string | null; download: boolean } | null>(null);
   const [type, setType] = useState('');
   const [query, setQuery] = useState('');
   const format = useFormat();
   const openId = params.get('d');
   const view = params.get('view') === 'trends' ? 'trends' : 'documents';
+  // What the patient wrote for the reader, in the reader's language where it was kept so (T-65).
+  const aboutWords = useSharedTerms(shareId, translating && !original);
   // Values over time, when any of the shared documents has some.
   const [trendNames, setTrendNames] = useState<TrendName[]>([]);
   useEffect(() => {
@@ -136,7 +154,7 @@ function SharedContent({ shareId }: { shareId: string }) {
   // The page starts in the language the owner chose for this link, unless the reader has picked one here before.
   useEffect(() => {
     if (!shareId) return;
-    api.publicShare.meta(shareId).then(m => { setTranslating(m.translation); setChatOn(m.chat); setLandingUrl(m.landing_url); setAbout({ overview: m.overview ?? null, created_at: m.created_at ?? null, expires_at: m.expires_at ?? null }); preferLang(m.language); }).catch(() => {}).finally(() => setMetaReady(true));
+    api.publicShare.meta(shareId).then(m => { setTranslating(m.translation); setChatOn(m.chat); setLandingUrl(m.landing_url); setAbout({ overview: m.overview ?? null, created_at: m.created_at ?? null, expires_at: m.expires_at ?? null, download: !!m.download }); preferLang(m.language); }).catch(() => {}).finally(() => setMetaReady(true));
   }, [shareId, preferLang]);
 
   // The list in the reader's language. Documents not yet translated come back as pending: ask again while any is, less often as it
@@ -155,7 +173,7 @@ function SharedContent({ shareId }: { shareId: string }) {
           setLoading(false);
           if (translating && list.some(d => d.translation_pending)) timer = window.setTimeout(load, Math.min(2500 * 1.25 ** tries++, 20_000));
         })
-        .catch(err => { if (live) { setError(err.message ?? t('This link is no longer active.')); setLoading(false); } });
+        .catch(err => { if (live) { setError(readerFailure(err, t)); setLoading(false); } });
     };
     load();
     return () => { live = false; window.clearTimeout(timer); };
@@ -180,6 +198,8 @@ function SharedContent({ shareId }: { shareId: string }) {
   const translated = docs.some(d => d.translation && d.translation.status !== 'same' && d.translation.status !== 'off' && d.translation.status !== 'unavailable');
   const shown = docs.filter(d => (!type || d.doc_type === type) && matchesSearch(d, query, original, t));
   const dated = docs.map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
+  const written = about?.overview ?? null;
+  const shownOverview = written && Object.keys(aboutWords.overview).length > 0 ? translatedOverview(written, aboutWords.overview) : written;
   const types = [...new Set(docs.map(d => d.doc_type).filter((x): x is NonNullable<typeof x> => !!x))];
   const byYear = shown.reduce<Record<string, SharedListDocument[]>>((acc, doc) => {
     (acc[doc.doc_date ? doc.doc_date.slice(0, 4) : ''] ??= []).push(doc);
@@ -189,7 +209,8 @@ function SharedContent({ shareId }: { shareId: string }) {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <div className={`mx-auto px-4 sm:px-6 py-8 ${openId ? 'max-w-6xl' : 'max-w-3xl'}`}>
+      {/* Room at the foot for the floating "Ask", so it never covers the last lines (T-70). */}
+      <div className={`mx-auto px-4 sm:px-6 pt-8 ${chatOn ? 'pb-24' : 'pb-8'} ${openId ? 'max-w-6xl' : 'max-w-3xl'}`}>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0">
             <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
@@ -198,7 +219,7 @@ function SharedContent({ shareId }: { shareId: string }) {
           <div className="flex items-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
         </div>
 
-        {!openId && view === 'documents' && <ShareOverview overview={about?.overview ?? null} createdAt={about?.created_at} expiresAt={about?.expires_at} count={docs.length} years={dated.length > 0 ? [dated[0]!, dated[dated.length - 1]!] : null} />}
+        {!openId && view === 'documents' && <ShareOverview overview={shownOverview} translated={shownOverview !== (about?.overview ?? null)} createdAt={about?.created_at} expiresAt={about?.expires_at} count={docs.length} years={dated.length > 0 ? [dated[0]!, dated[dated.length - 1]!] : null} />}
 
         {trendNames.length > 0 && !openId && (
           <nav className="flex gap-4 border-b border-gray-200 mb-6 text-sm" aria-label={t('Sections')}>
@@ -225,9 +246,9 @@ function SharedContent({ shareId }: { shareId: string }) {
         {chatOn && <SharedChat shareId={shareId} openId={openId} titleOf={source => (original ? null : docs.find(d => d.id === source.id)?.translation?.title)} />}
 
         {!openId && view === 'trends' && shareId ? (
-          <SharedTrends shareId={shareId} names={trendNames} name={params.get('name')} />
+          <SharedTrends shareId={shareId} names={trendNames} name={params.get('name')} translate={translating && !original} />
         ) : openId && shareId ? (
-          <SharedDocumentView shareId={shareId} id={openId} translating={translating} original={original} titleOf={docId => (original ? null : docs.find(d => d.id === docId)?.translation?.title)} onBack={() => setParams({}, { replace: false })} />
+          <SharedDocumentView shareId={shareId} id={openId} translating={translating} original={original} download={!!about?.download} by={about?.overview?.by ?? null} titleOf={docId => (original ? null : docs.find(d => d.id === docId)?.translation?.title)} onBack={() => setParams({}, { replace: false })} />
         ) : docs.length === 0 ? (
           <p className="text-gray-500">{t('No documents in this share.')}</p>
         ) : (
@@ -281,9 +302,36 @@ function SharedContent({ shareId }: { shareId: string }) {
 
 const label = 'block text-xs font-medium text-gray-500 mb-1';
 
+/**
+ * Keeping a copy of a shared document (T-68): where the owner let the reader keep the pages, "Download the PDF", made in this browser from the
+ * page images the copy holds; otherwise a line saying whom to ask for the files. A copy outlives the link, so it is the owner's choice.
+ */
+function KeepACopy({ shareId, pages, title, allowed, by }: { shareId: string; pages: string[]; title: string; allowed: boolean; by: string | null }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!allowed || pages.length === 0) return <p className="text-xs text-gray-500">{by ? t('To keep a copy, ask {name} for the files.', { name: by }) : t('To keep a copy, ask the person who shared this for the files.')}</p>;
+  const save = async () => {
+    setBusy(true); setFailed(false);
+    try {
+      const images = await Promise.all(pages.map(async id => new Uint8Array(await (await deviceFetch(`/api/share/${shareId}/pages/${id}/image`)).arrayBuffer())));
+      const pdf = await pagesPdf(images, title);
+      const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
+      Object.assign(document.createElement('a'), { href, download: pdfName(title) }).click();
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    } catch { setFailed(true); } finally { setBusy(false); }
+  };
+  return (
+    <div>
+      <button type="button" disabled={busy} onClick={() => void save()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{busy ? t('Making the PDF…') : t('Download the PDF')}</button>
+      {failed && <p role="alert" className="mt-1 text-xs text-red-600">{t('The PDF could not be made.')}</p>}
+    </div>
+  );
+}
+
 /** One shared document: the document page without the editing, the details beside the scans when the link allows them. */
-function SharedDocumentView({ shareId, id, translating, original, titleOf, onBack }: { shareId: string; id: string; translating: boolean; original: boolean; titleOf: (id: string) => string | null | undefined; onBack: () => void }) {
-  const { t, lang } = useI18n();
+function SharedDocumentView({ shareId, id, translating, original, download, by, titleOf, onBack }: { shareId: string; id: string; translating: boolean; original: boolean; download: boolean; by: string | null; titleOf: (id: string) => string | null | undefined; onBack: () => void }) {
+  const { t, lang, screens } = useI18n();
   const format = useFormat();
   const words = useSharedTerms(shareId, translating && !original);
   const [data, setData] = useState<SharedDocument | null>(null);
@@ -368,7 +416,7 @@ function SharedDocumentView({ shareId, id, translating, original, titleOf, onBac
           <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
             <h2 className="text-lg font-semibold text-gray-900 break-words">{documentTitle({ ...doc, title }, t)}</h2>
             <p className="text-sm text-gray-500">{documentByline(doc, t, format.date)}</p>
-            {data.episode && <p className="text-sm text-gray-500 mt-1">{t('Episode: {name}', { name: data.episode.title && words.episode(data.episode.title) !== data.episode.title ? words.episode(data.episode.title) : doc.language && screensIn(lang) !== doc.language && !original ? episodeDates(data.episode, t, format.date) : episodeName(data.episode, t, format.date) })}</p>}
+            {data.episode && <p className="text-sm text-gray-500 mt-1">{t('Episode: {name}', { name: data.episode.title && words.episode(data.episode.title) !== data.episode.title ? words.episode(data.episode.title) : doc.language && screens !== doc.language && !original ? episodeDates(data.episode, t, format.date) : episodeName(data.episode, t, format.date) })}</p>}
             {tags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-2">
                 {tags.map(tag => <span key={tag} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{words.tag(tagName(tag, t))}</span>)}
@@ -427,6 +475,7 @@ function SharedDocumentView({ shareId, id, translating, original, titleOf, onBac
           )}
 
           <SharedConnections shareId={shareId} id={id} titleOf={titleOf} />
+          <KeepACopy shareId={shareId} pages={data.scans ? pages.map(p => p.id) : []} title={documentTitle({ ...doc, title }, t)} allowed={download} by={by} />
         </div>
 
         {data.scans && pages.length > 0 && (
@@ -503,8 +552,10 @@ function Original({ text }: { text: string }) {
 }
 
 /** The shared documents' values over time: the list of tests, and one test's chart. */
-function SharedTrends({ shareId, names, name }: { shareId: string; names: TrendName[]; name: string | null }) {
+function SharedTrends({ shareId, names, name, translate }: { shareId: string; names: TrendName[]; name: string | null; translate: boolean }) {
   const { t } = useI18n();
+  // The tests named in the reader's language, the name as printed beside it (T-64).
+  const words = useSharedTerms(shareId, translate);
   const [series, setSeries] = useState<TrendSeries | null>(null);
   const [error, setError] = useState('');
 
@@ -514,13 +565,13 @@ function SharedTrends({ shareId, names, name }: { shareId: string; names: TrendN
     if (name) api.publicShare.trendSeries(shareId, name).then(setSeries).catch(err => setError(err.message ?? t('Could not load')));
   }, [shareId, name, t]);
 
-  if (!name) return <TestList names={names} hrefFor={canonical => `?view=trends&name=${encodeURIComponent(canonical)}`} />;
+  if (!name) return <TestList names={names} hrefFor={canonical => `?view=trends&name=${encodeURIComponent(canonical)}`} label={words.test} showOriginal />;
   return (
     <div>
       <Link to="?view=trends" className="text-xs text-gray-500 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
       {error ? <p className="text-sm text-red-600" role="alert">{error}</p>
         : !series ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
-        : <SeriesBody series={series} documentHref={id => `?d=${id}`} />}
+        : <SeriesBody series={series} documentHref={id => `?d=${id}`} label={words.test} showOriginal />}
     </div>
   );
 }

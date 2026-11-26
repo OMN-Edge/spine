@@ -18,12 +18,28 @@ export function sourceFor(label: string, sources: ChatSource[]): ChatSource | un
 /** Sources in the order the answer first cites them, then any it did not cite; each gets the number the text shows. */
 export function numbered(text: string, sources: ChatSource[]): ChatSource[] {
   const order: ChatSource[] = [];
-  for (const [, label] of text.matchAll(/\[([DTCS]\d+(?:\.[a-z]+)?)\]/g)) {
+  for (const [, label] of text.matchAll(/\[([DTCS]\d+(?:\.[a-z0-9_]+)?)\]/g)) {
     const source = sourceFor(label, sources);
     if (source && !order.includes(source)) order.push(source);
   }
   for (const source of sources) if (!order.includes(source)) order.push(source);
   return order;
+}
+
+/**
+ * Citations side by side that point at the same source ("[D1] [D1.results]") are one number, not the same number twice: the first is kept. Two that
+ * point at different sources stay.
+ */
+export function oneCitationEach(text: string, sources: ChatSource[]): string {
+  return text.replace(/\[[DTCS]\d+(?:\.[a-z0-9_]+)?\](?:\s*\[[DTCS]\d+(?:\.[a-z0-9_]+)?\])+/g, run => {
+    const seen = new Set<ChatSource | string>();
+    return [...run.matchAll(/\[([DTCS]\d+(?:\.[a-z0-9_]+)?)\]/g)].filter(([, label]) => {
+      const key = sourceFor(label!, sources) ?? label!;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map(([whole]) => whole).join(' ');
+  });
 }
 
 export const chipClass = 'inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded px-1 text-[10px] font-semibold bg-brand-50 text-brand-700';
@@ -78,10 +94,8 @@ export default function AnswerSources({ sources, hrefOf, onFollow, titleOf, owne
   const fetched = useOwnerTitles(owner ? sources.map(s => s.id) : []);
   const nameOf = useSourceName(owner ? fetched : titleOf);
   if (sources.length === 0) return null;
-  return (
-    <div className="mt-3 rounded-lg border border-brand-100 bg-brand-50/60 px-3 py-2">
-      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700">{t('Sources')}</p>
-      <ol className="space-y-1.5">
+  const list = (
+    <ol className="space-y-1.5">
         {sources.map((source, n) => (
           <li key={source.label}>
             <Link to={hrefOf(source)} onClick={onFollow} className="flex items-start gap-2 text-xs text-gray-800 hover:text-brand-700">
@@ -90,7 +104,21 @@ export default function AnswerSources({ sources, hrefOf, onFollow, titleOf, owne
             </Link>
           </li>
         ))}
-      </ol>
+    </ol>
+  );
+  // A long list is folded, so the answer is not followed by a screen of sources: the numbers in the text still open each one.
+  if (sources.length > 3) {
+    return (
+      <details className="mt-3 rounded-lg border border-brand-100 bg-brand-50/60 px-3 py-2">
+        <summary className="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-brand-700">{t('Sources ({n})', { n: sources.length })}</summary>
+        <div className="mt-1.5">{list}</div>
+      </details>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-lg border border-brand-100 bg-brand-50/60 px-3 py-2">
+      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700">{t('Sources')}</p>
+      {list}
     </div>
   );
 }

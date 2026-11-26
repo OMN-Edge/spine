@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { v4 as uuidv4 } from 'uuid';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
-import { createTestUser, seedPage, seedSourceFile, OWNER_ID } from './helpers/seed.js';
+import { createTestUser, seedDocument, seedPage, seedSourceFile, OWNER_ID } from './helpers/seed.js';
 import { getStore, getAccountsStore } from 'spine-core/store/index.js';
 import { canonicalName, flagFor, normaliseMeasurements, parseNumber, validDay, validMonth, validWhen } from 'spine-core/ingestion/measurements.js';
 import { doctorDisplayName, doctorKey, normaliseLicenseCode } from 'spine-core/doctors.js';
 import { extractionSchema } from 'spine-core/llm/types.js';
 import { DOC_TYPE_GUIDES, guidesForPrompt } from 'spine-core/llm/doc-types.js';
 import { DOC_TYPES } from 'spine-core/llm/types.js';
-import { rereadDocument } from 'spine-core/ingestion/document-reading.js';
+import { rereadDocument, tagsAsWords } from 'spine-core/ingestion/document-reading.js';
 import { unitKey } from 'spine-core/units.js';
 import { buildContinuationPrompt, buildExtractionPrompt } from 'spine-core/llm/prompts.js';
 
@@ -75,6 +75,22 @@ describe('normalising what a model read off a lab sheet', () => {
     const rows = normaliseMeasurements([m({ name: '  ' }), m({ value: '' }), m({ ref_low: 'n/a', ref_high: 'see below' })], null);
     expect(rows).toHaveLength(1);
     expect([rows[0].ref_low, rows[0].ref_high]).toEqual([null, null]);
+  });
+  it('drops a medicine’s strength, a dose or a price read off a receipt or a prescription, and keeps a result in the same units', () => {
+    const rows = normaliseMeasurements([
+      m({ name: 'Levotiroxină', canonical: 'levothyroxine', value: '50', unit: 'µg', ref_low: null, ref_high: null }),
+      m({ name: 'Vitamina D3', canonical: 'vitamin d3', value: '2000', unit: 'UI', ref_low: null, ref_high: null }),
+      m({ name: 'Total', canonical: 'total', value: '42,50', unit: 'lei', ref_low: null, ref_high: null }),
+      m({ name: 'Anticorpi anti-TPO', canonical: 'anti-tpo antibodies', value: '201', unit: 'UI/mL', ref_low: null, ref_high: '35' }),
+      m({ name: 'Diureza', canonical: 'urine volume', value: '1500', unit: 'ml', ref_low: null, ref_high: null }),
+      m({ name: 'Greutate', canonical: 'weight', value: '68', unit: 'kg', ref_low: null, ref_high: null }),
+    ], '2026-03-04');
+    expect(rows.map(r => r.name)).toEqual(['Anticorpi anti-TPO', 'Diureza', 'Greutate']);
+  });
+  it('writes a tag the model made up as words, and keeps the account’s own and the starter ones as they are spelled', async () => {
+    const user = (await createTestUser(`tags-${uuidv4()}@example.com`)).id;
+    await seedDocument({ userId: user, tags: ['my-own_tag'] });
+    expect(await tagsAsWords(getStore(), user, ['discharge-note', 'follow-up-needed', 'my-own_tag', 'blood_tests', '-'])).toEqual(['discharge note', 'follow-up-needed', 'my-own_tag', 'blood tests']);
   });
   it('names a test by its printed name when the model gave no canonical one', () => {
     expect(canonicalName('', 'Glucoza  Serica')).toBe('glucoza serica');
@@ -602,6 +618,24 @@ describe('the directory', () => {
     expect(await store.doctors.remove(OWNER_ID, b!)).toBe(false);
     expect(await store.doctors.remove(OWNER_ID, a!)).toBe(true);
   });
+
+  it('"Not a doctor" takes an entry off the documents that name it and deletes it, leaving their other doctors', async () => {
+    const now = new Date().toISOString();
+    const store = getStore();
+    const role = await store.doctors.upsert(OWNER_ID, { name: 'de familie', newPerson: true }, now);
+    const person = await store.doctors.upsert(OWNER_ID, { name: 'Elena Probă', newPerson: true }, now);
+    const { docId } = await upload();
+    await store.doctors.link(OWNER_ID, docId, role!, 'referrer');
+    await store.doctors.link(OWNER_ID, docId, person!, 'author');
+    expect(await store.doctors.remove('someone-else', role!, { evenIfNamed: true })).toBe(false);
+    expect(await store.doctors.remove(OWNER_ID, role!, { evenIfNamed: true })).toBe(true);
+    expect(await store.doctors.find(OWNER_ID, role!)).toBeNull();
+    expect((await store.doctors.documentsFor(OWNER_ID, person!)).map(d => d.id)).toContain(docId);
+    const res = await app.inject({ method: 'DELETE', url: `/api/doctors/${person}`, headers: { cookie } });
+    expect(res.statusCode).toBe(409);
+    expect((await app.inject({ method: 'DELETE', url: `/api/doctors/${person}?named=1`, headers: { cookie } })).statusCode).toBe(204);
+    expect(await store.doctors.find(OWNER_ID, person!)).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------
@@ -708,5 +742,17 @@ describe('editing measurements and doctors in the review form', () => {
 
     const intruder = await loginAs(app, other.email);
     expect((await patch(docId, { doctors: [] }, intruder)).statusCode).toBe(404);
+  });
+});
+
+describe('a title that is only a form’s heading', () => {
+  it('is completed from the tests read, else the diagnosis, and a title that says more is left alone', async () => {
+    const { distinguishedTitle } = await import('spine-core/ingestion/document-reading.js');
+    const m = (name: string) => ({ name, canonical: name, value: '1', unit: null, ref_low: null, ref_high: null, flag: null, date: null, source_snippet: 'x', page_number: 1, confidence: 1 });
+    const f = (label: string, value: string) => ({ label, value, group: null, source_snippet: 'x', page_number: 1, confidence: 1 });
+    expect(distinguishedTitle({ title: 'BULETIN DE ANALIZE MEDICALE', measurements: [m('TSH'), m('FT4'), m('Anti-TPO'), m('ALT')], fields: [] })).toBe('BULETIN DE ANALIZE MEDICALE: TSH, FT4, Anti-TPO');
+    expect(distinguishedTitle({ title: 'Scrisoare medicală', measurements: [], fields: [f('diagnosis', 'Colică renală dreaptă')] })).toBe('Scrisoare medicală: Colică renală dreaptă');
+    expect(distinguishedTitle({ title: 'Laborbefund', measurements: [], fields: [] })).toBe('Laborbefund');
+    expect(distinguishedTitle({ title: 'Profil lipidic: LDL crescut', measurements: [m('LDL')], fields: [] })).toBe('Profil lipidic: LDL crescut');
   });
 });

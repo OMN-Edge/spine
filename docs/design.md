@@ -94,7 +94,7 @@ The public pages' pictures are drawn in code (`components/PublicDrawings.tsx`), 
 
 ## Languages
 
-- The screens are written in English, Romanian, French and German. A new string needs its entry in `ro.json`, `fr.json` and `de.json`, and an unused one is removed (`i18n-coverage.test.ts`). Romanian addresses the reader as "tu", French as "vous", German as "Sie".
+- The screens are written in English, Romanian, French and German, and the pages a share's reader meets in Italian and Spanish too. A new string needs its entry in `ro.json`, `fr.json` and `de.json` (and, on a reader's page, `it.json` and `es.json`), and an unused one is removed (`i18n-coverage.test.ts`). Italian and Spanish address a doctor as "Lei" and "usted". Romanian addresses the reader as "tu", French as "vous", German as "Sie".
 - Documents are translated into more languages than that. The language list offers the four where there is nothing to translate (the public pages, signing in), the four and a row that opens the rest where there are documents (the app, the demo), and every language at once to someone a link or a card was sent to (`LanguageSwitcher.test.ts`).
 - The legal texts are in English only, and a line above them says so in the reader's language.
 - Dates, numbers and money are written as the language writes them, also inside a drawing.

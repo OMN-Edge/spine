@@ -85,7 +85,7 @@ export default function Doctors() {
       <p className="text-sm text-gray-500 mb-4">{t('Everyone your documents name. The list grows as documents are read.')}</p>
       {doctors === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
         : doctors.length === 0 ? (
-          <div className="text-center py-16 text-gray-500"><p className="text-lg mb-2">{t('No doctors yet')}</p><p className="text-sm">{t('They are added as documents are read.')}</p></div>
+          <div className="text-center py-16 text-gray-500"><p className="text-lg mb-2">{t('No doctors yet')}</p><p className="text-sm">{t('They are added as documents are read.')}</p><Link to="/upload" className="inline-block mt-4 text-sm text-brand-700 underline">{t('Add a document')}</Link></div>
         ) : (
           <>
             <GuideTip tip="tip.doctors" topic="doctors">

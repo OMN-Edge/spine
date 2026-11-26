@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { LANGUAGE_NAMES, isInterfaceLanguage } from 'spine-core/languages';
+import { LANGUAGE_NAMES, isReaderLanguage } from 'spine-core/languages';
 import { fold } from './Combobox';
 import { LANGUAGES, languageChoice, useI18n } from '../i18n';
 
@@ -22,10 +22,12 @@ export function listSide(button: { left: number; right: number }): 'left' | 'rig
 export type LanguageList = 'screens' | 'more' | 'all';
 
 /** The rows of the open list: the short one is the languages the screens are written in; the long one is every language whose name, in any spelling, holds each word typed (`note` is what a language with no screens is marked with, so it can be typed too). */
-export function languageRows(view: 'short' | 'long', query = '', note = '') {
-  if (view === 'short') return LANGUAGES.filter(l => l.screens);
+export function languageRows(view: 'short' | 'long', query = '', note = '', reader = false) {
+  // On a share's reader's pages the screens are written in the reader's languages too (T-64).
+  const rows = reader ? LANGUAGES.map(l => ({ ...l, screens: l.screens || isReaderLanguage(l.code) })) : LANGUAGES;
+  if (view === 'short') return rows.filter(l => l.screens);
   const words = fold(query.trim()).split(/\s+/).filter(Boolean);
-  return LANGUAGES.filter(l => { const hay = fold(`${languageChoice(l.code)} ${l.screens ? '' : note}`); return words.every(w => hay.includes(w)); });
+  return rows.filter(l => { const hay = fold(`${languageChoice(l.code)} ${l.screens ? '' : note}`); return words.every(w => hay.includes(w)); });
 }
 
 /** What a place's list opens on, and whether its short list ends in the row that opens the long one. */
@@ -39,7 +41,7 @@ export const offersMore = (list: LanguageList, view: 'short' | 'long') => view =
  * not told, since a page's layout changes with the width of the screen, and it was cut off at the edge each time one was wrong.
  */
 export function LanguageSwitcher({ className = '', list = 'more' }: { className?: string; list?: LanguageList }) {
-  const { lang, setLang, t } = useI18n();
+  const { lang, setLang, t, readerPages } = useI18n();
   const listId = useId();
   const holder = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -63,8 +65,8 @@ export function LanguageSwitcher({ className = '', list = 'more' }: { className?
   }, [view]);
   useEffect(() => { if (view === 'long') search.current?.focus(); }, [view]);
 
-  const short = languageRows('short');
-  const rows = view === 'long' ? languageRows('long', query, t('documents only')) : short;
+  const short = languageRows('short', '', '', readerPages);
+  const rows = view === 'long' ? languageRows('long', query, t('documents only'), readerPages) : short;
   const more = view !== 'closed' && offersMore(list, view);
   const count = rows.length + (more ? 1 : 0);
 
@@ -142,9 +144,9 @@ const NOTICE_KEY = 'spine.lang-notice';
  * translated into it. Closed, it stays closed for that language in this browser.
  */
 export function LanguageNotice() {
-  const { lang, t } = useI18n();
+  const { lang, screens, t } = useI18n();
   const [closed, setClosed] = useState<string | null>(() => { try { return localStorage.getItem(NOTICE_KEY); } catch { return null; } });
-  if (isInterfaceLanguage(lang) || closed === lang) return null;
+  if (screens === lang || closed === lang) return null;
   // In English, as the sentence around it is.
   const name = LANGUAGE_NAMES[lang];
   const close = () => { setClosed(lang); try { localStorage.setItem(NOTICE_KEY, lang); } catch { /* closed for this visit */ } };

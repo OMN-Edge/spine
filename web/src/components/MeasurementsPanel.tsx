@@ -51,7 +51,7 @@ export function CheckBadge() {
 /** Reading mode: each result with its range and flag. A numeric one links to its trend. */
 export type MeasurementRow = Pick<Measurement, 'id' | 'name' | 'value_text' | 'unit' | 'ref_low' | 'ref_high' | 'flag'> & Partial<Pick<Measurement, 'canonical' | 'value_num' | 'needs_check'>>;
 
-export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, onSelect, plain = false, markCheck = false }: { items: T[]; selectedId?: string; onSelect?: (m: T) => void; plain?: boolean; markCheck?: boolean }) {
+export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, onSelect, plain = false, markCheck = false, below }: { items: T[]; selectedId?: string; onSelect?: (m: T) => void; plain?: boolean; below?: (m: T) => React.ReactNode; markCheck?: boolean }) {
   const { t } = useI18n();
   return (
     <div className="space-y-1">
@@ -61,8 +61,8 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
         const wordy = m.value_num == null && (m.value_text ?? '').trim().length > 20;
         const value = (m.value_text ?? '').trim();
         return (
+          <div key={m.id}>
           <div
-            key={m.id}
             role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} aria-pressed={onSelect ? selectedId === m.id : undefined}
             onClick={() => onSelect?.(m)}
             onKeyDown={e => { if (onSelect && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onSelect(m); } }}
@@ -87,9 +87,11 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
               )}
               {m.unit && <span className="text-gray-500"> {m.unit}</span>}
               {m.flag && m.flag !== 'normal' && (
-                <span className={`ml-2 px-1.5 py-0.5 rounded font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag}</span>
+                <span className={`ml-2 px-1.5 py-0.5 rounded font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag === 'high' ? t('high') : m.flag === 'low' ? t('low') : m.flag}</span>
               )}
             </span>
+          </div>
+          {below?.(m)}
           </div>
         );
       })}

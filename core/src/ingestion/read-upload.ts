@@ -3,7 +3,8 @@ import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { limiter } from '../concurrency.js';
 import { normaliseLicenseCode } from '../doctors.js';
-import { announceUploadLater } from '../chat/notices.js';
+import { announceUploadLater, rememberJoined } from '../chat/notices.js';
+import { joinSameTests } from '../matching/same-tests.js';
 import { scheduleSync } from '../similarity/index.js';
 import { scheduleLinking } from '../linking/index.js';
 import { scheduleEpisodes } from '../episodes/index.js';
@@ -119,8 +120,13 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
       job.step = 'reading signatures';
       await fileSignatures(userId, sourceFileId, file.file_path, readsByModel(file), readIds);
 
+      if (confirm) await store.sourceFiles.setGroupingConfirmed(userId, sourceFileId, true);
+      // One test named two ways in documents read side by side, shown under one name and unit: joined, and said in the notice. After the
+      // confirmation: the tests it compares are the shown ones, and a short upload read at once is shown only from then.
+      const joinedTests = await joinSameTests(userId).catch(err => { logger.warn('tests could not be joined', { error: describeError(err) }); return []; });
+      if (joinedTests.length > 0) await rememberJoined(userId, sourceFileId, joinedTests);
+
       if (confirm) {
-        await store.sourceFiles.setGroupingConfirmed(userId, sourceFileId, true);
         scheduleSync(userId);
         scheduleLinking(userId, (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0 })).map(d => d.id));
         scheduleEpisodes(userId);

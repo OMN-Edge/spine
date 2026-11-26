@@ -54,11 +54,11 @@ describe('the copy a share is made of', () => {
     outside = s.b;
   });
 
-  const slice = (options: { includeText: boolean; includeScans: boolean; allowChat?: boolean }) => {
+  const slice = (options: { includeText: boolean; includeScans: boolean; allowChat?: boolean; overviewTexts?: string[] }) => {
     const dest = openDatabase(':memory:', openNative, undefined, 'full');
     const result = copySlice(source, dest, {
       userId: OWNER_ID, documentIds: shared, includeText: options.includeText, includeScans: options.includeScans,
-      link: { id: 'link-1', label: 'for the cardiologist', createdAt: '2026-10-01T00:00:00.000Z', expiresAt: '2026-10-08T00:00:00.000Z', language: 'en', allowChat: options.allowChat ?? false, overview: null },
+      link: { id: 'link-1', label: 'for the cardiologist', createdAt: '2026-10-01T00:00:00.000Z', expiresAt: '2026-10-08T00:00:00.000Z', language: 'en', allowChat: options.allowChat ?? false, overview: null, overviewTexts: options.overviewTexts },
       imagePathOf: id => `/share/pages/${id}.png`,
     });
     const all = (sql: string) => dest.prepare(sql).all() as Array<Record<string, unknown>>;
@@ -123,6 +123,14 @@ describe('the copy a share is made of', () => {
     await getStore().documents.update(OWNER_ID, shared[0], { user_notes: 'a note the owner wrote' });
     expect(slice({ includeText: false, includeScans: false }).all('SELECT user_notes FROM documents')).toEqual([{ user_notes: 'a note the owner wrote' }]);
     await getStore().documents.update(OWNER_ID, shared[0], { user_notes: null });
+  });
+
+  it('carries the kept translations of what the patient wrote for this link, and of no other overview (T-65)', async () => {
+    await sourceStore.termTranslations.put(OWNER_ID, 'it', [{ kind: 'overview', sourceText: 'Control tiroidian', translated: 'Controllo della tiroide' }, { kind: 'overview', sourceText: 'Another link’s note', translated: 'Altro' }], new Date().toISOString());
+    const { all } = slice({ includeText: false, includeScans: false, overviewTexts: ['Control tiroidian'] });
+    expect(all("SELECT source_text, translated FROM term_translations WHERE kind = 'overview'")).toEqual([{ source_text: 'Control tiroidian', translated: 'Controllo della tiroide' }]);
+    expect(all("SELECT source_text FROM term_translations WHERE kind = 'overview'").length).toBe(1);
+    expect(slice({ includeText: false, includeScans: false }).all("SELECT source_text FROM term_translations WHERE kind = 'overview'")).toEqual([]);
   });
 
   it('names the link as the recipient’s core knows it', () => {

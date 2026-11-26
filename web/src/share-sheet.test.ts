@@ -38,6 +38,14 @@ describe('the share sheet', () => {
     expect((await textOf(await makeShareSheet(input(), { regular: font }))).text).toContain('Anyone who has this link or code can read the records');
   });
 
+  it('says what it opens and that the records cannot be changed, and no longer asks to type the link (T-69)', async () => {
+    const { text } = await textOf(await makeShareSheet(input({ opens: { documents: 9, years: '2025' } }), { regular: font }));
+    expect(text).toContain('Documents: 9 · 2025');
+    expect(text).toContain('You can read the records; you cannot change them.');
+    expect(text).not.toContain('type the link');
+    expect(text).not.toContain('ask for nothing to be changed');
+  });
+
   it('leaves out the name and the note where the owner left them out', async () => {
     const { text } = await textOf(await makeShareSheet(input(), { regular: font }));
     expect(text).not.toContain('Shared by');
@@ -47,7 +55,16 @@ describe('the share sheet', () => {
   it('is written in the link’s language, else the owner’s, else English', () => {
     expect(sheetLanguage('de', 'ro')).toBe('de');
     expect(sheetLanguage(null, 'fr')).toBe('fr');
-    expect(sheetLanguage('it', 'it')).toBe('en');
+    expect(sheetLanguage('it', 'ro')).toBe('it'); // the reader's pages are written in Italian and Spanish too (T-64)
+    expect(sheetLanguage('pl', 'es')).toBe('es');
+    expect(sheetLanguage('pl', 'pl')).toBe('en');
     expect(sheetLanguage(undefined, undefined)).toBe('en');
+  });
+
+  it('is written in Italian for an Italian link', async () => {
+    const { text } = await textOf(await makeShareSheet(input({ language: 'it', by: 'Ana Exemplu' }), { regular: font }));
+    expect(text).toContain('Documenti medici condivisi con Lei');
+    expect(text).toContain('Condivisi da Ana Exemplu');
+    expect(text).not.toContain('Medical records shared with you');
   });
 });

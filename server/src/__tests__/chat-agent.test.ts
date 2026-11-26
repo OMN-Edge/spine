@@ -7,7 +7,7 @@ import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser, seedDocument } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 import { resetChatLlm, type ChatLlm } from 'spine-core/llm/index.js';
-import { TOOL_KINDS, splitCitations } from 'spine-core/chat/agent.js';
+import { TOOL_KINDS, splitCitations, toKnownSections, withoutBareLabels } from 'spine-core/chat/agent.js';
 import { checkScreen } from 'spine-core/chat/screen.js';
 
 /**
@@ -276,17 +276,29 @@ describe('fallbacks and switches', () => {
     expect(reply.limited).toBe(true);
   });
 
-  it('asks the agent on an empty archive too, since the question may be about Spine itself', async () => {
-    model = new ScriptedModel([{ tools: [{ name: 'explain_spine', args: { topic: 'adding' } }] }, { say: 'Add a PDF on the Upload page.' }]);
+  it('answers on an empty archive with no model asked, so no question is spent on being told there is nothing (the panel offers the help topics)', async () => {
+    model = new ScriptedModel([{ say: 'should not be asked' }]);
     resetChatLlm(llmWith(model));
-    expect((await ask({ question: 'how do I start?' })).json()).toMatchObject({ answer: 'Add a PDF on the Upload page.', sources: [] });
-    expect(model.seen.length).toBeGreaterThan(0);
+    expect((await ask({ question: 'how do I start?' })).json()).toMatchObject({ answer: null, sources: [], empty: true });
+    expect(model.seen).toHaveLength(0);
   });
 });
 
 describe('what is held to, in code', () => {
   it('has no tool that changes anything: an action tool only proposes (chat-actions.test.ts runs them)', () => {
     for (const [name, kind] of Object.entries(TOOL_KINDS)) expect(name.startsWith('propose_')).toBe(kind === 'action');
+  });
+
+  it('cites the document where the model made up a part of it', () => {
+    expect(toKnownSections('Fever [D9.read_page_53], values [D2.results].')).toBe('Fever [D9], values [D2.results].');
+  });
+
+  it('names a document by its title where the model wrote its working label as a name, and leaves citations as they are (T-67)', () => {
+    const nameOf = (label: string) => ({ D1: 'Blood count, 2025-03-12', D3: 'Ultrasound, 2025-06-01', D41: 'Discharge letter, 2026-04-06' } as Record<string, string>)[label] ?? null;
+    expect(withoutBareLabels('D1: anaemia. D41: discharged home. See [D1.results] and [D41].', nameOf)).toBe('Blood count, 2025-03-12: anaemia. Discharge letter, 2026-04-06: discharged home. See [D1.results] and [D41].');
+    // A label it was not given, a word with digits and a dose stay as written.
+    expect(withoutBareLabels('D99: unknown; vitamin D3 and 2D echo stay.', nameOf)).toBe('D99: unknown; vitamin D3 and 2D echo stay.');
+    expect(withoutBareLabels('The documents:\n- D3 shows a cyst\nD41 says discharged.', nameOf)).toBe('The documents:\n- Ultrasound, 2025-06-01 shows a cyst\nDischarge letter, 2026-04-06 says discharged.');
   });
 
   it('turns grouped citations into one marker each', () => {
@@ -374,6 +386,7 @@ describe('searching by what the store knows, before anything is ranked', () => {
 
 describe('the budget the model is told', () => {
   it('says how many rounds of tools it has, that calls made together are one round, and what day it is', async () => {
+    await seedDocument({ docType: 'lab_result', docDate: '2026-01-05', aiSummary: 'lipids' }); // an empty archive is answered without the model
     model = new ScriptedModel([{ say: 'ok' }]);
     resetChatLlm(llmWith(model));
     await ask({ question: 'hello' });
@@ -418,6 +431,7 @@ describe('a chain of connected documents reaches only documents that are shown',
   });
   it('is told the language the person reads in, so an answer follows it and not the records', async () => {
     const systemOf = (m: ScriptedModel) => String(m.seen[0]![0]!.content);
+    await seedDocument({ docType: 'lab_result', docDate: '2026-01-05', aiSummary: 'lipids' }); // an empty archive is answered without the model
     model = new ScriptedModel([{ say: 'ok' }]);
     resetChatLlm(llmWith(model));
     expect((await ask({ question: 'Explain this document in plain words', language: 'en' })).statusCode).toBe(200);

@@ -9,7 +9,7 @@ import type { ReminderRow } from '../store/types.js';
  * owner's, answered from the owner's own device. A reminder exists for the server only once it is confirmed, and then as a date and nothing else
  * (`syncReminders`, after every change here).
  */
-const STATES = ['proposed', 'confirmed', 'dismissed', 'done'] as const;
+const STATES = ['proposed', 'confirmed', 'dismissed', 'done', 'passed'] as const;
 
 export async function reminderRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
@@ -35,7 +35,7 @@ export async function reminderRoutes(app: HttpApp) {
     const row = await store.reminders.get(req.userId, req.params.id);
     if (!row) return reply.status(404).send({ error: 'not found' });
     const { status, text, due_on: dueOn } = req.body ?? {};
-    if (status !== undefined && !(STATES as readonly unknown[]).includes(status)) return reply.status(400).send({ error: 'status must be proposed, confirmed, dismissed or done' });
+    if (status !== undefined && !(STATES as readonly unknown[]).includes(status)) return reply.status(400).send({ error: 'status must be proposed, confirmed, dismissed, done or passed' });
     if (text !== undefined && (typeof text !== 'string' || text.trim().length === 0 || text.length > 300)) return reply.status(400).send({ error: 'the words must be between 1 and 300 characters' });
     if (dueOn !== undefined && !validDay(dueOn)) return reply.status(400).send({ error: 'due_on must be a date, YYYY-MM-DD' });
     const next = (status as ReminderRow['status'] | undefined) ?? row.status;

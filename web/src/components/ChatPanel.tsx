@@ -15,10 +15,19 @@ import { routeFiles } from '../scan/route';
 import { useGuide } from '../guide';
 import { lockPage } from '../page-lock';
 import { suggestionsFor } from '../chat-suggestions';
-import AnswerSources, { chipClass, numbered, sourceFor, useSourceName } from './AnswerSources';
+import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
+import AnswerSources, { chipClass, numbered, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 
 /** How long the panel takes to come and go, in milliseconds (the class `duration-300`). */
 const PANEL_MS = 300;
+
+/** Whether the focus is on something a person writes in: a text box, a text area or a choice typed into (not a tick, a button or the panel's own box). */
+export function isField(target: EventTarget | null): boolean {
+  const el = target as { tagName?: string; type?: string; isContentEditable?: boolean; closest?: (s: string) => unknown } | null;
+  if (!el?.tagName || el.closest?.('aside')) return false;
+  if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
+  return el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image', 'hidden'].includes((el.type ?? 'text').toLowerCase());
+}
 
 const hrefOf = (s: ChatSource) => `/documents/${s.id}${s.section ? `?section=${s.section}` : ''}`;
 
@@ -50,6 +59,7 @@ export default function ChatPanel() {
   // The panel eases in rather than appearing.
   const [entered, setEntered] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  const lastQuestion = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLElement>(null);
   // On a phone the button is a round icon that steps aside while the page is read downwards, so it never rests on a card's text; scrolling up brings it back.
@@ -57,6 +67,8 @@ export default function ChatPanel() {
   const [tests, setTests] = useState<TrendName[]>([]);
   useEffect(() => { if (chat?.open) void api.trends.names().then(setTests).catch(() => undefined); }, [chat?.open]);
   const [tucked, setTucked] = useState(false);
+  // And while a field of the page is being written in: on a phone the button would sit on it (the profile's Allergies box, T-57).
+  const [writing, setWriting] = useState(false);
   useEffect(() => {
     let last = window.scrollY;
     const onScroll = () => {
@@ -65,8 +77,13 @@ export default function ChatPanel() {
       setTucked(y > last && y > 80);
       last = y;
     };
+    // What gets the focus, or, as it leaves one, what it goes to.
+    const onIn = (e: FocusEvent) => setWriting(isField(e.target));
+    const onOut = (e: FocusEvent) => setWriting(isField(e.relatedTarget));
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    document.addEventListener('focusin', onIn);
+    document.addEventListener('focusout', onOut);
+    return () => { window.removeEventListener('scroll', onScroll); document.removeEventListener('focusin', onIn); document.removeEventListener('focusout', onOut); };
   }, []);
 
   // The box grows with what is typed (up to a limit, then it scrolls) and shrinks back once the message is sent.
@@ -125,8 +142,14 @@ export default function ChatPanel() {
       setSeen(null);
     };
   }, [open]);
-  // To the latest message; an empty conversation (the welcome) is read from its top.
-  useEffect(() => { if (open && view === 'chat' && ((chat?.turns.length ?? 0) > 0 || chat?.busy)) { end.current?.scrollIntoView({ block: 'end' }); } }, [open, view, chat?.turns, chat?.busy, chat?.draft]);
+  // While an answer is being written, its end is followed; once it is there, the question goes to the top so the answer is read from its first line, not from
+  // its list of sources. An empty conversation (the welcome) is read from its top.
+  useEffect(() => {
+    if (!open || view !== 'chat' || !((chat?.turns.length ?? 0) > 0 || chat?.busy)) return;
+    const last = chat?.turns.at(-1);
+    if (!chat?.busy && last && last.role !== 'user' && lastQuestion.current) lastQuestion.current.scrollIntoView({ block: 'start' });
+    else end.current?.scrollIntoView({ block: 'end' });
+  }, [open, view, chat?.turns, chat?.busy, chat?.draft]);
   // The box takes focus once the panel is in place, not while it is still sliding up from below the screen: a phone's browser scrolls to show a box it is given focus while it is
   // off the screen, and leaves the view panned, so the first time the keyboard came up a drag on the conversation moved the whole panel. (And it is not asked to scroll to it.)
   useEffect(() => {
@@ -146,6 +169,8 @@ export default function ChatPanel() {
 
   if (!chat || !chat.enabled) return null;
   const { turns, busy, conversations, draft } = chat;
+  // The last question asked: where an answer that has arrived is read from.
+  const lastAsked = turns.map(turn => turn.role === 'user' && !turn.help && !turn.attachment && !turn.notice).lastIndexOf(true);
   const stepLine = (step: ChatStep) => stepText(t, step);
   // On a phone the panel covers the page, so following a citation closes it.
   const follow = () => { if (window.matchMedia('(max-width: 767px)').matches) chat.setOpen(false); };
@@ -200,17 +225,10 @@ export default function ChatPanel() {
           <button type="button" onClick={() => guide?.done('welcome')} aria-label={t('Not now')} title={t('Not now')} className="shrink-0 rounded-full px-1.5 text-gray-500 hover:text-gray-700">×</button>
         </div>
       )}
-      {chat.unread > 0 && waiting && !offering && (
-        <button
-          type="button" onClick={() => { chat.setOpen(true); void chat.openConversation(waiting.id); }}
-          className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 hidden max-w-[16rem] sm:bottom-16 sm:block rounded-xl rounded-br-md border border-brand-200 bg-white px-3.5 py-2 text-left text-sm text-gray-800 shadow-md transition hover:shadow-lg"
-        >
-          {t(waiting.title)} <span className="text-brand-600">· {t('take a look')}</span>
-        </button>
-      )}
       <button
-        type="button" onClick={() => chat.setOpen(true)} aria-label={chat.unread > 0 ? t('Ask your records') + ` (${chat.unread})` : t('Ask your records')}
-        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${tucked ? 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0' : ''}`}
+        // One floating thing, not two: what the app has to say (an upload read) is the button's count, and pressing it opens that conversation.
+        type="button" onClick={() => { chat.setOpen(true); if (chat.unread > 0 && waiting) void chat.openConversation(waiting.id); }} aria-label={chat.unread > 0 ? t('Ask your records') + ` (${chat.unread})` : t('Ask your records')}
+        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${tucked || writing ? 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0' : ''}`}
       >
         <svg viewBox="0 0 24 24" className="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" />
@@ -244,10 +262,10 @@ export default function ChatPanel() {
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-400 bg-brand-50/80 text-sm font-medium text-brand-700">{t('Drop files to attach them')}</div>}
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
-          <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : (chat.title ?? t('Ask your records')))}</h2>
+          <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
           <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-gray-500">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
-            {t('Looking at: {page}', { page: t(pageName(chat.page, location.pathname)) })}
+            {t('Looking at: {page}', { page: chat.pageLabel ?? t(pageName(chat.page, location.pathname)) })}
           </p>
         </div>
         <div className="flex shrink-0 items-center">
@@ -319,12 +337,27 @@ export default function ChatPanel() {
           ) : turn.notice ? (
             <div key={i}><UploadNoticeMessage notice={turn.notice} busy={busy} onAsk={q => void chat.send(q)} onLeave={() => chat.setOpen(false)} /></div>
           ) : turn.role === 'user' ? (
-            <div key={i} className="flex justify-end">
+            <div key={i} ref={i === lastAsked ? lastQuestion : undefined} className="flex justify-end scroll-mt-2">
               <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
             </div>
           ) : (
             <div key={i} className="text-sm">
               {turn.note ? (
+                turn.note === 'empty' ? (
+                  // Answered by the app: no model was asked. A question about Spine itself has its answers here, which need no model either.
+                  <div className="space-y-2 text-gray-700">
+                    <p>
+                      {t('There is nothing in your archive yet. Add a document and ask again.')}{' '}
+                      <Link to="/upload" onClick={follow} className="text-brand-700 underline">{t('Add a document')}</Link>
+                    </p>
+                    <p className="text-xs text-gray-500">{t('If your question was about Spine, one of these may answer it:')}</p>
+                    <ul className="space-y-1">
+                      {HELP_TOPICS.filter(topic => START_TOPICS.includes(topic.id)).slice(0, 4).map(topic => (
+                        <li key={topic.id}><button type="button" disabled={busy} onClick={() => void chat.help(topic.id)} className="text-left text-sm text-brand-700 hover:underline">{t(topic.question)}</button></li>
+                      ))}
+                    </ul>
+                  </div>
+                ) :
                 <p className={turn.note === 'none' || turn.note === 'stopped' ? 'text-gray-500' : 'text-red-600'}>
                   {turn.note === 'none' ? t('No document in your archive matches this. Try other words.')
                     : turn.note === 'stopped' ? t('Stopped.')
@@ -348,7 +381,7 @@ export default function ChatPanel() {
                   };
                   return (
                     <>
-                      <div className="text-gray-900"><Markdown text={turn.content} cite={cite} /></div>
+                      <div className="text-gray-900"><Markdown text={oneCitationEach(turn.content, turn.sources ?? [])} cite={cite} /></div>
                       <AnswerSources sources={sources} hrefOf={hrefOf} onFollow={follow} owner />
                       {(turn.proposals ?? []).map(p => <ProposalCard key={p.id} proposal={p} />)}
                       {turn.limited && <p className="mt-2 text-xs text-amber-700">{t('I could not use my tools just now, so I answered from your documents only and could not prepare any change. Try again in a moment.')}</p>}

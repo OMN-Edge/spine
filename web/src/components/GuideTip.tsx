@@ -109,7 +109,8 @@ export function FirstSteps({ own, progress, onHide, saveName }: { own: { name: s
       </div>
       <ol className="mt-2 space-y-1.5">
         {steps.map((step, i) => (
-          <li key={step.label} className={`${i === next ? 'flex' : 'hidden sm:flex'} flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm`}>
+          // Once the first document is in, the strip is its next step only (as on a phone): the timeline's cards come first.
+          <li key={step.label} className={`${i === next ? 'flex' : ticked[0] ? 'hidden' : 'hidden sm:flex'} flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm`}>
             <span aria-hidden="true" className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${step.done ? 'bg-emerald-500 text-white' : i === next ? 'border-2 border-brand-500 text-brand-600' : 'border border-gray-300 text-gray-500'}`}>
               {step.done ? '✓' : i + 1}
             </span>

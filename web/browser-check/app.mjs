@@ -6,6 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { generateKeyPairSync } from 'node:crypto';
 import puppeteer from 'puppeteer-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 
@@ -19,6 +20,11 @@ let port;
 do { port = 3000 + Math.floor(Math.random() * 1000); } while ([port, port + 1000].some(n => UNSAFE.has(n)));
 const front = port + 1000; // what the browser talks to: a proxy that adds the production content security policy, as Caddy or nginx do
 const RELAY_SECRET = 'app-check-relay-secret-app-check-relay';
+// The relay's key for the receipts of translations, made for this run (SECURITY.md M-56): the seed to the relay, the public half to the server.
+const RECEIPT = (() => {
+  const pair = generateKeyPairSync('ed25519');
+  return { seed: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(16).toString('base64url'), publicKey: pair.publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64url') };
+})();
 const REAL = process.env.SPINE_CHECK_REAL === '1';
 // The relay is always a process, started the way it is deployed: its own entry point (dist/relay/main.js) with the model and service account
 // of the repository's .env when SPINE_CHECK_REAL=1 (real calls to the real provider, on invented records only), and otherwise the same relay
@@ -38,7 +44,7 @@ if (REAL) {
   const [command, args, extraEnv] = REAL
     ? ['node', ['dist/relay/main.js'], modelEnv]
     : [path.join(root, 'node_modules/.bin/tsx'), ['src/testing/stand-in-relay.ts'], { SPINE_LLM_PROVIDER: 'stand-in', SPINE_LLM_MODEL: 'gemini-test', SPINE_EMBEDDINGS: 'stand-in' }];
-  relayProcess = spawn(command, args, { cwd: path.join(root, 'server'), env: { PATH: process.env.PATH, HOME: process.env.HOME, ...extraEnv, SPINE_RELAY_SECRET: RELAY_SECRET, SPINE_RELAY_ORIGIN: `http://localhost:${front}`, SPINE_DB_PATH: ':memory:', PORT: String(relayPort) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  relayProcess = spawn(command, args, { cwd: path.join(root, 'server'), env: { PATH: process.env.PATH, HOME: process.env.HOME, ...extraEnv, SPINE_RELAY_SECRET: RELAY_SECRET, SPINE_RELAY_RECEIPT_KEY: RECEIPT.seed, SPINE_RELAY_ORIGIN: `http://localhost:${front}`, SPINE_DB_PATH: ':memory:', PORT: String(relayPort) }, stdio: ['ignore', 'pipe', 'inherit'] });
   let partial = '';
   relayProcess.stdout.on('data', d => { partial += d; const lines = partial.split('\n'); partial = lines.pop(); for (const l of lines) { try { const { time, ...rest } = JSON.parse(l); if (rest.event) { started.push(rest); continue; } calls.push(rest); } catch { /* not a call line */ } } });
   let exited = false;
@@ -62,7 +68,7 @@ const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'app-check-secret-app-check-secret-1234', PORT: String(port), SPINE_PARSER: process.env.SPINE_CHECK_IMAGES === '1' ? 'hybrid' : 'text',
   ...(process.env.SPINE_CHECK_IMAGES === '1' ? { SPINE_OCR: 'off', SPINE_MULTIMODAL_ENABLED: 'true' } : {}), // the settings of the live service: a page with no text goes to the model as an image
   ...(REAL ? modelEnv : standIn), // the model settings are the .env's alone in real mode: the relay and the server must describe the same targets
-  SPINE_RELAY_URL: relay.url, SPINE_RELAY_SECRET: RELAY_SECRET,
+  SPINE_RELAY_URL: relay.url, SPINE_RELAY_SECRET: RELAY_SECRET, SPINE_RECEIPT_KEYS: RECEIPT.publicKey,
   SPINE_DOMAIN: `localhost:${front}`, // where passkeys belong: the address the browser uses
   SPINE_DEMO_UPLOADS: 'on', // a visitor may read a few files of their own in the demo (SECURITY.md M-39)
   // Plans on, with invented settings for the payment provider (no checkout is started here), so the account page shows a plan and the seats of a shared one (M-52).
@@ -326,6 +332,30 @@ try {
   const choose = async (label, option, within = 'body') => {
     await (await p.waitForFunction((w, l) => [...document.querySelectorAll(`${w} [role=combobox]`)].find(i => i.getAttribute('aria-label') === l && i.offsetParent), {}, within, label)).asElement().click();
     await (await p.waitForFunction(o => [...document.querySelectorAll('[role=listbox] [role=option]')].find(e => e.innerText.trim() === o), {}, option)).asElement().evaluate(e => e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  };
+  // A link just made opens at the top of the list: its address is copied the way a person copies it, and read back from the clipboard.
+  await browser.defaultBrowserContext().overridePermissions(`http://localhost:${front}`, ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']);
+  const newAddress = async (ms = 40000) => {
+    const copy = await p.waitForFunction(() => [...document.querySelectorAll('.border-l-4 button')].find(b => b.innerText.trim() === 'Copy the address'), { timeout: ms }).catch(() => null);
+    if (!copy) return '';
+    await p.evaluate(() => navigator.clipboard.writeText(''));
+    await copy.asElement().click();
+    for (let t = 0; t < 5000; t += 250) { const got = await p.evaluate(() => navigator.clipboard.readText()); if (got) return got; await wait(250); }
+    return '';
+  };
+  // A new link in its three steps (what, who reads it, how careful), sharing everything, with the boxes of the last step ticked by their words.
+  const makeLink = async (ticks = []) => {
+    await click('Share');
+    check(await waitFor('New link'), 'the share page opens from the device');
+    await click('New link');
+    await waitFor('What do you want to share?');
+    await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.trim().startsWith('Everything'))?.querySelector('input'))).asElement().click();
+    await click('Next: who reads it');
+    await waitFor('Who reads it?');
+    await click('Next: how careful');
+    await waitFor('How careful?');
+    for (const label of ticks) await (await p.evaluateHandle(l => [...document.querySelectorAll('label')].find(e => e.innerText.includes(l)).querySelector('input'), label)).asElement().click();
+    await click('Create link');
   };
   // The page of people, from the menu in the header that says whose records are open.
   const openPeople = async () => {
@@ -595,11 +625,9 @@ try {
 
   // Sharing: a link is a sealed copy; the key is in the address after the #; a stranger's browser opens it with no account.
   p.on('dialog', d => void d.accept());
-  await click('Share');
-  check(await waitFor('Create share link'), 'the share page opens from the device');
-  await choose('What to share', 'All history'); await click('Create link');
-  check(await waitFor('Link created', 40000), 'a link is made and sent to the server sealed');
-  const direct = (await text()).match(/https?:\/\/\S+\/share\/\S+/)?.[0] ?? '';
+  await makeLink();
+  const direct = await newAddress();
+  check(direct.includes('/share/'), 'a link is made and sent to the server sealed, and its address is copied from its row');
   const key = direct.split('#')[1] ?? '';
   check(/^[A-Za-z0-9_-]{43}$/.test(key), 'its address carries the key after the #');
 
@@ -622,15 +650,15 @@ try {
   // The owner's device collects what the server noted: that it was opened, and where from.
   await click('Timeline');
   await click('Share');
-  const viewed = async () => { for (let t = 0; t < 20000; t += 250) { if (/[1-9]\d* views?/.test(await text())) return true; await wait(250); } return false; };
+  const viewed = async () => { for (let t = 0; t < 20000; t += 250) { if (/opened [1-9]\d* times?/.test(await text())) return true; await wait(250); } return false; };
   check(await viewed(), 'the owner sees that it was opened');
 
   // Revoking ends it at the server at once.
-  await click('Revoke');
+  await click('End this link'); await click('End it');
   // A page already open on it asks again every half minute and closes its copy: nothing more is read, translated or asked from it.
-  check(await guestWait('no longer active', 45000), 'a page already open on the link closes its copy once it is revoked');
+  check(await guestWait('This link has ended', 45000), 'a page already open on the link closes its copy once it is revoked');
   await guest.reload({ waitUntil: 'load' });
-  check(await guestWait('no longer active', 20000), 'after revoking, the link no longer opens');
+  check(await guestWait('This link has ended', 20000), 'after revoking, the link no longer opens');
 
   // The owner connects two documents by hand; a link that shares both lets its recipient see the connection, and only that one.
   await click('Timeline');
@@ -652,14 +680,9 @@ try {
 
   // A link with the page images and questions allowed: the recipient's trends, scans and a question, all read from the sealed copy.
   await click('Timeline');
-  await click('Share');
-  await waitFor('Create share link');
-  for (const label of ['Include scans of the original pages', 'Let the recipient ask questions']) {
-    await (await p.evaluateHandle(l => [...document.querySelectorAll('label')].find(e => e.innerText.includes(l)).querySelector('input'), label)).asElement().click();
-  }
-  await choose('What to share', 'All history'); await click('Create link');
-  check(await waitFor('Link created', 40000), 'a link with scans and questions is made');
-  const full = (await text()).match(/https?:\/\/\S+\/share\/\S+/)?.[0] ?? '';
+  await makeLink(['With the scans of the pages', 'They can ask questions about it']);
+  const full = await newAddress();
+  check(full.includes('/share/'), 'a link with scans and questions is made');
   const fullContext = await browser.createBrowserContext();
   const g3 = await fullContext.newPage();
   const g3Errors = [];
@@ -692,25 +715,48 @@ try {
     const box = await g3.$('button[aria-haspopup="listbox"]');
     check(!!box, 'the recipient is offered a choice of language');
     const pick = async name => {
-      await box.click();
-      const search = await g3.waitForSelector('input[aria-label="Search languages"]', { timeout: 5000 }).catch(() => null);
+      await (await g3.$('button[aria-haspopup="listbox"]'))?.click(); // found again: the page may have been loaded again since
+      // By its role: its label is in the page's language, which is Italian once Italian is picked (T-64).
+      const search = await g3.waitForSelector('input[role="combobox"]', { timeout: 5000 }).catch(() => null);
       if (!search) return false;
       await search.type(name);
       await g3.keyboard.press('Enter');
       return true;
     };
+    // What the page keeps of the translations it causes, sealed, with the relay's receipt (M-56): the files the server holds for it (the page's core is a
+    // worker, whose requests the page does not see).
+    const keptFiles = () => { const dir = path.join(data, 'shares'); return fs.existsSync(dir) ? fs.readdirSync(dir).flatMap(id => fs.readdirSync(path.join(dir, id)).filter(f => f.startsWith('tr.'))).length : 0; };
     if (box) {
       // the sample documents are Romanian, so a Romanian reader has nothing to translate: Italian is a language none is kept in, and goes to the model
       check(await pick('Ital'), 'and every language is there to be found by name');
       let said = false;
-      for (let t = 0; t < (REAL ? 90000 : 30000) && !said; t += 1000) { await wait(1000); said = /Translated into|Translating into|Se traduce|Tradus/.test(await g3.evaluate(() => document.body.innerText)); }
+      for (let t = 0; t < (REAL ? 90000 : 30000) && !said; t += 1000) { await wait(1000); said = /Translated into|Translating into|Tradotto in|Traduzione nella/.test(await g3.evaluate(() => document.body.innerText)); }
       if (!said) console.log('     recipient page:', (await g3.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 500), '| console:', g3Console.slice(-4));
       check(said, 'the recipient’s page translates into the language they picked');
+      // Italian is a language the reader's pages are written in: the page around the documents is Italian too (T-64).
+      const around = await g3.evaluate(() => document.body.innerText);
+      check(/Storia clinica/.test(around) && /Analisi nel tempo/.test(around) && !/Medical history/.test(around), 'and the page around the documents is in Italian too');
       // A real model takes its time: the calls are counted once they have had it.
       for (let t = 0; t < (REAL ? 90000 : 5000) && !relay.calls.slice(callsBefore).some(c => c.task === 'translation'); t += 1000) await wait(1000);
       const translations = relay.calls.slice(callsBefore).filter(c => c.task === 'translation').length;
       check(translations > 0, `the translation went to the model through the relay (${translations} call(s))`);
       check((await box.evaluate(e => e.innerText)).includes('Ital'), 'and the language they picked is the one shown');
+      // Kept for the link, and read back by a page that starts again with nothing in memory: the same Italian, and no translation asked of the model.
+      for (let t = 0; t < 10000 && keptFiles() === 0; t += 500) await wait(500);
+      const keptCount = keptFiles();
+      if (keptCount === 0) console.log('     recipient console:', g3Console.filter(l => /kept|receipt|translation/i.test(l)).slice(-6));
+      check(keptCount > 0, `the page keeps the translations it caused for the link, sealed, with the relay’s receipt (${keptCount} kept)`);
+      await g3.reload();
+      await g3Wait('Chest X-ray — left lower lobe consolidation', 30000);
+      // A new page starts in the link's language; what it translates for that is its own. Once the relay is quiet, Italian is picked again.
+      for (let quietFor = 0, seen = relay.calls.length; quietFor < 3000; ) { await wait(500); if (relay.calls.length === seen) quietFor += 500; else { seen = relay.calls.length; quietFor = 0; } }
+      const keptAt = relay.calls.length;
+      await pick('Ital');
+      let again = false;
+      for (let t = 0; t < 30000 && !again; t += 1000) { await wait(1000); again = /Tradotto in/.test(await g3.evaluate(() => document.body.innerText)); }
+      await wait(3000);
+      const askedAgain = relay.calls.slice(keptAt).filter(c => c.task === 'translation').length;
+      check(again && askedAgain === 0, `a reader who opens the link again reads the kept Italian with no translation asked of the model (${askedAgain} call(s))`);
       // Back to English, for the rest of the checks.
       await pick('Eng');
       await wait(1500);
@@ -749,17 +795,12 @@ try {
   }
   check(g3Errors.length === 0, `no errors on the recipient's page with scans and questions${g3Errors.length ? `: ${g3Errors[0]}` : ''}`);
   await fullContext.close();
-  await click('Timeline'); // leaving the page clears the form and the banner of the link just made
-  await click('Share');
-  await waitFor('Create share link');
+  await click('Timeline');
 
   // A link that needs approval has no key in it; the owner's device wraps the key to the visitor's own.
-  await p.waitForSelector('input[type=checkbox]');
-  // By its words, not its place: the form has other boxes (the owner's name, what they take now) before this one.
-  await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent.includes('Ask me before anyone opens it')).querySelector('input[type=checkbox]').click());
-  await choose('What to share', 'All history'); await click('Create link');
-  check(await waitFor('Link created', 40000), 'a link that needs approval is made');
-  const gated = (await text()).match(/https?:\/\/\S+\/share\/[A-Za-z0-9_-]+(#\S*)?/g)?.pop() ?? '';
+  await makeLink(['Ask me before anyone opens it']);
+  const gated = await newAddress();
+  check(gated.includes('/share/'), 'a link that needs approval is made');
   check(gated.length > 0 && !gated.includes('#'), 'its address has no key in it');
   const guest2 = await (await browser.createBrowserContext()).newPage();
   const guest2Text = () => guest2.evaluate(() => document.body.innerText);
@@ -771,9 +812,9 @@ try {
   // The visitor reads a code made from the browser's key to the owner, who approves only when it is the same (SECURITY.md S-40).
   const visitorCode = await guest2.evaluate(() => document.querySelector('[data-testid="visitor-code"]')?.textContent ?? '');
   check(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(visitorCode), 'the visitor is shown a code made from the browser\'s key');
-  await click('Timeline');
-  await click('Share');
-  check(await waitFor('Waiting for your approval', 20000), 'the owner sees the request');
+  // The owner has stayed on the Share page since making the link: the request appears there without leaving it (T-61).
+  await p.bringToFront();
+  check(await waitFor('Their code', 15000), 'the owner sees the request on the open Share page, without leaving it');
   const ownerCode = await p.evaluate(() => document.querySelector('[data-testid="request-code"]')?.textContent ?? '');
   check(ownerCode === visitorCode && ownerCode !== '', 'the owner is shown the same code the visitor reads out');
   check(await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === 'Approve')?.disabled === true), 'Approve waits until the owner has checked the code');
@@ -1274,8 +1315,8 @@ try {
 
     // The emergency card: written with an official number kept off it until ticked, turned on, and printable at the size of a bank card.
     await click('Share');
-    await waitFor('Write an emergency card');
-    await click('Write an emergency card');
+    await waitFor('Your emergency card');
+    await click('Your emergency card');
     check(await waitFor('Official details'), 'the emergency card is written under Share links');
     check(await p.$eval('input[autocomplete="name"]', el => el.value) === 'Jane Example', 'the card starts from the name said on the first screen: it is written once');
     await click('Add a detail');
@@ -1284,7 +1325,7 @@ try {
     await click('Save the profile');
     check(await waitFor('Saved'), 'the card is saved');
     // A second language: asking for the card's words in it fills the boxes at once, for the person to correct, and nothing is kept until they save (the stand-in model gives each word back as T[word]).
-    const allergyBox = second => p.evaluateHandle(two => [...document.querySelectorAll('label')].find(l => /^Allergies/.test(l.innerText.trim()) && l.innerText.includes('(') === two)?.querySelector('textarea') ?? null, second);
+    const allergyBox = second => p.evaluateHandle(two => [...document.querySelectorAll('label')].find(l => /^Allergies/.test(l.innerText.trim()) && l.innerText.includes(', in ') === two)?.querySelector('textarea') ?? null, second);
     await (await allergyBox(false)).asElement().type('penicilină');
     await choose('Second language', 'English');
     await click('Translate the card');
@@ -1322,9 +1363,12 @@ try {
       // Every line ends inside its side: the lowest text is above the side's bottom edge (the back is turned, so its box is checked as drawn).
       const fits = [...document.querySelectorAll('.print-card .card-face')].every(f => { const r = f.getBoundingClientRect(); return [...f.querySelectorAll('p, dt, dd, svg')].every(e => { const b = e.getBoundingClientRect(); return b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }); });
       const printed = document.querySelector('.print-card')?.innerText ?? '';
-      document.body.classList.remove('printing-card', 'printing-home');
-      return { faces, ruler, steps, rows, fits, printed };
+      const named = document.querySelector('.print-card .card-front .card-full')?.textContent ?? '';
+      return { faces, ruler, steps, rows, fits, printed, named };
     });
+    // A picture of the card as printed at home, for a person to look at (SPINE_CHECK_CARD_SHOT=<file.png>).
+    if (process.env.SPINE_CHECK_CARD_SHOT) await (await p.$('.print-card .card-strip'))?.screenshot({ path: process.env.SPINE_CHECK_CARD_SHOT });
+    await p.evaluate(() => document.body.classList.remove('printing-card', 'printing-home'));
     // For a print shop: each face alone on a page of exactly a bank card's size, as the PDF a browser saves.
     await p.evaluate(() => document.body.classList.add('printing-card', 'printing-shop'));
     const shopPdf = Buffer.from(await p.pdf({ preferCSSPageSize: true })).toString('latin1');
@@ -1342,7 +1386,8 @@ try {
     check(home.rows.some(([l, v, c]) => l === 'Allergies' && /Penicillin|1234567890123|\w/.test(v) && c === 'rgb(185, 28, 28)') || !home.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
     check(home.printed.includes('Jane Example') && home.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
     check(boxes.length === 2 && boxes.every(([w, h]) => Math.abs(w - 85.6) <= 0.3 && Math.abs(h - 54) <= 0.3), `for a print shop: two pages, front and back, each exactly the size of a bank card (${JSON.stringify(boxes)} mm)`);
-    check(marks.length === 2 && marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on both sides, in its own colour on paper (${JSON.stringify(marks)})`);
+    check(marks.length === 1 && marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on the front, in its own colour on paper (${JSON.stringify(marks)})`);
+    check(home.named === 'Full card', 'the code on the front is named "Full card" (T-52)');
     await click('Turn the card off');
     check(await waitFor('Turn the card on'), 'the card can be turned off');
     await click('Timeline');

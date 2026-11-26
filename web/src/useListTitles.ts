@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api } from './api';
+import { api, type TranslationStop } from './api';
 import { startsWithCapital } from './format';
 import { screensIn, useI18n } from './i18n';
 
@@ -17,8 +17,11 @@ export function useListTitles(ids: string[], warm = true) {
   const { lang } = useI18n();
   const [titles, setTitles] = useState<Record<string, string | null>>({});
   const [summaries, setSummaries] = useState<Record<string, string>>({});
+  // Whether some of the list is being translated now, and why it stopped if it did: what the list's one line says (`ListTranslationNote`).
+  const [translating, setTranslating] = useState(false);
+  const [stopped, setStopped] = useState<TranslationStop | null>(null);
   const key = [...new Set(ids)].join(',');
-  useEffect(() => { setTitles({}); setSummaries({}); }, [lang]);
+  useEffect(() => { setTitles({}); setSummaries({}); setTranslating(false); setStopped(null); }, [lang]);
   useEffect(() => {
     if (!key) return;
     let live = true;
@@ -27,19 +30,27 @@ export function useListTitles(ids: string[], warm = true) {
     const all = key.split(',');
     const load = async () => {
       let pending = false;
+      let stop: TranslationStop | null = null;
       for (let i = 0; i < all.length && live; i += CHUNK) {
         const answer = await api.documents.titles(all.slice(i, i + CHUNK), lang, warm).catch(() => null);
         if (!answer || !live) continue;
         pending ||= answer.pending;
+        stop ??= answer.stopped ?? null;
         setTitles(held => ({ ...held, ...answer.titles }));
         setSummaries(held => ({ ...held, ...(answer.summaries ?? {}) }));
       }
-      if (live && pending && tries++ < 8) timer = window.setTimeout(() => { void load(); }, 3000);
+      if (!live) return;
+      const again = pending && tries++ < 8;
+      setTranslating(warm && again);
+      setStopped(warm ? stop : null);
+      if (again) timer = window.setTimeout(() => { void load(); }, 3000);
     };
     void load();
     return () => { live = false; window.clearTimeout(timer); };
   }, [key, lang, warm]);
   return {
+    translating,
+    stopped,
     titleOf: <T extends { id: string; title: string | null }>(doc: T): string | null => titles[doc.id] ?? doc.title,
     summaryOf: <T extends { id: string; ai_summary: string | null }>(doc: T): string | null => summaries[doc.id] ?? doc.ai_summary,
   };
@@ -74,20 +85,20 @@ export function useTerms() {
 
 
 /**
- * The tags and episode titles of a shared page in the reader's language (`GET /api/share/:link/terms`), asked again while the model is still translating them. The owner's own words are
+ * The tags, episode titles and test names of a shared page in the reader's language (`GET /api/share/:link/terms`), asked again while the model is still translating them. The owner's own words are
  * kept as they wrote them wherever there is nothing to show; the tags the app made are the interface's own and are not here.
  */
 export function useSharedTerms(shareId: string | undefined, enabled: boolean) {
   const { lang } = useI18n();
-  const [names, setNames] = useState<{ tags: Record<string, string>; episodes: Record<string, string> }>({ tags: {}, episodes: {} });
+  const [names, setNames] = useState<{ tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview: Record<string, string> }>({ tags: {}, episodes: {}, tests: {}, overview: {} });
   useEffect(() => {
-    setNames({ tags: {}, episodes: {} });
+    setNames({ tags: {}, episodes: {}, tests: {}, overview: {} });
     if (!shareId || !enabled) return;
     let live = true;
     let timer: number | undefined;
     let tries = 0;
     const load = () => api.publicShare.terms(shareId, lang)
-      .then(r => { if (!live) return; setNames({ tags: r.tags, episodes: r.episodes }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
+      .then(r => { if (!live) return; setNames({ tags: r.tags, episodes: r.episodes, tests: r.tests ?? {}, overview: r.overview ?? {} }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
       .catch(() => undefined);
     void load();
     return () => { live = false; window.clearTimeout(timer); };
@@ -95,5 +106,9 @@ export function useSharedTerms(shareId: string | undefined, enabled: boolean) {
   return useMemo(() => ({
     tag: (text: string): string => names.tags[text] ?? text,
     episode: (text: string): string => names.episodes[text] ?? text,
+    /** A test's name in the reader's language (T-64); the units stay as printed. */
+    test: (text: string): string => names.tests[text] ?? text,
+    /** What the patient wrote for the reader, as kept in the reader's language when the link was prepared (T-65). */
+    overview: names.overview,
   }), [names]);
 }

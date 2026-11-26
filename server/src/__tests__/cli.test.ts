@@ -1,4 +1,5 @@
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
+import { receiptSigner } from '../relay/receipt-key.js';
 import { fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, chmodSync } from 'fs';
@@ -336,5 +337,17 @@ describe('delete-user', () => {
   it('reports an unknown account', async () => {
     setUp();
     expect(await runCli(['delete-user', 'ghost@example.com', '--yes'], io())).toBe(1);
+  });
+});
+
+describe('receipt-key', () => {
+  it('prints a key for the relay and its public half for the server, a pair that signs and checks', async () => {
+    const console_ = io();
+    expect(await runCli(['receipt-key'], console_)).toBe(0);
+    const [seedLine, publicLine] = console_.out_;
+    const seed = /^SPINE_RELAY_RECEIPT_KEY=([A-Za-z0-9_-]{43})$/.exec(seedLine ?? '')?.[1];
+    const publicKey = /^SPINE_RECEIPT_KEYS=([A-Za-z0-9_-]{43})$/.exec(publicLine ?? '')?.[1];
+    expect(seed && publicKey).toBeTruthy();
+    expect((await receiptSigner(seed!)).publicKey).toBe(publicKey);
   });
 });

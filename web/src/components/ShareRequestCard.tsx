@@ -31,7 +31,7 @@ export default function ShareRequestCard({ request, onDecided }: { request: Shar
 
   return (
     <div className="bg-white border border-gray-200 rounded-lg p-4">
-      <p className="text-sm font-medium text-gray-900">{request.link_label ?? t('A share link')}</p>
+      <p className="text-sm font-medium text-gray-900">{request.status === 'pending' ? t('Someone is waiting to open “{label}”', { label: request.link_label ?? t('A share link') }) : request.link_label ?? t('A share link')}</p>
       <dl className="mt-2 text-xs text-gray-600 space-y-1">
         <div><dt className="inline text-gray-500">{t('Asked')}: </dt><dd className="inline">{format.dateTime(request.requested_at)}</dd></div>
         {request.ip_address && <div><dt className="inline text-gray-500">{t('Country')}: </dt><dd className="inline">{countryName(request.ip_address, lang) ?? request.ip_address}</dd></div>}
@@ -41,12 +41,12 @@ export default function ShareRequestCard({ request, onDecided }: { request: Shar
 
       {request.status === 'pending' && request.code && (
         <div className="mt-3 rounded-lg bg-gray-50 border border-gray-200 p-3">
-          <p className="text-xs text-gray-500">{t('Code')}</p>
+          <p className="text-xs text-gray-500">{t('Their code')}</p>
           <p className="font-mono text-lg tracking-widest text-gray-900" data-testid="request-code">{request.code}</p>
           <p className="text-xs text-gray-500 mt-1">{t('Ask them for the code on their screen. Approve only if it is the same.')}</p>
           <label className="flex items-center gap-2 text-sm text-gray-700 mt-2">
             <input type="checkbox" checked={same} onChange={e => setSame(e.target.checked)} />
-            {t('It is the same')}
+            {t('It is the same as the one they read to me')}
           </label>
         </div>
       )}

@@ -11,7 +11,7 @@ export function episodeRepository(db: Database): EpisodeRepository {
   const row = db.prepare('SELECT id, title, state, source, created_at FROM episodes WHERE id = ? AND user_id = ?');
   const insert = db.prepare('INSERT INTO episodes (id, user_id, title, state, source, created_at) VALUES (?, ?, ?, ?, ?, ?)');
   const membersOf = db.prepare(`
-    SELECT d.id, d.doc_date, d.provider FROM episode_documents ed
+    SELECT d.id, d.doc_date, d.provider, d.doc_type FROM episode_documents ed
     JOIN documents d ON d.id = ed.document_id AND d.user_id = ed.user_id
     WHERE ed.episode_id = ? AND ed.user_id = ? AND ${VISIBLE}
     ORDER BY d.doc_date IS NULL, d.doc_date, d.title, d.id
@@ -34,12 +34,15 @@ export function episodeRepository(db: Database): EpisodeRepository {
   const remove = db.prepare('DELETE FROM episodes WHERE id = ? AND user_id = ?');
 
   const shape = (r: Row, uid: string): Episode => {
-    const docs = membersOf.all(r.id, uid) as Array<{ id: string; doc_date: string | null; provider: string | null }>;
+    const docs = membersOf.all(r.id, uid) as Array<{ id: string; doc_date: string | null; provider: string | null; doc_type: string | null }>;
     const dates = docs.map(d => d.doc_date).filter((d): d is string => !!d);
     const counts = new Map<string, number>();
     for (const d of docs) if (d.provider) counts.set(d.provider, (counts.get(d.provider) ?? 0) + 1);
-    const provider = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
-    return { ...r, document_ids: docs.map(d => d.id), first_date: dates[0] ?? null, last_date: dates[dates.length - 1] ?? null, provider };
+    // A stay is named after the place of the stay, not after a later report's; otherwise the place most of its documents share.
+    const stay = docs.find(d => d.doc_type === 'discharge_note' && d.provider)?.provider ?? null;
+    const provider = stay ?? [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
+    const kinds = [...new Set(docs.map(d => d.doc_type).filter((k): k is string => !!k && k !== 'other'))] as Episode['kinds'];
+    return { ...r, document_ids: docs.map(d => d.id), first_date: dates[0] ?? null, last_date: dates[dates.length - 1] ?? null, provider, kinds };
   };
 
   const fill = db.transaction((uid: string, episodeId: string, documentIds: string[]): boolean => {

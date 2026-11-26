@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { pagesPdf, pdfName } from '../page-pdf';
 import { useOnDataChanged } from '../dataChanged';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Document, type DocumentTypeGuide, type ExtractedField, type Page } from '../api';
 import PageImageOverlay, { type Highlight } from '../components/PageImageOverlay';
+import PageStrip from '../components/PageStrip';
 import { episodeName } from '../components/episode';
 import AiLabel from '../components/AiLabel';
 import { CheckBadge, MeasurementsEditor, MeasurementsList, draftMeasurement, type DraftMeasurement } from '../components/MeasurementsPanel';
@@ -18,13 +20,13 @@ import ModelWaitNote from '../components/ModelWaitNote';
 import CareChain from '../components/CareChain';
 import GuideTip from '../components/GuideTip';
 import { useGuide } from '../guide';
-import { useScreen } from '../components/ChatProvider';
+import { useScreen, useScreenLabel } from '../components/ChatProvider';
 import { DOC_TYPE_NAMES, documentByline, documentTitle, fieldName, isSection, labelFromName, tagName, tagOptions, valueLines } from '../titles';
-import { LANGUAGES, languageChoice, useI18n } from '../i18n';
+import { LANGUAGES, languageChoice, useI18n, screensIn } from '../i18n';
 import { useFormat } from '../format';
 import { languageName, useTranslation } from '../i18n/useTranslation';
 import OriginalNote from '../components/OriginalNote';
-import { downloadFromDevice } from '../core/client';
+import { deviceFetch, downloadFromDevice } from '../core/client';
 import { useAuth } from '../auth';
 
 /**
@@ -150,6 +152,9 @@ export default function DocumentPage() {
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   // What the right panel shows for the page: the scan, or the text read from it.
   const [view, setView] = useState<'scan' | 'text'>('scan');
+  // On a phone the page has two views of one document: the paper, and what was read from it. It opens on the paper, except where the person
+  // came to check (the Review queue opens it to edit, a link points at a part of what was read). From the medium width up both are side by side.
+  const [phoneView, setPhoneView] = useState<'paper' | 'read'>(() => (params.get('edit') || params.get('section') ? 'read' : 'paper'));
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -228,6 +233,7 @@ export default function DocumentPage() {
   useEffect(() => {
     const section = new URLSearchParams(location.search).get('section');
     if (!section || loading || !doc) return;
+    setPhoneView('read');
     const el = document.getElementById(`section-${section}`);
     if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -244,6 +250,9 @@ export default function DocumentPage() {
     (l, part) => api.documents.translation(doc!.id, l, part),
     l => api.documents.translationKept(doc!.id, l),
   );
+  // The assistant's "Looking at" line names the document as this page does: its title in the reader's language, and its date.
+  const lookedAt = doc ? [documentTitle({ ...doc, title: (tr.showing ? tr.translation?.title : null) ?? doc.title }, t), doc.doc_date ? format.date(doc.doc_date) : null].filter(Boolean).join(', ') : null;
+  useScreenLabel(lookedAt);
 
   if (loading) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
   if (!doc) return <p className="text-red-500 text-sm">{t('Document not found')}</p>;
@@ -411,7 +420,9 @@ export default function DocumentPage() {
     // A long value is a section: its name on top, the text under it across the full width.
     const said = shown?.fields[field.id];
     const name = said?.label ?? fieldName(field.label, t);
-    const value = said?.value ?? field.value;
+    // A date the reading wrote as 2025-09-16 is shown as the screen writes dates; the stored value and the form keep it as it is.
+    const read = said?.value ?? field.value;
+    const value = /^\d{4}-\d{2}-\d{2}$/.test(read.trim()) ? format.date(read.trim()) : read;
     if (isSection(value)) {
       const lines = valueLines(field.label, value);
       return (
@@ -442,9 +453,18 @@ export default function DocumentPage() {
 
   return (
     <AiReadingProvider sourceFileId={doc.source_file_id} onFinished={() => { load(); }}>
+    {/* The two views' switch, on a phone only, kept under the head while scrolling. */}
+    <div role="tablist" aria-label={t('Views of this document')} className="md:hidden sticky top-0 z-10 -mx-4 mb-3 flex border-b border-gray-200 bg-gray-50/95 px-4 backdrop-blur">
+      {([['paper', t('The paper')], ['read', t('What was read')]] as const).map(([key, label]) => (
+        <button
+          key={key} type="button" role="tab" aria-selected={phoneView === key} onClick={() => setPhoneView(key)}
+          className={`flex-1 border-b-[3px] py-2.5 text-sm ${phoneView === key ? 'border-brand-600 font-semibold text-brand-700' : 'border-transparent text-gray-500'}`}
+        >{label}</button>
+      ))}
+    </div>
     <div className="flex flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
-      {/* Left panel */}
-      <div className="w-full md:w-96 shrink-0 md:overflow-y-auto flex flex-col gap-4">
+      {/* Left panel: what was read (on a phone, its own view) */}
+      <div className={`w-full md:w-96 shrink-0 md:overflow-y-auto flex-col gap-4 ${phoneView === 'paper' ? 'hidden md:flex' : 'flex'}`}>
         <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
           <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-gray-600 mb-3">← {t('Back')}</button>
 
@@ -474,7 +494,7 @@ export default function DocumentPage() {
               {needsTranslation && (tr.translating || tr.active) && (
                 <p className="text-xs text-gray-500 mt-1 flex flex-wrap items-center gap-1.5" role="status">
                   {tr.translating && <span aria-hidden="true" className="inline-block h-3 w-3 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />}
-                  {tr.translating ? t('Translating…') : t('Translated from {language}.', { language: languageName(tr.translation?.source_language ?? doc.language, lang) || t('the original language') })}{' '}
+                  {tr.translating ? t('Translating…') : t('Translated from {language}.', { language: languageName(tr.translation?.source_language ?? doc.language, screensIn(lang)) || t('the original language') })}{' '}
                   {tr.active && (
                     <button type="button" onClick={() => tr.setShowOriginal(o => !o)} className="text-brand-600 hover:underline">
                       {tr.showOriginal ? t('Show translation') : t('Show original')}
@@ -615,7 +635,11 @@ export default function DocumentPage() {
         {(editing || (doc.measurements ?? []).length > 0) && (
           <div id="section-results" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
             <h2 className="font-medium text-gray-900 mb-3 text-sm">{t('Measurements')}</h2>
-            {!editing ? <div className={pulse(waitingBody)}><MeasurementsList markCheck={!reviewed} items={(doc.measurements ?? []).map(m => ({ ...m, name: shown?.measurements[m.id] ?? m.name }))} selectedId={selectedField?.id} onSelect={m => setSelectedField(current => (current?.id === m.id ? null : m))} /></div> : (
+            {!editing ? <div className={pulse(waitingBody)}><MeasurementsList markCheck={!reviewed} items={(doc.measurements ?? []).map(m => ({ ...m, name: shown?.measurements[m.id] ?? m.name }))} selectedId={selectedField?.id} onSelect={m => setSelectedField(current => (current?.id === m.id ? null : m))} below={m => {
+              // On a phone the paper is the other view: a pressed value shows the band of the page it was read from, here under it.
+              const onPage = selectedField?.id === m.id ? doc.pages?.find(p => p.id === m.page_id) : undefined;
+              return onPage ? <div className="md:hidden px-2 pb-2"><PageStrip page={onPage} highlight={m} onSeePage={() => setPhoneView('paper')} /></div> : null;
+            }} /></div> : (
               <MeasurementsEditor
                 rows={draft.measurements} pages={pages} currentPageId={currentPage?.id ?? ''} knownNames={[...new Set((doc.measurements ?? []).map(m => m.name))]}
                 onChange={setMeasurement} onAdd={addMeasurement}
@@ -733,13 +757,19 @@ export default function DocumentPage() {
         {!editing && (
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <Link to="/review" className="text-xs text-gray-500 hover:text-gray-600">{t('Review queue')}</Link>
-            <button type="button" onClick={() => void downloadFromDevice(`/api/documents/${doc.id}/export`, 'spine-document.zip')} className="text-xs text-gray-500 hover:text-gray-600" title={t('This document and what was read from it, as a ZIP')}>{t('Export')}</button>
+            {/* The paper itself, as it was given, to send or print (T-68); the ZIP is for Spine to read back. */}
+            <button type="button" onClick={() => void documentPdf(doc.id, doc.title ?? '', (doc.pages ?? []).map(p => p.id))} className="text-xs text-gray-500 hover:text-gray-600">{t('Download the PDF')}</button>
+            <button type="button" onClick={() => void downloadFromDevice(`/api/documents/${doc.id}/export`, 'spine-document.zip')} className="text-xs text-gray-500 hover:text-gray-600" title={t('This document and what was read from it, as a ZIP')}>{t('Export for Spine (ZIP)')}</button>
           </div>
         )}
       </div>
 
-      {/* Right panel — page images */}
-      <div className="flex-1 min-w-0 md:overflow-y-auto">
+      {/* Right panel — page images (on a phone, its own view, under the document's name) */}
+      <div className={`flex-1 min-w-0 md:overflow-y-auto ${phoneView === 'read' ? 'hidden md:block' : ''}`}>
+        <div className="md:hidden mb-3">
+          <p className="text-xs text-gray-500">{documentByline(doc, t, format.date)}</p>
+          <h1 className="text-lg font-semibold text-gray-900 break-words">{documentTitle({ ...doc, title }, t)}</h1>
+        </div>
         {pages.length === 0 ? (
           <div className="flex items-center justify-center h-full text-gray-500">
             <p>{t('No page images available yet')}</p>
@@ -793,4 +823,19 @@ export default function DocumentPage() {
     </div>
     </AiReadingProvider>
   );
+}
+
+/**
+ * One document as a PDF to send or print (T-68): its own pages from the original PDF, or, for one that was not a PDF (a photo, a scan), its page
+ * images joined, made on the device.
+ */
+async function documentPdf(id: string, title: string, pageIds: string[]): Promise<void> {
+  const res = await deviceFetch(`/api/documents/${id}/pdf`);
+  let bytes: Uint8Array;
+  if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+  else if (res.status === 415) bytes = await pagesPdf(await Promise.all(pageIds.map(async p => new Uint8Array(await (await deviceFetch(`/api/pages/${p}/image`)).arrayBuffer()))), title);
+  else throw new Error(`could not make the PDF (${res.status})`);
+  const href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+  Object.assign(document.createElement('a'), { href, download: pdfName(title) }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }

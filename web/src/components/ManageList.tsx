@@ -32,6 +32,14 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<{ key: string; name: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  // On a phone the row's two actions are behind one press, so the name keeps the row.
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const actions = (item: (typeof items)[number]) => (
+    <>
+      <button type="button" className="text-brand-600 hover:underline" onClick={() => { setError(''); setMessage(''); setRemoving(null); setMenuFor(null); setEditing({ key: item.key, name: said(item) }); }}>{t('Rename or merge')}</button>
+      <button type="button" className="text-gray-500 hover:text-red-600 hover:underline" onClick={() => { setError(''); setMessage(''); setEditing(null); setMenuFor(null); setRemoving(item.key); }}>{removeLabel}</button>
+    </>
+  );
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -64,18 +72,20 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
           {shown.map(item => (
             <li key={item.key} className="group px-4 py-3">
               <div className="flex items-center justify-between gap-3">
+                {/* On a phone the name has the row, whole (it may take two lines): the place for telling two names apart has to show them. */}
                 <span className="min-w-0">
                   {item.href
-                    ? <Link to={item.href} className="block text-sm font-medium text-gray-900 hover:text-brand-700 truncate">{said(item)}</Link>
-                    : <span className="block text-sm font-medium text-gray-900 truncate">{said(item)}</span>}
+                    ? <Link to={item.href} className="block text-sm font-medium text-gray-900 hover:text-brand-700 break-words sm:truncate">{said(item)}</Link>
+                    : <span className="block text-sm font-medium text-gray-900 break-words sm:truncate">{said(item)}</span>}
                   <span className="block text-xs text-gray-500">{item.count}</span>
                 </span>
                 {/* Where there is a pointer, the actions show on the row it is over (or one tabbed into), so the list reads as names, not as a column of red. */}
-                <span className="flex gap-3 text-xs shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                  <button type="button" className="text-brand-600 hover:underline" onClick={() => { setError(''); setMessage(''); setRemoving(null); setEditing({ key: item.key, name: said(item) }); }}>{t('Rename or merge')}</button>
-                  <button type="button" className="text-gray-500 hover:text-red-600 hover:underline" onClick={() => { setError(''); setMessage(''); setEditing(null); setRemoving(item.key); }}>{removeLabel}</button>
+                <span className="hidden sm:flex gap-3 text-xs shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                  {actions(item)}
                 </span>
+                <button type="button" onClick={() => setMenuFor(m => (m === item.key ? null : item.key))} aria-expanded={menuFor === item.key} aria-label={t('Actions for {name}', { name: said(item) })} className="sm:hidden shrink-0 rounded px-2 py-1 text-lg leading-none text-gray-500 hover:bg-gray-100">⋯</button>
               </div>
+              {menuFor === item.key && <div className="sm:hidden mt-2 flex gap-4 text-sm">{actions(item)}</div>}
 
               {editing?.key === item.key && (
                 <form className="mt-3" onSubmit={e => { e.preventDefault(); void run(() => onRename(item, editing.name)); }}>

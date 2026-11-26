@@ -28,6 +28,7 @@ export default function DoctorPage() {
   const { titleOf } = useListTitles([...(doctor?.documents ?? []).map(d => d.id), ...newsIds], false);
   const [form, setForm] = useState<{ name: string; specialty: string; clinic: string; license_code: string } | null>(null); // non-null while editing
   const [mergeFrom, setMergeFrom] = useState('');
+  const [notDoctor, setNotDoctor] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,7 +73,7 @@ export default function DoctorPage() {
 
   const remove = async () => {
     setBusy(true); setError('');
-    try { await api.doctors.remove(doctor.id); navigate('/doctors', { replace: true }); }
+    try { await api.doctors.remove(doctor.id, doctor.documents.length > 0); navigate('/doctors', { replace: true }); }
     catch (err) { setError(err instanceof Error ? err.message : t('Could not delete')); setBusy(false); }
   };
 
@@ -125,7 +126,7 @@ export default function DoctorPage() {
               ))}
             </ul>
             {news.documents.length > 10 && <p className="mt-2 text-xs text-gray-500">{t('Showing the newest {shown} of {count}. Share these takes all {count}.', { shown: 10, count: news.documents.length })}</p>}
-            <button type="button" onClick={() => navigate('/share', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>
+            <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>
           </div>
         );
       })()}
@@ -160,8 +161,18 @@ export default function DoctorPage() {
         </div>
       )}
 
-      {doctor.documents.length === 0 && (
+      {doctor.documents.length === 0 ? (
         <button onClick={remove} disabled={busy} className="text-sm text-red-600 hover:underline disabled:opacity-50">{t('Delete this doctor')}</button>
+      ) : notDoctor ? (
+        <div className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+          <p className="text-sm text-gray-700">{t('Remove “{name}” from your doctors and from the documents that name it? The documents stay as they are.', { name: doctor.name })}</p>
+          <div className="flex gap-2">
+            <button onClick={remove} disabled={busy} className="px-3 py-1.5 rounded-lg text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">{t('Remove')}</button>
+            <button onClick={() => setNotDoctor(false)} disabled={busy} className="px-3 py-1.5 rounded-lg text-sm text-gray-600 border border-gray-300 hover:bg-white">{t('Cancel')}</button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setNotDoctor(true)} disabled={busy} className="text-sm text-red-600 hover:underline disabled:opacity-50">{t('Not a doctor')}</button>
       )}
     </div>
   );

@@ -186,3 +186,19 @@ describe('sharing an episode', () => {
     expect((await call('POST', '/api/share-links', { scope: 'episode' })).statusCode).toBe(400);
   });
 });
+
+describe('what an untitled episode is named by', () => {
+  it('gives the kinds of document it holds in date order, once each, and a stay’s place rather than a later report’s', async () => {
+    const store = getStore();
+    const user = (await createTestUser(`kinds-${uuidv4().slice(0, 6)}@spine.test`)).id;
+    const referral = await seedDocument({ userId: user, docDate: '2022-01-10', provider: 'Cabinet Exemplu', docType: 'consultation_note' });
+    const stay = await seedDocument({ userId: user, docDate: '2022-01-16', provider: 'Spitalul Exemplu', docType: 'discharge_note' });
+    const lab = await seedDocument({ userId: user, docDate: '2022-01-20', provider: 'Laborator Exemplu', docType: 'lab_result' });
+    const lab2 = await seedDocument({ userId: user, docDate: '2022-01-21', provider: 'Laborator Exemplu', docType: 'lab_result' });
+    const id = uuidv4();
+    await store.episodes.create(user, { id, title: '', state: 'proposed', source: 'auto', documentIds: [lab.id, referral.id, stay.id, lab2.id] }, new Date().toISOString());
+    const ep = (await store.episodes.list(user)).find(e => e.id === id)!;
+    expect(ep.kinds).toEqual(['consultation_note', 'discharge_note', 'lab_result']);
+    expect(ep.provider).toBe('Spitalul Exemplu');
+  });
+});

@@ -48,6 +48,8 @@ spec:
             # Plans on: the relay reads the same accounts database as the server (SECURITY.md S-64)
             # - { name: SPINE_BILLING, value: "on" }
             - { name: SPINE_RELAY_SECRET, valueFrom: { secretKeyRef: { name: spine-relay-secret, key: latest } } }
+            # The key the receipts of translations are signed with (SECURITY.md M-56; docs/deploy-cloud-run.md step 6), once the secret exists
+            # - { name: SPINE_RELAY_RECEIPT_KEY, valueFrom: { secretKeyRef: { name: spine-relay-receipt-key, key: latest } } }
             - { name: SPINE_DATABASE_URL, valueFrom: { secretKeyRef: { name: spine-database-url, key: latest } } }
   traffic:
     - percent: 100

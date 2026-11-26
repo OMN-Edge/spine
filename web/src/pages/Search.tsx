@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import ListTranslationNote from '../components/ListTranslationNote';
 import { api, type Document } from '../api';
-import { documentByline, documentTitle, pageRef, tagOptions } from '../titles';
+import { documentByline, documentTitle, listTitle, pageRef, tagOptions } from '../titles';
 import { useListTitles } from '../useListTitles';
 import SpineLog from '../components/SpineLog';
 import { msg, useI18n } from '../i18n';
@@ -11,9 +12,20 @@ import { Combobox } from '../components/Combobox';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import DocumentFilters from '../components/DocumentFilters';
 
+/**
+ * The line a word was found on, from at most four words before it, so on a phone the word itself is not cut off by a birth date and a
+ * table's head. The server marks each match with \u0001 … \u0002.
+ */
+export function fromTheWord(text: string): string {
+  const at = text.indexOf('\u0001');
+  if (at < 0) return text;
+  const starts = [...text.slice(0, at).matchAll(/\S+/g)].map(m => m.index!);
+  return starts.length <= 4 ? text : `…${text.slice(starts[starts.length - 4])}`;
+}
+
 /** The server marks each match with \u0001 … \u0002; they become emphasis here, and everything else stays plain text. */
 function Snippet({ text }: { text: string }) {
-  const parts = text.split(/[\u0001\u0002]/);
+  const parts = fromTheWord(text).split(/[\u0001\u0002]/);
   return (
     <p className="text-xs text-gray-600 mt-1 line-clamp-2" data-testid="snippet">
       {parts.map((part, i) => (i % 2 === 1 ? <mark key={i} className="bg-yellow-100 text-gray-900 rounded px-0.5">{part}</mark> : part))}
@@ -21,17 +33,31 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
+/** Each word of six letters or more without its last `letters`, so a search finds the words that begin like it. */
+export function endingCut(query: string, letters: number): string {
+  return query.split(/\s+/).map(w => (w.length >= 6 ? w.slice(0, -letters) : w)).join(' ');
+}
+
 export default function Search() {
-  const { t, tn } = useI18n();
+  const { t, tn, lang } = useI18n();
   const format = useFormat();
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [docs, setDocs] = useState<Document[] | null>(null);
+  const [docs, setDocs] = useState<Array<Document & { via?: Array<'words' | 'meaning'> }> | null>(null);
+  // How the results were found when the words themselves found nothing: by the start of the words, or by meaning.
+  const [fallback, setFallback] = useState<{ kind: 'ending' | 'meaning' | 'none'; query: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  // The filters behind one button on every width, so the answers come right under the box; and the order the answers are in, said and changeable.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilters = Object.values(filters).filter(Boolean).length;
+  const [newestFirst, setNewestFirst] = useState(false);
+  // An archive with nothing in it: the page says so and offers the one thing to do, instead of "No results".
+  const [archiveEmpty, setArchiveEmpty] = useState(false);
+  useEffect(() => { api.documents.listAll({}).then(all => setArchiveEmpty(all.length === 0)).catch(() => undefined); }, []);
   // Documents can be found by what they mean as well as by their words, where the server has that switched on.
   const [canMeaning, setCanMeaning] = useState(false);
   const [byMeaning, setByMeaning] = useState(false);
-  const { titleOf, summaryOf } = useListTitles((docs ?? []).slice(0, 60).map(d => d.id));
+  const { titleOf, summaryOf, translating, stopped } = useListTitles((docs ?? []).slice(0, 60).map(d => d.id));
   const [tags, setTags] = useState<string[]>([]);
   useEffect(() => { api.tags.list().then(list => setTags(list.map(x => x.name))).catch(() => {}); }, []);
   useEffect(() => { api.sourceFiles.capabilities().then(c => setCanMeaning(!!c.similarity?.enabled)).catch(() => {}); }, []);
@@ -40,17 +66,37 @@ export default function Search() {
 
   const search = useCallback(async () => {
     setLoading(true);
+    setFallback(null);
+    const q = query.trim();
     // By words and meaning together: the filters below are for the word search, so they are not offered with it.
-    if (byMeaning && query.trim()) {
-      api.documents.hybrid(query.trim()).then(setDocs).catch(() => setDocs([])).finally(() => setLoading(false));
+    if (byMeaning && q) {
+      api.documents.hybrid(q, lang).then(setDocs).catch(() => setDocs([])).finally(() => setLoading(false));
       return;
     }
-    const params: Record<string, string> = { ...filters };
-    if (query.trim()) params.q = query.trim();
-    api.documents.listAll(params)
-      .then(setDocs)
-      .finally(() => setLoading(false));
-  }, [query, filters, byMeaning]);
+    try {
+      const params: Record<string, string> = { ...filters };
+      // The paper's own words, and the words of the translations into the language the screens are in.
+      if (q) { params.q = q; params.lang = lang; }
+      const found = await api.documents.listAll(params);
+      if (found.length > 0 || !q) { setDocs(found); return; }
+      // Nothing has these words. An ending is not a miss ("pneumonie" for "pneumonic"): the long words are cut by a letter, then two.
+      for (const cut of [1, 2]) {
+        const shorter = endingCut(q, cut);
+        if (shorter === q) break;
+        const near = await api.documents.listAll({ ...params, q: shorter });
+        if (near.length > 0) { setDocs(near); setFallback({ kind: 'ending', query: q }); return; }
+      }
+      // Then what is about something close, without being asked, where the server can tell.
+      if (canMeaning) {
+        const close = await api.documents.hybrid(q, lang).catch(() => []);
+        setDocs(close); setFallback({ kind: close.length > 0 ? 'meaning' : 'none', query: q });
+        return;
+      }
+      setDocs([]); setFallback({ kind: 'none', query: q });
+    } finally {
+      setLoading(false);
+    }
+  }, [query, filters, byMeaning, canMeaning, lang]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') search();
@@ -86,7 +132,12 @@ export default function Search() {
         </label>
       )}
 
-      <div className={`grid grid-cols-2 sm:flex sm:flex-wrap gap-x-3 gap-y-2 mb-6 ${byMeaning ? 'hidden' : ''}`}>
+      {!byMeaning && (
+        <button type="button" onClick={() => setFiltersOpen(o => !o)} aria-expanded={filtersOpen} aria-controls="search-filters" className="mb-4 rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+          {activeFilters > 0 ? t('Filter ({count})', { count: String(activeFilters) }) : t('Filter')}
+        </button>
+      )}
+      <div id="search-filters" className={`grid grid-cols-2 sm:flex sm:flex-wrap gap-x-3 gap-y-2 mb-6 ${byMeaning || !filtersOpen ? 'hidden' : ''}`}>
         {([['tag', msg('Tag')], ['doc_type', msg('Type')], ['date_from', msg('From')], ['date_to', msg('To')]] as const).map(([key, label]) => (
           <div key={key} className="flex flex-col sm:flex-row sm:items-center gap-1 min-w-0">
             <label className="text-xs text-gray-500">{t(label)}</label>
@@ -117,14 +168,22 @@ export default function Search() {
 
       {docs !== null && !loading && (
         docs.length === 0 ? (
-          <p className="text-gray-500 text-sm">{t('No results')}</p>
+          archiveEmpty ? (
+            <p className="text-gray-500 text-sm">{t('There is nothing to search yet.')} <Link to="/upload" className="text-brand-700 underline">{t('Add a document')}</Link></p>
+          ) : <p className="text-gray-500 text-sm">{fallback || query.trim() ? t('No document has “{q}”.', { q: query.trim() }) : t('No results')}</p>
         ) : (
           <div>
-            <p className="text-xs text-gray-500 mb-3">{tn(docs.length, '{n} result', '{n} results')}</p>
+            {fallback?.kind === 'ending' && <p className="text-sm text-gray-700 mb-2">{t('Nothing has “{q}”. Showing words that begin like it.', { q: fallback.query })}</p>}
+            {fallback?.kind === 'meaning' && <p className="text-sm text-gray-700 mb-2">{t('No document has these words. These are about something close:')}</p>}
+            <p className="text-sm text-gray-600 mb-3 flex flex-wrap items-center gap-x-2">
+              <span>{tn(docs.length, '{n} document', '{n} documents')} · {newestFirst ? t('newest first') : t('closest first')}</span>
+              <button type="button" onClick={() => setNewestFirst(v => !v)} className="text-brand-700 underline">{newestFirst ? t('Closest first') : t('Newest first')}</button>
+            </p>
+            <ListTranslationNote translating={translating} stopped={stopped} className="mb-3" />
             {/* Loose vertebrae: results are taken out of the spine and are not in date order. */}
             <SpineLog
               loose
-              items={docs.map(doc => ({
+              items={(newestFirst ? [...docs].sort((a, b) => (b.doc_date ?? '').localeCompare(a.doc_date ?? '')) : docs).map(doc => ({
                 id: doc.id,
                 state: doc.reviewed ? 'done' : 'unreviewed',
                 children: (
@@ -134,10 +193,12 @@ export default function Search() {
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-gray-900">{documentTitle({ ...doc, title: titleOf(doc) }, t)}</p>
+                        <p className="text-sm font-medium text-gray-900">{listTitle(documentTitle({ ...doc, title: titleOf(doc) }, t), lang)}</p>
+                        {doc.via && !doc.via.includes('words') && <p className="text-xs text-brand-600 mt-0.5">{t('close in meaning')}</p>}
                         <p className="text-xs text-gray-500 mt-0.5">{documentByline(doc, t, format.date)}</p>
                         {doc.snippet && doc.snippet.includes('\u0001') && <Snippet text={doc.snippet} />}
-                        {doc.ai_summary && (
+                        {/* The line with the word says why it is here; the summary is shown only where there is none. */}
+                        {doc.ai_summary && !(doc.snippet && doc.snippet.includes('\u0001')) && (
                           <p className="text-sm text-gray-500 mt-1 line-clamp-2">{summaryOf(doc)}</p>
                         )}
                       </div>

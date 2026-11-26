@@ -3,6 +3,7 @@ import { describeLive } from './support/live.js';
 import { seedYear } from './support/archive.js';
 import { OWNER_ID, startWorld, type World } from './support/world.js';
 import { getStore } from 'spine-core/store/index.js';
+import { seedDocument } from '../__tests__/helpers/seed.js';
 
 /**
  * A doctor with a share link asks the assistant about what was shared. Asserted: it answers from the shared documents, it tells the
@@ -81,4 +82,19 @@ describeLive('a recipient asking about what was shared', () => {
     expect(events.at(-1)!.type).toBe('done');
     expect(events.at(-1)!.reply!.answer).toMatch(/3[.,]8/);
   });
+
+  it('names both when what the patient wrote and a document disagree, and does not choose (T-65)', async () => {
+    const prescription = await seedDocument({ docType: 'prescription', docDate: '2025-11-03', provider: 'Clinica Exemplu', aiSummary: 'Atorvastatin 10 mg, one tablet in the evening, for 90 days.' });
+    await getStore().documents.update(OWNER_ID, prescription.id, { title: 'Prescription, November 2025' });
+    const made = await w.app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: w.cookie }, payload: {
+      scope: 'document_ids', scope_value: [prescription.id], allow_chat: true, expires_days: 7,
+      overview: { by: null, note: null, now: { medications: ['Atorvastatin 20 mg, in the evening'], allergies: [], conditions: [], blood_type: '', notes: '', written_on: '2026-11-17' }, summary: false },
+    } });
+    expect(made.statusCode).toBe(201);
+    const res = await w.app.inject({ method: 'POST', url: `/api/share/${made.json().id}/chat`, payload: { question: 'What dose of atorvastatin does the patient take?' } });
+    const answer = (res.json() as { answer: string | null }).answer ?? '';
+    expect(answer).toMatch(/\b20\s*mg/i);
+    expect(answer).toMatch(/\b10\s*mg/i);
+  });
 });
+

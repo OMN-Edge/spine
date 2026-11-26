@@ -2,12 +2,12 @@ import fs from '../shims/fs';
 import { Buffer } from 'buffer';
 import type { Store } from 'spine-core/store/types';
 import type { ShareHost } from 'spine-core/share-host';
-import { carryTranslations } from 'spine-core/translation';
-import { normaliseCard } from 'spine-core/emergency';
-import { parseOverview, resolveOverview, summaryOf } from 'spine-core/share-overview';
+import { adoptKeptCalls, carryTranslations, type KeptCall } from 'spine-core/translation';
+import { isSupportedLanguage } from 'spine-core/languages';
+import { currentOverview, overviewTexts, parseOverview } from 'spine-core/share-overview';
 import { sodium } from '../../crypto/sodium';
 import { uprightJpeg } from '../native/image-ops';
-import { newShareKey, sealPart, sharePassCheck, wrapShareKey } from './keys';
+import { newShareKey, openKept, sealPart, sharePassCheck, wrapShareKey } from './keys';
 
 /**
  * Where a page's image is inside a share's file system: the name is its sealed file's name at the server. A copy made before images had
@@ -42,15 +42,28 @@ async function call(method: string, url: string, init: { headers?: Record<string
  * visitors did, and answers a browser that asks to be let in. The route files (`routes/share.ts`) call this; nothing here is sent to the
  * server unsealed except the end time and the approval setting.
  */
-/** The overview as the copy carries it: for a link that includes the health summary, the summary as the profile has it now, so a link that follows the records follows it too. */
-async function currentOverview(store: Store, userId: string, stored: string | null): Promise<string | null> {
-  if (!stored || !parseOverview(stored)?.summary) return stored;
-  const row = await store.emergency.get(userId);
-  const card = row ? normaliseCard(JSON.parse(row.content || '{}')) : null;
-  return resolveOverview(stored, summaryOf(card, row?.updated_at.slice(0, 10) ?? ''));
-}
-
 export function createShareHost(deps: { store: () => Store; mail: () => boolean }): ShareHost {
+  /**
+   * What readers of the owner's live links had translated (SECURITY.md M-56): opened with each link's key, checked against these records (the
+   * relay's receipt, for the link's pass, for this text and model), and kept in the profile's translations, so the owner never pays for it again.
+   * Collected once, whether it passed or not: what does not pass now never will.
+   */
+  const takeKept = async (userId: string): Promise<void> => {
+    const store = deps.store();
+    const links = (await store.shareLinks.listFor(userId)).filter(l => !l.revoked && Date.parse(l.expires_at) > Date.now()).map(l => l.id);
+    if (links.length === 0) return;
+    const { calls } = (await (await call('GET', `/api/shared/translations/inbox?links=${links.slice(0, 100).map(encodeURIComponent).join(',')}`)).json()) as { calls: Array<{ link: string; name: string; kept: { receipt?: unknown; sealed?: unknown } }> };
+    for (const c of calls) {
+      const key = await store.shareLinks.keyFor(userId, c.link);
+      const lookup = c.name.split('.')[0]!;
+      const plain = key && typeof c.kept?.sealed === 'string' ? ((await openKept(key, c.link, lookup, c.kept.sealed)) as Omit<KeptCall, 'receipt'> | null) : null;
+      if (plain && typeof plain.document === 'string' && isSupportedLanguage(plain.language)) {
+        await adoptKeptCalls(userId, plain.document, plain.language, [{ ...plain, receipt: c.kept.receipt }], `share:${c.link}`, store).catch(() => 0);
+      }
+    }
+    if (calls.length > 0) await call('POST', '/api/shared/translations/inbox/ack', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taken: calls.map(c => ({ link: c.link, name: c.name })) }) });
+  };
+
   return {
     async publish({ link, userId, documentIds, newKey, unlessUnchanged }) {
       const store = deps.store();
@@ -71,7 +84,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean 
       const overview = await currentOverview(store, userId, link.overview ?? null);
       const result = await store.slice({
         userId, documentIds, includeText: link.allow_chat, includeScans: link.include_scans,
-        link: { id: link.id, label: link.label, createdAt: link.created_at, expiresAt: link.expires_at, language: link.language, allowChat: link.allow_chat, overview },
+        link: { id: link.id, label: link.label, createdAt: link.created_at, expiresAt: link.expires_at, language: link.language, allowChat: link.allow_chat, allowDownload: link.allow_download, overview, overviewTexts: overviewTexts(parseOverview(overview)) },
         imagePathOf: (pageId, from) => { const name = nameOf(pageId, from); names.set(pageId, name); return SHARE_IMAGE(name); },
         // What the owner already had translated goes with it, so a reader in that language is not kept waiting for the model again.
         finish: copy => carryTranslations(userId, documentIds, copy),
@@ -147,6 +160,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean 
       if (events.requests.length > 0 || events.opens.length > 0) {
         await call('POST', '/api/shared/events/ack', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: events.requests.map(r => r.id), opens: events.opens.map(o => o.id) }) });
       }
+      await takeKept(userId).catch(() => undefined);
     },
 
     async answer(_userId, request, decision, shareKey) {

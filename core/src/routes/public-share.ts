@@ -6,7 +6,7 @@ import { extname } from 'path';
 import { getStore, type ResolvedShareLink, type Store } from '../store/index.js';
 import { resolveStoredScope, ScopeError } from '../share-scope.js';
 import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../languages.js';
-import { keptTerms, translateDocument, warmTranslations } from '../translation.js';
+import { keptOverview, keptTerms, translateDocument, warmTranslations } from '../translation.js';
 import { translationEnabled } from '../config.js';
 import { buildSeries } from './trends.js';
 import { streamReply } from './ndjson.js';
@@ -84,6 +84,8 @@ export async function publicShareRoutes(app: HttpApp) {
       language: link.language, languages: SUPPORTED_LANGUAGES, translation: translationEnabled(), chat: link.allowChat && chatEnabled(), landing_url: landingUrl(),
       // What the owner told the doctor about the link (whose records, a note, what they take now), and when it was made and ends: the page's first screen.
       overview: parseOverview(link.overview), created_at: link.createdAt ?? null, expires_at: link.expiresAt,
+      // Whether the owner lets the reader keep a document's pages as a PDF (T-68).
+      download: !!link.allowDownload && link.includeScans,
     });
   });
 
@@ -191,7 +193,7 @@ export async function publicShareRoutes(app: HttpApp) {
     '/api/share/:link/terms',
     async (req, reply) => {
       const language = req.query.lang;
-      const none = { specialties: {}, tests: {}, tags: {}, episodes: {}, pending: false };
+      const none = { specialties: {}, tests: {}, tags: {}, episodes: {}, overview: {}, pending: false };
       if (!isSupportedLanguage(language)) return reply.header('Cache-Control', 'no-store').send(none);
       const opened = await openLink(req, reply);
       if (!opened) return;
@@ -200,7 +202,9 @@ export async function publicShareRoutes(app: HttpApp) {
       const tags = [...new Set((await Promise.all(docs.map(d => store.tags.namesForDocument(link.userId, d.id)))).flat())];
       const shared = new Set(docs.map(d => d.id));
       const episodes = (await store.episodes.list(link.userId, ['confirmed'])).filter(e => e.document_ids.some(id => shared.has(id))).map(e => e.title).filter((x): x is string => !!x);
-      return reply.header('Cache-Control', 'no-store').send(await keptTerms(link.userId, language, { tags, episodes }));
+      // What the patient wrote for the reader, as kept when the link was prepared in this language (T-65); nothing is asked of a model for it here.
+      const overview = await keptOverview(link.userId, language, parseOverview(link.overview));
+      return reply.header('Cache-Control', 'no-store').send({ ...(await keptTerms(link.userId, language, { tags, episodes })), overview });
     },
   );
 
@@ -286,7 +290,7 @@ export async function publicShareRoutes(app: HttpApp) {
       if (!model) return reply.status(409).send({ error: 'questions are not available right now' });
 
       const docs = await store.documents.listForShare(link);
-      const ask = (progress: ChatProgress) => askSharedAgent(model, link.userId, docs, link.label ?? null, question.trim(), history, typeof documentId === 'string' ? documentId : null, progress);
+      const ask = (progress: ChatProgress) => askSharedAgent(model, link.userId, docs, link.label ?? null, question.trim(), history, typeof documentId === 'string' ? documentId : null, progress, parseOverview(link.overview));
       // `looked` says what the agent searched for, in the recipient's own words; it is not for them.
       const visible = (answered: Awaited<ReturnType<typeof ask>>) => { if (!answered) return null; const { looked: _looked, ...rest } = answered; return rest; };
 

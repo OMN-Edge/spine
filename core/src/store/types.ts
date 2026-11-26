@@ -110,8 +110,12 @@ export interface SliceOptions {
   includeText: boolean;
   includeScans: boolean;
   link: { id: string; label: string | null; createdAt: string; expiresAt: string; language: string | null; allowChat: boolean;
+    /** The reader may download a document's pages as a PDF (T-68). */
+    allowDownload?: boolean;
     /** What the owner tells the doctor (`share-overview.ts`): required, so a copy made without it cannot be written by mistake (the doctor would see no name and no note). */
-    overview: string | null };
+    overview: string | null;
+    /** The patient's own texts in it (`overviewTexts`), whose kept translations the copy carries (T-65). */
+    overviewTexts?: string[] };
   /** Where a page's image is in the share's own file system (when scans are included). */
   imagePathOf: (pageId: string, from: string) => string;
   /**
@@ -451,6 +455,8 @@ export interface GroundingContext {
 export interface DocumentFilter {
   /** Full-text query. Must stay owner-aware when FTS does (M-2). */
   q?: string;
+  /** With `q`: the language the screens are in, whose kept translations are searched beside the paper's own words; none, only the paper's. */
+  qLanguage?: string;
   tag?: string;
   docType?: string;
   /** The facility (the document's provider), a part of its name. */
@@ -608,6 +614,8 @@ export interface NewMeasurement {
   confidence: number | null;
   /** Added or changed by the owner: reading the document again keeps it. */
   ownerEdited?: boolean;
+  /** The test it was read as, when a remembered join filed it under another (`resolveCanonical`): what "Separate" takes it back to. */
+  mergedFrom?: string | null;
 }
 
 /** What the owner can correct on a measurement. */
@@ -693,7 +701,11 @@ export interface MeasurementRepository {
   renameTest(userId: string, from: string, to: string): Promise<'ok' | 'merged' | 'same' | 'not_found' | 'invalid'>;
   /** Removes every value of a test and what remembers its old names. How many values went. */
   removeTest(userId: string, canonical: string): Promise<number>;
-  /** Every test this user has a value for. */
+  /** The tests joined into this one, each with how many of its values came from it and the name they carry most: what "Separate" offers. */
+  joinedInto(userId: string, canonical: string): Promise<Array<{ canonical: string; name: string; count: number }>>;
+  /** Takes a join back: the values that came from `part` are filed under it again, and later documents that use it are no longer filed here. */
+  separate(userId: string, canonical: string, part: string): Promise<number>;
+  /** Every test this user has a value for, named by the name most of its values carry. */
   names(userId: string): Promise<MeasurementName[]>;
   /** Every value of one test, oldest first. */
   series(userId: string, canonical: string): Promise<MeasurementPoint[]>;
@@ -758,8 +770,11 @@ export interface DoctorRepository {
   update(userId: string, id: string, change: { name?: string; specialty?: string | null; clinic?: string | null; licenseCode?: string | null }): Promise<'ok' | 'not_found' | 'code_taken'>;
   /** Two entries for one person become one. False if either is not the user's, or they are the same. */
   merge(userId: string, fromId: string, intoId: string): Promise<boolean>;
-  /** Only a doctor no document names. */
-  remove(userId: string, id: string): Promise<boolean>;
+  /**
+   * Only a doctor no document names, unless `evenIfNamed`: then the entry is taken off every document that names it and deleted, in one
+   * transaction (a role read as a name, "de familie", is not a doctor). False if it is not the user's.
+   */
+  remove(userId: string, id: string, options?: { evenIfNamed?: boolean }): Promise<boolean>;
 }
 
 /** What the owner answered when asked whether two entries are the same. Kept so the question is not asked again. */
@@ -1375,6 +1390,7 @@ export interface ShareLinkPatch {
   includeScans?: boolean;
   requireApproval?: boolean;
   allowChat?: boolean;
+  allowDownload?: boolean;
   language?: string | null;
   scope?: ShareLink['scope'];
   scopeValue?: string | null;
@@ -1445,6 +1461,8 @@ export interface NewShareLink {
   language: string | null;
   requireApproval: boolean;
   allowChat: boolean;
+  /** The reader may download a document's pages as a PDF (only with scans; T-68). */
+  allowDownload?: boolean;
   overview?: string | null;
 }
 
@@ -1461,6 +1479,8 @@ export interface ResolvedShareLink {
   language: string | null;
   requireApproval: boolean;
   allowChat: boolean;
+  /** The reader may download a document's pages as a PDF (T-68). */
+  allowDownload?: boolean;
   /** When the link was made, for the page the recipient opens. */
   createdAt?: string;
   /** What the owner tells the doctor (`share-overview.ts`), as stored. */
@@ -1469,7 +1489,9 @@ export interface ResolvedShareLink {
 
 /** A document's details in another language, kept until what was translated changes (see the schema files). */
 /** What a doctor's specialty or a test's name is called in a language, by the text it translates. */
-export type TermKind = 'specialty' | 'test' | 'tag' | 'episode';
+/** `title`: a document's title as printed, so two papers with the same heading have the same name in a language (never in a share's copy). */
+/** `overview`: what the patient wrote for a link's reader (its note, what they take and have now), translated when the link is prepared (T-65). */
+export type TermKind = 'specialty' | 'test' | 'tag' | 'episode' | 'title' | 'overview' | 'card';
 export interface TermTranslationRepository {
   forLanguage(userId: string, language: string): Promise<Array<{ kind: TermKind; sourceText: string; translated: string }>>;
   /** Adds or replaces these (by kind, language and text). */
@@ -1542,8 +1564,11 @@ export interface ReminderRow {
   document_id: string;
   text: string;
   due_on: string;
-  /** `proposed` until the owner confirms its date and words; `dismissed` is never proposed again; `done` is kept for the record. */
-  status: 'proposed' | 'confirmed' | 'dismissed' | 'done';
+  /**
+   * `proposed` until the owner confirms its date and words; `dismissed` is never proposed again; `done` is kept for the record; `passed` is what a
+   * document asked for on a date already behind when it was read: listed, never sent, and a reminder only if the owner sets one.
+   */
+  status: 'proposed' | 'confirmed' | 'dismissed' | 'done' | 'passed';
   on_page: number | null;
   created_at: string;
   updated_at: string;
@@ -1553,7 +1578,7 @@ export interface ReminderRepository {
   list(userId: string): Promise<ReminderRow[]>;
   get(userId: string, id: string): Promise<ReminderRow | null>;
   /** Proposes reminders for a document. One with the same words is left as it is, whatever became of it, so a document read again proposes nothing twice. Answers how many were new. */
-  propose(userId: string, documentId: string, items: Array<{ id: string; text: string; dueOn: string; sourcePage: number | null }>, now: string): Promise<number>;
+  propose(userId: string, documentId: string, items: Array<{ id: string; text: string; dueOn: string; sourcePage: number | null; status?: 'proposed' | 'passed' }>, now: string): Promise<number>;
   /** Changes the words, the date or the state; answers the row, or null when there is none. */
   update(userId: string, id: string, changes: { text?: string; dueOn?: string; status?: ReminderRow['status'] }, now: string): Promise<ReminderRow | null>;
   remove(userId: string, id: string): Promise<boolean>;
@@ -1608,7 +1633,7 @@ export interface StoredMessage {
   /** The documents an answer cited, as it showed them. */
   sources: unknown[];
   /** Set on a reply with nothing to say (nothing matched). */
-  note: 'none' | 'failed' | 'off' | null;
+  note: 'none' | 'failed' | 'off' | 'empty' | null;
   created_at: string;
   /** Set for a message the page draws from `data` (`MessageKind`); `content` says the same in English for the model. */
   kind: MessageKind | null;
@@ -1682,10 +1707,12 @@ export interface Episode {
   created_at: string;
   /** Its documents that are shown (not set aside), oldest first. */
   document_ids: string[];
-  /** The earliest and latest dates among them, and the provider most of them share. */
+  /** The earliest and latest dates among them, and the provider most of them share (a stay's place where it holds one). */
   first_date: string | null;
   last_date: string | null;
   provider: string | null;
+  /** The kinds of document it holds, in date order, once each: what an untitled episode is named by ("Referral, lab result and discharge"). */
+  kinds: DocType[];
 }
 
 export interface EpisodeRepository {

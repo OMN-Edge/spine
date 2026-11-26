@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import type { Flag, TrendName, TrendSeries } from '../api';
 import TrendChart from './TrendChart';
 import { useI18n } from '../i18n';
-import { useFormat } from '../format';
+import { startsWithCapital, useFormat } from '../format';
 import { groupOf, unitWords, valueWords, type TestGroup } from '../trend-words';
 
 const FLAG_STYLE: Record<string, string> = {
@@ -23,18 +23,26 @@ const range = (low: number | null, high: number | null) =>
 
 /** Every test with a value, filterable. `hrefFor` is where a test's page is: the owner's trends or a share's. */
 /** `label` is how a test's name is worded for the reader (the owner's pages give the translated one); the name as printed where it is not given. */
-export function TestList({ names, hrefFor, label = name => name }: { names: TrendName[]; hrefFor: (canonical: string) => string; label?: (name: string) => string }) {
-  const { t, tn } = useI18n();
+/** `onJoin`, on the owner's list: two rows next to each other that are shown under one name get "The same test? Show as one" between them. */
+export function TestList({ names, hrefFor, label = name => name, onJoin, showOriginal = false }: { names: TrendName[]; hrefFor: (canonical: string) => string; label?: (name: string) => string; onJoin?: (from: TrendName, into: TrendName) => void; showOriginal?: boolean }) {
+  const { t, tn, lang, screens } = useI18n();
   const format = useFormat();
   const [query, setQuery] = useState('');
-  const shown = useMemo(() => names.filter(n => [n.name, label(n.name)].some(v => v.toLowerCase().includes(query.trim().toLowerCase()))), [names, query, label]);
+  // In the order of the names the reader sees, in their language (not the hidden canonical one), so one test's rows sit together.
+  const shown = useMemo(() => {
+    const collator = new Intl.Collator(lang, { sensitivity: 'base', numeric: true });
+    return names
+      .filter(n => [n.name, label(n.name)].some(v => v.toLowerCase().includes(query.trim().toLowerCase())))
+      .sort((a, b) => collator.compare(label(a.name), label(b.name)) || b.count - a.count);
+  }, [names, query, label, lang]);
+  const same = (a: TrendName, b: TrendName) => label(a.name).trim().toLowerCase() === label(b.name).trim().toLowerCase();
   // A trend needs two numbers. A single result and an antibiogram's words are not trends, so they are listed apart, below the ones that are.
   const groups: Array<[TestGroup, string | null]> = [['trends', null], ['susceptibility', t('Susceptibility tests')], ['single', t('Single results')]];
   const row = (n: TrendName) => (
     <li key={n.canonical}>
       <Link to={hrefFor(n.canonical)} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-gray-50">
         <span className="min-w-0">
-          <span className="block text-sm font-medium text-gray-900 truncate">{label(n.name)}</span>
+          <span className="block text-sm font-medium text-gray-900 truncate">{startsWithCapital(label(n.name), screens)}{showOriginal && label(n.name) !== n.name && <span className="font-normal text-gray-500"> · {n.name}</span>}</span>
           <span className="block text-xs text-gray-500">{tn(n.count, '{n} value', '{n} values')}{n.latest_taken_on ? ` · ${t('latest {date}', { date: format.date(n.latest_taken_on) })}` : ''}</span>
         </span>
         <span className="text-right shrink-0 flex items-center gap-2">
@@ -56,7 +64,18 @@ export function TestList({ names, hrefFor, label = name => name }: { names: Tren
         return (
           <section key={group} className="mb-6">
             {heading && <h2 className="text-xs font-medium text-gray-500 uppercase tracking-[0.12em] mb-2">{heading}</h2>}
-            <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">{inGroup.map(row)}</ul>
+            <ul className="bg-white border border-gray-200 rounded-lg divide-y divide-gray-100">
+              {inGroup.map((n, i) => {
+                const before = inGroup[i - 1];
+                return before && onJoin && same(before, n) ? [
+                  <li key={`join-${n.canonical}`} className="px-4 py-2 bg-brand-50 text-sm text-gray-700 flex items-center justify-between gap-3">
+                    <span>{t('The same test?')}</span>
+                    <button type="button" onClick={() => onJoin(n, before)} className="text-brand-700 font-medium hover:underline">{t('Show as one')}</button>
+                  </li>,
+                  row(n),
+                ] : row(n);
+              })}
+            </ul>
           </section>
         );
       })}
@@ -66,14 +85,15 @@ export function TestList({ names, hrefFor, label = name => name }: { names: Tren
 
 
 /** One test over time: the chart and the table of its values. `documentHref` is where a value's document is; `after` is whatever the page adds below (the owner can merge two names). */
-export function SeriesBody({ series, documentHref, after, label = name => name }: { series: TrendSeries; documentHref: (documentId: string) => string; after?: React.ReactNode; label?: (name: string) => string }) {
-  const { t, tn } = useI18n();
+export function SeriesBody({ series, documentHref, after, label = name => name, showOriginal = false }: { series: TrendSeries; documentHref: (documentId: string) => string; after?: React.ReactNode; label?: (name: string) => string; showOriginal?: boolean }) {
+  const { t, tn, screens } = useI18n();
   const format = useFormat();
   const notDrawn = series.points.filter(p => !p.charted).length;
   const drawn = series.points.length - notDrawn;
   return (
     <div className="max-w-3xl">
-      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{label(series.name)}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{startsWithCapital(label(series.name), screens)}</h1>
+      {showOriginal && label(series.name) !== series.name && <p className="text-sm text-gray-500">{series.name}</p>}
       <p className="text-sm text-gray-500 mb-4">{tn(series.points.length, '{n} value', '{n} values')}{series.unit ? `, ${t('in {unit}', { unit: unitWords(series.unit, t) })}` : ''}</p>
 
       {drawn > 0 ? (
@@ -99,7 +119,7 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
               <th className="font-medium px-4 py-2">{t('Date')}</th>
               <th className="font-medium px-2 py-2">{t('Value')}</th>
               <th className="font-medium px-2 py-2">{t('Reference')}</th>
-              <th className="font-medium px-4 py-2">{t('Document')}</th>
+              <th className="hidden sm:table-cell font-medium px-4 py-2">{t('Document')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -108,9 +128,12 @@ export function SeriesBody({ series, documentHref, after, label = name => name }
                 <td className="px-4 py-2 whitespace-nowrap text-gray-700">{p.taken_on ? format.date(p.taken_on) : '—'}</td>
                 <td className="px-2 py-2 whitespace-nowrap">
                   <span className="text-gray-900">{valueWords(p.value_text, t)}</span>{p.unit && <span className="text-gray-500"> {unitWords(p.unit, t)}</span>} <FlagBadge flag={p.flag as Flag | null} />
+                  {/* On a phone the document is a second line, not a third column the table has no room for. */}
+                  <Link to={documentHref(p.document_id)} className="sm:hidden block whitespace-normal text-xs text-brand-600 hover:underline mt-0.5">{p.document_title ?? t('Document')}</Link>
                 </td>
-                <td className="px-2 py-2 whitespace-nowrap text-gray-500">{range(p.ref_low, p.ref_high)}</td>
-                <td className="px-4 py-2"><Link to={documentHref(p.document_id)} className="text-brand-600 hover:underline">{p.document_title ?? t('Document')}</Link></td>
+                {/* A flag with no range beside it is the paper's own mark: said so, so it is not read as the product's verdict (T-70). */}
+                <td className="px-2 py-2 whitespace-nowrap text-gray-500">{p.ref_low == null && p.ref_high == null && (p.flag === 'high' || p.flag === 'low') ? (p.flag === 'high' ? t('marked high on the paper') : t('marked low on the paper')) : range(p.ref_low, p.ref_high)}</td>
+                <td className="hidden sm:table-cell px-4 py-2"><Link to={documentHref(p.document_id)} className="text-brand-600 hover:underline">{p.document_title ?? t('Document')}</Link></td>
               </tr>
             ))}
           </tbody>

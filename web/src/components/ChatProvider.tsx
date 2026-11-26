@@ -41,7 +41,7 @@ export interface Turn {
   /** Answered without tools, because the assistant could not use them just now: it could not prepare a change. Not kept. */
   limited?: boolean;
   /** A reply with nothing to say: nothing matched, it was switched off, or it failed. */
-  note?: 'none' | 'failed' | 'off' | 'full' | 'stopped';
+  note?: 'none' | 'failed' | 'off' | 'full' | 'stopped' | 'empty';
 }
 
 /** An answer on its way: what the agent has looked at so far, and the text written so far. */
@@ -123,6 +123,9 @@ interface ChatApi {
   unread: number;
   /** What the current page is, for display. */
   page: string;
+  /** What the open page shows, in the reader's words, for the "Looking at" line only (a document's title and date); never sent with a question. */
+  pageLabel: string | null;
+  setPageLabel: (label: string | null) => void;
   register: (info: ScreenInfo | null) => void;
   /** A page offers the assistant's help for something on it (an upload whose grouping waits): the note beside the button, once for that key. */
   offer: string | null;
@@ -137,7 +140,7 @@ const REMEMBER = 'spine.chat.current';
 const remembered = (): string | null => { try { return localStorage.getItem(REMEMBER); } catch { return null; } };
 const remember = (id: string | null) => { try { if (id) localStorage.setItem(REMEMBER, id); else localStorage.removeItem(REMEMBER); } catch { /* it works without */ } };
 
-const toTurn = (m: { role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | null; kind?: 'upload' | 'regroup' | 'attachment' | 'help' | null; data?: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }): Turn =>
+const toTurn = (m: { role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | null; kind?: 'upload' | 'regroup' | 'attachment' | 'help' | null; data?: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }): Turn =>
   ({ role: m.role, content: m.content, sources: m.sources, ...(m.note ? { note: m.note } : {}), ...(m.kind === 'upload' && m.data ? { notice: m.data as UploadNotice } : {}), ...(m.kind === 'regroup' && m.data ? { regroupNotice: m.data as RegroupNotice } : {}), ...(m.kind === 'attachment' && m.data ? { attachment: m.data as AttachmentData } : {}), ...(m.kind === 'help' && m.data ? { help: m.data as HelpData } : {}) });
 
 export function ChatProvider({ authenticated, children }: { authenticated: boolean; children: React.ReactNode }) {
@@ -221,6 +224,7 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
 
   const register = useCallback((info: ScreenInfo | null) => { registered.current = info; }, []);
   const [offer, setOffer] = useState<string | null>(null);
+  const [pageLabel, setPageLabel] = useState<string | null>(null);
 
   const send = useCallback(async (text: string, screenExtra?: ScreenInfo) => {
     const question = text.trim();
@@ -241,7 +245,7 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
       setCurrentId(reply.conversation.id); setTitle(reply.conversation.title); remember(reply.conversation.id);
       if (reply.conversation.id !== currentId) setOrigin(null);
       setTurns(prev => [...prev, reply.answer === null
-        ? { role: 'assistant', content: '', note: 'none' }
+        ? { role: 'assistant', content: '', note: reply.empty ? 'empty' : 'none' }
         : { role: 'assistant', content: reply.answer, sources: reply.sources, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}) }]);
       void loadConversations();
     } catch (err) {
@@ -316,8 +320,8 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
 
   const value = useMemo<ChatApi>(() => ({
     enabled, open, setOpen, turns, title, origin, currentId, conversations, busy, draft, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations,
-    removeConversation, removeAll, unread, page: screenFromPath(location.pathname).page ?? 'other', register, offer, setOffer,
-  }), [enabled, open, turns, title, origin, currentId, conversations, busy, draft, unread, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations, removeConversation, removeAll, location.pathname, register, offer]);
+    removeConversation, removeAll, unread, page: screenFromPath(location.pathname).page ?? 'other', pageLabel, setPageLabel, register, offer, setOffer,
+  }), [enabled, open, turns, title, origin, currentId, conversations, busy, draft, unread, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations, removeConversation, removeAll, location.pathname, pageLabel, register, offer]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
@@ -341,6 +345,15 @@ export function markOfferSeen(key: string): void {
 }
 
 /** A page tells the chat what it is showing beyond what the address says. Cleared when the page goes. */
+/** What the "Looking at" line calls the open page, in the reader's words (a document's shown title). Shown only, never sent with a question. */
+export function useScreenLabel(label: string | null) {
+  const set = useChat()?.setPageLabel;
+  useEffect(() => {
+    set?.(label);
+    return () => set?.(null);
+  }, [label, set]);
+}
+
 export function useScreen(info: ScreenInfo | null) {
   const chat = useChat();
   const register = chat?.register;

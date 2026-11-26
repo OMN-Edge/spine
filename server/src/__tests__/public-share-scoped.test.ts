@@ -74,14 +74,11 @@ describe('GET /api/share/:shareId/documents — scoped queries', () => {
     expect(ids.sort()).toEqual([tagged, alsoTagged].sort());
   });
 
-  it('scope=tag returns nothing for a tag no document carries', async () => {
+  it('scope=tag for a tag no document carries is not made: there would be nothing to read (T-62)', async () => {
     await seedDoc({ tags: ['oncology'] });
-
-    const shareId = await createShareLink('tag', 'no-such-tag');
-    const res = await documentsFor(shareId);
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([]);
+    const res = await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'tag', scope_value: 'no-such-tag', expires_days: 7 } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('nothing_to_share');
   });
 
   it('scope=document_ids returns exactly the listed documents', async () => {

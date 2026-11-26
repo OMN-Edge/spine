@@ -72,8 +72,14 @@ function addColumnsInPlace(db: Database): void {
     if (grants.length > 0 && !grants.includes(column)) db.exec(`ALTER TABLE delegations ADD COLUMN ${column} TEXT`);
   }
 
+  // Where a value was before two tests were joined, so a join can be taken back ("Separate"): values from before have none.
+  const measurementColumns = columnsOf(db, 'measurements');
+  if (measurementColumns.length > 0 && !measurementColumns.includes('merged_from')) db.exec('ALTER TABLE measurements ADD COLUMN merged_from TEXT');
+
   const shareLinks = columnsOf(db, 'share_links');
   if (shareLinks.length > 0 && !shareLinks.includes('overview')) db.exec('ALTER TABLE share_links ADD COLUMN overview TEXT');
+  // Whether a link's reader may download the pages (T-68): every earlier link may not.
+  if (shareLinks.length > 0 && !shareLinks.includes('allow_download')) db.exec('ALTER TABLE share_links ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 0');
 
   const pages = columnsOf(db, 'pages');
   if (pages.length > 0 && !pages.includes('hidden')) {

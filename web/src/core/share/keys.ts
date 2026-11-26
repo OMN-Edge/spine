@@ -35,6 +35,24 @@ export async function openPart(keyB64: string, shareId: string, part: string, se
   return open(fromB64(s, keyB64), sealed, context(shareId, part));
 }
 
+/**
+ * A reader's kept translation (SECURITY.md M-56): where the server keeps it, a hash of the document and the language under the share's key, so the
+ * server finds what one document's reader kept for the next without learning which document or language; and the call sealed with the share's key.
+ */
+export async function keptLookup(keyB64: string, shareId: string, documentId: string, language: string): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_generichash(32, s.from_string(`spine/v1/share/${shareId}/translation/${documentId}/${language}`), fromB64(s, keyB64)));
+}
+export async function sealKept(keyB64: string, shareId: string, lookup: string, value: unknown): Promise<string> {
+  const s = await sodium();
+  return toB64(s, await sealPart(keyB64, shareId, `translation-${lookup}`, s.from_string(JSON.stringify(value))));
+}
+/** The call, or null for anything that does not open under this key and lookup. */
+export async function openKept(keyB64: string, shareId: string, lookup: string, sealed: string): Promise<unknown> {
+  const s = await sodium();
+  try { return JSON.parse(s.to_string(await openPart(keyB64, shareId, `translation-${lookup}`, fromB64(s, sealed)))); } catch { return null; }
+}
+
 /** For a read that must answer at once (a page image asked for by synchronous code). libsodium must already be loaded. */
 export function openPartNow(keyB64: string, shareId: string, part: string, sealed: Uint8Array): Uint8Array {
   const s = sodiumNow();

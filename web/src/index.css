@@ -36,7 +36,52 @@ img, svg, video { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) { .draw { animation: none; } }
 
 /* The emergency card on paper: bank-card sized, shown only when a card is printed (PrintCard.tsx). */
-.print-card { display: none; }
+/* The printed card is laid out off the screen at its real size, so it is fitted by what is drawn (`PrintCard.tsx`); only a card's print shows it. */
+.print-card { position: absolute; left: -10000px; top: 0; width: 200mm; visibility: hidden; pointer-events: none; }
+@media print { body:not(.printing-card) .print-card { display: none; } }
+
+/* The card as chosen (T-52, DESIGN-6 section 3): a bank card's size, landscape. The front: the heading, the 20 mm code under "Full card" in the
+   top corner with the words wrapping around it, the name, born and blood, the rows (allergies in red), the foot line and the mark. The back:
+   words only, its parts named, a smaller type and a count when it is full. */
+.print-card .card-face { position: relative; width: 85.6mm; height: 54mm; box-sizing: border-box; overflow: hidden; background: #fff; color: #000; font: 7.5pt/1.25 system-ui, sans-serif; text-align: start; }
+.print-card .card-face :where(p) { margin: 0; }
+/* The front's foot (where the card continues, when it was checked, the mark) is measured: its height, one line or two, is kept free of rows. */
+.print-card .card-front { padding: 2.6mm 4.4mm calc(4.4mm + var(--foot, 3mm)); }
+.print-card .card-foot { position: absolute; inset-inline: 4.4mm; bottom: 3.4mm; display: flex; align-items: flex-end; gap: 2mm; }
+.print-card .card-back { padding: 3mm 4.4mm; }
+.print-card .card-head { color: #b91c1c; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; font-size: 7pt; line-height: 2.6mm; }
+.print-card .card-side { float: right; margin: 0 0 1.2mm 2.6mm; text-align: center; }
+.print-card .card-full { color: #b91c1c; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; font-size: 5.6pt; line-height: 2.6mm; white-space: nowrap; margin: 0 0 0.5mm; }
+.print-card .card-qr-box, .print-card .card-qr { display: block; width: 100%; aspect-ratio: 1; }
+.print-card .card-qr svg { display: block; width: 100%; height: 100%; }
+.print-card .card-name { font-size: 14pt; font-weight: 700; line-height: 1.1; margin: 1.5mm 0 2.4mm; }
+.print-card .card-vital { display: flex; gap: 5mm; margin-bottom: 3mm; }
+.print-card .card-vital b { font-size: 5.6pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #555; margin-inline-end: 1.6mm; }
+.print-card .card-rows { margin: 0; }
+.print-card .card-row { display: block; clear: inline-start; margin-bottom: 1.3mm; }
+.print-card .card-row dt { float: inline-start; width: var(--label, 15mm); font-size: 5.6pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #555; padding-top: 0.35mm; }
+.print-card .card-row dd { margin: 0; margin-inline-start: calc(var(--label, 15mm) + 1.6mm); }
+/* Print sets text a little wider than the screen it is measured on: measured 1 mm narrower, a line that fits on the screen fits on the paper. */
+@media screen { .print-card .card-row dd, .print-card .card-more, .print-card .card-name { padding-inline-end: 1mm; } }
+.print-card .card-phone { white-space: nowrap; }
+.print-card .card-alert dt, .print-card .card-alert dd { color: #b91c1c; }
+.print-card .card-alert dd { font-weight: 700; }
+.print-card .card-turn { min-width: 0; font-size: 6.2pt; line-height: 3mm; font-weight: 600; color: #b91c1c; }
+.print-card .card-turn svg { display: inline-block; width: 2.8mm; height: 2.8mm; margin-inline-start: 1mm; vertical-align: -0.7mm; }
+.print-card .card-turn-end { white-space: nowrap; }
+.print-card .card-turn[dir="rtl"] svg { transform: scaleX(-1); }
+/* The mark in its own colour on paper, whatever the theme on screen. */
+.print-card .card-mark { width: 5mm; height: 5mm; color: #1f4a3d; flex: none; }
+.print-card .front-brand { flex: none; margin-inline-start: auto; display: flex; align-items: center; gap: 1mm; font-size: 6pt; line-height: 3mm; color: #555; }
+.print-card .front-brand .card-mark { width: 3mm; height: 3mm; }
+.print-card .card-checked { margin-inline-end: 2mm; }
+.print-card .card-part { display: flex; align-items: center; gap: 1.5mm; font-size: 5.8pt; line-height: 1.3; font-weight: 600; color: #555; margin: 0 0 1mm; }
+.print-card .card-part::after { content: ''; flex: 1; border-top: 0.2mm solid #bbb; }
+.print-card .card-part-rows + .card-part-rows .card-part { margin-top: 0.4mm; }
+.print-card .card-more { color: #b91c1c; font-size: 6.2pt; font-weight: 600; }
+.print-card .card-say { font-size: 5.4pt; line-height: 1.2; color: #333; margin-top: 0.6mm; }
+.print-card .small .card-rows { font-size: 6.5pt; }
+.print-card .small .card-row { margin-bottom: 0.6mm; }
 @media print {
   body.printing-card > * { visibility: hidden; }
   body.printing-card .print-card, body.printing-card .print-card * { visibility: visible; }
@@ -45,27 +90,6 @@ img, svg, video { max-width: 100%; }
   body.printing-card *:has(.print-card) { display: block !important; position: static !important; margin: 0 !important; padding: 0 !important; border: 0 !important; width: auto !important; max-width: none !important; min-height: 0 !important; box-shadow: none !important; background: #fff !important; }
   body.printing-card .print-card { display: block; position: static; width: 100%; color: #000; background: #fff; font-family: system-ui, sans-serif; }
   @page { margin: 12mm; }
-
-  /* The card: a bank card's size, landscape. On the front a small label beside each value, allergies in red; on the back the code. */
-  .print-card .card-face { width: 85.6mm; height: 54mm; box-sizing: border-box; padding: 3.2mm 3.6mm; overflow: hidden; background: #fff; color: #000; font: 7.5pt/1.25 system-ui, sans-serif; }
-  .print-card .card-face p { margin: 0; }
-  .print-card .card-top { display: flex; align-items: flex-start; justify-content: space-between; }
-  .print-card .card-head { color: #b91c1c; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 6.5pt; }
-  .print-card .card-name { font-size: 11pt; font-weight: 700; line-height: 1.1; margin: 0.4mm 0 1.6mm !important; }
-  .print-card .card-rows { margin: 0; }
-  .print-card .card-row { display: grid; grid-template-columns: 15mm 1fr; column-gap: 1.6mm; margin-bottom: 0.9mm; }
-  .print-card .card-row dt { font-size: 5.6pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #555; padding-top: 0.35mm; }
-  .print-card .card-row dd { margin: 0; }
-  .print-card .card-phone { white-space: nowrap; }
-  .print-card .card-alert dt, .print-card .card-alert dd { color: #b91c1c; }
-  .print-card .card-alert dd { font-weight: 700; }
-  .print-card .card-more { color: #444; font-size: 6pt; }
-  .print-card .card-back { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-  .print-card .card-qr { width: 33mm; height: 33mm; margin-bottom: 1mm; }
-  /* The mark in its own colour on paper, whatever the theme on screen. */
-  .print-card .card-mark { width: 5mm; height: 5mm; color: #1f4a3d; flex: none; }
-  .print-card .card-brand { display: flex; align-items: center; gap: 1mm; margin-top: 1mm !important; font-size: 7pt; font-weight: 600; color: #111; }
-  .print-card .card-brand .card-mark { width: 3.6mm; height: 3.6mm; }
 
   /* At home: a page with the steps, a 5 cm line to check the size, and the card to cut out and fold, centred. */
   .print-card .card-sheet { font-size: 10.5pt; line-height: 1.4; }

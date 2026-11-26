@@ -17,9 +17,15 @@ import type { Document } from '../types.js';
 const BATCH = 16;
 /** First guess for "this reads like that" on a cosine; tune from real archives. */
 const MEANING_MIN = 0.65;
-/** A query is matched against documents more loosely than two documents are: a floor, and a band below the best hit. */
-const QUERY_MIN = 0.45;
-const QUERY_BAND = 0.12;
+/**
+ * A query is matched against documents more loosely than two documents are: a floor, and a band below the best hit. Measured on the sample
+ * archive (38 documents) with `gemini-embedding-2` (2026-11-26): words that mean nothing ("zzqqx", "asdf qwerty", "car insurance") score at
+ * most 0.594 against every document, real ones ("cholesterol", "thyroid problems", "eye test", "skin rash", "kidney infection") 0.689 to
+ * 0.796 at their best, so 0.62 finds nothing for nonsense; 0.08 under the best keeps the documents about the thing and drops the ones
+ * beside it (for "cholesterol" the lipid profiles and the cardiology visits, not the statin's prescription). Measured again with another model.
+ */
+const QUERY_MIN = 0.62;
+const QUERY_BAND = 0.08;
 const MANY = 1_000_000;
 
 export function similarityEnabled(): boolean {
@@ -223,10 +229,10 @@ export interface HybridHit { doc: Document; via: Array<'words' | 'meaning'> }
  * both find rises, one that only one finds still appears. Exact codes and values come from the words; paraphrases and
  * another language from the meaning.
  */
-export async function hybridSearch(userId: string, query: string, k: number): Promise<HybridHit[]> {
+export async function hybridSearch(userId: string, query: string, k: number, language?: string): Promise<HybridHit[]> {
   const store = getStore();
   const [lexical, semantic] = await Promise.all([
-    store.documents.listFor(userId, { q: query, limit: 40, offset: 0 }),
+    store.documents.listFor(userId, { q: query, qLanguage: language, limit: 40, offset: 0 }),
     searchByMeaning(userId, query, 40).catch(err => { logger.warn('search by meaning failed', { error: describeError(err) }); return [] as Scored[]; }),
   ]);
   const K = 60;

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { buildTestApp, loginSession } from './helpers/app.js';
-import { seedShareLink, OWNER_ID } from './helpers/seed.js';
+import { createTestUser, seedDocument, seedShareLink, OWNER_ID, TEST_PASSWORD } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 
 let app: Awaited<ReturnType<typeof buildTestApp>>;
@@ -9,6 +9,8 @@ let cookie: string;
 beforeAll(async () => {
   app = await buildTestApp();
   cookie = await loginSession(app);
+  // A link over nothing is refused (T-62): the owner has one document, tagged.
+  await seedDocument({ tags: ['cardiology'] });
 });
 afterAll(async () => { await app.close(); });
 
@@ -33,6 +35,18 @@ describe('POST /api/share-links', () => {
       payload: { scope: 'tag', scope_value: 'cardiology', expires_days: 3 },
     });
     expect(res.statusCode).toBe(201);
+  });
+
+  it('refuses a link over nothing: an empty archive, or a tag no document carries (T-62)', async () => {
+    const empty = await createTestUser('nothing-to-share@spine.test');
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: empty.email, password: TEST_PASSWORD } });
+    const theirs = login.cookies.map(c => `${c.name}=${c.value}`).join('; ');
+    const all = await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: theirs }, payload: { scope: 'all' } });
+    expect(all.statusCode).toBe(400);
+    expect(all.json().code).toBe('nothing_to_share');
+    const none = await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'tag', scope_value: 'a tag nobody has' } });
+    expect(none.json().code).toBe('nothing_to_share');
+    expect((await getStore().shareLinks.listFor(empty.id))).toEqual([]);
   });
 
   it('rejects expires_days over 30', async () => {

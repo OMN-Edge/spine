@@ -21,6 +21,9 @@ export type DocType =
   | 'consultation_note'
   | 'other';
 
+/** Why a list's translation stopped (core/src/translation.ts): the plan, a total or the account's ceiling, or the model away. */
+export type TranslationStop = 'plan' | 'allowance' | 'fair_use' | 'service';
+
 export interface Document {
   /** Only on search results: the text around a match, each match between \u0001 and \u0002. */
   snippet?: string;
@@ -100,6 +103,8 @@ export interface Episode {
   first_date: string | null;
   last_date: string | null;
   provider: string | null;
+  /** The kinds of document it holds, in date order: what an untitled episode is named by. */
+  kinds?: string[];
 }
 
 export interface DoctorOnDocument {
@@ -148,6 +153,8 @@ export interface TrendSeries {
   name: string;
   unit: string | null;
   points: TrendPoint[];
+  /** The tests joined into this one (by hand or by itself), each of which can be separated again. The owner's view only; a share has none. */
+  joined?: Array<{ canonical: string; name: string; count: number }>;
 }
 
 export interface DoctorEntry {
@@ -389,7 +396,7 @@ export type Proposal = { id: string } & (
   | { kind: 'update_share'; link: { id: string; label: string | null; expires_at: string }; label: { from: string | null; to: string | null } | null; expires: { from: string; to_days: number } | null; added: DocRef[]; removed: DocRef[]; total_after: number | null; calls: ProposedCall[] }
   | { kind: 'revoke_share'; link: { id: string; label: string | null; expires_at: string }; calls: ProposedCall[] }
 );
-export interface ChatReply { answer: string | null; sources: ChatSource[]; documents: number; looked?: string[]; proposals?: Proposal[]; limited?: boolean; conversation: { id: string; title: string } }
+export interface ChatReply { answer: string | null; sources: ChatSource[]; documents: number; looked?: string[]; proposals?: Proposal[]; limited?: boolean; empty?: true; conversation: { id: string; title: string } }
 /** What the agent is looking at while it works; the page words it. */
 export interface ChatStep { kind: 'search' | 'open' | 'series' | 'tests' | 'connections' | 'fields' | 'shares' | 'doctors' | 'uploads' | 'pages' | 'plan' | 'library' | 'help' | 'propose'; detail?: string }
 export interface ChatStreamHandlers {
@@ -420,7 +427,7 @@ export interface UploadNotice {
   unread_documents?: number;
   /** The documents have not been read yet: that happens when the grouping is confirmed. */
   reading_pending?: boolean;
-  doctors_added: string[]; doctors_matched: number; possible_duplicates: Array<[string, string]>; tests_new: string[];
+  doctors_added: string[]; doctors_matched: number; possible_duplicates: Array<[string, string]>; tests_new: string[]; tests_joined?: string[];
   /** Matches waiting for an answer when the report was written; the page asks again, live, for the ones still open. */
   matches_open?: number;
 }
@@ -437,7 +444,7 @@ export interface MatchQuestion {
 /** A file attached in the chat, as it was accepted. */
 export interface AttachedFile { name: string | null; upload_id: string | null; state: 'reading' | 'already_held' | 'skipped'; reason: string | null }
 export interface AttachmentData { files: AttachedFile[] }
-export interface StoredMessage { id: string; role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | null; created_at: string; kind: 'upload' | 'regroup' | 'attachment' | 'help' | null; data: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }
+export interface StoredMessage { id: string; role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | null; created_at: string; kind: 'upload' | 'regroup' | 'attachment' | 'help' | null; data: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }
 
 export type GuideKey = 'welcome' | 'tip.grouping' | 'tip.read' | 'tip.share' | 'tip.results' | 'tip.doctors' | 'tip.connections' | 'checklist';
 export interface GuideMark { shown: number; last_shown_at: string | null; done_at: string | null }
@@ -466,8 +473,14 @@ export interface ShareLink {
   require_approval: boolean;
   /** The recipient may ask questions about what the link shares. */
   allow_chat: boolean;
+  /** The recipient may download a document's pages as a PDF (only with scans; T-68). */
+  allow_download: boolean;
   /** Browsers waiting to be let in. */
   pending_requests: number;
+  /** Its documents are being translated into its language, so many of so many; the copy is sealed again with them when they are done. */
+  preparing?: { done: number; total: number };
+  /** Documents that could not be translated into its language, after the tries: their reader sees the original (T-66). */
+  untranslated?: number;
 }
 
 /** A browser asking to open a link that needs approval. `note`, `ip_address` and `user_agent` are the visitor's own words. */
@@ -498,7 +511,7 @@ export interface ShareLinkDetail {
   requests: ShareRequest[];
   events: ShareLinkEvent[];
 }
-export interface ShareLinkChange { label?: string | null; expires_days?: number; expires_hours?: number; include_scans?: boolean; require_approval?: boolean; allow_chat?: boolean; language?: string | null; scope?: string; scope_value?: unknown }
+export interface ShareLinkChange { label?: string | null; expires_days?: number; expires_hours?: number; include_scans?: boolean; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; language?: string | null; scope?: string; scope_value?: unknown }
 
 /** A document in the reader's language: the details and the owner's notes, translated and kept (see translation.ts). */
 export interface TranslatedDocument {
@@ -774,7 +787,7 @@ export interface Reminder {
   document_date: string | null;
   text: string;
   due_on: string;
-  status: 'proposed' | 'confirmed' | 'dismissed' | 'done';
+  status: 'proposed' | 'confirmed' | 'dismissed' | 'done' | 'passed';
   on_page: number | null;
   created_at: string;
   updated_at: string;
@@ -785,6 +798,8 @@ export interface EmergencyView {
   updated_at: string | null;
   /** When the card was last saved or said to be still right; a year later `review_due` is set. */
   reviewed_at: string | null;
+  /** The day the card that is sent and printed says it was last checked or changed (YYYY-MM-DD). */
+  checked_on: string;
   review_due: boolean;
   published: { id: string; address: string; since: string | null } | null;
   /** The card as the plain text an offline code holds, and how many items did not fit. */
@@ -983,6 +998,8 @@ export const api = {
     names: () => req<TrendName[]>('/api/measurements'),
     /** `from`'s values are counted as `into`, and later documents that use `from` are filed there too. */
     merge: (from: string, into: string) => post<{ ok: boolean; canonical: string }>('/api/measurements/merge', { from, into }),
+    /** Takes a join back: the values that came from `part` are their own test again. */
+    separate: (name: string, part: string) => post<{ moved: number; canonical: string }>('/api/measurements/separate', { name, part }),
     series: (canonical: string) => req<TrendSeries>(`/api/measurements/series?name=${encodeURIComponent(canonical)}`),
     rename: (from: string, to: string) => post<{ result: 'ok' | 'merged'; canonical: string }>('/api/measurements/rename', { from, to }),
     remove: (canonical: string) => del<{ removed: number }>(`/api/measurements?name=${encodeURIComponent(canonical)}`),
@@ -998,8 +1015,9 @@ export const api = {
       patch<{ ok: boolean }>(`/api/doctors/${id}`, change),
     /** `from` is folded into `id` and removed. */
     merge: (id: string, from: string) => post<{ ok: boolean }>(`/api/doctors/${id}/merge`, { from }),
-    remove: async (id: string) => {
-      const res = await appFetch(`/api/doctors/${id}`, { method: 'DELETE' });
+    /** `evenIfNamed`: "Not a doctor", taken off the documents that name it too. */
+    remove: async (id: string, evenIfNamed = false) => {
+      const res = await appFetch(`/api/doctors/${id}${evenIfNamed ? '?named=1' : ''}`, { method: 'DELETE' });
       if (!res.ok) {
         const err = (await res.json().catch(() => ({ error: res.statusText }))) as { error?: string };
         throw new ApiError(err.error ?? res.statusText, res.status);
@@ -1205,7 +1223,7 @@ export const api = {
   documents: {
     /** Documents that share a test or a doctor with this one, or read like it, and why. */
     /** Titles and summaries in a language for some of the owner's documents; `pending` while the rest are being translated (`warm: false` asks for what is kept and starts nothing). */
-    titles: (ids: string[], lang: string, warm = true) => req<{ titles: Record<string, string | null>; summaries?: Record<string, string>; pending: boolean }>(`/api/translations/titles?lang=${lang}&ids=${ids.map(encodeURIComponent).join(',')}${warm ? '' : '&warm=0'}`),
+    titles: (ids: string[], lang: string, warm = true) => req<{ titles: Record<string, string | null>; summaries?: Record<string, string>; pending: boolean; stopped?: TranslationStop }>(`/api/translations/titles?lang=${lang}&ids=${ids.map(encodeURIComponent).join(',')}${warm ? '' : '&warm=0'}`),
     /** Specialties and test names in a language, as kept; `pending` while the rest are being translated. */
     terms: (lang: string) => req<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; pending: boolean }>(`/api/translations/terms?lang=${lang}`),
     related: (id: string, lang?: string) => req<{ related: RelatedDocument[]; translation_pending?: boolean; meaning: { enabled: boolean; ready: boolean } }>(`/api/documents/${id}/related${lang ? `?lang=${lang}` : ''}`),
@@ -1217,7 +1235,7 @@ export const api = {
     addLink: (from: string, to: string, kind: LinkKind) => post<{ ok: boolean }>('/api/document-links', { from, to, kind }),
     decideLink: (from: string, to: string, kind: LinkKind, state: 'confirmed' | 'dismissed') => post<{ ok: boolean }>('/api/document-links/state', { from, to, kind, state }),
     /** Search by words and by meaning together. */
-    hybrid: (q: string) => req<Array<Document & { via: Array<'words' | 'meaning'> }>>(`/api/search/hybrid?q=${encodeURIComponent(q)}`),
+    hybrid: (q: string, lang?: string) => req<Array<Document & { via: Array<'words' | 'meaning'> }>>(`/api/search/hybrid?q=${encodeURIComponent(q)}${lang ? `&lang=${lang}` : ''}`),
     /** The document in a language, translated on demand and kept. */
     translation: (id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(`/api/documents/${id}/translation?lang=${lang}&part=${part}`),
     /** The translation if one is kept, else null: never asks a model, so the page can look before it shows that it is waiting. */
@@ -1337,7 +1355,7 @@ export const api = {
 
   share: {
     list: () => req<ShareLink[]>('/api/share-links'),
-    create: (body: { label?: string; scope: string; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null }) =>
+    create: (body: { label?: string; scope: string; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null }) =>
       req<{ id: string; url: string; expires_at: string; approval_mail: boolean | null }>('/api/share-links', {
         method: 'POST',
         body: JSON.stringify(body),
@@ -1346,6 +1364,10 @@ export const api = {
     scopeDocuments: (scope: string, scopeValue: unknown) => req<Array<{ id: string; title: string | null; doc_date: string | null; provider: string | null; doc_type: string | null; ai_summary: string | null; language: string | null; page_start: number; page_end: number }>>('/api/share-links/scope-documents', { method: 'POST', body: JSON.stringify({ scope, scope_value: scopeValue }) }),
     revoke: (id: string) => req(`/api/share-links/${id}`, { method: 'DELETE' }),
     detail: (id: string) => req<ShareLinkDetail>(`/api/share-links/${id}`),
+    /** A live link's address, made again on the device from the key it keeps, with whose records and the note, for its paper. */
+    /** "Try again" on a link some of whose documents could not be translated. */
+    prepare: (id: string) => req<{ started: true }>(`/api/share-links/${id}/prepare`, { method: 'POST' }),
+    address: (id: string) => req<{ url: string; by: string | null; note: string | null }>(`/api/share-links/${id}/address`),
     change: (id: string, change: ShareLinkChange) => req<{ ok: true }>(`/api/share-links/${id}`, { method: 'PATCH', body: JSON.stringify(change) }),
     requests: () => req<ShareRequest[]>('/api/share-requests'),
     request: (id: string) => req<ShareRequest>(`/api/share-requests/${id}`),
@@ -1357,7 +1379,7 @@ export const api = {
     documents: (shareId: string, lang?: string) => req<SharedListDocument[]>(`/api/share/${shareId}/documents${lang ? `?lang=${lang}` : ''}`),
     document: (shareId: string, id: string) => req<SharedDocument>(`/api/share/${shareId}/documents/${id}`),
     /** The tags and episode titles of what the link shares, in the reader's language, as kept; `pending` says to ask again. */
-    terms: (shareId: string, lang: string) => req<{ tags: Record<string, string>; episodes: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
+    terms: (shareId: string, lang: string) => req<{ tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
     translation: (shareId: string, id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(`/api/share/${shareId}/documents/${id}/translation?lang=${lang}&part=${part}`),
     /** The language the owner started the page in, the ones it can offer, and whether translating is on. */
     /** The documents the owner linked to this one and those that read alike, each only if the link shares it too. */
@@ -1365,7 +1387,7 @@ export const api = {
     /** Values over time, from the shared documents only. */
     trends: (shareId: string) => req<TrendName[]>(`/api/share/${shareId}/trends`),
     trendSeries: (shareId: string, canonical: string) => req<TrendSeries>(`/api/share/${shareId}/trends/series?name=${encodeURIComponent(canonical)}`),
-    meta: (shareId: string) => req<{ language: string | null; languages: string[]; translation: boolean; chat: boolean; landing_url: string | null; overview: import('spine-core/share-overview').ShareOverview | null; created_at: string | null; expires_at: string | null }>(`/api/share/${shareId}/meta`),
+    meta: (shareId: string) => req<{ language: string | null; languages: string[]; translation: boolean; chat: boolean; landing_url: string | null; overview: import('spine-core/share-overview').ShareOverview | null; created_at: string | null; expires_at: string | null; download?: boolean }>(`/api/share/${shareId}/meta`),
     /** A recipient's question. `history` is the earlier turns of this page: nothing is stored on the server. */
     chat: (shareId: string, body: { question: string; history: Array<{ role: 'user' | 'assistant'; content: string }>; document_id?: string }, handlers: ChatStreamHandlers, signal?: AbortSignal) =>
       readReplyStream<{ answer: string | null; sources: ChatSource[]; documents: number }>(`/api/share/${shareId}/chat`, { ...body, stream: true }, handlers, signal),

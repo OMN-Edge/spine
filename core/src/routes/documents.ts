@@ -276,6 +276,8 @@ export async function documentRoutes(app: HttpApp) {
       provider?: string;
       specialty?: string;
       episode?: string;
+      /** The language of the screens, whose translations a search looks in as well. */
+      lang?: string;
       date_from?: string;
       date_to?: string;
       reviewed?: string;
@@ -283,10 +285,11 @@ export async function documentRoutes(app: HttpApp) {
       offset?: string;
     };
   }>('/api/documents', async (req, reply) => {
-    const { q, tag, doc_type, provider, specialty, episode, date_from, date_to, reviewed, limit = '50', offset = '0' } = req.query;
+    const { q, lang, tag, doc_type, provider, specialty, episode, date_from, date_to, reviewed, limit = '50', offset = '0' } = req.query;
 
     const documents = await getStore().documents.listFor(req.userId, {
       q,
+      qLanguage: isSupportedLanguage(lang) ? lang : undefined,
       tag,
       docType: doc_type,
       provider,
@@ -329,7 +332,7 @@ export async function documentRoutes(app: HttpApp) {
       reading: isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing',
       // Not read yet because the model could not be asked: it is read by itself at `retry_at`.
       waiting: doc.needs_reading ? (getReadingJob(doc.source_file_id)?.waiting ?? getJobStatus(doc.source_file_id)?.waiting ?? null) : null,
-      episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider } : null,
+      episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider, kinds: episode.kinds } : null,
     });
   });
 

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES, SUPPORTED_LANGUAGES } from 'spine-core/languages';
 import { languageRows, listSide, offersMore, opensOn } from './LanguageSwitcher';
+import { readerLanguage } from '../pages/NewShareLink';
 
 /**
  * The language list is wider than its button. Opened from the button's right edge, it runs off the screen where the button starts a row
@@ -79,7 +80,9 @@ describe('the account\'s language', () => {
   });
 
   it('is where a new share link starts, and what the sign-up sends', () => {
-    expect(source('../pages/ShareLinks.tsx')).toContain("language: accountLanguage ?? ''");
+    expect(readerLanguage(undefined, 'ro')).toBe('ro');
+    expect(readerLanguage({ language: 'it' }, 'ro')).toBe('it');
+    expect(readerLanguage({ language: null }, 'ro')).toBe('');
     expect(source('../pages/Register.tsx')).toContain("params.get('ref') ?? undefined, lang, params.get('by') ?? undefined)");
   });
 });

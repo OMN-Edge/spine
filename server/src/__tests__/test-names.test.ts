@@ -5,6 +5,8 @@ import { createTestUser, seedPage, seedSourceFile, OWNER_ID } from './helpers/se
 import { getStore, getAccountsStore } from 'spine-core/store/index.js';
 import { buildExtractionPrompt } from 'spine-core/llm/prompts.js';
 import { knownTestNames, rereadDocument } from 'spine-core/ingestion/document-reading.js';
+import { joinSameTests } from 'spine-core/matching/same-tests.js';
+import { nameSuggestion } from 'spine-core/matching/similar.js';
 
 const mockExtractFields = vi.hoisted(() => vi.fn());
 vi.mock('spine-core/ingestion/extraction.js', () => ({ extractFields: mockExtractFields }));
@@ -37,6 +39,103 @@ const reading = (canonical: string) => ({
   measurements: [{ name: 'Hormon tireostimulant', canonical, value: '3.10', unit: 'uUI/mL', ref_low: null, ref_high: null, flag: null, date: null, source_snippet: 'x', page_number: 1, confidence: 1 }],
 });
 const names = async (userId = OWNER_ID) => (await getStore().measurements.names(userId)).map(n => n.canonical);
+
+describe('taking a join back', () => {
+  it('lists what was joined into a test, and "Separate" files those values under their own test again, and later documents too', async () => {
+    const a = `free t4 ${tag()}`, b = `ft4 ${tag()}`, c = `wbc ${tag()}`;
+    await value(OWNER_ID, await doc(), a, '1.1', 'ng/dL', '2026-01-01');
+    await value(OWNER_ID, await doc(), b, '1.2', 'ng/dL', '2026-03-01');
+    await value(OWNER_ID, await doc(), c, '6.1', '10^3/uL', '2026-04-01');
+    expect((await post('/api/measurements/merge', { from: b, into: a })).statusCode).toBe(200);
+    expect((await post('/api/measurements/merge', { from: c, into: a })).statusCode).toBe(200);
+    const joined = (await get(`/api/measurements/series?name=${encodeURIComponent(a)}`)).json() as { points: unknown[]; joined: Array<{ canonical: string; count: number }> };
+    expect(joined.points).toHaveLength(3);
+    expect(joined.joined.map(j => [j.canonical, j.count]).sort()).toEqual([[b, 1], [c, 1]].sort());
+
+    const res = await post('/api/measurements/separate', { name: a, part: c });
+    expect(res.json()).toEqual({ moved: 1, canonical: c });
+    expect(await names()).toEqual(expect.arrayContaining([a, c]));
+    expect((await get(`/api/measurements/series?name=${encodeURIComponent(a)}`)).json()).toMatchObject({ joined: [{ canonical: b }] });
+    // A later document that uses the separated name is no longer filed under the other.
+    expect(await getStore().measurements.resolveCanonical(OWNER_ID, c)).toBe(c);
+    expect(await getStore().measurements.resolveCanonical(OWNER_ID, b)).toBe(a);
+    expect((await post('/api/measurements/separate', { name: a, part: c })).statusCode).toBe(404);
+  });
+
+  it('remembers where a value read later came from, when a remembered join filed it, so that join can be taken back too', async () => {
+    const a = `tsh ${tag()}`, b = `tirotropina ${tag()}`;
+    const d = await doc();
+    await value(OWNER_ID, d, a); await value(OWNER_ID, await doc(), b);
+    await post('/api/measurements/merge', { from: b, into: a });
+    mockExtractFields.mockResolvedValueOnce(reading(b));
+    expect(await rereadDocument(OWNER_ID, d.id)).toBe(true);
+    const joined = (await get(`/api/measurements/series?name=${encodeURIComponent(a)}`)).json() as { joined: Array<{ canonical: string; count: number }> };
+    expect(joined.joined).toEqual([expect.objectContaining({ canonical: b, count: 2 })]);
+  });
+
+  it('names a test by the name most of its values carry, not by its newest', async () => {
+    const t = `hemoglobin ${tag()}`;
+    const user = (await createTestUser(`names-${tag()}@spine.test`)).id;
+    const make = async (name: string, on: string) => {
+      const d = await doc(user);
+      await getStore().measurements.create(user, { id: uuidv4(), documentId: d.id, pageId: d.pageId, name, canonical: t, valueText: '13', valueNum: 13, unit: 'g/dL', refLow: null, refHigh: null, flag: null, takenOn: on, sourceSnippet: null, bbox: null, confidence: null });
+    };
+    await make('Hemoglobina', '2025-01-01'); await make('Hemoglobina', '2025-06-01'); await make('HGB', '2026-01-01');
+    expect((await getStore().measurements.names(user)).find(n => n.canonical === t)).toMatchObject({ name: 'Hemoglobina', latest_taken_on: '2026-01-01' });
+  });
+});
+
+describe('joining by itself what is shown as one test', () => {
+  const shown = async (user: string, d: { id: string; pageId: string }, name: string, canonical: string, unit: string, on: string) =>
+    getStore().measurements.create(user, { id: uuidv4(), documentId: d.id, pageId: d.pageId, name, canonical, valueText: '1', valueNum: 1, unit, refLow: null, refHigh: null, flag: null, takenOn: on, sourceSnippet: null, bbox: null, confidence: null });
+
+  it('joins two rows with one shown name and unit from different papers, never two that share a paper, and never a pair separated', async () => {
+    const user = (await createTestUser(`join-${tag()}@spine.test`)).id;
+    const a = await doc(user, '2025-01-01'), b = await doc(user, '2025-06-01'), c = await doc(user, '2026-01-01');
+    await shown(user, a, 'Tirotropină (TSH)', 'thyroid stimulating hormone', 'μUI/mL', '2025-01-01');
+    await shown(user, a, 'Tirotropină (TSH)', 'thyroid stimulating hormone', 'μUI/mL', '2025-01-01');
+    await shown(user, b, 'Tirotropină (TSH)', 'thyrotropin', 'μUI/mL', '2025-06-01');
+    // Systolic and diastolic: one shown name, one unit, always on the same paper.
+    for (const d of [a, b, c]) { await shown(user, d, 'TA', 'blood pressure systolic', 'mmHg', '2025-01-01'); await shown(user, d, 'TA', 'blood pressure diastolic', 'mmHg', '2025-01-01'); }
+    const joined = await joinSameTests(user);
+    expect(joined).toEqual([{ name: 'Tirotropină (TSH)', values: 1 }]);
+    const after = (await getStore().measurements.names(user)).map(n => n.canonical).sort();
+    expect(after).toEqual(['blood pressure diastolic', 'blood pressure systolic', 'thyroid stimulating hormone']);
+
+    // Separated by the owner: not joined again.
+    const who = await (async () => { const acc = await createTestUser(`sep-${tag()}@spine.test`); return { id: acc.id, cookie: await loginAs(app, acc.email, acc.password) }; })();
+    const x = await doc(who.id, '2025-01-01'), y = await doc(who.id, '2025-06-01');
+    await shown(who.id, x, 'FT4', 'free t4', 'ng/dL', '2025-01-01');
+    await shown(who.id, y, 'FT4', 'free thyroxine', 'ng/dL', '2025-06-01');
+    expect(await joinSameTests(who.id)).toHaveLength(1);
+    const kept = (await getStore().measurements.names(who.id))[0]!.canonical;
+    const part = kept === 'free t4' ? 'free thyroxine' : 'free t4';
+    expect((await post('/api/measurements/separate', { name: kept, part }, who.cookie)).statusCode).toBe(200);
+    expect(await joinSameTests(who.id)).toEqual([]);
+    expect((await getStore().measurements.names(who.id))).toHaveLength(2);
+  });
+
+  it('joins a test shown under one name and unit when a short upload is read at once, before anyone confirms a grouping', async () => {
+    const user = (await createTestUser(`short-${tag()}@spine.test`)).id;
+    await shown(user, await doc(user, '2025-01-01'), 'Tirotropină (TSH)', 'thyrotropin', 'μUI/mL', '2025-01-01');
+    // A one-document upload: the pipeline reads it with `confirm`, and nothing has recorded the confirmation yet.
+    const upload = await seedSourceFile({ userId: user, status: 'done' });
+    await getStore().sourceFiles.setGroupingConfirmed(user, upload, false);
+    await seedPage(upload, { userId: user, pageNumber: 1, rawText: 'Tirotropină (TSH) 3.10 μUI/mL' });
+    await getStore().documents.create(user, { id: uuidv4(), sourceFileId: upload, pageStart: 1, pageEnd: 1, needsReading: true });
+    mockExtractFields.mockResolvedValueOnce({ ...reading('thyroid stimulating hormone'), measurements: [{ ...reading('').measurements[0]!, name: 'Tirotropină (TSH)', canonical: 'thyroid stimulating hormone', unit: 'μUI/mL', date: '2026-02-01' }] });
+    const { readUpload } = await import('spine-core/ingestion/read-upload.js');
+    expect((await readUpload(user, upload, true)).status).toBe('done');
+    expect(await names(user)).toHaveLength(1);
+  });
+
+  it('asks whether two names of one common test are one, and does not join them by itself', async () => {
+    expect(nameSuggestion('test', 'thyrotropin', 'tsh')).toEqual({ reason: 'synonym', strength: 'likely' });
+    expect(nameSuggestion('test', 'free thyroxine', 'free t4')).toEqual({ reason: 'synonym', strength: 'likely' });
+    expect(nameSuggestion('test', 'urine glucose', 'glucose')).toBeNull();
+    expect(nameSuggestion('test', 'neutrophils percentage', 'neutrophils absolute')).toBeNull();
+  });
+});
 
 describe('merging two names for one test', () => {
   it('moves every value to the other name and lists them as one test', async () => {

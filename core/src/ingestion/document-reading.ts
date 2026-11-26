@@ -14,6 +14,7 @@ import { limiter, mapLimit } from '../concurrency.js';
 import { partChars } from '../llm/answer-room.js';
 import { pagesReadShort } from './reading-completeness.js';
 import { cleanLanguageCode } from '../languages.js';
+import { STARTER_TAGS } from '../tags.js';
 import { scheduleSync } from '../similarity/index.js';
 import { scheduleLinking } from '../linking/index.js';
 import type { ExtractionResult, ReadFailure } from '../types.js';
@@ -277,13 +278,15 @@ export async function readDocument(
   const measurements = await Promise.all(
     normaliseMeasurements(extraction.measurements, extraction.doc_date).map(async (m): Promise<NewMeasurement> => {
       const page = pageFor(pages, m.page_number);
+      const canonical = await store.measurements.resolveCanonical(userId, m.canonical);
       return {
         id: uuidv4(),
         documentId,
         pageId: page.id,
         name: m.name,
-        // A name the owner has merged into another is filed under the other.
-        canonical: await store.measurements.resolveCanonical(userId, m.canonical),
+        // A name the owner has merged into another is filed under the other, and remembers it, so the join can be taken back.
+        canonical,
+        mergedFrom: canonical !== m.canonical ? m.canonical : null,
         valueText: m.value_text,
         valueNum: m.value_num,
         unit: m.unit,
@@ -432,7 +435,7 @@ async function applyReading(userId: string, documentId: string, reading: Documen
     // The headline the owner set by hand is theirs: only the rest is filled in again.
     const edited = new Set(await tx.documents.editedColumns(userId, documentId));
     const headline = {
-      title: extraction.title?.trim() || undefined,
+      title: distinguishedTitle(extraction) || undefined,
       doc_date: extraction.doc_date ?? undefined,
       provider: extraction.provider ?? undefined,
       doc_type: extraction.doc_type,
@@ -446,7 +449,7 @@ async function applyReading(userId: string, documentId: string, reading: Documen
       needs_reading: false,
       read_failure: null,
     });
-    await tx.tags.setForDocument(userId, documentId, extraction.suggested_tags);
+    await tx.tags.setForDocument(userId, documentId, await tagsAsWords(tx, userId, extraction.suggested_tags));
     await tx.fields.deleteUnedited(userId, documentId);
     await tx.measurements.deleteUnedited(userId, documentId);
     await tx.doctors.unlinkRead(userId, documentId); // not what a signature stamp gave: that is not in the text
@@ -454,6 +457,32 @@ async function applyReading(userId: string, documentId: string, reading: Documen
   });
   scheduleSync(userId); // its meaning may have changed
   scheduleLinking(userId, [documentId]);
+}
+
+/**
+ * A form's printed heading alone ("BULETIN DE ANALIZE MEDICALE", "Scrisoare medicală") names the same thing on many papers, so eight of them on one
+ * timeline had one name. When the reading gives only that, the title is completed from what was read, with no model: a lab report's first tests,
+ * otherwise its diagnosis or reason, after a colon ("Buletin de analize medicale: TSH, FT4, anti-TPO"). A title that says more is left as it is.
+ */
+const GENERIC_HEADING = /^(buletin(ul)? de analize( medicale)?|rezultat(e|ul)?( de laborator| analize(lor)?)?|raport medical|bilet de (trimitere|externare)|scrisoare medicala|fisa de consultatie|reteta( medicala)?|laboratory (report|results)|lab (report|results)|test results|medical report|discharge (letter|summary)|laborbefund|befund(bericht)?|arztbrief|entlassungsbrief|referto( di laboratorio)?|lettera di dimissione|compte rendu( d.analyses| de consultation)?|resultats? d.analyses|lettre de sortie)$/;
+export function distinguishedTitle(extraction: Pick<ExtractionResult, 'title' | 'measurements' | 'fields'>): string | null {
+  const title = extraction.title?.trim() ?? '';
+  if (!title) return null;
+  const plain = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[.:]+$/, '').replace(/\s+/g, ' ').trim();
+  if (!GENERIC_HEADING.test(plain)) return title;
+  const tests = [...new Set(extraction.measurements.map(m => m.name.trim()).filter(Boolean))].slice(0, 3);
+  const said = extraction.fields.find(f => /^(diagnosis|reason_for_visit|diagnostic)$/i.test(f.label) && f.value.trim())?.value.trim();
+  const more = tests.length > 0 ? tests.join(', ') : said ? said.slice(0, 60) : '';
+  return more ? `${title}: ${more}` : title;
+}
+
+/**
+ * A tag the model made up is written as words, as a person would ("discharge note", not the system's "discharge-note"); one the account
+ * already has, or a starter one, is kept as it is spelled there.
+ */
+export async function tagsAsWords(store: Store, userId: string, tags: string[]): Promise<string[]> {
+  const known = new Set([...STARTER_TAGS, ...(await store.tags.listFor(userId)).map(t => t.name)]);
+  return tags.map(t => (known.has(t) ? t : t.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim())).filter(Boolean);
 }
 
 /** Reads one document again and, if that worked, replaces what it held. */

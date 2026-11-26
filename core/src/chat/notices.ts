@@ -44,12 +44,20 @@ export interface UploadNoticeData {
   possible_duplicates: Array<[string, string]>;
   /** Tests this upload introduced, by name, that no other document has. */
   tests_new: string[];
+  /** Tests shown under one name and unit that reading this upload left as two rows, joined by themselves (`joinSameTests`); each can be separated. */
+  tests_joined?: string[];
   /** The pages' own text suggests some of them belong with pages of other documents. A cheap local look, not the analysis. */
   /** Matches that wait for the owner's answer when the report is written (the page asks again, live, for the ones still open). */
   matches_open: number;
 }
 
 const LISTED = 12;
+
+/** What `joinSameTests` joined after an upload was read, held until its notice is written (right after). */
+const joinedFor = new Map<string, string[]>();
+export function rememberJoined(userId: string, sourceFileId: string, joined: Array<{ name: string }>): void {
+  joinedFor.set(`${userId}:${sourceFileId}`, [...new Set(joined.map(j => j.name))]);
+}
 
 /** What an unread document looks like from its first page, for the notice: a guess, or nothing. */
 const firstLine = (d: { needs_reading?: unknown; title: string | null; page_start: number; page_end: number }, pages: Array<{ page_number: number; raw_text: string | null; hidden?: boolean | number }>) =>
@@ -91,7 +99,9 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
     grouping_pending: file.status === 'done' && !file.grouping_confirmed,
     reading_pending: waiting,
     ...extras,
+    ...(joinedFor.has(`${userId}:${sourceFileId}`) ? { tests_joined: joinedFor.get(`${userId}:${sourceFileId}`)! } : {}),
   };
+  joinedFor.delete(`${userId}:${sourceFileId}`);
 
   // What the model is told this conversation began with. The page draws its own version of it from `data`.
   const name = file.original_filename ? `“${file.original_filename}”` : 'The upload';
@@ -109,6 +119,7 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
       data.doctors_added.length || data.doctors_matched ? `Doctors: ${data.doctors_added.length} new (${data.doctors_added.slice(0, 6).join('; ')}), ${data.doctors_matched} already in the directory.` : '',
       data.matches_open ? `${data.matches_open} match${data.matches_open === 1 ? '' : 'es'} need the owner's answer (the same doctor, test, tag or clinic written two ways, or a professional code that differs); the report asks them one by one.` : '',
       data.tests_new.length ? `New tests (named by no other document): ${data.tests_new.slice(0, 10).join(', ')}.` : '',
+      data.tests_joined?.length ? `Shown as one test, having been read under two names with the same shown name and unit: ${data.tests_joined.slice(0, 10).join(', ')}. The owner can separate them on the test's page in Trends.` : '',
     ].filter(Boolean).join(' ');
 
   // In the conversation the file was attached in, if there is one: the person is waiting for it there. Else in Activity.

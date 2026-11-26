@@ -9,7 +9,16 @@ import { draftText, stepText } from './chatSteps';
 interface Turn { role: 'user' | 'assistant'; content: string; sources?: ChatSource[]; note?: 'none' | 'failed' | 'stopped' }
 
 /** An answer's citations name documents for the request that wrote them; in a later turn they would point at nothing. */
-const withoutCitations = (text: string) => text.replace(/\s*\[[DTCS]\d+(?:\.[a-z]+)?\]/g, '');
+const withoutCitations = (text: string) => text.replace(/\s*\[[DTCS]\d+(?:\.[a-z0-9_]+)?\]/g, '');
+
+/**
+ * Where the panel scrolls: to the start of an answer that has just come, so it is read from its first line, and to the end while one is on its way
+ * or after a question (T-67: answers arrived scrolled to their last lines).
+ */
+export const scrollTarget = (turns: Array<Pick<Turn, 'role' | 'note'>>, busy: boolean): 'answer' | 'end' => {
+  const last = turns[turns.length - 1];
+  return !busy && last?.role === 'assistant' && !last.note ? 'answer' : 'end';
+};
 
 /**
  * Questions from the recipient of a share link, about the documents it shares. Smaller than the owner's chat on purpose: the
@@ -26,8 +35,13 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
   const [draft, setDraft] = useState<{ steps: ChatStep[]; text: string } | null>(null);
   const asking = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const answer = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { if (open) end.current?.scrollIntoView({ block: 'end' }); }, [open, turns, busy]);
+  useEffect(() => {
+    if (!open) return;
+    if (scrollTarget(turns, busy) === 'answer') answer.current?.scrollIntoView({ block: 'start' });
+    else end.current?.scrollIntoView({ block: 'end' });
+  }, [open, turns, busy]);
 
   const send = async () => {
     const question = text.trim();
@@ -100,13 +114,15 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
             {turn.note === 'none' ? t('Nothing in this share matches this. Try other words.') : turn.note === 'stopped' ? t('Stopped.') : t('Could not answer just now. Try again.')}
           </p>
         ) : (
-          <AnswerWithSources key={i} turn={turn} titleOf={titleOf} onOpen={() => { if (window.matchMedia('(max-width: 767px)').matches) setOpen(false); }} />
+          <div key={i} ref={i === turns.length - 1 ? answer : undefined} className="scroll-mt-2">
+            <AnswerWithSources turn={turn} titleOf={titleOf} onOpen={() => { if (window.matchMedia('(max-width: 767px)').matches) setOpen(false); }} />
+          </div>
         ))}
         {busy && (
           <div className="text-sm" role="status" aria-live="polite">
             {draft && draft.steps.length > 0 && (
               <ul className="mb-2 space-y-0.5 text-xs text-gray-500">
-                {draft.steps.slice(-3).map((step, n) => <li key={draft.steps.length - 3 + n} className="truncate">{stepText(t, step)}</li>)}
+                {draft.steps.slice(-3).map((step, n) => <li key={draft.steps.length - 3 + n} className="truncate">{stepText(t, step, true)}</li>)}
               </ul>
             )}
             {draft?.text

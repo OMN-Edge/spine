@@ -535,7 +535,7 @@ describe('plans and payment', () => {
 
     it('keeps the free plan to reading, up to its allowance', async () => {
       const user = await createTestUser('gate-free@spine.test', { createdAt: LONG_AGO });
-      for (const task of ['translation', 'chat', 'agent', 'linking', 'embed'] as const) expect(await gate().admit(user.id, task), task).toMatchObject({ status: 402, code: 'plan_required' });
+      for (const task of ['translation', 'titles', 'chat', 'agent', 'linking', 'embed'] as const) expect(await gate().admit(user.id, task), task).toMatchObject({ status: 402, code: 'plan_required' });
       expect(await gate().admit(user.id, 'extraction')).toBeNull();
       const month = new Date().toISOString().slice(0, 7);
       await getAccountsStore().usage.aiAdd(user.id, `${month}:pages`, 10);
@@ -567,6 +567,10 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'agent', { work: 'question-trial-0002' })).toMatchObject({ status: 402, code: 'allowance_used' });
       expect(await gate().admit(user.id, 'chat')).toMatchObject({ code: 'allowance_used' });
       expect(await gate().admit(user.id, 'translation', { work: 'translation-trial-2', pages: 1 })).toMatchObject({ status: 402, code: 'allowance_used' });
+      // A list's titles and summaries are not translated pages: let in past the 30, and counted in euros only.
+      expect(await gate().admit(user.id, 'titles', { work: 'titles-trial-1', pages: 12 })).toBeNull();
+      await gate().settle(user.id, 'titles', 2048, { work: 'titles-trial-1', pages: 12 });
+      expect(await store.usage.aiUsed(user.id, 'trial:translated')).toBe(30);
       // A share's translation is the owner's, so it stops too; what is not a question or a translation does not.
       await store.shared.put(user.id, { id: 'share-trial-totals', expiresAt: '2999-01-01T00:00:00.000Z', requireApproval: false, size: 1, blobs: 0, blobBytes: 0 }, LONG_AGO);
       expect(await gate().admit('share:share-trial-totals', 'translation')).toMatchObject({ code: 'allowance_used' });
@@ -574,11 +578,13 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'embed')).toBeNull();
     });
 
-    it('lets Essential ask questions and not translate, and counts its pages ten a month', async () => {
+    it('lets Essential ask questions and translate its lists but not a document, and counts its pages ten a month', async () => {
       const user = await paidAccount('gate-essential@spine.test', 'essential');
       expect(await gate().admit(user.id, 'agent', { work: 'question-ess-0001' })).toBeNull();
       expect(await gate().admit(user.id, 'linking')).toBeNull();
       expect(await gate().admit(user.id, 'translation')).toMatchObject({ status: 402, code: 'plan_required' });
+      // Its lists are in the reader's language: the titles and summaries, not a whole document.
+      expect(await gate().admit(user.id, 'titles', { work: 'titles-ess-0001', pages: 3 })).toBeNull();
       await getAccountsStore().usage.aiAdd(user.id, `${new Date().toISOString().slice(0, 7)}:pages`, PLANS.essential.allowance.pages * 3);
       // Its yearly plan gives 150 pages once, used after the month's with nothing to tick.
       expect(await gate().admit(user.id, 'extraction')).toBeNull();

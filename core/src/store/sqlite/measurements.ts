@@ -24,9 +24,9 @@ export function measurementRepository(db: Database): MeasurementRepository {
   const insert = db.prepare(`
     INSERT INTO measurements (
       id, user_id, document_id, page_id, name, canonical, value_text, value_num, unit, ref_low, ref_high,
-      flag, taken_on, source_snippet, bbox_x0, bbox_y0, bbox_x1, bbox_y1, confidence, owner_edited
+      flag, taken_on, source_snippet, bbox_x0, bbox_y0, bbox_x1, bbox_y1, confidence, owner_edited, merged_from
     )
-    SELECT ?, ?, d.id, p.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?, ?, d.id, p.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM documents d, pages p
     WHERE d.id = ? AND d.user_id = ? AND p.id = ? AND p.user_id = ?
   `);
@@ -71,7 +71,20 @@ export function measurementRepository(db: Database): MeasurementRepository {
   `);
   const aliasOf = db.prepare('SELECT canonical FROM measurement_aliases WHERE user_id = ? AND alias = ?');
   const hasTest = db.prepare('SELECT 1 FROM measurements WHERE user_id = ? AND canonical = ? LIMIT 1');
-  const moveValues = db.prepare('UPDATE measurements SET canonical = ? WHERE user_id = ? AND canonical = ?');
+  // A joined value keeps where it was first (a test joined twice goes back to the test it was read as).
+  const moveValues = db.prepare('UPDATE measurements SET merged_from = COALESCE(merged_from, canonical), canonical = ? WHERE user_id = ? AND canonical = ?');
+  const joined = db.prepare(`
+    SELECT m.merged_from AS canonical, m.name, COUNT(*) AS n FROM measurements m
+    WHERE m.user_id = ? AND m.canonical = ? AND m.merged_from IS NOT NULL
+    GROUP BY m.merged_from, m.name ORDER BY m.merged_from, n DESC
+  `);
+  const moveBack = db.prepare('UPDATE measurements SET canonical = merged_from, merged_from = NULL WHERE user_id = ? AND canonical = ? AND merged_from = ?');
+  const forgetAlias = db.prepare('DELETE FROM measurement_aliases WHERE user_id = ? AND alias = ? AND canonical = ?');
+  const separate = db.transaction((uid: string, canonical: string, part: string): number => {
+    const moved = moveBack.run(uid, canonical, part).changes;
+    forgetAlias.run(uid, part, canonical);
+    return moved;
+  });
   const repointAliases = db.prepare('UPDATE measurement_aliases SET canonical = ? WHERE user_id = ? AND canonical = ?');
   const rememberAlias = db.prepare('INSERT OR REPLACE INTO measurement_aliases (user_id, alias, canonical) VALUES (?, ?, ?)');
   const merge = db.transaction((uid: string, from: string, into: string) => {
@@ -110,6 +123,7 @@ export function measurementRepository(db: Database): MeasurementRepository {
       const result = insert.run(
         m.id, uid, m.name, m.canonical, m.valueText, m.valueNum, m.unit, m.refLow, m.refHigh, m.flag, m.takenOn,
         m.sourceSnippet, m.bbox?.x0 ?? null, m.bbox?.y0 ?? null, m.bbox?.x1 ?? null, m.bbox?.y1 ?? null, m.confidence, m.ownerEdited ? 1 : 0,
+        m.mergedFrom && m.mergedFrom !== m.canonical ? m.mergedFrom : null,
         m.documentId, uid, m.pageId, uid,
       );
       expectInserted(result.changes, 'document or page');
@@ -204,17 +218,37 @@ export function measurementRepository(db: Database): MeasurementRepository {
       return remove(owner(userId), canonical);
     },
 
+    async joinedInto(userId, canonical) {
+      const rows = joined.all(owner(userId), canonical) as Array<{ canonical: string; name: string; n: number }>;
+      const out = new Map<string, { canonical: string; name: string; count: number }>();
+      // The first row of each is the name most of its values carry.
+      for (const r of rows) { const seen = out.get(r.canonical); out.set(r.canonical, { canonical: r.canonical, name: seen?.name ?? r.name, count: (seen?.count ?? 0) + r.n }); }
+      return [...out.values()];
+    },
+
+    async separate(userId, canonical, part) {
+      return separate(owner(userId), canonical, part);
+    },
+
     async names(userId) {
       // Oldest first, so the last row of a test is its latest value.
       const rows = all.all(owner(userId)) as Array<{
         canonical: string; name: string; unit: string | null; value_text: string; value_num: number | null; taken_on: string | null; flag: MeasurementName['latest_flag'];
       }>;
       const byTest = new Map<string, MeasurementName>();
+      // A test is named by the name most of its values carry, not by its newest one (one paper's way of printing it); a tie goes to the newest.
+      const counts = new Map<string, Map<string, number>>();
+      for (const row of rows) { const c = counts.get(row.canonical) ?? new Map<string, number>(); c.set(row.name, (c.get(row.name) ?? 0) + 1); counts.set(row.canonical, c); }
+      const mostOf = (canonical: string, newest: string): string => {
+        let best = newest; let n = counts.get(canonical)?.get(newest) ?? 0;
+        for (const [name, k] of counts.get(canonical) ?? []) if (k > n) { best = name; n = k; }
+        return best;
+      };
       for (const row of rows) {
         const seen = byTest.get(row.canonical);
         byTest.set(row.canonical, {
           canonical: row.canonical,
-          name: row.name,
+          name: mostOf(row.canonical, row.name),
           unit: row.unit ?? seen?.unit ?? null,
           count: (seen?.count ?? 0) + 1,
           latest_value_text: row.value_text,

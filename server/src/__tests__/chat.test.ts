@@ -252,10 +252,25 @@ describe('what the assistant will not do (FR-CHAT-02, FR-ORG-08)', () => {
   it('declines to interpret results, for the owner, for a recipient and in the fixed pipeline, and the summary prompt asks for none', async () => {
     const { buildAgentSystemPrompt, buildSharedAgentSystemPrompt, buildExtractionPrompt } = await import('spine-core/llm/prompts.js');
     expect(buildAgentSystemPrompt(8, '2026-03-01')).toContain('You do not interpret results');
-    expect(buildAgentSystemPrompt(8, '2026-03-01')).toContain('this is a question for their doctor');
+    expect(buildAgentSystemPrompt(8, '2026-03-01')).toContain("what it means for them is their doctor's to say");
     expect(buildSharedAgentSystemPrompt(null, 5, '2026-03-01')).toContain('You do not interpret results either');
     expect(buildChatPrompt('q', [], [])).toContain('You do not interpret results');
     expect(buildExtractionPrompt('text')).not.toMatch(/clinical significance/);
     expect(buildExtractionPrompt('text')).toMatch(/no interpretation/);
+  });
+
+  it('places a value against the printed range and earlier values and gives no verdict, in every language, speaking as the screens do', async () => {
+    const { buildAgentSystemPrompt, buildSharedAgentSystemPrompt } = await import('spine-core/llm/prompts.js');
+    for (const prompt of [buildAgentSystemPrompt(8, '2026-03-01', 'ro'), buildChatPrompt('q', [], [], 'ro')]) {
+      expect(prompt).toContain('inside the range the lab printed');
+      expect(prompt).toContain('higher or lower than before');
+      expect(prompt).toMatch(/Never say of the person or the result that it is all right, fine, okay, normal/);
+      expect(prompt).toContain('în regulă');
+    }
+    // The owner is addressed as the screens address them; a recipient is not the person and gets no form of address.
+    expect(buildAgentSystemPrompt(8, '2026-03-01', 'ro')).toContain('"tu"');
+    expect(buildAgentSystemPrompt(8, '2026-03-01', 'de')).toContain('"Sie"');
+    expect(buildAgentSystemPrompt(8, '2026-03-01', 'fr')).toContain('"vous"');
+    expect(buildSharedAgentSystemPrompt(null, 5, '2026-03-01', 'ro')).not.toContain('"tu"');
   });
 });

@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, type Document, type ShareLinkChange, type ShareLinkDetail as Detail, type ShareLinkEvent } from '../api';
 import { useChat } from '../components/ChatProvider';
+import ShareLinkActions from '../components/ShareLinkActions';
 import ShareRequestCard from '../components/ShareRequestCard';
 import { announceChange, useOnDataChanged } from '../dataChanged';
 import { LANGUAGES, languageChoice, useI18n } from '../i18n';
@@ -34,18 +35,19 @@ export default function ShareLinkDetail() {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ label: '', hours: 0, scans: false, approval: false, ask: false, language: '' });
+  const [form, setForm] = useState({ label: '', hours: 0, scans: false, keep: false, approval: false, ask: false, language: '' });
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
   const [all, setAll] = useState<Document[] | null>(null);
   const [showReads, setShowReads] = useState(false);
+  const [ending, setEnding] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
     try {
       const d = await api.share.detail(id);
       setData(d);
-      setForm({ label: d.link.label ?? '', hours: 0, scans: d.link.include_scans, approval: d.link.require_approval, ask: d.link.allow_chat, language: d.link.language ?? '' });
+      setForm({ label: d.link.label ?? '', hours: 0, scans: d.link.include_scans, keep: d.link.allow_download, approval: d.link.require_approval, ask: d.link.allow_chat, language: d.link.language ?? '' });
     } catch {
       setError(t('This link was not found.'));
     }
@@ -82,6 +84,7 @@ export default function ShareLinkDetail() {
     const change: ShareLinkChange = {};
     if (form.label.trim() !== (link.label ?? '')) change.label = form.label.trim() || null;
     if (form.scans !== link.include_scans) change.include_scans = form.scans;
+    if ((form.scans && form.keep) !== link.allow_download) change.allow_download = form.scans && form.keep;
     if (form.approval !== link.require_approval) change.require_approval = form.approval;
     if (form.ask !== link.allow_chat) change.allow_chat = form.ask;
     if (form.language !== (link.language ?? '')) change.language = form.language || null;
@@ -103,7 +106,7 @@ export default function ShareLinkDetail() {
   const valueText = (field: string, v: unknown) => {
     if (v === null || v === undefined || v === '') return t('(empty)');
     if (typeof v === 'boolean') return v ? t('on') : t('off');
-    if (field === 'expires_at') return String(v).slice(0, 10);
+    if (field === 'expires_at') return format.date(String(v));
     if (field === 'language') return languageName(String(v));
     return String(v);
   };
@@ -123,9 +126,10 @@ export default function ShareLinkDetail() {
     <div className="max-w-2xl mx-auto">
       <p className="mb-2 text-sm"><Link to="/share" className="text-brand-600">← {t('All share links')}</Link></p>
       <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{link.label ?? describeScope(link, t, tn)}</h1>
-      <p className="text-sm text-gray-500 mb-6">
+      <p className="text-sm text-gray-500 mb-3">
         {link.revoked ? t('Revoked') : expired ? t('Expired') : t('Active')} · {t('Expires {date}', { date: format.date(link.expires_at) })} · {t('Made {date}', { date: format.date(link.created_at) })}
       </p>
+      {active ? <ShareLinkActions link={link} className="mb-6" /> : <div className="mb-6" />}
 
       {requests.some(r => r.status === 'pending') && (
         <div className="mb-6 space-y-2">
@@ -150,14 +154,15 @@ export default function ShareLinkDetail() {
               />
             </span>
           </div>
-          <label className="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.scans} disabled={!editable} onChange={e => setForm(f => ({ ...f, scans: e.target.checked }))} className="mt-0.5" /><span>{t('Include scans of the original pages')}</span></label>
+          <label className="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.scans} disabled={!editable} onChange={e => setForm(f => ({ ...f, scans: e.target.checked }))} className="mt-0.5" /><span>{t('With the scans of the pages')}</span></label>
+          {form.scans && <label className="flex items-start gap-2 pl-6 text-sm text-gray-700"><input type="checkbox" checked={form.keep} disabled={!editable} onChange={e => setForm(f => ({ ...f, keep: e.target.checked }))} className="mt-0.5" /><span>{t('They can download the pages')}</span></label>}
           <label className="flex items-start gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={form.approval} disabled={!editable} onChange={e => setForm(f => ({ ...f, approval: e.target.checked }))} className="mt-0.5" />
             <span>{t('Ask me before anyone opens it')}
               {form.approval && !link.require_approval && <span className="block text-xs text-amber-700">{t('Everyone approved so far will have to ask again.')}</span>}
             </span>
           </label>
-          {chat?.enabled && <label className="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.ask} disabled={!editable} onChange={e => setForm(f => ({ ...f, ask: e.target.checked }))} className="mt-0.5" /><span>{t('Let the recipient ask questions')}</span></label>}
+          {chat?.enabled && <label className="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.ask} disabled={!editable} onChange={e => setForm(f => ({ ...f, ask: e.target.checked }))} className="mt-0.5" /><span>{t('They can ask questions about it')}</span></label>}
           <div>
             <label htmlFor="d-lang" className="block text-xs font-medium text-gray-500 mb-1">{t('Language the page opens in')}</label>
             <Combobox
@@ -168,7 +173,14 @@ export default function ShareLinkDetail() {
         </div>
         <div className="mt-4 flex items-center gap-3">
           <button type="button" disabled={busy || !editable} onClick={saveSettings} className={primary}>{t('Save changes')}</button>
-          {!link.revoked && <button type="button" disabled={busy} onClick={() => void revoke()} className="text-sm text-red-500 hover:text-red-700">{t('Revoke')}</button>}
+          {/* Ending a link asks first: it cannot be undone (T-70). */}
+          {!link.revoked && (ending ? (
+            <span className="flex items-center gap-3 text-sm">
+              <span className="text-gray-700">{t('End this link? Whoever has it can no longer open it.')}</span>
+              <button type="button" disabled={busy} onClick={() => void revoke()} className="font-medium text-red-600 hover:text-red-800">{t('End it')}</button>
+              <button type="button" onClick={() => setEnding(false)} className="text-gray-600">{t('Keep it')}</button>
+            </span>
+          ) : <button type="button" disabled={busy} onClick={() => setEnding(true)} className="text-sm text-red-500 hover:text-red-700">{t('End this link')}</button>)}
           {saved && <span className="text-sm text-green-700" role="status">{saved}</span>}
         </div>
         {link.revoked && <p className="mt-3 text-xs text-gray-500">{t('A revoked link cannot be changed.')}</p>}
@@ -202,14 +214,14 @@ export default function ShareLinkDetail() {
         {access.total === 0 ? <p className="text-sm text-gray-500">{t('Nobody has opened it yet.')}</p> : (
           <>
             <p className="text-sm text-gray-700 mb-3">
-              {tn(link.view_count, 'Opened {n} time', 'Opened {n} times')} · {t('first {date}', { date: when(access.first_at!) })} · {t('last {date}', { date: when(access.last_at!) })}
+              {tn(access.total, 'Opened {n} time', 'Opened {n} times')} · {t('first {date}', { date: when(access.first_at!) })} · {t('last {date}', { date: when(access.last_at!) })}
             </p>
             <table className="w-full text-xs mb-3">
-              <thead><tr className="text-left text-gray-500"><th className="font-medium py-1">{t('Country')}</th><th className="font-medium py-1">{t('Reads')}</th><th className="font-medium py-1">{t('Last')}</th></tr></thead>
-              <tbody>{access.addresses.map(a => <tr key={a.country ?? 'none'} className="border-t border-gray-100"><td className="py-1">{countryName(a.country, lang) ?? t('unknown')}</td><td>{a.count}</td><td>{when(a.last_at)}</td></tr>)}</tbody>
+              <thead><tr className="text-left text-gray-500"><th className="font-medium py-1">{t('Country')}</th><th className="font-medium py-1">{t('Times opened')}</th><th className="font-medium py-1">{t('Last')}</th></tr></thead>
+              <tbody>{access.addresses.map(a => <tr key={a.country ?? 'none'} className="border-t border-gray-100"><td className="py-1">{countryName(a.country, lang) ?? t('could not be told')}</td><td>{a.count}</td><td>{when(a.last_at)}</td></tr>)}</tbody>
             </table>
             <button type="button" onClick={() => setShowReads(s => !s)} className="text-xs text-brand-600 hover:underline">{showReads ? t('Hide the latest reads') : t('Show the latest reads')}</button>
-            {showReads && <ul className="mt-2 space-y-0.5 text-xs text-gray-600">{access.recent.map((r, i) => <li key={i}>{when(r.accessed_at)} · {countryName(r.country, lang) ?? t('unknown')} · {r.document_id ? t('opened {title}', { title: documents.find(d => d.id === r.document_id)?.title || t('a document') }) : t('read the list')}</li>)}</ul>}
+            {showReads && <ul className="mt-2 space-y-0.5 text-xs text-gray-600">{access.recent.map((r, i) => <li key={i}>{when(r.accessed_at)} · {countryName(r.country, lang) ?? t('country could not be told')} · {r.document_id ? t('opened {title}', { title: documents.find(d => d.id === r.document_id)?.title || t('a document') }) : t('read the list')}</li>)}</ul>}
             <p className="mt-3 text-xs text-gray-500">{t('The country is worked out from the visitor’s connection, and the address itself is not kept. It does not prove who it was.')}</p>
           </>
         )}

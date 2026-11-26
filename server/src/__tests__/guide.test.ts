@@ -135,6 +135,7 @@ describe('answers about Spine', () => {
       { say: 'Your key is kept only while the page is open.' },
     ]);
     resetChatLlm(llmWith(model));
+    await seedDocument(); // an empty archive is answered without the model (and offers these topics itself)
     const res = await post('/api/chat', { question: 'why does it ask for my password every time?' });
     expect(res.statusCode).toBe(200);
     const tool = model.seen.at(-1)!.filter(x => x.getType() === 'tool').map(x => String(x.content)).join('\n');

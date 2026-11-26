@@ -239,7 +239,8 @@ describe('finding by meaning and related documents', () => {
     const similar = await similarTo(OWNER_ID, anemia.id, 5);
     expect(similar[0].id).toBe(anemia2.id);
     expect(similar.map(s => s.id)).not.toContain(cardio.id);
-    const found = await searchByMeaning(OWNER_ID, 'hemoglobina scazuta anemie', 5);
+    expect(await searchByMeaning(OWNER_ID, 'zzqqx', 5)).toEqual([]);
+    const found = await searchByMeaning(OWNER_ID, 'anemie feripriva hemoglobina scazuta fier', 5);
     expect(found[0].id === anemia.id || found[0].id === anemia2.id).toBe(true);
     expect(found.some(f => f.id === cardio.id)).toBe(false);
     expect((await getStore().documents.listFor(otherId, { limit: 50, offset: 0 })).length).toBeGreaterThan(0);

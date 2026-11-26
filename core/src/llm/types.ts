@@ -19,6 +19,13 @@ export interface CallMeta {
   reads?: { upload: string; pages: number[] };
   /** The most tokens the answer may take, when the call needs less than the task's cap (`answer-room.ts`); the relay takes the smaller of the two. */
   maxTokens?: number;
+  /** A translation for a list (titles, summaries, names: `titles`), which the plan does not count as translated pages; otherwise a document's. */
+  forList?: boolean;
+  /**
+   * Ask the relay for a receipt of a translation (SECURITY.md M-56): the salt is sent with the call, and `take` is given the receipt with the
+   * result exactly as the relay sent it, before anything reads it. A relay with no key answers with none, and `take` is not called.
+   */
+  receipt?: { salt: string; take(receipt: unknown, result: unknown): void };
 }
 
 /**

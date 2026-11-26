@@ -33,17 +33,23 @@ export function valueFor(schema: any, depth = 0, key = ''): unknown { // eslint-
 }
 
 /**
- * The words of an emergency card asked for in another language (a record with no title, summary, fields or doctors, only measurements for the lists and notes): each comes
- * back as itself in `T[...]`, so a check can see which words came back where. Anything else a translation is asked for gets the simplest answer, as before.
+ * A translation asked of the stand-in: each text of the record comes back as itself in `T[...]`, with its id, so a check can see which words came back where (the
+ * emergency card's words, a document's title, fields, results and specialties), and a translation is whole, as a model's is (a kept one is then whole too, M-56).
  */
-function translatedCardWords(input: unknown): unknown {
+function translatedWords(input: unknown): unknown {
   const text = Array.isArray(input) ? input.map(m => (typeof (m as BaseMessage).content === 'string' ? (m as BaseMessage).content : '')).join('\n') : String(input);
   const record = /Record \(JSON\):\n([\s\S]*?)\n\nRules:/.exec(text)?.[1];
   if (!record) return null;
   try {
-    const r = JSON.parse(record) as { title: unknown; summary: unknown; notes: string | null; fields: unknown[]; doctors: unknown[]; measurements: Array<{ id: string; name: string }> };
-    if (r.title || r.summary || r.fields.length || r.doctors.length || !Array.isArray(r.measurements)) return null;
-    return { title: null, summary: null, notes: r.notes ? `T[${r.notes}]` : null, fields: [], doctors: [], measurements: r.measurements.map(m => ({ id: m.id, name: `T[${m.name}]` })) };
+    const r = JSON.parse(record) as { title: string | null; summary: string | null; notes: string | null; fields?: Array<{ id: string; label: string | null; value: string }>; doctors?: Array<{ id: string; specialty: string | null }>; measurements?: Array<{ id: string; name: string }> };
+    const t = (s: string | null | undefined) => (s ? `T[${s}]` : null);
+    return {
+      ...(/not told the source language/.test(text) ? { source_language: 'ro' } : {}),
+      title: t(r.title), summary: t(r.summary), notes: t(r.notes),
+      fields: (r.fields ?? []).map(f => ({ id: f.id, label: t(f.label), value: `T[${f.value}]` })),
+      measurements: (r.measurements ?? []).map(m => ({ id: m.id, name: `T[${m.name}]` })),
+      doctors: (r.doctors ?? []).map(d => ({ id: d.id, specialty: t(d.specialty) })),
+    };
   } catch { return null; }
 }
 
@@ -81,7 +87,7 @@ export function standInClients(results: Partial<Record<LlmTask, unknown>> = {}):
   for (const task of Object.values(buildTaskSpecs(loadLlmConfig({})))) {
     clients[task.name] = task.name === 'agent'
       ? new StandInAgent(calls) as unknown as TaskClients['agent']
-      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' ? translatedCardWords(input) : null) ?? valueFor(task.jsonSchema); });
+      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' || task.name === 'titles' ? translatedWords(input) : null) ?? valueFor(task.jsonSchema); });
   }
   return { clients, calls };
 }

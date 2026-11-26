@@ -1,7 +1,9 @@
 /** Markdown lines into paragraphs and lists, for `Markdown.tsx`. Pure, so it can be checked on its own. */
 export type Block =
   | { kind: 'p'; text: string }
-  | { kind: 'ul' | 'ol'; items: Array<{ text: string; indent: number }> };
+  | { kind: 'ul' | 'ol'; items: Array<{ text: string; indent: number }> }
+  /** A line of dashes between an answer's parts: a thin rule, never the dashes themselves (T-67). */
+  | { kind: 'hr' };
 
 const BULLET = /^(\s*)[*\-•]\s+(.*)$/;
 const NUMBER = /^(\s*)\d+[.)]\s+(.*)$/;
@@ -22,6 +24,9 @@ export function blocksOf(text: string): Block[] {
       if (last && last.kind === kind) last.items.push(item); else blocks.push({ kind, items: [item] });
     } else if (!line.trim()) {
       flush();
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      flush();
+      if (blocks.length > 0 && blocks[blocks.length - 1]!.kind !== 'hr') blocks.push({ kind: 'hr' });
     } else if (/^#{1,4}\s+/.test(line)) {
       flush();
       blocks.push({ kind: 'p', text: `**${line.replace(/^#{1,4}\s+/, '').replace(/\*\*/g, '')}**` });
@@ -34,6 +39,8 @@ export function blocksOf(text: string): Block[] {
     }
   }
   flush();
+  // A rule at the end of an answer separates nothing.
+  while (blocks[blocks.length - 1]?.kind === 'hr') blocks.pop();
   return blocks;
 }
 

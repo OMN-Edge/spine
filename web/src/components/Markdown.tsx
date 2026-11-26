@@ -6,8 +6,8 @@ import { blocksOf } from './markdownBlocks';
  * the citations we ask it to write ([D1.results]), which the caller turns into links. Rendered as React elements, never as
  * HTML, so nothing in an answer can inject markup. Anything else stays as the text it is.
  */
-const INLINE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*|`[^`\n]+`|\[[DTCS]\d+(?:\.[a-z]+)?\])/g;
-const CITATION = /^\[([DTCS]\d+(?:\.[a-z]+)?)\]$/;
+const INLINE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*|`[^`\n]+`|\[[DTCS]\d+(?:\.[a-z0-9_]+)?\])/g;
+const CITATION = /^\[([DTCS]\d+(?:\.[a-z0-9_]+)?)\]$/;
 
 export function inline(text: string, cite: (label: string) => ReactNode, depth = 0): ReactNode[] {
   return text.split(INLINE).map((part, i) => {
@@ -26,6 +26,7 @@ export default function Markdown({ text, cite }: { text: string; cite: (label: s
     <div className="space-y-2 break-words leading-relaxed">
       {blocksOf(text).map((block, i) => {
         if (block.kind === 'p') return <p key={i} className="whitespace-pre-line">{inline(block.text, cite)}</p>;
+        if (block.kind === 'hr') return <hr key={i} className="border-gray-200" />;
         const Tag = block.kind === 'ul' ? 'ul' : 'ol';
         return (
           <Tag key={i} className={`${block.kind === 'ul' ? 'list-disc' : 'list-decimal'} space-y-1 pl-5`}>

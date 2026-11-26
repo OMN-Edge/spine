@@ -125,6 +125,15 @@ function ask() {
   printf '%s' "${answer}"
 }
 
+# The relay's key for the receipts of translations (SECURITY.md M-56): prints the seed (relay.env) and the public half (.env), base64url.
+function receipt_key() {
+  local der
+  der=$(openssl genpkey -algorithm ed25519 -outform DER | base64 | tr -d '\n')
+  printf '%s %s' \
+    "$(printf '%s' "${der}" | base64 -d | tail -c 32 | base64 | tr -d '\n=' | tr '+/' '-_')" \
+    "$(printf '%s' "${der}" | base64 -d | openssl pkey -inform DER -pubout -outform DER | tail -c 32 | base64 | tr -d '\n=' | tr '+/' '-_')"
+}
+
 function make_env() {
   local env="${SPINE_DIR}/.env" relay="${SPINE_DIR}/relay.env"
   if [ -f "${env}" ]; then
@@ -161,6 +170,10 @@ function make_env() {
       echo "Writing ${relay}..."
       (umask 077 && cp "${SPINE_DIR}/relay.env.example" "${relay}")
       set_env "${relay}" ANTHROPIC_API_KEY "${key}"
+      local seed public
+      read -r seed public <<< "$(receipt_key)"
+      set_env "${relay}" SPINE_RELAY_RECEIPT_KEY "${seed}"
+      set_env "${env}" SPINE_RECEIPT_KEYS "${public}"
     fi
     echo "The relay will answer at https://${relay_domain}: point that name's DNS at this machine too."
   else

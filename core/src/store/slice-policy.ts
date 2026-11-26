@@ -54,7 +54,8 @@ export const SLICE = {
     copy: ['id', 'user_id', 'document_id', 'page_id', 'name', 'canonical', 'value_text', 'value_num', 'unit', 'ref_low', 'ref_high', 'flag', 'taken_on', 'owner_edited'],
     text: { source_snippet: null },
     scans: { bbox_x0: null, bbox_y0: null, bbox_x1: null, bbox_y1: null },
-    left: ['confidence'],
+    // Where a joined value came from is the owner's bookkeeping, for taking a join back: a reader sees the test as it is now.
+    left: ['confidence', 'merged_from'],
   },
   // The professional code too: it is printed on the documents that name the doctor.
   doctors: {

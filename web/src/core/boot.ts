@@ -195,6 +195,8 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   };
   // Saves what changed, and now and then looks for what other devices wrote.
   // A failed save is retried here every time round (the records stay marked as changed), and the page is told once, in `announce`.
+  // A link made in a language whose documents were still being translated when the app closed is prepared again, so its copy gets them.
+  if (persistence) void inject({ method: 'POST', url: '/api/share-links/prepare' }).catch(() => undefined);
   const timer: ReturnType<typeof setInterval> | null = persistence ? setInterval(() => { void (async () => { void announce(); if ((await hasUnsent()) || ++ticks % 4 === 0) await flush().catch(err => console.warn('a save did not reach the vault:', (err as Error)?.message)); })(); }, SAVE_EVERY_MS) : null;
 
   const lock = () => {

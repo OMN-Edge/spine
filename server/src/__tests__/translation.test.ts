@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { v4 as uuidv4 } from 'uuid';
-import { buildTestApp, loginSession } from './helpers/app.js';
+import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser, seedPage, seedSourceFile, seedShareLink } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 import { resetChatLlm, type ChatLlm, type TranslationBundle } from 'spine-core/llm/index.js';
 import { LlmBlockedError } from 'spine-core/llm/types.js';
-import { keptTerms, translateDocument } from 'spine-core/translation.js';
+import { keptTerms, translateDocument, translationStopped } from 'spine-core/translation.js';
 import { SUPPORTED_LANGUAGES } from 'spine-core/languages.js';
 
 /**
@@ -13,7 +13,7 @@ import { SUPPORTED_LANGUAGES } from 'spine-core/languages.js';
  * used, who can ask, and that deleting a document with translations works. The model is a stand-in that marks
  * what it translated, so the tests can tell translated text from original.
  */
-const calls: Array<{ bundle: TranslationBundle; target: string; source: string | null }> = [];
+const calls: Array<{ bundle: TranslationBundle; target: string; source: string | null; forList?: boolean }> = [];
 let answer: (bundle: TranslationBundle) => TranslationBundle | null = bundle => mark(bundle);
 
 const tr = (text: string | null) => (text === null ? null : `EN[${text}]`);
@@ -24,8 +24,8 @@ const mark = (bundle: TranslationBundle): TranslationBundle => ({
   doctors: bundle.doctors.map(d => ({ id: d.id, specialty: tr(d.specialty) })),
 });
 const fakeLlm = {
-  translate: async (bundle: TranslationBundle, target: string, source: string | null) => {
-    calls.push({ bundle, target, source });
+  translate: async (bundle: TranslationBundle, target: string, source: string | null, meta?: { forList?: boolean }) => {
+    calls.push({ bundle, target, source, forList: meta?.forList });
     return answer(bundle);
   },
 } as unknown as ChatLlm;
@@ -42,6 +42,9 @@ afterEach(() => {
 });
 
 /** A Romanian document with a summary, notes, a known field, a field the interface has no label for, a result and a doctor. */
+/** An account of its own, for a test that must see a title asked for: a heading translated in another test is otherwise reused (one heading, one name). */
+const solo = async () => (await createTestUser(`solo-${uuidv4()}@spine.test`)).id;
+
 async function romanian(userId = OWNER_ID) {
   const store = getStore();
   const sf = await seedSourceFile({ userId, status: 'done' });
@@ -295,7 +298,8 @@ describe('translating a document', () => {
   });
 
   it('asks again for a value that rambles, and uses the original if it still does', async () => {
-    const d = await romanian();
+    const me = await solo();
+    const d = await romanian(me);
     const ramble = (text: string) => `${text} -> ${text} (${text}) -> ${text}`.repeat(3);
     let first = true;
     answer = bundle => {
@@ -303,11 +307,11 @@ describe('translating a document', () => {
       if (first) { first = false; return { ...got, title: ramble(bundle.title ?? '') }; }
       return got;
     };
-    const result = await translateDocument(OWNER_ID, d.id, 'en');
+    const result = await translateDocument(me, d.id, 'en');
     if (result === null || result === 'not_found') throw new Error('expected a translation');
     expect(result.title).toBe('EN[Buletin de analize]');
     expect(calls).toHaveLength(3); // the head, the head's title again, the body
-    expect(await getStore().translations.get(OWNER_ID, d.id, 'en')).not.toBeNull();
+    expect(await getStore().translations.get(me, d.id, 'en')).not.toBeNull();
   });
 
   it('learns the language of a document that has none from the model, and does not translate it into itself', async () => {
@@ -325,7 +329,8 @@ describe('translating a document', () => {
   });
 
   it('delivers the title, summary and notes first, and the fields and results after', async () => {
-    const d = await romanian();
+    const me = await solo();
+    const d = await romanian(me);
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     // The second call (fields and results) waits until the test lets it go.
@@ -337,21 +342,21 @@ describe('translating a document', () => {
     } } as unknown as ChatLlm;
     resetChatLlm(llm);
 
-    const head = await translateDocument(OWNER_ID, d.id, 'en', { part: 'head' });
+    const head = await translateDocument(me, d.id, 'en', { part: 'head' });
     if (head === null || head === 'not_found') throw new Error('expected a head');
     expect(head).toMatchObject({ part: 'head', title: 'EN[Buletin de analize]', ai_summary: 'EN[Rezumat]', user_notes: 'EN[Notele mele]' });
     expect(head.fields).toEqual({});
     expect(Object.values(head.doctors)).toEqual(['EN[medic primar]']);
-    expect(await getStore().translations.get(OWNER_ID, d.id, 'en')).toBeNull(); // not kept until it is whole
+    expect(await getStore().translations.get(me, d.id, 'en')).toBeNull(); // not kept until it is whole
 
-    const whole = translateDocument(OWNER_ID, d.id, 'en'); // joins the run in progress
+    const whole = translateDocument(me, d.id, 'en'); // joins the run in progress
     release();
     const full = await whole;
     if (full === null || full === 'not_found') throw new Error('expected the whole');
     expect(full).toMatchObject({ part: 'full' });
     expect(full.fields[d.custom].value).toBe('EN[Repaus]');
     expect(calls).toHaveLength(2);
-    expect(await getStore().translations.get(OWNER_ID, d.id, 'en')).not.toBeNull();
+    expect(await getStore().translations.get(me, d.id, 'en')).not.toBeNull();
   });
 
   it('splits a long document into pieces so no reply has to carry all of it, and puts it back together', async () => {
@@ -559,6 +564,21 @@ describe('the routes', () => {
   });
 });
 
+describe('one heading, one name', () => {
+  it('gives a second paper with the same printed title the first one’s translation, without asking for it again', async () => {
+    const me = await solo();
+    const first = await romanian(me);
+    const second = await romanian(me);
+    answer = bundle => ({ ...mark(bundle), title: bundle.title ? `Lab report ${calls.length}` : null });
+    const one = await translateDocument(me, first.id, 'en');
+    calls.length = 0;
+    const two = await translateDocument(me, second.id, 'en');
+    if (!one || one === 'not_found' || !two || two === 'not_found') throw new Error('expected translations');
+    expect(two.title).toBe(one.title);
+    expect(calls.some(c => c.bundle.title !== null)).toBe(false);
+  });
+});
+
 describe('titles of the owner’s documents in a language (the chat’s sources)', () => {
   const titles = (ids: string[], lang = 'en', who = cookie) =>
     app.inject({ method: 'GET', url: `/api/translations/titles?lang=${lang}&ids=${ids.join(',')}`, headers: { cookie: who } });
@@ -571,6 +591,40 @@ describe('titles of the owner’s documents in a language (the chat’s sources)
 
     await translateDocument(OWNER_ID, d.id, 'en');
     expect((await titles([d.id])).json()).toEqual({ titles: { [d.id]: 'EN[Buletin de analize]' }, summaries: { [d.id]: 'EN[Rezumat]' }, pending: false });
+  });
+
+  it('asks a list’s call for the title and the summary only, and the document’s own translation then asks only for the rest', async () => {
+    const account = await createTestUser(`list-${uuidv4()}@spine.test`);
+    const me = account.id;
+    const who = await loginAs(app, account.email, account.password);
+    const d = await romanian(me);
+    await titles([d.id], 'en', who);
+    for (let i = 0; i < 50 && !(await titles([d.id], 'en', who)).json().titles[d.id]; i++) await new Promise(r => setTimeout(r, 10));
+    expect((await titles([d.id], 'en', who)).json()).toEqual({ titles: { [d.id]: 'EN[Buletin de analize]' }, summaries: { [d.id]: 'EN[Rezumat]' }, pending: false });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ forList: true, bundle: { title: 'Buletin de analize', summary: 'Rezumat', notes: null, fields: [], measurements: [], doctors: [] } });
+    calls.length = 0;
+    const whole = await translateDocument(me, d.id, 'en');
+    if (whole === null || whole === 'not_found') throw new Error('expected a translation');
+    expect(calls.every(c => !c.forList && c.bundle.title === null && c.bundle.summary === null)).toBe(true);
+    expect(whole).toMatchObject({ title: 'EN[Buletin de analize]', user_notes: 'EN[Notele mele]' });
+    expect(whole.fields[d.known]).toEqual({ label: null, value: 'EN[Anemie]' });
+  });
+
+  it('says why a list’s translation stopped, starts nothing more while it is stopped, and forgets it once one works', async () => {
+    const other = await createTestUser(`stop-${uuidv4()}@spine.test`);
+    const who = await loginAs(app, other.email, other.password);
+    const d = await romanian(other.id);
+    answer = () => { throw new Error('the relay answered 402: this is not part of the account’s plan'); };
+    await titles([d.id], 'en', who);
+    for (let i = 0; i < 50 && calls.length === 0; i++) await new Promise(r => setTimeout(r, 10));
+    await new Promise(r => setTimeout(r, 20));
+    expect((await titles([d.id], 'en', who)).json()).toEqual({ titles: {}, summaries: {}, pending: false, stopped: 'plan' });
+    const asked = calls.length;
+    await titles([d.id], 'en', who);
+    expect(calls).toHaveLength(asked);
+    // A document's own translation failing does not stop the lists: a plan can give one and not the other.
+    expect(translationStopped(other.id, 'en', 'document')).toBeNull();
   });
 
   it('says null for a document already in that language, and nothing for one that is not theirs', async () => {
@@ -731,7 +785,7 @@ describe('specialties and test names in a language (the doctors and the trends)'
     await vi.waitFor(async () => expect((await get()).json().tags[`partajat-${tag}`]).toBe(`EN[partajat-${tag}]`));
     expect((await get()).json().tags[`privat-${tag}`]).toBeUndefined();
     expect((await app.inject({ method: 'GET', url: '/api/share/nonexistent/terms?lang=en' })).statusCode).toBe(410);
-    expect((await app.inject({ method: 'GET', url: `/api/share/${id}/terms?lang=xx` })).json()).toEqual({ specialties: {}, tests: {}, tags: {}, episodes: {}, pending: false });
+    expect((await app.inject({ method: 'GET', url: `/api/share/${id}/terms?lang=xx` })).json()).toEqual({ specialties: {}, tests: {}, tags: {}, episodes: {}, overview: {}, pending: false });
   });
 
   it('uses a wording from the model only where it is a translation, and asks again after the pause', async () => {

@@ -100,9 +100,14 @@ export function documentTitle(doc: Nameable, t: Translate = asWritten): string {
  * title is not changed; a short one (an acronym such as "RMN") is left as it is.
  */
 export function listTitle(title: string, locale?: string): string {
-  if (title.length <= 4 || !/\p{Lu}/u.test(title) || /\p{Ll}/u.test(title)) return title;
-  const lower = title.toLocaleLowerCase(locale);
-  return lower.charAt(0).toLocaleUpperCase(locale) + lower.slice(1);
+  const calm = (text: string) => {
+    if (text.length <= 4 || !/\p{Lu}/u.test(text) || /\p{Ll}/u.test(text)) return text;
+    const lower = text.toLocaleLowerCase(locale);
+    return lower.charAt(0).toLocaleUpperCase(locale) + lower.slice(1);
+  };
+  // A printed heading in capitals before what tells the paper apart ("BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană") is calmed too.
+  const colon = title.indexOf(':');
+  return colon > 0 ? `${calm(title.slice(0, colon))}${title.slice(colon)}` : calm(title);
 }
 
 /** The line under a title: who, what and when, skipping what is unknown. */

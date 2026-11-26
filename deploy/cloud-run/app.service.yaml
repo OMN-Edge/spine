@@ -96,6 +96,8 @@ spec:
             - { name: SESSION_SECRET, valueFrom: { secretKeyRef: { name: spine-session-secret, key: latest } } }
             - { name: SPINE_DATABASE_URL, valueFrom: { secretKeyRef: { name: spine-database-url, key: latest } } }
             - { name: SPINE_RELAY_SECRET, valueFrom: { secretKeyRef: { name: spine-relay-secret, key: latest } } }
+            # The public half of the relay's receipt key (SECURITY.md M-56), with the relay's SPINE_RELAY_RECEIPT_KEY
+            # - { name: SPINE_RECEIPT_KEYS, value: "PUBLIC_HALF" }
             - { name: BREVO_API_KEY, valueFrom: { secretKeyRef: { name: spine-brevo-key, key: latest } } }
           volumeMounts:
             - { name: fair-use, mountPath: /secrets/fair-use }

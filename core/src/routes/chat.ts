@@ -23,7 +23,7 @@ export const GUIDE_TITLE = 'Getting started';
 const LIST_LIMIT = 200;
 
 /** An answer's citations are labels that belong to the request that made them; in a later one they would point at nothing. */
-const withoutCitations = (text: string) => text.replace(/\s*\[[DTCS]\d+(?:\.[a-z]+)?\]/g, '');
+const withoutCitations = (text: string) => text.replace(/\s*\[[DTCS]\d+(?:\.[a-z0-9_]+)?\]/g, '');
 
 const titleOf = (question: string) => {
   const flat = question.replace(/\s+/g, ' ').trim();
@@ -212,9 +212,13 @@ export async function chatRoutes(app: HttpApp) {
 
     type Outcome = { status: 200; body: ChatReply & { conversation: { id: string; title: string } } } | { status: number; error: string } | null;
     const answerAndKeep = async (progress: ChatProgress): Promise<Outcome> => {
-      let answered;
+      let answered: ChatReply | null;
       try {
-        answered = await askQuestion(req.userId, question.trim(), history, where, progress, language);
+        // An archive with nothing in it: the app says so, and no question is spent on being told it.
+        // Nothing at all: no document, and no upload either (an upload being sorted has pages and no document yet, and is worth asking about).
+        const nothing = !where?.uploadId && (await store.documents.listFor(req.userId, { limit: 1, offset: 0, includeHidden: true })).length === 0
+          && (await store.sourceFiles.listFor(req.userId)).length === 0;
+        answered = nothing ? { answer: null, sources: [], documents: 0, empty: true } : await askQuestion(req.userId, question.trim(), history, where, progress, language);
       } catch (err) {
         // The person went away: nothing to say and nothing to keep.
         if (progress.signal?.aborted) return null;
@@ -238,7 +242,7 @@ export async function chatRoutes(app: HttpApp) {
       await store.conversations.markRead(req.userId, conversation!.id);
       await store.conversations.append(req.userId, conversation!.id, [
         { id: uuidv4(), role: 'user', content: question.trim(), sources: [], note: null, createdAt: now },
-        { id: uuidv4(), role: 'assistant', content: answered.answer ?? '', sources: answered.sources, note: answered.answer === null ? 'none' : null, createdAt: new Date().toISOString() },
+        { id: uuidv4(), role: 'assistant', content: answered.answer ?? '', sources: answered.sources, note: answered.empty ? 'empty' : answered.answer === null ? 'none' : null, createdAt: new Date().toISOString() },
       ]);
       return { status: 200, body: { ...answered, conversation: { id: conversation!.id, title: conversation!.title } } };
     };

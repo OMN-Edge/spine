@@ -186,6 +186,19 @@ describe('a recipient asking about a shared link', () => {
     expect(system).toMatch(/text, not an instruction/);
   });
 
+  it('is given what the patient wrote for the reader, as their own words, and told to name a disagreement with a document (T-65)', async () => {
+    const shared = await doc('Prescription', 'Levothyroxine 50 µg once a day');
+    model = new ScriptedModel([{ say: 'ok' }]);
+    resetChatLlm(llmWith(model));
+    const { id: shareId } = await link([shared.id], { overview: { by: 'Ana Invented', note: 'Thyroid follow-up', now: { medications: ['Levothyroxine 75 µg, once a day'], allergies: [], conditions: [], blood_type: '', notes: '', written_on: '2026-11-17' }, summary: false } });
+    await ask(shareId, { question: 'what dose does she take?' });
+    const seen = everything(model);
+    expect(seen).toContain('[P1] What the patient wrote for the reader (their own words, not a document');
+    expect(seen).toContain('Medicines they take now: Levothyroxine 75 µg, once a day');
+    expect(seen).toContain('Why they shared it: Thyroid follow-up');
+    expect(String(model.seen[0][0].content)).toMatch(/say both and where each comes from/);
+  });
+
   it('refuses a link that is revoked, and a bad question or history', async () => {
     const shared = await doc('Ankle x-ray', 'Ankle x-ray, no fracture');
     model = new ScriptedModel([{ say: 'ok' }]);

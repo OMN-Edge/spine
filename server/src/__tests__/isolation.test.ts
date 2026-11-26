@@ -152,6 +152,7 @@ describe('P1 — deny by default', () => {
     'GET /api/shared/:id/access-request/:rid',
     'POST /api/shared/:id/opened',
     'POST /api/shared/:id/relay-token',
+    'POST /api/shared/:id/translations', 'GET /api/shared/:id/translations', // a reader's kept translations, sealed, with the relay's receipt (M-56)
     // Public on purpose, and off unless the operator turns the demo's uploads on: settings, and a pass counted by the relay per address and
     // for all of them (SECURITY.md M-39, demo-relay.test.ts).
     'GET /api/demo-relay/config',

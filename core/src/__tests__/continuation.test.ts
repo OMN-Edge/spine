@@ -53,6 +53,7 @@ function fakeClients(responses: unknown[]): Recorder {
       pageThinking: clientFor('pageThinking'),
       stamps: clientFor('stamps'),
       translation: clientFor('translation'),
+      titles: clientFor('titles'),
       linking: clientFor('linking'),
       grouping: clientFor('grouping'),
       summary: clientFor('summary'),

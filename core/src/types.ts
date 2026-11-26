@@ -122,6 +122,8 @@ export interface ShareLink {
   require_approval: boolean;
   /** The recipient may ask questions about what the link shares. Off unless the owner ticked it. */
   allow_chat: boolean;
+  /** The reader may download a document's pages as a PDF (only with scans; T-68). */
+  allow_download: boolean;
   /** What the owner tells the doctor about the link, as JSON (`share-overview.ts`); null where nothing. */
   overview: string | null;
 }

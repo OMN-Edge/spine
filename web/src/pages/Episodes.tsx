@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import ListTranslationNote from '../components/ListTranslationNote';
 import { api, type Document, type Episode } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -80,13 +81,15 @@ export default function Episodes() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
         <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Episodes')}</h1>
         <div className="flex gap-3 text-sm">
-          <button type="button" onClick={look} disabled={looking} className="text-brand-600 hover:text-brand-800 disabled:text-gray-500">{looking ? t('Searching…') : t('Search again')}</button>
+          {/* Looking for links needs documents to look at: on an empty archive there is nothing to search again. */}
+          {docs.length > 0 && <button type="button" onClick={look} disabled={looking} className="text-brand-600 hover:text-brand-800 disabled:text-gray-500">{looking ? t('Searching…') : t('Search again')}</button>}
           <button type="button" onClick={() => setDrafting(d => (d ? null : { title: '', ids: [] }))} className="text-brand-600 hover:text-brand-800">{drafting ? t('Cancel') : t('New episode')}</button>
         </div>
       </div>
       <p className="text-sm text-gray-500 mb-6">{t('An episode groups documents that belong together, such as a visit and its tests. Spine suggests groups from the links between documents, a few weeks at most from one document to the next; it says nothing about the care. Nothing counts until you confirm it.')}</p>
       <p className="text-xs text-gray-500 -mt-4 mb-6">{t('Search again looks at every document for links once more (it uses AI) and then groups them. What you confirmed or dismissed stays.')}</p>
       {notice && <p className="text-sm text-red-600 mb-3" role="alert">{notice}</p>}
+      <ListTranslationNote translating={inThem.translating} stopped={inThem.stopped} className="mb-4" />
 
       {drafting && (
         <div className={`${box} mb-6 space-y-3`}>

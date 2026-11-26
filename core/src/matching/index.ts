@@ -1,4 +1,5 @@
 import { getStore } from '../store/index.js';
+import { unitKey } from '../units.js';
 import { doctorSuggestion, nameSuggestion, type Reason, type Suggestion } from './similar.js';
 
 /**
@@ -89,10 +90,15 @@ export async function openQuestions(userId: string, sourceFileId: string): Promi
   const brought = await testsIntroduced(userId, file, docs);
   const archive = await store.measurements.names(userId);
   const unitsOf = async (canonical: string) => [...new Set((await store.measurements.series(userId, canonical)).map(p => p.unit?.trim()).filter((u): u is string => !!u))].slice(0, 5);
-  for (const fresh of brought.introduced) {
+  // A test is asked about by the name its row shows (the name most of its values carry), not by its first value's.
+  const shownName = new Map(archive.map(t => [t.canonical, t.name]));
+  const introduced = brought.introduced.map(t => ({ ...t, name: shownName.get(t.canonical) ?? t.name }));
+  const readsSame = (a: { name: string; units: string[] }, b: { name: string; units: string[] }) =>
+    a.name.trim().toLowerCase() === b.name.trim().toLowerCase() && (a.units.length === 0 || b.units.length === 0 || a.units.some(u => b.units.some(v => unitKey(u) === unitKey(v))));
+  for (const fresh of introduced) {
     const others = [
       ...archive.filter(t => t.canonical !== fresh.canonical).map(t => ({ canonical: t.canonical, name: t.name, count: t.count, units: null as string[] | null })),
-      ...brought.introduced.filter(t => t.canonical !== fresh.canonical).map(t => ({ canonical: t.canonical, name: t.name, count: t.count, units: t.units })),
+      ...introduced.filter(t => t.canonical !== fresh.canonical).map(t => ({ canonical: t.canonical, name: t.name, count: t.count, units: t.units })),
     ];
     for (const other of others) {
       if (brought.together.get(fresh.canonical)?.has(other.canonical)) continue; // side by side in one document: two tests
@@ -102,6 +108,8 @@ export async function openQuestions(userId: string, sourceFileId: string): Promi
       if (!suggestion) continue;
       seenPairs.add(`t:${key}`);
       const otherUnits = other.units ?? await unitsOf(other.canonical);
+      // Two rows that read the same on screen are joined by themselves (`joinSameTests`), or were kept apart on purpose: never a question.
+      if (readsSame(fresh, { name: other.name, units: otherUnits })) continue;
       out.push({
         id: `test:${key}`, kind: 'test',
         new: { name: fresh.name, detail: null, count: fresh.count, canonical: fresh.canonical, units: fresh.units },

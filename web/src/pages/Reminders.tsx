@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { buttonClass, inputClass } from '../components/AuthCard';
 import { useListTitles } from '../useListTitles';
+import { listTitle } from '../titles';
 
 const box = 'bg-white border border-gray-200 rounded-lg p-4';
 
@@ -13,8 +14,40 @@ const box = 'bg-white border border-gray-200 rounded-lg p-4';
  * nothing is a reminder until its date and words are confirmed. On the day the person is mailed (and whoever looks after them), with no word of what it is
  * about: the words stay here.
  */
+/** What the documents asked for on dates already behind: listed for the record, the first five shown; one can be made a reminder on a day the person picks. */
+function Passed({ rows, from, day, onRemind }: { rows: Reminder[]; from: (r: Reminder) => React.ReactNode; day: (iso: string) => string; onRemind: (r: Reminder, dueOn: string) => void }) {
+  const { t, tn } = useI18n();
+  const [all, setAll] = useState(false);
+  const [picking, setPicking] = useState<Record<string, string>>({});
+  const shown = all ? rows : rows.slice(0, 5);
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <section className="mb-8">
+      <h2 className="text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">{t('What your documents asked for')}</h2>
+      <p className="text-xs text-gray-500 mb-2">{t('These dates have passed, so no reminder was proposed. Set one if it still matters.')}</p>
+      <ul className="space-y-2">
+        {shown.map(r => (
+          <li key={r.id} className="text-sm border-b border-gray-100 pb-2">
+            <p className="text-gray-800">{r.text}</p>
+            <p className="text-xs text-gray-500 mt-0.5">{from(r)}{r.document_date ? ` · ${day(r.document_date)}` : ''} · {t('passed {date}', { date: day(r.due_on) })}</p>
+            {picking[r.id] !== undefined ? (
+              <div className="flex flex-wrap items-center gap-2 mt-1">
+                <input type="date" aria-label={t('Date of the reminder')} min={today} value={picking[r.id]} onChange={e => setPicking({ ...picking, [r.id]: e.target.value })} className="border border-gray-300 rounded px-2 py-1 text-sm" />
+                <button type="button" disabled={!picking[r.id]} onClick={() => onRemind(r, picking[r.id]!)} className="text-sm text-brand-700 underline disabled:opacity-50">{t('Set the reminder')}</button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setPicking({ ...picking, [r.id]: '' })} className="text-xs text-brand-700 underline mt-1">{t('Remind me on a day…')}</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {rows.length > 5 && !all && <button type="button" onClick={() => setAll(true)} className="text-xs text-brand-700 underline mt-2">{tn(rows.length - 5, 'Show {n} more', 'Show {n} more')}</button>}
+    </section>
+  );
+}
+
 export default function Reminders() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const format = useFormat();
   const [rows, setRows] = useState<Reminder[] | null>(null);
   const { titleOf } = useListTitles((rows ?? []).map(r => r.document_id), false);
@@ -35,7 +68,7 @@ export default function Reminders() {
 
   const of = (status: Reminder['status']) => rows.filter(r => r.status === status);
   const editing = (r: Reminder) => draft[r.id] ?? { text: r.text, due_on: r.due_on };
-  const from = (r: Reminder) => <Link to={`/documents/${r.document_id}`} className="text-brand-700 hover:underline">{titleOf({ id: r.document_id, title: r.document_title }) || t('Document')}</Link>;
+  const from = (r: Reminder) => <Link to={`/documents/${r.document_id}`} className="text-brand-700 hover:underline">{listTitle(titleOf({ id: r.document_id, title: r.document_title }) || t('Document'), lang)}</Link>;
   const day = (iso: string) => format.date(iso);
 
   return (
@@ -44,7 +77,7 @@ export default function Reminders() {
       <p className="text-sm text-gray-500 mb-6">{t('Follow-ups that your documents ask for. Nothing is set until you confirm its date and words. You are mailed on the day, with no word of what it is about.')}</p>
       {notice && <p role="alert" className="text-sm text-red-700 mb-3">{notice}</p>}
 
-      {rows.every(r => r.status === 'dismissed') && <p className="text-sm text-gray-500">{t('No reminders yet. When a document says to come back, it appears here for you to confirm.')}</p>}
+      {rows.every(r => r.status === 'dismissed' || r.status === 'passed') && <p className="text-sm text-gray-500">{t('No reminders yet. When a document says to come back, it appears here for you to confirm.')}</p>}
 
       {of('proposed').length > 0 && (
         <section className="mb-8">
@@ -82,6 +115,8 @@ export default function Reminders() {
           </ul>
         </section>
       )}
+
+      {of('passed').length > 0 && <Passed rows={of('passed')} from={from} day={day} onRemind={(r, dueOn) => void act(() => api.reminders.update(r.id, { status: 'confirmed', due_on: dueOn }))} />}
 
       {of('done').length > 0 && (
         <section>

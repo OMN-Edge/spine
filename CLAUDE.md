@@ -34,7 +34,7 @@ spine/
 │       ├── files.ts, digest.ts  # ports: the files (originals, page images, scratch) and the hashing the shared code uses, registered with useFiles / useDigests by the device and by the tests' setup (Node's); settings (the environment) are a port too, `useSettings` in config.ts
 │       ├── native-tools.ts # NativeTools: what the shared code asks the machine for (render a PDF, OCR, pictures, zips ...), registered by the device and by the server's tests
 │       ├── relay/protocol.ts  # the neutral wire format of a device's model calls (the relay service itself is in server/)
-│       ├── translation.ts  # translateDocument(): on-demand, cached by digest; languages.ts lists the languages documents are translated into and the four the screens are written in
+│       ├── translation.ts  # translateDocument(): on-demand, cached by digest; languages.ts lists the languages documents are translated into, the four the screens are written in, and the six a share's reader's pages are written in (Italian and Spanish too)
 │       ├── embedding/      # embedder interface: types.ts, index.ts (registry), adapters/{none,relay}.ts (`vertex` is the relay service's)
 │       ├── similarity/     # card.ts (what a document is embedded as), index.ts (sync, related, hybrid search)
 │       ├── chat/           # agent.ts (the LangGraph agent and its read-only tools), screen.ts (what is on screen, resolved), index.ts (askQuestion; the fixed-pipeline fallback), retrieval.ts (keywords, fused search)
@@ -193,7 +193,7 @@ Each is explained in [docs/design-decisions.md](docs/design-decisions.md); the t
 - No vendor package outside `server/src/llm/adapters/`, and `core` imports no native library.
 - A new path to a model goes through the relay, which counts it; a new agent tool is `read` (or returns a proposal) and respects the share `Scope`.
 - A new share-copy column or table is named in `store/slice-policy.ts`; a scope is validated only in `share-scope.ts`.
-- A new screen string needs an entry in `ro.json`, `fr.json` and `de.json`; a changed legal text raises its version.
+- A new screen string needs an entry in `ro.json`, `fr.json` and `de.json`, and one a share's reader meets (a file `ShareRouter.tsx` imports) in `it.json` and `es.json` too; a changed legal text raises its version.
 - `startSession` is called only by the sign-in steps (`second-factor.test.ts`).
 - A fix comes with a test that fails without it; structure follows `docs/structure-rules.md`.
 

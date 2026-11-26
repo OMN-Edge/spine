@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { TrendPoint } from '../api';
 import { useI18n } from '../i18n';
+import { useFormat } from '../format';
 
 /**
  * A value over time, drawn as SVG: a line through the points, the printed reference range as a
@@ -14,6 +15,11 @@ import { useI18n } from '../i18n';
 const W = 640;
 const H = 260;
 const PAD = { left: 52, right: 16, top: 26, bottom: 34 };
+
+/** The lowest the axis goes: never below zero for values that are all zero or more (a count, a level), which cannot be negative. */
+export function axisFloor(yMin: number, values: number[]): number {
+  return values.every(v => v >= 0) ? Math.max(0, yMin) : yMin;
+}
 
 /** A step that gives a few round tick values across a span: 1, 2, 5 times a power of ten. */
 function niceStep(span: number, targetTicks: number): number {
@@ -31,6 +37,7 @@ const format = (n: number) => String(Number(n.toFixed(3)));
 
 export default function TrendChart({ points, unit, documentHref = id => `/documents/${id}` }: { points: TrendPoint[]; unit: string | null; documentHref?: (documentId: string) => string }) {
   const { t: tr } = useI18n();
+  const dates = useFormat();
   const drawn = points.filter(p => p.charted && p.value_num !== null && p.taken_on);
   if (drawn.length === 0) return null;
 
@@ -48,7 +55,7 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
   if (yMin === yMax) { yMin -= 1; yMax += 1; }
   const step = niceStep(yMax - yMin, 4);
   const pad = (yMax - yMin) * 0.12;
-  yMin = Math.floor((yMin - pad) / step) * step;
+  yMin = axisFloor(Math.floor((yMin - pad) / step) * step, yValues);
   yMax = Math.ceil((yMax + pad) / step) * step;
 
   let xMin = Math.min(...xs);
@@ -66,7 +73,7 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
   const last = latest.taken_on!;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={tr('{n} values from {from} to {to}{unit}. A table of the values follows.', { n: drawn.length, from: first, to: last, unit: unit ? `, ${tr('in {unit}', { unit })}` : '' })}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={tr('{n} values from {from} to {to}{unit}. A table of the values follows.', { n: drawn.length, from: dates.date(first), to: dates.date(last), unit: unit ? `, ${tr('in {unit}', { unit })}` : '' })}>
       {low !== null || high !== null ? (
         <rect
           x={PAD.left} width={W - PAD.left - PAD.right}
@@ -85,8 +92,8 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
       ))}
       {unit && <text x={PAD.left - 44} y={12} fontSize={11} className="fill-gray-400">{unit}</text>}
 
-      <text x={PAD.left} y={H - 10} fontSize={11} className="fill-gray-500">{first}</text>
-      {first !== last && <text x={W - PAD.right} y={H - 10} textAnchor="end" fontSize={11} className="fill-gray-500">{last}</text>}
+      <text x={PAD.left} y={H - 10} fontSize={11} className="fill-gray-500">{dates.date(first)}</text>
+      {first !== last && <text x={W - PAD.right} y={H - 10} textAnchor="end" fontSize={11} className="fill-gray-500">{dates.date(last)}</text>}
 
       {drawn.length > 1 && <polyline points={line} fill="none" stroke="#6dcfc0" strokeWidth={2} strokeLinejoin="round" />}
 

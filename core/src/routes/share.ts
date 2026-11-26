@@ -4,10 +4,12 @@ import { getStore, type ShareLinkPatch } from '../store/index.js';
 import { REAUTH_REQUIRED, recentlyAuthenticated, requireAuth } from './middleware.js';
 import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../languages.js';
 import { visitorCode } from '../share-code.js';
-import { warmTranslations } from '../translation.js';
+import { translateDocument, translateOverview } from '../translation.js';
+import { mapLimit } from '../concurrency.js';
+import { translationEnabled } from '../config.js';
 import { ownerCanBeMailed, shareHost } from '../share-host.js';
 import { logger } from '../logger.js';
-import { overviewText, readOverview } from '../share-overview.js';
+import { currentOverview, overviewText, parseOverview, readOverview } from '../share-overview.js';
 import { describeError } from '../failure.js';
 import {
   resolveScope,
@@ -59,6 +61,17 @@ async function checkScope(userId: string, scope: unknown, scopeValue: unknown): 
   return { resolved };
 }
 
+/** The documents a checked scope picks now, as a link of it would share them, with nothing made. */
+async function scopeDocuments(userId: string, resolved: ResolvedScope) {
+  return getStore().documents.listForShare({
+    id: 'scope-preview', userId, scope: resolved.scope, scopeValue: serializeScopeValue(resolved), expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    includeScans: false, language: null, requireApproval: false, allowChat: false,
+  });
+}
+
+/** A link over nothing would open to an empty page for its reader: it is not made, and a link is not changed to it (T-62). */
+const NOTHING_TO_SHARE = { error: 'nothing matches this choice, so there is nothing to share', code: 'nothing_to_share' } as const;
+
 /** What visitors did since the last look is brought in before the owner reads it. A server that cannot be reached leaves what is already here. */
 async function pullEvents(userId: string): Promise<void> {
   await shareHost()!.pull(userId).catch(() => undefined);
@@ -69,6 +82,56 @@ async function pullEvents(userId: string): Promise<void> {
 async function codeOfRequest(userId: string, requestId: string): Promise<string | null> {
   const key = await getStore().shareLinks.requestKey(userId, requestId);
   return key ? visitorCode(key) : null;
+}
+
+/** The links being prepared, with how many of their documents are translated so far, for the owner's row ("12 of 41"). */
+const preparing = new Map<string, { done: number; total: number }>();
+/** How many documents of a prepared link could not be translated, after the tries: its reader sees those in the original (T-66). */
+const untranslated = new Map<string, number>();
+
+/** The pauses before a document that could not be translated is tried again, as a reading waits for the model; then it is counted. A test shortens them. */
+export const prepareTiming = { retryMs: [5_000, 20_000] as readonly number[] };
+
+/**
+ * Translates a link's documents into its language and then seals its copy again, so the copy carries them (`carryTranslations`) and a reader
+ * in that language neither waits nor translates them a second time on the owner's plan. One at a time for a link. A document that cannot be
+ * translated is tried again after a pause, twice; one that still cannot is counted, and the link's row says so and offers to try again.
+ */
+export async function prepareLink(userId: string, linkId: string): Promise<void> {
+  const { retryMs } = prepareTiming;
+  if (preparing.has(linkId)) return;
+  preparing.set(linkId, { done: 0, total: 0 });
+  untranslated.delete(linkId);
+  try {
+    const link = await getStore().shareLinks.findFor(userId, linkId);
+    if (!link?.language || !isSupportedLanguage(link.language)) return;
+    const language = link.language;
+    let todo = await sharedDocumentIds(userId, link);
+    const progress = { done: 0, total: todo.length };
+    preparing.set(linkId, progress);
+    for (let round = 0; todo.length > 0; round++) {
+      const failed: string[] = [];
+      await mapLimit(todo, 2, async id => {
+        const result = await translateDocument(userId, id, language, { persistLanguage: false }).catch(() => null);
+        if (result === null) failed.push(id); else progress.done++;
+      });
+      todo = failed;
+      if (todo.length === 0 || round >= retryMs.length || !translationEnabled()) break;
+      await new Promise(r => setTimeout(r, retryMs[round]));
+    }
+    if (todo.length > 0) untranslated.set(linkId, todo.length);
+    // What the patient wrote for the reader goes into the reader's language too (T-65).
+    await translateOverview(userId, parseOverview(await currentOverview(getStore(), userId, link.overview ?? null)), language).catch(() => undefined);
+    const fresh = await getStore().shareLinks.findFor(userId, linkId);
+    const host = shareHost();
+    if (!fresh || !host || fresh.revoked || new Date(fresh.expires_at).getTime() <= Date.now()) return;
+    const result = await host.publish({ link: fresh, userId, documentIds: await sharedDocumentIds(userId, fresh), newKey: false, unlessUnchanged: true });
+    if (result.published) await getStore().shareLinks.setCopyDigest(userId, linkId, result.digest);
+  } catch (err) {
+    logger.warn('a share could not be prepared in its language', { linkId, error: describeError(err) });
+  } finally {
+    preparing.delete(linkId);
+  }
 }
 
 async function sharedDocumentIds(userId: string, link: { id: string; scope: string; scope_value: string | null; expires_at: string; include_scans: boolean; language: string | null; require_approval: boolean; allow_chat: boolean }): Promise<string[]> {
@@ -91,10 +154,7 @@ export async function shareRoutes(app: HttpApp) {
   app.post<{ Body: { scope?: unknown; scope_value?: unknown } }>('/api/share-links/scope-documents', async (req, reply) => {
     const checked = await checkScope(req.userId, req.body?.scope, req.body?.scope_value);
     if ('error' in checked) return reply.status(400).send({ error: checked.error });
-    const docs = await getStore().documents.listForShare({
-      id: 'scope-preview', userId: req.userId, scope: checked.resolved.scope, scopeValue: serializeScopeValue(checked.resolved), expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      includeScans: false, language: null, requireApproval: false, allowChat: false,
-    });
+    const docs = await scopeDocuments(req.userId, checked.resolved);
     return reply.header('Cache-Control', 'no-store').send(docs.map(d => ({ id: d.id, title: d.title, doc_date: d.doc_date, provider: d.provider, doc_type: d.doc_type, ai_summary: d.ai_summary, language: d.language, page_start: d.page_start, page_end: d.page_end })));
   });
 
@@ -125,7 +185,37 @@ export async function shareRoutes(app: HttpApp) {
 
   app.get('/api/share-links', async (req, reply) => {
     await pullEvents(req.userId);
-    return reply.send(await getStore().shareLinks.listFor(req.userId));
+    // A link made in a language is "being prepared" while its documents are translated, so the owner sends it when it is ready.
+    return reply.send((await getStore().shareLinks.listFor(req.userId)).map(l => ({
+      ...l,
+      ...(preparing.has(l.id) ? { preparing: preparing.get(l.id) } : {}),
+      ...(untranslated.has(l.id) ? { untranslated: untranslated.get(l.id) } : {}),
+    })));
+  });
+
+  // "Try again" on a link some of whose documents could not be translated.
+  app.post<{ Params: { id: string } }>('/api/share-links/:id/prepare', async (req, reply) => {
+    const link = await getStore().shareLinks.findFor(req.userId, req.params.id);
+    if (!link) return reply.status(404).send({ error: 'not found' });
+    if (link.revoked || !link.language || new Date(link.expires_at).getTime() <= Date.now()) return reply.status(409).send({ error: 'this link is not one to prepare' });
+    void prepareLink(req.userId, link.id);
+    return reply.status(202).send({ started: true });
+  });
+
+  // When the app opens: the links made in a language whose translations were not finished (the app was closed) are prepared again.
+  app.post('/api/share-links/prepare', async (req, reply) => {
+    const now = Date.now();
+    let started = 0;
+    for (const summary of await getStore().shareLinks.listFor(req.userId)) {
+      if (summary.revoked || !summary.language || new Date(summary.expires_at).getTime() <= now) continue;
+      const link = await getStore().shareLinks.findFor(req.userId, summary.id);
+      const language = link?.language;
+      if (!link || !isSupportedLanguage(language)) continue;
+      const ids = await sharedDocumentIds(req.userId, link);
+      const missing = await Promise.all(ids.map(id => translateDocument(req.userId, id, language, { cachedOnly: true }).then(r => r === null)));
+      if (missing.some(Boolean)) { void prepareLink(req.userId, link.id); started++; }
+    }
+    return reply.send({ started });
   });
 
   app.post<{
@@ -139,10 +229,11 @@ export async function shareRoutes(app: HttpApp) {
       language?: unknown;
       require_approval?: unknown;
       allow_chat?: unknown;
+      allow_download?: unknown;
       overview?: unknown;
     };
   }>('/api/share-links', async (req, reply) => {
-    const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, overview: overviewBody } = req.body ?? {};
+    const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody } = req.body ?? {};
     const said = readOverview(overviewBody);
     if ('error' in said) return reply.status(400).send({ error: said.error });
 
@@ -154,6 +245,9 @@ export async function shareRoutes(app: HttpApp) {
     if (include_scans && !recentlyAuthenticated(req)) return reply.status(403).send(REAUTH_REQUIRED);
     if (typeof require_approval !== 'boolean') return reply.status(400).send({ error: 'require_approval must be true or false' });
     if (typeof allow_chat !== 'boolean') return reply.status(400).send({ error: 'allow_chat must be true or false' });
+    // Keeping a copy is of the scans, and a copy outlives the link: only when the owner ticks it, and only with the scans (T-68).
+    if (typeof allow_download !== 'boolean') return reply.status(400).send({ error: 'allow_download must be true or false' });
+    if (allow_download && !include_scans) return reply.status(400).send({ error: 'allow_download needs include_scans' });
     // Letting the recipient ask puts the text of every shared page in the copy, with the names and numbers a scan shows too (S-47).
     if (allow_chat && !recentlyAuthenticated(req)) return reply.status(403).send(REAUTH_REQUIRED);
     if (language !== null && !isSupportedLanguage(language)) return reply.status(400).send({ error: `language must be one of ${SUPPORTED_LANGUAGES.join(', ')}, or left out` });
@@ -162,6 +256,7 @@ export async function shareRoutes(app: HttpApp) {
     const checked = await checkScope(req.userId, scope, scope_value);
     if ('error' in checked) return reply.status(400).send({ error: checked.error });
     const resolved = checked.resolved;
+    if ((await scopeDocuments(req.userId, resolved)).length === 0) return reply.status(400).send(NOTHING_TO_SHARE);
 
     const id = uuidv4();
     const now = new Date();
@@ -178,15 +273,9 @@ export async function shareRoutes(app: HttpApp) {
       language,
       requireApproval: require_approval,
       allowChat: allow_chat,
+      allowDownload: allow_download,
       overview: overviewText(said.overview),
     });
-
-    // A link that starts in a language: have its documents translated into it already, so the first reader
-    // does not wait. In the background; a failure is logged and the reader asks again.
-    if (language) {
-      const link = { id, userId: req.userId, scope: resolved.scope, scopeValue: serializeScopeValue(resolved), expiresAt: expires.toISOString(), includeScans: include_scans, language, requireApproval: require_approval, allowChat: allow_chat };
-      void getStore().documents.listForShare(link).then(docs => warmTranslations(req.userId, docs.map(d => d.id), language)).catch(() => undefined);
-    }
 
     const host = shareHost()!;
     // The sealed copy is made here and sent; the address carries its key after the # (or not at all, for a link that needs approval).
@@ -197,6 +286,9 @@ export async function shareRoutes(app: HttpApp) {
       await getStore().shareLinks.setKey(req.userId, id, key);
       await getStore().shareLinks.setCopyDigest(req.userId, id, digest);
       url = host.addressOf(id, require_approval ? null : key);
+      // A link that starts in a language: its documents are translated into it, then the copy is sealed again with them, so the first
+      // reader is not kept waiting and does not translate them again on the owner's plan. It says it is being prepared until then.
+      if (language) void prepareLink(req.userId, id);
     } catch (err) {
       await getStore().shareLinks.revoke(req.userId, id);
       const status = (err as { status?: number }).status;
@@ -277,9 +369,24 @@ export async function shareRoutes(app: HttpApp) {
     return reply.header('Cache-Control', 'no-store').send({ link, documents, scope_ok: scopeOk, access, requests, events });
   });
 
+  // A link's address, to send it again or print it on a paper with a code, for as long as the link lives. The owner's devices keep each
+  // link's key with the records (`share_link_keys`), so this is the address shown when it was made, made again here on the device: the key
+  // does not reach the server. An ended or revoked link has none; a link whose key was not kept says so. With it, whose records and the
+  // note the reader is told, for the paper.
+  app.get<{ Params: { id: string } }>('/api/share-links/:id/address', async (req, reply) => {
+    const store = getStore();
+    const link = await store.shareLinks.findFor(req.userId, req.params.id);
+    if (!link) return reply.status(404).send({ error: 'not found' });
+    if (link.revoked || new Date(link.expires_at).getTime() <= Date.now()) return reply.status(410).send({ error: 'this link has ended', code: 'ended' });
+    const key = link.require_approval ? null : await store.shareLinks.keyFor(req.userId, link.id);
+    if (!link.require_approval && !key) return reply.status(409).send({ error: 'this link’s address was not kept', code: 'not_kept' });
+    const said = parseOverview(link.overview);
+    return reply.header('Cache-Control', 'no-store').send({ url: shareHost()!.addressOf(link.id, key), by: said?.by ?? null, note: said?.note ?? null });
+  });
+
   // Change a link after it was made. The same checks as making one; a revoked link stays revoked. `expires_days` or `expires_hours` counts from now,
   // so it extends or shortens.
-  const PATCHABLE = ['label', 'overview', 'expires_days', 'expires_hours', 'include_scans', 'require_approval', 'allow_chat', 'language', 'scope', 'scope_value'];
+  const PATCHABLE = ['label', 'overview', 'expires_days', 'expires_hours', 'include_scans', 'require_approval', 'allow_chat', 'allow_download', 'language', 'scope', 'scope_value'];
   app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/share-links/:id', async (req, reply) => {
     const body = req.body ?? {};
     const unknown = Object.keys(body).filter(k => !PATCHABLE.includes(k));
@@ -302,7 +409,7 @@ export async function shareRoutes(app: HttpApp) {
       if ('error' in lifetime) return reply.status(400).send({ error: lifetime.error });
       patch.expiresAt = new Date(Date.now() + lifetime.ms).toISOString();
     }
-    for (const [key, field] of [['include_scans', 'includeScans'], ['require_approval', 'requireApproval'], ['allow_chat', 'allowChat']] as const) {
+    for (const [key, field] of [['include_scans', 'includeScans'], ['require_approval', 'requireApproval'], ['allow_chat', 'allowChat'], ['allow_download', 'allowDownload']] as const) {
       if (body[key] === undefined) continue;
       if (typeof body[key] !== 'boolean') return reply.status(400).send({ error: `${key} must be true or false` });
       patch[field] = body[key] as boolean;
@@ -315,6 +422,7 @@ export async function shareRoutes(app: HttpApp) {
       if (body.scope === undefined) return reply.status(400).send({ error: 'scope is required with scope_value' });
       const checked = await checkScope(req.userId, body.scope, body.scope_value);
       if ('error' in checked) return reply.status(400).send({ error: checked.error });
+      if ((await scopeDocuments(req.userId, checked.resolved)).length === 0) return reply.status(400).send(NOTHING_TO_SHARE);
       patch.scope = checked.resolved.scope;
       patch.scopeValue = serializeScopeValue(checked.resolved);
     }
@@ -331,12 +439,13 @@ export async function shareRoutes(app: HttpApp) {
     // so an address handed out earlier stops opening; the new address is in the answer.
     const link = (await store.shareLinks.findFor(req.userId, req.params.id))!;
     const approvalChanged = patch.requireApproval !== undefined && patch.requireApproval !== before.require_approval;
-    const contentChanged = ['label', 'overview', 'includeScans', 'allowChat', 'language', 'scope', 'scopeValue'].some(k => (patch as Record<string, unknown>)[k] !== undefined);
+    const contentChanged = ['label', 'overview', 'includeScans', 'allowChat', 'allowDownload', 'language', 'scope', 'scopeValue'].some(k => (patch as Record<string, unknown>)[k] !== undefined);
     try {
       if (contentChanged || approvalChanged) {
         const { key, digest } = await host.publish({ link, userId: req.userId, documentIds: await sharedDocumentIds(req.userId, link), newKey: approvalChanged });
         await store.shareLinks.setKey(req.userId, link.id, key);
         await store.shareLinks.setCopyDigest(req.userId, link.id, digest);
+        if (patch.language) void prepareLink(req.userId, link.id);
         return reply.send({ ok: true, url: host.addressOf(link.id, link.require_approval ? null : key) });
       }
       if (patch.expiresAt) await host.update({ id: link.id, expiresAt: link.expires_at, requireApproval: link.require_approval });

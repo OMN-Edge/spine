@@ -87,4 +87,14 @@ describeLive('the model calls the pipeline makes', () => {
     expect(done.ai_summary ?? '').toMatch(/13[.,]5/);
     expect(done.ai_summary ?? '').toMatch(/5[.,]9/);
   });
+
+  it('keeps a laboratory’s name as it is written when it translates', async () => {
+    await buildTestApp();
+    const doc = await seedDocument({ docType: 'lab_result', docDate: '2025-09-16', provider: 'Centrul de Analize Dunărea', aiSummary: 'Analize de funcție tiroidiană efectuate la Centrul de Analize Dunărea: TSH 2,40 µUI/mL.' });
+    await getStore().documents.update(OWNER_ID, doc.id, { title: 'Buletin de analize medicale', language: 'ro' });
+    const result = await translateDocument(OWNER_ID, doc.id, 'en');
+    const done = result as Exclude<typeof result, null | 'not_found'>;
+    expect(done.ai_summary ?? '').toContain('Centrul de Analize Dunărea');
+    expect(done.ai_summary ?? '').toMatch(/2[.,]40/);
+  });
 });

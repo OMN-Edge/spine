@@ -74,6 +74,8 @@ export interface Entitlements {
   keptPages: number | null;
   /** Translating documents, for the owner and for a share's recipient. */
   translation: boolean;
+  /** Translating the titles and summaries a list shows (a short call, not counted as translated pages): Essential has it without `translation`. */
+  titles: boolean;
   /** Asking questions of the records (the assistant), and a share's chat. */
   chat: boolean;
   /** Looking for connections between documents. */
@@ -128,16 +130,16 @@ export const TRIAL_TOTALS = { pages: 100, messages: 50, translated: 30 } as cons
  */
 export const PLANS: Record<PlanId, Omit<Entitlements, 'plan'>> = {
   // The trial has Premium's features, with visible totals for the whole trial: pages (the import is part of them), questions and translated pages.
-  trial: { allowance: allowances({ pages: TRIAL_TOTALS.pages, import: 0 }, { messages: TRIAL_TOTALS.messages, translated: TRIAL_TOTALS.translated }), memberCap: null, aiPeriod: 'trial', carryMonths: 1, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 1, delegation: true },
+  trial: { allowance: allowances({ pages: TRIAL_TOTALS.pages, import: 0 }, { messages: TRIAL_TOTALS.messages, translated: TRIAL_TOTALS.translated }), memberCap: null, aiPeriod: 'trial', carryMonths: 1, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, titles: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 1, delegation: true },
   // The free plan keeps and shows up to fifty pages, and reads three a month, which carry for three months (nine at most).
-  free: { allowance: allowances({ pages: 3, import: 0 }, false), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: GB, liveShares: 1, linkViews: 20, linkBytes: 250 * 1024 ** 2, translation: false, chat: false, linking: false, related: false, filesExport: false, approvalMode: false, profiles: 1, keptPages: 50, seats: 1, delegation: false },
-  // Essential is for a history that has outgrown fifty pages and for asking questions: ten pages a month and an import of 150, no translation.
-  essential: { allowance: allowances({ pages: 10, import: ESSENTIAL_IMPORT_PAGES }, true), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 2 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: false, chat: true, linking: true, related: true, filesExport: false, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
-  premium: { allowance: PREMIUM_ALLOWANCE, memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
+  free: { allowance: allowances({ pages: 3, import: 0 }, false), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: GB, liveShares: 1, linkViews: 20, linkBytes: 250 * 1024 ** 2, translation: false, titles: false, chat: false, linking: false, related: false, filesExport: false, approvalMode: false, profiles: 1, keptPages: 50, seats: 1, delegation: false },
+  // Essential is for a history that has outgrown fifty pages and for asking questions: ten pages a month and an import of 150; its lists are shown in the reader’s language (`titles`), a whole document is not translated.
+  essential: { allowance: allowances({ pages: 10, import: ESSENTIAL_IMPORT_PAGES }, true), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 2 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: false, titles: true, chat: true, linking: true, related: true, filesExport: false, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
+  premium: { allowance: PREMIUM_ALLOWANCE, memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, titles: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
   // Premium for up to six people, who may be children and may have accounts of their own: six accounts at most (the seats), six people in
   // all (each account's own included), and one pool for the lot (twice Premium's pages and 25 GB of storage, shared), with each account
   // held to Premium's pages. A larger plan would be another entry here.
-  family: { allowance: allowances({ pages: 60, import: 2 * IMPORT_PAGES }, true), memberCap: FAMILY_ACCOUNT, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 25 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 6, delegation: true },
+  family: { allowance: allowances({ pages: 60, import: 2 * IMPORT_PAGES }, true), memberCap: FAMILY_ACCOUNT, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 25 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, titles: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 6, delegation: true },
 };
 
 const addMonths = (iso: string, months: number): Date => {
@@ -237,11 +239,11 @@ export const meterKey = (meter: Meter, e: Pick<Entitlements, 'aiPeriod'>, now: D
 };
 
 /** The tasks a relay runs, and the plan feature each needs (none: it is AI processing, which the allowance bounds). */
-export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'linking' | 'grouping' | 'summary' | 'chat' | 'agent' | 'embed';
+export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'titles' | 'linking' | 'grouping' | 'summary' | 'chat' | 'agent' | 'embed';
 
-export const TASK_FEATURE: Record<RelayTask, 'translation' | 'chat' | 'linking' | 'related' | null> = {
+export const TASK_FEATURE: Record<RelayTask, 'translation' | 'titles' | 'chat' | 'linking' | 'related' | null> = {
   continuation: null, extraction: null, page: null, pageThinking: null, stamps: null, grouping: null, summary: null,
-  translation: 'translation', chat: 'chat', agent: 'chat', linking: 'linking', embed: 'related',
+  translation: 'translation', titles: 'titles', chat: 'chat', agent: 'chat', linking: 'linking', embed: 'related',
 };
 
 /**

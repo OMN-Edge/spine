@@ -123,14 +123,29 @@ export function documentRepository(db: Database): DocumentRepository {
         // joining back to documents.user_id, so the index itself leaks nothing
         // (M-2). The snippet is cut from the matching column of the caller's own row, and the matched
         // words are wrapped in control characters (never in markup) that the page turns into emphasis.
+        // A document is found by its own words or by those of a translation kept of it (the words a person reads on the screen), once,
+        // at its best rank, with the snippet of the words that found it.
         sql = `
-          SELECT ${COLUMNS},
-            snippet(documents_fts, -1, char(1), char(2), '…', 16) AS snippet
+          SELECT ${COLUMNS}, h.snippet AS snippet, MIN(h.rank) AS rank
           FROM documents d
-          JOIN documents_fts ON documents_fts.rowid = d.rowid
-          WHERE d.user_id = ? AND documents_fts MATCH ?
+          JOIN (
+            SELECT documents_fts.rowid AS rid,
+              snippet(documents_fts, -1, char(1), char(2), '…', 16) AS snippet,
+              bm25(documents_fts, 10.0, 1.0, 3.0, 4.0, 3.0, 1.0) AS rank
+            FROM documents_fts WHERE documents_fts MATCH ?
+            UNION ALL
+            SELECT td.rowid AS rid,
+              snippet(document_translations_fts, -1, char(1), char(2), '…', 16) AS snippet,
+              bm25(document_translations_fts, 10.0, 4.0, 1.0) AS rank
+            FROM document_translations_fts
+            JOIN document_translations t ON t.rowid = document_translations_fts.rowid
+            JOIN documents td ON td.id = t.document_id AND td.user_id = t.user_id
+            WHERE document_translations_fts MATCH ? AND t.user_id = ? AND t.language = ?
+          ) h ON h.rid = d.rowid
+          WHERE d.user_id = ?
         `;
-        params.push(uid, match);
+        // Only the screen's language: a translation kept into another (a link's, another device's screens) would show words the reader does not read.
+        params.push(match, match, uid, filter.qLanguage ?? '', uid);
       } else {
         sql = `SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ?`;
         params.push(uid);
@@ -169,12 +184,13 @@ export function documentRepository(db: Database): DocumentRepository {
 
       // Best match first: a hit in the title counts for more than one deep in a page.
       sql += match !== null
-        ? ' ORDER BY bm25(documents_fts, 10.0, 1.0, 3.0, 4.0, 3.0, 1.0), d.rowid DESC'
+        ? ' GROUP BY d.rowid ORDER BY rank, d.rowid DESC'
         : ` ${ORDER}, d.rowid DESC`;
       sql += ' LIMIT ? OFFSET ?';
       params.push(filter.limit, filter.offset);
 
-      return db.prepare(sql).all(...params) as Document[];
+      const rows = db.prepare(sql).all(...params) as Array<Document & { rank?: number }>;
+      return match !== null ? rows.map(({ rank: _rank, ...row }) => row as Document) : rows;
     },
 
     async setRange(userId, id, pageStart, pageEnd) {

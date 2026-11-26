@@ -17,6 +17,8 @@ import { z } from 'zod';
  * - An `incomplete` answer carries `finish` (why the model stopped) and `longest`: how many characters the longest piece of text in the unread
  *   answer has. A number, measured in memory and kept nowhere; from it the device tells an answer that ran away (one string repeated to the cap)
  *   from one that was only long.
+ * - A translation (`translation`, `titles`) sent with `x-spine-salt` is answered `{ result, receipt }` by a relay that has a key: the receipt is the
+ *   relay's signature over the request and the result (`receipt.ts`, SECURITY.md M-56), so the translation can be kept and checked by whoever uses it.
  * - `x-spine-work`, `x-spine-pages` and `x-spine-reads` (`<upload key>:<pages as ranges>`) tell the plan's counts what a call belongs to; none says what is in it.
  */
 export const TASK_PATH = /^\/v1\/task\/([A-Za-z]+)$/;

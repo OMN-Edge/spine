@@ -100,6 +100,13 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
    gcloud secrets add-iam-policy-binding spine-relay-secret --member=serviceAccount:$APP --role=roles/secretmanager.secretAccessor
    ```
 
+   The relay's key for the receipts of translations (SECURITY.md **M-56**), so a translation a share's reader caused is kept: its private half is a secret of the relay's, its public half a plain setting of the app's. Make the pair with `npm run cli -w spine-server -- receipt-key` on any machine, then uncomment the two lines that name them in `relay.service.yaml` and `app.service.yaml`:
+
+   ```bash
+   mk spine-relay-receipt-key "<the SPINE_RELAY_RECEIPT_KEY value>"
+   gcloud secrets add-iam-policy-binding spine-relay-receipt-key --member=serviceAccount:$RELAY --role=roles/secretmanager.secretAccessor
+   ```
+
    The relay gets none of the server's secrets (`SESSION_SECRET`, the mail key, the payment keys): a test fails if its files name one (**S-62**).
 
 7. **Fill in the files and deploy.** `scripts/deploy-cloud-run.mjs` does it the same way each time: it fills the placeholders from `deploy/cloud-run/values.env` (`PROJECT_ID`, `INSTANCE`, `BUCKET`, and `REGION` and `DOMAIN` if they differ), adds the settings you keep outside the repository from `deploy/cloud-run/overlay.app.env`, `overlay.relay.env` and `overlay.jobs.env` (`NAME=value`, or `NAME=secret:name` for a Secret Manager secret; `node scripts/deploy-cloud-run.mjs capture` writes them from a service that already runs), and prints what would change against what runs now. `--apply` deploys, and a setting that runs and would be lost is refused unless `--allow-removal` says so. All three files are ignored by git. The same by hand: in `deploy/cloud-run/` replace `PROJECT_ID`, `INSTANCE`, `TAG`, `BUCKET` and `CHANGE`, and the domain if it is not `spinevault.eu`; then:

@@ -89,7 +89,15 @@ export interface NormalisedMeasurement {
   confidence: number;
 }
 
-/** A model's measurement as it will be stored. A row with no name or no value is dropped. */
+/**
+ * A unit that is an amount of a medicine or money, never a result of a test on the person: a tablet's strength ("Levotiroxină 50 µg"),
+ * a dose ("Vitamina D3 2000 UI"), a count of boxes or a price on a receipt. A result's unit is a concentration or a rate ("UI/mL",
+ * "mg/dL"), a vital's has its own (kg, mmHg, bpm, °C, %), and a volume (ml) can be a result (a day's urine), so none of those is here.
+ */
+const DOSE_UNIT = /^(µg|μg|mcg|ug|mg|g|ui|iu|u\.?i\.?|cp|cpr|tb|tab|tablets?|comprimate|caps|capsule|buc|bucăți|fiole?|plicuri|lei|ron|eur|€)\.?$/i;
+const isDose = (unit: string | null, low: number | null, high: number | null): boolean => !!unit && DOSE_UNIT.test(unit) && low === null && high === null;
+
+/** A model's measurement as it will be stored. A row with no name or no value is dropped, and so is a medicine's amount (`DOSE_UNIT`). */
 export function normaliseMeasurements(
   measurements: ExtractionResult['measurements'],
   documentDate: string | null,
@@ -103,12 +111,14 @@ export function normaliseMeasurements(
     const value = parseNumber(valueText);
     const low = parseNumber(m.ref_low);
     const high = parseNumber(m.ref_high);
+    const unit = m.unit?.trim() || null;
+    if (isDose(unit, low, high)) continue;
     out.push({
       name,
       canonical: canonicalName(m.canonical, name),
       value_text: valueText,
       value_num: value,
-      unit: m.unit?.trim() || null,
+      unit,
       ref_low: low,
       ref_high: high,
       flag: flagFor(value, low, high, m.flag),

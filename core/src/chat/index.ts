@@ -65,6 +65,8 @@ export interface ChatReply {
   sources: ChatSource[];
   /** How many documents were handed to the model. */
   documents: number;
+  /** The archive has nothing in it yet: answered by the app, with no model asked and nothing counted. */
+  empty?: true;
   /** What the agent looked at, in words, so the person can see how the answer was reached. Absent for the fixed pipeline. */
   looked?: string[];
   /** Changes the agent prepared for the owner to confirm. It has changed nothing. Absent when there are none. */

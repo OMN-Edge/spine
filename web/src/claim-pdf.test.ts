@@ -30,6 +30,16 @@ describe('the claim PDF', () => {
     for (const shown of ['Medical documents of Ana Exemplu, 4 Mar 2026 – 20 Jun 2026', 'Made 18 Nov 2026', '3 documents, 4 pages', 'Thyroid tests', 'Control visit', 'Letter from abroad', 'original not included']) expect(cover).toContain(shown);
     expect(cover.indexOf('Thyroid tests')).toBeLessThan(cover.indexOf('Control visit'));
     expect(all.slice(1).join(' ')).toMatch(/LAB page 1.*CONTROL page 1.*CONTROL page 2/);
+    // Each line says the document's kind as a person would, and the page of this file it starts on (T-69).
+    expect(cover).toMatch(/Thyroid tests · Laborator Exemplu · Lab result · 1 page · p\. 2/);
+    expect(cover).toMatch(/Control visit · Clinica Exemplu · Consultation · 2 pages · p\. 3/);
+    expect(cover).not.toMatch(/lab result|consultation note/);
+  });
+
+  it('calms a title printed in capitals', async () => {
+    const shouting = await docs();
+    shouting[0]!.title = 'BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană';
+    expect((await info(await makeClaimPdf({ language: 'ro', documents: shouting }, { regular: font }))).all[0]).toContain('Buletin de analize medicale: Funcție tiroidiană');
   });
 
   it('holds only the documents it is given, and an empty set is an empty cover, not a failure', async () => {
@@ -38,15 +48,14 @@ describe('the claim PDF', () => {
     expect(all[0]).toContain('No documents.');
   });
 
-  it('puts a summary page before a document where it is asked for, marked as a machine translation, and none where it is not', async () => {
+  it('puts a summary under its document’s line on the cover, not on a page of its own, marked once as a machine translation (T-69)', async () => {
     const withSummary = await docs();
     withSummary[1]!.summary = 'Hormonanalyse: TSH erhöht.';
     const { pages, all } = await info(await makeClaimPdf({ language: 'de', documents: withSummary }, { regular: font }));
-    expect(pages).toBe(1 + 1 + 1 + 2);
-    expect(all[1]).toContain('Zusammenfassung');
-    expect(all[1]).toContain('Hormonanalyse: TSH erhöht.');
-    expect(all[1]).toContain('Maschinelle Übersetzung durch Spine');
-    expect(all[1]).toContain('keine beglaubigte Übersetzung');
+    expect(pages).toBe(1 + 1 + 2);
+    expect(all[0]).toContain('mit einer übersetzten Zusammenfassung von jedem');
+    expect(all[0]).toContain('Hormonanalyse: TSH erhöht.');
+    expect(all[0]).toContain('keine beglaubigte Übersetzung');
     expect(all.filter(p => p.includes('Maschinelle Übersetzung'))).toHaveLength(1);
   });
 

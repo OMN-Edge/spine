@@ -16,6 +16,15 @@ export const SUPPORTED_LANGUAGES = [
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 export type InterfaceLanguage = (typeof INTERFACE_LANGUAGES)[number];
 
+/**
+ * The languages the pages a share's reader meets are written in (the shared records, the emergency card, the paper with a code): the
+ * interface's four and the languages people are most often sent abroad to. The owner's own screens stay in the four (T-64).
+ */
+export const READER_LANGUAGES = [...INTERFACE_LANGUAGES, 'it', 'es'] as const;
+export type ReaderLanguage = (typeof READER_LANGUAGES)[number];
+export const isReaderLanguage = (value: unknown): value is ReaderLanguage =>
+  typeof value === 'string' && (READER_LANGUAGES as readonly string[]).includes(value);
+
 /** Each language's name in English, as the model is told it. */
 export const LANGUAGE_NAMES: Record<SupportedLanguage, string> = {
   en: 'English', ro: 'Romanian', fr: 'French', de: 'German',

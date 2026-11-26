@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { CardContent } from './emergency.js';
+import { normaliseCard, type CardContent } from './emergency.js';
+import type { Store } from './store/types.js';
 
 /**
  * What the person who makes a share link tells the doctor about it, on top of the documents (T-02): who the records are of, a note for the doctor, and, if they tick it, what they take
@@ -76,4 +77,29 @@ export function parseOverview(text: string | null | undefined): ShareOverview | 
     const parsed = overviewSchema.safeParse(JSON.parse(text));
     return parsed.success ? parsed.data : null;
   } catch { return null; }
+}
+
+/** The overview as the copy carries it: for a link that includes the health summary, the summary as the profile has it now, so a link that follows the records follows it too. */
+export async function currentOverview(store: Store, userId: string, stored: string | null): Promise<string | null> {
+  if (!stored || !parseOverview(stored)?.summary) return stored;
+  const row = await store.emergency.get(userId);
+  const card = row ? normaliseCard(JSON.parse(row.content || '{}')) : null;
+  return resolveOverview(stored, summaryOf(card, row?.updated_at.slice(0, 10) ?? ''));
+}
+
+/** The patient's own texts in an overview that a reader in another language needs translated: the note, and what they take and have now. Not the name. */
+export function overviewTexts(overview: ShareOverview | null): string[] {
+  if (!overview) return [];
+  const now = overview.now;
+  return [overview.note ?? '', ...(now?.medications ?? []), ...(now?.allergies ?? []), ...(now?.conditions ?? []), now?.notes ?? ''].map(text => text.trim()).filter(Boolean);
+}
+
+/** The overview in the reader's language, from the kept translations of its texts; a text with none stays as the patient wrote it. */
+export function translatedOverview(overview: ShareOverview, words: Record<string, string>): ShareOverview {
+  const say = (text: string | null) => (text ? words[text.trim()] ?? text : text);
+  const now = overview.now;
+  return {
+    ...overview, note: say(overview.note),
+    now: now ? { ...now, medications: now.medications.map(x => say(x)!), allergies: now.allergies.map(x => say(x)!), conditions: now.conditions.map(x => say(x)!), notes: say(now.notes) ?? '' } : null,
+  };
 }

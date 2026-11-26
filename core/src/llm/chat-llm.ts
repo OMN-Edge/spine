@@ -31,6 +31,19 @@ import {
  * vendor types, so swapping the library underneath touches only `adapters/`.
  */
 
+/** A translation's answer, as the schema read it, in the shape the app keeps: also how a kept answer is read again (`translation.ts`, SECURITY.md M-56). */
+export function translationOf(validated: z.infer<typeof TASK_SCHEMAS.translation>): TranslationBundle {
+  return {
+    title: validated.title ?? null,
+    summary: validated.summary ?? null,
+    notes: validated.notes ?? null,
+    fields: validated.fields.map(f => ({ id: f.id, label: f.label ?? null, value: f.value })),
+    measurements: validated.measurements,
+    doctors: validated.doctors.map(d => ({ id: d.id, specialty: d.specialty ?? null })),
+    source_language: validated.source_language ?? null,
+  };
+}
+
 /** One try and one more, for a reply that is not JSON. */
 const UNPARSEABLE_ATTEMPTS = 2;
 
@@ -145,21 +158,12 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
         clients,
         config,
         log,
-        'translation',
+        meta?.forList ? 'titles' : 'translation',
         buildTranslationPrompt(bundle, target, source),
         TASK_SCHEMAS.translation,
         meta,
       );
-      if (!validated) return null;
-      return {
-        title: validated.title ?? null,
-        summary: validated.summary ?? null,
-        notes: validated.notes ?? null,
-        fields: validated.fields.map(f => ({ id: f.id, label: f.label ?? null, value: f.value })),
-        measurements: validated.measurements,
-        doctors: validated.doctors.map(d => ({ id: d.id, specialty: d.specialty ?? null })),
-        source_language: validated.source_language ?? null,
-      };
+      return validated ? translationOf(validated) : null;
     },
 
     async link(target, candidates): Promise<LinkJudgement[] | null> {

@@ -63,7 +63,7 @@ describe('the relay', () => {
       chat: { invoke: (_: unknown, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')))) } as never,
     };
     const handle = createRelay({
-      secret: SECRET, allowedOrigin: 'https://app.example', get dailyCalls() { return limit; }, get dailySharedCalls() { return sharedLimit; }, get dailyDemoCalls() { return demoLimit; }, get dailyDemoTotalCalls() { return demoTotal; }, maxBodyBytes: 2000, maxShareBodyBytes: 600, usage: usageRepository(openDatabase(':memory:', openNative, undefined, 'accounts')),
+      secret: SECRET, allowedOrigin: 'https://app.example', get dailyCalls() { return limit; }, get dailySharedCalls() { return sharedLimit; }, get dailyDemoCalls() { return demoLimit; }, get dailyDemoTotalCalls() { return demoTotal; }, maxBodyBytes: 2000, maxShareBodyBytes: 600, maxTitlesBodyBytes: 900, usage: usageRepository(openDatabase(':memory:', openNative, undefined, 'accounts')),
       clients: model => (model === undefined || model === MODEL ? clients : null),
       embedder: () => ({ enabled: true, id: 'test:3', dims: 3, embed: async texts => texts.map(() => Float32Array.from([1, 0, 0])) }),
       log: l => logs.push(l), now: () => clock,
@@ -249,6 +249,13 @@ describe('the relay', () => {
     expect((await post(TASK, { messages: messages('x'.repeat(1200)) }, mint('user-1'))).status).toBe(200);
   });
 
+  it('holds a list’s translation to what a list needs, and refuses it to a share’s pass', async () => {
+    expect((await post('/v1/task/titles', { messages: messages('x'.repeat(1200)) }, mint('user-1'))).status).toBe(413);
+    expect(calls).toHaveLength(0);
+    expect((await post('/v1/task/titles', { messages: messages('x') }, mint('user-1'))).status).not.toBe(413);
+    expect((await post('/v1/task/titles', { messages: messages('x') }, mint('share:s1'))).status).toBe(403);
+  });
+
   it('counts each user’s calls apart, and starts again the next day', async () => {
     limit = 2;
     const call = (user: string) => post(TASK, { messages: messages('x') }, mint(user));
@@ -282,7 +289,9 @@ describe('the relay', () => {
   it('stores nothing but a count: no files, no repository but `usage` (a number a day), no log of bodies', () => {
     const source = readFileSync(new URL('../relay/relay.ts', import.meta.url), 'utf8');
     const imports = [...source.matchAll(/from '([^']+)'/g)].map(m => m[1]);
-    expect(imports.sort()).toEqual(['../llm/usage.js', '../plans/gate.js', './token.js', '@langchain/core/language_models/chat_models', '@langchain/core/messages', '@langchain/core/output_parsers', 'node:http', 'spine-core/billing/plans.js', 'spine-core/embedding/types.js', 'spine-core/llm/tasks.js', 'spine-core/llm/types.js', 'spine-core/relay/protocol.js', 'spine-core/store/types.js']);
+    expect(imports.sort()).toEqual(['../llm/usage.js', '../plans/gate.js', './receipt-key.js', './token.js', '@langchain/core/language_models/chat_models', '@langchain/core/messages', '@langchain/core/output_parsers', 'node:http', 'spine-core/billing/plans.js', 'spine-core/embedding/types.js', 'spine-core/llm/tasks.js', 'spine-core/llm/types.js', 'spine-core/relay/protocol.js', 'spine-core/relay/receipt.js', 'spine-core/store/types.js']);
+    // The receipt's signer is given, never made here, and holds no state: it signs words (SECURITY.md M-56).
+    expect(source).toContain("import type { ReceiptSigner } from './receipt-key.js'");
     expect(source).toContain("import type { UsageRepository } from 'spine-core/store/types.js'"); // a type only: the relay is given the repository, it opens no store
     for (const given of ["import type { RelayGate } from '../plans/gate.js'", "import type { RelayTask } from 'spine-core/billing/plans.js'"]) expect(source).toContain(given); // the plan gate is given too, never opened here
   });

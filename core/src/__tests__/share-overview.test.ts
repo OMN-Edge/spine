@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { overviewText, parseOverview, readOverview, resolveOverview, summaryOf } from '../share-overview.js';
+import { overviewText, overviewTexts, parseOverview, readOverview, resolveOverview, summaryOf, translatedOverview } from '../share-overview.js';
 import { EMPTY_CARD, normaliseCard } from '../emergency.js';
 
 /** What the owner tells the doctor about a share link (T-02): their own words, checked, kept as text with the link. */
@@ -69,5 +69,19 @@ describe('the health summary of a link', () => {
     expect(resolveOverview(old, summaryOf(card, '2026-11-20'))).toBe(old);
     expect(parseOverview(old)!.now).toMatchObject({ medications: ['Old drug'], blood_type: '', notes: '' });
     expect(resolveOverview(null, summaryOf(card))).toBeNull();
+  });
+});
+
+describe('what the patient wrote, for a reader of another language (T-65)', () => {
+  const written = { by: 'Ana Invented', note: 'Control tiroidian', now: { medications: ['Levotiroxină 75 µg'], allergies: ['penicilină'], conditions: [], blood_type: 'A+', notes: 'Port lentile', written_on: '2026-11-17' }, summary: false };
+
+  it('lists the texts to translate: the note and what they take and have now, never the name', () => {
+    expect(overviewTexts(written)).toEqual(['Control tiroidian', 'Levotiroxină 75 µg', 'penicilină', 'Port lentile']);
+    expect(overviewTexts(null)).toEqual([]);
+  });
+
+  it('shows each in the reader’s language where it was kept, and the rest as written', () => {
+    const shown = translatedOverview(written, { 'Control tiroidian': 'Controllo della tiroide', 'penicilină': 'penicillina' });
+    expect(shown).toMatchObject({ by: 'Ana Invented', note: 'Controllo della tiroide', now: { medications: ['Levotiroxină 75 µg'], allergies: ['penicillina'], blood_type: 'A+', notes: 'Port lentile' } });
   });
 });

@@ -67,6 +67,7 @@ import { GuideProvider } from './guide';
 import ShareRouter from './pages/ShareRouter';
 import ShareRequestPage from './pages/ShareRequest';
 import ShareLinkDetail from './pages/ShareLinkDetail';
+import NewShareLink from './pages/NewShareLink';
 import { Wordmark } from './components/Logo';
 import { isLanguage, msg, onLanguageChosen, useI18n } from './i18n';
 import { LanguageSwitcher } from './components/LanguageSwitcher';
@@ -511,6 +512,7 @@ export default function App() {
         <Route path="/checkout/done" element={<PrivateRoute inDemo={false}><CheckoutDone /></PrivateRoute>} />
         <Route path="/emergency" element={<PrivateRoute inDemo={false}><Emergency /></PrivateRoute>} />
         <Route path="/share" element={<PrivateRoute inDemo={false}><ShareLinks /></PrivateRoute>} />
+        <Route path="/share-links/new" element={<PrivateRoute inDemo={false}><NewShareLink /></PrivateRoute>} />
         <Route path="/share-links/:id" element={<PrivateRoute inDemo={false}><ShareLinkDetail /></PrivateRoute>} />
         <Route path="/share-requests/:id" element={<PrivateRoute inDemo={false}><ShareRequestPage /></PrivateRoute>} />
         <Route path="/account" element={<PrivateRoute inDemo={false}><Account /></PrivateRoute>} />

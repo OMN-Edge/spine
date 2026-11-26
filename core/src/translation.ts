@@ -4,15 +4,22 @@ import { getChatLlm } from './llm/index.js';
 import { KNOWN_FIELD_LABELS } from './llm/doc-types.js';
 import { STARTER_TAGS } from './tags.js';
 import { LlmBlockedError, type TranslationBundle } from './llm/types.js';
+import { TASK_SCHEMAS } from './llm/tasks.js';
+import { translationOf } from './llm/chat-llm.js';
+import { buildTranslationPrompt } from './llm/prompts.js';
+import { loadLlmConfig, settings } from './config.js';
+import { RECEIPT_TASKS, checkReceipt, receiptKeys, requestOf } from './relay/receipt.js';
 import { translationEnabled, llmConcurrency } from './config.js';
 import { mapLimit } from './concurrency.js';
 import { logger } from './logger.js';
 import { describeError } from './failure.js';
+import { failureKind } from './failure-kind.js';
 import { modelWait } from './llm/availability.js';
 import { LANGUAGE_NAMES, isSupportedLanguage, type SupportedLanguage } from './languages.js';
 import { cleanLanguageCode } from './languages.js';
 import type { Document } from './types.js';
 import type { Store } from './store/types.js';
+import { overviewTexts, type ShareOverview } from './share-overview.js';
 
 /**
  * A document in the reader's language: its extracted details and the owner's notes, translated on demand and
@@ -124,6 +131,16 @@ const sourceOf = async (userId: string, document: Document, language: SupportedL
   };
   return { document, bundle, hash, parts };
 };
+
+/** A document title's translation into a language, if one was made for any of the person's documents (`term_translations`, kind `title`). */
+async function keptTitle(userId: string, language: string, title: string): Promise<string | null> {
+  const row = (await getStore().termTranslations.forLanguage(userId, language)).find(r => r.kind === 'title' && r.sourceText === title.trim());
+  return row?.translated ?? null;
+}
+async function keepTitle(userId: string, language: string, title: string, translated: string): Promise<void> {
+  if (await keptTitle(userId, language, title)) return;
+  await getStore().termTranslations.put(userId, language, [{ kind: 'title', sourceText: title.trim(), translated: translated.trim() }], new Date().toISOString());
+}
 
 const isEmpty = (bundle: TranslationBundle) =>
   !bundle.title && !bundle.summary && !bundle.notes && bundle.fields.length === 0 && bundle.measurements.length === 0 && bundle.doctors.length === 0;
@@ -294,9 +311,119 @@ export async function storeTranslation(
   return true;
 }
 
+/**
+ * A translation call made for a share's reader, kept for the link (SECURITY.md M-56, T-71): the piece as it was sent, the language names the prompt
+ * used, the call's salt, the relay's receipt and the model's answer exactly as the relay sent it. Whoever uses it checks it against its own text.
+ */
+export interface KeptCall {
+  document: string;
+  language: SupportedLanguage;
+  /** The language names the prompt was built with: the target's, and the source's (null when the document's language was not known). */
+  target: string;
+  from: string | null;
+  piece: TranslationBundle;
+  salt: string;
+  receipt: unknown;
+  answer: unknown;
+}
+
+/**
+ * Where the calls a share's reader caused are kept: the reader's page registers it (`web/src/core/boot-share.ts`), sealing each with the link's
+ * key. `subject` is the pass the calls are made with (`share:<id>`); a receipt for any other is not taken. None registered: nothing is kept.
+ */
+export interface KeptTranslations {
+  subject: string;
+  fetch(documentId: string, language: SupportedLanguage): Promise<KeptCall[]>;
+  keep(call: KeptCall): void;
+}
+let keptTranslations: KeptTranslations | null = null;
+export function useKeptTranslations(next: KeptTranslations | null): void {
+  keptTranslations = next;
+  adopted.clear();
+}
+/** What was asked of the kept calls in this page, so a document is looked up once a language. */
+const adopted = new Set<string>();
+
+/** A random value for a call's receipt (`relay/receipt.ts`): 128 bits, base64url. */
+const newSalt = (): string => {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+/** Whether every text of a piece is the same text, under the same id, in this copy of the document: then a translation of it is one of this. */
+function sameTexts(piece: TranslationBundle, own: TranslationBundle): boolean {
+  const is = <T extends { id: string }>(list: T[], id: string) => list.find(item => item.id === id);
+  return (piece.title === null || piece.title === own.title)
+    && (piece.summary === null || piece.summary === own.summary)
+    && (piece.notes === null || piece.notes === own.notes)
+    && piece.fields.every(f => { const o = is(own.fields, f.id); return !!o && o.label === f.label && o.value === f.value; })
+    && piece.measurements.every(m => is(own.measurements, m.id)?.name === m.name)
+    && piece.doctors.every(d => { const o = is(own.doctors, d.id); return !!o && o.specialty === d.specialty; });
+}
+
+/**
+ * The kept calls that hold for this copy of a document, taken into its translations: each one only if the relay's receipt is good for the
+ * request this copy would send for the same piece of its own text (the same words under the same ids, the same model, the same language
+ * names) and for the answer it holds, made with the pass of `subject`. What passes is read as a translation's answer is, cleaned the same way,
+ * and laid over what is kept already. Anything else is left: that part is translated again, as it would have been. Returns how many were taken.
+ */
+export async function adoptKeptCalls(userId: string, documentId: string, language: SupportedLanguage, calls: KeptCall[], subject: string, store: Store = getStore()): Promise<number> {
+  const document = await store.documents.findFor(userId, documentId);
+  if (!document || calls.length === 0) return 0;
+  const source = await sourceOf(userId, document, language, store);
+  const keys = await receiptKeys(settings().SPINE_RECEIPT_KEYS);
+  if (keys.size === 0) return 0;
+  const model = loadLlmConfig().model;
+  let taken: TranslationBundle | null = null;
+  let count = 0;
+  for (const call of calls) {
+    if (call.document !== documentId || call.language !== language || call.target !== LANGUAGE_NAMES[language] || !call.piece || !sameTexts(call.piece, source.bundle)) continue;
+    const task = (call.receipt as { task?: unknown } | null)?.task;
+    if (!(RECEIPT_TASKS as readonly unknown[]).includes(task)) continue;
+    const request = requestOf(task as string, model, [{ type: 'human', content: buildTranslationPrompt(call.piece, call.target, call.from) }]);
+    if (!(await checkReceipt(call.receipt, keys, { salt: call.salt, request, result: call.answer, subject })).ok) continue;
+    const parsed = TASK_SCHEMAS.translation.safeParse(call.answer);
+    if (!parsed.success) continue;
+    const answer = translationOf(parsed.data);
+    const good = { ...cleaned(call.piece, answer), source_language: answer.source_language ?? null };
+    taken = taken ? { ...overlaid(taken, good), source_language: taken.source_language ?? good.source_language } : good;
+    count++;
+  }
+  if (!taken || isEmpty(taken)) return 0;
+  // Laid over what is kept and still good for this text, so a translation the copy carried is not lost to a part a reader added.
+  const cached = await store.translations.get(userId, documentId, language);
+  let base: TranslationBundle | null = null;
+  if (cached) {
+    try {
+      const kept = JSON.parse(cached.content) as Kept;
+      base = cached.sourceHash === source.hash ? kept : stillGood(kept, source);
+    } catch { /* an unreadable row is the same as none */ }
+  }
+  const next: TranslationBundle = base ? { ...overlaid(base, taken), source_language: base.source_language ?? taken.source_language ?? null } : taken;
+  await store.translations.put(userId, documentId, language, source.hash, keep(source, next), new Date().toISOString());
+  return count;
+}
+
 /** A document the model could not translate completely is not asked again for a while: each view would be another call. */
 const FAILURE_PAUSE_MS = 10 * 60_000;
 const failures = new Map<string, number>();
+
+/**
+ * Why a person's translations into a language stopped, while the pause lasts: the plan does not include it (`plan`), a total or the hidden
+ * ceiling was reached (`allowance`, `fair_use`), or the model could not be reached (`service`). A list says it once, above its cards,
+ * instead of showing half of them translated with no word why. A translation that works again clears it.
+ */
+export type TranslationStop = 'plan' | 'allowance' | 'fair_use' | 'service';
+const stops = new Map<string, { kind: TranslationStop; at: number }>();
+export function translationStopped(userId: string, language: string, of: 'list' | 'document' = 'list'): TranslationStop | null {
+  // Apart for a list's and a document's: a plan can give one and not the other (Essential's lists, not its documents).
+  const stop = stops.get(`${userId}:${language}:${of}`);
+  return stop && Date.now() - stop.at < FAILURE_PAUSE_MS ? stop.kind : null;
+}
+const stopKind = (err: unknown): TranslationStop | null => {
+  const kind = failureKind(describeError(err));
+  return kind === 'plan' || kind === 'allowance' || kind === 'fair_use' ? kind : kind === 'service' || kind === 'limit' || modelWait(err) ? 'service' : null;
+};
 
 /**
  * A translation being made. `head` is ready first: the title, summary, notes and specialties, which is what a page shows
@@ -319,7 +446,7 @@ export async function translateDocument(
   userId: string,
   documentId: string,
   language: SupportedLanguage,
-  options: { cachedOnly?: boolean; part?: 'head' | 'full'; persistLanguage?: boolean } = {},
+  options: { cachedOnly?: boolean; part?: 'head' | 'full'; persistLanguage?: boolean; titlesOnly?: boolean } = {},
 ): Promise<TranslatedDocument | null | 'not_found'> {
   const store = getStore();
   const document = await store.documents.findFor(userId, documentId);
@@ -346,6 +473,14 @@ export async function translateDocument(
     return unchanged('off');
   }
   if (document.language === language || isEmpty(source.bundle)) return unchanged('same');
+
+  // On a share's reader's page: what an earlier reader of the link caused to be translated, checked against this copy's text, before the model is asked (M-56).
+  const sharing = keptTranslations;
+  if (sharing && !adopted.has(`${documentId}:${language}`)) {
+    adopted.add(`${documentId}:${language}`);
+    const calls = await sharing.fetch(documentId, language).catch(() => []);
+    await adoptKeptCalls(userId, documentId, language, calls, sharing.subject).catch(err => logger.warn('kept translations could not be read', { error: describeError(err) }));
+  }
 
   /** What is kept and still good, when it does not cover the whole document: only the rest is asked for. */
   let base: TranslationBundle | null = null;
@@ -383,8 +518,9 @@ export async function translateDocument(
     } catch { /* an unreadable row is the same as a stale one: translate again */ }
   }
   const keptPart = () => (base ? shape(source, base, language, 'cached') : null);
-  // One translation of a document into a language at a time, however many readers ask at once.
-  const key = `${documentId}:${language}:${source.hash}`;
+  // One translation of a document into a language at a time, however many readers ask at once. A list's (`titlesOnly`: the title and the
+  // summary, a short call the plan does not count as translated pages) is its own run, so a reader who opens the document gets the whole.
+  const key = `${documentId}:${language}:${source.hash}${options.titlesOnly ? ':titles' : ''}`;
   const failedAt = failures.get(key);
   const paused = !!failedAt && Date.now() - failedAt < FAILURE_PAUSE_MS;
   if (options.cachedOnly) return keptPart() ?? (paused ? unchanged('unavailable') : null);
@@ -397,11 +533,18 @@ export async function translateDocument(
       try {
         const llm = getChatLlm();
         // Every call of this translation carries one id and the document's page count, so the plan counts the pages once, however many calls it takes.
-        const meta = { work: crypto.randomUUID(), pages: Math.max(1, document.page_end - document.page_start + 1) };
+        const meta = { work: crypto.randomUUID(), pages: Math.max(1, document.page_end - document.page_start + 1), forList: options.titlesOnly };
         let fromName = document.language ? (LANGUAGE_NAMES[document.language as SupportedLanguage] ?? document.language) : null;
+        /** On a share's reader's page, each call asks the relay for a receipt and is kept for the link with it (M-56). */
+        const keptMeta = (piece: TranslationBundle) => {
+          if (!sharing) return meta;
+          const salt = newSalt();
+          const from = fromName;
+          return { ...meta, receipt: { salt, take: (receipt: unknown, answer: unknown) => sharing.keep({ document: documentId, language, target: LANGUAGE_NAMES[language], from, piece, salt, receipt, answer }) } };
+        };
         const ask = async (bundle: TranslationBundle): Promise<TranslationBundle | null> => {
           const parts = pieces(bundle);
-          const answers = await mapLimit(parts, llmConcurrency(), part => translatePiece(part, b => llm.translate(b, LANGUAGE_NAMES[language], fromName, meta)));
+          const answers = await mapLimit(parts, llmConcurrency(), part => translatePiece(part, b => llm.translate(b, LANGUAGE_NAMES[language], fromName, keptMeta(b))));
           // A piece nothing could be got from is left out: what it held is asked for once more, then shown in the original.
           const results = answers.filter((a): a is TranslationBundle => !!a);
           if (results.length === 0) return null;
@@ -426,9 +569,17 @@ export async function translateDocument(
         };
 
         // Stage one: the short parts, so a page has something in its language after one quick call.
-        const wanted = base ? leftOver(source.bundle, base) : source.bundle;
+        let wanted = base ? leftOver(source.bundle, base) : source.bundle;
+        // One heading, one name: a title already translated for another document ("BULETIN DE ANALIZE MEDICALE") is given the same words.
+        const sameTitle = wanted.title ? await keptTitle(userId, language, wanted.title) : null;
+        if (sameTitle) {
+          base = { ...(base ?? { title: null, summary: null, notes: null, fields: [], measurements: [], doctors: [] }), title: sameTitle };
+          wanted = { ...wanted, title: null };
+        }
         const withBase = (b: TranslationBundle): TranslationBundle => (base ? overlaid(base, b) : b);
-        const headBundle: TranslationBundle = { ...wanted, fields: [], measurements: [] };
+        const headBundle: TranslationBundle = options.titlesOnly
+          ? { title: wanted.title, summary: wanted.summary, notes: null, fields: [], measurements: [], doctors: [] }
+          : { ...wanted, fields: [], measurements: [] };
         const bodyBundle: TranslationBundle = { title: null, summary: null, notes: null, doctors: [], fields: wanted.fields, measurements: wanted.measurements };
         const headAnswer = isEmpty(headBundle) ? null : await ask(headBundle);
         // Nothing usable for any part (an outage throws instead, below): paused like a half answer, or each look asks again.
@@ -462,7 +613,15 @@ export async function translateDocument(
         }
 
         const headDone = headAnswer ? await settle(headBundle, headAnswer) : { ...headBundle, source_language: null };
+        if (headBundle.title && headDone.title) await keepTitle(userId, language, headBundle.title, headDone.title);
         resolveHead(shape(current, withBase(headDone), language, 'translated', 'head'));
+        if (options.titlesOnly) {
+          // Kept with the digests of the parts, so the list reads them (`keptTexts`) and the document's own translation asks only for the rest.
+          const listed: TranslationBundle = { ...withBase(headDone), source_language: headAnswer?.source_language ?? base?.source_language ?? null };
+          await store.translations.put(userId, documentId, language, current.hash, keep(current, listed), new Date().toISOString());
+          stops.delete(`${userId}:${language}:list`);
+          return shape(current, listed, language, 'translated', 'head');
+        }
 
         // Stage two: the fields and results, in pieces if there are many.
         let bodyDone: TranslationBundle = { ...bodyBundle, source_language: null };
@@ -480,9 +639,12 @@ export async function translateDocument(
           logger.warn('a document could only be translated in part', { documentId, language });
         }
         await store.translations.put(userId, documentId, language, current.hash, keep(current, merged), new Date().toISOString());
+        stops.delete(`${userId}:${language}:document`);
         return shape(current, merged, language, 'translated');
       } catch (err) {
         logger.warn('a document could not be translated', { documentId, language, error: describeError(err) });
+        const stopped = stopKind(err);
+        if (stopped) stops.set(`${userId}:${language}:${options.titlesOnly ? 'list' : 'document'}`, { kind: stopped, at: Date.now() });
         // A limit or an outage (`llm/availability.ts`): asking again at every view of the page spends more of the quota, or waits again.
         if (modelWait(err) || /status code 429/.test(describeError(err))) failures.set(key, Date.now());
         return null;
@@ -502,11 +664,11 @@ export async function translateDocument(
  * Translate these documents into `language` in the background, a couple at a time, so the reader who asks next
  * finds them ready. A failure is logged and does not stop the rest.
  */
-export function warmTranslations(userId: string, documentIds: string[], language: string): void {
+export function warmTranslations(userId: string, documentIds: string[], language: string, options: { titlesOnly?: boolean } = {}): void {
   // Started by a share (a recipient's list, or the owner making a link): neither records a language on a document.
   if (!translationEnabled() || !isSupportedLanguage(language)) return;
   void mapLimit(documentIds, Math.min(2, llmConcurrency()), async id => {
-    await translateDocument(userId, id, language, { persistLanguage: false }).catch(() => null);
+    await translateDocument(userId, id, language, { persistLanguage: false, titlesOnly: options.titlesOnly }).catch(() => null);
   }).catch(() => undefined);
 }
 
@@ -641,7 +803,7 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
   const target = { specialty: out.specialties, test: out.tests, tag: out.tags, episode: out.episodes } as const;
   const have = new Set<string>();
   for (const row of await store.termTranslations.forLanguage(userId, language)) {
-    if (!sets[row.kind]?.has(row.sourceText)) continue;
+    if (row.kind === 'title' || row.kind === 'overview' || row.kind === 'card' || !sets[row.kind].has(row.sourceText)) continue;
     have.add(`${row.kind}\u0000${row.sourceText}`);
     if (row.translated !== row.sourceText) target[row.kind][row.sourceText] = row.translated;
   }
@@ -655,7 +817,8 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
     void (async () => {
       try {
         const llm = getChatLlm();
-        const meta = { work: crypto.randomUUID(), pages: 1 };
+        // The names a list shows: the plan's `titles`, not its translated pages.
+        const meta = { work: crypto.randomUUID(), pages: 1, forList: true };
         for (let i = 0; i < missing.length; i += TERMS_PER_CALL) {
           const part = missing.slice(i, i + TERMS_PER_CALL);
           const asked = part.map((m, n) => ({ ...m, id: String(n) }));
@@ -684,6 +847,38 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
   return out;
 }
 
+/**
+ * What the patient wrote for a link's reader, in the link's language: the note and what they take and have now, asked of the model as the card's words
+ * are (lists, and a note), once, when the link is prepared, and kept as terms of their own kind so the copy carries them (T-65). What is kept already is
+ * not asked again; what the model cannot do stays as the patient wrote it.
+ */
+export async function translateOverview(userId: string, overview: ShareOverview | null, language: SupportedLanguage): Promise<void> {
+  const texts = overviewTexts(overview);
+  if (!overview || texts.length === 0) return;
+  const kept = new Set((await getStore().termTranslations.forLanguage(userId, language)).filter(r => r.kind === 'overview').map(r => r.sourceText));
+  if (texts.every(text => kept.has(text))) return;
+  const now = overview.now;
+  const rows: Array<{ kind: 'overview'; sourceText: string; translated: string }> = [];
+  const pair = (from: string[], to: string[]) => from.forEach((text, n) => { if (to[n]?.trim()) rows.push({ kind: 'overview', sourceText: text.trim(), translated: to[n]!.trim() }); });
+  const lists = await translateCardWords(userId, { allergies: now?.allergies ?? [], conditions: now?.conditions ?? [], medications: now?.medications ?? [], notes: now?.notes ?? '' }, language);
+  if (lists && lists !== 'off') {
+    pair(now?.allergies ?? [], lists.allergies); pair(now?.conditions ?? [], lists.conditions); pair(now?.medications ?? [], lists.medications);
+    if (now?.notes) pair([now.notes], [lists.notes]);
+  }
+  if (overview.note) {
+    const note = await translateCardWords(userId, { allergies: [], conditions: [], medications: [], notes: overview.note }, language);
+    if (note && note !== 'off') pair([overview.note], [note.notes]);
+  }
+  if (rows.length > 0) await getStore().termTranslations.put(userId, language, rows, new Date().toISOString());
+}
+
+/** The kept translations of an overview's texts into a language, as the reader's page reads them; nothing is asked of a model here. */
+export async function keptOverview(userId: string, language: string, overview: ShareOverview | null): Promise<Record<string, string>> {
+  const texts = new Set(overviewTexts(overview));
+  if (texts.size === 0) return {};
+  return Object.fromEntries((await getStore().termTranslations.forLanguage(userId, language)).filter(r => r.kind === 'overview' && texts.has(r.sourceText) && r.translated !== r.sourceText).map(r => [r.sourceText, r.translated]));
+}
+
 /** Specialties and test names asked of the model in one call. */
 const TERMS_PER_CALL = 80;
 
@@ -695,6 +890,7 @@ const TERMS_PER_CALL = 80;
  * asked (translation off, or a failure), with the reason in the log.
  */
 export async function translateCardWords(
+  userId: string,
   words: { allergies: string[]; conditions: string[]; medications: string[]; notes: string },
   language: SupportedLanguage,
 ): Promise<{ allergies: string[]; conditions: string[]; medications: string[]; notes: string; missing: number } | 'off' | null> {
@@ -706,6 +902,10 @@ export async function translateCardWords(
   const said = new Map<string, string>();
   let notes = '';
   try {
+    // A line translated before is kept and given again, so asking twice reads the same and only a changed line goes to the model (T-70).
+    const kept = new Map((await getStore().termTranslations.forLanguage(userId, language)).filter(r => r.kind === 'card').map(r => [r.sourceText, r.translated]));
+    for (const item of items) { const k = kept.get(item.name.trim()); if (k) said.set(item.id, k); }
+    if (wantsNotes) notes = kept.get(words.notes.trim()) ?? '';
     const llm = getChatLlm();
     for (let attempt = 0; attempt < 2; attempt++) {
       const todo = items.filter(item => !said.has(item.id));
@@ -720,6 +920,8 @@ export async function translateCardWords(
       }
       if (needNotes && answer.notes && sound(answer.notes, words.notes)) notes = answer.notes.trim();
     }
+    const rows = [...items.filter(item => said.has(item.id)).map(item => ({ kind: 'card' as const, sourceText: item.name.trim(), translated: said.get(item.id)! })), ...(wantsNotes && notes ? [{ kind: 'card' as const, sourceText: words.notes.trim(), translated: notes }] : [])];
+    if (rows.length > 0) await getStore().termTranslations.put(userId, language, rows, new Date().toISOString());
     const back = (list: string[], prefix: string) => list.flatMap((_, n) => { const text = said.get(`${prefix}${n}`); return text ? [text] : []; });
     return {
       allergies: back(words.allergies, 'a'), conditions: back(words.conditions, 'c'), medications: back(words.medications, 'm'), notes,

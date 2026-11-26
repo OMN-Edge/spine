@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Combobox } from './Combobox';
+import { LANGUAGES, languageChoice } from '../i18n';
 import { api, type DetailChange, type DocRef, type DoctorEntry, type LibraryEntry, type Proposal, type TestEntry } from '../api';
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
@@ -241,8 +244,11 @@ function ShareCard({ proposal, state, setState, shell }: {
   const { t, tn } = useI18n();
   const format = useFormat();
   const chat = useChat();
-  const [docs, setDocs] = useState(proposal.documents);
+  const navigate = useNavigate();
+  // In date order, the newest first, as the lists show them; one with no date last (T-70).
+  const [docs, setDocs] = useState(() => [...proposal.documents].sort((a, b) => (b.doc_date ?? '').localeCompare(a.doc_date ?? '')));
   const { titleOf } = useListTitles(docs.map(d => d.id), false);
+  const [language, setLanguage] = useState(proposal.language ?? '');
   const [label, setLabel] = useState(proposal.label ?? '');
   const [days, setDays] = useState(proposal.expires_days);
   const [scans, setScans] = useState(proposal.include_scans);
@@ -257,7 +263,7 @@ function ShareCard({ proposal, state, setState, shell }: {
     try {
       const result = await api.share.create({
         label: label.trim() || undefined, scope: 'document_ids', scope_value: docs.map(d => d.id), expires_days: days,
-        include_scans: scans, require_approval: approval, allow_chat: ask, language: proposal.language,
+        include_scans: scans, require_approval: approval, allow_chat: ask, language: language || null,
       });
       setMade({ url: result.url, expires: format.date(result.expires_at) });
       setState('done');
@@ -299,9 +305,15 @@ function ShareCard({ proposal, state, setState, shell }: {
       </div>
       <label className="flex items-start gap-2"><input type="checkbox" checked={approval} onChange={e => setApproval(e.target.checked)} className="mt-0.5" /><span>{t('Ask me before anyone opens it')}</span></label>
       {approval && !proposal.approval_mail && <p className="text-amber-700">{t('No email is set up on this server, so requests are not emailed. They wait on this page.')}</p>}
-      <label className="flex items-start gap-2"><input type="checkbox" checked={scans} onChange={e => setScans(e.target.checked)} className="mt-0.5" /><span>{t('Include scans of the original pages')}</span></label>
+      <label className="flex items-start gap-2"><input type="checkbox" checked={scans} onChange={e => setScans(e.target.checked)} className="mt-0.5" /><span>{t('With the scans of the pages')}</span></label>
       {scans && <p className="text-amber-700">{t("A scan shows everything on the page, including the patient's ID number and phone, which the extracted details leave out.")}</p>}
-      {chat?.enabled && <label className="flex items-start gap-2"><input type="checkbox" checked={ask} onChange={e => setAsk(e.target.checked)} className="mt-0.5" /><span>{t('Let the recipient ask questions')}</span></label>}
+      {chat?.enabled && <label className="flex items-start gap-2"><input type="checkbox" checked={ask} onChange={e => setAsk(e.target.checked)} className="mt-0.5" /><span>{t('They can ask questions about it')}</span></label>}
+      <Combobox
+        ariaLabel={t('They read in')} value={language} onChange={setLanguage} className={field}
+        options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code) }))]}
+      />
+      {/* A note for the reader, their name, what they take now, the pages kept: the whole form, with these documents chosen. */}
+      <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: docs.map(d => d.id), language, label: label.trim() || undefined } })} className="text-brand-600 hover:underline">{t('More choices')}</button>
     </div>
   );
 

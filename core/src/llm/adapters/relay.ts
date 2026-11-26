@@ -77,7 +77,7 @@ export async function postToRelay(endpoint: string, path: string, body: unknown,
   if (!token) throw new LlmConfigError('this device has no pass for the model service');
   const res = await (hooks.fetchImpl ?? fetch)(`https://${endpoint}${path}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(readsHeader(meta.reads) ? { 'x-spine-reads': readsHeader(meta.reads)! } : {}) },
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(readsHeader(meta.reads) ? { 'x-spine-reads': readsHeader(meta.reads)! } : {}), ...(meta.receipt ? { 'x-spine-salt': meta.receipt.salt } : {}) },
     body: JSON.stringify(body),
     signal,
   }).catch((err: unknown) => {
@@ -170,7 +170,9 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
       const maxTokens = options?.configurable?.maxTokens;
       const res = await postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)), ...(maxTokens ? { max_tokens: Math.max(256, Math.floor(maxTokens)) } : {}) }, options?.signal, options?.configurable);
-      return (await answerOf<{ result: unknown }>(res, options?.signal)).result;
+      const { result, receipt } = await answerOf<{ result: unknown; receipt?: unknown }>(res, options?.signal);
+      if (receipt !== undefined) options?.configurable?.receipt?.take(receipt, result);
+      return result;
     });
   }
   return clients;

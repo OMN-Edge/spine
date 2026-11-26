@@ -52,6 +52,7 @@ export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { 
       )}
       {(notice.matches_open ?? 0) > 0 && <MatchQuestions uploadId={notice.upload_id} />}
       {notice.tests_new.length > 0 && <p className="mt-1 text-xs text-gray-600">{t('New tests, in no other document:')} {notice.tests_new.slice(0, 8).join(', ')}{notice.tests_new.length > 8 ? '…' : ''}</p>}
+      {(notice.tests_joined?.length ?? 0) > 0 && <p className="mt-1 text-xs text-gray-600">{t('Shown as one test, as they have one name and unit:')} {notice.tests_joined!.slice(0, 8).join(', ')}. {t('You can separate them on the test’s page in Trends.')}</p>}
       {notice.grouping_pending && <ConfirmGrouping uploadId={notice.upload_id} onLeave={onLeave} />}
       {notice.unread_pages > 0 && <p className="mt-1 text-xs text-amber-700">{tn(notice.unread_pages, '{n} page has no text that could be read.', '{n} pages have no text that could be read.')}</p>}
       {unread > 0 && (
@@ -123,6 +124,7 @@ const REASONS: Record<string, string> = {
   legal_suffix: msg('They differ only in a company suffix (SRL, SA…).'),
   contained: msg('One name is inside the other; it may be the same place or a branch.'),
   spelling: msg('They are spelled almost the same.'),
+  synonym: msg('These are two names of one common test; a unit or a sample can still make them two.'),
   prefix: msg('One begins with the other.'),
 };
 

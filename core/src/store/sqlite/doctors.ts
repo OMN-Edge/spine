@@ -77,6 +77,12 @@ export function doctorRepository(db: Database): DoctorRepository {
   const removeDoctor = db.prepare('DELETE FROM doctors WHERE id = ? AND user_id = ?');
   const linked = db.prepare('SELECT 1 FROM document_doctors WHERE doctor_id = ? AND user_id = ? LIMIT 1');
 
+  const unlinkDoctor = db.prepare('DELETE FROM document_doctors WHERE doctor_id = ? AND user_id = ?');
+  const removeNamedTx = db.transaction((uid: string, id: string): boolean => {
+    if (!find.get(id, uid)) return false;
+    unlinkDoctor.run(id, uid);
+    return removeDoctor.run(id, uid).changes === 1;
+  });
   const mergeTx = db.transaction((uid: string, fromId: string, intoId: string) => {
     repoint.run(intoId, fromId, uid);
     dropLinks.run(fromId, uid); // what could not move would have duplicated an existing link
@@ -216,10 +222,10 @@ export function doctorRepository(db: Database): DoctorRepository {
       return true;
     },
 
-    async remove(userId, id) {
+    async remove(userId, id, options = {}) {
       const uid = owner(userId);
-      if (linked.get(id, uid)) return false;
-      return removeDoctor.run(id, uid).changes === 1;
+      if (!options.evenIfNamed) return linked.get(id, uid) ? false : removeDoctor.run(id, uid).changes === 1;
+      return removeNamedTx(uid, id);
     },
   };
 }

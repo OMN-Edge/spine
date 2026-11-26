@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import ListTranslationNote from '../components/ListTranslationNote';
 import { api, type Document, type UploadSummary } from '../api';
 import { awaitsReading } from '../processing';
 import { useOnDataChanged } from '../dataChanged';
@@ -88,7 +89,7 @@ export default function Timeline() {
   useEffect(() => { setLimit(PAGE); }, [filter, zoom]);
   const ordered = shownYears.flatMap(year => byYear[year]);
   const drawn = new Set(ordered.slice(0, limit).map(d => d.id));
-  const { titleOf, summaryOf } = useListTitles(ordered.slice(0, limit).map(d => d.id));
+  const { titleOf, summaryOf, translating, stopped } = useListTitles(ordered.slice(0, limit).map(d => d.id));
   const showMore = useCallback(() => setLimit(n => n + PAGE), []);
   const endRef = useMore(showMore, ordered.length > limit);
 
@@ -160,6 +161,7 @@ export default function Timeline() {
         </div>
       ) : (
         <div className="space-y-8">
+          <ListTranslationNote translating={translating} stopped={stopped} className="-mb-4" />
           {years.length > 1 && (
             <div className="flex gap-1 overflow-x-auto sm:flex-wrap sm:overflow-visible" role="group" aria-label={t('Year')}>
               {['', ...years.filter(y => y)].map(y => (

@@ -7,6 +7,8 @@ import { LLM_TASKS, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.
 import { LlmBlockedError } from 'spine-core/llm/types.js';
 import type { Embedder } from 'spine-core/embedding/types.js';
 import { EMBED_PATH, TASK_PATH, embedRequest, taskRequest, type StreamLine } from 'spine-core/relay/protocol.js';
+import { RECEIPT_TASKS, SALT, receiptMessage, requestOf, saltedDigest, type Receipt } from 'spine-core/relay/receipt.js';
+import type { ReceiptSigner } from './receipt-key.js';
 import type { RelayGate } from '../plans/gate.js';
 import type { RelayTask } from 'spine-core/billing/plans.js';
 import { CHECK_PATH, OPERATOR_PASS, verifyToken } from './token.js';
@@ -46,6 +48,8 @@ export interface RelayConfig {
   maxBodyBytes: number;
   /** The largest request a share's pass may send (default 512 KiB): a recipient's question or translation is small, and a count of calls is no bound on cost while their size is free (SECURITY.md S-49). */
   maxShareBodyBytes?: number;
+  /** The most a list's translation (`titles`) may send; `TITLES_BYTES` when not given. */
+  maxTitlesBodyBytes?: number;
   /** The clients for a model id (the default when undefined), or null when that model is not offered. */
   clients: (model: string | undefined) => TaskClients | null;
   embedder: () => Embedder;
@@ -56,6 +60,8 @@ export interface RelayConfig {
   operator?: (input: Record<string, unknown> | null) => Promise<Record<string, unknown>>;
   /** The model a call is made with, given the one the device named (null: none): the one chosen on the admin page stands for the environment's default. Its price is the call's price. */
   modelUsed?: (named: string | null) => string | null;
+  /** The key the receipts of translations are signed with (SECURITY.md M-56); without it a translation is answered with no receipt, as before. */
+  receipts?: ReceiptSigner;
   log?: (line: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -67,6 +73,8 @@ const DEMO_TOTAL = 'demo:*';
 const DEMO_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'grouping', 'summary']);
 
 /** What a recipient's browser asks the relay for: translations, questions (the agent and the plain answer) and the search's embeddings. */
+/** The most a `titles` call may send: the translation prompt with a title and a summary, or a batch of a list's names, with room to spare. */
+export const TITLES_BYTES = 24 * 1024;
 const SHARE_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['translation', 'chat', 'agent', 'embed']);
 
 export function createRelay(config: RelayConfig) {
@@ -145,7 +153,22 @@ export function createRelay(config: RelayConfig) {
   const usageFields = (u?: ModelUsage) => (u ? { tokens_in: u.inputTokens, tokens_out: u.outputTokens, ...(u.finish ? { finish: u.finish } : {}) } : {});
 
   /** Each runner answers whether the call succeeded, which is when it is charged to the plan. */
-  async function runTask(task: LlmTask, req: IncomingMessage, res: ServerResponse, payload: Buffer, started: number, used: Used): Promise<boolean> {
+  /**
+   * The receipt for a translation's answer (SECURITY.md M-56): signed over the request as received and the result as sent, each digest salted
+   * with the device's `x-spine-salt`. None without a salt, for another task, or with no key.
+   */
+  async function receiptFor(task: LlmTask, req: IncomingMessage, subject: string, model: string | undefined, messages: Array<{ type: string; data: { content: unknown } }>, result: unknown): Promise<Receipt | null> {
+    const salt = String(req.headers['x-spine-salt'] ?? '');
+    if (!config.receipts || !(RECEIPT_TASKS as readonly string[]).includes(task) || !SALT.test(salt)) return null;
+    const request = requestOf(task, model, messages.map(m => ({ type: m.type, content: m.data.content })));
+    const signed = {
+      v: 1 as const, key: config.receipts.keyId, task: task as Receipt['task'], model: request.model, answered: (config.modelUsed ?? (m => m))(model ?? null), subject,
+      at: now(), request: await saltedDigest(salt, request), result: await saltedDigest(salt, result),
+    };
+    return { ...signed, sig: config.receipts.sign(receiptMessage(signed)) };
+  }
+
+  async function runTask(task: LlmTask, req: IncomingMessage, res: ServerResponse, payload: Buffer, started: number, used: Used, subject: string): Promise<boolean> {
     const parsed = taskRequest.safeParse(safeJson(payload));
     if (!parsed.success) { reply(res, 400, 'not a request this service understands'); return false; }
     const { model, messages, tools, stream, max_tokens } = parsed.data;
@@ -161,7 +184,8 @@ export function createRelay(config: RelayConfig) {
       if (task !== 'agent') {
         const done = holdOpen(res);
         const result = await clients[task].invoke(history, { signal: abort.signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; }, ...(max_tokens ? { maxTokens: max_tokens } : {}) } }).finally(done);
-        answer(res, { result });
+        const receipt = await receiptFor(task, req, subject, model, messages, result);
+        answer(res, receipt ? { result, receipt } : { result });
         log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
         return true;
       }
@@ -253,7 +277,7 @@ export function createRelay(config: RelayConfig) {
     res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
     res.setHeader('referrer-policy', 'no-referrer');
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'authorization, content-type, x-spine-work, x-spine-pages, x-spine-reads', 'access-control-max-age': '600' });
+      res.writeHead(204, { 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'authorization, content-type, x-spine-work, x-spine-pages, x-spine-reads, x-spine-salt', 'access-control-max-age': '600' });
       return void res.end();
     }
     if (req.method === 'GET' && req.url === '/healthz') return reply(res, 200, 'ok');
@@ -285,6 +309,8 @@ export function createRelay(config: RelayConfig) {
     // A request over what this kind of pass needs is turned away before it is counted, when its length is known.
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > bodyLimit(who.userId)) return refuse(413, 'too large', 'too_large');
+    // A list's translation is not counted as translated pages, so it is held to what a list needs: a title and a summary, or a batch of names.
+    if (relayTask === 'titles' && !(Number.isFinite(declared) && declared <= (config.maxTitlesBodyBytes ?? TITLES_BYTES))) return refuse(413, 'too large for a list’s translation', 'too_large');
     // With plans on, an account's own calls are limited by what its plan gives (the pages, then the hidden ceiling in euros of what the model cost: plans/gate.ts), not by
     // a count of calls: the small calls around reading are not pages, and a big zip used the day's count with the plan's pages left. A share link and a demo have no plan, so
     // their daily counts stay.
@@ -307,7 +333,7 @@ export function createRelay(config: RelayConfig) {
     // What was written back, for the estimate of what the call cost (the relay keeps no content, so a count of bytes is what it has).
     const wrote = req.socket.bytesWritten;
     const used: Used = {};
-    const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started, used);
+    const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started, used, who.userId);
     if (ok) await config.gate?.settle(who.userId, relayTask, payload.length, { ...call, outBytes: req.socket.bytesWritten - wrote, model: (config.modelUsed ?? (m => m))(modelOf(payload)), usage: used.usage ? { inputTokens: used.usage.inputTokens, outputTokens: used.usage.outputTokens } : undefined }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
   };
 }

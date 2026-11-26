@@ -32,7 +32,7 @@ function MergeTest({ canonical, others }: { canonical: string; others: TrendName
     <div className="bg-white border border-gray-200 rounded-lg p-4 mt-4">
       <h2 className="font-medium text-gray-900 mb-1 text-sm">{t('Same test under another name?')}</h2>
       <p className="text-xs text-gray-500 mb-3">
-        {t('Labs name a test differently. Choose the one this should be counted with: these values move there, and a later document that uses this name is filed there too. To split them again, edit the values in their documents.')}
+        {t('Labs name a test differently. Choose the one this should be counted with: these values move there, and a later document that uses this name is filed there too. You can separate them again from that test.')}
       </p>
       <div className="flex gap-2">
         <Combobox
@@ -46,20 +46,50 @@ function MergeTest({ canonical, others }: { canonical: string; others: TrendName
   );
 }
 
+/** The tests joined into this one, each with "Separate", which files its values under it again (a join is never final). */
+function Joined({ canonical, joined, label, onSeparated }: { canonical: string; joined: NonNullable<TrendSeries['joined']>; label: (text: string) => string; onSeparated: () => void }) {
+  const { t, tn } = useI18n();
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  if (joined.length === 0) return null;
+  const separate = async (part: string) => {
+    setBusy(part); setError('');
+    try { await api.trends.separate(canonical, part); onSeparated(); }
+    catch (err) { setError(err instanceof Error ? err.message : t('Could not separate')); }
+    finally { setBusy(''); }
+  };
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg p-4 mt-4">
+      <h2 className="font-medium text-gray-900 mb-1 text-sm">{t('Shown together')}</h2>
+      <p className="text-xs text-gray-500 mb-3">{t('These were joined with this test. If one is a different test, separate it: its values go back to their own row.')}</p>
+      <ul className="space-y-2">
+        {joined.map(j => (
+          <li key={j.canonical} className="flex items-center justify-between gap-3 text-sm">
+            <span className="text-gray-800">{label(j.name)} <span className="text-gray-500">· {tn(j.count, '{n} value', '{n} values')}</span></span>
+            <button type="button" onClick={() => void separate(j.canonical)} disabled={!!busy} className="shrink-0 text-sm text-brand-600 hover:underline disabled:opacity-50">{t('Separate')}</button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="text-sm text-red-600 mt-2" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function Series({ canonical, others }: { canonical: string; others: TrendName[] }) {
   const { t } = useI18n();
   const names = useTerms();
   const [series, setSeries] = useState<TrendSeries | null>(null);
   const [error, setError] = useState('');
 
+  const [loads, setLoads] = useState(0);
   useEffect(() => {
     setSeries(null); setError('');
     api.trends.series(canonical).then(setSeries).catch(err => setError(err instanceof Error ? err.message : t('Could not load')));
-  }, [canonical]);
+  }, [canonical, loads]);
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
   if (!series) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
-  return <SeriesBody series={series} documentHref={id => `/documents/${id}`} after={<MergeTest canonical={canonical} others={others} />} label={names.test} />;
+  return <SeriesBody series={series} documentHref={id => `/documents/${id}`} after={<><Joined canonical={canonical} joined={series.joined ?? []} label={names.test} onSeparated={() => setLoads(n => n + 1)} /><MergeTest canonical={canonical} others={others} /></>} label={names.test} />;
 }
 
 export default function Trends() {
@@ -89,13 +119,17 @@ export default function Trends() {
               <div className="text-center py-16 text-gray-500">
                 <p className="text-lg mb-2">{t('No measurements yet')}</p>
                 <p className="text-sm">{t('They appear when a lab result or a note with vitals is read.')}</p>
+                <Link to="/upload" className="inline-block mt-4 text-sm text-brand-700 underline">{t('Add a document')}</Link>
               </div>
             ) : (
               <>
                 <GuideTip tip="tip.results" topic="results">
                   {t('Each test here is drawn from every document that has it. Labs sometimes name the same test differently: open it and choose the name it should be counted with.')}
                 </GuideTip>
-                <TestList names={names} hrefFor={canonical => `/trends?name=${encodeURIComponent(canonical)}`} label={wording.test} />
+                <TestList
+                  names={names} hrefFor={canonical => `/trends?name=${encodeURIComponent(canonical)}`} label={wording.test}
+                  onJoin={(from, into) => { void api.trends.merge(from.canonical, into.canonical).then(() => api.trends.names()).then(setNames).catch(() => undefined); }}
+                />
               </>
             )}
         </>

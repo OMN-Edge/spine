@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../i18n';
+import { useFormat } from '../format';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { openPart, sharePassCheck } from '../core/share/keys';
 import { DETAIL_LABELS } from '../detailLabels';
-import { CARD_LABELS, normaliseCard, cardIsEmpty, type CardContent } from 'spine-core/emergency';
+import { CARD_LABELS, cardDirection, normaliseCard, cardIsEmpty, type CardContent } from 'spine-core/emergency';
+import { isSupportedLanguage } from 'spine-core/languages';
+import { languageName } from '../i18n/useTranslation';
 
 const keyName = (id: string) => `spine-card-key:${id}`;
 
@@ -20,6 +23,33 @@ function keyFor(id: string): string | null {
   try { return sessionStorage.getItem(keyName(id)); } catch { return null; }
 }
 
+/** A card's half: what it says in one language, with that language's own headings. */
+export interface CardHalf { language: string; heading: { allergies: string; medicines: string; conditions: string; notes: string } | null; allergies: string[]; medications: string[]; conditions: string[]; notes: string; original: boolean }
+
+/**
+ * The card's two halves in the order its reader needs them: the half in the reader's language first, where the card has one, else the card as
+ * written (T-53). A card with no second language has one half. The first half's headings are its own language's where they are known, else the page's.
+ */
+export function cardHalves(card: CardContent, readerLanguage: string): CardHalf[] {
+  const original: CardHalf = {
+    language: card.language, heading: isSupportedLanguage(card.language) ? CARD_LABELS[card.language] : null,
+    allergies: card.allergies, medications: card.medications, conditions: card.conditions, notes: card.notes, original: true,
+  };
+  if (!card.second) return [original];
+  const second: CardHalf = { language: card.second.language, heading: CARD_LABELS[card.second.language], allergies: card.second.allergies, medications: card.second.medications, conditions: card.second.conditions, notes: card.second.notes, original: false };
+  return card.second.language === readerLanguage && card.language !== readerLanguage ? [second, original] : [original, second];
+}
+
+/** The age on a day, from a whole birth date (YYYY-MM-DD); null for a year alone or a date that is not one (T-55). */
+export function ageOn(born: string, today: Date = new Date()): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(born.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const age = today.getUTCFullYear() - y - (today.getUTCMonth() + 1 < mo || (today.getUTCMonth() + 1 === mo && today.getUTCDate() < d) ? 1 : 0);
+  return age >= 0 && age < 130 ? age : null;
+}
+
 /** Only what a phone can dial: digits, a leading plus and the usual separators. */
 const dialable = (phone: string) => (/^\+?[\d\s().-]{3,40}$/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, '')}` : null);
 
@@ -29,7 +59,8 @@ const dialable = (phone: string) => (/^\+?[\d\s().-]{3,40}$/.test(phone) ? `tel:
  * server know it was opened (a count and a country, for the owner). Nothing here is medical advice.
  */
 export default function CardView({ id }: { id: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const format = useFormat();
   const [card, setCard] = useState<CardContent | null>(null);
   const [state, setState] = useState<'loading' | 'gone' | 'locked'>('loading');
 
@@ -53,10 +84,11 @@ export default function CardView({ id }: { id: string }) {
     return () => { live = false; };
   }, [id]);
 
-  const section = (label: string, items: string[]) => items.length === 0 ? null : (
-    <section>
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</h2>
-      <ul className="mt-1 text-gray-900 space-y-0.5">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
+  // Allergies in the red the paper uses, to the eye first (T-55).
+  const section = (label: string, items: string[], alert = false) => items.length === 0 ? null : (
+    <section className={alert ? 'border-l-4 border-red-700 pl-3' : undefined}>
+      <h2 className={`text-xs font-semibold uppercase tracking-wide ${alert ? 'text-red-700' : 'text-gray-500'}`}>{label}</h2>
+      <ul className={`mt-1 space-y-0.5 ${alert ? 'font-semibold text-red-700' : 'text-gray-900'}`}>{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
     </section>
   );
 
@@ -76,12 +108,28 @@ export default function CardView({ id }: { id: string }) {
             <header>
               <p className="text-xs font-semibold uppercase tracking-wide text-red-600">{t('Emergency card')}</p>
               <h1 className="font-display text-2xl font-normal text-gray-900">{card.name || t('Name not given')}</h1>
-              <p className="text-sm text-gray-600">{[card.born && `${t('Born')} ${card.born}`, card.blood_type && `${t('Blood type')} ${card.blood_type}`].filter(Boolean).join(' · ')}</p>
+              <p className="text-sm text-gray-600">{[card.born && `${t('Born')} ${/^\d{4}-\d{2}-\d{2}$/.test(card.born) ? format.date(card.born) : card.born}${ageOn(card.born) !== null ? ` (${ageOn(card.born)})` : ''}`, card.blood_type && `${t('Blood type')} ${card.blood_type}`].filter(Boolean).join(' · ')}</p>
+              {card.checked_on && <p className="mt-1 text-xs text-gray-500">{t('Checked by its owner on {date}', { date: format.date(card.checked_on) })}</p>}
             </header>
             {cardIsEmpty(card) && <p className="text-gray-500">{t('Nothing is written on this card.')}</p>}
-            {section(t('Allergies'), card.allergies)}
-            {section(t('Medications'), card.medications)}
-            {section(t('Conditions'), card.conditions)}
+            {(() => {
+              const halves = cardHalves(card, lang);
+              return halves.map((half, n) => {
+                // One half reads under the page's headings; of two, each under its own language's, so a half reads whole in one language.
+                const words = (halves.length > 1 || !half.original) && half.heading ? half.heading : { allergies: t('Allergies'), medicines: t('Medications'), conditions: t('Conditions'), notes: t('Notes') };
+                // Named only where there are two: "In Romanian (Română)", "In English, as written".
+                const name = half.language ? `${languageName(half.language, lang)}${languageName(half.language, half.language) !== languageName(half.language, lang) ? ` (${languageName(half.language, half.language)})` : ''}` : '';
+                return (
+                  <div key={half.original ? 'original' : 'second'} lang={half.language || undefined} dir={half.original ? undefined : cardDirection(half.language)} className={`space-y-4 ${n > 0 ? 'border-t border-gray-200 pt-4' : ''}`} data-testid={half.original ? undefined : 'second-language'}>
+                    {halves.length > 1 && <p lang={lang} dir="auto" className="text-xs text-gray-500">{half.original ? (name ? t('In {language}, as written', { language: name }) : t('As written')) : t('In {language}', { language: name })}</p>}
+                    {section(words.allergies, half.allergies, true)}
+                    {section(words.medicines, half.medications)}
+                    {section(words.conditions, half.conditions)}
+                    {half.notes && <section><h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{words.notes}</h2><p className="mt-1 text-gray-900 whitespace-pre-wrap">{half.notes}</p></section>}
+                  </div>
+                );
+              });
+            })()}
             {card.contacts.length > 0 && (
               <section>
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{t('Emergency contacts')}</h2>
@@ -97,22 +145,10 @@ export default function CardView({ id }: { id: string }) {
               <section>
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{t('Identification')}</h2>
                 <ul className="mt-1 space-y-0.5 text-gray-900">
-                  {card.details.map((d, i) => <li key={i}>{d.kind === 'other' ? d.label || t('Something else') : t(DETAIL_LABELS[d.kind])}: <span className="font-mono">{d.value}</span></li>)}
+                  {card.details.map((d, i) => <li key={i}>{d.kind === 'other' ? d.label || t('Something else') : t(DETAIL_LABELS[d.kind])}: {d.value}</li>)}
                 </ul>
               </section>
             )}
-            {card.second && (() => {
-              // The same card in a second language, with its own headings (they are fixed in `CARD_LABELS`, not the page's), so a reader of that language reads it as written for them.
-              const L = CARD_LABELS[card.second.language];
-              const block = (title: string, list: string[]) => list.length > 0 && <section key={title}><h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</h2><ul className="mt-1 space-y-0.5 text-gray-900">{list.map(item => <li key={item}>{item}</li>)}</ul></section>;
-              return (
-                <div lang={card.second.language} className="border-t border-gray-200 pt-4 space-y-4" data-testid="second-language">
-                  {block(L.allergies, card.second.allergies)}{block(L.medicines, card.second.medications)}{block(L.conditions, card.second.conditions)}
-                  {card.second.notes && <section><h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{L.notes}</h2><p className="mt-1 text-gray-900 whitespace-pre-wrap">{card.second.notes}</p></section>}
-                </div>
-              );
-            })()}
-            {card.notes && <section><h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{t('Notes')}</h2><p className="mt-1 text-gray-900 whitespace-pre-wrap">{card.notes}</p></section>}
             <p className="text-xs text-gray-500 border-t border-gray-100 pt-3">{t('The owner of this card wrote it. Check what it says with them, or with a doctor, before you rely on it.')}</p>
           </article>
         )}

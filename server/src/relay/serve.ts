@@ -6,6 +6,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { billingOn } from '../billing/config.js';
 import { createRelayGate } from '../plans/gate.js';
 import { createRelay } from './relay.js';
+import { receiptSigner } from './receipt-key.js';
 import { MIN_SECRET_LENGTH } from './token.js';
 import { isProvider, resolveModel, storedModels } from './ai-models.js';
 import { checkProvider } from './provider-check.js';
@@ -44,7 +45,7 @@ export function serverSecretsHeld(env: NodeJS.ProcessEnv = process.env): string[
   return SERVER_ONLY_SECRETS.filter(name => (env[name] ?? '').trim() !== '');
 }
 
-export function serveRelay(): void {
+export async function serveRelay(): Promise<void> {
   const need = (name: string): string => {
     const v = (process.env[name] ?? '').trim();
     if (!v) throw new Error(`${name} is required`);
@@ -102,8 +103,14 @@ export function serveRelay(): void {
   // database, or a networked adapter, counts across restarts and instances.
   const usage = getAccountsStore().usage;
 
+  // The key the receipts of translations are signed with (SECURITY.md M-56): optional; without it a reader's translation is not kept.
+  const receiptKey = (process.env.SPINE_RELAY_RECEIPT_KEY ?? '').trim();
+  const receipts = receiptKey ? await receiptSigner(receiptKey) : undefined;
+  if (receipts) console.log(JSON.stringify({ time: new Date().toISOString(), event: 'relay signs the receipts of translations', key: receipts.keyId, public_key: receipts.publicKey }));
+
   const handle = createRelay({
     secret,
+    receipts,
     allowedOrigin: need('SPINE_RELAY_ORIGIN'),
     // The demo's calls (SECURITY.md M-39): only the Spine server's SPINE_DEMO_UPLOADS=on gives a pass for them; its two counts bound what they cost.
     ...allowances,

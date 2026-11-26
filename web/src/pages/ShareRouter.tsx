@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import PublicShareView from './PublicShareView';
 import CardView from './CardView';
+import { useReaderPages } from '../i18n';
 
 /**
  * `/share/:id` is the address of both a share and an emergency card, so no part of the front (the proxy's rules for shared addresses, the
@@ -9,6 +10,8 @@ import CardView from './CardView';
  */
 export default function ShareRouter() {
   const { id } = useParams();
+  // A share's and a card's pages are written in the reader's languages too, Italian and Spanish beyond the four (T-64).
+  useReaderPages();
   const [kind, setKind] = useState<'share' | 'card' | null>(null);
   useEffect(() => {
     if (!id) return;
