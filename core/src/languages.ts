@@ -26,6 +26,12 @@ export const isReaderLanguage = (value: unknown): value is ReaderLanguage =>
   typeof value === 'string' && (READER_LANGUAGES as readonly string[]).includes(value);
 
 /** Each language's name in English, as the model is told it. */
+/**
+ * Each language's name in itself, written down rather than asked of the browser: a browser's language data can lack one (the render's Chrome named
+ * Albanian only in English), and a list of languages to choose from should read the same everywhere.
+ */
+export const OWN_LANGUAGE_NAMES: Record<SupportedLanguage, string> = { en: "English", ro: "Română", fr: "Français", de: "Deutsch", it: "Italiano", es: "Español", pt: "Português", nl: "Nederlands", pl: "Polski", cs: "Čeština", sk: "Slovenčina", hu: "Magyar", bg: "Български", el: "Ελληνικά", hr: "Hrvatski", sl: "Slovenščina", sr: "Српски", bs: "Bosanski", mk: "Македонски", sq: "Shqip", uk: "Українська", ru: "Русский", tr: "Türkçe", sv: "Svenska", da: "Dansk", nb: "Norsk bokmål", fi: "Suomi", et: "Eesti", lv: "Latviešu", lt: "Lietuvių", ca: "Català", ar: "العربية", he: "עברית", fa: "فارسی", hi: "हिन्दी", bn: "বাংলা", ur: "اردو", zh: "中文", ja: "日本語", ko: "한국어", vi: "Tiếng Việt", th: "ไทย", id: "Indonesia", ms: "Melayu", sw: "Kiswahili" };
+
 export const LANGUAGE_NAMES: Record<SupportedLanguage, string> = {
   en: 'English', ro: 'Romanian', fr: 'French', de: 'German',
   it: 'Italian', es: 'Spanish', pt: 'Portuguese', nl: 'Dutch', pl: 'Polish', cs: 'Czech', sk: 'Slovak', hu: 'Hungarian', bg: 'Bulgarian',

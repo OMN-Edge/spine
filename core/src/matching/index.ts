@@ -187,3 +187,55 @@ export async function testsIntroduced(userId: string, file: { grouping_confirmed
     .map(([canonical, h]) => ({ canonical, name: h.name, count: h.count, units: [...h.units].slice(0, 5) }));
   return { introduced, together };
 }
+
+/**
+ * Pairs of tests printed on one paper in the same unit: never one test (systolic and diastolic pressure are both "TA", in mmHg, on every sheet), so the
+ * list never asks whether they are, however alike they are named. Each pair is its two canonical names.
+ */
+export async function testsOnOnePaper(userId: string): Promise<Array<[string, string]>> {
+  const store = getStore();
+  const byUnit = new Map<string, string[]>();
+  for (const n of await store.measurements.names(userId)) {
+    const key = unitKey(n.unit) ?? '';
+    byUnit.set(key, [...(byUnit.get(key) ?? []), n.canonical]);
+  }
+  const out: Array<[string, string]> = [];
+  for (const group of byUnit.values()) {
+    if (group.length < 2) continue;
+    const docs = await Promise.all(group.map(async c => new Set((await store.measurements.series(userId, c)).map(p => p.document_id))));
+    for (let i = 0; i < group.length; i++) {
+      for (let k = i + 1; k < group.length; k++) if ([...docs[i]!].some(id => docs[k]!.has(id))) out.push([group[i]!, group[k]!]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Two tests of the whole archive that may be one, for the Trends list, where their two rows are: the same pairs the upload's questions
+ * ask about (a synonym, a spelling), less those the owner answered, those already shown under one name, and those that sit side by side in
+ * one document (two tests). Answered with the merge route or `/api/match-decisions` (`test:<pair>`), as an upload's questions are.
+ */
+export async function sameTestQuestions(userId: string): Promise<Array<{ id: string; a: string; b: string }>> {
+  const store = getStore();
+  const names = await store.measurements.names(userId);
+  const decided = await store.matchDecisions.list(userId, 'test');
+  const documentsOf = new Map<string, Set<string>>();
+  const docsOf = async (canonical: string) => {
+    let held = documentsOf.get(canonical);
+    if (!held) { held = new Set((await store.measurements.series(userId, canonical)).map(p => p.document_id)); documentsOf.set(canonical, held); }
+    return held;
+  };
+  const out: Array<{ id: string; a: string; b: string }> = [];
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const [a, b] = [names[i], names[j]];
+      const key = pairKey(a.canonical, b.canonical);
+      if (decided.has(key) || a.name.trim().toLowerCase() === b.name.trim().toLowerCase()) continue;
+      if (!nameSuggestion('test', a.canonical, b.canonical)) continue;
+      const [inA, inB] = [await docsOf(a.canonical), await docsOf(b.canonical)];
+      if ([...inA].some(id => inB.has(id))) continue;
+      out.push({ id: `test:${key}`, a: a.canonical, b: b.canonical });
+    }
+  }
+  return out;
+}

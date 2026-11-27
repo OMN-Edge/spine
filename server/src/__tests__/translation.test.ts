@@ -579,6 +579,51 @@ describe('one heading, one name', () => {
   });
 });
 
+describe('one heading, one name, when what follows it differs', () => {
+  /** Two papers under one printed heading, each with its own subject, and a model that names the heading differently each time. */
+  async function twoUnderOneHeading() {
+    const me = await solo();
+    const first = await romanian(me);
+    const second = await romanian(me);
+    await getStore().documents.update(me, first.id, { title: 'BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană' });
+    await getStore().documents.update(me, second.id, { title: 'Buletin de analize medicale: Profil lipidic' });
+    const names = ['Medical test report', 'MEDICAL LABORATORY REPORT'];
+    let n = 0;
+    answer = bundle => ({ ...mark(bundle), title: bundle.title ? `${names[n++ % 2]}: ${bundle.title.split(':')[1].trim()} (en)` : null });
+    return { me, first, second };
+  }
+  const titleOf = (d: Awaited<ReturnType<typeof translateDocument>>) => { if (!d || d === 'not_found') throw new Error('expected a translation'); return d.title; };
+
+  it('gives the second paper the heading the first one was given, and its own subject', async () => {
+    const { me, first, second } = await twoUnderOneHeading();
+    expect(titleOf(await translateDocument(me, first.id, 'en'))).toBe('Medical test report: Funcție tiroidiană (en)');
+    expect(titleOf(await translateDocument(me, second.id, 'en'))).toBe('Medical test report: Profil lipidic (en)');
+  });
+
+  it('gives two papers translated at the same time one heading', async () => {
+    const { me, first, second } = await twoUnderOneHeading();
+    const [one, two] = await Promise.all([translateDocument(me, first.id, 'en'), translateDocument(me, second.id, 'en')]);
+    expect(titleOf(one)?.split(':')[0]).toBe(titleOf(two)?.split(':')[0]);
+  });
+});
+
+describe('a heading the model left as printed', () => {
+  it('is not kept, so the next paper under it does not start in the paper’s language and end in the reader’s', async () => {
+    const me = await solo();
+    const first = await romanian(me);
+    const second = await romanian(me);
+    await getStore().documents.update(me, first.id, { title: 'Buletin de analize: hematologie' });
+    await getStore().documents.update(me, second.id, { title: 'Buletin de analize: profil lipidic' });
+    // The first time the heading comes back untranslated, the second time translated.
+    const headings = ['Buletin de analize', 'Analysis report'];
+    let n = 0;
+    answer = bundle => ({ ...mark(bundle), title: bundle.title ? `${headings[n++ % 2]}: ${bundle.title.split(':')[1].trim()} (en)` : null });
+    const titleOf = (d: Awaited<ReturnType<typeof translateDocument>>) => { if (!d || d === 'not_found') throw new Error('expected a translation'); return d.title; };
+    await translateDocument(me, first.id, 'en');
+    expect(titleOf(await translateDocument(me, second.id, 'en'))).toBe('Analysis report: profil lipidic (en)');
+  });
+});
+
 describe('titles of the owner’s documents in a language (the chat’s sources)', () => {
   const titles = (ids: string[], lang = 'en', who = cookie) =>
     app.inject({ method: 'GET', url: `/api/translations/titles?lang=${lang}&ids=${ids.join(',')}`, headers: { cookie: who } });
@@ -756,6 +801,19 @@ describe('specialties and test names in a language (the doctors and the trends)'
     await vi.waitFor(async () => expect((await names()).json().specialties[`chirurg-nou-${tag}`]).toBe(`EN[chirurg-nou-${tag}]`));
   });
 
+  it('translates a reminder’s words as a sentence (where a field’s value goes), and a share is never given them', async () => {
+    const tag = uuidv4().slice(0, 8);
+    const d = await romanian();
+    const words = `Control la endocrinolog peste 3 luni ${tag}`;
+    await getStore().reminders.propose(OWNER_ID, d.id, [{ id: uuidv4(), text: words, dueOn: '2027-03-01', sourcePage: 1 }], '2026-12-01T00:00:00Z');
+    calls.length = 0;
+    await names();
+    await vi.waitFor(async () => expect((await names()).json().reminders[words]).toBe(`EN[${words}]`));
+    const asked = calls.find(c => c.bundle.fields.some(f => f.value === words));
+    expect(asked).toBeDefined();
+    expect(JSON.stringify(asked!.bundle.measurements)).not.toContain(words);
+  });
+
   it('translates the words the owner wrote, a tag and an episode title, as terms too, and never a tag the app made', async () => {
     const tag = uuidv4().slice(0, 8);
     const d = await romanian();
@@ -808,7 +866,7 @@ describe('specialties and test names in a language (the doctors and the trends)'
     process.env.SPINE_TRANSLATION = 'on';
 
     const stranger = await createTestUser('names-stranger@spine.test');
-    expect(await keptTerms(stranger.id, 'en')).toEqual({ specialties: {}, tests: {}, tags: {}, episodes: {}, pending: false });
+    expect(await keptTerms(stranger.id, 'en')).toEqual({ specialties: {}, tests: {}, tags: {}, episodes: {}, reminders: {}, pending: false });
     expect((await names('xx')).json()).toEqual({ specialties: {}, tests: {}, tags: {}, episodes: {}, pending: false });
     expect((await app.inject({ method: 'GET', url: '/api/translations/terms?lang=en' })).statusCode).toBe(401);
     expect(specialty).toBeTruthy();

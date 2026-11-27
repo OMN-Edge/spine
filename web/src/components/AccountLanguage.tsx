@@ -14,7 +14,7 @@ export default function AccountLanguage() {
       <p className="text-sm text-gray-500 mb-3">{t('The screens, the mail Spine sends you, translations of your documents and new share links start in this language.')}</p>
       <Combobox
         value={lang} ariaLabel={t('Language')} onChange={v => setLang(v as LanguageCode)}
-        options={LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code), ...(l.screens ? {} : { hint: t('documents only') }) }))}
+        options={LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code, lang), ...(l.screens ? {} : { hint: t('documents only') }) }))}
       />
     </section>
   );

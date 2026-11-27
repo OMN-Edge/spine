@@ -88,10 +88,12 @@ export default function Timeline() {
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => { setLimit(PAGE); }, [filter, zoom]);
   const ordered = shownYears.flatMap(year => byYear[year]);
-  const drawn = new Set(ordered.slice(0, limit).map(d => d.id));
-  const { titleOf, summaryOf, translating, stopped } = useListTitles(ordered.slice(0, limit).map(d => d.id));
+  // A few left over are shown with the rest, not behind "Show more (1)".
+  const upTo = ordered.length <= limit + 3 ? ordered.length : limit;
+  const drawn = new Set(ordered.slice(0, upTo).map(d => d.id));
+  const { titleOf, summaryOf, translating, stopped } = useListTitles(ordered.slice(0, upTo).map(d => d.id));
   const showMore = useCallback(() => setLimit(n => n + PAGE), []);
-  const endRef = useMore(showMore, ordered.length > limit);
+  const endRef = useMore(showMore, ordered.length > upTo);
 
   // On a phone five dropdowns would fill the first screen: one Filter button says how many are on and opens them, and Apply closes them (T-21).
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -122,14 +124,10 @@ export default function Timeline() {
 
       {!demo && samples.state?.loaded && <SampleBanner processing={samples.state.processing} onChange={samples.refresh} />}
 
-      {demo ? <TryIt /> : <GetStarted />}
-      {!loading && docs.length > 0 && (guide?.state?.progress.grouping_confirmed ?? 0) > 0 && (
-        <GuideTip tip="tip.read" topic="checking">
-          {t('Your documents are here, newest first. Open one to see what was read from it. A value marked “check” is one the AI was not sure of: compare it with the page, and correct it if it is wrong.')}
-        </GuideTip>
-      )}
+      {!demo && <GetStarted />}
 
-      {reading > 0 && (
+      {/* The demo's own papers are read already; a visitor added none, so no upload is said to be read. */}
+      {!demo && reading > 0 && (
         <div role="status" className="mb-6 rounded-lg bg-brand-50 border border-brand-200 px-4 py-3 text-sm text-brand-900 flex flex-wrap items-center justify-between gap-2">
           <span>{tn(reading, '{n} upload is being read. Its documents appear here as each is read.', '{n} uploads are being read. Their documents appear here as each is read.')}</span>
           <Link to="/upload" className="shrink-0 text-brand-600 hover:underline font-medium">{t('See the uploads')}</Link>
@@ -174,7 +172,7 @@ export default function Timeline() {
               ))}
             </div>
           )}
-          {shownYears.filter(year => byYear[year].some(d => drawn.has(d.id))).map(year => (
+          {shownYears.filter(year => byYear[year].some(d => drawn.has(d.id))).map((year, i) => (
             <div key={year}>
               <h2 className="text-xs font-medium text-gray-500 uppercase tracking-[0.12em] mb-3">{year || t('Unknown date')}</h2>
               {/* One spine per year: a reviewed document is a solid vertebra, an unreviewed one an empty amber outline. */}
@@ -185,12 +183,22 @@ export default function Timeline() {
                   children: <DocumentCard doc={{ ...doc, title: titleOf(doc), ai_summary: summaryOf(doc) }} to={`/documents/${doc.id}`} />,
                 }))}
               />
+              {/* What to try in the demo, under its first year: a visitor's first screen shows a document. */}
+              {i === 0 && demo && <div className="mt-6"><TryIt /></div>}
+              {/* How to read the list, under its first year rather than above the first document. */}
+              {i === 0 && (guide?.state?.progress.grouping_confirmed ?? 0) > 0 && (
+                <div className="mt-6">
+                  <GuideTip tip="tip.read" topic="checking">
+                    {t('Your documents are here, newest first. Open one to see what was read from it. A value marked “check” is one the AI was not sure of: compare it with the page, and correct it if it is wrong.')}
+                  </GuideTip>
+                </div>
+              )}
             </div>
           ))}
-          {ordered.length > limit && (
+          {ordered.length > upTo && (
             <div ref={endRef} className="text-center">
               <button type="button" onClick={showMore} className="text-sm text-brand-600 hover:underline">
-                {t('Show more')} ({ordered.length - limit})
+                {t('Show more')} ({ordered.length - upTo})
               </button>
             </div>
           )}

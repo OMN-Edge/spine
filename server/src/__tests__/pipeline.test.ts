@@ -134,6 +134,36 @@ describe('pipeline — single page document', () => {
     expect(docs[0].reviewed).toBe(0);
   });
 
+  it('puts back a date the reading gave month first when the paper prints it day first', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+    const parsed = makeParseResult(1);
+    parsed.pages[0].elements[0].text = 'Buletin de analize. Data recoltării: 05.03.2024. Născută 12.03.1988';
+    mockRasterizePdf.mockResolvedValueOnce([makePageImage(1)]);
+    mockParseDocument.mockResolvedValueOnce(parsed);
+    mockExtractFields.mockResolvedValueOnce(makeExtraction({ doc_date: '2024-05-03', language: 'ro' }));
+
+    startIngestionJob(id, OWNER_ID);
+    expect((await waitForJob(id)).status).toBe('done');
+    expect((await documentsFor(id))[0].doc_date).toBe('2024-03-05');
+  });
+
+  it('keeps no specialty for a doctor whose specialty was read as only a title ("Medic"), and keeps a real one', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+    mockRasterizePdf.mockResolvedValueOnce([makePageImage(1)]);
+    mockParseDocument.mockResolvedValueOnce(makeParseResult(1));
+    mockExtractFields.mockResolvedValueOnce(makeExtraction({ doctors: [
+      { name: 'Dr. Ilinca Titlu', specialty: 'Medic primar', code: null, role: 'author', source_snippet: 'text for page 1', page_number: 1 },
+      { name: 'Dr. Sorin Real', specialty: 'Endocrinologie', code: null, role: 'referrer', source_snippet: 'text for page 1', page_number: 1 },
+    ] }));
+    startIngestionJob(id, OWNER_ID);
+    expect((await waitForJob(id)).status).toBe('done');
+    const directory = await getStore().doctors.listFor(OWNER_ID);
+    expect(directory.find(d => d.name === 'Ilinca Titlu')?.specialty).toBeNull();
+    expect(directory.find(d => d.name === 'Sorin Real')?.specialty).toBe('Endocrinologie');
+  });
+
   it('tells the owner, in their Activity conversation, when the upload has been read', async () => {
     const id = uuidv4();
     await insertSourceFile(id);

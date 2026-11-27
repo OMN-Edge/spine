@@ -217,6 +217,19 @@ describe('the two stages of reading an upload (M-29)', () => {
 });
 
 describe('reviewing an upload by talking', () => {
+  it('is named by the first question asked in it, not "Activity", and later reports still come to it', async () => {
+    const { upload } = await readUpload();
+    await announceUpload(OWNER_ID, upload);
+    const [c] = (await conversations()).json();
+    resetChatLlm(llmWith(new ScriptedModel([{ say: 'It holds two documents.' }])));
+    const res = await app.inject({ method: 'POST', url: '/api/chat', headers: { cookie }, payload: { question: 'what is in this upload?', conversation_id: c.id } });
+    expect(res.json().conversation).toEqual({ id: c.id, title: 'what is in this upload?' });
+    await announceUpload(OWNER_ID, upload, 'read');
+    const list = (await conversations()).json() as Array<{ id: string; title: string }>;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: c.id, title: 'what is in this upload?' });
+  });
+
   it('keeps the conversation about the upload, shows it undone documents, and prepares fixes and the confirmation', async () => {
     const { upload, a, b } = await readUpload();
     await announceUpload(OWNER_ID, upload);

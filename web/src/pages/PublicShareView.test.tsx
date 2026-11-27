@@ -10,7 +10,7 @@ Object.assign(globalThis, {
   window: { matchMedia: () => ({ matches: false }), location: { search: '' } },
 });
 
-const { default: PublicShareView, matchesSearch, readerFailure } = await import('./PublicShareView');
+const { default: PublicShareView, FieldRow, matchesSearch, readerFailure } = await import('./PublicShareView');
 const { default: ShareOverview } = await import('../components/ShareOverview');
 const { ConnectionsView } = await import('../components/SharedConnections');
 const { tagName } = await import('../titles');
@@ -120,5 +120,13 @@ describe('what the page says in the reader’s language', () => {
     expect(page).not.toContain('Similar documents');
     expect(page).not.toContain('Loosely alike');
     expect(draw(<ConnectionsView data={{ chain: null, related } as never} id="b" titleOf={() => null} />)).toBe('');
+  });
+});
+
+describe('a detail on the reader’s page', () => {
+  it('writes a date the reading stored as 2025-09-16 as the page writes dates, as the owner’s page does', () => {
+    const html = renderToStaticMarkup(<I18nProvider><FieldRow label="Sample date" stored="sample_date" value="2025-09-16" /></I18nProvider>);
+    expect(html).toContain('16 Sept 2025');
+    expect(html).not.toContain('2025-09-16');
   });
 });

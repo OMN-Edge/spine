@@ -6,6 +6,7 @@ describe('a title as a list shows it', () => {
     expect(listTitle('REȚETĂ MEDICALĂ', 'ro')).toBe('Rețetă medicală');
     expect(listTitle('BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană', 'ro')).toBe('Buletin de analize medicale: Funcție tiroidiană');
     expect(listTitle('RMN')).toBe('RMN');
+    expect(listTitle('Lettera medica: ENDOCRINOLOGIA', 'it')).toBe('Lettera medica: Endocrinologia');
     expect(listTitle('Profil lipidic: LDL crescut')).toBe('Profil lipidic: LDL crescut');
   });
 });

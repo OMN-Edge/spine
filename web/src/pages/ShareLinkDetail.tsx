@@ -13,7 +13,7 @@ import { countryName } from '../i18n/useTranslation';
 import { Combobox } from '../components/Combobox';
 import { languageName } from '../i18n/useTranslation';
 import { documentTitle } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
 import { describeScope, DocumentPicker } from './ShareLinks';
 
 const box = 'bg-white border border-gray-200 rounded-lg p-5 mb-6';
@@ -28,6 +28,7 @@ const primary = 'bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium h
 export default function ShareLinkDetail() {
   const { id } = useParams<{ id: string }>();
   const { t, tn, lang } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
   const chat = useChat();
   const [data, setData] = useState<Detail | null>(null);
@@ -125,7 +126,7 @@ export default function ShareLinkDetail() {
   return (
     <div className="max-w-2xl mx-auto">
       <p className="mb-2 text-sm"><Link to="/share" className="text-brand-600">← {t('All share links')}</Link></p>
-      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{link.label ?? describeScope(link, t, tn)}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{link.label ?? describeScope(link, t, tn, terms.tag)}</h1>
       <p className="text-sm text-gray-500 mb-3">
         {link.revoked ? t('Revoked') : expired ? t('Expired') : t('Active')} · {t('Expires {date}', { date: format.date(link.expires_at) })} · {t('Made {date}', { date: format.date(link.created_at) })}
       </p>
@@ -167,7 +168,7 @@ export default function ShareLinkDetail() {
             <label htmlFor="d-lang" className="block text-xs font-medium text-gray-500 mb-1">{t('Language the page opens in')}</label>
             <Combobox
               id="d-lang" value={form.language} disabled={!editable} onChange={v => setForm(f => ({ ...f, language: v }))} className={input}
-              options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code) }))]}
+              options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]}
             />
           </div>
         </div>
@@ -188,7 +189,7 @@ export default function ShareLinkDetail() {
 
       <section className={box} aria-labelledby="shared">
         <div className="flex items-start justify-between gap-3 mb-3">
-          <h2 id="shared" className="font-medium text-gray-900">{t('What it shares')} <span className="text-xs font-normal text-gray-500">· {describeScope(link, t, tn)}</span></h2>
+          <h2 id="shared" className="font-medium text-gray-900">{t('What it shares')} <span className="text-xs font-normal text-gray-500">· {describeScope(link, t, tn, terms.tag)}</span></h2>
           {editable && !picking && <button type="button" onClick={startPicking} className="text-xs text-brand-600 hover:underline shrink-0">{t('Choose documents')}</button>}
         </div>
         {!data.scope_ok && <p className="text-sm text-red-600 mb-2">{t('This link cannot be read, so it shares nothing.')}</p>}

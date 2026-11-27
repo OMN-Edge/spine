@@ -201,4 +201,15 @@ describe('what an untitled episode is named by', () => {
     expect(ep.kinds).toEqual(['consultation_note', 'discharge_note', 'lab_result']);
     expect(ep.provider).toBe('Spitalul Exemplu');
   });
+
+  it('gives its papers’ titles, kinds and places, so every screen (the filter, a document, a share) names it by its subject alike', async () => {
+    const store = getStore();
+    const user = (await createTestUser(`papers-${uuidv4().slice(0, 6)}@spine.test`)).id;
+    const stay = await seedDocument({ userId: user, docDate: '2022-01-16', provider: 'Spitalul Exemplu', docType: 'discharge_note' });
+    await store.documents.update(user, stay.id, { title: 'Bilet de externare: colică renală' });
+    const id = uuidv4();
+    await store.episodes.create(user, { id, title: '', state: 'confirmed', source: 'owner', documentIds: [stay.id] }, new Date().toISOString());
+    const ep = (await store.episodes.list(user)).find(e => e.id === id)!;
+    expect(ep.papers).toEqual([{ id: stay.id, title: 'Bilet de externare: colică renală', doc_type: 'discharge_note', provider: 'Spitalul Exemplu' }]);
+  });
 });

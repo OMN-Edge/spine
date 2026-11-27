@@ -295,7 +295,7 @@ CREATE TABLE IF NOT EXISTS document_translations (
 -- specialty is a different key, so nothing is stale and there is nothing to invalidate.
 CREATE TABLE IF NOT EXISTS term_translations (
   user_id TEXT NOT NULL REFERENCES users(id),
-  kind TEXT NOT NULL, -- 'specialty', 'test', 'tag' (a tag the owner or the model made), 'episode' (an episode's title), 'title' (a document's), 'overview' (what the patient wrote for a link's reader) or 'card' (a line of the emergency card in its second language)
+  kind TEXT NOT NULL, -- 'specialty', 'test', 'tag' (a tag the owner or the model made), 'episode' (an episode's title), 'reminder' (a reminder's words), 'title' (a document's), 'overview' (what the patient wrote for a link's reader) or 'card' (a line of the emergency card in its second language)
   language TEXT NOT NULL,
   source_text TEXT NOT NULL,
   translated TEXT NOT NULL,

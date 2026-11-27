@@ -49,6 +49,21 @@ describe('a link made in a language', () => {
     expect(publish.mock.calls[1][0]).toMatchObject({ newKey: false, unlessUnchanged: true });
   });
 
+  it('counts a document already translated from the start, so preparing again never shows the count falling back', async () => {
+    held = Promise.resolve();
+    resetChatLlm(llm);
+    const [done, todo] = [await seedDocument(), await seedDocument()];
+    await getStore().documents.update(OWNER_ID, done.id, { title: 'Gata', language: 'ro' });
+    await getStore().documents.update(OWNER_ID, todo.id, { title: 'De tradus', language: 'ro' });
+    const { translateDocument } = await import('spine-core/translation.js');
+    await translateDocument(OWNER_ID, done.id, 'de');
+    held = new Promise(r => { release = r; });
+    const { id } = (await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'document_ids', scope_value: [done.id, todo.id], expires_days: 7, language: 'de' } })).json() as { id: string };
+    expect((await listed()).find(l => l.id === id)?.preparing).toMatchObject({ done: 1, total: 2 });
+    release();
+    await settle(async () => !(await listed()).find(l => l.id === id)?.preparing);
+  });
+
   it('is prepared again when the app opens if its translations were not finished, and not when they were', async () => {
     held = Promise.resolve();
     const doc = await seedDocument();
@@ -73,6 +88,19 @@ describe('a link made in a language', () => {
     expect((again.json() as { started: number }).started).toBe(0);
   });
 
+  it('puts the names on what it shares (a tag the model wrote) into the link\'s language, since its reader cannot ask a model for them', async () => {
+    held = Promise.resolve();
+    resetChatLlm(llm);
+    const doc = await seedDocument();
+    await getStore().documents.update(OWNER_ID, doc.id, { title: 'Buletin', language: 'ro' });
+    const tag = `hormones-${doc.id.slice(0, 6)}`;
+    await getStore().tags.setForDocument(OWNER_ID, doc.id, [tag]);
+    const { id } = (await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'document_ids', scope_value: [doc.id], expires_days: 7, language: 'fr' } })).json() as { id: string };
+    await settle(async () => !(await listed()).find(l => l.id === id)?.preparing);
+    const kept = await getStore().termTranslations.forLanguage(OWNER_ID, 'fr');
+    expect(kept.find(r => r.kind === 'tag' && r.sourceText === tag)?.translated).toBe(`EN ${tag}`);
+  });
+
   it('puts what the patient wrote for the reader into the link\'s language, and the reader\'s page gets it from what was kept (T-65)', async () => {
     held = Promise.resolve();
     const card: TranslationBundle[] = [];
@@ -86,6 +114,9 @@ describe('a link made in a language', () => {
     // The name is not translated, and nothing is asked of the model for the page in another language.
     expect(JSON.stringify(card)).not.toContain('Ana Invented');
     expect((await app.inject({ method: 'GET', url: `/api/share/${id}/terms?lang=es` })).json().overview).toEqual({});
+    // The paper the owner prints for the reader says the note in the link's language too, as the page does.
+    const address = await app.inject({ method: 'GET', url: `/api/share-links/${id}/address`, headers: { cookie } });
+    expect(address.json().note).toBe('IT Control tiroidian');
   });
 
   it('tries a document that could not be translated again, counts what still cannot, and says it on the row; "Try again" starts once more (T-66)', async () => {

@@ -10,17 +10,17 @@ import { Combobox } from '../components/Combobox';
 import { languageName } from '../i18n/useTranslation';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import { documentByline, documentTitle, tagName } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
 import type { MadeLink } from './NewShareLink';
 
 const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
 
 /** What a link shares, in words: read from the stored scope, which is JSON for everything but `all`. */
-export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'], tn: ReturnType<typeof useI18n>['tn']): string {
+export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'], tn: ReturnType<typeof useI18n>['tn'], tag?: (text: string) => string): string {
   try {
     const value = link.scope_value ? JSON.parse(link.scope_value) : null;
     if (link.scope === 'all') return t('All history');
-    if (link.scope === 'tag') return t('Tag: {name}', { name: tagName(String(value), t) });
+    if (link.scope === 'tag') return t('Tag: {name}', { name: tagName(String(value), t, tag) });
     if (link.scope === 'document_ids') return tn(Array.isArray(value) ? value.length : 0, '{n} document', '{n} documents');
     if (link.scope === 'episode') return tn(Array.isArray(value) ? value.length : 0, '{n} episode', '{n} episodes');
     if (link.scope === 'date_range') return `${value?.from ?? ''} – ${value?.to ?? ''}`;
@@ -91,7 +91,7 @@ export function DocumentPicker({ docs, chosen, onChange }: { docs: Document[]; c
 export function LinkReadiness({ link, open, onRetry }: { link: Pick<ShareLink, 'language' | 'preparing' | 'untranslated'>; open: boolean; onRetry: () => void }) {
   const { t, tn, lang } = useI18n();
   const size = open ? 'text-sm mt-2' : 'text-xs mt-1';
-  if (link.preparing) return <p role="status" className={`${size} text-amber-800`}>{t('Being translated into {language}, {done} of {n}. You can send it when this ends.', { language: languageName(link.language, lang), done: link.preparing.done, n: link.preparing.total })}</p>;
+  if (link.preparing) return <p role="status" className={`${size} text-amber-800`}>{t('Being translated into {language}, {done} of {n}. You can send it now: the rest appears as it is translated.', { language: languageName(link.language, lang), done: link.preparing.done, n: link.preparing.total })}</p>;
   if (link.untranslated) return (
     <p role="status" className={`${size} text-amber-800`}>
       {tn(link.untranslated, 'Ready, except {n} document that could not be translated; its reader will see the original.', 'Ready, except {n} documents that could not be translated; their reader will see the originals.')}{' '}
@@ -115,6 +115,7 @@ export const ASK_AGAIN_MS = 5000;
  */
 export default function ShareLinks() {
   const { t, tn } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
   const made = useLocation().state as MadeLink | null;
   const [links, setLinks] = useState<ShareLink[]>([]);
@@ -180,7 +181,7 @@ export default function ShareLinks() {
               const open = link.id === made?.made;
               return (
                 <li key={link.id} className={`bg-white border rounded-lg p-4 ${open ? 'border-brand-500 border-l-4' : 'border-gray-200'}`}>
-                  <p className="text-sm font-medium text-gray-900">{link.label ?? describeScope(link, t, tn)}</p>
+                  <p className="text-sm font-medium text-gray-900">{link.label ?? describeScope(link, t, tn, terms.tag)}</p>
                   <p className="text-xs text-gray-500 mt-0.5">
                     {t('until {date}', { date: format.date(link.expires_at) })}
                     {' · '}{link.view_count === 0 ? t('not opened yet') : tn(link.view_count, 'opened {n} time', 'opened {n} times')}
@@ -215,7 +216,7 @@ export default function ShareLinks() {
           <ul className="mt-2 space-y-1">
             {ended.map(link => (
               <li key={link.id} className="text-sm text-gray-500">
-                <Link to={`/share-links/${link.id}`} className="hover:text-brand-700">{link.label ?? describeScope(link, t, tn)}</Link>
+                <Link to={`/share-links/${link.id}`} className="hover:text-brand-700">{link.label ?? describeScope(link, t, tn, terms.tag)}</Link>
                 {' · '}{link.revoked ? t('Revoked') : t('Expired')}{' · '}{tn(link.view_count, 'opened {n} time', 'opened {n} times')}
               </li>
             ))}

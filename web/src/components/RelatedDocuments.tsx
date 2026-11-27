@@ -4,6 +4,7 @@ import { api, type RelatedDocument, type RelatedReason } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { documentTitle, tagName } from '../titles';
+import { useTerms } from '../useListTitles';
 
 /**
  * Other documents in the archive that belong with this one, and why: the same test (so its values can be read together),
@@ -12,6 +13,7 @@ import { documentTitle, tagName } from '../titles';
  */
 export default function RelatedDocuments({ documentId }: { documentId: string }) {
   const { t, lang } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
   const [data, setData] = useState<{ related: RelatedDocument[]; meaning: { enabled: boolean; ready: boolean } } | null>(null);
 
@@ -38,7 +40,7 @@ export default function RelatedDocuments({ documentId }: { documentId: string })
     switch (r.kind) {
       case 'tests': return t('same test: {names}', { names: r.names.join(', ') });
       case 'doctors': return t('same doctor: {names}', { names: r.names.join(', ') });
-      case 'tags': return t('same tags: {names}', { names: r.names.map(tag => tagName(tag, t)).join(', ') });
+      case 'tags': return t('same tags: {names}', { names: r.names.map(tag => tagName(tag, t, terms.tag)).join(', ') });
       case 'provider': return t('same provider');
       case 'meaning': return t('reads alike');
     }
@@ -55,7 +57,7 @@ export default function RelatedDocuments({ documentId }: { documentId: string })
             <li key={r.id}>
               <Link to={`/documents/${r.id}`} className="block py-2 hover:bg-gray-50 rounded-lg px-1">
                 <span className="flex items-baseline justify-between gap-3">
-                  <span className="text-sm text-gray-900 truncate">{documentTitle({ ...r, title: r.translated_title || r.title }, t)}</span>
+                  <span className="text-sm text-gray-900 min-w-0 break-words">{documentTitle({ ...r, title: r.translated_title || r.title }, t)}</span>
                   <span className="text-xs text-gray-500 shrink-0">{r.doc_date ? format.date(r.doc_date) : ''}</span>
                 </span>
                 <span className="block text-xs text-gray-500 mt-0.5">

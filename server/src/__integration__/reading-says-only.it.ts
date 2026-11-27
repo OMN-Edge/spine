@@ -48,14 +48,17 @@ describeLive('reading puts down only what the paper says', () => {
   });
 
   it('gives no admission date for a letter that prints only the discharge date', async () => {
-    const result = await getChatLlm().extractFields(LETTER, [], ['discharge note']);
+    const result = await getChatLlm().extractFields(LETTER, [], []);
     expect(result.fields.some(f => /admission/i.test(f.label))).toBe(false);
     expect(result.measurements.filter(m => /amoxicil/i.test(m.name))).toHaveLength(0);
+    // A tag says what it is about, never its kind (T-80).
+    expect(result.suggested_tags.filter(t => /^(discharge note|lab result|prescription|scrisoare|bilet)/i.test(t))).toEqual([]);
   });
 
   it('takes no result from a pharmacy receipt, and writes a new tag as words', async () => {
     const result = await getChatLlm().extractFields(RECEIPT, [], ['lab']);
     expect(normaliseMeasurements(result.measurements, result.doc_date)).toHaveLength(0);
+    expect(result.doc_type).toBe('other'); // a receipt is not a prescription (T-80)
     for (const tag of result.suggested_tags) expect(tag).not.toMatch(/[-_]/);
   });
 });

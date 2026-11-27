@@ -2,7 +2,7 @@ import { readsByModel } from '../file-kind.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { limiter } from '../concurrency.js';
-import { normaliseLicenseCode } from '../doctors.js';
+import { cleanSpecialty, normaliseLicenseCode } from '../doctors.js';
 import { announceUploadLater, rememberJoined } from '../chat/notices.js';
 import { joinSameTests } from '../matching/same-tests.js';
 import { scheduleSync } from '../similarity/index.js';
@@ -187,7 +187,7 @@ async function fileSignatures(userId: string, sourceFileId: string, filePath: st
         for (const d of docs) {
           for (const doctor of stamps.get(d.page_end) ?? []) {
             // A stamp is a signature: whoever signed wrote it.
-            const id = await tx.doctors.upsert(userId, { name: doctor.name, specialty: doctor.specialty, clinic: d.provider, licenseCode: doctor.code }, now);
+            const id = await tx.doctors.upsert(userId, { name: doctor.name, specialty: cleanSpecialty(doctor.specialty), clinic: d.provider, licenseCode: doctor.code }, now);
             if (id) await tx.doctors.link(userId, d.id, id, 'author', 'stamp', normaliseLicenseCode(doctor.code));
           }
         }

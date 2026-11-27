@@ -214,10 +214,29 @@ try {
     await waitDemo('Radiografie pulmonară', 30000);
     const nav = await d.evaluate(() => [...document.querySelectorAll('nav a, nav button')].map(e => e.innerText.trim()).filter(Boolean));
     check(nav.includes('Upload') && !nav.includes('Share') && !nav.includes('Sign out') && nav.includes('Leave the demo'), `and offers uploading, but no sharing or account (${nav.join(', ')})`);
+    // The assistant is there to be seen: one worked answer from the demo's papers, and no new question taken (the owner, 2026-11-27; T-83).
+    await d.evaluate(() => document.querySelector('button[aria-label="Ask your records"]')?.click());
+    const shown = await waitDemo('How has my TSH changed?', 10000);
+    const closed = await d.evaluate(() => document.querySelector('aside[aria-label="Ask your records"] input')?.disabled === true);
+    check(shown && closed && !hasText(await said(), 'uploads are being read'), 'the demo shows the assistant with one worked answer and takes no question, and no upload is said to be read');
+    await d.evaluate(() => document.querySelector('aside[aria-label="Ask your records"] button[aria-label="Close"]')?.click());
     // The list shows a title in the screen's language as soon as its translation is read, so on a quick machine the link may already say the English one.
-    await d.evaluate(() => [...document.querySelectorAll('a')].find(a => /Radiografie pulmonară — condensare|Chest X-ray — left lower lobe consolidation/.test(a.innerText))?.click());
+    await d.evaluate(() => [...document.querySelectorAll('a')].find(a => /Radiografie pulmonară: condensare|Chest X-ray: left lower lobe consolidation/.test(a.innerText))?.click());
     for (let t = 0; t < 90000 && !(await d.evaluate(() => location.pathname)).startsWith('/documents/'); t += 250) await pause(250);
-    check((await d.evaluate(() => location.pathname)).startsWith('/documents/') && await waitDemo('Chest X-ray — left lower lobe consolidation', 90000),'a sample document opens, already translated into the screen\u2019s language with no model');
+    check((await d.evaluate(() => location.pathname)).startsWith('/documents/') && await waitDemo('Chest X-ray: left lower lobe consolidation', 90000),'a sample document opens, already translated into the screen\u2019s language with no model');
+    // On a phone a document opens on its paper, also after the last one was left on what was read (T-76).
+    const wide = d.viewport();
+    await d.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+    const tab = name => d.evaluate(n => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === n)?.getAttribute('aria-selected'), name);
+    await d.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'What was read')?.click());
+    await pause(300);
+    const before = await d.evaluate(() => location.pathname);
+    const read = await tab('What was read');
+    await d.evaluate(here => [...document.querySelectorAll('a')].find(a => a.getAttribute('href')?.startsWith('/documents/') && a.getAttribute('href') !== here)?.click(), before);
+    for (let t = 0; t < 15000 && (await d.evaluate(() => location.pathname)) === before; t += 250) await pause(250);
+    await pause(500);
+    check(read === 'true' && (await d.evaluate(() => location.pathname)) !== before && await tab('The paper') === 'true', 'on a phone the next document opens on its paper, not on the tab the last one was left on');
+    await d.setViewport(wide);
     await go('/scan');
     await pause(500);
     check(await d.evaluate(() => location.pathname) === '/', 'the camera is not in the demo');
@@ -434,6 +453,8 @@ try {
   await type('input[placeholder^="Search documents"]', 'rosuvastatină');
   await p.keyboard.press('Enter');
   check(await waitFor('Prescription', 15000), 'a word search finds a record, from the index on the device');
+  // The filters wait behind their button at every width: at a laptop's they stood open above the answers (T-75).
+  check((await p.$eval('#search-filters', el => getComputedStyle(el).display)) === 'none', 'the search filters are closed until asked for, on a wide screen too');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 
   // An upload is read on the device, with the model reached through the relay.
@@ -638,11 +659,11 @@ try {
   const guestText = () => guest.evaluate(() => document.body.innerText);
   const guestWait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await guestText(), what)) return true; await wait(250); } return false; };
   await guest.goto(direct, { waitUntil: 'load' });
-  check(await guestWait('Chest X-ray — left lower lobe consolidation'), 'someone with no account opens the link and reads the shared records');
+  check(await guestWait('Chest X-ray: left lower lobe consolidation'), 'someone with no account opens the link and reads the shared records');
   check(await guestWait('Shared securely via Spine', 2000), 'the shared page carries its footer');
   const footerLeads = async () => { for (let w = 0; w < 5000; w += 250) { const h = await guest.evaluate(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Shared securely via Spine'))?.getAttribute('href') ?? null); if (h) return h; await wait(250); } return null; };
   check(await footerLeads() === '/?ref=share', "and the footer leads to this instance's own front page, saying it came from a shared page");
-  await (await guest.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray — left lower lobe consolidation')))).asElement().click();
+  await (await guest.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray: left lower lobe consolidation')))).asElement().click();
   check(await guestWait('Impression', 20000), 'a shared document opens with its details');
   check(!asked.some(u => u.includes(key)), 'the key never went to the server');
   check(guestErrors.length === 0, `no errors on the recipient's page${guestErrors.length ? `: ${guestErrors[0]}` : ''}`);
@@ -695,12 +716,12 @@ try {
   const g3Text = () => g3.evaluate(() => document.body.innerText);
   const g3Wait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await g3Text(), what)) return true; await wait(250); } return false; };
   await g3.goto(full, { waitUntil: 'load' });
-  check(await g3Wait('Chest X-ray — left lower lobe consolidation'), 'the recipient reads a link that includes scans');
+  check(await g3Wait('Chest X-ray: left lower lobe consolidation'), 'the recipient reads a link that includes scans');
   await (await g3.evaluateHandle(() => [...document.querySelectorAll('button,a')].find(e => e.innerText.trim() === 'Trends')))?.asElement()?.click();
   check(await g3Wait('Hemoglobin') || await g3Wait('Cholesterol') || await g3Wait('Glucose'), 'the recipient sees values over time (trends) from the copy');
   await g3.goBack().catch(() => undefined);
-  await g3Wait('Chest X-ray — left lower lobe consolidation');
-  await (await g3.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray — left lower lobe consolidation')))).asElement().click();
+  await g3Wait('Chest X-ray: left lower lobe consolidation');
+  await (await g3.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray: left lower lobe consolidation')))).asElement().click();
   await g3Wait('Impression', 20000);
   await wait(3000);
   check(await g3Wait('Connected documents', 15000) && /requested by/.test(await g3Text()), 'the recipient sees the connection between the two shared documents');
@@ -710,7 +731,7 @@ try {
   {
     const callsBefore = relay.calls.length;
     await g3.goBack().catch(() => undefined);
-    await g3Wait('Chest X-ray — left lower lobe consolidation');
+    await g3Wait('Chest X-ray: left lower lobe consolidation');
     // The language is its own name and an arrow; for someone a link was sent to its list is every language, with a box to type a name in.
     const box = await g3.$('button[aria-haspopup="listbox"]');
     check(!!box, 'the recipient is offered a choice of language');
@@ -747,7 +768,7 @@ try {
       if (keptCount === 0) console.log('     recipient console:', g3Console.filter(l => /kept|receipt|translation/i.test(l)).slice(-6));
       check(keptCount > 0, `the page keeps the translations it caused for the link, sealed, with the relay’s receipt (${keptCount} kept)`);
       await g3.reload();
-      await g3Wait('Chest X-ray — left lower lobe consolidation', 30000);
+      await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);
       // A new page starts in the link's language; what it translates for that is its own. Once the relay is quiet, Italian is picked again.
       for (let quietFor = 0, seen = relay.calls.length; quietFor < 3000; ) { await wait(500); if (relay.calls.length === seen) quietFor += 500; else { seen = relay.calls.length; quietFor = 0; } }
       const keptAt = relay.calls.length;
@@ -761,7 +782,7 @@ try {
       await pick('Eng');
       await wait(1500);
     }
-    await (await g3.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray — left lower lobe consolidation')))).asElement()?.click();
+    await (await g3.evaluateHandle(() => [...document.querySelectorAll('a')].find(a => a.innerText.includes('Chest X-ray: left lower lobe consolidation')))).asElement()?.click();
     await g3Wait('Impression', 20000);
   }
   const before = relay.calls.length;
@@ -820,7 +841,7 @@ try {
   check(await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === 'Approve')?.disabled === true), 'Approve waits until the owner has checked the code');
   await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.innerText.includes('It is the same'))?.querySelector('input')?.click());
   await click('Approve');
-  check(await guest2Wait('Chest X-ray — left lower lobe consolidation', 40000), 'once approved, that browser (and only it) opens the records');
+  check(await guest2Wait('Chest X-ray: left lower lobe consolidation', 40000), 'once approved, that browser (and only it) opens the records');
 
   // Opt-in: upload a digitally signed PDF and see its signer filed as a doctor on the device. `SPINE_CHECK_SIGNED=/path/to/signed.pdf`.
   // The expected name is read by poppler's pdfsig in this script; only whether the page shows it is printed, never the name.
@@ -1381,7 +1402,7 @@ try {
     check(home.fits, 'and what is written fits on it');
     check(Math.abs(fb.top - ff.bottom) <= 1 && fb.left === ff.left && fb.turned && !ff.turned, 'at home: the back is joined under the front along the long edge, and upside down so it reads once folded');
     check(fb.edgeBottom === 'dotted' && fb.edgeTop === 'dashed' && ff.edgeBottom === 'none', 'the line between the faces is the dotted one to fold along, and the outer edge the dashed one to cut');
-    check(home.steps.length === 4 && /100%/.test(home.steps[0]) && /dashed/.test(home.steps[1]) && /dotted/.test(home.steps[2]), 'the page says to print at actual size, cut, fold and glue');
+    check(home.steps.length === 5 && /100%/.test(home.steps[0]) && /dashed/.test(home.steps[1]) && /dotted/.test(home.steps[2]) && /with your ID/.test(home.steps[4]), 'the page says to print at actual size, cut, fold and glue, and where to keep the card');
     check(Math.abs(home.ruler.w - 189) <= 2, `and has a line 5 cm long to check the size (${home.ruler.w} px)`);
     check(home.rows.some(([l, v, c]) => l === 'Allergies' && /Penicillin|1234567890123|\w/.test(v) && c === 'rgb(185, 28, 28)') || !home.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
     check(home.printed.includes('Jane Example') && home.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
@@ -1587,7 +1608,9 @@ try {
     const proposed = await said('To confirm');
     if (!proposed) console.log('     the reminders page says:', (await text()).replace(/\s+/g, ' ').slice(0, 900), '| at', await p.evaluate(() => location.pathname));
     check(proposed, 'a document that says to come back is proposed as a reminder, to confirm');
-    check((await p.evaluate(() => [...document.querySelectorAll('input')].map(i => i.value))).includes('control peste 10 ani'), 'with the words the document gives, to edit');
+    // The box holds the words in the screen's language once they are translated, with the paper's own under it; until then, the paper's.
+    const words = await p.evaluate(() => [...document.querySelectorAll('input[aria-label]')].find(i => i.getAttribute('aria-label') === 'Words of the reminder')?.value ?? '');
+    check(words === 'control peste 10 ani' || (words.length > 0 && (await text()).includes('Original: control peste 10 ani')), 'with the words the document gives, to edit (in the screen\'s language, the original under them)');
     await click('Set the reminder');
     check(await said('Coming up') && (await text()).includes('Due '), 'confirming sets it, with its date');
     let told = false;

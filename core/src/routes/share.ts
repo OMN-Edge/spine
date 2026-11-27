@@ -4,7 +4,7 @@ import { getStore, type ShareLinkPatch } from '../store/index.js';
 import { REAUTH_REQUIRED, recentlyAuthenticated, requireAuth } from './middleware.js';
 import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../languages.js';
 import { visitorCode } from '../share-code.js';
-import { translateDocument, translateOverview } from '../translation.js';
+import { keptOverview, keptTerms, translateDocument, translateOverview } from '../translation.js';
 import { mapLimit } from '../concurrency.js';
 import { translationEnabled } from '../config.js';
 import { ownerCanBeMailed, shareHost } from '../share-host.js';
@@ -107,13 +107,15 @@ export async function prepareLink(userId: string, linkId: string): Promise<void>
     if (!link?.language || !isSupportedLanguage(link.language)) return;
     const language = link.language;
     let todo = await sharedDocumentIds(userId, link);
-    const progress = { done: 0, total: todo.length };
+    // Those already translated count from the start: preparing again (the app opened anew) does not show the count falling back to nothing.
+    const kept = new Set((await Promise.all(todo.map(async id => ((await getStore().translations.get(userId, id, language)) ? id : null)))).filter((id): id is string => !!id));
+    const progress = { done: kept.size, total: todo.length };
     preparing.set(linkId, progress);
     for (let round = 0; todo.length > 0; round++) {
       const failed: string[] = [];
       await mapLimit(todo, 2, async id => {
         const result = await translateDocument(userId, id, language, { persistLanguage: false }).catch(() => null);
-        if (result === null) failed.push(id); else progress.done++;
+        if (result === null) failed.push(id); else if (!kept.has(id)) progress.done++;
       });
       todo = failed;
       if (todo.length === 0 || round >= retryMs.length || !translationEnabled()) break;
@@ -122,6 +124,11 @@ export async function prepareLink(userId: string, linkId: string): Promise<void>
     if (todo.length > 0) untranslated.set(linkId, todo.length);
     // What the patient wrote for the reader goes into the reader's language too (T-65).
     await translateOverview(userId, parseOverview(await currentOverview(getStore(), userId, link.overview ?? null)), language).catch(() => undefined);
+    // And the names on what it shares (a tag the model or the owner wrote, an episode's title), which the reader's page shows beside the documents.
+    const shared = await sharedDocumentIds(userId, link);
+    const tags = [...new Set((await Promise.all(shared.map(id => getStore().tags.namesForDocument(userId, id)))).flat())];
+    const episodes = (await getStore().episodes.list(userId, ['confirmed'])).filter(e => e.document_ids.some(id => shared.includes(id))).map(e => e.title).filter((x): x is string => !!x);
+    await keptTerms(userId, language, { tags, episodes }, { wait: true }).catch(() => undefined);
     const fresh = await getStore().shareLinks.findFor(userId, linkId);
     const host = shareHost();
     if (!fresh || !host || fresh.revoked || new Date(fresh.expires_at).getTime() <= Date.now()) return;
@@ -381,7 +388,9 @@ export async function shareRoutes(app: HttpApp) {
     const key = link.require_approval ? null : await store.shareLinks.keyFor(req.userId, link.id);
     if (!link.require_approval && !key) return reply.status(409).send({ error: 'this link’s address was not kept', code: 'not_kept' });
     const said = parseOverview(link.overview);
-    return reply.header('Cache-Control', 'no-store').send({ url: shareHost()!.addressOf(link.id, key), by: said?.by ?? null, note: said?.note ?? null });
+    // The note in the link's language where its translation was kept when the link was prepared (T-65), as the reader's page shows it.
+    const kept = said?.note && link.language ? await keptOverview(req.userId, link.language, said) : {};
+    return reply.header('Cache-Control', 'no-store').send({ url: shareHost()!.addressOf(link.id, key), by: said?.by ?? null, note: said?.note ? kept[said.note.trim()] ?? said.note : null });
   });
 
   // Change a link after it was made. The same checks as making one; a revoked link stays revoked. `expires_days` or `expires_hours` counts from now,

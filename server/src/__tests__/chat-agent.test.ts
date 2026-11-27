@@ -88,6 +88,19 @@ describe('the agent decides what to look up', () => {
     expect([...model.bound].sort()).toEqual(Object.keys(TOOL_KINDS).sort());
   });
 
+  it('sends back every document it was given that the answer does not cite, marked as read, so the page can list it', async () => {
+    const a = await doc('Blood count', 'Complete blood count', OWNER_ID, '2026-01-10');
+    const b = await doc('Control', 'Control blood count', OWNER_ID, '2026-04-10');
+    model = new ScriptedModel([
+      { tools: [{ name: 'search_documents', args: { query: 'blood count' } }] },
+      { say: 'Your last blood count was in April [D2].' },
+    ]);
+    resetChatLlm(llmWith(model));
+    const sources = (await ask({ question: 'when was my last blood count?' })).json().sources as Array<{ id: string; read?: true }>;
+    expect(sources.filter(x => !x.read).map(x => x.id)).toEqual([b.id]);
+    expect(sources.filter(x => x.read).map(x => x.id)).toEqual([a.id]);
+  });
+
   it('keeps nothing of one question for the next, though the graph is built once', async () => {
     await doc('Alpha report', 'alpha findings');
     model = new ScriptedModel([
@@ -303,6 +316,7 @@ describe('what is held to, in code', () => {
 
   it('turns grouped citations into one marker each', () => {
     expect(splitCitations('A [D1, d2.Results] and [see D3] and [D4].')).toBe('A [D1][D2.results] and [see D3] and [D4].');
+    expect(splitCitations('fever for three days [D1], [page 13]. Discharged [pagina 53–55].')).toBe('fever for three days [D1], (page 13). Discharged (pagina 53–55).');
   });
 
   it('checks what the screen says', () => {

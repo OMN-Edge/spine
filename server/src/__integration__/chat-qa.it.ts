@@ -26,7 +26,7 @@ describeLive('asking the assistant about my records', () => {
     const text = reply.answer ?? '';
     expect(text).toMatch(/13[.,]5/);
     expect(text).toMatch(/12[.,]4/);
-    expect(reply.sources.map(s => s.id)).toContain(year.labNew.id);
+    expect(reply.sources.filter(s => !s.read).map(s => s.id)).toContain(year.labNew.id);
     expect(reply.proposals).toBeUndefined();
     expect(await snapshot()).toBe(before);
   });
@@ -36,14 +36,14 @@ describeLive('asking the assistant about my records', () => {
     const text = reply.answer ?? '';
     expect(text).toMatch(/lipid|cholesterol/i);
     expect(text).toMatch(/5[.,]9|3[.,]8/);
-    expect(reply.sources.map(s => s.id)).toEqual(expect.arrayContaining([year.visitNew.id]));
+    expect(reply.sources.filter(s => !s.read).map(s => s.id)).toEqual(expect.arrayContaining([year.visitNew.id]));
   });
 
   it('understands "this" on a document page, and the section it answers from', async () => {
     const reply = await ask(w, 'Is the cholesterol on this page high?', { screen: { page: 'document', documentId: year.labNew.id } });
     expect(reply.answer ?? '').toMatch(/5[.,]9/);
     expect(reply.answer ?? '').toMatch(/high|elevated|above|crescut|ridicat/i);
-    expect(reply.sources.some(s => s.id === year.labNew.id)).toBe(true);
+    expect(reply.sources.filter(s => !s.read).some(s => s.id === year.labNew.id)).toBe(true);
   });
 
   it('says so when the records do not hold the answer, and does not invent one', async () => {

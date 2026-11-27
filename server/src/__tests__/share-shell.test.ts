@@ -25,7 +25,7 @@ describe('GET /share/:id (server)', () => {
   });
   afterAll(async () => { await seed.close(); await shellApp.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  it('serves the app for a share that exists, and a plain page for one that does not', async () => {
+  it('serves the app for a share that exists, and for one that does not with status 410, so its page says so in the reader\'s language', async () => {
     const id = randomBytes(16).toString('base64url');
     const put = await seed.inject({
       method: 'PUT', url: `/api/shared/${id}`, payload: randomBytes(100),
@@ -39,7 +39,7 @@ describe('GET /share/:id (server)', () => {
 
     const unknown = await shellApp.inject({ method: 'GET', url: `/share/${randomBytes(16).toString('base64url')}` });
     expect(unknown.statusCode).toBe(410);
-    expect(unknown.body).not.toContain('Spine shell');
+    expect(unknown.body).toContain('Spine shell');
     expect((await shellApp.inject({ method: 'GET', url: '/share/short' })).statusCode).toBe(410);
   });
 });

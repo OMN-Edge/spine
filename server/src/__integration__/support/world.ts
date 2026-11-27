@@ -17,7 +17,7 @@ export type World = Awaited<ReturnType<typeof startWorld>>;
 
 export interface Reply {
   answer: string | null;
-  sources: Array<{ label: string; id: string; title: string | null }>;
+  sources: Array<{ label: string; id: string; title: string | null; read?: true }>;
   proposals?: Proposal[];
   conversation: { id: string; title: string };
   looked?: string[];

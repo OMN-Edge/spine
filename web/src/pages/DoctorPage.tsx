@@ -3,9 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type DoctorDetail, type DoctorEntry, type Document } from '../api';
 import { sinceLastVisit } from '../since-last-visit';
 import { ROLE_LABELS } from '../components/DoctorsPanel';
-import { documentTitle } from '../titles';
+import { documentTitle, listTitle } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { useI18n } from '../i18n';
+import { useAuth } from '../auth';
 import { useFormat } from '../format';
 import { Combobox } from '../components/Combobox';
 
@@ -13,7 +14,9 @@ const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 focu
 const label = 'block text-xs font-medium text-gray-500 mb-1';
 
 export default function DoctorPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  // Sharing needs an account: the demo lists what is new and offers no link.
+  const { demo } = useAuth();
   const format = useFormat();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -119,14 +122,14 @@ export default function DoctorPage() {
               {news.documents.slice(0, 10).map(d => (
                 <li key={d.id}>
                   <Link to={`/documents/${d.id}`} className="flex items-baseline justify-between gap-3 py-2 hover:bg-gray-50">
-                    <span className="text-sm text-gray-900 truncate">{documentTitle({ ...d, title: titleOf(d) ?? d.title }, t)}</span>
+                    <span className="text-sm text-gray-900 min-w-0 break-words">{listTitle(documentTitle({ ...d, title: titleOf(d) ?? d.title }, t), lang)}</span>
                     <span className="text-xs text-gray-500 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
                   </Link>
                 </li>
               ))}
             </ul>
-            {news.documents.length > 10 && <p className="mt-2 text-xs text-gray-500">{t('Showing the newest {shown} of {count}. Share these takes all {count}.', { shown: 10, count: news.documents.length })}</p>}
-            <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>
+            {news.documents.length > 10 && !demo && <p className="mt-2 text-xs text-gray-500">{t('Showing the newest {shown} of {count}. Share these takes all {count}.', { shown: 10, count: news.documents.length })}</p>}
+            {!demo && <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>}
           </div>
         );
       })()}
@@ -138,7 +141,7 @@ export default function DoctorPage() {
             {doctor.documents.map(d => (
               <li key={`${d.id}-${d.role}`}>
                 <Link to={`/documents/${d.id}`} className="flex items-baseline justify-between gap-3 py-2 hover:bg-gray-50">
-                  <span className="text-sm text-gray-900 truncate">{documentTitle({ ...d, title: titleOf(d) }, t)}</span>
+                  <span className="text-sm text-gray-900 min-w-0 break-words">{listTitle(documentTitle({ ...d, title: titleOf(d) }, t), lang)}</span>
                   <span className="text-xs text-gray-500 shrink-0">{t(ROLE_LABELS[d.role])} · {d.doc_date ? format.date(d.doc_date) : t('no date')}</span>
                 </Link>
               </li>

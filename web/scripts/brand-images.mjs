@@ -16,6 +16,7 @@ const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 
 const PINE = '#1f4a3d';
 const MINT = '#8fc9b4';
+const MARK_ON_DARK_MAIL = '#8ec07c'; // the dark theme's brand-600 (palette.js), which the mails' dark scheme takes
 const STONE = '#f1f2ee';
 const NIGHT = '#0f1613';
 const INK_ON_NIGHT = '#e9f0ec';
@@ -46,7 +47,7 @@ const images = [
   { file: 'icons/icon-192.png', w: 192, h: 192, html: square(192, STONE, PINE, 0.62) },
   { file: 'icons/apple-touch-icon.png', w: 180, h: 180, html: square(180, STONE, PINE, 0.62) },
   { file: 'icons/mail-mark.png', w: 96, h: 96, transparent: true, html: `<body style="margin:0;width:96px;height:96px;display:grid;place-items:center">${mark(PINE, 88)}</body>` },
-  { file: 'icons/mail-mark-dark.png', w: 96, h: 96, transparent: true, html: `<body style="margin:0;width:96px;height:96px;display:grid;place-items:center">${mark(MINT, 88)}</body>` },
+  { file: 'icons/mail-mark-dark.png', w: 96, h: 96, transparent: true, html: `<body style="margin:0;width:96px;height:96px;display:grid;place-items:center">${mark(MARK_ON_DARK_MAIL, 88)}</body>` },
   {
     file: 'og.png', w: 1200, h: 630,
     html: `<body style="margin:0;width:1200px;height:630px;background:${NIGHT};display:flex;align-items:center;gap:96px;padding:0 150px;box-sizing:border-box">

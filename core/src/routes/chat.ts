@@ -14,6 +14,7 @@ import { logger } from '../logger.js';
 import { helpTopic } from '../help.js';
 import { describeError } from '../failure.js';
 import { modelWait } from '../llm/availability.js';
+import { ACTIVITY_TITLE } from '../chat/notices.js';
 
 /** The relay's own refusals (`server/src/plans/gate.ts`): a 402 with one of these codes is the plan's words and quotes nothing; any other 402 is not passed on. */
 const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use']);
@@ -238,6 +239,11 @@ export async function chatRoutes(app: HttpApp) {
         const id = uuidv4();
         await store.conversations.create(req.userId, { id, title: titleOf(question), createdAt: now });
         conversation = await store.conversations.find(req.userId, id);
+      }
+      // The app's own thread of notices is called "Activity" until a question is asked in it: then it is named by the question, as any other.
+      else if (conversation.origin === 'activity' && conversation.title === ACTIVITY_TITLE) {
+        await store.conversations.rename(req.userId, conversation.id, titleOf(question));
+        conversation = await store.conversations.find(req.userId, conversation.id);
       }
       await store.conversations.markRead(req.userId, conversation!.id);
       await store.conversations.append(req.userId, conversation!.id, [

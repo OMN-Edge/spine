@@ -190,7 +190,7 @@ export function ShareSlip() {
   const left = [{ title: t('Blood test'), year: 2024 }, { title: t('Vaccinations'), year: 2020 }];
   const box = (picked: boolean) => (
     <span className={`grid h-[1.15rem] w-[1.15rem] shrink-0 place-items-center rounded-sm border-[1.5px] ${picked ? 'border-accent-stamp bg-accent-stamp' : 'border-sheet-ink/35'}`}>
-      {picked && <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" /></svg>}
+      {picked && <svg viewBox="0 0 12 12" className="h-3 w-3" fill="none" stroke="rgb(var(--sheet))" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 6.5l2.5 2.5 4.5-5.5" /></svg>}
     </span>
   );
   return (

@@ -1491,7 +1491,7 @@ export interface ResolvedShareLink {
 /** What a doctor's specialty or a test's name is called in a language, by the text it translates. */
 /** `title`: a document's title as printed, so two papers with the same heading have the same name in a language (never in a share's copy). */
 /** `overview`: what the patient wrote for a link's reader (its note, what they take and have now), translated when the link is prepared (T-65). */
-export type TermKind = 'specialty' | 'test' | 'tag' | 'episode' | 'title' | 'overview' | 'card';
+export type TermKind = 'specialty' | 'test' | 'tag' | 'episode' | 'reminder' | 'title' | 'overview' | 'card';
 export interface TermTranslationRepository {
   forLanguage(userId: string, language: string): Promise<Array<{ kind: TermKind; sourceText: string; translated: string }>>;
   /** Adds or replaces these (by kind, language and text). */
@@ -1713,6 +1713,8 @@ export interface Episode {
   provider: string | null;
   /** The kinds of document it holds, in date order, once each: what an untitled episode is named by ("Referral, lab result and discharge"). */
   kinds: DocType[];
+  /** Its documents' titles, kinds and places, so every screen names an untitled episode by what its papers say it was about, alike. */
+  papers: Array<{ id: string; title: string | null; doc_type: DocType | null; provider: string | null }>;
 }
 
 export interface EpisodeRepository {

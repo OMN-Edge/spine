@@ -141,6 +141,16 @@ describe('code', () => {
     expect(light).toEqual([]);
   });
 
+  // docs/design.md: a screen names a colour of the palette (web/palette.js), never one of its own, so both themes come from one file. The
+  // files let through draw what is one colour in any theme: the frame over a photo (CornerEditor), a code's black on white and the ink on a
+  // highlighter (PublicDrawings).
+  it('writes no colour of its own on a screen', () => {
+    const allowed = ['web/src/scan/CornerEditor.tsx', 'web/src/components/PublicDrawings.tsx'];
+    const own = prod.filter(f => /^web\/src\/.*\.tsx$/.test(f) && !allowed.includes(f)
+      && /['"`]#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?['"`]|\b[a-z]+-\[(?:#|rgb)/.test(read(f)));
+    expect(own).toEqual([]);
+  });
+
   it('declares no runtime dependency that nothing in its package names', () => {
     const unused: string[] = [];
     for (const ws of ['core', 'server', 'web']) {

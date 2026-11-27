@@ -4,6 +4,8 @@ import { api, type TrendName } from '../api';
 import ManageList from '../components/ManageList';
 import { useI18n } from '../i18n';
 import { tagName } from '../titles';
+import { startsWithCapital } from '../format';
+import { useTerms } from '../useListTitles';
 
 type Tab = 'tags' | 'providers' | 'tests';
 
@@ -13,7 +15,8 @@ type Tab = 'tags' | 'providers' | 'tests';
  * this is where the person tidies that. Doctors have their own page.
  */
 export default function Library() {
-  const { t, tn } = useI18n();
+  const { t, tn, lang, screens } = useI18n();
+  const wording = useTerms();
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get('tab') === 'providers' ? 'providers' : params.get('tab') === 'tests' ? 'tests' : 'tags';
   const [tags, setTags] = useState<Array<{ id: number; name: string; document_count: number }> | null>(null);
@@ -50,7 +53,7 @@ export default function Library() {
 
       {tab === 'tags' && (tags === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
         <ManageList
-          items={tags.map(x => ({ key: String(x.id), name: x.name, label: tagName(x.name, t), count: docs(x.document_count) })).sort((a, b) => a.label.localeCompare(b.label))}
+          items={tags.map(x => ({ key: String(x.id), name: x.name, label: tagName(x.name, t, wording.tag), count: docs(x.document_count) })).sort((a, b) => a.label.localeCompare(b.label))}
           filterLabel={t('Filter tags…')} empty={t('No tags yet. They are added as documents are read.')} removeLabel={t('Remove tag')}
           removeWarning={item => t('Remove the tag "{name}" from every document? The documents stay. Share links that use this tag will share nothing.', { name: item.label ?? item.name })}
           onRename={async (item, name) => {
@@ -74,9 +77,9 @@ export default function Library() {
 
       {tab === 'tests' && (tests === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
         <ManageList
-          items={tests.map(x => ({ key: x.canonical, name: x.name, href: `/trends?name=${encodeURIComponent(x.canonical)}`, count: tn(x.count, '{n} value', '{n} values') }))}
+          items={tests.map(x => ({ key: x.canonical, name: x.name, label: startsWithCapital(wording.test(x.name), screens), href: `/trends?name=${encodeURIComponent(x.canonical)}`, count: tn(x.count, '{n} value', '{n} values') })).sort((a, b) => a.label.localeCompare(b.label, lang, { sensitivity: 'base', numeric: true }))}
           filterLabel={t('Filter tests…')} empty={t('No measurements yet')} removeLabel={t('Delete values')}
-          removeWarning={item => t('Delete every value of "{name}"? The documents stay, but the values leave the trends and shares.', { name: item.name })}
+          removeWarning={item => t('Delete every value of "{name}"? The documents stay, but the values leave the trends and shares.', { name: item.label ?? item.name })}
           onRename={async (item, name) => {
             const { result } = await api.trends.rename(item.key, name);
             load();

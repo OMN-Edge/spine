@@ -1,7 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
-import { normaliseLicenseCode } from '../doctors.js';
+import { cleanSpecialty, normaliseLicenseCode } from '../doctors.js';
 import { getStore, type NewExtractedField, type NewMeasurement, type PageSummary, type Store } from '../store/index.js';
 import { normaliseMeasurements } from './measurements.js';
+import { dayFirst } from './day-first.js';
 import { extractFields, summariseParts } from './extraction.js';
 import { proposeReminders } from '../reminders/index.js';
 import { groundSnippet } from './grounding.js';
@@ -245,6 +246,12 @@ export async function readDocument(
     const summary = await overallSummary(documentId, extractions.map(e => e.ai_summary.trim()).filter(Boolean), run.slot, model);
     if (summary) extraction = { ...extraction, ai_summary: summary };
   }
+  if (extraction !== EXTRACTION_FALLBACK) {
+    // A date read month first from a paper that prints it day first is put back as printed (`day-first.ts`).
+    const text = pages.map(p => p.raw_text ?? '').join('\n');
+    const asPrinted = <T extends string | null | undefined>(iso: T) => dayFirst(iso, text, extraction.language);
+    extraction = { ...extraction, doc_date: asPrinted(extraction.doc_date), measurements: extraction.measurements.map(m => ({ ...m, date: asPrinted(m.date) })) };
+  }
 
   // Where on its page a supporting phrase is, as a box; null when it cannot be pinned down.
   const locate = async (pageId: string, snippet: string) => {
@@ -276,7 +283,7 @@ export async function readDocument(
   );
 
   const measurements = await Promise.all(
-    normaliseMeasurements(extraction.measurements, extraction.doc_date).map(async (m): Promise<NewMeasurement> => {
+    normaliseMeasurements(extraction.measurements, extraction.doc_date, extraction.language).map(async (m): Promise<NewMeasurement> => {
       const page = pageFor(pages, m.page_number);
       const canonical = await store.measurements.resolveCanonical(userId, m.canonical);
       return {
@@ -375,7 +382,7 @@ export async function storeReading(tx: Store, userId: string, documentId: string
 
   const now = new Date().toISOString();
   for (const doctor of reading.extraction.doctors) {
-    const id = await tx.doctors.upsert(userId, { name: doctor.name, specialty: doctor.specialty, clinic: reading.extraction.provider, licenseCode: doctor.code }, now);
+    const id = await tx.doctors.upsert(userId, { name: doctor.name, specialty: cleanSpecialty(doctor.specialty), clinic: reading.extraction.provider, licenseCode: doctor.code }, now);
     if (id) await tx.doctors.link(userId, documentId, id, doctor.role, 'text', normaliseLicenseCode(doctor.code));
   }
   // A follow-up the document asks for, as a reminder for the owner to confirm (`reminders/index.ts`): proposed, never made on its own.

@@ -111,8 +111,8 @@ describePipeline('attach a mixed export and follow it to the end', () => {
     step('asking about the result');
     const answer = await ask(w, 'What was my hemoglobin in the March 2026 lab report, and was it in range?');
     expect(answer.answer ?? '').toMatch(/13[.,]5/);
-    expect(answer.sources.length).toBeGreaterThan(0);
-    expect(answer.sources.some(s => s.id === lab!.id)).toBe(true);
+    expect(answer.sources.filter(s => !s.read).length).toBeGreaterThan(0);
+    expect(answer.sources.filter(s => !s.read).some(s => s.id === lab!.id)).toBe(true);
     expect(answer.proposals).toBeUndefined();
   });
 });

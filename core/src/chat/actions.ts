@@ -1,5 +1,6 @@
 import { guessTitle } from '../ingestion/title-guess.js';
 import { readsByModel } from '../file-kind.js';
+import { rangeWords } from './screen.js';
 import { z } from 'zod';
 import { tool, type ToolRuntime } from '@langchain/core/tools';
 import { getStore } from '../store/index.js';
@@ -246,7 +247,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     return s.budget.take(results.map(m => {
       const ref = [...s.registry.resultRefs.entries()].find(([, v]) => v.id === m.id)?.[0] ?? `M${s.registry.resultRefs.size + 1}`;
       s.registry.resultRefs.set(ref, { id: m.id, documentId: doc.id, name: m.name, canonical: m.canonical, value_text: m.value_text, unit: m.unit, ref_low: m.ref_low, ref_high: m.ref_high, taken_on: m.taken_on });
-      return `${ref}: ${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})` : ''}${m.flag ? ` ${m.flag}` : ''}${m.taken_on ? `, ${m.taken_on}` : ''}`;
+      return `${ref}: ${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
     }).join('\n'));
   }, {
     name: 'get_results',

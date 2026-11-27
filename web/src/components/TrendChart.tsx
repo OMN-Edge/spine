@@ -29,7 +29,8 @@ function niceStep(span: number, targetTicks: number): number {
   return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
 }
 
-const colour = (flag: string | null) => (flag === 'high' ? '#dc2626' : flag === 'low' ? '#d97706' : '#2f7a63');
+// The palette's colours (web/palette.js), so each theme draws its own.
+const colour = (flag: string | null) => `rgb(var(--c-${flag === 'high' ? 'red-600' : flag === 'low' ? 'amber-600' : 'brand-500'}))`;
 
 // A value known only to its month ("2026-03") sits at the start of that month.
 const day = (iso: string) => Date.parse(`${iso.length === 7 ? `${iso}-01` : iso}T00:00:00Z`);
@@ -95,7 +96,7 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
       <text x={PAD.left} y={H - 10} fontSize={11} className="fill-gray-500">{dates.date(first)}</text>
       {first !== last && <text x={W - PAD.right} y={H - 10} textAnchor="end" fontSize={11} className="fill-gray-500">{dates.date(last)}</text>}
 
-      {drawn.length > 1 && <polyline points={line} fill="none" stroke="#6dcfc0" strokeWidth={2} strokeLinejoin="round" />}
+      {drawn.length > 1 && <polyline points={line} fill="none" stroke="rgb(var(--c-brand-400))" strokeWidth={2} strokeLinejoin="round" />}
 
       {drawn.map(p => (
         <Link key={p.id} to={documentHref(p.document_id)}>

@@ -120,7 +120,7 @@ export function LanguageSwitcher({ className = '', list = 'more' }: { className?
             {view === 'long' && rows.length === 0 && <li className="px-3 py-1.5 text-gray-500">{t('No match')}</li>}
             {rows.map((l, i) => (
               <li key={l.code} role="option" lang={l.code} aria-selected={l.code === lang} onMouseDown={e => { e.preventDefault(); choose(i); }} onMouseEnter={() => setAt(i)} className={row(i)}>
-                <span className={`min-w-0 break-words ${l.code === lang ? 'font-medium' : ''}`}>{view === 'long' ? languageChoice(l.code) : l.name}</span>
+                <span className={`min-w-0 break-words ${l.code === lang ? 'font-medium' : ''}`}>{view === 'long' ? languageChoice(l.code, lang) : l.name}</span>
                 {view === 'long' && !l.screens && <span className="shrink-0 text-xs text-gray-500">{t('documents only')}</span>}
                 {view === 'short' && l.code === lang && <span aria-hidden className="text-brand-700">✓</span>}
               </li>

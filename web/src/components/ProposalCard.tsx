@@ -7,7 +7,7 @@ import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { documentTitle, pageRange, tagName } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
 import { useChat } from './ChatProvider';
 import LinkWhyLine from './LinkWhy';
 import DeviceImg from './DeviceImg';
@@ -26,6 +26,7 @@ const field = 'w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs fo
 
 export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   const { t, tn } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
   const currentId = useChat()?.currentId ?? null;
   const [state, setState] = useState<State>('waiting');
@@ -105,8 +106,8 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
           {proposal.items.map(item => (
             <li key={item.document.id} className="break-words">
               {title(item.document)}:{' '}
-              {item.add.map(tag => <span key={`+${tag}`} className="mr-1 rounded bg-green-100 px-1 text-green-800">+ {tagName(tag, t)}</span>)}
-              {item.remove.map(tag => <span key={`-${tag}`} className="mr-1 rounded bg-red-100 px-1 text-red-800">− {tagName(tag, t)}</span>)}
+              {item.add.map(tag => <span key={`+${tag}`} className="mr-1 rounded bg-green-100 px-1 text-green-800">+ {tagName(tag, t, terms.tag)}</span>)}
+              {item.remove.map(tag => <span key={`-${tag}`} className="mr-1 rounded bg-red-100 px-1 text-red-800">− {tagName(tag, t, terms.tag)}</span>)}
             </li>
           ))}
         </ul>,
@@ -241,7 +242,7 @@ function ShareCard({ proposal, state, setState, shell }: {
   setState: (s: 'waiting' | 'working' | 'done' | 'cancelled') => void;
   shell: (heading: string, body: React.ReactNode, footer?: React.ReactNode) => React.ReactElement;
 }) {
-  const { t, tn } = useI18n();
+  const { t, tn, lang } = useI18n();
   const format = useFormat();
   const chat = useChat();
   const navigate = useNavigate();
@@ -299,10 +300,13 @@ function ShareCard({ proposal, state, setState, shell }: {
           </li>
         ))}
       </ul>
-      <div className="grid grid-cols-[1fr_auto] gap-2">
-        <input value={label} onChange={e => setLabel(e.target.value)} maxLength={80} aria-label={t('Label (for your reference)')} placeholder={t('Label (for your reference)')} className={field} />
+      <input value={label} onChange={e => setLabel(e.target.value)} maxLength={80} aria-label={t('Label (for your reference)')} placeholder={t('Label (for your reference)')} className={field} />
+      {/* The box says what it counts, as the owner's own form does ("It ends in 7 days"). */}
+      <label className="flex items-center gap-2">
+        <span>{t('It ends in')}</span>
         <input type="number" min={1} max={30} value={days} onChange={e => setDays(Math.min(30, Math.max(1, parseInt(e.target.value) || 1)))} aria-label={t('Expires in (days, max 30)')} title={t('Expires in (days, max 30)')} className={`${field} w-16`} />
-      </div>
+        <span>{tn(days, 'day', 'days')}</span>
+      </label>
       <label className="flex items-start gap-2"><input type="checkbox" checked={approval} onChange={e => setApproval(e.target.checked)} className="mt-0.5" /><span>{t('Ask me before anyone opens it')}</span></label>
       {approval && !proposal.approval_mail && <p className="text-amber-700">{t('No email is set up on this server, so requests are not emailed. They wait on this page.')}</p>}
       <label className="flex items-start gap-2"><input type="checkbox" checked={scans} onChange={e => setScans(e.target.checked)} className="mt-0.5" /><span>{t('With the scans of the pages')}</span></label>
@@ -310,7 +314,7 @@ function ShareCard({ proposal, state, setState, shell }: {
       {chat?.enabled && <label className="flex items-start gap-2"><input type="checkbox" checked={ask} onChange={e => setAsk(e.target.checked)} className="mt-0.5" /><span>{t('They can ask questions about it')}</span></label>}
       <Combobox
         ariaLabel={t('They read in')} value={language} onChange={setLanguage} className={field}
-        options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code) }))]}
+        options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]}
       />
       {/* A note for the reader, their name, what they take now, the pages kept: the whole form, with these documents chosen. */}
       <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: docs.map(d => d.id), language, label: label.trim() || undefined } })} className="text-brand-600 hover:underline">{t('More choices')}</button>

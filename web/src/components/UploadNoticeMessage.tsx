@@ -5,6 +5,7 @@ import { announceChange } from '../dataChanged';
 import type { RegroupNotice, UploadNotice } from '../api';
 import { msg, useI18n } from '../i18n';
 import { documentTitle, pageRange } from '../titles';
+import { useListTitles } from '../useListTitles';
 
 /**
  * What the app said when an upload had been read, drawn here in the person's language from the facts it stored. The buttons are
@@ -12,6 +13,8 @@ import { documentTitle, pageRange } from '../titles';
  */
 export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { notice: UploadNotice; busy: boolean; onAsk: (question: string) => void; onLeave: () => void }) {
   const { t, tn } = useI18n();
+  // The documents read are named in the screen's language, as the lists name them; pages still to be read keep the words they were grouped under.
+  const titles = useListTitles(notice.reading_pending ? [] : notice.documents.map(d => d.id));
   const name = notice.file_name ?? t('The upload');
   const chip = 'rounded-full border border-gray-200 px-3 py-1.5 text-left text-xs text-gray-600 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50';
 
@@ -39,7 +42,7 @@ export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { 
           {notice.documents.map(d => (
             <li key={d.id} className="truncate">· {notice.reading_pending
               ? <span className="text-gray-500">{notice.reading_pending && d.page_start != null ? `${d.title ? `${d.title} · ` : ''}${pageRange(d.page_start, d.page_end!, t)}` : documentTitle(d, t)}</span>
-              : <Link to={`/documents/${d.id}`} onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) onLeave(); }} className="hover:text-brand-700 hover:underline">{notice.reading_pending && d.page_start != null ? `${d.title ? `${d.title} · ` : ''}${pageRange(d.page_start, d.page_end!, t)}` : documentTitle(d, t)}</Link>}</li>
+              : <Link to={`/documents/${d.id}`} onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) onLeave(); }} className="hover:text-brand-700 hover:underline">{documentTitle({ ...d, title: titles.titleOf(d) }, t)}</Link>}</li>
           ))}
           {notice.more_documents > 0 && <li>· {tn(notice.more_documents, 'and {n} more', 'and {n} more')}</li>}
         </ul>

@@ -20,7 +20,7 @@ describeLive('asking the assistant how Spine works', () => {
     expect(answer).toMatch(/link/i);
     expect(answer).toMatch(/no (spine )?account|without (an|a spine) account|(does not|doesn.t|do not|don.t) need (an|a|any)( spine)? account/i);
     expect(answer).toMatch(/7 days|seven days|a week/i);
-    expect(reply.sources).toEqual([]);
+    expect(reply.sources.filter(s => !s.read)).toEqual([]);
     expect(reply.proposals).toBeUndefined();
   });
 

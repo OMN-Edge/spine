@@ -57,20 +57,20 @@ export function useListTitles(ids: string[], warm = true) {
 }
 
 /**
- * Specialties and test names in the interface language, for the pages that list them across documents: as kept (one translation for each text, so
+ * Specialties, test names, tags, episodes' titles and reminders' words in the interface language, for the pages that list them across documents: as kept (one translation for each text, so
  * every doctor and every document with it says the same), and what is not kept yet is translated in the background and asked for again shortly.
  * Each gives the original back where there is nothing to show.
  */
 export function useTerms() {
   const { lang } = useI18n();
-  const [names, setNames] = useState<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string> }>({ specialties: {}, tests: {}, tags: {}, episodes: {} });
+  const [names, setNames] = useState<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; reminders: Record<string, string> }>({ specialties: {}, tests: {}, tags: {}, episodes: {}, reminders: {} });
   useEffect(() => {
     let live = true;
     let timer: number | undefined;
     let tries = 0;
-    setNames({ specialties: {}, tests: {}, tags: {}, episodes: {} });
+    setNames({ specialties: {}, tests: {}, tags: {}, episodes: {}, reminders: {} });
     const load = () => api.documents.terms(lang)
-      .then(r => { if (!live) return; setNames({ specialties: r.specialties, tests: r.tests, tags: r.tags ?? {}, episodes: r.episodes ?? {} }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
+      .then(r => { if (!live) return; setNames({ specialties: r.specialties, tests: r.tests, tags: r.tags ?? {}, episodes: r.episodes ?? {}, reminders: r.reminders ?? {} }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
       .catch(() => undefined);
     void load();
     return () => { live = false; window.clearTimeout(timer); };
@@ -80,6 +80,7 @@ export function useTerms() {
     test: (text: string): string => names.tests[text] ?? text,
     tag: (text: string): string => names.tags[text] ?? text,
     episode: (text: string): string => names.episodes[text] ?? text,
+    reminder: (text: string): string => names.reminders[text] ?? text,
   }), [names]);
 }
 

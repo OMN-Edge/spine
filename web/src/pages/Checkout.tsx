@@ -155,7 +155,7 @@ export default function Checkout() {
             </>
           ) : !failed ? <p className="text-sm text-sheet-ink/60">{t('Working out the price…')}</p> : null}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <button type="button" disabled={busy || !preview || asking} onClick={() => void pay()} className="w-full rounded bg-[#15221e] px-4 py-2.5 text-sm font-medium text-[#fdfdfb] hover:opacity-90 disabled:opacity-50">
+          <button type="button" disabled={busy || !preview || asking} onClick={() => void pay()} className="w-full rounded bg-sheet-ink px-4 py-2.5 text-sm font-medium text-sheet hover:opacity-90 disabled:opacity-50">
             {busy ? t('Opening the payment page…') : t('Continue to payment')}
           </button>
           {asking && <p className="text-xs text-sheet-ink/70">{t('Save the billing details first.')}</p>}

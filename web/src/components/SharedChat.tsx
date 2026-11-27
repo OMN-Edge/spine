@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, type ChatSource, type ChatStep } from '../api';
 import { useI18n } from '../i18n';
 import Markdown from './Markdown';
-import AnswerSources, { chipClass, numbered, sourceFor, useSourceName } from './AnswerSources';
+import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { draftText, stepText } from './chatSteps';
 
 interface Turn { role: 'user' | 'assistant'; content: string; sources?: ChatSource[]; note?: 'none' | 'failed' | 'stopped' }
@@ -158,12 +158,12 @@ function AnswerWithSources({ turn, titleOf, onOpen }: { turn: Turn; titleOf: (so
   const sources = numbered(turn.content, all);
   return (
     <div className="text-sm text-gray-900">
-      <Markdown text={turn.content} cite={label => {
+      <Markdown text={oneCitationEach(turn.content, all)} cite={label => {
         const source = sourceFor(label, all);
         if (!source) return null;
-        return <Link to={hrefOf(source)} title={nameOf(source)} onClick={onOpen} className={`mx-0.5 align-text-top hover:bg-brand-100 ${chipClass}`}>{sources.indexOf(source) + 1}</Link>;
+        return <Link to={hrefOf(source)} title={nameOf(source)} onClick={onOpen} className={`mx-0.5 align-text-top hover:bg-brand-100 ${chipClass}`}>{numberOf(sources, source)}</Link>;
       }} />
-      <AnswerSources sources={sources} hrefOf={hrefOf} onFollow={onOpen} titleOf={titleOf} />
+      <AnswerSources sources={sources} also={alsoRead(turn.content, all)} hrefOf={hrefOf} onFollow={onOpen} titleOf={titleOf} />
     </div>
   );
 }

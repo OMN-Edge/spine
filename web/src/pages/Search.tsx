@@ -3,12 +3,13 @@ import { Link } from 'react-router-dom';
 import ListTranslationNote from '../components/ListTranslationNote';
 import { api, type Document } from '../api';
 import { documentByline, documentTitle, listTitle, pageRef, tagOptions } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
 import SpineLog from '../components/SpineLog';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useScreen } from '../components/ChatProvider';
 import { Combobox } from '../components/Combobox';
+import { DateInput } from '../components/DateInput';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import DocumentFilters from '../components/DocumentFilters';
 
@@ -38,11 +39,26 @@ export function endingCut(query: string, letters: number): string {
   return query.split(/\s+/).map(w => (w.length >= 6 ? w.slice(0, -letters) : w)).join(' ');
 }
 
+/** What a search that found nothing says: that nothing has the words, and what to try, or that the filters set may leave it out. */
+export function NoAnswer({ query, filtered, onClear }: { query: string; filtered: boolean; onClear: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="text-gray-500 text-sm">
+      <p>{query ? t('No document has “{q}”.', { q: query }) : t('No results')}</p>
+      <p className="mt-1">{filtered
+        ? <>{t('The filters may leave it out.')} <button type="button" onClick={onClear} className="text-brand-700 underline">{t('Clear the filters')}</button></>
+        : t('Try one word, or the name of a test, a medicine or a doctor as the paper writes it.')}</p>
+    </div>
+  );
+}
+
 export default function Search() {
   const { t, tn, lang } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [dateDraft, setDateDraft] = useState<Record<string, string>>({});
   const [docs, setDocs] = useState<Array<Document & { via?: Array<'words' | 'meaning'> }> | null>(null);
   // How the results were found when the words themselves found nothing: by the start of the words, or by meaning.
   const [fallback, setFallback] = useState<{ kind: 'ending' | 'meaning' | 'none'; query: string } | null>(null);
@@ -132,12 +148,14 @@ export default function Search() {
         </label>
       )}
 
+      {byMeaning && <p className="mb-4 text-xs text-gray-500">{t('The filters work with a search by words only.')}</p>}
       {!byMeaning && (
         <button type="button" onClick={() => setFiltersOpen(o => !o)} aria-expanded={filtersOpen} aria-controls="search-filters" className="mb-4 rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
           {activeFilters > 0 ? t('Filter ({count})', { count: String(activeFilters) }) : t('Filter')}
         </button>
       )}
-      <div id="search-filters" className={`grid grid-cols-2 sm:flex sm:flex-wrap gap-x-3 gap-y-2 mb-6 ${byMeaning || !filtersOpen ? 'hidden' : ''}`}>
+      {/* Closed is closed at every width: a `hidden` beside `sm:flex` loses to it on a laptop. */}
+      <div id="search-filters" className={`${byMeaning || !filtersOpen ? 'hidden' : 'grid grid-cols-2 sm:flex sm:flex-wrap'} gap-x-3 gap-y-2 mb-6`}>
         {([['tag', msg('Tag')], ['doc_type', msg('Type')], ['date_from', msg('From')], ['date_to', msg('To')]] as const).map(([key, label]) => (
           <div key={key} className="flex flex-col sm:flex-row sm:items-center gap-1 min-w-0">
             <label className="text-xs text-gray-500">{t(label)}</label>
@@ -148,13 +166,14 @@ export default function Search() {
                 className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                 options={[
                   { value: '', label: key === 'tag' ? t('Any tag') : t('All types') },
-                  ...(key === 'tag' ? tagOptions(tags, t) : Object.entries(DOC_TYPE_LABELS).map(([k, v]) => ({ value: k, label: t(v) }))),
+                  ...(key === 'tag' ? tagOptions(tags, t, terms.tag) : Object.entries(DOC_TYPE_LABELS).map(([k, v]) => ({ value: k, label: t(v) }))),
                 ]}
               />
             ) : (
-              <input
-                type="date" value={filters[key] ?? ''} aria-label={t(label)}
-                onChange={e => setFilters(f => ({ ...f, [key]: e.target.value || undefined! }))}
+              <DateInput
+                value={dateDraft[key] ?? filters[key] ?? ''} aria-label={t(label)} placeholder="YYYY-MM-DD"
+                // A filter takes a whole date, or none: what is half typed stays in the box until it is one.
+                onChange={v => { setDateDraft(d => ({ ...d, [key]: v })); if (!v || /^\d{4}-\d{2}-\d{2}$/.test(v)) setFilters(f => ({ ...f, [key]: v || undefined! })); }}
                 className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             )}
@@ -170,7 +189,7 @@ export default function Search() {
         docs.length === 0 ? (
           archiveEmpty ? (
             <p className="text-gray-500 text-sm">{t('There is nothing to search yet.')} <Link to="/upload" className="text-brand-700 underline">{t('Add a document')}</Link></p>
-          ) : <p className="text-gray-500 text-sm">{fallback || query.trim() ? t('No document has “{q}”.', { q: query.trim() }) : t('No results')}</p>
+          ) : <NoAnswer query={fallback || query.trim() ? query.trim() : ''} filtered={activeFilters > 0} onClear={() => setFilters({})} />
         ) : (
           <div>
             {fallback?.kind === 'ending' && <p className="text-sm text-gray-700 mb-2">{t('Nothing has “{q}”. Showing words that begin like it.', { q: fallback.query })}</p>}

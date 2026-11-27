@@ -9,7 +9,7 @@ const draw = (link: Parameters<typeof LinkReadiness>[0]['link'], open = true) =>
 
 describe('whether a link is ready to send', () => {
   it('counts the documents while they are translated', () => {
-    expect(draw({ language: 'it', preparing: { done: 12, total: 41 } })).toBe('Being translated into Italian, 12 of 41. You can send it when this ends.');
+    expect(draw({ language: 'it', preparing: { done: 12, total: 41 } })).toBe('Being translated into Italian, 12 of 41. You can send it now: the rest appears as it is translated.');
   });
 
   it('says which could not be translated, that their reader sees the original, and offers to try again', () => {

@@ -43,12 +43,13 @@ const GAP = 12; // between rows; the disc sits in it
 const DISC_HEIGHT = 6;
 const AXIS = COLUMN / 2;
 
+// The palette's colours (web/palette.js), so each theme draws its own.
 const TONE = {
-  working: { line: '#2f7a63', fill: '#1f4a3d' },
-  done: { line: '#2f7a63', fill: '#1f4a3d' },
-  unreviewed: { line: '#d97706', fill: '#d97706' },
-  error: { line: '#dc2626', fill: '#fca5a5' },
-  duplicate: { line: '#a3a099', fill: '#a3a099' },
+  working: { line: 'rgb(var(--vertebra-line))', fill: 'rgb(var(--vertebra))' },
+  done: { line: 'rgb(var(--vertebra-line))', fill: 'rgb(var(--vertebra))' },
+  unreviewed: { line: 'rgb(var(--c-amber-600))', fill: 'rgb(var(--c-amber-600))' },
+  error: { line: 'rgb(var(--c-red-600))', fill: 'rgb(var(--c-red-300))' },
+  duplicate: { line: 'rgb(var(--c-gray-400))', fill: 'rgb(var(--c-gray-400))' },
 } as const;
 
 /** Slightly wider down the column, as real vertebrae are. */

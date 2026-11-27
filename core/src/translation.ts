@@ -132,14 +132,45 @@ const sourceOf = async (userId: string, document: Document, language: SupportedL
   return { document, bundle, hash, parts };
 };
 
-/** A document title's translation into a language, if one was made for any of the person's documents (`term_translations`, kind `title`). */
+/** A document title's translation into a language, if one was made for any of the person's documents (`term_translations`, kind `title`). Case aside: "BULETIN" and "Buletin" are one heading. */
 async function keptTitle(userId: string, language: string, title: string): Promise<string | null> {
-  const row = (await getStore().termTranslations.forLanguage(userId, language)).find(r => r.kind === 'title' && r.sourceText === title.trim());
+  const wanted = title.trim().toLowerCase();
+  const row = (await getStore().termTranslations.forLanguage(userId, language)).find(r => r.kind === 'title' && r.sourceText.toLowerCase() === wanted);
   return row?.translated ?? null;
 }
 async function keepTitle(userId: string, language: string, title: string, translated: string): Promise<void> {
   if (await keptTitle(userId, language, title)) return;
   await getStore().termTranslations.put(userId, language, [{ kind: 'title', sourceText: title.trim(), translated: translated.trim() }], new Date().toISOString());
+}
+
+/** A title as reading writes one: the printed heading, a colon, what tells this paper apart ("BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană"). */
+const HEADED = /^([^:]{2,80}):\s*(\S[\s\S]*)$/;
+let titlesKept: Promise<unknown> = Promise.resolve();
+
+/**
+ * One heading, one name. The subject after the colon differs from paper to paper, so a whole title is rarely seen twice; the heading is
+ * kept on its own, and a translated title takes the heading's kept words in place of the ones the model chose this time. One at a time, so
+ * two papers translated together do not each keep their own.
+ */
+function titleWithKeptHeading(userId: string, language: string, title: string, translated: string): Promise<string> {
+  const run = titlesKept.then(async () => {
+    const source = HEADED.exec(title.trim());
+    const answer = HEADED.exec(translated.trim());
+    let result = translated.trim();
+    // A heading the model left as printed is no translation: it is neither kept nor taken from what was kept, or every later paper's title
+    // would start in the paper's language and end in the reader's ("Buletin de analize: ematologia, biochimica…").
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    if (source && answer) {
+      const kept = await keptTitle(userId, language, source[1]);
+      const heading = kept && !same(kept, source[1]) ? kept : null;
+      if (heading) result = `${heading}: ${answer[2].trim()}`;
+      else if (!kept && !same(answer[1], source[1])) await keepTitle(userId, language, source[1], answer[1]);
+    }
+    await keepTitle(userId, language, title, result);
+    return result;
+  });
+  titlesKept = run.catch(() => undefined);
+  return run;
 }
 
 const isEmpty = (bundle: TranslationBundle) =>
@@ -613,7 +644,7 @@ export async function translateDocument(
         }
 
         const headDone = headAnswer ? await settle(headBundle, headAnswer) : { ...headBundle, source_language: null };
-        if (headBundle.title && headDone.title) await keepTitle(userId, language, headBundle.title, headDone.title);
+        if (headBundle.title && headDone.title) headDone.title = await titleWithKeptHeading(userId, language, headBundle.title, headDone.title);
         resolveHead(shape(current, withBase(headDone), language, 'translated', 'head'));
         if (options.titlesOnly) {
           // Kept with the digests of the parts, so the list reads them (`keptTexts`) and the document's own translation asks only for the rest.
@@ -774,6 +805,8 @@ export interface KeptTerms {
   tags: Record<string, string>;
   /** By an episode's title as the owner wrote it. */
   episodes: Record<string, string>;
+  /** By a reminder's words as the paper put them (the owner's screens only: a share names none). */
+  reminders?: Record<string, string>;
   pending: boolean;
 }
 
@@ -787,7 +820,7 @@ const termsFailedAt = new Map<string, number>();
  * background, all of it in one short call to the model (counted by the relay like a document's), and `pending` tells the page to ask again; with
  * translation off, or while a failure is being waited out, nothing is asked and the original shows.
  */
-export async function keptTerms(userId: string, language: SupportedLanguage, only?: { tags: string[]; episodes: string[] }): Promise<KeptTerms> {
+export async function keptTerms(userId: string, language: SupportedLanguage, only?: { tags: string[]; episodes: string[] }, options: { wait?: boolean } = {}): Promise<KeptTerms> {
   const store = getStore();
   const clean = (text: string | null | undefined) => (text ?? '').trim();
   const specialties = new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean));
@@ -798,9 +831,11 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
   const wanted = (list: string[], among?: string[]) => new Set(list.map(clean).filter(x => x && (!among || among.includes(x))));
   const tags = wanted((await store.tags.listFor(userId)).map(x => x.name).filter(name => !starter.has(name)), only?.tags);
   const episodes = wanted((await store.episodes.list(userId, ['confirmed'])).map(e => e.title ?? ''), only?.episodes);
-  const sets = { specialty: specialties, test: tests, tag: tags, episode: episodes } as const;
-  const out: KeptTerms = { specialties: {}, tests: {}, tags: {}, episodes: {}, pending: false };
-  const target = { specialty: out.specialties, test: out.tests, tag: out.tags, episode: out.episodes } as const;
+  // A reminder's words are the paper's, in its language: the owner reads them in the screen's (a paper from abroad, a check-up at home). A share has none.
+  const reminders = only ? new Set<string>() : wanted((await store.reminders.list(userId)).filter(r => r.status !== 'dismissed').map(r => r.text));
+  const sets = { specialty: specialties, test: tests, tag: tags, episode: episodes, reminder: reminders } as const;
+  const out: KeptTerms = { specialties: {}, tests: {}, tags: {}, episodes: {}, ...(only ? {} : { reminders: {} }), pending: false };
+  const target = { specialty: out.specialties, test: out.tests, tag: out.tags, episode: out.episodes, reminder: out.reminders ?? {} } as const;
   const have = new Set<string>();
   for (const row of await store.termTranslations.forLanguage(userId, language)) {
     if (row.kind === 'title' || row.kind === 'overview' || row.kind === 'card' || !sets[row.kind].has(row.sourceText)) continue;
@@ -814,7 +849,7 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
   out.pending = true;
   if (!termsRunning.has(key)) {
     termsRunning.add(key);
-    void (async () => {
+    const job = (async () => {
       try {
         const llm = getChatLlm();
         // The names a list shows: the plan's `titles`, not its translated pages.
@@ -823,14 +858,16 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
           const part = missing.slice(i, i + TERMS_PER_CALL);
           const asked = part.map((m, n) => ({ ...m, id: String(n) }));
           const bundle: TranslationBundle = {
-            title: null, summary: null, notes: null, fields: [],
+            title: null, summary: null, notes: null,
+            // A reminder is a sentence: it goes where a field's value does.
+            fields: asked.filter(m => m.kind === 'reminder').map(m => ({ id: m.id, label: null, value: m.text })),
             // A test's name, a tag and an episode's title are all names: they go in the slot the model translates as one.
-            measurements: asked.filter(m => m.kind !== 'specialty').map(m => ({ id: m.id, name: m.text })),
+            measurements: asked.filter(m => m.kind !== 'specialty' && m.kind !== 'reminder').map(m => ({ id: m.id, name: m.text })),
             doctors: asked.filter(m => m.kind === 'specialty').map(m => ({ id: m.id, specialty: m.text })),
           };
           const answer = await translatePiece(bundle, b => llm.translate(b, LANGUAGE_NAMES[language], null, meta));
           if (!answer) { termsFailedAt.set(key, Date.now()); continue; }
-          const said = new Map<string, string | null>([...answer.measurements.map(m => [m.id, m.name] as const), ...answer.doctors.map(d => [d.id, d.specialty] as const)]);
+          const said = new Map<string, string | null>([...answer.measurements.map(m => [m.id, m.name] as const), ...answer.doctors.map(d => [d.id, d.specialty] as const), ...answer.fields.map(f => [f.id, f.value] as const)]);
           // The model's text is kept only where it is a translation and not a ramble; a name it could not do is asked for again after the pause.
           const rows = asked.flatMap(m => { const text = said.get(m.id); return text && sound(text, m.text) ? [{ kind: m.kind, sourceText: m.text, translated: text.trim() }] : []; });
           if (rows.length < asked.length) termsFailedAt.set(key, Date.now());
@@ -843,6 +880,8 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
         termsRunning.delete(key);
       }
     })();
+    // A link being prepared waits for its words, so its sealed copy carries them: its reader cannot ask a model for them.
+    if (options.wait) await job;
   }
   return out;
 }

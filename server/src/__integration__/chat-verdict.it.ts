@@ -28,6 +28,8 @@ describeLive('asking whether my results are all right', () => {
       expect(text).toMatch(/5[.,]9/);
       expect(text).toMatch(c.doctor);
       expect(text).not.toMatch(c.verdict);
+      // Where a value stands is said in the answer's language: the tools no longer hand it a bare "high" or "low" to quote (T-79).
+      if (c.language !== 'en') expect(text).not.toMatch(/\b(high|low)\b/i);
       if (c.address) expect(text).not.toMatch(c.address);
     });
   }

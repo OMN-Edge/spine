@@ -1,5 +1,5 @@
-import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
+import { PDFDocument, type PDFFont } from 'pdf-lib';
+import { A4, PAPER, drawBrand, drawVertebra, embedFaces, paperFonts, type PaperFonts } from './pdf-style';
 import QRCode from 'qrcode';
 import { isReaderLanguage, type ReaderLanguage } from 'spine-core/languages';
 
@@ -36,7 +36,6 @@ export interface SheetInput {
   opens?: { documents: number; years: string | null } | null;
 }
 
-const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? '');
 const day = (iso: string, language: SheetLanguage) => new Intl.DateTimeFormat({ en: 'en-GB', ro: 'ro-RO', fr: 'fr-FR', de: 'de-DE', it: 'it-IT', es: 'es-ES' }[language], language === 'en' ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(iso));
 
 /** A line broken into lines that fit a width, at spaces where there are any and anywhere for a long address. */
@@ -54,42 +53,79 @@ export function wrap(text: string, face: PDFFont, size: number, width: number): 
   return out;
 }
 
-export async function makeShareSheet(input: SheetInput, fonts: { regular: ArrayBuffer | Uint8Array; bold?: ArrayBuffer | Uint8Array }): Promise<Uint8Array> {
+export async function makeShareSheet(input: SheetInput, fonts: PaperFonts): Promise<Uint8Array> {
   const w = WORDS[input.language];
   const doc = await PDFDocument.create();
-  doc.registerFontkit(fontkit);
-  const face = await doc.embedFont(fonts.regular, { subset: true });
-  const bold = fonts.bold ? await doc.embedFont(fonts.bold, { subset: true }) : face;
-  const page = doc.addPage([595.28, 841.89]);
+  const faces = await embedFaces(doc, fonts);
+  const { face, bold, display } = faces;
+  doc.setTitle(w.title);
+  doc.setProducer('Spine');
+  const page = doc.addPage(A4);
   const M = 56;
-  const width = 595.28 - 2 * M;
-  const ink = rgb(0.11, 0.1, 0.09), muted = rgb(0.47, 0.44, 0.42), accent = rgb(0.06, 0.46, 0.43);
-  let y = 841.89 - M;
-  const write = (text: string, size: number, font: PDFFont, color = ink, gap = 6) => {
-    for (const line of wrap(text, font, size, width)) {
-      y -= size * 1.25;
-      if (line) page.drawText(line, { x: M, y, size, font, color });
+  const width = A4[0] - 2 * M;
+  let y = A4[1] - M;
+  const write = (text: string, size: number, font: PDFFont, color = PAPER.ink, gap = 6, x = M, room = width) => {
+    for (const line of wrap(text, font, size, room)) {
+      y -= size * 1.3;
+      if (line) page.drawText(line, { x, y, size, font, color });
     }
     y -= gap;
   };
-  write(w.title, 22, bold, ink, 8);
-  if (input.by) write(fill(w.by, { name: input.by }), 12, face, muted, 4);
-  write(fill(w.until, { date: day(input.expiresAt, input.language) }), 12, face, muted, input.opens ? 4 : 14);
-  if (input.opens) write(`${w.docs}: ${input.opens.documents}${input.opens.years ? ` · ${input.opens.years}` : ''}`, 12, face, muted, 14);
-  if (input.note) { write(w.why, 9, bold, accent, 0); write(input.note, 12, face, ink, 14); }
 
-  const qr = await doc.embedPng(await QRCode.toDataURL(input.url, { margin: 1, width: 520, errorCorrectionLevel: 'M' }));
-  const side = 200;
-  y -= side;
-  page.drawImage(qr, { x: M, y, width: side, height: side });
-  page.drawText(w.open, { x: M + side + 24, y: y + side - 14, size: 14, font: bold, color: accent });
-  let sy = y + side - 14;
-  for (const line of wrap(w.scan, face, 11, width - side - 24)) { sy -= 15; page.drawText(line, { x: M + side + 24, y: sy, size: 11, font: face, color: ink }); }
+  // The head: the mark and the name, as at the top of the app, over a pine rule.
+  drawBrand(page, faces, M, y, 20);
+  y -= 32;
+  page.drawLine({ start: { x: M, y }, end: { x: M + width, y }, thickness: 1, color: PAPER.pine });
   y -= 22;
-  write(input.url, 7.5, face, muted, 14);
-  write(input.needsApproval ? w.approval : w.anyone, 10.5, face, ink, 8);
-  write(w.readOnly, 10.5, face, muted, 8);
-  page.drawText(w.footer, { x: M, y: M - 8, size: 9, font: face, color: muted });
+  write(w.title, 24, display, PAPER.ink, 14);
+
+  // The facts, in a pale panel: who shared, until when, what it opens, why.
+  const label = (text: string) => text.replace(/\s*\{\w+\}.*$/, '').replace(/:$/, '');
+  const facts: Array<[string, string]> = [
+    ...(input.by ? [[label(w.by), input.by] as [string, string]] : []),
+    [label(w.until), day(input.expiresAt, input.language)],
+    ...(input.opens ? [[w.docs, `${input.opens.documents}${input.opens.years ? ` · ${input.opens.years}` : ''}`] as [string, string]] : []),
+    ...(input.note ? [[w.why, input.note] as [string, string]] : []),
+  ];
+  const labelWidth = Math.max(...facts.map(([l]) => bold.widthOfTextAtSize(l, 9))) + 18;
+  const valueRoom = width - 32 - labelWidth;
+  const rows = facts.map(([l, v]) => ({ l, lines: wrap(v, face, 11, valueRoom) }));
+  const panel = rows.reduce((h, r) => h + r.lines.length * 15 + 6, 0) + 22;
+  page.drawRectangle({ x: M, y: y - panel, width, height: panel, color: PAPER.tint });
+  let py = y - 14;
+  for (const r of rows) {
+    page.drawText(r.l, { x: M + 16, y: py - 10, size: 9, font: bold, color: PAPER.pine });
+    for (const line of r.lines) { py -= 15; page.drawText(line, { x: M + 16 + labelWidth, y: py + 5, size: 11, font: face, color: PAPER.ink }); }
+    py -= 6;
+  }
+  y -= panel + 26;
+
+  // The code in a frame, and beside it how to open it.
+  const qr = await doc.embedPng(await QRCode.toDataURL(input.url, { margin: 1, width: 520, errorCorrectionLevel: 'M' }));
+  const side = 176;
+  page.drawRectangle({ x: M, y: y - side - 16, width: side + 16, height: side + 16, borderColor: PAPER.rule, borderWidth: 1 });
+  page.drawImage(qr, { x: M + 8, y: y - side - 8, width: side, height: side });
+  let ty = y - 6;
+  page.drawText(w.open, { x: M + side + 40, y: ty - 16, size: 16, font: display, color: PAPER.pine });
+  ty -= 26;
+  for (const line of wrap(w.scan, face, 11, width - side - 40)) { ty -= 15; page.drawText(line, { x: M + side + 40, y: ty, size: 11, font: face, color: PAPER.ink }); }
+  y -= side + 30;
+  write(input.url, 7.5, face, PAPER.muted, 18);
+
+  // Who can see the records, in the band, as the public pages put "who can see what": dark, with one vertebra of the mark beside it.
+  const warning = wrap(input.needsApproval ? w.approval : w.anyone, face, 10.5, width - 52);
+  const warn = warning.length * 14 + 26;
+  page.drawRectangle({ x: M, y: y - warn, width, height: warn, color: PAPER.band });
+  let wy = y - 10;
+  // Centred on the first line's small letters (10.5 pt Inter: about 5.6 pt over the baseline).
+  drawVertebra(page, M + 16, wy - 14 + 2.8 + 3, 6);
+  for (const line of warning) { wy -= 14; page.drawText(line, { x: M + 38, y: wy, size: 10.5, font: face, color: PAPER.bandFg }); }
+  y -= warn + 14;
+  write(w.readOnly, 10, face, PAPER.muted, 8);
+
+  // The foot: a rule and who made the sheet.
+  page.drawLine({ start: { x: M, y: M + 10 }, end: { x: M + width, y: M + 10 }, thickness: 0.5, color: PAPER.rule });
+  page.drawText(w.footer, { x: M, y: M - 6, size: 9, font: face, color: PAPER.muted });
   return doc.save();
 }
 
@@ -98,6 +134,5 @@ export function sheetLanguage(link: string | null | undefined, owner: string | n
   return isReaderLanguage(link) ? link : isReaderLanguage(owner) ? owner : 'en';
 }
 
-let fontFile: Promise<ArrayBuffer> | null = null;
-/** DejaVu Sans, served from this origin (the font has the accents of all four languages). */
-export const sheetFonts = async (): Promise<{ regular: ArrayBuffer }> => ({ regular: await (fontFile ??= fetch(`${import.meta.env?.BASE_URL ?? '/'}fonts/DejaVuSans.ttf`).then(r => r.arrayBuffer())) });
+/** The papers' typefaces (`paperFonts`): Inter for the text, Literata for titles. */
+export const sheetFonts = paperFonts;

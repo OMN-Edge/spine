@@ -122,7 +122,7 @@ img, svg, video { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) { .settle { animation: none; } }
 
 
-/* The public pages' printed sheets: white in both themes, as paper is, with a soft edge. `.hl` is a value marked as with a highlighter; the marks
+/* The public pages' printed sheets: paper, white in the light theme and cream in the dark one, with a soft edge. `.hl` is a value marked as with a highlighter; the marks
    are laid on once, in order, when the page opens (a reader who asks for less motion sees them already laid). */
 .leaf { background: rgb(var(--sheet)); color: rgb(var(--sheet-ink)); border: 1px solid rgb(var(--sheet-ink) / 0.13); border-radius: 4px; box-shadow: 0 1px 2px rgb(21 34 30 / 0.06), 0 18px 36px -24px rgb(21 34 30 / 0.4); }
 .hl { color: rgb(var(--sheet-ink)); padding: 0 0.2em; margin: 0 -0.2em; border-radius: 2px 5px 2px 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: linear-gradient(rgb(243 211 124), rgb(243 211 124)) 0 0 / 100% 100% no-repeat; }

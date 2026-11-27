@@ -19,10 +19,10 @@ The public pages and the app share the pine and the typefaces and differ in thei
 |---|---|---|---|
 | The public pages (`components/PublicPage.tsx`) | stone and a near-black pine ink | pine | `paper`, `ink`, `accent`, `surface`, `tint`, `band`, `band-fg` |
 | The app, the admin pages | the grey scale | pine | `gray-*`, `brand-*`, `white` for a card or a field |
-| A printed sheet in a drawing | white in both themes, as paper is | brass for its small marks, honey for a highlighter | `sheet`, `sheet-ink`, `brass`, `honey`, `accent-stamp` |
+| A printed sheet in a drawing | white in the light theme, Gruvbox's cream in the dark one, where white glares | brass for its small marks, honey for a highlighter | `sheet`, `sheet-ink`, `brass`, `honey`, `accent-stamp` |
 
-- A screen names a token and never writes a colour of its own, so the look changes in one file.
-- The dark theme is each scale read the other way, set from the person's choice or their device (`public/theme.js`). A screen needs no `dark:` class. `white` is the surface of a card and is dark in the dark theme; `snow` is white in both, for what lies over a photo or a scan.
+- A screen names a token and never writes a colour of its own, so the look changes in one file, `web/palette.js` (`hygiene.test.ts` refuses a colour written on a screen). What cannot read a token (the mails' dark scheme, the browser's bar, the mark in a dark mail) copies its value, and `palette.test.ts` holds the copies and the contrast of words in both themes.
+- The dark theme is a palette of its own, Gruvbox's colours on its hard ground: a warm charcoal (`#1d2021`), cream words, and Gruvbox's aqua in place of the pine, so Spine stays green. It is set from the person's choice or their device (`public/theme.js`). Each name keeps its job in both themes (`gray-50` the page, `gray-900` the words, `brand-600` the main colour), so a screen needs no `dark:` class. `white` is the surface of a card and is dark in the dark theme; `snow` is white in both, for what lies over a photo or a scan.
 - `band` is a section dark in both themes, used once on a page, for the thing the page most wants read (who can see what).
 - `honey` is the one warm colour. It marks a value on a drawn sheet as a highlighter would, and nothing else.
 - The state colours (red, amber, green, sky) say a state: an error, something to check, done, a notice. They are not decoration.
@@ -78,7 +78,7 @@ The public pages' pictures are drawn in code (`components/PublicDrawings.tsx`), 
 
 - A drawing shows the product doing its work on a document: a report read, a value over the years, a link's slip, the page a doctor opens.
 - Every record in a drawing is invented: the names, the clinics, the values, the dates. No real document is ever copied into one.
-- A printed sheet is a `.leaf`: white in both themes, monospace lines, a `.hl` highlighter over what was read from it.
+- A printed sheet is a `.leaf`: paper, white in the light theme and cream in the dark one, monospace lines, a `.hl` highlighter over what was read from it.
 - Where a drawing shows one of Spine's own screens, its words are that screen's words, through `t()`, in a language the screens are written in. Only the documents in it are in another language, since documents are translated into more languages than the screens are written in.
 - A drawing is one image to a screen reader (`role="img"` and an `aria-label` that says what it shows), unless it has buttons, in which case its parts are read as they are.
 - An example must make its point in every language. The front page's foreign report is Romanian for a reader of English and Italian for a reader of Romanian (`PAPERS`, `READINGS`).

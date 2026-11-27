@@ -16,7 +16,7 @@ import { useGuide } from '../guide';
 import { lockPage } from '../page-lock';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
-import AnswerSources, { chipClass, numbered, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
+import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 
 /** How long the panel takes to come and go, in milliseconds (the class `duration-300`). */
 const PANEL_MS = 300;
@@ -263,8 +263,9 @@ export default function ChatPanel() {
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
-          <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-gray-500">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+          {/* Two lines, not one cut mid-word: a document's title is often longer than the panel is wide. */}
+          <p className="mt-0.5 line-clamp-2 break-words text-xs text-gray-500">
+            <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" aria-hidden="true" />
             {t('Looking at: {page}', { page: chat.pageLabel ?? t(pageName(chat.page, location.pathname)) })}
           </p>
         </div>
@@ -368,7 +369,6 @@ export default function ChatPanel() {
               ) : (
                 (() => {
                   const sources = numbered(turn.content, turn.sources ?? []);
-                  const numberOf = (source: ChatSource) => sources.indexOf(source) + 1;
                   // A citation becomes its number, as a link to the document or to the part of it; one that cannot be tied to a source is dropped.
                   const cite = (label: string) => {
                     const source = sourceFor(label, turn.sources ?? []);
@@ -376,13 +376,13 @@ export default function ChatPanel() {
                       <Link
                         to={hrefOf(source)} onClick={follow} title={nameOf(source)}
                         className={`mx-0.5 align-text-top hover:bg-brand-100 ${chipClass}`}
-                      >{numberOf(source)}</Link>
+                      >{numberOf(sources, source)}</Link>
                     ) : null;
                   };
                   return (
                     <>
                       <div className="text-gray-900"><Markdown text={oneCitationEach(turn.content, turn.sources ?? [])} cite={cite} /></div>
-                      <AnswerSources sources={sources} hrefOf={hrefOf} onFollow={follow} owner />
+                      <AnswerSources sources={sources} also={alsoRead(turn.content, turn.sources ?? [])} hrefOf={hrefOf} onFollow={follow} owner />
                       {(turn.proposals ?? []).map(p => <ProposalCard key={p.id} proposal={p} />)}
                       {turn.limited && <p className="mt-2 text-xs text-amber-700">{t('I could not use my tools just now, so I answered from your documents only and could not prepare any change. Try again in a moment.')}</p>}
                     </>

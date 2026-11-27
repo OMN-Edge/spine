@@ -43,7 +43,7 @@ export interface Document {
   /** What it is written in (a two-letter code), if known. */
   language: string | null;
   // populated by GET /api/documents/:id
-  episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider'> | null;
+  episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];
   tags?: string[];
   pages?: Page[];
@@ -105,6 +105,8 @@ export interface Episode {
   provider: string | null;
   /** The kinds of document it holds, in date order: what an untitled episode is named by. */
   kinds?: string[];
+  /** Its documents' titles, kinds and places: what every screen names an untitled episode by (`useEpisodeName`). */
+  papers?: Array<{ id: string; title: string | null; doc_type: string | null; provider: string | null }>;
 }
 
 export interface DoctorOnDocument {
@@ -358,6 +360,8 @@ export interface ChatSource {
   label: string; id: string; title: string | null; doc_type: DocType | null; doc_date: string | null;
   /** The part of the document page the answer came from, if it pointed at one. */
   section?: 'summary' | 'notes' | 'doctors' | 'results' | 'fields' | 'chain';
+  /** Given to the assistant with the question but not cited: listed as "Also read". */
+  read?: true;
 }
 /** `answer` is null when no document matched the question: nothing was asked of the model. */
 /** A change the chat prepared. It has done nothing: the person confirms it, and Confirm sends `calls` (or, for a share link, what the card builds). */
@@ -996,6 +1000,8 @@ export const api = {
   },
   trends: {
     names: () => req<TrendName[]>('/api/measurements'),
+    /** Two rows that may be one test, asked about on the list; answered with `merge` or `matches.decide`. */
+    questions: () => req<{ questions: Array<{ id: string; a: string; b: string }>; apart?: Array<[string, string]> }>('/api/measurements/questions'),
     /** `from`'s values are counted as `into`, and later documents that use `from` are filed there too. */
     merge: (from: string, into: string) => post<{ ok: boolean; canonical: string }>('/api/measurements/merge', { from, into }),
     /** Takes a join back: the values that came from `part` are their own test again. */
@@ -1225,7 +1231,7 @@ export const api = {
     /** Titles and summaries in a language for some of the owner's documents; `pending` while the rest are being translated (`warm: false` asks for what is kept and starts nothing). */
     titles: (ids: string[], lang: string, warm = true) => req<{ titles: Record<string, string | null>; summaries?: Record<string, string>; pending: boolean; stopped?: TranslationStop }>(`/api/translations/titles?lang=${lang}&ids=${ids.map(encodeURIComponent).join(',')}${warm ? '' : '&warm=0'}`),
     /** Specialties and test names in a language, as kept; `pending` while the rest are being translated. */
-    terms: (lang: string) => req<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; pending: boolean }>(`/api/translations/terms?lang=${lang}`),
+    terms: (lang: string) => req<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; reminders?: Record<string, string>; pending: boolean }>(`/api/translations/terms?lang=${lang}`),
     related: (id: string, lang?: string) => req<{ related: RelatedDocument[]; translation_pending?: boolean; meaning: { enabled: boolean; ready: boolean } }>(`/api/documents/${id}/related${lang ? `?lang=${lang}` : ''}`),
     /** The documents around this one: what asked for it, what it asked for, what follows it up. */
     chain: (id: string) => req<Chain>(`/api/documents/${id}/chain`),

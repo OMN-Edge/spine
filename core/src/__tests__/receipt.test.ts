@@ -8,7 +8,7 @@ import { canonical, checkReceipt, keyId, receiptKeys, receiptMessage, requestOf,
 const b64url = (bytes: ArrayBuffer) => Buffer.from(bytes).toString('base64url');
 
 async function signer() {
-  const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])) as { publicKey: import("node:crypto").webcrypto.CryptoKey; privateKey: import("node:crypto").webcrypto.CryptoKey };
   const publicKey = b64url(await crypto.subtle.exportKey('raw', pair.publicKey));
   const id = await keyId(publicKey);
   const sign = async (message: string) => b64url(await crypto.subtle.sign({ name: 'Ed25519' }, pair.privateKey, new TextEncoder().encode(message)));

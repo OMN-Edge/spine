@@ -332,7 +332,7 @@ export async function documentRoutes(app: HttpApp) {
       reading: isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing',
       // Not read yet because the model could not be asked: it is read by itself at `retry_at`.
       waiting: doc.needs_reading ? (getReadingJob(doc.source_file_id)?.waiting ?? getJobStatus(doc.source_file_id)?.waiting ?? null) : null,
-      episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider, kinds: episode.kinds } : null,
+      episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider, kinds: episode.kinds, papers: episode.papers } : null,
     });
   });
 

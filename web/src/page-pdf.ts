@@ -1,11 +1,15 @@
 import { PDFDocument } from 'pdf-lib';
+import type { ReaderLanguage } from 'spine-core/languages';
+import { embedFaces, footPages, type PaperFonts } from './pdf-style';
 
 /**
  * A document's pages as one PDF, from the page images a share copy holds (T-68): each page the size of its picture at 150 dots an inch, made in the
- * reader's browser, nothing sent. Only where the owner let the reader keep the pages.
+ * reader's browser, nothing sent. Only where the owner let the reader keep the pages. Given the language and the fonts, each page has "page N of N"
+ * and the title in a band under it.
  */
-export async function pagesPdf(images: Uint8Array[], title: string): Promise<Uint8Array> {
+export async function pagesPdf(images: Uint8Array[], title: string, paper?: { language: ReaderLanguage; fonts: PaperFonts }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
+  const faces = paper ? await embedFaces(doc, paper.fonts) : null;
   doc.setTitle(title);
   doc.setProducer('Spine');
   for (const bytes of images) {
@@ -15,6 +19,15 @@ export async function pagesPdf(images: Uint8Array[], title: string): Promise<Uin
     const page = doc.addPage([image.width * scale, image.height * scale]);
     page.drawImage(image, { x: 0, y: 0, width: image.width * scale, height: image.height * scale });
   }
+  // "Page N of N" and the document's title under each scan, as on every paper Spine makes (`footPages`); the scan itself is not written on.
+  if (faces && paper) footPages(doc, faces, paper.language, { left: title, own: () => false });
+  return doc.save();
+}
+
+/** Any PDF with "page N of N" and the title in a band under each page (`footPages`), its pages not written on: a document's own original, sent on. */
+export async function withPaperFoot(pdf: Uint8Array, title: string, language: ReaderLanguage, fonts: PaperFonts): Promise<Uint8Array> {
+  const doc = await PDFDocument.load(pdf, { ignoreEncryption: true });
+  footPages(doc, await embedFaces(doc, fonts), language, { left: title, own: () => false });
   return doc.save();
 }
 

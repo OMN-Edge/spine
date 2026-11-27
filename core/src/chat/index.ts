@@ -3,10 +3,10 @@ import { getChatLlm } from '../llm/index.js';
 import { llmContextChars } from '../config.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
-import { askAgent } from './agent.js';
+import { askAgent, uncited } from './agent.js';
 import { cardOf } from '../similarity/card.js';
 import { documentsForQuestion } from './retrieval.js';
-import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { DOCUMENT_SECTIONS, describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import { chainOf } from '../linking/index.js';
 import type { ChatRecord, ChatTurn } from '../llm/types.js';
 import type { SupportedLanguage } from '../languages.js';
@@ -58,6 +58,8 @@ export interface ChatSource {
   label: string; id: string; title: string | null; doc_type: Document['doc_type']; doc_date: string | null;
   /** The part of the document page the answer came from, when the model cited one. */
   section?: DocumentSection;
+  /** Given to the model with the question but not cited: listed under the sources as "Also read", so every paper behind an answer can be checked. */
+  read?: true;
 }
 export interface ChatReply {
   /** Null when nothing in the records matched the question: the model was not asked. */
@@ -83,8 +85,7 @@ export function trimHistory(history: ChatTurn[]): ChatTurn[] {
 const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 function resultLine(m: Measurement): string {
-  const range = m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})` : '';
-  return `${m.name}${m.canonical && m.canonical !== m.name.toLowerCase() ? ` [${m.canonical}]` : ''}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${range}${m.flag ? ` ${m.flag}` : ''}${m.taken_on ? `, ${m.taken_on}` : ''}`;
+  return `${m.name}${m.canonical && m.canonical !== m.name.toLowerCase() ? ` [${m.canonical}]` : ''}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
 }
 
 /** The headline alone, for a document that is there only because a result points at it or the budget ran out. */
@@ -212,5 +213,5 @@ async function askWithoutTools(userId: string, question: string, history: ChatTu
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
   }
-  return { answer: answer.answer, sources, documents: docs.size };
+  return { answer: answer.answer, sources: [...sources, ...uncited([...docs.values()].map(d => [labelOf.get(d.id)!, d] as const), sources)], documents: docs.size };
 }

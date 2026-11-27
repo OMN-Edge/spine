@@ -65,6 +65,21 @@ describe('normalising what a model read off a lab sheet', () => {
     expect(normaliseMeasurements([m({ date: '2026-13-45' })], '2026-03-04')[0].taken_on).toBe('2026-03-04');
     expect(normaliseMeasurements([m({ date: 'yesterday' })], null)[0].taken_on).toBeNull();
   });
+  it('reads a blood pressure written as one value as two numbers, which a chart can draw', () => {
+    const rows = normaliseMeasurements([m({ name: 'TA', canonical: 'ta', value: '118/72', unit: 'mmHg', ref_low: null, ref_high: null, flag: null })], '2025-06-03', 'ro');
+    expect(rows.map(r => [r.name, r.canonical, r.value_num])).toEqual([['TA sistolică', 'blood pressure systolic', 118], ['TA diastolică', 'blood pressure diastolic', 72]]);
+    expect(normaliseMeasurements([m({ name: 'BP', canonical: 'blood pressure', value: '122/78', unit: null })], null)[1].name).toBe('BP diastolic');
+    // A titre or a ratio that is not a pressure stays one value.
+    expect(normaliseMeasurements([m({ name: 'ASLO', canonical: 'aslo', value: '1/160', unit: null })], null)).toHaveLength(1);
+  });
+  it('names each half of a pressure the model gave as two rows under the paper\'s one name, so no list shows "TA" twice', () => {
+    const rows = normaliseMeasurements([
+      m({ name: 'TA', canonical: 'blood pressure systolic', value: '118', unit: 'mmHg', ref_low: null, ref_high: null, flag: null }),
+      m({ name: 'TA', canonical: 'blood pressure diastolic', value: '72', unit: 'mmHg', ref_low: null, ref_high: null, flag: null }),
+      m({ name: 'TA sistolică', canonical: 'blood pressure systolic', value: '120', unit: 'mmHg', ref_low: null, ref_high: null, flag: null }),
+    ], '2025-06-03', 'ro');
+    expect(rows.map(r => r.name)).toEqual(['TA sistolică', 'TA diastolică', 'TA sistolică']);
+  });
   it('keeps a value that is not a number as text, without a chart value', () => {
     const [row] = normaliseMeasurements([m({ value: '<0,5', ref_low: null, ref_high: null, flag: 'normal' })], null);
     expect(row.value_text).toBe('<0,5');

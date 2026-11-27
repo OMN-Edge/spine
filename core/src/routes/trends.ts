@@ -1,4 +1,4 @@
-import { pairKey } from '../matching/index.js';
+import { pairKey, sameTestQuestions, testsOnOnePaper } from '../matching/index.js';
 import type { HttpApp } from '../http.js';
 import { getStore, type MeasurementPoint } from '../store/index.js';
 import { requireAuth } from './middleware.js';
@@ -16,6 +16,11 @@ export async function trendRoutes(app: HttpApp) {
   // Every test with a value, with its latest.
   app.get('/api/measurements', async (req, reply) => {
     return reply.send(await getStore().measurements.names(req.userId));
+  });
+
+  // Two rows that may be one test, asked about on the list where both rows are.
+  app.get('/api/measurements/questions', async (req, reply) => {
+    return reply.header('Cache-Control', 'no-store').send({ questions: await sameTestQuestions(req.userId), apart: await testsOnOnePaper(req.userId) });
   });
 
   // One test's values, oldest first. The name is in the query because test names carry spaces and slashes.

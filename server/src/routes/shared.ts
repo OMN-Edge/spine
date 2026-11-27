@@ -543,19 +543,17 @@ const ENDED_PAGE =
   '<p>This link is no longer active.</p></body></html>';
 
 /**
- * `GET /share/:id`, the address a recipient is given: the app shell for a share that exists (the page opens the sealed copy itself and
- * says if it ended), a plain page for one that never did. It reads no record and keeps no log; the visit is noted when the page opens
+ * `GET /share/:id`, the address a recipient is given: the app shell, which opens the sealed copy itself and says if it ended. For an address
+ * that is no share, the same shell with status 410: its page tells the reader so in their language (a plain English line did before). It reads no record and keeps no log; the visit is noted when the page opens
  * the copy. Registered by the server only.
  */
 export async function shareShellRoutes(app: FastifyInstance, opts: { appShellPath: string }) {
   app.get<{ Params: { id: string } }>('/share/:id', async (req, reply) => {
-    if (!SHARE_ID.test(req.params.id) || !(await getAccountsStore().shared.get(req.params.id))) {
-      return reply.status(410).type('text/html').send(ENDED_PAGE);
-    }
+    const known = SHARE_ID.test(req.params.id) && !!(await getAccountsStore().shared.get(req.params.id));
     if (!existsSync(opts.appShellPath)) {
       req.log.error({ appShellPath: opts.appShellPath }, 'share view requested but the web build is missing');
       return reply.status(500).type('text/html').send(ENDED_PAGE);
     }
-    return reply.type('text/html').send(readFileSync(opts.appShellPath, 'utf8'));
+    return reply.status(known ? 200 : 410).type('text/html').send(readFileSync(opts.appShellPath, 'utf8'));
   });
 }

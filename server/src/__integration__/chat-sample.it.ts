@@ -49,7 +49,7 @@ describePipeline('asking the assistant about the sample records', () => {
     const text = reply.answer ?? '';
     expect(text, text).toMatch(/9[.,]8/);
     expect(text, text).toMatch(/2[.,]3|2[.,]1/);
-    const ids = reply.sources.map(s => s.id);
+    const ids = reply.sources.filter(s => !s.read).map(s => s.id);
     expect(ids).toContain(byDate('2025-02-17', 'lab_result').id);
     expect(await snapshot()).toBe(before);
   });
@@ -73,7 +73,7 @@ describePipeline('asking the assistant about the sample records', () => {
     const text = reply.answer ?? '';
     expect(text, text).toMatch(/E\.? ?coli|Escherichia/i);
     expect(text, text).toMatch(/nitrofurantoin|sensitive|susceptib/i);
-    expect(reply.sources.some(s => s.id === culture.id)).toBe(true);
+    expect(reply.sources.filter(s => !s.read).some(s => s.id === culture.id)).toBe(true);
   });
 
   it('explains a Romanian document in English to a person who reads the app in English, with the dates written out', async () => {

@@ -1,16 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, type TrendName, type TrendSeries } from '../api';
 import { SeriesBody, TestList } from '../components/TrendViews';
-import { useTerms } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
+import { listTitle } from '../titles';
 import { useI18n } from '../i18n';
 import { Combobox } from '../components/Combobox';
 import { useScreen } from '../components/ChatProvider';
 import GuideTip from '../components/GuideTip';
 
 /** For a test written two ways by two labs: count this one as another, and remember it for later documents. */
-function MergeTest({ canonical, others }: { canonical: string; others: TrendName[] }) {
-  const { t } = useI18n();
+function MergeTest({ canonical, others, label }: { canonical: string; others: TrendName[]; label: (name: string) => string }) {
+  const { t, lang } = useI18n();
   const navigate = useNavigate();
   const [into, setInto] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,7 @@ function MergeTest({ canonical, others }: { canonical: string; others: TrendName
       <div className="flex gap-2">
         <Combobox
           ariaLabel={t('Count this test as')} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white" value={into} onChange={setInto} placeholder={t('Choose a test…')}
-          options={others.map(o => ({ value: o.canonical, label: o.name, hint: String(o.count) }))}
+          options={others.map(o => ({ value: o.canonical, label: label(o.name), hint: String(o.count) })).sort((a, b) => a.label.localeCompare(b.label, lang, { sensitivity: 'base', numeric: true }))}
         />
         <button onClick={merge} disabled={!into || busy} className="shrink-0 px-4 py-1.5 rounded text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
       </div>
@@ -75,11 +76,14 @@ function Joined({ canonical, joined, label, onSeparated }: { canonical: string; 
   );
 }
 
-function Series({ canonical, others }: { canonical: string; others: TrendName[] }) {
-  const { t } = useI18n();
+/** `listed` is this test's row on the list: its page is headed by the name the row shows. */
+function Series({ canonical, others, listed }: { canonical: string; others: TrendName[]; listed?: TrendName }) {
+  const { t, lang } = useI18n();
   const names = useTerms();
   const [series, setSeries] = useState<TrendSeries | null>(null);
   const [error, setError] = useState('');
+  // The values' documents named in the screen's language, as the lists name them.
+  const titles = useListTitles(useMemo(() => [...new Set((series?.points ?? []).map(p => p.document_id))], [series]));
 
   const [loads, setLoads] = useState(0);
   useEffect(() => {
@@ -89,7 +93,7 @@ function Series({ canonical, others }: { canonical: string; others: TrendName[] 
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
   if (!series) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
-  return <SeriesBody series={series} documentHref={id => `/documents/${id}`} after={<><Joined canonical={canonical} joined={series.joined ?? []} label={names.test} onSeparated={() => setLoads(n => n + 1)} /><MergeTest canonical={canonical} others={others} /></>} label={names.test} />;
+  return <SeriesBody documentTitle={(id, title) => { const shown = titles.titleOf({ id, title }); return shown && listTitle(shown, lang); }} series={listed ? { ...series, name: listed.name } : series} documentHref={id => `/documents/${id}`} after={<><Joined canonical={canonical} joined={series.joined ?? []} label={names.test} onSeparated={() => setLoads(n => n + 1)} /><MergeTest canonical={canonical} others={others} label={names.test} /></>} label={names.test} />;
 }
 
 export default function Trends() {
@@ -98,17 +102,23 @@ export default function Trends() {
   const [params] = useSearchParams();
   const name = params.get('name');
   const [names, setNames] = useState<TrendName[] | null>(null);
+  const [asked, setAsked] = useState<Array<{ id: string; a: string; b: string }>>([]);
+  const [apart, setApart] = useState<Array<[string, string]>>([]);
   useScreen({ page: 'trends', test: name ?? undefined });
 
-  // Again whenever the page changes: a merge leaves one name fewer.
-  useEffect(() => { api.trends.names().then(setNames).catch(() => setNames([])); }, [name]);
+  // Again whenever the page changes: a merge leaves one name fewer, and an answered question is not asked again.
+  const reload = () => {
+    api.trends.names().then(setNames).catch(() => setNames([]));
+    api.trends.questions().then(r => { setAsked(r.questions); setApart(r.apart ?? []); }).catch(() => setAsked([]));
+  };
+  useEffect(reload, [name]);
 
   return (
     <div>
       {name ? (
         <>
           <Link to="/trends" className="text-xs text-gray-500 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
-          <Series canonical={name} others={(names ?? []).filter(n => n.canonical !== name)} />
+          <Series canonical={name} others={(names ?? []).filter(n => n.canonical !== name)} listed={names?.find(n => n.canonical === name)} />
         </>
       ) : (
         <>
@@ -123,13 +133,15 @@ export default function Trends() {
               </div>
             ) : (
               <>
+                <TestList
+                  names={names} hrefFor={canonical => `/trends?name=${encodeURIComponent(canonical)}`} label={wording.test}
+                  onJoin={(from, into) => { void api.trends.merge(from.canonical, into.canonical).then(reload).catch(() => undefined); }}
+                  asked={asked} apart={apart} onDifferent={id => { void api.matches.decide(id, 'different').then(reload).catch(() => undefined); }}
+                />
+                {/* How the list works, under it rather than above the first test. */}
                 <GuideTip tip="tip.results" topic="results">
                   {t('Each test here is drawn from every document that has it. Labs sometimes name the same test differently: open it and choose the name it should be counted with.')}
                 </GuideTip>
-                <TestList
-                  names={names} hrefFor={canonical => `/trends?name=${encodeURIComponent(canonical)}`} label={wording.test}
-                  onJoin={(from, into) => { void api.trends.merge(from.canonical, into.canonical).then(() => api.trends.names()).then(setNames).catch(() => undefined); }}
-                />
               </>
             )}
         </>

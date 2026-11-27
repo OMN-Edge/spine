@@ -18,12 +18,14 @@ import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { useShareAccess } from '../core/share/access';
 import { deviceFetch, deviceObjectUrl } from '../core/client';
 import { pagesPdf, pdfName } from '../page-pdf';
+import { paperFonts } from '../pdf-style';
+import { isReaderLanguage } from 'spine-core/languages';
 import { Combobox } from '../components/Combobox';
 import { languageName, useTranslation } from '../i18n/useTranslation';
 import AiLabel from '../components/AiLabel';
 import ShareOverview from '../components/ShareOverview';
 import { useFormat } from '../format';
-import { documentByline, documentTitle, fieldName, isCriticalField, isSection, tagName, valueLines } from '../titles';
+import { documentByline, documentTitle, fieldName, isCriticalField, isSection, listTitle, tagName, valueLines } from '../titles';
 
 /**
  * A link the owner wants to approve is not opened until this browser is let in (SECURITY.md M-19). The page asks the
@@ -246,7 +248,7 @@ function SharedContent({ shareId }: { shareId: string }) {
         {chatOn && <SharedChat shareId={shareId} openId={openId} titleOf={source => (original ? null : docs.find(d => d.id === source.id)?.translation?.title)} />}
 
         {!openId && view === 'trends' && shareId ? (
-          <SharedTrends shareId={shareId} names={trendNames} name={params.get('name')} translate={translating && !original} />
+          <SharedTrends shareId={shareId} names={trendNames} name={params.get('name')} translate={translating && !original} titleOf={docId => (original ? null : docs.find(d => d.id === docId)?.translation?.title)} />
         ) : openId && shareId ? (
           <SharedDocumentView shareId={shareId} id={openId} translating={translating} original={original} download={!!about?.download} by={about?.overview?.by ?? null} titleOf={docId => (original ? null : docs.find(d => d.id === docId)?.translation?.title)} onBack={() => setParams({}, { replace: false })} />
         ) : docs.length === 0 ? (
@@ -307,7 +309,7 @@ const label = 'block text-xs font-medium text-gray-500 mb-1';
  * page images the copy holds; otherwise a line saying whom to ask for the files. A copy outlives the link, so it is the owner's choice.
  */
 function KeepACopy({ shareId, pages, title, allowed, by }: { shareId: string; pages: string[]; title: string; allowed: boolean; by: string | null }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   if (!allowed || pages.length === 0) return <p className="text-xs text-gray-500">{by ? t('To keep a copy, ask {name} for the files.', { name: by }) : t('To keep a copy, ask the person who shared this for the files.')}</p>;
@@ -315,7 +317,7 @@ function KeepACopy({ shareId, pages, title, allowed, by }: { shareId: string; pa
     setBusy(true); setFailed(false);
     try {
       const images = await Promise.all(pages.map(async id => new Uint8Array(await (await deviceFetch(`/api/share/${shareId}/pages/${id}/image`)).arrayBuffer())));
-      const pdf = await pagesPdf(images, title);
+      const pdf = await pagesPdf(images, title, { language: isReaderLanguage(lang) ? lang : 'en', fonts: await paperFonts() });
       const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
       Object.assign(document.createElement('a'), { href, download: pdfName(title) }).click();
       setTimeout(() => URL.revokeObjectURL(href), 60_000);
@@ -506,8 +508,11 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
 }
 
 /** The same rows as the document page: a short value beside its name, a long one under it. */
-function FieldRow({ label: name, stored, value, original = null, critical = false, onSelect, selected = false }: { label: string; stored: string; value: string; original?: string | null; critical?: boolean; onSelect?: () => void; selected?: boolean }) {
+export function FieldRow({ label: name, stored, value: read, original = null, critical = false, onSelect, selected = false }: { label: string; stored: string; value: string; original?: string | null; critical?: boolean; onSelect?: () => void; selected?: boolean }) {
   const { t } = useI18n();
+  const format = useFormat();
+  // A date the reading wrote as 2025-09-16 is shown as the reader's page writes dates, as the owner's document page does.
+  const value = /^\d{4}-\d{2}-\d{2}$/.test(read.trim()) ? format.date(read.trim()) : read;
   // In a translation: the original under the translated value, and allergies, medicines and doses marked to be checked against it.
   // One that can be shown on the scan is chosen like a row of the owner's document page.
   const mark = `${critical ? 'bg-amber-50 border border-amber-300 rounded-lg' : ''} ${onSelect ? `cursor-pointer rounded-lg ${selected ? 'bg-yellow-50' : 'hover:bg-gray-50'}` : ''}`;
@@ -552,8 +557,8 @@ function Original({ text }: { text: string }) {
 }
 
 /** The shared documents' values over time: the list of tests, and one test's chart. */
-function SharedTrends({ shareId, names, name, translate }: { shareId: string; names: TrendName[]; name: string | null; translate: boolean }) {
-  const { t } = useI18n();
+function SharedTrends({ shareId, names, name, translate, titleOf }: { shareId: string; names: TrendName[]; name: string | null; translate: boolean; titleOf: (id: string) => string | null | undefined }) {
+  const { t, lang } = useI18n();
   // The tests named in the reader's language, the name as printed beside it (T-64).
   const words = useSharedTerms(shareId, translate);
   const [series, setSeries] = useState<TrendSeries | null>(null);
@@ -571,7 +576,7 @@ function SharedTrends({ shareId, names, name, translate }: { shareId: string; na
       <Link to="?view=trends" className="text-xs text-gray-500 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
       {error ? <p className="text-sm text-red-600" role="alert">{error}</p>
         : !series ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
-        : <SeriesBody series={series} documentHref={id => `?d=${id}`} label={words.test} showOriginal />}
+        : <SeriesBody series={series} documentHref={id => `?d=${id}`} label={words.test} showOriginal documentTitle={(id, title) => { const shown = titleOf(id) ?? title; return shown && listTitle(shown, lang); }} />}
     </div>
   );
 }

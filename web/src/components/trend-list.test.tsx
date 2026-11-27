@@ -17,6 +17,15 @@ describe('the Trends list', () => {
     // A shared page lists them without the offer.
     expect(renderToStaticMarkup(<MemoryRouter><TestList names={names} hrefFor={c => c} /></MemoryRouter>)).not.toContain('The same test?');
   });
+
+  it('puts two rows the archive asks about next to each other, with the question and "Different tests" between them', () => {
+    const names = [test('free t4', 'Free T4', 5), test('alt', 'ALT', 4), test('ft4', 'FT4 (tiroxină liberă)', 2), test('glucose', 'Glucose', 6)];
+    const asked = [{ id: 'test:free t4|ft4', a: 'free t4', b: 'ft4' }];
+    const html = renderToStaticMarkup(<MemoryRouter><TestList names={names} hrefFor={c => c} onJoin={() => undefined} asked={asked} onDifferent={() => undefined} /></MemoryRouter>);
+    expect(rows(html)).toEqual(['ALT', 'Free T4', 'FT4 (tiroxină liberă)', 'Glucose']);
+    const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(text).toMatch(/Free T4 .*The same test\? Show as one Different tests FT4/);
+  });
 });
 
 describe('the axis of a graph', () => {
@@ -35,5 +44,12 @@ describe('words in the screen’s language', () => {
     expect(rows(html)).toEqual(['Weight']);
     // An Italian account reads English screens: "Translated from Romanian.", not "from rumeno".
     expect(languageName('ro', screensIn('it'))).toBe('Romanian');
+  });
+
+  it('never asks about two tests printed on one paper, however alike they are named (the two halves of a blood pressure)', () => {
+    const bp = (canonical: string, count: number) => ({ ...test(canonical, 'TA', count), unit: 'mmHg' }) as TrendName;
+    const names = [bp('blood pressure systolic', 10), bp('blood pressure diastolic', 10)];
+    const html = renderToStaticMarkup(<MemoryRouter><TestList names={names} hrefFor={c => c} onJoin={() => undefined} apart={[['blood pressure diastolic', 'blood pressure systolic']]} /></MemoryRouter>);
+    expect(html).not.toContain('The same test?');
   });
 });

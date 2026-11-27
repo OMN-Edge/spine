@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { DateInput } from '../components/DateInput';
 import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, ApiError, type Document, type Episode, type ShareLink } from '../api';
-import { episodeName } from '../components/episode';
+import { useEpisodeName } from '../components/episode';
 import ShareOverview from '../components/ShareOverview';
 import ClaimExport from '../components/ClaimExport';
 import { useProfiles } from '../profiles';
 import { buildOverview, defaultShareName } from '../share-overview';
 import { summaryOf } from 'spine-core/share-overview';
 import { LANGUAGES, languageChoice, useI18n } from '../i18n';
-import { useFormat } from '../format';
 import { useAuth } from '../auth';
 import { Combobox } from '../components/Combobox';
 import { LIFETIMES } from '../lifetimes';
 import { documentTitle, tagName, tagOptions } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
 import { DocumentPicker } from './ShareLinks';
 
 const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
@@ -52,7 +52,7 @@ export const readerLanguage = (newest: Pick<ShareLink, 'language'> | undefined, 
  */
 export default function NewShareLink() {
   const { t, tn, lang } = useI18n();
-  const format = useFormat();
+  const terms = useTerms();
   const navigate = useNavigate();
   // Opened from a doctor's page, or from the assistant's card ("More choices", with its language and name).
   const sent = useLocation().state as { documentIds?: string[]; files?: boolean; language?: string; label?: string } | null;
@@ -81,6 +81,7 @@ export default function NewShareLink() {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [tags, setTags] = useState<Array<{ id: number; name: string }>>([]);
   const [stays, setStays] = useState<Episode[]>([]);
+  const stayName = useEpisodeName(stays);
   const [proposed, setProposed] = useState(0);
   const [tagged, setTagged] = useState<number | null>(null);
   const [card, setCard] = useState<import('spine-core/emergency').CardContent | null>(null);
@@ -116,8 +117,8 @@ export default function NewShareLink() {
   const picked = useMemo(() => (docs ?? []).filter(d => ids.includes(d.id)), [docs, ids]);
   const { titleOf } = useListTitles(picked.map(d => d.id), false);
   const suggested = autoLabel(what, {
-    from, to, tag: tagName(tag, t),
-    stays: stays.filter(e => stayIds.includes(e.id)).map(e => episodeName(e, t, format.date)),
+    from, to, tag: tagName(tag, t, terms.tag),
+    stays: stays.filter(e => stayIds.includes(e.id)).map(e => stayName(e)),
     titles: picked.map(d => documentTitle({ ...d, title: titleOf(d) }, t)),
   }, t, lang);
 
@@ -171,15 +172,15 @@ export default function NewShareLink() {
           {choice('date_range', t('A period'))}
           {what === 'date_range' && (
             <div className="grid grid-cols-2 gap-3 pb-3 pl-7">
-              <div><label htmlFor="s-from" className={label}>{t('From')}</label><input id="s-from" type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={input} /></div>
-              <div><label htmlFor="s-to" className={label}>{t('To')}</label><input id="s-to" type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={input} /></div>
+              <div><label htmlFor="s-from" className={label}>{t('From')}</label><DateInput id="s-from" placeholder="YYYY-MM-DD" value={from} max={to || undefined} onChange={setFrom} className={input} /></div>
+              <div><label htmlFor="s-to" className={label}>{t('To')}</label><DateInput id="s-to" placeholder="YYYY-MM-DD" value={to} min={from || undefined} onChange={setTo} className={input} /></div>
             </div>
           )}
           {choice('tag', t('A tag'))}
           {what === 'tag' && (
             <div className="pb-3 pl-7">
               {tags.length === 0 ? <p className="text-sm text-gray-500">{t('No tags yet. They are added as documents are read.')}</p>
-                : <Combobox id="s-tag" ariaLabel={t('A tag')} value={tag} onChange={setTag} className={input} placeholder={t('Choose a tag…')} options={tagOptions(tags.map(x => x.name), t)} />}
+                : <Combobox id="s-tag" ariaLabel={t('A tag')} value={tag} onChange={setTag} className={input} placeholder={t('Choose a tag…')} options={tagOptions(tags.map(x => x.name), t, terms.tag)} />}
             </div>
           )}
           {(stays.length > 0 || proposed > 0) && choice('episode', t('A hospital stay or visit'))}
@@ -188,7 +189,7 @@ export default function NewShareLink() {
               {stays.map(e => (
                 <label key={e.id} className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" checked={stayIds.includes(e.id)} onChange={ev => setStayIds(prev => (ev.target.checked ? [...prev, e.id] : prev.filter(x => x !== e.id)))} />
-                  <span className="truncate">{episodeName(e, t, format.date)}</span>
+                  <span className="truncate">{stayName(e)}</span>
                   <span className="text-xs text-gray-500 shrink-0">{tn(e.document_ids.length, '{n} document', '{n} documents')}</span>
                 </label>
               ))}
@@ -227,7 +228,7 @@ export default function NewShareLink() {
           <label htmlFor="s-lang" className={label}>{t('They read in')}</label>
           <Combobox
             id="s-lang" ariaLabel={t('They read in')} value={language ?? ''} onChange={setLanguage} className={input}
-            options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code) }))]}
+            options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]}
           />
           <p className="text-xs text-gray-500 mt-1">{t('The reader can still switch language on the page. Extracted details and your notes are translated by the model provider.')}</p>
         </div>

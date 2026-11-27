@@ -34,7 +34,8 @@ export interface MailContent {
   unsubscribe?: string;
 }
 
-/** The site's own colours (web/tailwind.config.js: the stone ground, the pine accent, the near-black ink), light and dark. */
+/** The site's own colours (web/palette.js: the stone ground, the pine accent, the near-black ink), light here and dark in STYLE: a mail has
+ *  no stylesheet of ours, so they are copies, and web/src/palette.test.ts holds them to the palette. */
 const PAPER = '#f1f2ee';
 const SURFACE = '#fdfdfb';
 const TINT = '#e5e9e3';
@@ -69,17 +70,17 @@ const STYLE = `
   body { margin:0; padding:0; background:${PAPER}; }
   a { color:${ACCENT}; }
   @media (prefers-color-scheme: dark) {
-    .bg { background:#0f1613 !important; }
-    .card { background:#151f1b !important; border-color:#2b3631 !important; }
-    .tint { background:#1c2924 !important; }
-    .ink { color:#e9f0ec !important; }
-    .muted { color:#aab3ad !important; }
-    .rule { border-color:#2b3631 !important; }
+    .bg { background:#1d2021 !important; }
+    .card { background:#282828 !important; border-color:#3c3836 !important; }
+    .tint { background:#32302f !important; }
+    .ink { color:#ebdbb2 !important; }
+    .muted { color:#a89984 !important; }
+    .rule { border-color:#3c3836 !important; }
     .mk-l { display:none !important; }
     .mk-d { display:block !important; max-height:none !important; }
-    .btn { background:#8fc9b4 !important; }
-    .btn a { color:#0f1613 !important; }
-    a.link { color:#8fc9b4 !important; }
+    .btn { background:#8ec07c !important; }
+    .btn a { color:#1d2021 !important; }
+    a.link { color:#8ec07c !important; }
   }
 `
 

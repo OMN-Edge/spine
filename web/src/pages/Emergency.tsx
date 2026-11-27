@@ -25,6 +25,15 @@ const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boole
  * nothing else. Turned on, it is a sealed copy that anyone with its address (the QR code) can read without asking; an offline code holds the
  * card itself as plain text. Both say, before they are made, that whoever sees the code reads the card.
  */
+/**
+ * A box as tall as its lines, so the last of a list is never cut (the second language's boxes hid "Arachidi"): a line per entry, and one more for
+ * an entry that wraps, at least three.
+ */
+export function rowsFor(text: string | null | undefined): number {
+  const lines = (text ?? '').split('\n');
+  return Math.max(3, Math.min(14, lines.reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 38)), 0)));
+}
+
 export default function Emergency() {
   const { t, tn, lang } = useI18n();
   const format = useFormat();
@@ -139,11 +148,11 @@ export default function Emergency() {
         <FillFromRecords already={{ medications: lines(text.medications), conditions: lines(text.conditions) }} onAdd={added => { setSaved(false); setText(x => ({ ...x, medications: [...lines(x.medications), ...added.medications].join('\n'), conditions: [...lines(x.conditions), ...added.conditions].join('\n') })); }} />
         {([['allergies', 'Allergies'], ['medications', 'Medications'], ['conditions', 'Conditions']] as const).map(([key, label]) => (
           <label key={key} className="block text-sm text-gray-700">{t(label)}
-            <textarea className={`${inputClass} h-20`} placeholder={t('One to a line')} value={text[key]} onChange={e => { setSaved(false); setText(x => ({ ...x, [key]: e.target.value })); }} />
+            <textarea className={inputClass} rows={rowsFor(text[key])} placeholder={t('One to a line')} value={text[key]} onChange={e => { setSaved(false); setText(x => ({ ...x, [key]: e.target.value })); }} />
           </label>
         ))}
         {/* What other cards give rows of their own goes here, said once (T-56: the owner chose a hint, not rows, for the space on the paper). */}
-        <label className="block text-sm text-gray-700">{t('Notes')}<span className="block text-xs text-gray-500">{t('For example a pacemaker, a pregnancy, where your living will is, your doctor.')}</span><textarea className={`${inputClass} h-20`} maxLength={500} value={card.notes} onChange={e => set('notes', e.target.value)} /></label>
+        <label className="block text-sm text-gray-700">{t('Notes')}<span className="block text-xs text-gray-500">{t('For example a pacemaker, a pregnancy, where your living will is, your doctor.')}</span><textarea className={inputClass} rows={rowsFor(card.notes)} maxLength={500} value={card.notes} onChange={e => set('notes', e.target.value)} /></label>
       </section>
 
       <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6 space-y-3">
@@ -187,15 +196,15 @@ export default function Emergency() {
           <p className="text-xs text-gray-500">{t('So a paramedic who does not read your language can read the card. Your allergies, conditions, medicines and notes are translated once by the model when you ask, shown here for you to correct, and kept as your words. Names and phone numbers are not translated.')}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Combobox ariaLabel={t('Second language')} wrapperClassName="relative w-48" value={second?.language ?? ''} onChange={v => { setSaved(false); setSecond(v ? { language: v, allergies: second?.allergies ?? '', conditions: second?.conditions ?? '', medications: second?.medications ?? '', notes: second?.notes ?? '' } : null); }}
-              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== card.language).map(l => ({ value: l.code, label: languageChoice(l.code) }))]} />
+              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== card.language).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
             {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{translating ? t('Translating…') : t('Translate the card')}</button>}
           </div>
           {second?.language && (['allergies', 'medications', 'conditions'] as const).map(key => (
             <label key={key} className="block text-sm text-gray-700">{t('{what}, in {language}', { what: t(key === 'allergies' ? 'Allergies' : key === 'medications' ? 'Medications' : 'Conditions'), language: languageName(second.language, lang) })}
-              <textarea className={`${inputClass} h-16`} placeholder={t('One to a line')} value={second[key]} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, [key]: e.target.value } : x)); }} />
+              <textarea className={inputClass} rows={rowsFor(second[key])} placeholder={t('One to a line')} value={second[key]} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, [key]: e.target.value } : x)); }} />
             </label>
           ))}
-          {second?.language && <label className="block text-sm text-gray-700">{t('{what}, in {language}', { what: t('Notes'), language: languageName(second.language, lang) })}<textarea className={`${inputClass} h-16`} maxLength={500} value={second.notes} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, notes: e.target.value } : x)); }} /></label>}
+          {second?.language && <label className="block text-sm text-gray-700">{t('{what}, in {language}', { what: t('Notes'), language: languageName(second.language, lang) })}<textarea className={inputClass} rows={rowsFor(second.notes)} maxLength={500} value={second.notes} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, notes: e.target.value } : x)); }} /></label>}
         </fieldset>
       </section>
 

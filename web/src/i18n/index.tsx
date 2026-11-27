@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import ro from './ro.json';
 import fr from './fr.json';
 import de from './de.json';
-import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLanguage, isReaderLanguage, isSupportedLanguage, type InterfaceLanguage, type ReaderLanguage, type SupportedLanguage } from 'spine-core/languages';
+import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, OWN_LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLanguage, isReaderLanguage, isSupportedLanguage, type InterfaceLanguage, type ReaderLanguage, type SupportedLanguage } from 'spine-core/languages';
 
 /**
  * The interface in four languages; documents are translated into any language of a longer list, and in one of those the screens are in
@@ -21,13 +21,9 @@ import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLa
 
 export type LanguageCode = SupportedLanguage;
 
-/** A language's name in itself ("Italiano"), from the browser, or in English where the browser cannot say. */
+/** A language's name in itself ("Italiano"), as written down (`OWN_LANGUAGE_NAMES`): a browser may not know it. */
 function ownName(code: SupportedLanguage): string {
-  try {
-    const name = new Intl.DisplayNames([code], { type: 'language' }).of(code);
-    if (name && name !== code) return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
-  } catch { /* an older browser */ }
-  return LANGUAGE_NAMES[code];
+  return OWN_LANGUAGE_NAMES[code] ?? LANGUAGE_NAMES[code];
 }
 
 /** Every language on offer: the four the screens are written in first, then the others by their English name. */
@@ -42,9 +38,12 @@ export const LANGUAGES: ReadonlyArray<{ code: LanguageCode; name: string; screen
  * A language as a choice in a list: named in itself and, where that differs, in English too ("Italiano (Italian)"), so the English order
  * can be followed and either name typed. In a sentence the name in itself is enough.
  */
-export const languageChoice = (code: LanguageCode): string => {
+export const languageChoice = (code: LanguageCode, screen = 'en'): string => {
   const own = LANGUAGES.find(l => l.code === code)?.name ?? LANGUAGE_NAMES[code];
-  return own === LANGUAGE_NAMES[code] ? own : `${own} (${LANGUAGE_NAMES[code]})`;
+  // Its own name, and in brackets the screen's name for it: "Deutsch (germană)" on a Romanian screen, "Română" alone there.
+  let named: string = LANGUAGE_NAMES[code];
+  if (screen !== 'en') { try { named = new Intl.DisplayNames([screen], { type: 'language' }).of(code) ?? named; } catch { /* the English name */ } }
+  return own.toLocaleLowerCase() === named.toLocaleLowerCase() ? own : `${own} (${named})`;
 };
 
 const DICTIONARIES: Record<Exclude<InterfaceLanguage, 'en'>, Record<string, string>> = { ro, fr, de };

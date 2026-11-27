@@ -1,6 +1,23 @@
 import { getStore } from '../store/index.js';
 import type { ChatRecord } from '../llm/types.js';
-import type { Document, SourceFile } from '../types.js';
+import type { Document, MeasurementFlag, SourceFile } from '../types.js';
+
+/**
+ * Where a value stands, as the model is told it: a phrase it puts in the reader's language, not a bare "high" or "low" it would quote in
+ * English inside a Romanian answer. Said of the printed range only.
+ */
+export const flagWords = (flag: MeasurementFlag | null | undefined, ranged = true): string =>
+  ranged
+    ? flag === 'high' ? ' (above the printed range)' : flag === 'low' ? ' (below the printed range)' : flag === 'normal' ? ' (within the printed range)' : ''
+    // A paper can mark a value without printing a range for it (a temperature marked high): that is what is said, and no range is.
+    : flag === 'high' ? ' (marked above normal on the paper, which prints no range for it)' : flag === 'low' ? ' (marked below normal on the paper, which prints no range for it)' : flag === 'normal' ? ' (marked normal on the paper, which prints no range for it)' : '';
+
+/** A result's printed range and where the value stands, as the model is told them: both bounds, or the one printed ("< 5"), or none. */
+export function rangeWords(m: { ref_low: number | null; ref_high: number | null; flag: MeasurementFlag | null | undefined }): string {
+  const range = m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})`
+    : m.ref_high !== null ? ` (reference < ${m.ref_high})` : m.ref_low !== null ? ` (reference > ${m.ref_low})` : '';
+  return `${range}${flagWords(m.flag, range !== '')}`;
+}
 
 /**
  * What the person is looking at, so a question like "what does this mean?" has something to mean. The browser sends
@@ -186,8 +203,7 @@ export async function sectionRecords(userId: string, doc: Document, label: strin
   add('notes', doc.user_notes?.trim() && clip(doc.user_notes.trim(), 2000));
   add('doctors', doctors.length > 0 && doctors.map(d => `${d.name}${d.specialty ? `, ${d.specialty}` : ''} (${d.role})`).join('\n'));
   add('results', results.length > 0 && results.slice(0, 80).map(m => {
-    const range = m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})` : '';
-    return `${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${range}${m.flag ? ` ${m.flag}` : ''}${m.taken_on ? `, ${m.taken_on}` : ''}`;
+    return `${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
   }).join('\n'));
   add('fields', fields.length > 0 && fields.slice(0, 80).map(f => `${f.label.replace(/_/g, ' ')}: ${clip(f.value.replace(/\s+/g, ' ').trim(), 400)} (page ${pageNumber.get(f.page_id) ?? '?'})`).join('\n'));
 

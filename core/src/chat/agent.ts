@@ -397,6 +397,8 @@ export function withoutBareLabels(answer: string, nameOf: (label: string) => str
 
 export function splitCitations(answer: string): string {
   return answer.replace(/\[([^\]]+)\]/g, (whole, inner: string) => {
+    // A page the model points to ("[page 13]") is no citation: in brackets it reads as a broken one, so it is said in parentheses.
+    if (/^(?:pages?|pagina|paginile|seite|seiten|pagine|página|páginas)\s+\d[\d\s,–-]*$/i.test(inner.trim())) return `(${inner.trim()})`;
     const parts = inner.split(/[,;\s]+/).filter(Boolean);
     return parts.length > 0 && parts.every(p => LABEL.test(p)) ? parts.map(p => `[${p.toUpperCase().replace(/\.([A-Z]+)$/, (_m, s: string) => `.${s.toLowerCase()}`)}]`).join('') : whole;
   });
@@ -487,6 +489,11 @@ export async function askAgent(model: BaseChatModel, userId: string, question: s
 
 interface RunInit { userId: string; registry: Registry; budget: Budget; looked: string[]; progress: ChatProgress; scope: Scope | null; proposals: Proposal[] }
 
+/** The documents given to the model that the answer does not cite, in the order they were given: what "Also read" lists. */
+export function uncited(given: Iterable<readonly [string, Document]>, cited: ChatSource[]): ChatSource[] {
+  const ids = new Set(cited.map(s => s.id));
+  return [...given].filter(([, doc]) => !ids.has(doc.id)).map(([label, doc]) => ({ label, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, read: true as const }));
+}
 /** Runs the graph and ties the answer's citations back to the documents the model was shown. */
 async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMessage[], init: RunInit): Promise<ChatReply | null> {
   const { registry, looked, progress } = init;
@@ -507,7 +514,7 @@ async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMes
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
   }
-  return { answer, sources, documents: registry.size, looked, ...(init.proposals.length > 0 ? { proposals: init.proposals } : {}) };
+  return { answer, sources: [...sources, ...uncited(registry.docs(), sources)], documents: registry.size, looked, ...(init.proposals.length > 0 ? { proposals: init.proposals } : {}) };
 }
 
 /** Owner-chosen text that goes into a prompt as context: one line, no control characters, cut. */

@@ -227,7 +227,8 @@ export interface HybridHit { doc: Document; via: Array<'words' | 'meaning'> }
 /**
  * Search by words (the full-text index) and by meaning together, merged by rank (reciprocal rank fusion): a document that
  * both find rises, one that only one finds still appears. Exact codes and values come from the words; paraphrases and
- * another language from the meaning.
+ * another language from the meaning. Every document that has the words comes before those found only by meaning: one that
+ * says "cholesterol" is not put below one that is about something close.
  */
 export async function hybridSearch(userId: string, query: string, k: number, language?: string): Promise<HybridHit[]> {
   const store = getStore();
@@ -241,7 +242,7 @@ export async function hybridSearch(userId: string, query: string, k: number, lan
   lexical.forEach((doc, rank) => { const e = take(doc.id); e.score += 1 / (K + rank); e.via.add('words'); e.doc = doc; });
   semantic.forEach((s, rank) => { const e = take(s.id); e.score += 1 / (K + rank); e.via.add('meaning'); });
   const out: HybridHit[] = [];
-  for (const [id, e] of [...fused.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, k)) {
+  for (const [id, e] of [...fused.entries()].sort((a, b) => Number(b[1].via.has('words')) - Number(a[1].via.has('words')) || b[1].score - a[1].score).slice(0, k)) {
     const doc = e.doc ?? (await store.documents.findFor(userId, id));
     if (doc) out.push({ doc, via: [...e.via] });
   }

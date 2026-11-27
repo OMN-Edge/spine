@@ -68,6 +68,20 @@ export async function parseDocument(filePath: string): Promise<ParseResponse> {
 
 interface Block { text: string; box: { x0: number; y0: number; x1: number; y1: number } }
 
+/** Raised and lowered digits and the micro sign, which NFKC would make "103/μL" of "10³/µL": a unit is kept as printed. */
+const AS_PRINTED = /[\u00b2\u00b3\u00b5\u00b9\u2070-\u209f]+/g;
+
+/** NFKC for what a PDF writes oddly (ligatures such as "ﬁ", full-width letters), except what is in `AS_PRINTED`. */
+export function printedText(s: string): string {
+  let out = '';
+  let from = 0;
+  for (const m of s.matchAll(AS_PRINTED)) {
+    out += s.slice(from, m.index).normalize('NFKC') + m[0];
+    from = m.index + m[0].length;
+  }
+  return out + s.slice(from).normalize('NFKC');
+}
+
 function lines(runs: Run[]): Block[] {
   const sorted = [...runs].sort((a, b) => a.top - b.top || a.x0 - b.x0);
   const rows: Run[][] = [];
@@ -81,7 +95,7 @@ function lines(runs: Run[]): Block[] {
     else rows.push([run]);
   }
   return rows.map(row => ({
-    text: row.reduce((s, r, i) => (i === 0 ? r.str : s + (r.x0 - row[i - 1].x1 > 1 && !/\s$/.test(s) && !/^\s/.test(r.str) ? ' ' : '') + r.str), '').normalize('NFKC'),
+    text: printedText(row.reduce((s, r, i) => (i === 0 ? r.str : s + (r.x0 - row[i - 1].x1 > 1 && !/\s$/.test(s) && !/^\s/.test(r.str) ? ' ' : '') + r.str), '')),
     box: {
       x0: Math.min(...row.map(r => r.x0)),
       y0: Math.min(...row.map(r => r.top)),

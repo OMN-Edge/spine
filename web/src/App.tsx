@@ -61,6 +61,7 @@ import Library from './pages/Library';
 import DoctorPage from './pages/DoctorPage';
 import ShareLinks from './pages/ShareLinks';
 import ChatPanel from './components/ChatPanel';
+import DemoAsk from './components/DemoAsk';
 import ReauthDialog from './components/ReauthDialog';
 import { ChatProvider, useChat } from './components/ChatProvider';
 import { GuideProvider } from './guide';
@@ -277,9 +278,12 @@ function Layout({ children }: { children: React.ReactNode }) {
         </div>
       )}
       {demo && <DemoBanner />}
-      {/* With the chat open beside it, the page gives it room instead of sitting under it. */}
-      <main className={`max-w-6xl mx-auto px-4 sm:px-6 py-6 pb-24 sm:py-8 transition-[margin] duration-200 ${chat?.enabled && chat.open ? 'sm:mr-[26.5rem] sm:max-w-none' : ''}`}>{children}</main>
+      {/* With the chat open beside it, the page gives it room instead of sitting under it. On a phone the room at the foot is the height of the
+          assistant's round button and the space under it, so the last row can be scrolled clear of it. */}
+      <main className={`max-w-6xl mx-auto px-4 sm:px-6 py-6 pb-40 sm:py-8 transition-[margin] duration-200 ${chat?.enabled && chat.open ? 'sm:mr-[26.5rem] sm:max-w-none' : ''}`}>{children}</main>
       <ChatPanel />
+      {/* The demo has no model: its assistant is shown with one worked answer, and takes no new question. */}
+      {demo && chat?.enabled === false && <DemoAsk />}
     </div>
   );
 }
