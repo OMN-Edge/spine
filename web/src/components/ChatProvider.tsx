@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useLocation } from 'react-router-dom';
 import { api, ApiError, type AttachmentData, type ChatSource, type ChatStep, type ConversationSummary, type HelpData, type Proposal, type RegroupNotice, type UploadNotice } from '../api';
 import { useOnDataChanged } from '../dataChanged';
-import { msg, useI18n } from '../i18n';
+import { inScreens, msg, screenWords, useI18n } from '../i18n';
+import { helpNames } from 'spine-core/help';
+import { describeControls, readControls } from '../screen-controls';
 
 /**
  * The chat is one conversation for the whole app: it lives here, above the pages, so it follows the person from page to page
@@ -23,6 +25,10 @@ export interface ScreenInfo {
   editing?: boolean;
   /** The page of the file that is open on a document page. */
   pageNumber?: number;
+  support?: string;
+  controls?: string;
+  plans?: boolean;
+  names?: string;
 }
 
 export interface Turn {
@@ -61,7 +67,16 @@ export function screenFromPath(pathname: string): ScreenInfo {
     case 'doctors': return part[1] ? { page: 'doctor', doctorId: part[1] } : { page: 'doctors' };
     case 'library': return { page: 'library' };
     case 'share': return { page: 'share' };
-    case 'account': return { page: 'account' };
+    case 'share-links': return { page: 'share_link' };
+    case 'share-requests': return { page: 'share_request' };
+    case 'episodes': return { page: 'episodes' };
+    case 'reminders': return { page: 'reminders' };
+    case 'emergency': return { page: 'card' };
+    case 'profiles': return { page: 'people' };
+    case 'people': return { page: 'person' };
+    case 'plans': return { page: 'plans' };
+    case 'scan': return { page: 'scan' };
+    case 'account': return part[1] === 'invoices' ? { page: 'invoices' } : { page: 'account' };
     default: return { page: 'other' };
   }
 }
@@ -73,18 +88,13 @@ export const NOTICE_TITLES = [msg('Upload finished'), msg('Documents read'), msg
 export const PAGE_NAMES: Record<string, string> = {
   timeline: msg('Timeline'), upload: msg('Upload'), upload_pages: msg('Pages and grouping'), review: msg('Review'),
   document: msg('A document'), search: msg('Search'), trends: msg('Trends'), doctors: msg('Doctors'), doctor: msg('Doctors'),
-  library: msg('Library'), share: msg('Share links'), account: msg('Account'), other: msg('Spine'),
+  library: msg('Library'), share: msg('Share links'), share_link: msg('Share links'), share_request: msg('Share links'), episodes: msg('Episodes'), reminders: msg('Reminders'),
+  card: msg('Emergency card'), people: msg('People'), person: msg('People'), plans: msg('Plans'), invoices: msg('Invoices'), scan: msg('Scan'), account: msg('Account'), other: msg('Spine'),
 };
 
-/** The pages the assistant knows only as "other", named for the "Looking at" line by their address. */
-const OTHER_PAGE_NAMES: Record<string, string> = {
-  episodes: msg('Episodes'), reminders: msg('Reminders'), emergency: msg('Emergency card'), profiles: msg('People'), scan: msg('Scan'), 'share-links': msg('Share links'), 'share-requests': msg('Share links'),
-};
-
-/** What the "Looking at" line calls the page: its screen name, or for one the assistant calls "other", the name its address gives. */
-export function pageName(page: string, pathname: string): string {
-  if (page !== 'other') return PAGE_NAMES[page] ?? PAGE_NAMES.other;
-  return OTHER_PAGE_NAMES[pathname.split('/').filter(Boolean)[0] ?? ''] ?? PAGE_NAMES.other;
+/** What the "Looking at" line calls the page: its screen's name, the app's own for a page the assistant knows only as "other". */
+export function pageName(page: string, _pathname?: string): string {
+  return PAGE_NAMES[page] ?? PAGE_NAMES.other;
 }
 
 interface ChatApi {
@@ -226,11 +236,21 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
   const [offer, setOffer] = useState<string | null>(null);
   const [pageLabel, setPageLabel] = useState<string | null>(null);
 
+  // The address to write to the people who run Spine, which the assistant gives someone who asks for a person.
+  const support = useRef<string | null>(null);
+  // Whether this Spine sells plans: where it does not, the assistant's help says nothing of plans.
+  const plans = useRef<boolean | null>(null);
+  useEffect(() => { api.auth.options().then(o => { support.current = o.contact ?? null; plans.current = o.billing; }).catch(() => undefined); }, []);
+
   const send = useCallback(async (text: string, screenExtra?: ScreenInfo) => {
     const question = text.trim();
     if (!question) return;
     // The address says which page; a page that registered adds what only it knows.
-    const screen = { ...screenFromPath(path.current), ...(registered.current ?? {}), ...(screenExtra ?? {}) };
+    // What is on the screen to press, in the screens' own words only (screen-controls.ts), so an answer can say which button and "Show me" can find it.
+    const controls = describeControls(readControls(screenWords(languageRef.current)));
+    // The buttons and pages the help texts name in English, as this person's screens show them, so one on another page is named rightly.
+    const names = helpNames().map(n => [n, inScreens(languageRef.current, n)]).filter(([n, s]) => s !== n).map(([n, s]) => `${n} = ${s}`).join('; ');
+    const screen = { ...screenFromPath(path.current), ...(registered.current ?? {}), ...(screenExtra ?? {}), ...(support.current ? { support: support.current } : {}), ...(controls ? { controls } : {}), ...(plans.current !== null ? { plans: plans.current } : {}), ...(names ? { names } : {}) };
     setTurns(prev => [...prev, { role: 'user', content: question }]);
     setBusy(true);
     setDraft({ steps: [], text: '' });

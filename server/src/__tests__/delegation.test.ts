@@ -31,6 +31,8 @@ describe('letting another account into a profile', () => {
     await app.inject({ method: 'PUT', url: '/api/vault/keys', headers: { cookie: owner }, payload: { auth_value: fakeAuthValue(), keys: fakeVaultKeys() } });
     const u = await createTestUser('guest@spine.test');
     guestId = u.id;
+    // The guest's account has a name (its "Me"), which the owner's mail names it by.
+    await getAccountsStore().users.setDisplayName(u.id, 'Gina Example');
     guest = await loginAs(app, u.email, u.password);
     await app.inject({ method: 'PUT', url: '/api/vault/keys', headers: { cookie: guest }, payload: { auth_value: fakeAuthValue(), keys: fakeVaultKeys() } });
     await put(owner, PROFILE, 'profile', PROFILE, 'record of the profile');
@@ -130,7 +132,7 @@ describe('letting another account into a profile', () => {
     expect((await call('POST', '/api/delegations/claim', guest, { id: INVITE_ID, proof: PROOF })).statusCode).toBe(404);
     expect((await preview(guest, PROOF)).statusCode).toBe(404); // used: nothing to show
     await new Promise(r => setTimeout(r, 20));
-    expect(mails.some(m => m.to === 'owner@spine.test' && m.subject === 'Someone accepted your invitation' && /guest@spine\.test accepted your invitation/.test(m.text))).toBe(true);
+    expect(mails.some(m => m.to === 'owner@spine.test' && m.subject === 'Someone accepted your invitation' && /Gina Example \(guest@spine\.test\) accepted your invitation/.test(m.text))).toBe(true);
   });
 
 

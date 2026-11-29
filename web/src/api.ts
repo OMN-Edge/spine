@@ -572,7 +572,7 @@ export class ApiError extends Error {
 }
 
 /** What the sign-in page needs before anyone is signed in. `approval`: people ask for an account and the administrator approves it. `private`: a private deployment. */
-export interface AuthOptions { registration: 'operator' | 'open' | 'approval'; recovery: boolean; instance: 'public' | 'private'; billing: boolean; waitlist: boolean; operator?: Operator | null }
+export interface AuthOptions { registration: 'operator' | 'open' | 'approval'; recovery: boolean; instance: 'public' | 'private'; billing: boolean; waitlist: boolean; operator?: Operator | null; /** The address to write to the people who run this Spine (`SPINE_OPERATOR_CONTACT`), the one every mail's footer gives. */ contact?: string | null }
 
 /** Who runs this instance (the seller saved on the invoices page, where billing is on), for the footer; null where there is none. */
 export interface Operator { name: string; ids: string[]; address: string | null; contact: string | null }
@@ -855,6 +855,9 @@ export const api = {
   mail: {
     /** Stops the reminders and the trial's summary for the account a mail's link was made for. */
     unsubscribe: (token: string) => post<{ ok: boolean }>('/api/mail/unsubscribe', { token }),
+    /** Whether Spine's notes about using it are sent to this account, and turning them on or off. */
+    notes: () => req<{ on: boolean }>('/api/account/notes'),
+    setNotes: (on: boolean) => put<{ on: boolean }>('/api/account/notes', { on }),
   },
   billing: {
     pricing: () => req<Pricing>('/api/pricing'),

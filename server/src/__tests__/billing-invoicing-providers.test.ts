@@ -98,7 +98,7 @@ describe.each([
     expect(sent[0]!.to).toBe(buyer.email);
     expect(sent[0]!.text).toContain(FIRST);
     // A receipt: what was bought and the sum (it goes to the person who paid), and no file with it.
-    expect(sent[0]!.text).toContain('You bought Spine Premium for €49.00.');
+    expect(sent[0]!.text).toContain('You bought Premium for €49.00.');
     expect(JSON.stringify(sent[0])).not.toMatch(/attachment/);
     expect(anafCalls).toEqual([]);
     if (provider === 'billyou') {

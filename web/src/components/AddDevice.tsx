@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { browserOf } from '../browser-name';
+import { browserOf } from 'spine-core/browser-name';
 import QRCode from 'qrcode';
 import { api, type EnrolmentOffer } from '../api';
 import { Notice, secondaryButtonClass } from './AuthCard';

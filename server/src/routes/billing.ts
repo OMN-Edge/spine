@@ -237,7 +237,7 @@ export async function billingRoutes(app: FastifyInstance) {
     await store.metrics.bump('withdrawal_requested', day());
     // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
     const mailer = getMailer();
-    if (mailer.enabled) await mailer.send(withdrawalReceivedMail({ email: user.email, language: user.language, time_zone: user.time_zone }, at)).catch(err => logger.warn('the withdrawal confirmation could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
+    if (mailer.enabled) await mailer.send(withdrawalReceivedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, at)).catch(err => logger.warn('the withdrawal confirmation could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
     await alertOperator('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${at.slice(0, 10)}.`, 'Decide within 14 days: refund (and end the plan) or decline, on /admin.']);
     return reply.send({ ok: true, requested_at: at });
   });

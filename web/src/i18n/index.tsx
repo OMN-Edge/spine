@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import ro from './ro.json';
+import { appWords, type AppWords } from '../screen-controls';
 import fr from './fr.json';
 import de from './de.json';
 import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, OWN_LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLanguage, isReaderLanguage, isSupportedLanguage, type InterfaceLanguage, type ReaderLanguage, type SupportedLanguage } from 'spine-core/languages';
@@ -92,6 +93,24 @@ export function initialLanguage(preferred?: string | null): LanguageCode {
 
 /** Marks an English string that is stored now and shown later (in a table of labels): `t(label)` finds its translation. */
 export const msg = (english: string) => english;
+
+/** One of the screens' strings as a language's screens show it (English where they are not written in it). */
+export const inScreens = (lang: LanguageCode, english: string): string => {
+  const screens = screensIn(lang);
+  return screens === 'en' ? english : DICTIONARIES[screens][english] ?? english;
+};
+
+/** The screens' own words in a language the screens are written in, for what the assistant may be told of a screen (`screen-controls.ts`). */
+const wordsCache = new Map<string, AppWords>();
+export function screenWords(lang: LanguageCode): AppWords {
+  const screens = screensIn(lang);
+  let found = wordsCache.get(screens);
+  if (!found) {
+    found = screens === 'en' ? appWords(DICTIONARIES.ro, true) : appWords(DICTIONARIES[screens], false);
+    wordsCache.set(screens, found);
+  }
+  return found;
+}
 
 const fill = (text: string, values?: Record<string, string | number>) =>
   values ? text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole)) : text;

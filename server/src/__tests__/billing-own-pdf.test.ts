@@ -188,14 +188,14 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
       expect(asked).toEqual(['https://api.stripe.com/v1/invoices/create_preview subscription=sub_own_told']);
       expect(sent).toHaveLength(1);
       expect(sent[0]!.to).toBe(b.email);
-      expect(sent[0]!.text).toContain('You bought Spine Premium for €19.00. It renews on 15 November 2027 at €49.00.');
+      expect(sent[0]!.text).toContain('You bought Premium for €19.00. It renews on 15 November 2027 at €49.00.');
       expect(sent[0]!.text).toContain('TEST-00022');
       // The provider is down: the mail goes all the same, with what the copy says and no renewal.
       down = true;
       await store().billing.queueInvoice('cs_own_told2', b.id, T0);
       expect(await processInvoice('cs_own_told2', telling({ ...SALE, subscriptionId: 'sub_own_told' }))).toBe('done');
       expect(sent).toHaveLength(2);
-      expect(sent[1]!.text).toContain('You bought Spine Premium for €19.00.');
+      expect(sent[1]!.text).toContain('You bought Premium for €19.00.');
       expect(sent[1]!.text).not.toContain('renews');
       // A thing bought once has no subscription: the provider is not asked.
       asked.length = 0;

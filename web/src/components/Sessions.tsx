@@ -3,7 +3,7 @@ import { api } from '../api';
 import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { browserOf } from '../browser-name';
+import { browserOf } from 'spine-core/browser-name';
 
 type Row = Awaited<ReturnType<typeof api.auth.sessions.list>>[number];
 

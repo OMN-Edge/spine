@@ -29,6 +29,8 @@ export interface PlanMapping {
   entitles(subscription: SubscriptionRecord, now: Date): boolean;
   /** Told that an account has a subscription that gives its plan (each time a message says so: it must be safe to be told twice). Optional: the application's own consequences of a purchase. */
   bought?(userId: string): Promise<void>;
+  /** Told that a subscription message changed an account's row, with the row before and after (the application's own consequences: a mail when a payment failed, say). Optional, and never fails the message. */
+  changed?(userId: string, previous: SubscriptionRecord | null, next: SubscriptionRecord): Promise<void>;
 }
 
 /** The account's row after a subscription message. Fields the message lacks keep what was known. */
@@ -101,6 +103,7 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
     await store.billing.put(next);
     await takeFoundingPlace(store, userId, next);
     if (plans.entitles(next, new Date(at))) await plans.bought?.(userId);
+    await plans.changed?.(userId, previous, next).catch(err => logger.warn('the application could not act on a changed subscription', { reason: err instanceof Error ? err.message : String(err) }));
     return 'applied';
   }
   // A purchase completed: link the account to the provider's customer and subscription at once, with a short placeholder end that the

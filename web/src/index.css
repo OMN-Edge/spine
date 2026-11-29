@@ -133,3 +133,9 @@ img, svg, video { max-width: 100%; }
 .hl { color: rgb(var(--sheet-ink)); padding: 0 0.2em; margin: 0 -0.2em; border-radius: 2px 5px 2px 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: linear-gradient(rgb(243 211 124), rgb(243 211 124)) 0 0 / 100% 100% no-repeat; }
 @keyframes spine-mark { to { background-size: 100% 100%; } }
 @media (prefers-reduced-motion: no-preference) { .hl { background-size: 0% 100%; animation: spine-mark 0.7s cubic-bezier(0.6, 0.1, 0.2, 1) forwards; animation-delay: calc(0.6s + var(--i, 0) * 0.4s); } }
+
+/* "Show me" (the assistant's answer names a control): the control marked as with the public pages' highlighter (`.hl`'s amber), a halo that breathes
+   three times and goes, so the person finds the button the answer named. With less motion asked for, it is laid once and stays the same. */
+.show-me { position: relative; z-index: 31; box-shadow: 0 0 0 4px rgb(243 211 124), 0 0 0 9px rgb(243 211 124 / 0.35); border-radius: 10px; }
+@keyframes spine-show-me { 50% { box-shadow: 0 0 0 4px rgb(243 211 124), 0 0 0 14px rgb(243 211 124 / 0.12); } }
+@media (prefers-reduced-motion: no-preference) { .show-me { animation: spine-show-me 1.1s ease-in-out 3; } }

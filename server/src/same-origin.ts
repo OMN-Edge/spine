@@ -8,11 +8,13 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
  */
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 const NOT_BROWSER_CALLS = new Set(['/api/billing/webhook']);
+/** A mail program's one-click unsubscribe (RFC 8058): it carries its own token, and all it can do is stop two mails. */
+const NOT_BROWSER_PREFIXES = ['/api/mail/unsubscribe/'];
 
 export async function sameOriginOnly(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (SAFE.has(req.method)) return;
   const path = req.url.split('?', 1)[0];
-  if (!path.startsWith('/api/') || NOT_BROWSER_CALLS.has(path)) return;
+  if (!path.startsWith('/api/') || NOT_BROWSER_CALLS.has(path) || NOT_BROWSER_PREFIXES.some(p => path.startsWith(p))) return;
   const site = req.headers['sec-fetch-site'];
   if (typeof site === 'string') {
     if (site === 'same-origin' || site === 'none') return;

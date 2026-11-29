@@ -131,7 +131,7 @@ async function tellOfInvoice(document: { ref: string; issuerRef: string; userId:
   const next = !document.credit && document.subscriptionId && config.enabled
     ? await billingProvider(config).nextPayment(document.subscriptionId).catch(err => { logger.warn('a plan’s next payment could not be read for the mail', { reason: err instanceof Error ? err.message : String(err) }); return null; })
     : null;
-  await mailer.send(invoiceReadyMail({ email: user.email, language: user.language, time_zone: user.time_zone }, {
+  await mailer.send(invoiceReadyMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, {
     number: document.number, credit: document.credit, reason: document.reason,
     what: said?.what ?? null, totalMinor: said?.totalMinor ?? null, currency: said?.currency ?? null,
     renewal: next ? { at: next.at, minor: next.amountMinor, currency: next.currency } : null,

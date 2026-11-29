@@ -125,9 +125,11 @@ describe('the palette', () => {
     expect(rule('.ink')).toContain(d('gray-900'));
     expect(rule('.muted')).toContain(d('gray-500'));
     expect(rule('.rule')).toContain(d('gray-200'));
-    expect(rule('.btn')).toContain(d('brand-600'));
-    expect(rule('.btn a')).toContain(d('gray-50'));
+    // The main button as the app draws it in dark (its own tokens), the address under it in the brand's aqua, the stop link in the footer's grey.
+    expect(rule('.btn')).toContain(d('--button'));
+    expect(rule('.btn a')).toContain(d('--button-fg'));
     expect(rule('a.link')).toContain(d('brand-600'));
+    expect(rule('a.stop')).toContain(d('gray-500'));
     expect(file('web/scripts/brand-images.mjs')).toContain(`const MARK_ON_DARK_MAIL = '${d('brand-600')}'`);
   });
 

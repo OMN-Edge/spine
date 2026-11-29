@@ -3,8 +3,9 @@ import { formatReport, usageReport } from './usage-report.js';
 import { pathToFileURL } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { RESET_TTL_MS, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
+import { RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
+import { claimWelcome } from './lifecycle.js';
 import { useAccountsStore } from './store.js';
 import { useModelProviders } from './providers.js';
 import { newReceiptKey } from './relay/receipt-key.js';
@@ -215,8 +216,11 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
         return 1;
       }
 
+      const farewell = accountDeletedMail(user, new Date().toISOString());
       await deleteAccount(user.id);
       io.out(`deleted ${email}: ${held.objects} sealed object(s)`);
+      const mailer = getMailer();
+      if (mailer.enabled) io.out(await mailer.send(farewell).then(() => 'the address was told by mail', () => 'the mail to the address could not be sent'));
       io.out('database snapshots already taken still hold the rows until they are pruned');
       return 0;
     }
@@ -230,7 +234,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       // The page told them they would be written to when the account is ready, so the command writes, as approving in the app does. Waited for:
       // this process ends with the command. A mail that cannot be sent does not undo the approval; the operator is told to say it themselves.
       const mailer = getMailer();
-      const told = mailer.enabled && (await mailer.send(approvedMail(user, signInLink())).then(() => true, () => false));
+      const told = mailer.enabled && (await mailer.send(approvedMail(user, signInLink(), await claimWelcome(store, user.id))).then(() => true, () => false));
       io.out(`approved ${email}; they can sign in now${told ? ', and a message says so' : mailer.enabled ? '. The message could not be sent: tell them yourself' : '. No mailer is set up: tell them yourself'}`);
       return 0;
     }

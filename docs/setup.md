@@ -159,10 +159,10 @@ npm run cli -- delete-user you@example.com   # says what it would remove; add --
    SPINE_REGISTRATION=open
    SPINE_MAILER=brevo
    BREVO_API_KEY=xkeysib-...
-   SPINE_MAIL_SENDER="Account Notices <notices@yourdomain.com>"
+   SPINE_MAIL_SENDER="Spine <notices@yourdomain.com>"
    ```
 
-   The sender name is visible in the recipient's inbox and to Brevo: your company or product name is fine, and a more neutral one reveals less. The links in the mail point at `SPINE_DOMAIN`.
+   The sender name is visible in the recipient's inbox and to Brevo. The product's name is what people recognise, and a mail from a name they do not know, in a language they may not read, looks like a fraud; a neutral name reveals less, but the subjects and every mail's words say Spine anyway. The links in the mail point at `SPINE_DOMAIN`.
 5. `sudo systemctl restart spine-web`, then sign up once yourself and follow the link.
 
 Without a mailer, a user who forgets their password gets a one-time link from you: `npm run cli -- reset-link them@example.com`.

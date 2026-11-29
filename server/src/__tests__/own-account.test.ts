@@ -1,6 +1,7 @@
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { buildTestApp, loginAs } from './helpers/app.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
 import { createTestUser, seedDocument, TEST_PASSWORD } from './helpers/seed.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION, contactWarning, legalText, operatorInfo } from '../legal.js';
@@ -147,10 +148,15 @@ describe('leaving', () => {
     expect((await call('POST', '/api/account/delete', cookie, { confirm: 'someone@else.test' })).statusCode).toBe(400);
     expect(await getAccountsStore().users.findById(u.id)).not.toBeNull();
 
+    const sent: MailMessage[] = [];
+    resetMailer({ enabled: true, async send(m) { sent.push(m); } });
     const gone = await call('POST', '/api/account/delete', cookie, { confirm: u.email.toUpperCase() });
     expect(gone.statusCode).toBe(200);
     expect(gone.json()).toMatchObject({ deleted: true, objects: 0 });
     expect(await getAccountsStore().users.findById(u.id)).toBeNull();
+    // The address is told, once the account is gone, in a last mail.
+    await vi.waitFor(() => expect(sent.map(m => [m.to, m.subject])).toEqual([[u.email, 'Your Spine account was deleted']]));
+    resetMailer(null);
     expect(existsSync(join(dir, 'originals', u.id))).toBe(false);
     expect((await call('GET', '/api/auth/sessions', cookie)).statusCode).toBe(401);
   });
@@ -195,9 +201,14 @@ describe('starting over', () => {
     const u = await withVault('wipe@spine.test');
     await call('POST', '/api/auth/reauth', u.cookie, { password: TEST_PASSWORD });
 
+    const sent: MailMessage[] = [];
+    resetMailer({ enabled: true, async send(m) { sent.push(m); } });
     const res = await call('POST', '/api/account/wipe', u.cookie, { confirm: u.email });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ wiped: true, objects: 1 });
+    // The owner is told in a mail of its own, not as a security setting.
+    await vi.waitFor(() => expect(sent.map(m => m.subject)).toEqual(['Your records in Spine were erased']));
+    resetMailer(null);
 
     const store = getAccountsStore();
     expect(await store.users.findById(u.id)).not.toBeNull();

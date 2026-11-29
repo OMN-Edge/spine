@@ -16,8 +16,8 @@ export function withdrawalReceivedMail(to: Recipient, requestedAt: string): Mail
     to,
     subject: tm(lang, 'Your withdrawal request'),
     heading: tm(lang, 'Your withdrawal request'),
-    intro: [tm(lang, 'We received your request of {date} to withdraw from your purchase.', { date: mailDay(lang, requestedAt, recipientTimeZone(to)) }), tm(lang, 'Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid.')],
-    action: { label: tm(lang, 'Open Spine'), url: publicUrl('/account') },
+    intro: [tm(lang, 'We received your request of {date} to withdraw from your purchase.', { date: mailDay(lang, requestedAt, recipientTimeZone(to)) }), tm(lang, 'Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the card or account you paid with.')],
+    action: { label: tm(lang, 'Open your account'), url: publicUrl('/account') },
     outro: [tm(lang, 'This message is the confirmation of your request; keep it.')],
     kind: 'purchase',
   });
@@ -29,8 +29,8 @@ export function withdrawalAcceptedMail(to: Recipient, refundedMinor: number, cur
     to,
     subject: tm(lang, 'You have withdrawn from your purchase'),
     heading: tm(lang, 'You have withdrawn from your purchase'),
-    intro: [tm(lang, 'Your plan has ended, and we refunded {amount} to the way you paid; it can take a few days to show. The credit note will be with your invoices.', { amount: mailAmount(lang, refundedMinor, currency) })],
-    action: { label: tm(lang, 'Open Spine'), url: publicUrl('/account') },
+    intro: [tm(lang, 'Your plan has ended, and we refunded {amount} to the card or account you paid with; it can take a few days to show. The credit note will be with your invoices.', { amount: mailAmount(lang, refundedMinor, currency) })],
+    action: { label: tm(lang, 'Open your invoices'), url: publicUrl('/account/invoices') },
     outro: [tm(lang, 'Your records stay, and you can export them.')],
     kind: 'purchase',
   });

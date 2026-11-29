@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { HELP_TOPICS, START_TOPICS, helpTopic } from 'spine-core/help';
+import { HELP_TOPICS, START_TOPICS, helpTopic, HELP_VALUES } from 'spine-core/help';
 import { api } from '../api';
 import { useOnDataChanged } from '../dataChanged';
 import { useGuide } from '../guide';
@@ -122,7 +122,7 @@ export function HelpMessage({ topic, role }: { topic: string; role: 'user' | 'as
   }
   return (
     <div className="space-y-2 text-sm text-gray-900">
-      {found.paragraphs.map(p => <p key={p}>{t(p)}</p>)}
+      {found.paragraphs.map(p => <p key={p}>{t(p, HELP_VALUES)}</p>)}
       <p className="text-xs text-gray-500">{t('From Spine’s own help, not written by the AI model.')}</p>
     </div>
   );

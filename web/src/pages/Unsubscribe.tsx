@@ -25,11 +25,11 @@ export default function Unsubscribe() {
     <AuthCard title={t('Stop these emails')} footer={<p><Link to="/" className="text-brand-600">{t('Back to Spine')}</Link></p>}>
       {state === 'ask' && (
         <div className="space-y-3">
-          <p className="text-sm text-gray-700">{t('Spine will stop sending you reminders and the summary before a trial ends. Mail about your account, such as sign-in codes, is not affected.')}</p>
+          <p className="text-sm text-gray-700">{t('Spine will stop sending you its occasional note about adding documents and the summary before a trial ends. Mail about your account, such as sign-in codes, and the reminders you set yourself are not affected.')}</p>
           <button disabled={busy} onClick={() => void stop()} className={buttonClass}>{t('Stop the emails')}</button>
         </div>
       )}
-      {state === 'done' && <Notice kind="ok">{t('Done. You will not get these emails again.')}</Notice>}
+      {state === 'done' && <Notice kind="ok">{t('Done. You will not get these emails again. You can turn them back on from your account page.')}</Notice>}
       {state === 'failed' && <Notice kind="error">{t('This link is incomplete.')}</Notice>}
     </AuthCard>
   );

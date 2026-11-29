@@ -11,9 +11,9 @@ import type { VaultKeys } from 'spine-core/store/types.js';
 import { createUserToken, hashUserToken } from './user-tokens.js';
 import { hashPassword } from './passwords.js';
 import type { MailMessage } from '../mail/index.js';
-import { composeMail } from '../mail/layout.js';
-import { recipientLanguage, recipientTimeZone, tm, tmn, type Recipient } from '../mail/i18n.js';
-import { mailCountry, mailMoment } from '../mail/when.js';
+import { composeMail, whenRow } from '../mail/layout.js';
+import { recipientLanguage, tm, tmn, type Recipient } from '../mail/i18n.js';
+import { mailCountry } from '../mail/when.js';
 
 /**
  * How long a link works. Verification can sit in an inbox overnight; a reset is
@@ -68,21 +68,26 @@ export function verificationMail(to: Recipient, link: string): MailMessage {
     to,
     subject: tm(lang, 'Confirm your email address'),
     heading: tm(lang, 'Confirm your email address'),
-    intro: [tm(lang, 'Confirm your email address to finish creating your account:')],
+    intro: [tm(lang, 'Press the button to finish creating your Spine account.')],
     action: { label: tm(lang, 'Confirm email address'), url: link },
     outro: [tm(lang, 'The link works once and expires in 24 hours. If you did not ask for this, ignore this message.')],
   });
 }
 
-/** Sent when the administrator approves an account (only when a mailer is set up). Neutral like the rest. */
-export function approvedMail(to: Recipient, link: string): MailMessage {
+/**
+ * Sent when the administrator approves an account (only when a mailer is set up). Neutral like the rest. With `welcome`, it is the welcome as well (the first
+ * step and its button), so an account approved after it confirmed its address gets one mail and not two.
+ */
+export function approvedMail(to: Recipient, link: string, welcome = false): MailMessage {
   const lang = recipientLanguage(to);
   return composeMail({
     to,
     subject: tm(lang, 'Your account is ready'),
     heading: tm(lang, 'Your account is ready'),
-    intro: [tm(lang, 'Your account has been approved. You can sign in now:')],
-    action: { label: tm(lang, 'Sign in'), url: link },
+    intro: welcome
+      ? [tm(lang, 'Your account has been approved.'), tm(lang, 'The first step is to add the documents you already have. Spine reads them, sorts them and puts them on a timeline.')]
+      : [tm(lang, 'Your account has been approved. You can sign in now:')],
+    action: welcome ? { label: tm(lang, 'Add your documents'), url: publicUrl('/upload') } : { label: tm(lang, 'Sign in'), url: link },
   });
 }
 
@@ -101,14 +106,16 @@ export function resetMail(to: Recipient, link: string): MailMessage {
 /** Said when someone opens the owner's card; the wording names no record, because the mail is the provider's to see (SECURITY.md P8). */
 export function cardOpenedMail(to: Recipient, at: string, country: string | null): MailMessage {
   const lang = recipientLanguage(to);
-  const when = mailMoment(lang, at, recipientTimeZone(to));
   return composeMail({
     to,
-    subject: tm(lang, 'Your Spine card was opened'),
-    heading: tm(lang, 'Your Spine card was opened'),
-    intro: [country ? tm(lang, 'Your Spine card was opened on {when}, from {country}.', { when, country: mailCountry(lang, country) }) : tm(lang, 'Your Spine card was opened on {when}.', { when })],
-    action: { label: tm(lang, 'Open Spine'), url: signInLink() },
-    outro: [tm(lang, 'If you, or someone you showed it to, opened it, there is nothing to do. If not, sign in, open the card and turn it off.')],
+    subject: tm(lang, 'Your emergency card was opened'),
+    heading: tm(lang, 'Your emergency card was opened'),
+    // The heading says it; the when and the where are what the reader needs, and the preview says who.
+    preheader: tm(lang, 'Someone opened your card.'),
+    intro: [],
+    details: [whenRow(to, at), ...(country ? [[tm(lang, 'From'), mailCountry(lang, country)] as [string, string]] : [])],
+    action: { label: tm(lang, 'Open your card'), url: publicUrl('/emergency') },
+    outro: [tm(lang, 'If you, or someone you showed it to, opened it, there is nothing to do. If not, turn it off on the card’s page.')],
   });
 }
 
@@ -117,11 +124,11 @@ export function cardReviewMail(to: Recipient): MailMessage {
   const lang = recipientLanguage(to);
   return composeMail({
     to,
-    subject: tm(lang, 'A reminder about your Spine card'),
-    heading: tm(lang, 'Is your Spine card still right?'),
-    intro: [tm(lang, 'It has been a year since you last looked at your Spine card.')],
-    action: { label: tm(lang, 'Open Spine'), url: signInLink() },
-    outro: [tm(lang, 'Sign in, open the card and check that it is still right. If you do nothing it stays as it is, and we will write once more next year.')],
+    subject: tm(lang, 'A reminder about your emergency card'),
+    heading: tm(lang, 'Is your emergency card still right?'),
+    intro: [tm(lang, 'It has been a year since you last looked at your emergency card.')],
+    action: { label: tm(lang, 'Open your card'), url: publicUrl('/emergency') },
+    outro: [tm(lang, 'Check that it is still right. If you do nothing it stays as it is, and we will write once more next year.')],
   });
 }
 
@@ -132,27 +139,31 @@ export function remindersDueMail(to: Recipient, n: number): MailMessage {
     to,
     subject: tmn(lang, n, 'A reminder is due in Spine', 'Reminders are due in Spine'),
     heading: tmn(lang, n, 'A reminder is due', '{n} reminders are due'),
-    intro: [tmn(lang, n, 'A reminder you set in Spine is due.', '{n} reminders in Spine are due.')],
-    action: { label: tmn(lang, n, 'See the reminder', 'See the reminders'), url: signInLink() },
+    // The heading says it; a sentence saying it again was all the mail had before its button. What it is about is the one thing it cannot say.
+    preheader: tmn(lang, n, 'Sign in to see it. This message does not say what it is about.', 'Sign in to see them. This message does not say what they are about.'),
+    intro: [],
+    action: { label: tmn(lang, n, 'See the reminder', 'See the reminders'), url: publicUrl('/reminders') },
     outro: [tmn(lang, n, 'Sign in to see it. This message does not say what it is about.', 'Sign in to see them. This message does not say what they are about.')],
   });
 }
 
 /**
- * Tells the owner that a browser is waiting to open one of their share links. Neutral like the rest: no label, no
- * note, nothing about what is shared (the label is the owner's own words and may name a doctor or a condition, the
- * note is a stranger's). The link opens a page that asks them to sign in, so it grants nothing by itself.
+ * Tells the owner that a browser is waiting to open one of their share links, now: someone is usually at a desk with the link open. Neutral like the rest:
+ * no label, no note, nothing about what is shared (the label is the owner's own words and may name a doctor or a condition, the note is a stranger's). It
+ * names the country of the visitor's address, never the address, and says that approving means comparing the code on both screens (S-40), as the
+ * approval page does. The link opens a page that asks them to sign in, so it grants nothing by itself.
  */
-export function accessRequestMail(to: Recipient, link: string, requestedAt: string, ip: string | null): MailMessage {
+export function accessRequestMail(to: Recipient, link: string, requestedAt: string, country: string | null): MailMessage {
   const lang = recipientLanguage(to);
   return composeMail({
     to,
-    subject: tm(lang, 'Someone is waiting for your approval'),
-    heading: tm(lang, 'Someone is waiting for your approval'),
-    intro: [tm(lang, 'A link you shared was opened in a browser that is waiting for your approval:')],
+    subject: tm(lang, 'Someone opened your share link and is waiting'),
+    preheader: tm(lang, 'They see nothing until you approve.'),
+    heading: tm(lang, 'Someone opened your share link and is waiting'),
+    intro: [tm(lang, 'Someone opened a share link of yours that asks for your approval, and is waiting now.')],
+    details: [whenRow(to, requestedAt), ...(country ? [[tm(lang, 'From'), mailCountry(lang, country)] as [string, string]] : [])],
     action: { label: tm(lang, 'Review the request'), url: link },
-    details: [[tm(lang, 'Requested on'), mailMoment(lang, requestedAt, recipientTimeZone(to))], ...(ip ? [[tm(lang, 'IP address'), ip] as [string, string]] : [])],
-    outro: [tm(lang, 'Sign in to approve or deny it. If you do not expect this, deny it, or revoke the link from the Share links page.')],
+    outro: [tm(lang, 'When you review it, ask them for the code on their screen and approve only if it is the same as the one Spine shows you. If you do not expect anyone, deny it, or turn the link off from Share links.')],
   });
 }
 

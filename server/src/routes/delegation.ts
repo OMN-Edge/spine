@@ -7,6 +7,7 @@ import { vaultLimits } from '../config.js';
 import { accountEntitlements } from '../plans/entitlements.js';
 import { windowLimiter } from '../rate-limit.js';
 import { accessMail, mailAfter } from '../identity/index.js';
+import { named } from '../mail/i18n.js';
 import { removeShare } from '../shared-files.js';
 import { endOtherSessions } from '../identity/index.js';
 import { type SessionData } from '../identity/index.js';
@@ -115,7 +116,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   const tellDelegate = async (req: FastifyRequest, grant: DelegationRecord, event: 'letIn' | 'paused' | 'resumed' | 'ended') => {
     const store = getAccountsStore();
     const [delegate, owner] = await Promise.all([store.users.findById(grant.delegate_user_id), store.users.findById(grant.owner_user_id)]);
-    if (delegate) mailAfter(req, delegate.id, accessMail(delegate, event, new Date().toISOString(), { email: owner?.email ?? '—' }), `access ${event}`);
+    if (delegate) mailAfter(req, delegate.id, accessMail(delegate, event, { email: named(owner) }), `access ${event}`);
   };
 
   // Ends a grant. It changes who can open a profile, so the password is asked again, as for the other settings that do. The answer names the
@@ -180,7 +181,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     if (!claimed) return reply.status(404).send({ error: 'this code is not valid, or it has been used or has expired', code: 'invalid_code' });
     const owner = await getAccountsStore().users.findById(claimed.grant.owner_user_id);
     const delegate = await getAccountsStore().users.findById(req.userId);
-    if (owner) mailAfter(req, owner.id, accessMail(owner, 'accepted', new Date().toISOString(), { email: delegate?.email ?? '—' }), 'delegation accepted');
+    if (owner) mailAfter(req, owner.id, accessMail(owner, 'accepted', { email: named(delegate) }), 'delegation accepted');
     return reply.header('Cache-Control', 'no-store').send({ grant: { id: claimed.grant.id, profile_id: claimed.grant.profile_id, role: claimed.grant.role, owner_email: owner?.email ?? '' }, wrapped: claimed.wrapped });
   });
 
@@ -306,7 +307,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       // Committed: the copies in the old owner's vault are gone (their rows are tombstones). A failure here leaves stray sealed bytes nothing refers to.
       for (const id of [...done.objectIds, grant.profile_id]) await removeObject(done.fromUserId, id).catch(err => req.log.error({ err }, 'a sealed object could not be removed after a promotion'));
       const former = await store.users.findById(done.fromUserId);
-      if (former) mailAfter(req, former.id, accessMail(former, 'promoted', new Date().toISOString()), 'promotion');
+      if (former) mailAfter(req, former.id, accessMail(former, 'promoted', { email: named(await store.users.findById(req.userId)) }), 'promotion');
       return reply.send({ seq: done.seq, profile_id: grant.profile_id });
     },
   );

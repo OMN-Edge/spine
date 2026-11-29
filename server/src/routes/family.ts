@@ -7,6 +7,7 @@ import { loadBillingConfig } from '../billing/config.js';
 import { standingOf } from '../plans/seat.js';
 import { windowLimiter } from '../rate-limit.js';
 import { accessMail, mailAfter } from '../identity/index.js';
+import { named } from '../mail/i18n.js';
 
 /**
  * Seats: accounts that share one subscription (SECURITY.md **M-52**). The account that pays (the organizer) invites others with a link whose
@@ -85,7 +86,8 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
     if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     const member = (await store().family.members(req.userId)).find(m => m.id === req.params.id);
     if (!member || !(await store().family.remove(req.userId, member.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
-    mailAfter(req, member.id, accessMail(member, 'seatRemoved', new Date().toISOString()), 'seat removed');
+    const [held, payer] = await Promise.all([store().users.findById(member.id), store().users.findById(req.userId)]);
+    if (held) mailAfter(req, member.id, accessMail(held, 'seatRemoved', { email: named(payer) }), 'seat removed');
     return reply.send({ ok: true });
   });
 
@@ -118,7 +120,7 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
       return reply.status(409).send({ error: REFUSALS[result], code: result });
     }
     const [organizer, me] = await Promise.all([store().users.findById(result.organizer_id), store().users.findById(req.userId)]);
-    if (organizer) mailAfter(req, organizer.id, accessMail(organizer, 'seatTaken', now.toISOString(), { email: me?.email ?? '—' }), 'seat taken');
+    if (organizer) mailAfter(req, organizer.id, accessMail(organizer, 'seatTaken', { email: named(me) }), 'seat taken');
     return reply.header('Cache-Control', 'no-store').send({ ok: true });
   });
 
@@ -128,7 +130,7 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
     const membership = await store().family.membership(req.userId);
     if (!membership || !(await store().family.leave(req.userId, new Date().toISOString()))) return reply.status(404).send({ error: 'there is no seat to give up' });
     const [organizer, me] = await Promise.all([store().users.findById(membership.organizer_id), store().users.findById(req.userId)]);
-    if (organizer) mailAfter(req, organizer.id, accessMail(organizer, 'seatLeft', new Date().toISOString(), { email: me?.email ?? '—' }), 'seat left');
+    if (organizer) mailAfter(req, organizer.id, accessMail(organizer, 'seatLeft', { email: named(me) }), 'seat left');
     return reply.send({ ok: true });
   });
 }

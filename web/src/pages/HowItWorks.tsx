@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { helpTopic, HELP_TOPICS } from 'spine-core/help';
+import { helpTopic, HELP_TOPICS, HELP_VALUES } from 'spine-core/help';
 import { useI18n } from '../i18n';
 import { Closing, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 import { FolderSplit, ReadingPaper, ShareSlip, ValueOverYears } from '../components/PublicDrawings';
@@ -18,7 +18,7 @@ const ASKED = ['password', 'results', 'doctors', 'connections', 'episodes', 'lib
 export default function HowItWorks() {
   const { t } = useI18n();
   const options = usePublicOptions();
-  const help = (id: string) => (helpTopic(id)?.paragraphs ?? []).map(p => <P key={p}>{t(p)}</P>);
+  const help = (id: string) => (helpTopic(id)?.paragraphs ?? []).map(p => <P key={p}>{t(p, HELP_VALUES)}</P>);
   const asked = (id: string) => t(helpTopic(id)?.question ?? '');
   const steps = [
     { id: 'adding', title: t('Add your papers') },
@@ -111,7 +111,7 @@ export default function HowItWorks() {
             <P>{t('You can export one document, or everything, as a file that Spine reads back without any AI, on this service or on another.')}</P>
           </Fold>
           {HELP_TOPICS.filter(topic => ASKED.includes(topic.id)).map(topic => (
-            <Fold key={topic.id} title={t(topic.question)}>{topic.paragraphs.map(p => <P key={p}>{t(p)}</P>)}</Fold>
+            <Fold key={topic.id} title={t(topic.question)}>{topic.paragraphs.map(p => <P key={p}>{t(p, HELP_VALUES)}</P>)}</Fold>
           ))}
         </Folds>
         <p className="mt-8 leading-relaxed text-ink/70">

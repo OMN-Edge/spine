@@ -83,7 +83,7 @@ spec:
             # - { name: SPINE_OPERATOR_PRIVACY_CONTACT, value: CHANGE }
             - { name: SPINE_REPO_URL, value: "https://github.com/OMN-Edge/spine" }
             - { name: SPINE_MAILER, value: brevo }
-            - { name: SPINE_MAIL_SENDER, value: "Account Notices <notices@spinevault.eu>" }
+            - { name: SPINE_MAIL_SENDER, value: "Spine <notices@spinevault.eu>" }
             - { name: SPINE_REGISTRATION, value: open }
             - { name: SPINE_VAULT_MAX_MB, value: "25600" }
             # The operator's page, /admin: who may use it, and who may only read the numbers (docs/billing.md). Set the first before the first sign-in there.

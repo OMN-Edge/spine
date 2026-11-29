@@ -94,7 +94,7 @@ describe('the time zone', () => {
     const user = (await getAccountsStore().users.findById(id))!;
     expect(user.time_zone).toBe('Europe/Bucharest');
     const { newSignInMail } = await import('../identity/index.js');
-    expect(newSignInMail(user, '2026-11-22T14:05:00Z').text).toContain('16:05 (Eastern European Standard Time)');
+    expect(newSignInMail(user, '2026-11-22T14:05:00Z').text).toContain('16:05 EET');
     expect((await setZone(cookie, null)).statusCode).toBe(200);
     expect((await getAccountsStore().users.findById(id))?.time_zone).toBeNull();
   });

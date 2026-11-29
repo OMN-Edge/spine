@@ -6,12 +6,16 @@
  *
  * Keep each answer true of what the code does: a change to sharing, reading or the keys that makes one false changes it here.
  */
+import { PLANS, TRIAL_MONTHS } from './billing/plans.js';
+
 export interface HelpTopic {
   id: string;
   /** The question as the person would ask it, for a button. */
   question: string;
-  /** The answer, a paragraph each. */
+  /** The answer, a paragraph each. `{trialMonths}` and `{familyPeople}` are the plans' own numbers (`HELP_VALUES`), filled where it is shown. */
   paragraphs: string[];
+  /** The answer on an instance that sells no plans (`SPINE_BILLING` off, every self-hosted one), where `paragraphs` would speak of plans that are not there. */
+  withoutPlans?: string[];
 }
 
 export const HELP_TOPICS: HelpTopic[] = [
@@ -121,6 +125,62 @@ export const HELP_TOPICS: HelpTopic[] = [
       'A share link made for a tag follows it when it is renamed, and shares nothing once the tag is removed.',
     ],
   },
+  {
+    id: 'people',
+    question: 'How do I keep someone else’s records, like my wife’s or a child’s?',
+    paragraphs: [
+      'On the People page, add a person: each person has their own records, kept apart from yours. Choose whose records you see with the name at the top of the screen.',
+      'The free plan, Essential and Premium keep one person; the trial and the Family plan keep up to {familyPeople}. You can also let someone into a person’s records, to read them or to look after them with you, with “Let someone in” on that person’s page.',
+    ],
+    withoutPlans: [
+      'On the People page, add a person: each person has their own records, kept apart from yours. Choose whose records you see with the name at the top of the screen.',
+      'You can also let someone into a person’s records, to read them or to look after them with you, with “Let someone in” on that person’s page.',
+    ],
+  },
+  {
+    id: 'card',
+    question: 'What is the emergency card?',
+    paragraphs: [
+      'The emergency card is a short page with what someone should know about you in an emergency: your blood type, allergies, medicines, conditions and whom to call. You choose what is on it, on the Emergency card page.',
+      'Once it is on, it has a link and a code to print or keep on your phone, and anyone who has them can open it without an account. You get an email when it is opened, and you can turn it off at any time.',
+    ],
+  },
+  {
+    id: 'reminders',
+    question: 'How do reminders work?',
+    paragraphs: [
+      'When a document says to come back (a check-up in six months, tests to repeat), Spine proposes a reminder on the Reminders page. Nothing is set until you confirm its date and words.',
+      'On the day, you get an email that says only that a reminder is due, never what it is about. A date that has already passed is listed too, and you can still set a reminder for it on a day you choose.',
+    ],
+  },
+  {
+    id: 'plans',
+    question: 'Do I have to pay?',
+    paragraphs: [
+      'A new account starts with a trial of everything, for {trialMonths} months, up to the totals the Plans page shows. After it you keep the free plan, which costs nothing: your records, the timeline, search, export, the emergency card and one share link.',
+      'The free plan reads a few new pages a month and keeps one person. Questions to the assistant need Essential, translation needs Premium, and more people need the Family plan. The Plans page shows what each includes and what it costs.',
+    ],
+    withoutPlans: [
+      'This Spine sells no plans: nothing is paid, and what it offers is there for every account.',
+    ],
+  },
+  {
+    id: 'forgot',
+    question: 'I forgot my password. What do I do?',
+    paragraphs: [
+      'On the sign-in page, press “Forgot your password?”: a link to choose a new one comes to your email.',
+      'Have your recovery kit at hand: with it, your records stay as they are. Without it, the reset can only start your account over, empty, because nobody else can open your records, not even the people who run Spine.',
+      'If you turned off recovery by email on the Account page, no link is sent: your password and your recovery kit are the only way back in.',
+    ],
+  },
+  {
+    id: 'contact',
+    question: 'Who can I talk to?',
+    paragraphs: [
+      'Write to the people who run Spine, at the address given here; it is also at the end of every email Spine sends. Say what you were trying to do and on which page. Never send your records or your password.',
+      'For anything about your health or your results, talk to your doctor: the doctors named in your documents are yours, not Spine’s.',
+    ],
+  },
 ];
 
 /** The topics the chat's welcome offers: the first steps. The rest are for a tip's "Tell me more" and for the assistant. */
@@ -128,5 +188,20 @@ export const START_TOPICS = ['adding', 'grouping', 'checking', 'sharing', 'priva
 
 export const helpTopic =(id: string): HelpTopic | undefined => HELP_TOPICS.find(t => t.id === id);
 
-/** A topic as one text, for the assistant and for the stored message the model reads back. */
-export const helpText = (topic: HelpTopic): string => `${topic.question}\n\n${topic.paragraphs.join('\n\n')}`;
+/**
+ * The buttons and pages the texts name in English ("Forgot your password?", the People page), found in the texts themselves: the app sends their
+ * words in the person's language with a question, so the assistant names a button on another page as that person's screens show it.
+ */
+export const helpNames = (): string[] => {
+  const all = HELP_TOPICS.flatMap(t => [...t.paragraphs, ...(t.withoutPlans ?? [])]).join('\n');
+  const quoted = [...all.matchAll(/“([^”]+)”/g)].map(m => m[1]);
+  const pages = [...all.matchAll(/\bthe ([A-Z][\w ]+?) page\b/g)].map(m => m[1]);
+  return [...new Set([...quoted, ...pages])];
+};
+
+/** The numbers the texts name, from the plans themselves, so a text follows a plan that changes. */
+export const HELP_VALUES = { trialMonths: TRIAL_MONTHS, familyPeople: PLANS.family.profiles } as const;
+export const fillHelp = (text: string): string => text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in HELP_VALUES ? String(HELP_VALUES[name as keyof typeof HELP_VALUES]) : whole));
+
+/** A topic as one text, for the assistant and for the stored message the model reads back: the paragraphs for an instance with plans or without. */
+export const helpText = (topic: HelpTopic, plans = true): string => `${topic.question}\n\n${(plans ? topic.paragraphs : topic.withoutPlans ?? topic.paragraphs).map(fillHelp).join('\n\n')}`;

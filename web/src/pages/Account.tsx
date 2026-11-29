@@ -16,6 +16,7 @@ import AddDevice from '../components/AddDevice';
 import RecoveryKitSettings from '../components/RecoveryKitSettings';
 import EmailRecovery from '../components/EmailRecovery';
 import AccountLanguage from '../components/AccountLanguage';
+import MailNotes from '../components/MailNotes';
 import { checkPasswordPolicy } from '../crypto/password-policy';
 import { useI18n } from '../i18n';
 
@@ -73,6 +74,7 @@ export default function Account() {
         <InviteCard />
         <PeopleCard />
         <AccountLanguage />
+        <MailNotes />
 
         <h2 id="security" className={heading}>{t('Sign-in and security')}</h2>
         <form onSubmit={submit} className="bg-white border border-gray-200 rounded-lg p-5 mt-6">

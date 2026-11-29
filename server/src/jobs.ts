@@ -7,6 +7,7 @@ import { refreshCountryFile } from './geoip-update.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
+import { sendPlanEndMail } from './billing/plan-mail.js';
 import { processDueInvoices } from './billing/invoicing/queue.js';
 import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
 import { watchVatCeiling } from './billing/invoicing/ceiling.js';
@@ -35,6 +36,7 @@ export const JOBS: Job[] = [
   { name: 'removing ended limit windows', run: () => getAccountsStore().maintenance.pruneWindows(Date.now()) },
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
   { name: 'mailing the reminders and the trial summaries', run: () => sendLifecycleMail(getAccountsStore()) },
+  { name: 'mailing a plan’s last day and a trial’s end', run: () => sendPlanEndMail(getAccountsStore()) },
   // The invoices the operator owes for payments the provider is not the seller of, whose first try did not finish (SPINE_INVOICING_PROVIDER); nothing without it.
   { name: 'issuing the invoices that are owed', run: () => processDueInvoices() },
   // Sales to consumers in other EU countries against the yearly threshold (docs/billing.md): the operator is told at 70% and 90%.

@@ -3,7 +3,7 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
 import type { AuthenticationResponseJSON, AuthenticatorTransport, RegistrationResponseJSON } from '@simplewebauthn/server';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { relyingParty } from '../identity/index.js';
-import { mailAfter, newSignInMail, securityChangeMail } from '../identity/index.js';
+import { mailAfter, newSignInMail, securityChangeMail, signInFrom } from '../identity/index.js';
 import { startSession } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { sealed } from '../vault-keys.js';
@@ -166,7 +166,7 @@ export async function passkeyRoutes(app: FastifyInstance, opts: PasskeyRouteOpti
 
     await req.session.regenerate();
     const device = await startSession(req, reply, user.id, user.auth_version);
-    if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString()), 'new sign-in');
+    if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
     req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded with a passkey');
     // The sealed key travels with the sign-in: it is ciphertext, and only this passkey's PRF output (on the device) opens it.
     return reply.send({ ok: true, email: user.email, credential_id: passkey.id, wrapped_key: passkey.wrapped_key });

@@ -17,6 +17,7 @@ import { lockPage } from '../page-lock';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
 import { bubbleHidden, useBubble } from './chat-bubble';
+import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 
 /** How long the panel takes to come and go, in milliseconds (the class `duration-300`). */
@@ -401,6 +402,7 @@ export default function ChatPanel() {
                   return (
                     <>
                       <div className="text-gray-900"><Markdown text={oneCitationEach(turn.content, turn.sources ?? [])} cite={cite} /></div>
+                      <ShowMe answer={turn.content} onLeave={() => { const phone = window.matchMedia('(max-width: 767px)').matches; if (phone) chat.setOpen(false); return phone; }} />
                       <AnswerSources sources={sources} also={alsoRead(turn.content, turn.sources ?? [])} hrefOf={hrefOf} onFollow={follow} owner />
                       {(turn.proposals ?? []).map(p => <ProposalCard key={p.id} proposal={p} />)}
                       {turn.limited && <p className="mt-2 text-xs text-amber-700">{t('I could not use my tools just now, so I answered from your documents only and could not prepare any change. Try again in a moment.')}</p>}

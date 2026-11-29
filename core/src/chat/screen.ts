@@ -28,7 +28,7 @@ export function rangeWords(m: { ref_low: number | null; ref_high: number | null;
  * The document on screen is given in sections (a summary, notes, doctors, results, fields, connections) so an answer can
  * point at one: [D1.results].
  */
-export const SCREEN_PAGES = ['timeline', 'upload', 'upload_pages', 'review', 'document', 'search', 'trends', 'doctors', 'doctor', 'library', 'share', 'account', 'other'] as const;
+export const SCREEN_PAGES = ['timeline', 'upload', 'upload_pages', 'review', 'document', 'search', 'trends', 'doctors', 'doctor', 'library', 'share', 'share_link', 'share_request', 'episodes', 'reminders', 'card', 'people', 'person', 'plans', 'invoices', 'scan', 'account', 'other'] as const;
 export type ScreenPage = (typeof SCREEN_PAGES)[number];
 
 /** The parts of a document page an answer can point to; the page has an element for each. */
@@ -51,6 +51,17 @@ export interface ScreenContext {
   /** The page of the file that is open on a document page (the file's numbering, as the page shows it). */
   pageNumber?: number;
   editing?: boolean;
+  /** The address to write to the people who run this Spine, which every mail's footer gives: what the assistant gives someone who asks for a person. */
+  support?: string;
+  /**
+   * The screen's headings and controls, top to bottom, one a line, in the screens' own words only (the app never sends a control's words that are not
+   * one of its strings: `web/src/screen-controls.ts`), so an answer can name what to press as the screen writes it.
+   */
+  controls?: string;
+  /** Whether this Spine sells plans (`SPINE_BILLING`): where it does not, the help texts say nothing of plans or prices. */
+  plans?: boolean;
+  /** The buttons and pages the help texts name, as the person's screens show them: "Forgot your password? = Ai uitat parola?; People = Persoane". */
+  names?: string;
 }
 
 const MAX_IDS = 30;
@@ -84,13 +95,19 @@ export function checkScreen(value: unknown): ScreenContext | string {
     out.filters = Object.fromEntries(entries as Array<[string, string]>);
   }
   if (s.editing !== undefined) { if (typeof s.editing !== 'boolean') return 'screen.editing must be true or false'; out.editing = s.editing; }
+  if (s.support !== undefined) { const a = text(s.support, 200); if (a === undefined) return 'screen.support is too long'; out.support = a; }
+  if (s.names !== undefined) { const n = text(s.names, 2000); if (n === undefined) return 'screen.names is too long'; out.names = n; }
+  if (s.plans !== undefined) { if (typeof s.plans !== 'boolean') return 'screen.plans must be true or false'; out.plans = s.plans; }
+  if (s.controls !== undefined) { const c = text(s.controls, 3000); if (c === undefined) return 'screen.controls is too long'; out.controls = c; }
   return out;
 }
 
 const PAGE_NAMES: Record<ScreenPage, string> = {
   timeline: 'the Timeline', upload: 'the Upload page', upload_pages: 'the Pages and grouping screen of one upload', review: 'the Review queue',
   document: 'a document page', search: 'the Search page', trends: 'the Trends page', doctors: 'the list of doctors', doctor: 'one doctor’s page',
-  library: 'the Library (tags, providers and tests)', share: 'the share links page', account: 'the account page', other: 'the app',
+  library: 'the Library (tags, providers and tests)', share: 'the share links page', share_link: 'one share link (making or changing it)', share_request: 'a request to open a share link, waiting for approval',
+  episodes: 'the Episodes page', reminders: 'the Reminders page', card: 'the emergency card page', people: 'the People page (the people whose records this account keeps)', person: 'one person’s page',
+  plans: 'the Plans page', invoices: 'the invoices page', scan: 'the page that scans a paper with the camera', account: 'the account page', other: 'the app',
 };
 
 export interface ResolvedScreen {
@@ -176,6 +193,10 @@ export function describeScreen(resolved: ResolvedScreen, labelOf: Map<string, st
   const filters = Object.entries(screen.filters ?? {}).filter(([, v]) => v);
   if (filters.length) lines.push(`Filters on: ${filters.map(([k, v]) => `${k} = ${v}`).join(', ')}.`);
   if (listed.length) lines.push(`Documents listed on screen, in order: ${listed.map(d => labelOf.get(d.id)).filter(Boolean).join(', ')}.`);
+  if (screen.controls) lines.push(`What is on the screen to press, top to bottom (the words in quotes are exactly what the screen shows):\n${screen.controls}`);
+  if (screen.names) lines.push(`The app's names for buttons and pages, as the person's screens show them (English = theirs): ${screen.names}. Name a button or a page in the person's words, never in English to someone reading another language.`);
+  // Whom a person can write to: the operator's address, or that there is none here. Never a doctor from the records.
+  lines.push(screen.support ? `To reach the people who run Spine, the person writes to ${screen.support}.` : 'This Spine names no address for the people who run it.');
   return [...lines, ...facts].join('\n');
 }
 

@@ -440,7 +440,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
       const mailer = getMailer();
       if (mailer.enabled) {
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, null)).catch(later('mailing the owner about a request to open a share'));
+        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country)).catch(later('mailing the owner about a request to open a share'));
       }
       return reply.status(202).header('Cache-Control', 'no-store').send({ request_id: id, status: 'pending' });
     },

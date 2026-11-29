@@ -15,6 +15,7 @@ import { changeSeller } from '../billing/invoicing/seller.js';
 import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
 import { REWARD_PAGES } from '../plans/invitations.js';
 import { loadConfig } from '../config.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
 import { withCatalog } from '../plans/products.js';
 import { setSale, PREMIUM_SALE, ESSENTIAL_SALE, FAMILY_SALE, TOPUP_SALE } from './helpers/catalog.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
@@ -384,6 +385,22 @@ describe('plans and payment', () => {
       await hook(newer);
       await hook(older);
       expect((await getAccountsStore().billing.get(user.id))?.status).toBe('past_due');
+    });
+
+    it('mail the account when its payment fails, when its plan is paused, and when it is back, once each', async () => {
+      on();
+      const sent: MailMessage[] = [];
+      resetMailer({ enabled: true, async send(m) { sent.push(m); } });
+      try {
+        const user = await createTestUser('payment-mail@spine.test', { createdAt: LONG_AGO, language: 'ro' });
+        const at = (n: number) => ({ occurred_at: `2026-03-0${n}T00:00:00Z` });
+        await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_mail', status: 'active' }), at(1)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'past_due' }), at(2)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'past_due' }), at(3)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'paused' }), at(4)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'active' }), at(5)));
+        expect(sent.filter(m => m.to === user.email).map(m => m.subject)).toEqual(['Plata ta nu a trecut', 'Planul tău este în pauză', 'Planul tău a revenit']);
+      } finally { resetMailer(null); }
     });
 
     it('ignore what Spine does not use, and an account that is gone', async () => {

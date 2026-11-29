@@ -238,7 +238,7 @@ describe('telling the owner', () => {
     sent.length = 0;
     expect((await send('POST', '/api/vault/keys/rewrap', cookie, { auth_value: fakeAuthValue(), keys: fakeVaultKeys() })).statusCode).toBe(200);
     await flush();
-    expect(sent.map(m => m.subject)).toEqual(['A security setting on your account changed']);
+    expect(sent.map(m => m.subject)).toEqual(['Your password was changed']);
     expect(sent[0].text).toMatch(/password was changed/i);
     for (const m of sent) {
       // The mail's own words; the footer every mail ends with says that no record is ever in one.

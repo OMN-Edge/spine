@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { browserOf } from './browser-name';
+import { browserOf } from '../browser-name.js';
 
 describe('browserOf', () => {
   it('names the browser and the system, not the user-agent string', () => {

@@ -5,6 +5,7 @@ import { logger } from 'spine-core/logger.js';
 import { adminEmails, marketingEmails } from '../config.js';
 import { approvedMail, deleteAccount, signInLink } from '../identity/index.js';
 import { getMailer } from '../mail/index.js';
+import { claimWelcome } from '../lifecycle.js';
 import { dashboardOf, type Dashboard } from '../dashboard.js';
 import { checklistOf, forgetChecks } from '../admin-checklist.js';
 import { changeSetting, operatorSettings } from '../operator-settings.js';
@@ -197,7 +198,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       const paid = await billingProvider(config).withdraw({ subscriptionId: sub.subscription_id, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}` });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));
-      if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language }, paid.refundedMinor, paid.currency));
+      if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, paid.refundedMinor, paid.currency));
       return reply.send({ ok: true, refunded: paid.refundedMinor / 100, currency: paid.currency });
     } catch (err) {
       logger.warn('a withdrawal could not be paid back', { reason: err instanceof Error ? err.message : String(err) });
@@ -313,7 +314,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     logger.info('an account was approved', { by: req.userId, userId: user.id });
     const mailer = getMailer();
     if (mailer.enabled) {
-      mailer.send(approvedMail(user, signInLink())).catch(err => logger.error('could not send the approval mail', { err: err instanceof Error ? err.message : String(err) }));
+      mailer.send(approvedMail(user, signInLink(), await claimWelcome(store, user.id))).catch(err => logger.error('could not send the approval mail', { err: err instanceof Error ? err.message : String(err) }));
     }
     return reply.send({ ok: true });
   });

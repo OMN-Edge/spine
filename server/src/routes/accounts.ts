@@ -1,6 +1,7 @@
 import { loadBillingConfig } from '../billing/config.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from '../legal.js';
 import { currentOperator } from '../operator.js';
+import { operatorContact } from '../mail/layout.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -28,7 +29,7 @@ import { AUTH_VALUE, parseKdfParams, parseVaultKeys } from '../vault-keys.js';
 import { resetMessage, verifyResetProof } from '../reset-proof.js';
 import { removeAllObjects } from '../vault-files.js';
 import { checkSecondFactor, hasSecondFactor } from '../identity/index.js';
-import { mailAfter, securityChangeMail } from '../identity/index.js';
+import { mailAfter, recordsErasedMail, securityChangeMail } from '../identity/index.js';
 import { grantInvitation } from '../plans/invitations.js';
 import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { sendWelcome, stopLifecycleMail, userOfUnsubscribeToken } from '../lifecycle.js';
@@ -138,7 +139,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
 
   // What the sign-in page needs to know before anyone is signed in.
   app.get('/api/auth/options', async (_req, reply) => {
-    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator() });
+    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator(), contact: operatorContact() });
   });
 
   if (registration === 'open' || registration === 'approval') {
@@ -248,6 +249,18 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       return reply.send({ ok: true });
     },
   );
+
+  // The same, from the mail program's own "unsubscribe" (RFC 8058: a POST of `List-Unsubscribe=One-Click`, which is all it sends). The token is in the path,
+  // so it reaches the request log; all it can do is stop these two mails for that account, which the account turns on again from its page. The body is not
+  // read: a form type is accepted here and nowhere else.
+  app.register(async scope => {
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 1024 }, (_req, _body, done) => done(null, {}));
+    scope.post<{ Params: { token: string } }>('/api/mail/unsubscribe/:token', { preHandler: [perSource] }, async (req, reply) => {
+      const userId = userOfUnsubscribeToken(req.params.token);
+      if (userId) await stopLifecycleMail(getAccountsStore(), userId);
+      return reply.send({ ok: true });
+    });
+  });
 
   app.post<{ Body: { email?: string } }>(
     '/api/auth/resend-verification',
@@ -400,8 +413,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       // Said to the address, so a reset the owner did not make is seen (S-38); what the reset did, never anything about the records.
       const owner = await store.users.findById(userId);
       if (owner) {
-        const what = keys && req.body?.erase === true ? 'resetByLinkErased' : 'resetByLink';
-        mailAfter(req, userId, securityChangeMail(owner, what, now), 'reset');
+        mailAfter(req, userId, keys && req.body?.erase === true ? recordsErasedMail(owner, 'resetByLink', now) : securityChangeMail(owner, 'resetByLink', now), 'reset');
       }
 
       req.log.info({ userId, erased: req.body?.erase === true }, 'password reset by link');

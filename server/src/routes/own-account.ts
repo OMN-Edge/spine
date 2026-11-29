@@ -3,7 +3,8 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { isSupportedLanguage } from 'spine-core/languages.js';
 import { isTimeZone } from '../mail/when.js';
 import { deleteAccount, wipeAccount } from '../identity/index.js';
-import { mailAfter, securityChangeMail } from '../identity/index.js';
+import { accountDeletedMail, mailAfter, recordsErasedMail, securityChangeMail } from '../identity/index.js';
+import { lifecycleMailStopped, resumeLifecycleMail, stopLifecycleMail } from '../lifecycle.js';
 import { currentOperator } from '../operator.js';
 import { HEALTH_CONSENT_VERSION, LEGAL_DOCS, TERMS_VERSION, consentNeeded, legalText, type LegalDoc } from '../legal.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
@@ -53,6 +54,16 @@ export async function ownAccountRoutes(app: FastifyInstance) {
 
   // The language the account's mail is written in and its screens start in (one of the languages documents are translated into). Not a
   // security setting, so it asks for no recent sign-in and sends no mail; null clears it.
+  // Spine's notes about using it (the occasional note and the summary before a trial ends): stopped from a mail's link, turned on or off again here.
+  app.get('/api/account/notes', { preHandler: requireAuth }, async (req, reply) =>
+    reply.header('Cache-Control', 'no-store').send({ on: !(await lifecycleMailStopped(getAccountsStore(), req.userId)) }));
+  app.put<{ Body: { on?: unknown } }>('/api/account/notes', { preHandler: [requireAuth, app.rateLimit({ max: 30, timeWindow: '10 minutes' })] }, async (req, reply) => {
+    if (typeof req.body?.on !== 'boolean') return reply.status(400).send({ error: 'on must be true or false' });
+    if (req.body.on) await resumeLifecycleMail(getAccountsStore(), req.userId);
+    else await stopLifecycleMail(getAccountsStore(), req.userId);
+    return reply.send({ on: req.body.on });
+  });
+
   app.put<{ Body: { language?: unknown } }>('/api/account/language', { preHandler: [requireAuth, app.rateLimit({ max: 30, timeWindow: '10 minutes' })] }, async (req, reply) => {
     const language = req.body?.language;
     if (language !== null && !isSupportedLanguage(language)) return reply.status(400).send({ error: 'language must be a supported language code, or null' });
@@ -92,8 +103,10 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionEntitles(sub, new Date())) {
       return reply.status(409).send({ error: 'cancel the subscription first (billing, manage), then delete the account', code: 'subscription_active' });
     }
+    const farewell = accountDeletedMail(user, new Date().toISOString());
     const summary = await deleteAccount(req.userId);
     logger.info('an account was deleted by its owner', { objects: summary.objects });
+    mailAfter(req, req.userId, farewell, 'account deleted');
     await req.session.destroy();
     return reply.send({ deleted: true, ...summary });
   });
@@ -109,7 +122,7 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     }
     const summary = await wipeAccount(req.userId);
     logger.info('an account was wiped by its owner', { objects: summary.objects });
-    mailAfter(req, user.id, securityChangeMail(user, 'wiped', new Date().toISOString()), 'wipe');
+    mailAfter(req, user.id, recordsErasedMail(user, 'wiped', new Date().toISOString()), 'wipe');
     await req.session.destroy();
     return reply.send({ wiped: true, ...summary });
   });

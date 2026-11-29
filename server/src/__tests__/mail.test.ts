@@ -52,6 +52,15 @@ describe('the brevo adapter', () => {
     });
   });
 
+  it('sends a reply-to and the two unsubscribe headers when the message has them, and nothing else of the kind', async () => {
+    const fetchImpl = ok();
+    await createMailer(config(fetchImpl)).send({ to: 'a@b.co', subject: 's', text: 't', replyTo: 'support@example.com', unsubscribe: { url: 'https://x.example/api/mail/unsubscribe/tok' } });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toMatchObject({
+      replyTo: { email: 'support@example.com' },
+      headers: { 'List-Unsubscribe': '<https://x.example/api/mail/unsubscribe/tok>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+    });
+  });
+
   it('has no way to attach anything', async () => {
     const fetchImpl = ok();
     // A message cannot carry an attachment: the type has no such field, and the
@@ -205,10 +214,10 @@ describe('the mail about an invoice', () => {
 
   it('says what was bought, for how much, and when the plan renews and at what sum, as the reader’s language writes them', () => {
     const bought = { number: 'SPN-00042', credit: false, reason: 'purchase' as const, what: 'Spine Premium', totalMinor: 3120, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 3900, currency: 'EUR' } };
-    expect(said(invoiceReadyMail(to('en'), bought).text)).toContain('You bought Spine Premium for €31.20. It renews on 28 November 2027 at €39.00.');
-    expect(said(invoiceReadyMail(to('ro'), bought).text)).toContain('Ai cumpărat Spine Premium cu 31,20 €. Se reînnoiește la 28 noiembrie 2027 cu 39,00 €.');
-    expect(said(invoiceReadyMail(to('fr'), bought).text)).toContain('Vous avez acheté Spine Premium pour 31,20 €. Prochain renouvellement le 28 novembre 2027, pour 39,00 €.');
-    expect(said(invoiceReadyMail(to('de'), bought).text)).toContain('Sie haben Spine Premium für 31,20 € gekauft. Nächste Verlängerung am 28. November 2027 für 39,00 €.');
+    expect(said(invoiceReadyMail(to('en'), bought).text)).toContain('You bought Premium for €31.20. It renews on 28 November 2027 at €39.00.');
+    expect(said(invoiceReadyMail(to('ro'), bought).text)).toContain('Ai cumpărat Premium cu 31,20 €. Se reînnoiește pe 28 noiembrie 2027 cu 39,00 €.');
+    expect(said(invoiceReadyMail(to('fr'), bought).text)).toContain('Vous avez acheté Premium pour 31,20 €. Prochain renouvellement le 28 novembre 2027, pour 39,00 €.');
+    expect(said(invoiceReadyMail(to('de'), bought).text)).toContain('Sie haben Premium für 31,20 € gekauft. Nächste Verlängerung am 28. November 2027 für 39,00 €.');
     // A payment just after midnight in Bucharest renews on the day the screens show there, not on UTC's day before it; with no zone known the day is UTC's.
     const late = { ...bought, renewal: { at: '2027-11-28T22:30:00.000Z', minor: 3900, currency: 'EUR' } };
     expect(said(invoiceReadyMail({ ...to('en'), time_zone: 'Europe/Bucharest' }, late).text)).toContain('It renews on 29 November 2027');
@@ -224,13 +233,17 @@ describe('the mail about an invoice', () => {
   it('gives a renewal and a change of plan their own subject and sentence: nobody pressed "buy" today', () => {
     const base = { number: 'SPN-00043', credit: false, what: 'Spine Family', totalMinor: 5780, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 8900, currency: 'EUR' } };
     const change = invoiceReadyMail(to('en'), { ...base, reason: 'change' });
-    expect(change.subject).toBe('Your plan is now Spine Family');
-    expect(said(change.text)).toContain('Your plan is now Spine Family. You paid €57.80 for the change. It renews on 28 November 2027 at €89.00.');
+    expect(change.subject).toBe('Your plan has changed');
+    expect(said(change.text)).toContain('Your plan is now Family. You paid €57.80 for the change. It renews on 28 November 2027 at €89.00. You can stop it from your account, with “Cancel plan”.');
     expect(said(change.text)).not.toContain('Thank you for choosing');
-    expect(invoiceReadyMail(to('ro'), { ...base, reason: 'change' }).subject).toBe('Planul tău este acum Spine Family');
+    expect(invoiceReadyMail(to('ro'), { ...base, reason: 'change' }).text).toContain('Planul tău este acum Familie.');
+    // The plan and the top-up by the app's words in each language, not the catalog's English on the invoice's line.
+    const topup = said(invoiceReadyMail(to('ro'), { number: 'SPN-00050', credit: false, reason: 'once', what: '100 more pages', totalMinor: 500, currency: 'EUR' }).text);
+    expect(topup).toContain('Ai cumpărat 100 de pagini în plus cu 5,00 €.');
+    expect(said(invoiceReadyMail(to('de'), { number: 'SPN-00051', credit: false, reason: 'purchase', what: 'Spine Premium, founding price', totalMinor: 2900, currency: 'EUR' }).text)).toContain('Sie haben Premium für 29,00 € gekauft.');
     const renewed = invoiceReadyMail(to('en'), { ...base, reason: 'renewal', totalMinor: 8900 });
     expect(renewed.subject).toBe('Your plan was renewed');
-    expect(said(renewed.text)).toContain('Spine Family was renewed for €89.00. It renews on 28 November 2027 at €89.00.');
+    expect(said(renewed.text)).toContain('Family was renewed for €89.00. It renews on 28 November 2027 at €89.00.');
     expect(invoiceReadyMail(to('de'), { ...base, reason: 'renewal' }).subject).toBe('Ihr Tarif wurde verlängert');
     expect(invoiceReadyMail(to('fr'), { number: 'SPN-00043', credit: false, reason: 'change' }).subject).toBe('Votre offre a changé');
   });
@@ -240,7 +253,8 @@ describe('the mail about an invoice', () => {
     expect(refund).toContain('€31.20 has been refunded to you. The credit note SPN-00044 is in your account');
     expect(refund).not.toMatch(/[-−]\s?€|€\s?[-−]/);
     const bare = said(invoiceReadyMail(to('en'), { number: 'SPN-00045', credit: false }).text);
-    expect(bare).toContain('Thank you for choosing Spine. Your invoice SPN-00045 is in your account, ready to download as a PDF.');
+    expect(bare).toContain('Your invoice SPN-00045 is in your account, ready to download as a PDF.');
+    expect(bare).not.toContain('Thank you for choosing');
     expect(bare).not.toMatch(/€|bought/);
     expect(said(invoiceReadyMail(to('en'), { number: 'SPN-00046', credit: true }).text)).toContain('Your payment has been refunded. The credit note SPN-00046 is in your account');
   });

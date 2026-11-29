@@ -131,6 +131,38 @@ describe('the agent decides what to look up', () => {
     expect(res.json().looked).toEqual([]);
   });
 
+  it('tells the model where the person is and whom they can write to, the people who run Spine and never a doctor of theirs', async () => {
+    await doc('Blood count', 'Complete blood count');
+    model = new ScriptedModel([{ say: 'Write to them.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'who can I talk to?', screen: { page: 'reminders', support: 'support@example.org' } })).statusCode).toBe(200);
+    const sent = model.seen[0].map(m => String(m.content)).join('\n');
+    expect(sent).toContain('The person is looking at the Reminders page.');
+    expect(sent).toContain('To reach the people who run Spine, the person writes to support@example.org.');
+    model = new ScriptedModel([{ say: 'None.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'who can I talk to?', screen: { page: 'people' } })).statusCode).toBe(200);
+    expect(model.seen[0].map(m => String(m.content)).join('\n')).toContain('This Spine names no address for the people who run it.');
+    expect(checkScreen({ page: 'card', support: 'x'.repeat(201) })).toMatch(/support/);
+    // The screen's controls, in the screens' own words, reach the model as a list it names a button from.
+    model = new ScriptedModel([{ say: 'Press „Link nou”.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'where do I press?', screen: { page: 'share', controls: 'button "Link nou", the main button (filled) (first screen)' } })).statusCode).toBe(200);
+    expect(model.seen[0].map(m => String(m.content)).join('\n')).toContain('What is on the screen to press, top to bottom (the words in quotes are exactly what the screen shows):\nbutton "Link nou"');
+    expect(checkScreen({ page: 'share', controls: 'x'.repeat(3001) })).toMatch(/controls/);
+    // On a Spine that sells no plans, the help the model reads says nothing of plans.
+    model = new ScriptedModel([{ tools: [{ name: 'explain_spine', args: { topic: 'plans' } }] }, { say: 'Nothing is paid.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'do I have to pay?', screen: { page: 'account', plans: false } })).statusCode).toBe(200);
+    expect(toolOutputs(model).at(-1)).toContain('This Spine sells no plans');
+    expect(checkScreen({ page: 'account', plans: 'yes' })).toMatch(/plans/);
+    // The help's names in the reader's words reach the model, for a button on another page.
+    model = new ScriptedModel([{ say: 'Apasă „Ai uitat parola?”.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'am uitat parola', screen: { page: 'account', names: 'Forgot your password? = Ai uitat parola?' } })).statusCode).toBe(200);
+    expect(model.seen[0].map(m => String(m.content)).join('\n')).toContain('(English = theirs): Forgot your password? = Ai uitat parola?.');
+  });
+
   it('can reach only the signed-in person’s shown documents, and never by id', async () => {
     const mine = await doc('Cholesterol mine', 'My cholesterol panel');
     await doc('Cholesterol theirs', 'Cholesterol of someone else', otherId);

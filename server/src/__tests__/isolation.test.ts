@@ -188,6 +188,8 @@ describe('P1 — deny by default', () => {
     // Public on purpose (lifecycle.test.ts): the link in a reminder stops those mails for the account its signed token names, signed in or not; a token that is
     // not ours is answered the same and changes nothing.
     'POST /api/mail/unsubscribe',
+    // A mail program's one-click unsubscribe (RFC 8058): the token in the path is the authority, and it stops two mails, nothing else.
+    'POST /api/mail/unsubscribe/:token',
     // Public on purpose (billing.test.ts, growth.test.ts): the prices and the founding places left, read before an account exists; the payment
     // provider's signed messages, refused unless the signature is right; and asking to be told when Spine opens, an address and nothing else.
     'GET /api/pricing',

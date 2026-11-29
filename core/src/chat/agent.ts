@@ -185,6 +185,8 @@ const AgentState = Annotation.Root({
   scope: Annotation<Scope | null>(),
   /** Changes prepared for the owner to confirm. Nothing in here has been done. */
   proposals: Annotation<Proposal[]>(),
+  /** Whether this Spine sells plans: the help texts about plans and people differ where it does not. */
+  plans: Annotation<boolean>(),
 });
 type RunState = typeof AgentState.State;
 
@@ -333,14 +335,14 @@ function buildTools(shared: boolean) {
   // How the app works, for "why does it ask for my password again?": the fixed answers in help.ts, which the welcome shows too. Not
   // the recipient's: they are not using Spine, they are reading what someone shared.
   const explain = tool(async ({ topic }, runtime: ToolRuntime) => {
-    const { budget, looked, progress } = stateOf(runtime);
+    const { budget, looked, progress, plans } = stateOf(runtime);
     const found = helpTopic(topic);
     looked.push(`read how Spine works (${topic})`);
     progress?.step?.({ kind: 'help' });
-    return found ? budget.take(helpText(found)) : `No topic "${topic}". The topics are: ${HELP_TOPICS.map(t => t.id).join(', ')}.`;
+    return found ? budget.take(helpText(found, plans !== false)) : `No topic "${topic}". The topics are: ${HELP_TOPICS.map(t => t.id).join(', ')}.`;
   }, {
     name: 'explain_spine',
-    description: `How Spine itself works, as the app explains it: use it when the person asks about the app (how to add, group, check or share documents, privacy, the password, what you can do, where results, doctors, connected documents, episodes and the library come from), not about their records. Answer from it in your own words, citing nothing. Topics: ${HELP_TOPICS.map(t => `${t.id} (${t.question})`).join('; ')}.`,
+    description: `How Spine itself works, as the app explains it: use it when the person asks about the app (how to add, group, check or share documents, privacy, the password and a forgotten one, what you can do, where results, doctors, connected documents, episodes and the library come from, keeping someone else’s records, the emergency card, reminders, plans and paying, whom to talk to), or what a page is for, not about their records. Answer from it in your own words, citing nothing. Topics: ${HELP_TOPICS.map(t => `${t.id} (${t.question})`).join('; ')}.`,
     schema: z.object({ topic: z.enum(HELP_TOPICS.map(t => t.id) as [string, ...string[]]) }),
   });
 
@@ -484,10 +486,10 @@ export async function askAgent(model: BaseChatModel, userId: string, question: s
     new HumanMessage(`Question: ${question}`),
   ];
 
-  return runGraph(model, false, messages, { userId, registry, budget, looked, progress, scope: null, proposals: [] });
+  return runGraph(model, false, messages, { userId, registry, budget, looked, progress, scope: null, proposals: [], plans: screen?.plans !== false });
 }
 
-interface RunInit { userId: string; registry: Registry; budget: Budget; looked: string[]; progress: ChatProgress; scope: Scope | null; proposals: Proposal[] }
+interface RunInit { userId: string; registry: Registry; budget: Budget; looked: string[]; progress: ChatProgress; scope: Scope | null; proposals: Proposal[]; plans: boolean }
 
 /** The documents given to the model that the answer does not cite, in the order they were given: what "Also read" lists. */
 export function uncited(given: Iterable<readonly [string, Document]>, cited: ChatSource[]): ChatSource[] {
@@ -564,7 +566,7 @@ export async function askSharedAgent(
     new HumanMessage(`What is shared with the recipient:\n\n${preload.join('\n\n')}`),
     new HumanMessage(`Question: ${question}`),
   ];
-  return runGraph(model, true, messages, { userId: owner, registry, budget: new Budget(), looked: [], progress, scope, proposals: [] });
+  return runGraph(model, true, messages, { userId: owner, registry, budget: new Budget(), looked: [], progress, scope, proposals: [], plans: true });
 }
 
 const tnShared = (n: number) => (n === 1 ? 'The one document shared' : `The ${n} documents shared`);

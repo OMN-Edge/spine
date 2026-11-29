@@ -2,7 +2,7 @@ import type { InterfaceLanguage } from 'spine-core/languages.js';
 
 /**
  * Dates, times, amounts and countries as a mail writes them: in the reader's language, and a time on the reader's clock when the account's browser has
- * said which zone it is in (`users.time_zone`), with the zone named ("22 November 2026 at 16:05, Eastern European Standard Time"). Where no zone is
+ * said which zone it is in (`users.time_zone`), with the zone named ("22 November 2026 at 16:05 EET"). Where no zone is
  * known the time is UTC and says so. All of it is the platform's own (Intl), so nothing here needs a translation.
  */
 const LOCALE: Record<InterfaceLanguage, string> = { en: 'en-GB', ro: 'ro-RO', fr: 'fr-FR', de: 'de-DE' };
@@ -13,13 +13,16 @@ export function isTimeZone(value: unknown): value is string {
   try { new Intl.DateTimeFormat('en', { timeZone: value }); return true; } catch { return false; }
 }
 
-/** A moment: the day, the hour on the reader's clock, and the zone that hour is in. */
+/**
+ * A moment: the day, the hour on the reader's clock, and the zone that hour is in, by its short name ("29 November 2026 at 10:42 EET", "OEZ" in German, "UTC+2"
+ * in French, where Intl has no letters for it): the long one ("Eastern European Standard Time") took four words in every sentence and every preview.
+ */
 export function mailMoment(lang: InterfaceLanguage, iso: string, zone: string | null | undefined): string {
   const timeZone = zone && isTimeZone(zone) ? zone : 'UTC';
   const at = new Date(iso);
   const when = new Intl.DateTimeFormat(LOCALE[lang], { dateStyle: 'long', timeStyle: 'short', timeZone }).format(at);
-  const name = timeZone === 'UTC' ? 'UTC' : new Intl.DateTimeFormat(LOCALE[lang], { timeZone, timeZoneName: 'long' }).formatToParts(at).find(p => p.type === 'timeZoneName')?.value;
-  return name ? `${when} (${name})` : when;
+  const name = timeZone === 'UTC' ? 'UTC' : new Intl.DateTimeFormat(LOCALE[lang], { timeZone, timeZoneName: 'short' }).formatToParts(at).find(p => p.type === 'timeZoneName')?.value;
+  return name ? `${when} ${name}` : when;
 }
 
 /**

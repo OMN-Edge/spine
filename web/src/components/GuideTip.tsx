@@ -6,7 +6,7 @@ import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
 import { fieldClass, outlinedButtonClass } from './AuthCard';
 import { useChat } from './ChatProvider';
-import { helpTopic } from 'spine-core/help';
+import { helpTopic, HELP_VALUES } from 'spine-core/help';
 import { changeProfile, useProfiles } from '../profiles';
 
 /**
@@ -42,7 +42,7 @@ export default function GuideTip({ tip, topic, className = 'mb-4', children }: {
             }} className="text-brand-700 hover:underline">{t('Tell me more')}</button>
           )}
         </div>
-        {more && found && <div className="mt-2 space-y-1.5 text-xs text-gray-700">{found.paragraphs.map(p => <p key={p}>{t(p)}</p>)}</div>}
+        {more && found && <div className="mt-2 space-y-1.5 text-xs text-gray-700">{found.paragraphs.map(p => <p key={p}>{t(p, HELP_VALUES)}</p>)}</div>}
       </div>
     </div>
   );

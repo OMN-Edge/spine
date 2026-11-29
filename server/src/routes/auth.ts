@@ -9,7 +9,7 @@ import {
 import { authenticate, maySignIn, type SessionData } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { startSession } from '../identity/index.js';
-import { mailAfter, newSignInMail } from '../identity/index.js';
+import { mailAfter, newSignInMail, signInFrom } from '../identity/index.js';
 import { checkSecondFactor, hasSecondFactor, secondFactorMethod } from '../identity/index.js';
 import { emailSecondFactorRequired } from '../identity/index.js';
 import { consentNeeded } from '../legal.js';
@@ -162,7 +162,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
       }
 
       const device = await startSession(req, reply, user.id, user.auth_version);
-      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString()), 'new sign-in');
+      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded');
       return reply.send({ ok: true, email: user.email });
@@ -224,7 +224,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       await req.session.regenerate();
       const device = await startSession(req, reply, user.id, user.auth_version);
-      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString()), 'new sign-in');
+      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded with second factor');
       return reply.send({ ok: true, email: user.email });

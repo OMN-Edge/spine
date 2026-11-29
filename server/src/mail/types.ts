@@ -14,6 +14,13 @@ export interface MailMessage {
   text: string;
   /** The same message laid out (mail/layout.ts). Optional: a mail without it goes as text alone. */
   html?: string;
+  /** Where a reply goes: the operator's address (`SPINE_OPERATOR_CONTACT`), since the sender's is not read. */
+  replyTo?: string;
+  /**
+   * The two headers that let a mail program stop the mails that can be stopped from its own bar (`List-Unsubscribe` and `List-Unsubscribe-Post`, RFC 8058).
+   * Only these: a message names no other header.
+   */
+  unsubscribe?: { url: string };
 }
 
 export interface Mailer {

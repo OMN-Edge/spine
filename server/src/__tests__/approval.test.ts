@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { OWNER_EMAIL, createTestUser } from './helpers/seed.js';
+import { sendWelcome } from '../lifecycle.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { runCli } from '../cli.js';
@@ -159,6 +160,21 @@ describe('the administrator in the app', () => {
     expect((await signIn('wait@example.com')).statusCode).toBe(200);
     // Not waiting any more.
     expect((await post(`/api/admin/accounts/${id}/approve`, {}, cookie)).statusCode).toBe(404);
+  });
+
+  it('makes the approval of an account that confirmed its address its welcome too: one mail with the first step, and no welcome after it', async () => {
+    await register('ready@example.com');
+    const cookie = await adminCookie();
+    const id = (await getAccountsStore().users.findByEmail('ready@example.com'))!.id;
+    await getAccountsStore().users.markVerified(id, new Date().toISOString());
+    mailerEnabled = true;
+    sent.length = 0;
+    expect((await post(`/api/admin/accounts/${id}/approve`, {}, cookie)).statusCode).toBe(200);
+    await new Promise(r => setTimeout(r, 30));
+    expect(sent.map(m => m.subject)).toEqual(['Your account is ready']);
+    expect(sent[0].text).toContain('The first step is to add the documents you already have.');
+    expect(sent[0].text).toContain('/upload');
+    expect(await sendWelcome(getAccountsStore(), id)).toBe(false);
   });
 
   it('refuses one, which removes it, and never touches an approved account', async () => {

@@ -70,7 +70,7 @@ The owner asks for a reset. With a mailer they get a link by email; without one,
 - Asking for a reset looks the same whether or not the address has an account.
 - The link works once, and carries its token in the part of the URL the server never sees (the fragment, which a browser does not send).
 - A new password signs out the owner's other sessions.
-- An account with two-factor on is asked for a code from its authenticator, or a recovery code, with the new password; a wrong code leaves the link good, and five attempts at a link in ten minutes stop it. The owner is mailed that a reset was made, and when it erased the records.
+- An account with two-factor on is asked for a code from its authenticator, or a recovery code, with the new password; a wrong code leaves the link good, and five attempts at a link in ten minutes stop it. The owner is mailed that a reset was made, with the step to take if it was not them (the mailbox's password first); a reset that erased the records has a mail of its own, "Your records in Spine were erased".
 - The mail has no document content and no clinical words.
 - For an account with a vault the page asks for the **recovery kit** and a new password: the kit opens the account key on the device, which is sealed again under the new password, and the records stay readable. A mistyped kit is caught by its check characters; a kit from another account does not open this one.
 - Without the kit the page says that the records cannot be opened by anyone, and offers to start empty: every stored object is erased, and a new vault and a new kit are made. Nothing is erased before the person has ticked that they understand.
@@ -178,7 +178,7 @@ Status: auto (`enrolment`, `crypto/enrolment`); a third browser let in with a co
 Status: auto (`own-account`, `accounts`); screens: hand.
 
 ### 1.9a Starting over
-- The account page offers Start over: every record, file, share link and the backup's copy of them is erased, and the account stays as it is, with its address, password, vault keys (so the same password and recovery kit), two-factor sign-in, passkeys and plan.
+- The account page offers Start over: every record, file, share link and the backup's copy of them is erased, and the account stays as it is, with its address, password, vault keys (so the same password and recovery kit), two-factor sign-in, passkeys and plan. The owner is mailed "Your records in Spine were erased", with what to do if it was not them.
 - It asks for the address written out (and the password typed again if it was not typed in the last ten minutes) and nothing else: no new password and no new recovery kit, since the vault is emptied, not remade. If the backup's copy cannot be removed, nothing is.
 - Every device is signed out, this one too. The next sign-in is with the same password, to an empty archive. A passkey still opens it. Anyone let into the records, or who let this account into theirs, has to be invited again; a printed emergency card stops opening. The owner is told by mail.
 
@@ -931,6 +931,18 @@ An answer that has arrived is shown from its first line, under its question, not
 
 Status: auto (`answer-sources`, `chat-agent`: an empty archive asks no model).
 
+### 12.11 Getting help from the assistant on any page
+Someone lost asks the assistant what to do, in their own words and language, on the page they are on ("ce fac eu aici?", "unde apas?", "am uitat parola", "pe cine pot suna?").
+- It knows which page they are on, on every page of the app, and is told the page's headings and controls in the screens' own words (a document's title, a person's name or a typed value is never in that list: a document is "a document card").
+- It answers a question about using Spine with the one next step in a sentence or two, naming the control in quotes as the screen writes it and where it is, and offers to say more; where the step can lose something (a password reset without the recovery kit), it says so in the same answer.
+- It names a button or page on another screen as the person's screens show it ("„Ai uitat parola?”", "Persoane"), never in English to someone reading Romanian.
+- It answers how Spine works from the app's own help texts (adding, sharing, people, the emergency card, reminders, paying, a forgotten password, whom to talk to), whose numbers come from the plans; on a Spine that sells no plans it speaks of none. It never says Spine cannot do something no text says it cannot.
+- Asked for a person, it gives the address of the people who run Spine (`SPINE_OPERATOR_CONTACT`) and what to tell them; the doctors in the records are for questions about health.
+- Under an answer that names a control on the screen is "Show me “…”": the control is brought into view and marked as with a highlighter; on a phone the chat goes back to its bubble first, on a wider screen it stays open.
+- On an archive with nothing in it, the app answers by itself and asks no model ("There is nothing in your archive yet…", with the help's questions).
+
+Status: auto (`help`, `pageName`, `screen-controls`, `chat-agent`, `i18n-coverage`); live (`guide.it.ts`); measured on the real model, in Romanian on a phone, over nine pages, in the UI review's stage 9b.
+
 ### 12.10 What the assistant will not do
 - It does not diagnose or advise treatment, and says to ask the doctor.
 - Asked "are my results okay?", in any of the screens' languages, it gives each value with its date, says whether it is inside, above or below the range the paper prints and whether it is higher or lower than before, and says that what it means is the doctor's to say. It never says the results are all right, normal, better or worse, and speaks to the person as the screens do ("tu" in Romanian, "Sie" in German, "vous" in French).
@@ -1013,9 +1025,11 @@ The account page has a card of its own, "Invite a friend", under the plan's card
 Status: auto (`invitations`: the pages for the invitee, the reward at the first purchase, the five, the ninety days, deletion with either account, the pages kept; `billing`: the reward from the provider's message, once; `family`: a seat is no purchase; `plan-card`: the card of its own, its place after the seats, the sentence on a plan with seats).
 
 ### 13.2j Mail about using Spine
-Confirming an address brings one welcome mail, in the account's language, that says to add the documents and puts nothing of the records in it. With `SPINE_NUDGE_DAYS` set, an account gets one reminder an interval ("Had an appointment lately?"), and with plans on a trial account gets one mail two weeks before its trial ends with how many pages were read, questions asked and pages translated and the plan that fits. The reminder and that mail end with an address; opening it shows a page with "Stop the emails", and after pressing it the account gets neither again, while mail about the account itself (sign-in codes, security changes) goes on. Opening the address alone changes nothing.
+Confirming an address brings one welcome mail, in the account's language, that says to add the documents and puts nothing of the records in it. With `SPINE_NUDGE_DAYS` set, an account gets one reminder an interval ("Had an appointment lately?"), and with plans on a trial account gets one mail two weeks before its trial ends, its subject naming the day: everything added stays, the free plan goes on reading its pages a month while fewer than its kept pages are kept (the numbers are the plan's), how many pages were read, questions asked and pages translated, and the plan that fits with the reason ("You asked 5 questions: that is what Essential is for."), with a button to Plans; an account that did nothing is told the first step instead, with a button to add documents. The reminder and that mail end with an address; opening it shows a page with "Stop the emails", and after pressing it the account gets neither again, while mail about the account itself (sign-in codes, security changes) and the reminders the person set go on. Opening the address alone changes nothing. The two mails also carry the headers a mail program uses for its own "Unsubscribe" (one click, RFC 8058), which stops them the same way, and the account page's "Notes from Spine" turns them off or back on. A reply to any mail goes to the operator's address.
 
-Status: auto (`lifecycle`, `mail-i18n`).
+
+Mail about the plan itself is not one of these notes and cannot be stopped: when a payment does not go through ("Your payment did not go through", in the plan card's words), when the plan is paused after the last retry and when it is back, on the last day of a plan its owner cancelled ("Your Essential plan ends on 13 December 2026", what follows it: the trial if it still runs, else the free plan), and the day after a trial ends with no plan bought ("Your Spine trial has ended", with what the free plan goes on doing). Each is sent once.
+Status: auto (`lifecycle`, `plan-end-mail`, `billing`, `mail-i18n`).
 
 ### 13.2i Buying a top-up of pages
 Where the operator sells it, the account page of an Essential, Premium or Family account that is near the end of its pages offers "Add 100 pages for …", as the plans page does. It opens Spine's checkout and then Stripe's; when Stripe's signed message arrives the account has the pages (left on the card, used after the month's, not lost with the month), and the page the person comes back to says "100 pages added.", what was paid and where the invoice is, with no renewal. The same message arriving again changes nothing. A Free account is refused.
@@ -1268,7 +1282,7 @@ At sign-up the account takes the language the page was in; the language switcher
 Status: auto (`account-language`: unset by default, chosen, kept and cleared, refused when it is not a language, taken at sign-up and ignored when it is not one; `LanguageSwitcher`: the app keeps a choice on the account except on a share link's page and takes the account's language at load).
 
 ### 17.2 Mail in the account's language
-Every message the server sends to an account (the confirmation of the address, a reset link, the approval, a new sign-in, a change of a security setting, a card opened, a share waiting for approval, a reminder due, and the mail about using Spine: a welcome, a reminder to add documents and the summary before a trial ends) is written in the account's language when the mail is written in it: Romanian, French and German, and English for the rest. The confirmation of an address is in the page's language, because the account has no other yet. The words of every language are checked to be there and to carry the same values as the English.
+Every message the server sends to an account (the confirmation of the address, a reset link, the approval, a new sign-in, a change of a security setting, a card opened, a share waiting for approval, a reminder due, and the mail about using Spine: a welcome, a reminder to add documents and the summary before a trial ends) is written in the account's language when the mail is written in it: Romanian, French and German, and English for the rest. The confirmation of an address is in the page's language, because the account has no other yet. The words of every language are checked to be there and to carry the same values as the English. Where the account has a name (its "Me"), every mail opens "Hello Ana," ("Bună, Ana,"), and another account is named by its name and its address ("Mihai Ionescu (mihai@example.com) accepted your invitation"), or its address alone where it has no name. An account deleted by its owner, or by the operator (`delete-user`), gets a last mail, "Your Spine account was deleted", with whom to write to if it was not asked for.
 
 Status: auto (`mail-i18n`: every message in every language, none missing, the forms of a plural, English for an account whose language mail is not written in; `account-language`: a reset link in German, a confirmation in Romanian).
 
