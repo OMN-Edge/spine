@@ -239,7 +239,12 @@ describe('seats in a shared plan', () => {
       expect(mine).toMatchObject({ role: 'member', organizer_email: payer.email, profiles: { limit: 6 } });
       expect(mine).not.toHaveProperty('members');
       const theirs = (await call(payer, 'GET', '/api/family')).json();
-      expect(theirs).toMatchObject({ role: 'organizer', seats: { used: 2, limit: 6 }, members: [{ id: member.id, email: member.email }], invites: [] });
+      expect(theirs).toMatchObject({ role: 'organizer', seats: { used: 2, limit: 6 }, members: [{ id: member.id, email: member.email, name: null }], invites: [] });
+      // Each side is named by the account holder's own name where it has one, beside the address.
+      await getAccountsStore().users.setDisplayName(member.id, 'Ion Exemplu');
+      await getAccountsStore().users.setDisplayName(payer.id, 'Maria Exemplu');
+      expect((await call(payer, 'GET', '/api/family')).json().members[0]).toMatchObject({ email: member.email, name: 'Ion Exemplu' });
+      expect((await call(member, 'GET', '/api/family')).json()).toMatchObject({ organizer_email: payer.email, organizer_name: 'Maria Exemplu' });
       expect((await call(member, 'GET', '/api/billing')).json()).toMatchObject({ plan: 'family', seat: 'member' });
       expect((await call(payer, 'GET', '/api/billing')).json()).toMatchObject({ plan: 'family', seat: 'organizer', seats: { limit: 6 } });
     });

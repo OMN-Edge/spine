@@ -2,7 +2,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { BillingView } from '../api';
+import InviteCard from './InviteCard';
 import PlanCard from './PlanCard';
+import { seatsTitle } from './SeatsCard';
+import ro from '../i18n/ro.json';
+import accountSource from '../pages/Account.tsx?raw';
+import planCardSource from './PlanCard.tsx?raw';
 
 /**
  * The account's plan tile, in each state it must handle. What the plan is comes from the server; the card, the cancelling and the invoices are the
@@ -24,33 +29,111 @@ const paid = (sub: Partial<NonNullable<BillingView['subscription']>> = {}, extra
   subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: '2026-12-15T00:00:00.000Z', provider: 'stripe', ...sub },
   ...extra,
 });
-const ACTIONS = ['Change plan', 'Manage subscription'];
+const ACTIONS = ['Change plan', 'Cancel plan', 'Card and payments'];
 
 describe('the plan tile', () => {
   it('shows nothing where there are no plans', () => {
     expect(draw({ enabled: false })).toBe('');
   });
 
-  it('offers an account that pays two ways on: the plans, to change, and the provider’s page, for the card and cancelling', () => {
+  it('offers an account that pays its ways on by name: the plans, to change; cancelling, with what it does; and the provider’s page, for the card', () => {
     const page = draw(paid());
     for (const action of ACTIONS) expect(page).toContain(action);
     expect(page).toContain('Renews on');
+    expect(page).toContain('Cancelling stops the renewal: you keep Premium until');
+    expect(page).not.toContain('Manage subscription');
     expect(page).not.toContain('did not go through');
     expect(page).not.toContain('Premium for');
   });
 
-  it('says when the plan will end, and offers no change of a plan that is ending', () => {
+  it('says what the next payment will be beside its day, as the server was told by the provider, and the day alone where it was not', () => {
+    expect(draw(paid({ renews_minor: 249, currency: 'EUR' }))).toMatch(/Renews on 15 Dec(ember)? 2026 at €2\.49\./);
+    // A founding subscriber's sum is the one the subscription holds, not the list's: the card shows what it is given.
+    expect(draw(paid({ interval: 'year', founding: true, renews_minor: 3900, currency: 'EUR' }))).toContain('at €39. Founding member price');
+    const bare = draw(paid());
+    expect(bare).toMatch(/Renews on 15 Dec(ember)? 2026\./);
+    expect(bare).not.toContain('€');
+    // A plan that is ending has no payment to come, whatever was sent.
+    expect(draw(paid({ ends_at: '2026-12-15T00:00:00.000Z', renews_at: null, renews_minor: 249, currency: 'EUR' }))).not.toContain('€2.49');
+  });
+
+  it('says when the plan will end, and offers the way to keep it and no change of a plan that is ending', () => {
     const page = draw(paid({ ends_at: '2026-12-15T00:00:00.000Z', renews_at: null }));
     expect(page).toContain('Your subscription ends on');
     expect(page).not.toContain('Change plan');
-    expect(page).toContain('Manage subscription');
+    expect(page).not.toContain('Cancel plan');
+    expect(page).not.toContain('Cancelling stops the renewal');
+    expect(page).toContain('Keep Premium');
+    expect(page).toContain('Card and payments');
+    expect(draw(paid())).not.toContain('Keep Premium');
   });
 
   it('says a payment did not go through, and puts the card first', () => {
     const page = draw(paid({ status: 'past_due' }));
     expect(page).toContain('Your last payment did not go through');
-    expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Manage subscription'));
+    expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Card and payments'));
+    expect(page).toContain('Cancel plan');
     expect(draw(paid())).not.toContain('Update payment method');
+    // The renewal that failed is not promised above the sentence that says so, and no number of days is made up for the provider's tries.
+    expect(page).not.toContain('Renews on');
+    expect(page).not.toContain('a few days');
+    expect(page).toContain('It is tried again over the next days, and your plan continues meanwhile');
+    // A founding member is still told the price is kept; a plan that is ending keeps its own sentence.
+    const founding = draw(paid({ status: 'past_due', founding: true }));
+    expect(founding).toContain('Founding member price');
+    expect(founding).not.toContain('Renews on');
+    expect(draw(paid({ status: 'past_due', ends_at: '2026-12-15T00:00:00.000Z', renews_at: null }))).toContain('Your subscription ends on');
+  });
+
+  it('keeps every hook above the card’s early return, so it draws once the plan arrives', () => {
+    // A hook after `return null` is skipped on the first draw and run on the next: React then stops the page (a blank account page, found in the sandbox run).
+    const early = planCardSource.indexOf('if (!billing?.enabled || !billing.plan) return null;');
+    expect(early).toBeGreaterThan(0);
+    expect(planCardSource.slice(early).match(/\buse(State|Effect|Ref|Memo|Callback)\b/)).toBeNull();
+  });
+
+  it('says a plan paused after its payment failed at every retry, and that paying resumes it', () => {
+    // The plan gives nothing while paused: the account is on the free plan, with the subscription still the provider's.
+    const page = draw({ enabled: true, plan: 'free', can_manage: true, paused: true, subscription: null });
+    expect(page).toContain('Your paid plan is paused');
+    expect(page).toContain('then your plan resumes as it was');
+    expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Try the payment again'));
+    expect(draw({ enabled: true, plan: 'free', can_manage: true, subscription: null })).not.toContain('paused');
+  });
+
+  it('names the day a failing plan stops, and offers the payment again beside the card', () => {
+    const page = draw(paid({ status: 'past_due', stops_at: '2026-12-22T10:00:00.000Z' }));
+    expect(page).toContain('Your plan stops on 22 Dec 2026 unless it goes through');
+    expect(page.indexOf('Update payment method')).toBeLessThan(page.indexOf('Try the payment again'));
+    expect(draw(paid())).not.toContain('Try the payment again');
+  });
+
+  it('offers the provider’s page and the billing details only while there is a subscription', () => {
+    // The provider knows the account from a plan that has ended: nothing is left to manage there, and the invoices are on this page.
+    const ended = draw({ enabled: true, plan: 'free', can_manage: true, billing_details: true, subscription: null, prices: { currency: 'EUR', premium: { year: 49, month: 4.99 }, founding: { year: 39 } } } as BillingView);
+    expect(ended).not.toContain('Card and payments');
+    expect(ended).not.toContain('Change billing details');
+    expect(ended).toContain('Choose a plan');
+    const running = draw(paid({}, { billing_details: true }));
+    expect(running).toContain('Card and payments');
+    expect(running).toContain('Change billing details');
+  });
+
+  it('says what the trial becomes without the word “upgrade”', () => {
+    const page = draw({ enabled: true, plan: 'trial', trial_ends_at: new Date(Date.now() + 40 * 86_400_000).toISOString(), subscription: null });
+    expect(page).toContain('After that you are on the free plan unless you choose a paid one');
+    expect(page).not.toContain('upgrade');
+  });
+
+  it('tells withdrawing from cancelling, inside the fourteen days only, and keeps the withdrawal off the row of actions', () => {
+    const page = draw(paid({}, { withdrawal: { allowed: true, until: '2026-12-12T00:00:00.000Z', requested: false } } as Partial<BillingView>));
+    expect(page).toContain('Bought in the last 14 days? You can withdraw instead and get your money back.');
+    // The rule as the law has it, said the same as the policy and the mail: carried out, not asked for, less the days gone.
+    const source = planCardSource;
+    expect(source).toContain('Your plan ends, and within 14 days we pay back what you paid less the days that have passed');
+    expect(source).not.toContain('If we accept');
+    expect(page.indexOf('Card and payments')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
+    expect(draw(paid())).not.toContain('Withdraw from this purchase');
   });
 
   it('offers no payment actions to a plan the operator granted or a seat in someone else\'s plan', () => {
@@ -69,7 +152,9 @@ describe('the plan tile', () => {
   it('does not sell on the first days of the trial: it shows the days left and one quiet way to the plans', () => {
     const view = { enabled: true, plan: 'trial', trial_ends_at: inDays(87), can_manage: false, subscription: null, essential: true, prices, founding_left: 12 } as BillingView;
     const page = draw(view);
-    expect(page).toContain('Your trial: 87 days left.');
+    // The trial is named once, with its days beside the name.
+    expect(page).toContain('Your plan: Free trial, 87 days left');
+    expect(page.match(/trial/gi)).toHaveLength(1);
     expect(page).toContain('Choose a plan');
     expect(page).not.toContain('Premium for');
     expect(plansLink(html(view))).toMatch(/^rounded border/);
@@ -89,9 +174,84 @@ describe('the plan tile', () => {
     }
   });
 
+  it('alarms nobody on the free plan: no trial rows of nought, no warning, only what it gives and the way to the plans', () => {
+    const none = { used: 0, allowance: 0 } as never;
+    const view = { enabled: true, plan: 'free', can_manage: false, subscription: null, prices, founding_left: 12, ai: { period: 'month', reading: { used: 0, allowance: 3 } as never, chat: none, translation: none } } as never as BillingView;
+    const page = draw(view);
+    expect(page).toContain('You can add 3 pages this month');
+    expect(page).toContain('Choose a plan');
+    expect(page).not.toContain('0 of 0');
+    expect(page).not.toContain('in the trial');
+    expect(page).not.toContain('used up');
+    expect(html(view)).not.toContain('text-amber-700');
+  });
+
+  it('says a trial’s total is used up, and names the price that is offered and not a title', () => {
+    const view = (founding_left: number) => ({ enabled: true, plan: 'trial', trial_ends_at: inDays(40), can_manage: false, subscription: null, essential: true, prices, founding_left, ai: { period: 'trial', reading: { used: 10, allowance: 100 } as never, chat: { used: 50, allowance: 50 } as never, translation: { used: 0, allowance: 50 } as never } }) as never as BillingView;
+    const page = draw(view(12));
+    expect(page).toContain('Questions in the trial: 50 of 50');
+    expect(page).toContain('You have used up one of the trial’s totals');
+    expect(page).toContain('Premium by the year is at the founding price while places are left.');
+    expect(page).not.toContain('Founding member');
+    expect(draw(view(0))).not.toContain('founding price');
+  });
+
   it('sends a top-up to the checkout, not to the provider', () => {
     const view = paid({}, { prices: { ...prices, addons: { page_topup: 19.99 } }, addons: { page_topup: { buyable: true, pages_left: 3 } } });
     expect(html(view)).toContain('href="/checkout?addon=page_topup"');
+  });
+
+  it('keeps the invitation of a friend off the plan’s card: it is a card of its own, after the seats of a shared plan', () => {
+    const invite = { token: 'tok-1', pages: 10, reward_pages: 50, rewarded: 1, max: 5 };
+    const card = draw(paid({}, { invite }));
+    expect(card).not.toMatch(/invit/i);
+    const friend = (view: BillingView) => { shown.view = view; return text(renderToStaticMarkup(<InviteCard />)); };
+    const own = friend(paid({}, { invite }));
+    expect(own).toContain('Invite a friend');
+    expect(own).toContain('When they make an account with your link they get 10 more pages, and you get 50 when they choose a plan.');
+    expect(own).toContain('You can be rewarded for 5 invitations; 1 so far.');
+    expect(own).not.toContain('outside your plan');
+    // On a plan with seats the two invitations are told apart, and the family's comes first on the page.
+    expect(friend(paid({}, { plan: 'family', seat: 'organizer', invite }))).toContain('This link is for someone outside your plan. A seat in your plan is given above, under “Your family’s seats”.');
+    expect(seatsTitle('organizer')).toBe('Your family’s seats');
+    expect(seatsTitle('member')).toBe('Shared plan');
+    expect(friend(paid())).toBe('');
+    const order = ['<PlanCard />', '<SeatsCard />', '<InviteCard />'].map(tag => accountSource.indexOf(tag));
+    expect(order.every(at => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('says the extra pages in one line where all of them are the yearly plan’s allowance, and tells a top-up apart from it', () => {
+    const ai = (left: number) => ({ period: 'month', reading: { used: 0, allowance: 30 }, chat: { used: 0, allowance: null }, translation: { used: 0, allowance: null }, import: { used: 250 - left, allowance: 250 } }) as never;
+    const only = draw(paid({ interval: 'year' }, { ai: ai(250) }));
+    expect(only).toContain('Extra pages: 250 left, the one-off allowance for your archive.');
+    expect(only).not.toContain('of them are');
+    const both = draw(paid({ interval: 'year' }, { ai: ai(250), addons: { page_topup: { buyable: true, pages_left: 100 } } }));
+    expect(both).toContain('Extra pages: 350 left');
+    expect(both).toContain('250 of them are the one-off allowance');
+  });
+
+  it('counts pages as Romanian does: "100 de pagini", and one page is "o pagină"', () => {
+    const forms = (key: string) => (ro as Record<string, string>)[key]?.split('|') ?? [];
+    for (const key of [
+      'You can add {n} page {when}|You can add {n} pages {when}',
+      'Shared with your household: you can add {n} page {when}|Shared with your household: you can add {n} pages {when}',
+      'You still have {n} page of a top-up: you can add it on the free plan too, beyond the pages it keeps.|You still have {n} pages of a top-up: you can add them on the free plan too, beyond the pages it keeps.',
+      'And {n} more page once, to bring in the papers you already have.|And {n} more pages once, to bring in the papers you already have.',
+    ]) {
+      expect(forms(key)).toHaveLength(3);
+      expect(forms(key)[2]).toContain('{n} de pagini');
+    }
+    expect(forms('You can add {n} page {when}|You can add {n} pages {when}')[2]).toBe('Poți adăuga {n} de pagini {when}');
+    expect(draw(paid({}, { ai: { period: 'month', reading: { used: 29, allowance: 30 }, chat: { used: 0, allowance: null }, translation: { used: 0, allowance: null } } as never }))).toContain('You can add 1 page this month');
+  });
+
+  it('offers an ending plan the plans to read, by a name that does not ask it to choose', () => {
+    const page = draw(paid({ ends_at: '2026-12-15T00:00:00.000Z', renews_at: null }));
+    expect(page).toContain('See all plans');
+    expect(page).not.toContain('Choose a plan');
+    expect(draw(paid())).not.toContain('See all plans');
+    expect(draw(paid())).not.toContain('Choose a plan');
   });
 
   it('writes an amount on the plans page as the pricing page does', async () => {

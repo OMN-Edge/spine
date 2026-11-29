@@ -14,6 +14,27 @@ import { readRecoveryKey } from '../crypto/recovery-kit';
 
 type Stored = Pick<VaultKeyPayload, 'wrapped_by_recovery' | 'public_key' | 'wrapped_private_key'>;
 type Mode = { kind: 'loading' } | { kind: 'legacy' } | { kind: 'vault'; stored: Stored } | { kind: 'bad'; text: string };
+type Translate = (english: string) => string;
+/** A field of the reset form, under which its problem is said. */
+type ResetField = 'kit' | 'password' | 'again';
+
+/** What is wrong with a new password, or null: the policy, then the second typing. */
+function passwordProblem(t: Translate, password: string, again: string): { at: ResetField; text: string } | null {
+  const problem = checkPasswordPolicy(password);
+  if (problem) {
+    return { at: 'password', text: problem === 'short' ? t('The password must be at least 12 characters.') : problem === 'long' ? t('The password is too long.')
+      : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.') };
+  }
+  return password !== again ? { at: 'again', text: t('The two passwords do not match.') } : null;
+}
+
+/** The form with the kit, checked in the order of its fields: the kit's key, or the first problem and the field it belongs under. */
+export async function checkKitForm(t: Translate, kit: string, password: string, again: string): Promise<{ ok: true; key: Uint8Array } | { ok: false; at: ResetField; text: string }> {
+  const read = await readRecoveryKey(kit);
+  if (!read.ok) return { ok: false, at: 'kit', text: read.reason === 'check' ? t('That recovery kit has a typing error. Check it against the sheet.') : t('That is not a complete recovery kit.') };
+  const problem = passwordProblem(t, password, again);
+  return problem ? { ok: false, ...problem } : { ok: true, key: read.key };
+}
 
 /**
  * A reset link. For an account with a vault the password alone cannot be reset: the recovery kit opens the account key, which is then
@@ -38,8 +59,8 @@ export default function Reset() {
   const [startOverOff, setStartOverOff] = useState(false);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
-  // A problem with the new password is said under the field it is about.
-  const [fieldError, setFieldError] = useState<{ at: 'password' | 'again'; text: string } | null>(null);
+  // A problem with the kit or the new password is said under the field it is about.
+  const [fieldError, setFieldError] = useState<{ at: ResetField; text: string } | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erasing, setErasing] = useState(false);
@@ -53,11 +74,6 @@ export default function Reset() {
       // A link that was used or is too old is said as that, with where to get another: not as a link cut short.
       .catch(err => setMode({ kind: 'bad', text: resetError(t, err, false) }));
   }, []);
-
-  const message = (problem: 'short' | 'long' | 'easy') =>
-    problem === 'short' ? t('The password must be at least 12 characters.')
-      : problem === 'long' ? t('The password is too long.')
-      : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.');
 
   const failed = (err: unknown) => setError(resetError(t, err, code.trim() !== ''));
 
@@ -73,30 +89,27 @@ export default function Reset() {
   };
 
   const checkNew = (): boolean => {
-    setFieldError(null);
-    const problem = checkPasswordPolicy(password);
-    if (problem) { setFieldError({ at: 'password', text: message(problem) }); return false; }
-    if (password !== again) { setFieldError({ at: 'again', text: t('The two passwords do not match.') }); return false; }
-    return true;
+    const problem = passwordProblem(t, password, again);
+    setFieldError(problem);
+    return !problem;
   };
 
   const submitWithKit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (mode.kind !== 'vault' || !checkNew()) return;
-    const read = await readRecoveryKey(kit);
-    if (!read.ok) {
-      return setError(read.reason === 'check' ? t('That recovery kit has a typing error. Check it against the sheet.') : t('That is not a complete recovery kit.'));
-    }
+    setFieldError(null);
+    if (mode.kind !== 'vault') return;
+    const checked = await checkKitForm(t, kit, password, again);
+    if (!checked.ok) return setFieldError({ at: checked.at, text: checked.text });
     setBusy(true);
     try {
-      const reset = await resetWithRecovery(read.key, mode.stored, password);
+      const reset = await resetWithRecovery(checked.key, mode.stored, password);
       // Signed with the key the account key makes, so the server knows the kit was used and not only the mailbox (S-38).
       const proof = await resetProof(reset.unlocked.accountKey, token.current ?? '', reset.authValue, reset.keys);
       await api.auth.resetVault(token.current ?? '', reset, false, code, proof);
       setDone(true);
     } catch (err) {
-      if (err instanceof OpenError) setError(t('That recovery kit does not open this account.'));
+      if (err instanceof OpenError) setFieldError({ at: 'kit', text: t('That recovery kit does not open this account.') });
       else failed(err);
     } finally { setBusy(false); }
   };
@@ -161,7 +174,7 @@ export default function Reset() {
         <form onSubmit={submitWithKit}>
           <p className="text-sm text-gray-600 mb-3">{t('Enter your recovery kit and a new password. Your records stay as they are.')}</p>
           <Field label={t('Recovery kit')} type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus className="font-mono"
-            value={kit} onChange={e => setKit(e.target.value)} />
+            error={fieldError?.at === 'kit' ? fieldError.text : undefined} value={kit} onChange={e => setKit(e.target.value)} />
           {newPassword(false)}
           {secondFactor && codeField}
           {error && <Notice kind="error">{error}</Notice>}

@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import { tagName } from '../titles';
 import { startsWithCapital } from '../format';
 import { useTerms } from '../useListTitles';
+import { useReadingOnly } from '../profiles';
 
 type Tab = 'tags' | 'providers' | 'tests';
 
@@ -15,6 +16,8 @@ type Tab = 'tags' | 'providers' | 'tests';
  * this is where the person tidies that. Doctors have their own page.
  */
 export default function Library() {
+  // Let in to read only: the lists are for finding, with nothing to rename or remove.
+  const reading = useReadingOnly() !== null;
   const { t, tn, lang, screens } = useI18n();
   const wording = useTerms();
   const [params, setParams] = useSearchParams();
@@ -52,7 +55,7 @@ export default function Library() {
       </nav>
 
       {tab === 'tags' && (tags === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
-        <ManageList
+        <ManageList readOnly={reading}
           items={tags.map(x => ({ key: String(x.id), name: x.name, label: tagName(x.name, t, wording.tag), count: docs(x.document_count) })).sort((a, b) => a.label.localeCompare(b.label))}
           filterLabel={t('Filter tags…')} empty={t('No tags yet. They are added as documents are read.')} removeLabel={t('Remove tag')}
           removeWarning={item => t('Remove the tag "{name}" from every document? The documents stay. Share links that use this tag will share nothing.', { name: item.label ?? item.name })}
@@ -66,7 +69,7 @@ export default function Library() {
       ))}
 
       {tab === 'providers' && (providers === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
-        <ManageList
+        <ManageList readOnly={reading}
           items={providers.map(x => ({ key: x.name, name: x.name, count: docs(x.document_count) }))}
           filterLabel={t('Filter providers…')} empty={t('No providers yet. They are read from documents.')} removeLabel={t('Clear provider')}
           removeWarning={item => t('Clear the provider "{name}" on every document that has it? The documents stay.', { name: item.name })}
@@ -76,7 +79,7 @@ export default function Library() {
       ))}
 
       {tab === 'tests' && (tests === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
-        <ManageList
+        <ManageList readOnly={reading}
           items={tests.map(x => ({ key: x.canonical, name: x.name, label: startsWithCapital(wording.test(x.name), screens), href: `/trends?name=${encodeURIComponent(x.canonical)}`, count: tn(x.count, '{n} value', '{n} values') })).sort((a, b) => a.label.localeCompare(b.label, lang, { sensitivity: 'base', numeric: true }))}
           filterLabel={t('Filter tests…')} empty={t('No measurements yet')} removeLabel={t('Delete values')}
           removeWarning={item => t('Delete every value of "{name}"? The documents stay, but the values leave the trends and shares.', { name: item.label ?? item.name })}

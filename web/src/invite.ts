@@ -1,19 +1,26 @@
 /**
- * An invitation followed from a link (`/invite#<code>`) before the person has an account or has signed in: the code is kept for this tab
- * only, so it survives the sign-up and the sign-in and is offered on the page of people. It never goes to the server except to be used.
+ * An invitation followed from a link (`/invite#<code>`) before the person has an account or has signed in: the code is kept in this browser
+ * for a day, so it survives the sign-up, the confirmation of the address (whose link opens a new tab) and the sign-in, and is offered on the
+ * page of people. It is forgotten once used or declined. It never goes to the server except to be used.
  */
 const NAME = 'spine-invite';
+const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
 
-export function keepInvite(code: string): void {
-  try { sessionStorage.setItem(NAME, code); } catch { /* a private window: the code is typed */ }
+export function keepInvite(code: string, now = Date.now()): void {
+  try { localStorage.setItem(NAME, JSON.stringify({ code, at: now })); } catch { /* a private window: the code is typed */ }
 }
 
-export function pendingInvite(): string | null {
-  try { return sessionStorage.getItem(NAME); } catch { return null; }
+export function pendingInvite(now = Date.now()): string | null {
+  try {
+    const kept = JSON.parse(localStorage.getItem(NAME) ?? 'null') as { code?: unknown; at?: unknown } | null;
+    if (kept && typeof kept.code === 'string' && typeof kept.at === 'number' && now - kept.at >= 0 && now - kept.at < KEPT_FOR_MS) return kept.code;
+    if (kept) localStorage.removeItem(NAME);
+    return null;
+  } catch { return null; }
 }
 
 export function forgetInvite(): void {
-  try { sessionStorage.removeItem(NAME); } catch { /* nothing kept */ }
+  try { localStorage.removeItem(NAME); } catch { /* nothing kept */ }
 }
 
 /**

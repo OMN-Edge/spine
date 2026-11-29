@@ -5,7 +5,7 @@ import type { DocumentStore, StoredDocument } from './store.js';
 import { AnafLink, pdfOf } from './anaf.js';
 import { renderInvoicePdf, type DocumentBrand } from './document.js';
 import type { VatTreatment } from './vat.js';
-import { buildUbl, routeOf, UblError, type UblBuyer, type UblDocument, type UblSeller, type ZeroVat } from './ubl.js';
+import { buildUbl, routeOf, UblError, type UblBuyer, type UblDocument, type UblLine, type UblSeller, type ZeroVat } from './ubl.js';
 
 /**
  * The operator's own invoicing, with no service between it and ANAF: Spine numbers the invoice in the operator's series, writes it as the e-Factura XML, keeps it, and
@@ -43,8 +43,13 @@ export interface EfacturaIssuer extends Issuer {
 const printed = (d: Pick<StoredDocument, 'series' | 'number'>): string => `${d.series}-${String(d.number).padStart(5, '0')}`;
 /** The date in Romania, which an invoice is dated by. */
 const romanianDate = (d: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+/** The same of a time as text; null for one that is no time. */
+const romanianDay = (iso: string): string | null => { const at = Date.parse(iso); return Number.isFinite(at) ? romanianDate(new Date(at)) : null; };
 
-/** What each line of a payment is without its VAT, the lines adding up to the whole's net exactly (the last takes the cent that rounding leaves). */
+/**
+ * What each line of a payment is without its VAT, the lines adding up to the whole's net exactly (the last takes the cent that rounding leaves). A discount is carried beside its
+ * line without VAT too (the list amount's net less the line's, so the three agree to the cent), and a period as the days it runs between, in Romania.
+ */
 export function netLines(lines: InvoiceDraft['lines']): UblDocument['lines'] {
   const out: UblDocument['lines'] = [];
   const byRate = new Map<number, number[]>();
@@ -60,7 +65,17 @@ export function netLines(lines: InvoiceDraft['lines']): UblDocument['lines'] {
       left -= share;
     });
   }
-  lines.forEach((l, i) => out.push({ name: l.name, quantity: l.quantity, netMinor: nets[i]!, vatPercent: l.vatPercent }));
+  const netOf = (gross: number, percent: number): number => (percent > 0 ? Math.round((gross * 100) / (100 + percent)) : gross);
+  lines.forEach((l, i) => {
+    const line: UblLine = { name: l.name, quantity: l.quantity, netMinor: nets[i]!, vatPercent: l.vatPercent };
+    const off = l.discount && l.discount.amountMinor > 0 ? netOf(l.amountMinor + l.discount.amountMinor, l.vatPercent) - nets[i]! : 0;
+    if (l.discount && off > 0) line.discount = { netMinor: off, ...(l.discount.code ? { code: l.discount.code } : {}), ...(l.discount.percent ? { percent: l.discount.percent } : {}) };
+    const from = l.period ? romanianDay(l.period.from) : null;
+    const to = l.period ? romanianDay(l.period.to) : null;
+    if (from && to && to >= from) line.period = { from, to };
+    if (l.replaces) line.replaces = l.replaces;
+    out.push(line);
+  });
   return out;
 }
 
@@ -69,7 +84,7 @@ function buyerOf(draft: InvoiceDraft['buyer']): UblBuyer {
   return {
     name: draft.name, country: draft.country,
     ...(draft.address ? { street: draft.address } : {}), ...(draft.city ? { city: draft.city } : {}),
-    ...(ro && draft.region ? { county: draft.region } : {}), ...(draft.sector ? { sector: draft.sector } : {}),
+    ...(ro && draft.region ? { county: draft.region } : {}), ...(draft.sector ? { sector: draft.sector } : {}), ...(draft.postalCode ? { postalCode: draft.postalCode } : {}),
     ...(draft.taxId ? { taxId: draft.taxId } : {}), ...(draft.email ? { email: draft.email } : {}),
   };
 }

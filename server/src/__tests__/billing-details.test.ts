@@ -4,6 +4,8 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { setSale } from './helpers/catalog.js';
+import { RO_COUNTIES } from 'spine-core/billing/billing-details.js';
+import { countyName } from 'spine-anaf/counties.js';
 
 /** The billing details an invoice needs: asked for only where the operator issues invoices, kept as the provider's customer, and a purchase waits for them. */
 const ENV = {
@@ -11,6 +13,17 @@ const ENV = {
   SPINE_INVOICING_PROVIDER: 'billyou', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', BILLYOU_API_KEY: 'bk_details_not_real', BILLYOU_SERIES_ID: 'series_1',
 };
 const RO = { name: 'Ana Test', country: 'RO', county: 'CJ', city: 'Cluj-Napoca', address: 'Str. Test 1' };
+
+describe('a county on an invoice', () => {
+  it('is written by the name the form offers it under, for every county of the form (the invoice’s code keeps its own list, naming nothing of the application: S15)', () => {
+    for (const county of RO_COUNTIES) {
+      expect(countyName(county.code), county.code).toBe(county.name);
+      expect(countyName(`RO-${county.code.toLowerCase()}`)).toBe(county.name);
+    }
+    // Anything else is left as it was written.
+    expect(countyName('ZZ')).toBe('ZZ');
+  });
+});
 
 describe('the billing details', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;

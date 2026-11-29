@@ -42,6 +42,13 @@ export function upgradeChoice(request: UpgradeRequest, billing: BillingView | nu
   return { target, interval, mode: sub ? 'change' : 'buy' };
 }
 
+/** The box's heading: what the person was doing, or the plan chosen, and, once the change is made, that it is: the heading does not go on offering what is done. */
+export function upgradeTitle(t: (text: string, values?: Record<string, string | number>) => string, request: UpgradeRequest, target: PaidPlan | null, done: boolean): string {
+  const plan = target ? t(PLAN_NAME[target]) : '';
+  if (done) return t('You now have {plan}', { plan });
+  return 'need' in request ? t(NEED_TITLE[request.need]) : t('Change to {plan}', { plan });
+}
+
 export function UpgradeHost() {
   const [request, setRequest] = useState<UpgradeRequest | null>(null);
   useEffect(() => onUpgradeRequest(setRequest), []);
@@ -90,7 +97,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
 
   const money = (minor: number, currency: string) => format.money(minor, currency);
   const price = (plan: PaidPlan, every: 'month' | 'year') => billing?.prices ? (plan === 'premium' ? billing.prices.premium : billing.prices[plan])?.[every] ?? null : null;
-  const title = 'need' in request ? t(NEED_TITLE[request.need]) : t('Change to {plan}', { plan: target ? t(PLAN_NAME[target]) : '' });
+  const title = upgradeTitle(t, request, target, done);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" role="dialog" aria-modal="true" aria-labelledby="upgrade-title" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
@@ -98,7 +105,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
         <h2 id="upgrade-title" className="font-display text-xl text-gray-900">{title}</h2>
         {!billing ? <p className="mt-3 text-sm text-gray-500">{t('Loading…')}</p> : done ? (
           <>
-            <p className="mt-3 text-sm text-gray-700" role="status">{t('You now have {plan}. Go on with what you were doing.', { plan: target ? t(PLAN_NAME[target]) : '' })}</p>
+            <p className="mt-3 text-sm text-gray-700" role="status">{t('Go on with what you were doing.')}</p>
             <div className="mt-4"><button type="button" onClick={onClose} className={buttonClass}>{t('Done')}</button></div>
           </>
         ) : !target ? (
@@ -125,7 +132,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
                     ? (interval === 'year' ? t('then {amount} a year from {date}', { amount: money(preview.renews.minor, preview.renews.currency), date: format.date(preview.renews.at) }) : t('then {amount} a month from {date}', { amount: money(preview.renews.minor, preview.renews.currency), date: format.date(preview.renews.at) }))
                     : null}</p>
                   <p className="mt-1 text-xs text-gray-500">{t('Today’s amount is the new plan for the rest of this period, less what is left of the one you paid for. It is charged to the card you pay with.')}</p>
-                  {preview.founding_lost && <p className="mt-1 text-xs text-amber-800">{t('Your founding price is for Premium yearly: changing plan leaves it.')}</p>}
+                  {preview.founding_lost && <p className="mt-1 text-xs text-amber-800">{t('Your founding price is for Premium by the year. If you change plan you give it up, and it may not be offered again.')}</p>}
                 </div>
               ) : !error ? <p className="mt-4 text-sm text-gray-500">{t('Working out the price…')}</p> : null
             ) : (
@@ -137,7 +144,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
             {error && <p className="mt-3 text-sm text-red-600" role="alert">{error}</p>}
             <div className="mt-5 flex flex-wrap items-center gap-3">
               {member ? null : changing ? (
-                <button type="button" disabled={busy || !preview} onClick={() => void change()} className={buttonClass}>{busy ? t('Working…') : t('Upgrade to {plan}', { plan: t(PLAN_NAME[target]) })}</button>
+                <button type="button" disabled={busy || !preview} onClick={() => void change()} className={buttonClass}>{busy ? t('Working…') : t('Change to {plan}', { plan: t(PLAN_NAME[target]) })}</button>
               ) : (
                 <>
                   <button type="button" disabled={busy || price(target, 'year') === null} onClick={() => buy('year')} className={buttonClass}>{t('Choose {plan} yearly', { plan: t(PLAN_NAME[target]) })}</button>

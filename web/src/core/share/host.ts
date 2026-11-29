@@ -42,7 +42,7 @@ async function call(method: string, url: string, init: { headers?: Record<string
  * visitors did, and answers a browser that asks to be let in. The route files (`routes/share.ts`) call this; nothing here is sent to the
  * server unsealed except the end time and the approval setting.
  */
-export function createShareHost(deps: { store: () => Store; mail: () => boolean }): ShareHost {
+export function createShareHost(deps: { store: () => Store; mail: () => boolean; profileId?: string }): ShareHost {
   /**
    * What readers of the owner's live links had translated (SECURITY.md M-56): opened with each link's key, checked against these records (the
    * relay's receipt, for the link's pass, for this text and model), and kept in the profile's translations, so the owner never pays for it again.
@@ -100,7 +100,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean 
       const sealed = await sealPart(key, link.id, 'records', new TextEncoder().encode(JSON.stringify({ v: 1, owner: userId, changes })));
       const passCheck = await sharePassCheck(key, link.id);
       const sendRecords = () => call('PUT', at, {
-        headers: { 'content-type': 'application/octet-stream', 'x-spine-expires': new Date(link.expires_at).toISOString(), 'x-spine-approval': link.require_approval ? '1' : '0', 'x-spine-keep-images': '1', 'x-spine-pass-check': passCheck },
+        headers: { 'content-type': 'application/octet-stream', 'x-spine-expires': new Date(link.expires_at).toISOString(), 'x-spine-approval': link.require_approval ? '1' : '0', ...(deps.profileId ? { 'x-spine-profile': deps.profileId } : {}), 'x-spine-keep-images': '1', 'x-spine-pass-check': passCheck },
         body: sealed as BodyInit,
       });
       // The images the server holds already (none for a new link): only the others are sent.
@@ -132,8 +132,9 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean 
       });
     },
 
+    // Not found is not ended: a link the server did not end goes on working, so the person is told (the route says it could not be told).
     async revoke(linkId) {
-      await call('DELETE', `/api/shared/${encodeURIComponent(linkId)}`, { ok404: true });
+      await call('DELETE', `/api/shared/${encodeURIComponent(linkId)}`);
     },
 
     async pull(userId) {

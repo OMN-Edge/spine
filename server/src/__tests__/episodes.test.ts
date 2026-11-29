@@ -48,6 +48,20 @@ describe('the documents of an episode', () => {
   });
 });
 
+describe('the order of the episodes', () => {
+  it('is the newest care first, whatever ids episodes made at one moment were given (a pass of proposals, the demo)', async () => {
+    const store = getStore();
+    const user = (await createTestUser(`order-${uuidv4().slice(0, 6)}@spine.test`)).id;
+    const cycle = async (from: string, to: string) => [(await seedDocument({ userId: user, docDate: from })).id, (await seedDocument({ userId: user, docDate: to })).id];
+    const cycles = { spring: await cycle('2025-05-26', '2025-06-09'), winter: await cycle('2025-02-10', '2025-02-24'), autumn: await cycle('2025-11-17', '2025-12-01'), undated: [(await seedDocument({ userId: user, docDate: null })).id, (await seedDocument({ userId: user, docDate: null })).id] };
+    const at = new Date().toISOString();
+    // Ids that sort the other way from the care, all made at one moment.
+    const ids = { winter: 'ffff-winter', spring: 'eeee-spring', autumn: '0000-autumn', undated: '0001-undated' };
+    for (const [name, documentIds] of Object.entries(cycles)) await store.episodes.create(user, { id: ids[name as keyof typeof ids], title: name, state: 'confirmed', source: 'owner', documentIds }, at);
+    expect((await store.episodes.list(user)).map(e => e.title)).toEqual(['autumn', 'spring', 'winter', 'undated']);
+  });
+});
+
 describe('an archive that already holds old suggestions', () => {
   it('replaces a suggested episode that spans a year with the care cycles in it, and leaves a confirmed one alone', async () => {
     const store = getStore();
@@ -66,12 +80,12 @@ describe('an archive that already holds old suggestions', () => {
     expect(confirmed.statusCode).toBe(201);
 
     await proposeEpisodes(OWNER);
-    const held = (await call('GET', '/api/episodes')).json() as Array<{ state: string; document_ids: string[]; first_date: string; last_date: string }>;
+    const held = (await call('GET', '/api/episodes')).json() as Array<{ id: string; state: string; document_ids: string[]; first_date: string; last_date: string }>;
     const proposed = held.filter(e => e.state === 'proposed' && e.document_ids.some(id => docs.some(d => d.id === id)));
     expect(proposed.every(e => e.document_ids.length < docs.length)).toBe(true);
     for (const e of proposed) expect((Date.parse(e.last_date) - Date.parse(e.first_date)) / 86_400_000).toBeLessThanOrEqual(120);
     expect(proposed.map(e => [...e.document_ids].sort().join('|')).sort()).toEqual([[docs[0]!.id, docs[1]!.id], [docs[2]!.id, docs[3]!.id], [docs[4]!.id, docs[5]!.id]].map(g => g.sort().join('|')).sort());
-    expect(held.find(e => e.state === 'confirmed')!.document_ids.sort()).toEqual([mine.id, mine2.id].sort());
+    expect(held.find(e => e.id === confirmed.json().id)!.document_ids.sort()).toEqual([mine.id, mine2.id].sort());
   });
 });
 

@@ -9,7 +9,7 @@ import type { Sale } from '../billing/provider.js';
 import { buildTestApp } from './helpers/app.js';
 
 /** The queue of invoices the operator owes (`billing/invoicing/queue.ts`): what is done with a payment, and what a failure of the service does and does not lose. */
-const SALE: Sale = { paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR' }, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1 }] };
+const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR' }, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1 }] };
 const CONFIG = { enabled: true as const, issuer: 'billyou' as const, vatPercent: 21, efactura: false, mail: true, billyou: { apiKey: 'k', seriesId: 's', zeroVat: null } };
 
 interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[] }
@@ -74,10 +74,11 @@ describe('the queue of invoices', () => {
   it('tells the account once that the invoice is made, where Spine is to tell the buyer (the issuer never mails), and never fails the invoice if the telling fails', async () => {
     const f = fake([MADE]);
     const ref = await queued(T0, 'user-told');
-    const told: Array<{ ref: string; userId: string | null; number: string; credit: boolean }> = [];
+    const told: unknown[] = [];
     expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
     expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
-    expect(told).toEqual([{ ref, userId: 'user-told', number: 'SPN-00001', credit: false }]);
+    // With what the mail says of the payment: what it was (a plan bought), the subscription its next payment is asked by, and the issuer's reference its kept document is found by.
+    expect(told).toEqual([{ ref, issuerRef: MADE.id, userId: 'user-told', number: 'SPN-00001', credit: false, reason: 'purchase', subscriptionId: null }]);
     // With the mail off nobody is told of, and no issuer is asked to mail either.
     const g = fake([MADE]);
     const other = await queued(T0, 'user-told');

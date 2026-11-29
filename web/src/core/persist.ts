@@ -93,6 +93,9 @@ export interface Freshness { get(): Promise<number>; set(seq: number): Promise<v
 /** What the mark remembered and what the vault now shows, when the vault is the older. */
 export interface OlderState { remembered: number; found: number }
 
+/** Tables whose changes from elsewhere are taken in without saying the records changed: nothing the person reads is in them. */
+const QUIET = new Set(['guide_marks']);
+
 export const indexIdFor = (profileId: string): string => `ix-${profileId}`;
 
 export class Persistence {
@@ -131,6 +134,11 @@ export class Persistence {
     private readonly newId: () => Promise<string>,
     private readonly records: Records,
     private readonly freshness: Freshness | null = null,
+    /**
+     * Records this account was let in to read only (a `viewer` grant): the vault refuses its writes, so none is sent. What the core writes
+     * on its own while they are open (what it works out from them) stays on this device and is let go; what others write still comes in.
+     */
+    private readonly readOnly = false,
   ) {}
 
   private async hash(data: Uint8Array): Promise<string> {
@@ -321,6 +329,14 @@ export class Persistence {
   }
 
   private async saveNow(): Promise<void> {
+    if (this.readOnly) {
+      await this.records.changes.drain();
+      const { written, removed } = memory.changes();
+      memory.settle({ written, removed });
+      await this.pull();
+      await this.refreshRegistry();
+      return;
+    }
     const obsolete: Array<{ id: string; seq: number }> = [];
 
     const { written, removed } = memory.changes();
@@ -383,7 +399,8 @@ export class Persistence {
     if (incoming.length > 0) {
       // A change is applied outside any transaction; if a request is in the middle of one, the next save tries again.
       const n = await this.records.changes.apply(incoming);
-      if (n > 0) this.onChanged?.();
+      // What the guide marked (a tip shown, the first steps put away) changes nothing on screen: it is taken in without telling the person (T-95).
+      if (n > 0 && incoming.some(c => !QUIET.has(c.t))) this.onChanged?.();
     }
   }
 

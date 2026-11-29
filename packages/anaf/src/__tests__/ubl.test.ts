@@ -148,12 +148,41 @@ describe('the invoice as e-Factura takes it', () => {
     expect(totalsOf({ lines: netLines([{ name: 'Premium, yearly', amountMinor: 4900, quantity: 1, vatPercent: 21 }]), zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 4050, vatMinor: 851, grossMinor: 4901 });
   });
 
+  it('shows a discount apart from the price: the line at its list price, the discount as the line’s allowance with what names it, and every total as it was (BG-27, BR-41, BR-42)', () => {
+    const paid = { name: 'Spine Premium', amountMinor: 3120, quantity: 1, discount: { amountMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28T20:38:01.000Z', to: '2027-11-28T20:38:01.000Z' } };
+    // Not registered for VAT: the amounts are the buyer's own. The period is the days in Romania (20:38 in winter is the same day there; 22:30 is the next).
+    const lines = netLines([{ ...paid, vatPercent: 0 }]);
+    expect(lines).toEqual([{ name: 'Spine Premium', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' } }]);
+    expect(netLines([{ ...paid, vatPercent: 0, period: { from: '2026-11-28T22:30:00.000Z', to: '2027-11-28T22:30:00.000Z' } }])[0]!.period).toEqual({ from: '2026-11-29', to: '2027-11-29' });
+    const xml = buildUbl(draft({ lines }));
+    expect(xml).toContain('<cbc:LineExtensionAmount currencyID="RON">31.20</cbc:LineExtensionAmount><cac:InvoicePeriod><cbc:StartDate>2026-11-28</cbc:StartDate><cbc:EndDate>2027-11-28</cbc:EndDate></cac:InvoicePeriod>');
+    expect(xml).toContain('<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Reducere cod SPRING20 (20%)</cbc:AllowanceChargeReason><cbc:Amount currencyID="RON">7.80</cbc:Amount></cac:AllowanceCharge>');
+    expect(xml).toContain('<cbc:PriceAmount currencyID="RON">39</cbc:PriceAmount>');
+    expect(totalsOf({ lines, zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 3120, vatMinor: 0, grossMinor: 3120 });
+    // Registered: the discount is without VAT like the line, the two adding to the list price's net (32,23 = 25,79 + 6,44), and the VAT is of what was charged.
+    const taxed = netLines([{ ...paid, vatPercent: 21 }]);
+    expect(taxed[0]).toMatchObject({ netMinor: 2579, discount: { netMinor: 644 } });
+    expect(totalsOf({ lines: taxed, zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 2579, vatMinor: 542, grossMinor: 3121 });
+    // A discount with no code or percent is still named, and one of nought is none.
+    expect(buildUbl(draft({ lines: netLines([{ name: 'x', amountMinor: 900, quantity: 1, vatPercent: 0, discount: { amountMinor: 100 } }]) }))).toContain('<cbc:AllowanceChargeReason>Reducere</cbc:AllowanceChargeReason>');
+    expect(buildUbl(draft({ lines: netLines([{ name: 'x', amountMinor: 900, quantity: 1, vatPercent: 0, discount: { amountMinor: 0 } }]) }))).not.toContain('AllowanceCharge');
+  });
+
+  it('says of a move to another plan which plan was left, in the item’s description (BT-154)', () => {
+    const lines = netLines([{ name: 'Spine Family', amountMinor: 5780, quantity: 1, vatPercent: 0, replaces: 'Spine Premium' }]);
+    expect(lines[0]).toMatchObject({ replaces: 'Spine Premium' });
+    expect(buildUbl(draft({ lines }))).toContain('<cac:Item><cbc:Description>Schimbare de la Spine Premium</cbc:Description><cbc:Name>Spine Family</cbc:Name>');
+  });
+
   it.runIf(hasXmllint)('is valid UBL 2.1 for an invoice, a credit note, a taxed invoice in euro and a company, by the OASIS schemas', () => {
     const cases: Array<[UblDocument, 'Invoice' | 'CreditNote']> = [
       [draft(), 'Invoice'],
       [draft({ buyer: { ...ROMANIAN, name: 'Client SRL', taxId: 'RO98765432' } }), 'Invoice'],
       [draft({ currency: 'EUR', seller: { ...SELLER, vatId: 'RO12345678' }, rate: 4.9772, lines: [{ name: 'Plan', quantity: 2, netMinor: 10001, vatPercent: 21 }, { name: 'Top-up', quantity: 1, netMinor: 2500, vatPercent: 21 }] }), 'Invoice'],
       [draft({ kind: 'credit', id: 'SPN-00002', reverses: 'SPN-00001', note: 'Rambursare' }), 'CreditNote'],
+      // A discount, a period and a change of plan, on an invoice and on the credit note of it.
+      [draft({ lines: [{ name: 'Spine Family', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' }, replaces: 'Spine Premium' }] }), 'Invoice'],
+      [draft({ kind: 'credit', id: 'SPN-00002', reverses: 'SPN-00001', lines: [{ name: 'Spine Family', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' }, replaces: 'Spine Premium' }] }), 'CreditNote'],
     ];
     for (const [doc, root] of cases) expect(validate(buildUbl(doc), root), `${doc.kind} ${doc.id}`).toBe('');
   });

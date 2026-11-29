@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { inAppPath, wherePersonWas } from './safe-path';
+import { inAppPath, leftPayment, wherePersonWas } from './safe-path';
 
 describe('where signing in may send a person', () => {
   it('follows a path of this app, with its query and fragment', () => {
@@ -27,5 +27,13 @@ describe('where a person was going when they were sent to sign in', () => {
     expect(was).toBe('/account?buy');
     expect(inAppPath(was)).toBe('/account?buy');
     expect(wherePersonWas({ pathname: '/account', search: '', hash: '#shared' })).toBe('/account#shared');
+  });
+});
+
+describe('coming back from the payment page without paying', () => {
+  it('is the plans page with the provider’s mark, and nothing else', () => {
+    expect(leftPayment({ pathname: '/plans', search: '?payment=left' })).toBe(true);
+    expect(leftPayment({ pathname: '/plans', search: '' })).toBe(false);
+    expect(leftPayment({ pathname: '/account', search: '?payment=left' })).toBe(false);
   });
 });

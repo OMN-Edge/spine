@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
-import { noteOf, totalsOf, type UblDocument } from './ubl.js';
+import { countyName } from './counties.js';
+import { listNetOf, noteOf, totalsOf, type UblDocument } from './ubl.js';
 
 /**
  * The invoice as a person reads it: an A4 page made from the same stored document the XML is written from (`UblDocument`), so the two cannot disagree, and with no
@@ -8,7 +9,10 @@ import { noteOf, totalsOf, type UblDocument } from './ubl.js';
  * language where the buyer's is English. The values are never translated. It names nothing of Spine's (S15): the brand's name, site and mark are given by the caller.
  * What it shows is what the law asks of an invoice (Codul fiscal art. 319 alin. (20)) as far as it applies to a sale like this one: the number in a series and the
  * date, the seller's name, address and tax id, the buyer's name and address (and tax id for a company), what was sold with the amount before VAT, the VAT rate and the
- * VAT, in lei too where the invoice is in another currency, and for a credit note the invoice it reverses.
+ * VAT, in lei too where the invoice is in another currency, and for a credit note the invoice it reverses. A discount is shown apart from the price (lit. i) of that
+ * paragraph: a reduction that is not in the unit price is on the invoice): the line carries the list price, and the discount is a row of its own beneath it, named, in the
+ * document's colour, so the amounts of the two add to what was charged. The one sentence the document carries, the mention for no VAT, is in Romanian on a page with Romanian
+ * beneath and in English on any other (alin. (36): an invoice may be in another language).
  */
 export type DocumentLanguage = 'en' | 'ro' | 'fr' | 'de';
 
@@ -39,12 +43,12 @@ export function languageOf(country: string): DocumentLanguage {
 }
 
 const LABELS = {
-  en: { noVat: 'No VAT charged', invoice: 'Invoice', credit: 'Credit note', issued: 'Issue date', currency: 'Currency', payment: 'Payment', card: 'Card', seller: 'Seller', buyer: 'Buyer', cif: 'Tax ID', reg: 'Trade reg. no.', bank: 'Bank', iban: 'IBAN', person: 'Private person', item: 'Description', qty: 'Qty', unit: 'Unit price excl. VAT', net: 'Amount excl. VAT', vat: 'VAT', subtotal: 'Total excl. VAT', total: 'Total', paid: 'Paid by card on', refunded: 'Refunded to the payment method', due: 'Amount due', rate: 'National Bank of Romania rate', vatLei: 'VAT in lei', reverses: 'Reverses invoice', efactura: 'Sent to the RO e-Factura system, index', tradeName: 'is a trade name of' },
-  ro: { noVat: 'Fără TVA', invoice: 'Factură', credit: 'Factură storno', issued: 'Data emiterii', currency: 'Moneda', payment: 'Plata', card: 'Card', seller: 'Furnizor', buyer: 'Cumpărător', cif: 'CIF', reg: 'Nr. Reg. Com.', bank: 'Banca', iban: 'IBAN', person: 'Persoană fizică', item: 'Denumire', qty: 'Cant.', unit: 'Preț unitar fără TVA', net: 'Valoare fără TVA', vat: 'TVA', subtotal: 'Total fără TVA', total: 'Total', paid: 'Achitată cu cardul la', refunded: 'Rambursat pe metoda de plată', due: 'Rest de plată', rate: 'Cursul BNR', vatLei: 'TVA în lei', reverses: 'Stornează factura', efactura: 'Transmisă în sistemul RO e-Factura, index', tradeName: 'este o denumire comercială a' },
-  fr: { noVat: 'Sans TVA', invoice: 'Facture', credit: 'Avoir', issued: 'Date d’émission', currency: 'Devise', payment: 'Paiement', card: 'Carte', seller: 'Vendeur', buyer: 'Acheteur', cif: 'N° fiscal', reg: 'N° registre du commerce', bank: 'Banque', iban: 'IBAN', person: 'Particulier', item: 'Désignation', qty: 'Qté', unit: 'Prix unitaire HT', net: 'Montant HT', vat: 'TVA', subtotal: 'Total HT', total: 'Total', paid: 'Payée par carte le', refunded: 'Remboursé sur le moyen de paiement', due: 'Reste à payer', rate: 'Cours de la Banque nationale de Roumanie', vatLei: 'TVA en lei', reverses: 'Annule la facture', efactura: 'Transmise au système RO e-Factura, index', tradeName: 'est un nom commercial de' },
-  de: { noVat: 'Ohne MwSt.', invoice: 'Rechnung', credit: 'Gutschrift', issued: 'Rechnungsdatum', currency: 'Währung', payment: 'Zahlung', card: 'Karte', seller: 'Verkäufer', buyer: 'Käufer', cif: 'Steuer-Nr.', reg: 'Handelsreg.-Nr.', bank: 'Bank', iban: 'IBAN', person: 'Privatperson', item: 'Bezeichnung', qty: 'Menge', unit: 'Einzelpreis netto', net: 'Betrag netto', vat: 'MwSt.', subtotal: 'Summe netto', total: 'Gesamt', paid: 'Mit Karte bezahlt am', refunded: 'Auf die Zahlungsart erstattet', due: 'Offener Betrag', rate: 'Kurs der Rumänischen Nationalbank', vatLei: 'MwSt. in Lei', reverses: 'Storniert Rechnung', efactura: 'An das System RO e-Factura übermittelt, Index', tradeName: 'ist ein Handelsname von' },
+  en: { discount: 'Discount', code: 'code', changeFrom: 'Change from', noVat: 'No VAT charged', invoice: 'Invoice', credit: 'Credit note', issued: 'Issue date', currency: 'Currency', payment: 'Payment', card: 'Card', seller: 'Seller', buyer: 'Buyer', cif: 'Tax ID', reg: 'Trade reg. no.', bank: 'Bank', iban: 'IBAN', person: 'Private person', item: 'Description', qty: 'Qty', unit: 'Unit price excl. VAT', net: 'Amount excl. VAT', vat: 'VAT', subtotal: 'Total excl. VAT', total: 'Total', paid: 'Paid by card on', refunded: 'Refunded to the payment method', due: 'Amount due', rate: 'National Bank of Romania rate', vatLei: 'VAT in lei', reverses: 'Reverses invoice', efactura: 'Sent to the RO e-Factura system, index', tradeName: 'is a trade name of' },
+  ro: { discount: 'Reducere', code: 'cod', changeFrom: 'Schimbare de la', noVat: 'Fără TVA', invoice: 'Factură', credit: 'Factură storno', issued: 'Data emiterii', currency: 'Moneda', payment: 'Plata', card: 'Card', seller: 'Furnizor', buyer: 'Cumpărător', cif: 'CIF', reg: 'Nr. Reg. Com.', bank: 'Banca', iban: 'IBAN', person: 'Persoană fizică', item: 'Denumire', qty: 'Cant.', unit: 'Preț unitar fără TVA', net: 'Valoare fără TVA', vat: 'TVA', subtotal: 'Total fără TVA', total: 'Total', paid: 'Achitată cu cardul la', refunded: 'Rambursat pe metoda de plată', due: 'Rest de plată', rate: 'Cursul BNR', vatLei: 'TVA în lei', reverses: 'Stornează factura', efactura: 'Transmisă în sistemul RO e-Factura, index', tradeName: 'este o denumire comercială a' },
+  fr: { discount: 'Remise', code: 'code', changeFrom: 'Changement depuis', noVat: 'Sans TVA', invoice: 'Facture', credit: 'Avoir', issued: 'Date d’émission', currency: 'Devise', payment: 'Paiement', card: 'Carte', seller: 'Vendeur', buyer: 'Acheteur', cif: 'N° fiscal', reg: 'N° registre du commerce', bank: 'Banque', iban: 'IBAN', person: 'Particulier', item: 'Désignation', qty: 'Qté', unit: 'Prix unitaire HT', net: 'Montant HT', vat: 'TVA', subtotal: 'Total HT', total: 'Total', paid: 'Payée par carte le', refunded: 'Remboursé sur le moyen de paiement', due: 'Reste à payer', rate: 'Cours de la Banque nationale de Roumanie', vatLei: 'TVA en lei', reverses: 'Annule la facture', efactura: 'Transmise au système RO e-Factura, index', tradeName: 'est un nom commercial de' },
+  de: { discount: 'Rabatt', code: 'Code', changeFrom: 'Wechsel von', noVat: 'Ohne MwSt.', invoice: 'Rechnung', credit: 'Gutschrift', issued: 'Rechnungsdatum', currency: 'Währung', payment: 'Zahlung', card: 'Karte', seller: 'Verkäufer', buyer: 'Käufer', cif: 'Steuer-Nr.', reg: 'Handelsreg.-Nr.', bank: 'Bank', iban: 'IBAN', person: 'Privatperson', item: 'Bezeichnung', qty: 'Menge', unit: 'Einzelpreis netto', net: 'Betrag netto', vat: 'MwSt.', subtotal: 'Summe netto', total: 'Gesamt', paid: 'Mit Karte bezahlt am', refunded: 'Auf die Zahlungsart erstattet', due: 'Offener Betrag', rate: 'Kurs der Rumänischen Nationalbank', vatLei: 'MwSt. in Lei', reverses: 'Storniert Rechnung', efactura: 'An das System RO e-Factura übermittelt, Index', tradeName: 'ist ein Handelsname von' },
 } as const;
-type Labels = (typeof LABELS)['en'];
+type Labels = Record<keyof (typeof LABELS)['en'], string>;
 
 const INK = '#1c1917';
 const MUTED = '#78716c';
@@ -61,6 +65,20 @@ const amount = (minor: number): string => {
   return `${minor < 0 ? '-' : ''}${String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')},${String(abs % 100).padStart(2, '0')}`;
 };
 const day = (iso: string): string => iso.split('-').reverse().join('.');
+
+/** A country's name in the page's language ("Italy", "România"); its code where the runtime knows none. */
+function countryName(code: string, language: DocumentLanguage): string {
+  try { return new Intl.DisplayNames([language], { type: 'region' }).of(code.toUpperCase()) ?? code.toUpperCase(); } catch { return code.toUpperCase(); }
+}
+
+/** Where an address is, as a letter writes it: the postal code and the city, the county's name for one in Romania (Bucharest's sector in its place, in the address's own word, "Sector"), and the country's name as given. */
+function placeOf(a: { city?: string | undefined; county?: string | undefined; sector?: string | undefined; postalCode?: string | undefined; country: string }, country: string): string {
+  const ro = a.country.toUpperCase() === 'RO';
+  const county = ro && a.county ? countyName(a.county) : '';
+  const town = [a.postalCode, a.city].filter(Boolean).join(' ');
+  const within = county && county.toLowerCase() === (a.city ?? '').trim().toLowerCase() ? (a.sector ? `Sector ${a.sector}` : '') : county;
+  return [town, within, country].filter(Boolean).join(', ');
+}
 
 export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}): Promise<Buffer> {
   const language = options.language ?? languageOf(doc.buyer.country);
@@ -149,17 +167,17 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
     `${both('cif')}: ${s.vatId ?? s.cif}`,
     ...(s.registerNo ? [`${both('reg')}: ${s.registerNo}`] : []),
     s.street,
-    `${[s.city, s.postalCode, s.county ? `RO-${s.county}` : '', 'România'].filter(Boolean).join(', ')}`,
+    // The seller's country as its own register writes it; the buyer's in the language the page is written in for them.
+    placeOf({ city: s.city, county: s.county, sector: s.sector, postalCode: s.postalCode, country: 'RO' }, 'România'),
     ...accounts.flatMap(a => [`${one.iban}: ${a.iban}${a.currency ? ` (${a.currency})` : ''}`, ...(a.bank || a.bic ? [[a.bank, a.bic ? `BIC ${a.bic}` : ''].filter(Boolean).join(' · ')] : [])]),
     ...(s.email ? [s.email] : []),
     ...(s.phone ? [s.phone] : []),
   ];
-  const place = [b.city, b.country.toUpperCase() === 'RO' && b.county ? `RO-${b.county}` : '', b.postalCode].filter(Boolean).join(', ');
   const buyerLines = [
     b.name,
     ...(b.taxId ? [`${both('cif')}: ${b.taxId}`] : [two ? `${one.person} / ${two.person}` : one.person]),
     ...(b.street ? [b.street] : []),
-    ...(place || b.country ? [[place, b.country.toUpperCase()].filter(Boolean).join(', ')] : []),
+    placeOf(b, countryName(b.country, language)),
     ...(b.email ? [b.email] : []),
   ];
   const endSeller = party(X, both('seller'), sellerLines);
@@ -183,14 +201,38 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
   const bottom = PAGE.h - 150;
   for (const line of doc.lines) {
     if (y > bottom) { pdf.addPage(); y = 60; head(); }
+    // The line is at its list price; a discount is the row beneath it, so the two add to what was charged, without VAT and in the VAT.
+    const discount = line.discount && line.discount.netMinor > 0 ? line.discount : null;
+    const list = listNetOf(line);
     const vat = Math.round((line.netMinor * line.vatPercent) / 100);
+    const listVat = discount ? Math.round((list * line.vatPercent) / 100) : vat;
     pdf.font('b').fontSize(9).fillColor(INK).text(line.name, cols[0]!.x, y, { width: cols[0]!.w });
     pdf.font('r').fontSize(9).fillColor(INK);
     pdf.text(String(line.quantity), cols[1]!.x, y, { width: cols[1]!.w, align: 'right', lineBreak: false });
-    pdf.text(amount(Math.round(line.netMinor / line.quantity)), cols[2]!.x, y, { width: cols[2]!.w, align: 'right', lineBreak: false });
-    pdf.text(amount(line.netMinor), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
-    pdf.text(amount(vat), cols[4]!.x, y, { width: cols[4]!.w, align: 'right', lineBreak: false });
-    y += Math.max(pdf.heightOfString(line.name, { width: cols[0]!.w }), 12) + 12;
+    pdf.text(amount(Math.round(list / line.quantity)), cols[2]!.x, y, { width: cols[2]!.w, align: 'right', lineBreak: false });
+    pdf.text(amount(list), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
+    pdf.text(amount(listVat), cols[4]!.x, y, { width: cols[4]!.w, align: 'right', lineBreak: false });
+    y += Math.max(pdf.heightOfString(line.name, { width: cols[0]!.w }), 12) + 2;
+    // Beneath the name: the plan it was moved from, and the days it pays for.
+    const beneath = [
+      ...(line.replaces ? [`${two ? `${one.changeFrom} / ${two.changeFrom}` : one.changeFrom} ${line.replaces}`] : []),
+      ...(line.period ? [`${day(line.period.from)} – ${day(line.period.to)}`] : []),
+    ];
+    for (const text of beneath) {
+      pdf.font('r').fontSize(7.5).fillColor(MUTED).text(text, cols[0]!.x, y, { width: cols[0]!.w });
+      y += pdf.heightOfString(text, { width: cols[0]!.w }) + 2;
+    }
+    y += 10;
+    if (discount) {
+      const named = (l: Labels): string => [l.discount, ...(discount.code ? [`${l.code} ${discount.code}`] : [])].join(', ') + (discount.percent ? ` (${String(discount.percent).replace('.', ',')}%)` : '');
+      pdf.rect(X, y - 6, W, two ? 30 : 20).fill(TINT);
+      pdf.font('b').fontSize(9).fillColor(color).text(named(one), cols[0]!.x + 8, y, { width: cols[2]!.x + cols[2]!.w - cols[0]!.x - 8, lineBreak: false });
+      if (two) pdf.font('r').fontSize(7.5).fillColor(color).text(named(two), cols[0]!.x + 8, y + 11, { width: cols[2]!.x + cols[2]!.w - cols[0]!.x - 8, lineBreak: false });
+      pdf.font('b').fontSize(9).fillColor(color);
+      pdf.text(amount(-discount.netMinor), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
+      pdf.text(amount(vat - listVat), cols[4]!.x, y, { width: cols[4]!.w - 8, align: 'right', lineBreak: false });
+      y += (two ? 30 : 20) + 6;
+    }
     pdf.moveTo(X, y - 6).lineTo(X + W, y - 6).lineWidth(0.4).strokeColor(RULE).stroke();
   }
 
@@ -230,7 +272,10 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
     pdf.font('b').fontSize(8.5).fillColor(INK).text(`${both('reverses')} ${doc.reverses}`, X, y, { width: W, lineBreak: false });
     y += 14;
   }
-  if (noteOf(doc)) pdf.font('r').fontSize(8).fillColor(MUTED).text(noteOf(doc)!, X, y, { width: W });
+  // A credit note's own note is the issuer's word for the file ("Rambursare"); the page says the same above, in its languages.
+  const { note: own, ...rest } = doc;
+  const said = noteOf(credit ? rest : { ...rest, ...(own ? { note: own } : {}) }, language !== 'ro');
+  if (said) pdf.font('r').fontSize(8).fillColor(MUTED).text(said, X, y, { width: W });
 
   // The footer on every page: whose trade name it is, ANAF's index, the company line.
   const pages = pdf.bufferedPageRange();

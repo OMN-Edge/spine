@@ -6,7 +6,8 @@ import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js'
 import { vaultLimits } from '../config.js';
 import { accountEntitlements } from '../plans/entitlements.js';
 import { windowLimiter } from '../rate-limit.js';
-import { mailAfter, securityChangeMail } from '../identity/index.js';
+import { accessMail, mailAfter } from '../identity/index.js';
+import { removeShare } from '../shared-files.js';
 import { endOtherSessions } from '../identity/index.js';
 import { type SessionData } from '../identity/index.js';
 import { OBJECT_ID, readObject, removeObject, writeObject } from '../vault-files.js';
@@ -28,6 +29,8 @@ export const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 const ID = /^[A-Za-z0-9_-]{43}$/;
 const PROOF = /^[A-Za-z0-9_-]{43}$/;
 const HEX = /^[0-9a-f]{64}$/;
+/** The sealed names an invitation carries: three names of sixty characters at most, as JSON, sealed and in base64. */
+const NOTE_MAX = 1200;
 const MAX_INVITES = 10;
 const MAX_GRANTS_PER_PROFILE = 6;
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -48,13 +51,13 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
 
   // --- The owner ----------------------------------------------------------------------------------------------------------
 
-  app.post<{ Body: { id?: unknown; profile_id?: unknown; role?: unknown; wrapped?: unknown; proof_hash?: unknown; owner_blob?: unknown } }>(
+  app.post<{ Body: { id?: unknown; profile_id?: unknown; role?: unknown; wrapped?: unknown; proof_hash?: unknown; owner_blob?: unknown; note?: unknown } }>(
     '/api/delegations/invites',
     { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: 20, timeWindow: '10 minutes' })] },
     async (req, reply) => {
-      const { id, profile_id: profileId, role: rawRole, wrapped, proof_hash: proofHash, owner_blob: ownerBlob } = req.body ?? {};
+      const { id, profile_id: profileId, role: rawRole, wrapped, proof_hash: proofHash, owner_blob: ownerBlob, note } = req.body ?? {};
       const role = roleOf(rawRole);
-      if (typeof id !== 'string' || !ID.test(id) || typeof profileId !== 'string' || !OBJECT_ID.test(profileId) || !role || !sealed(wrapped, 90, 200) || typeof proofHash !== 'string' || !HEX.test(proofHash) || !sealed(ownerBlob, 40, 400)) {
+      if (typeof id !== 'string' || !ID.test(id) || typeof profileId !== 'string' || !OBJECT_ID.test(profileId) || !role || !sealed(wrapped, 90, 200) || typeof proofHash !== 'string' || !HEX.test(proofHash) || !sealed(ownerBlob, 40, 400) || (note !== undefined && !sealed(note, 40, NOTE_MAX))) {
         return reply.status(400).send({ error: 'the invitation is not what it should be' });
       }
       const plan = await accountEntitlements(req.userId);
@@ -69,7 +72,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       if (role === 'self' && ((await repo().ownedBy(req.userId)).some(g => g.profile_id === profileId && g.role === 'self') || (await repo().invites(req.userId, now.toISOString())).some(i => i.profile_id === profileId && i.role === 'self'))) {
         return reply.status(409).send({ error: 'this person already has an account of their own, or an invitation for one is waiting', code: 'self_exists' });
       }
-      await repo().invite(req.userId, { id, profileId, role, wrapped, proofHash, ownerBlob, now: now.toISOString(), expiresAt: new Date(now.getTime() + INVITE_MS).toISOString() });
+      await repo().invite(req.userId, { id, profileId, role, wrapped, proofHash, ownerBlob, note: (note as string | undefined) ?? null, now: now.toISOString(), expiresAt: new Date(now.getTime() + INVITE_MS).toISOString() });
       return reply.status(201).header('Cache-Control', 'no-store').send({ ok: true, expires_at: new Date(now.getTime() + INVITE_MS).toISOString() });
     },
   );
@@ -86,7 +89,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const [owned, invites, received] = await Promise.all([repo().ownedBy(req.userId), repo().invites(req.userId, now), repo().madeTo(req.userId)]);
     return reply.header('Cache-Control', 'no-store').send({
       // What binds each side's key to the other through the code (S-39, S-41), all sealed on a device.
-      owned: owned.map(g => ({ id: g.id, profile_id: g.profile_id, delegate_email: g.delegate_email, delegate_public_key: g.delegate_public_key, role: g.role, state: g.state, created_at: g.created_at, delegate_hello: g.delegate_hello, owner_blob: g.owner_blob, delegate_pin: g.delegate_pin })),
+      owned: owned.map(g => ({ id: g.id, profile_id: g.profile_id, delegate_email: g.delegate_email, delegate_public_key: g.delegate_public_key, role: g.role, state: g.state, created_at: g.created_at, delegate_hello: g.delegate_hello, owner_blob: g.owner_blob, delegate_pin: g.delegate_pin, note: g.note })),
       invites,
       received: received.map(g => ({ id: g.id, owner_email: g.owner_email, owner_public_key: g.owner_public_key, profile_id: g.profile_id, role: g.role, state: g.state, wrapped_key: g.wrapped_key, owner_pin: g.owner_pin, delegate_pinned: g.delegate_pin !== null, others: g.others })),
     });
@@ -99,8 +102,21 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const grant = await repo().getFor(req.userId, req.params.id);
     if (!grant || grant.owner_user_id !== req.userId || grant.state === 'revoked' || grant.state === 'promoted' || grant.state === 'pending') return reply.status(404).send({ error: 'not found' });
     await repo().setState(req.userId, grant.id, state, new Date().toISOString());
+    if (grant.state !== state) await tellDelegate(req, grant, state === 'paused' ? 'paused' : 'resumed');
     return reply.send({ ok: true, profile_id: grant.profile_id });
   });
+
+  /** The links someone made of a person's records end with their access to them: the owner did not make them and could not see them end (T-101). */
+  const endLinksOf = async (userId: string, profileId: string) => {
+    for (const id of await getAccountsStore().shared.revokeOf(userId, profileId, new Date().toISOString())) await removeShare(id);
+  };
+
+  /** The one let in is told, by mail, what the owner did to their access: they would otherwise learn it only on opening the records. */
+  const tellDelegate = async (req: FastifyRequest, grant: DelegationRecord, event: 'letIn' | 'paused' | 'resumed' | 'ended') => {
+    const store = getAccountsStore();
+    const [delegate, owner] = await Promise.all([store.users.findById(grant.delegate_user_id), store.users.findById(grant.owner_user_id)]);
+    if (delegate) mailAfter(req, delegate.id, accessMail(delegate, event, new Date().toISOString(), { email: owner?.email ?? '—' }), `access ${event}`);
+  };
 
   // Ends a grant. It changes who can open a profile, so the password is asked again, as for the other settings that do. The answer names the
   // profile, because its key must be replaced next (the rotation route below).
@@ -108,6 +124,9 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const grant = await repo().getFor(req.userId, req.params.id);
     if (!grant || grant.owner_user_id !== req.userId || grant.state === 'revoked' || grant.state === 'promoted') return reply.status(404).send({ error: 'not found' });
     await repo().setState(req.userId, grant.id, 'revoked', new Date().toISOString());
+    await endLinksOf(grant.delegate_user_id, grant.profile_id);
+    // One that never started (the code was not the same) was never access to tell of.
+    if (grant.delegate_pin) await tellDelegate(req, grant, 'ended');
     return reply.send({ ok: true, profile_id: grant.profile_id });
   });
 
@@ -115,6 +134,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   app.delete<{ Params: { id: string } }>('/api/delegations/:id', { preHandler: [requireAuth] }, async (req, reply) => {
     const grant = await repo().getFor(req.userId, req.params.id);
     if (!grant || grant.delegate_user_id !== req.userId || !(await repo().leave(req.userId, grant.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
+    await endLinksOf(req.userId, grant.profile_id);
     return reply.send({ ok: true });
   });
 
@@ -135,7 +155,20 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const found = await repo().peek(req.userId, id, sha256(proof), new Date().toISOString());
     if (!found) return reply.status(404).send({ error: 'this code is not valid, or it has been used or has expired', code: 'invalid_code' });
     const from = await getAccountsStore().users.findById(found.owner_user_id);
-    return reply.header('Cache-Control', 'no-store').send({ owner_email: from?.email ?? '', role: found.role, expires_at: found.expires_at });
+    return reply.header('Cache-Control', 'no-store').send({ owner_email: from?.email ?? '', role: found.role, expires_at: found.expires_at, note: found.note });
+  });
+
+  // The same, for whoever follows the link before signing in (the owner's decision, 2026-11-28; SECURITY.md S-39): what it allows, until when, and
+  // the names it carries, sealed under a key only the code makes, so the server hands over what it cannot read. Not who sent it: the address is
+  // the account's, and only someone signed in sees it. Limited like the preview.
+  app.post<{ Body: { id?: unknown; proof?: unknown } }>('/api/delegations/invites/note', {
+    preHandler: [app.rateLimit({ max: opts.claimsPerSource ?? 10, timeWindow: '10 minutes' }), limits[1]!],
+  }, async (req, reply) => {
+    const { id, proof } = req.body ?? {};
+    if (typeof id !== 'string' || !ID.test(id) || typeof proof !== 'string' || !PROOF.test(proof)) return reply.status(400).send({ error: 'the code is not what it should be' });
+    const found = await repo().peekNote(id, sha256(proof), new Date().toISOString());
+    if (!found) return reply.status(404).send({ error: 'this code is not valid, or it has been used or has expired', code: 'invalid_code' });
+    return reply.header('Cache-Control', 'no-store').send({ role: found.role, expires_at: found.expires_at, note: found.note });
   });
 
   // Spends an invitation: the grant starts pending and the sealed profile key is handed over once. The code is never here, only the id it
@@ -146,7 +179,8 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const claimed = await repo().claim(req.userId, id, sha256(proof), new Date().toISOString(), randomUUID());
     if (!claimed) return reply.status(404).send({ error: 'this code is not valid, or it has been used or has expired', code: 'invalid_code' });
     const owner = await getAccountsStore().users.findById(claimed.grant.owner_user_id);
-    if (owner) mailAfter(req, owner.id, securityChangeMail(owner, 'delegationAccepted', new Date().toISOString()), 'delegation accepted');
+    const delegate = await getAccountsStore().users.findById(req.userId);
+    if (owner) mailAfter(req, owner.id, accessMail(owner, 'accepted', new Date().toISOString(), { email: delegate?.email ?? '—' }), 'delegation accepted');
     return reply.header('Cache-Control', 'no-store').send({ grant: { id: claimed.grant.id, profile_id: claimed.grant.profile_id, role: claimed.grant.role, owner_email: owner?.email ?? '' }, wrapped: claimed.wrapped });
   });
 
@@ -161,9 +195,15 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
 
   // The owner's device writes down the delegate's key as it verified it through the code, sealed under the owner's account key, so that no device
   // has to open the hello again and a key the server lists is only ever compared with it (S-39).
-  app.put<{ Params: { id: string }; Body: { pin?: unknown } }>('/api/delegations/:id/pin', { preHandler: [requireAuth, app.rateLimit({ max: 60, timeWindow: '10 minutes' })] }, async (req, reply) => {
+  // The owner confirms the code: the key it bound is pinned, and with `activate` the access starts, which the one let in is told of once.
+  app.put<{ Params: { id: string }; Body: { pin?: unknown; activate?: unknown } }>('/api/delegations/:id/pin', { preHandler: [requireAuth, app.rateLimit({ max: 60, timeWindow: '10 minutes' })] }, async (req, reply) => {
     if (!sealed(req.body?.pin, 40, 400)) return reply.status(400).send({ error: 'the pin is not what it should be' });
-    if (!(await repo().setPin(req.userId, req.params.id, req.body.pin))) return reply.status(404).send({ error: 'not found' });
+    const grant = await repo().getFor(req.userId, req.params.id);
+    if (!grant || grant.owner_user_id !== req.userId || !(await repo().setPin(req.userId, req.params.id, req.body.pin))) return reply.status(404).send({ error: 'not found' });
+    if (req.body.activate === true && grant.state === 'paused') {
+      await repo().setState(req.userId, grant.id, 'active', new Date().toISOString());
+      if (!grant.delegate_pin) await tellDelegate(req, grant, 'letIn');
+    }
     return reply.send({ ok: true });
   });
 
@@ -244,6 +284,8 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       // The owner has to have confirmed this person's key through the code (which pins it) before they can take the profile over: a grant made by hand
       // without the binding is live and would otherwise be promotable at once (S-44).
       if (grant.delegate_pin === null) return reply.status(409).send({ error: 'the owner has not confirmed this person yet', code: 'not_confirmed' });
+      // Who else looked after the person, read before the grant becomes the taker's own and is no longer listed.
+      const others = (await repo().madeTo(req.userId)).find(g => g.id === grant.id)?.others ?? [];
       const done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
         async move => {
           // The sealed files go across first; a failure here changes nothing at all.
@@ -256,10 +298,15 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
         });
       if (done === 'no_vault') return reply.status(409).send({ error: 'this account has no vault yet', code: 'no_vault' });
       if (!done) return reply.status(409).send({ error: 'the records changed; try again', code: 'conflict' });
+      // The others who looked after the person lose their access here, and the links they made of these records go with it (T-101).
+      for (const other of others) {
+        const holder = await getAccountsStore().users.findByEmail(other.delegate_email);
+        if (holder) await endLinksOf(holder.id, grant.profile_id);
+      }
       // Committed: the copies in the old owner's vault are gone (their rows are tombstones). A failure here leaves stray sealed bytes nothing refers to.
       for (const id of [...done.objectIds, grant.profile_id]) await removeObject(done.fromUserId, id).catch(err => req.log.error({ err }, 'a sealed object could not be removed after a promotion'));
       const former = await store.users.findById(done.fromUserId);
-      if (former) mailAfter(req, former.id, securityChangeMail(former, 'promoted', new Date().toISOString()), 'promotion');
+      if (former) mailAfter(req, former.id, accessMail(former, 'promoted', new Date().toISOString()), 'promotion');
       return reply.send({ seq: done.seq, profile_id: grant.profile_id });
     },
   );

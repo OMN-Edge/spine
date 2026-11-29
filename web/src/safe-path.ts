@@ -16,3 +16,6 @@ export function inAppPath(value: unknown, fallback = '/'): string {
 
 /** Where a person was going, whole (`/account?buy`, `/account#shared`): what signing in returns them to, not only the page. */
 export const wherePersonWas = (location: { pathname: string; search: string; hash: string }): string => `${location.pathname}${location.search}${location.hash}`;
+
+/** Whether the address is the one the payment provider sends a person back to when they leave its page without paying (`server/src/billing/provider.ts`): the password box they meet first says so. */
+export const leftPayment = (location: { pathname: string; search: string }): boolean => location.pathname === '/plans' && new URLSearchParams(location.search).get('payment') === 'left';

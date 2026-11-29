@@ -100,6 +100,9 @@ describe('the invoicing settings', () => {
     expect((read(BILLYOU).invoicing as { exemptNote?: string }).exemptNote).toBeUndefined();
     expect((read({ ...BILLYOU, SPINE_INVOICING_VAT_NOTE: 'off' }).invoicing as { exemptNote?: string }).exemptNote).toBe('');
     expect((read({ ...BILLYOU, SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA' }).invoicing as { exemptNote?: string }).exemptNote).toBe('Scutit de TVA');
+    // The same mention in English, for the page of a buyer abroad: the operator's where the Romanian is the operator's.
+    expect((read(BILLYOU).invoicing as { exemptNoteEn?: string }).exemptNoteEn).toBeUndefined();
+    expect((read({ ...BILLYOU, SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA', SPINE_INVOICING_VAT_NOTE_EN: ' Exempt from VAT ' }).invoicing as { exemptNoteEn?: string }).exemptNoteEn).toBe('Exempt from VAT');
   });
 });
 

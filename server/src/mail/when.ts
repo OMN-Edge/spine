@@ -22,15 +22,23 @@ export function mailMoment(lang: InterfaceLanguage, iso: string, zone: string | 
   return name ? `${when} (${name})` : when;
 }
 
-/** A day, with no hour: when a trial ends, when a request was made. A date-only string (2026-12-06) is that day wherever the reader is. */
-export function mailDay(lang: InterfaceLanguage, iso: string): string {
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? new Date(`${iso}T12:00:00Z`) : new Date(iso);
-  return new Intl.DateTimeFormat(LOCALE[lang], { dateStyle: 'long', timeZone: 'UTC' }).format(day);
+/**
+ * A day, with no hour: when a plan renews, when a trial ends, when a request was made. A moment is the day on the reader's clock where their zone is known, as the screens
+ * show it (a payment at 00:30 in Bucharest renews on the 29th, not on the 28th of UTC); a date-only string (2026-12-06) is that day wherever the reader is.
+ */
+export function mailDay(lang: InterfaceLanguage, iso: string, zone?: string | null): string {
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  const day = dateOnly ? new Date(`${iso}T12:00:00Z`) : new Date(iso);
+  const timeZone = !dateOnly && zone && isTimeZone(zone) ? zone : 'UTC';
+  return new Intl.DateTimeFormat(LOCALE[lang], { dateStyle: 'long', timeZone }).format(day);
 }
 
-/** An amount in a currency, from its smallest unit (5929 EUR cents is €59.29, or 59,29 € in German). */
+/**
+ * An amount in a currency, from its smallest unit (5929 EUR cents is €59.29, or 59,29 € in German and in Romanian), with the currency's sign as the screens write it
+ * (`formatMoney` in the app: the narrow symbol, where Romanian's default would be the code, "59,29 EUR", and a mail would say another thing than the page it links to).
+ */
 export function mailAmount(lang: InterfaceLanguage, minor: number, currency: string): string {
-  try { return new Intl.NumberFormat(LOCALE[lang], { style: 'currency', currency: currency.toUpperCase() }).format(minor / 100); } catch { return `${(minor / 100).toFixed(2)} ${currency.toUpperCase()}`; }
+  try { return new Intl.NumberFormat(LOCALE[lang], { style: 'currency', currency: currency.toUpperCase(), currencyDisplay: 'narrowSymbol' }).format(minor / 100); } catch { return `${(minor / 100).toFixed(2)} ${currency.toUpperCase()}`; }
 }
 
 /** A country from its two-letter code, named in the reader's language (DE is Germany, Germania, Allemagne, Deutschland). */

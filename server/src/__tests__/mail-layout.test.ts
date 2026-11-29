@@ -2,7 +2,7 @@ import { publicUrl } from 'spine-core/config.js';
 import { describe, expect, it } from 'vitest';
 import { composeMail } from '../mail/layout.js';
 import { accessRequestMail, remindersDueMail, resetMail } from '../identity/index.js';
-import { securityChangeMail } from '../identity/index.js';
+import { accessMail } from '../identity/index.js';
 
 describe('the mail layout', () => {
   it('puts the link in both parts, as a button and as an address, and fetches only the mark from its own origin', () => {
@@ -15,8 +15,15 @@ describe('the mail layout', () => {
     for (const src of srcs) expect(src).toMatch(new RegExp(`^${publicUrl('/icons/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}mail-mark(-dark)?\\.png$`));
   });
 
+  it('lets only the address break anywhere, not the sentence before it', () => {
+    const html = resetMail('a@example.org', 'https://x.example/reset#tok').html!;
+    const paste = /<p[^>]*>[^<]*<br><a[^>]*>/.exec(html)?.[0] ?? '';
+    expect(paste).toMatch(/<a [^>]*word-break:break-all/);
+    expect(paste).not.toMatch(/<p [^>]*word-break:break-all/);
+  });
+
   it('escapes what a message is built from', () => {
-    const m = securityChangeMail('a@example.org', 'seatTaken', '2026-01-01T00:00:00Z', { email: '<b>"x"</b>&co@example.org' });
+    const m = accessMail('a@example.org', 'seatTaken', '2026-01-01T00:00:00Z', { email: '<b>"x"</b>&co@example.org' });
     expect(m.html).not.toContain('<b>');
     expect(m.html).toContain('&lt;b&gt;&quot;x&quot;&lt;/b&gt;&amp;co@example.org');
     const c = composeMail({ to: 'a@example.org', subject: 's', heading: 'h', intro: ['i'], action: { label: 'go', url: 'https://x.example/?a=1&b="2"' } });

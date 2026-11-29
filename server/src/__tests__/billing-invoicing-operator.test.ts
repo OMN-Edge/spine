@@ -15,7 +15,7 @@ type Ctx = import('../billing/invoicing/queue.js').InvoicingContext;
 type Sale = import('../billing/provider.js').Sale;
 
 /** What the operator is told of and can do about invoices, and the EU consumer sales threshold the invoices count toward. */
-const sale = (over: Partial<Sale['buyer']> = {}, amountMinor = 4900, currency = 'EUR'): Sale => ({ paidAt: '2026-11-15T10:00:00.000Z', currency, buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR', ...over }, lines: [{ name: 'Spine Premium', amountMinor, quantity: 1 }] });
+const sale = (over: Partial<Sale['buyer']> = {}, amountMinor = 4900, currency = 'EUR'): Sale => ({ reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency, buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR', ...over }, lines: [{ name: 'Spine Premium', amountMinor, quantity: 1 }] });
 const CONFIG = { enabled: true as const, issuer: 'billyou' as const, vatPercent: 0, efactura: false, mail: false, billyou: { apiKey: 'k', seriesId: 's', zeroVat: null } };
 const T0 = '2026-11-15T12:00:00.000Z';
 const issuer = (answers: Array<unknown>) => ({

@@ -3,6 +3,7 @@ import { LocalApp, type InjectRequest, type InjectResponse } from './local-app';
 import { openDeviceStore } from './device-store';
 import { browserTools } from './native';
 import { useNativeTools } from 'spine-core/native-tools';
+import { READ_ONLY_REFUSAL, readerMay } from './read-only';
 import { Persistence, indexIdFor, type Freshness, type ObjectStore } from './persist';
 import type { SaveState } from './protocol';
 export type { SaveState };
@@ -74,7 +75,7 @@ export interface Core {
   store: Store;
 }
 
-export async function startCore(vault?: { objects: ObjectStore; profileId: string; freshness?: Freshness | null }, hooks: { onConflict?: () => void; onChanged?: () => void; onSaveState?: (state: SaveState) => void; onPeople?: () => void } = {}, options: { shares?: boolean; /** Tells the server the dates of the confirmed reminders of these records, and nothing else (SECURITY.md M-53). */ reminders?: (items: Array<{ id: string; dueOn: string }>) => Promise<void> } = {}): Promise<Core> {
+export async function startCore(vault?: { objects: ObjectStore; profileId: string; freshness?: Freshness | null }, hooks: { onConflict?: () => void; onChanged?: () => void; onSaveState?: (state: SaveState) => void; onPeople?: () => void } = {}, options: { shares?: boolean; /** Records someone else keeps, opened through a grant: a new person's starter tags are their owner's to write, not this device's (T-95). */ theirs?: boolean; /** Records let in to read only: nothing is sent to the vault, and the routes that change records answer `read_only`. */ readOnly?: boolean; /** Tells the server the dates of the confirmed reminders of these records, and nothing else (SECURITY.md M-53). */ reminders?: (items: Array<{ id: string; dueOn: string }>) => Promise<void> } = {}): Promise<Core> {
   await hashingReady();
   useNativeTools(browserTools);
   useDigests(browserDigests);
@@ -93,16 +94,16 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
     });
   }
 
-  const persistence = vault && new Persistence(vault.objects, vault.profileId, indexIdFor(vault.profileId), newId, { changes: store.changes, files: store.files, userId: DEVICE_USER }, vault.freshness ?? null);
+  const persistence = vault && new Persistence(vault.objects, vault.profileId, indexIdFor(vault.profileId), newId, { changes: store.changes, files: store.files, userId: DEVICE_USER }, vault.freshness ?? null, options.readOnly === true);
   if (persistence) {
     persistence.onChanged = () => { hooks.onChanged?.(); followRecords(); };
     persistence.onPeople = () => hooks.onPeople?.();
     const { empty } = await persistence.load();
-    if (empty) await store.tags.ensure(DEVICE_USER, [...STARTER_TAGS]);
+    if (empty && !options.theirs) await store.tags.ensure(DEVICE_USER, [...STARTER_TAGS]);
   }
   // Links are sealed here and sent to the server (docs/crypto-design.md, stage 4). The demo has no account to send them for: with no host,
   // every owner share route answers 503.
-  useShareHost(options.shares === false ? null : createShareHost({ store: () => store, mail: relayMail }));
+  useShareHost(options.shares === false ? null : createShareHost({ store: () => store, mail: relayMail, profileId: vault?.profileId }));
   // The dates of the reminders go to the server, so it can mail the person on the day; the words never do. Tried at once and every half minute: it sends
   // only when what it holds changed (`reminders/index.ts`), so a reminder confirmed, moved, done or lost with its document reaches the server soon after.
   useReminderHost(options.reminders ? { replace: options.reminders } : null);
@@ -112,6 +113,10 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
 
   const local = new LocalApp();
   decorateAuth(local);
+  // In records someone else keeps, the guide's marks (a tip shown, the first steps put away) are this person's, not the records': they are
+  // not written into them, where the owner's device would take them for a change of the records (T-95).
+  if (options.theirs) local.addHook('onRequest', async (req, reply) => { if (req.method === 'POST' && /^\/api\/guide\//.test(req.url)) reply.send({ ok: true }); });
+  if (options.readOnly) local.addHook('onRequest', async (req, reply) => { if (!readerMay(req.method, req.url)) reply.status(403).send({ error: READ_ONLY_REFUSAL, code: 'read_only' }); });
   // One person, and the password was just typed to open the vault: nothing here asks for it again.
   useRequestAuth({ user: () => store.users.findById(DEVICE_USER), recent: () => true });
   // Each file as a plugin, so its hooks are its own, as on Fastify.
@@ -129,10 +134,11 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   let ticks = 0;
   // What the vault does not have yet: writes no drain has taken, changes a failed save took and kept, and files not sent. Asked of the change
   // log and the persistence layer, not of the engine, whose own counters also move when a save writes its bookkeeping.
-  const hasUnsent = async () => !!persistence && (await store.changes.pending() || persistence.waiting || memory.changes().written.length > 0 || memory.changes().removed.length > 0);
+  const hasUnsent = async () => !!persistence && !options.readOnly && (await store.changes.pending() || persistence.waiting || memory.changes().written.length > 0 || memory.changes().removed.length > 0);
   let saveError: string | null = null;
   let announced = '';
-  const saveState = async (): Promise<SaveState> => ({ unsaved: (await hasUnsent()) || saveError !== null, error: saveError, older: !!persistence?.older });
+  // Records let in to read only have nothing to save: a look for others' changes that fails (the access ended meanwhile) is not an unsaved change.
+  const saveState = async (): Promise<SaveState> => (options.readOnly ? { unsaved: false, error: null, older: !!persistence?.older } : { unsaved: (await hasUnsent()) || saveError !== null, error: saveError, older: !!persistence?.older });
   /** Tells the page when the state changes (not on every look). */
   const announce = async () => {
     const state = await saveState();

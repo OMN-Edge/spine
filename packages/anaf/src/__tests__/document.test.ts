@@ -39,8 +39,62 @@ describe('the invoice document', () => {
   it('shows the seller\'s county, phone and every account with its bank and BIC, and does not say it is valid without a stamp (art. 319 alin. (29) makes none a requirement)', async () => {
     const seller = { ...SELLER, county: 'CJ', city: 'Cluj-Napoca', phone: '+40 700 000 000', accounts: [{ iban: 'RO49AAAA1B31007593840000', bank: 'Banca Exemplu', bic: 'EXMPRO22', currency: 'RON' }, { iban: 'RO12BBBB1B31007593840001', bank: 'Banca Exemplu', bic: 'EXMPRO22', currency: 'EUR' }] };
     const text = spaced(await textOf(await renderInvoicePdf(doc({ seller }))));
-    for (const shown of ['RO-CJ', '+40 700 000 000', 'RO49AAAA1B31007593840000 (RON)', 'RO12BBBB1B31007593840001 (EUR)', 'BIC EXMPRO22']) expect(text).toContain(shown);
+    for (const shown of ['010101 Cluj-Napoca, Cluj, România', '+40 700 000 000', 'RO49AAAA1B31007593840000 (RON)', 'RO12BBBB1B31007593840001 (EUR)', 'BIC EXMPRO22']) expect(text).toContain(shown);
     for (const absent of ['stamp', 'Stempel', 'ștampil', 'signature']) expect(text).not.toContain(absent);
+  });
+
+  it('writes an address as a letter does: the postal code and the city, a county by its name, a country by its name in the page’s language', async () => {
+    const italian = spaced(await textOf(await renderInvoicePdf(doc({ buyer: { name: 'Andrei Exemplu', country: 'IT', street: 'Via Esempio 12', city: 'Milano', postalCode: '20121' } }))));
+    expect(italian).toContain('20121 Milano, Italy');
+    // The seller's address is Romania's own, whatever the page's second language: "Sector", "România".
+    const german = spaced(await textOf(await renderInvoicePdf(doc())));
+    expect(german).toContain('80331 München, Deutschland');
+    expect(german).toContain('010101 București, Sector 1, România');
+    const cluj = spaced(await textOf(await renderInvoicePdf(doc({ buyer: { name: 'Maria Ionescu', country: 'RO', city: 'Cluj-Napoca', county: 'CJ', street: 'Strada Florilor 7' } }))));
+    expect(cluj).toContain('Cluj-Napoca, Cluj, România');
+    // Bucharest is its own county: the sector stands where the county would repeat the city (the seller's here, and a buyer's).
+    expect(cluj).toContain('010101 București, Sector 1, România');
+    const bucharest = spaced(await textOf(await renderInvoicePdf(doc({ buyer: { name: 'Ana Test', country: 'RO', city: 'București', county: 'B', sector: '3', street: 'Str. Test 1' } }))));
+    expect(bucharest).toContain('București, Sector 3, România');
+    for (const text of [italian, cluj, bucharest]) expect(text).not.toMatch(/RO-[A-Z]{1,2}\b|, (?:RO|IT|DE)(?: |$)/);
+  });
+
+  it('shows a discount apart from the price: the line at its list price, then the discount by its code and percent, the two adding to what was paid', async () => {
+    const lines = [{ name: 'Spine Premium', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' } }];
+    const buyer = { name: 'Andrei Exemplu', country: 'IT', street: 'Via Esempio 12', city: 'Milano', postalCode: '20121' };
+    const text = spaced(await textOf(await renderInvoicePdf(doc({ buyer, rate: undefined, lines }))));
+    // In the order they are read: the list price twice (unit and amount), the days paid for, the discount, the total.
+    expect(text).toMatch(/Spine Premium 1 39,00 39,00 .*28\.11\.2026 – 28\.11\.2027 .*Discount, code SPRING20 \(20%\) -7,80 .*31,20/);
+    expect(text).not.toContain('Rabatt');
+    // The buyer's language beneath, and the discount's VAT where there is VAT: 32,23 and 6,77 at the list price, 6,44 and 1,35 off, 25,79 and 5,42 charged.
+    const german = spaced(await textOf(await renderInvoicePdf(doc({ lines: [{ ...lines[0]!, netMinor: 2579, vatPercent: 21, discount: { netMinor: 644, code: 'SPRING20', percent: 20 } }] }))));
+    for (const shown of ['32,23', '6,77', 'Discount, code SPRING20 (20%)', 'Rabatt, Code SPRING20 (20%)', '-6,44', '-1,35', '25,79', '5,42', '31,21']) expect(german).toContain(shown);
+    // With no code or percent it is still a row of its own; without a discount there is none.
+    expect(spaced(await textOf(await renderInvoicePdf(doc({ lines: [{ name: 'x', quantity: 1, netMinor: 900, vatPercent: 0, discount: { netMinor: 100 } }], buyer: { name: 'Ana Ejemplo', country: 'ES' } }))))).toMatch(/Discount -1,00/);
+    expect(await textOf(await renderInvoicePdf(doc()))).not.toContain('Discount');
+  });
+
+  it('says of a move to another plan which plan was left, beneath the line', async () => {
+    const lines = [{ name: 'Spine Family', quantity: 1, netMinor: 5780, vatPercent: 0, replaces: 'Spine Premium', period: { from: '2026-11-28', to: '2027-11-28' } }];
+    expect(spaced(await textOf(await renderInvoicePdf(doc({ lines }))))).toContain('Change from / Wechsel von Spine Premium');
+    expect(spaced(await textOf(await renderInvoicePdf(doc({ lines, buyer: { name: 'Ana Ejemplo', country: 'ES' } }))))).toContain('Change from Spine Premium 28.11.2026 – 28.11.2027');
+  });
+
+  it('carries the mention for no VAT in the page’s language: Romanian for a buyer in Romania, English for any other, and never a credit note’s Romanian reason', async () => {
+    const zeroVat = { category: 'O' as const, note: 'Scutit de TVA conform art. 310 din Codul fiscal', noteEn: 'Exempt from VAT under art. 310 of the Romanian Fiscal Code' };
+    const lines = [{ name: 'Spine Premium', quantity: 1, netMinor: 3900, vatPercent: 0 }];
+    const abroad = await textOf(await renderInvoicePdf(doc({ zeroVat, lines, rate: undefined })));
+    expect(abroad).toContain('Exempt from VAT under art. 310 of the Romanian Fiscal Code');
+    expect(abroad).not.toMatch(/Scutit|Codul fiscal/);
+    const home = await textOf(await renderInvoicePdf(doc({ zeroVat, lines, rate: undefined, buyer: { name: 'Maria Ionescu', country: 'RO', city: 'Cluj-Napoca', county: 'CJ', street: 'Strada Florilor 7' } })));
+    expect(home).toContain('Scutit de TVA conform art. 310 din Codul fiscal');
+    expect(home).not.toContain('Exempt from VAT');
+    // A document kept before the English was carried still says what it said.
+    expect(await textOf(await renderInvoicePdf(doc({ zeroVat: { category: 'O', note: zeroVat.note }, lines, rate: undefined })))).toContain('Scutit de TVA');
+    const credit = await textOf(await renderInvoicePdf(doc({ kind: 'credit', id: 'SPN-00043', reverses: 'SPN-00042', note: 'Rambursare', zeroVat, lines, rate: undefined })));
+    expect(credit).not.toContain('Rambursare');
+    expect(credit).toContain('Refunded to the payment method');
+    expect(credit).toContain('Exempt from VAT');
   });
 
   it('stands a single bank and IBAN as the one account where there is no list of them', async () => {

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
   email_second_factor INTEGER NOT NULL DEFAULT 0,
   language TEXT,
   time_zone TEXT,
+  display_name TEXT,
   created_at TEXT NOT NULL,
   approved_at TEXT,
   health_consent_at TEXT,
@@ -139,6 +140,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_recovery INTEGER NOT NULL DEFAU
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_second_factor INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS language TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS time_zone TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS approved_at TEXT;
 
 CREATE TABLE IF NOT EXISTS vault_objects (
@@ -174,6 +176,8 @@ ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT '
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS reminded_at TEXT;
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS pass_check TEXT;
+-- Which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101).
+ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS profile_id TEXT;
 
 CREATE TABLE IF NOT EXISTS shared_requests (
   id TEXT PRIMARY KEY,
@@ -446,6 +450,9 @@ CREATE INDEX IF NOT EXISTS idx_delegations_owner ON delegations(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_delegations_delegate ON delegations(delegate_user_id);
 -- Each side's key bound to the other through the invitation code, never through the server (S-39, S-41): sealed on a device, opaque here.
 ALTER TABLE profile_invites ADD COLUMN IF NOT EXISTS owner_blob TEXT;
+-- The names an invitation carries (the person's, the one who invites, the one invited), sealed under a key only the code makes: opaque here.
+ALTER TABLE profile_invites ADD COLUMN IF NOT EXISTS note TEXT;
+ALTER TABLE delegations ADD COLUMN IF NOT EXISTS note TEXT;
 ALTER TABLE delegations ADD COLUMN IF NOT EXISTS delegate_hello TEXT;
 ALTER TABLE delegations ADD COLUMN IF NOT EXISTS owner_blob TEXT;
 ALTER TABLE delegations ADD COLUMN IF NOT EXISTS delegate_pin TEXT;

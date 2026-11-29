@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { refusalOf, requestError, resetError, signInError, verifyError } from './auth-errors';
+import { notYet, refusalOf, requestError, resetError, signInError, verifyError } from './auth-errors';
 import type { I18n } from './i18n';
 
 const t = ((s: string) => s) as I18n['t'];
@@ -29,6 +29,13 @@ describe('what a refusal on the way in says', () => {
     expect(requestError(t, refusal(503, 'signups_paused'), 'fallback')).toBe('Spine is not taking new accounts just now. Try again later.');
     expect(requestError(t, refusal(400, 'invalid_email'), 'fallback')).toBe('That does not look like an email address.');
     expect(requestError(t, refusal(500), 'fallback')).toBe('fallback');
+  });
+
+  it('takes an address not yet confirmed and an account not yet approved as steps to take, not as mistakes', () => {
+    expect(notYet(refusal(403, 'email_not_verified'))).toBe('unverified');
+    expect(notYet(refusal(403, 'awaiting_approval'))).toBe('waiting');
+    expect(notYet(refusal(401, 'invalid_credentials'))).toBeNull();
+    expect(notYet(new Error('offline'))).toBeNull();
   });
 
   it('does not say which half of a wrong sign-in was wrong, and says a wrong code as a wrong code', () => {

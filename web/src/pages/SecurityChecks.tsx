@@ -1,6 +1,5 @@
-import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
-import { Closing, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, ExternalLink, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 
 /**
  * How Spine is kept secure as it changes: the named attacks it is built to resist (each with its CWE or OWASP reference and what stops
@@ -9,9 +8,6 @@ import { Closing, PageIntro, PublicPage, Section, TextLink, usePublicOptions } f
  * engineer; every line is a control SECURITY.md describes or a step those files run. /source and /security are nginx redirects to the
  * repository.
  */
-const External = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline decoration-accent/35 underline-offset-4 hover:decoration-accent">{children}</a>
-);
 
 type Attack = [name: string, reference: string, stops: string];
 
@@ -171,8 +167,8 @@ export default function SecurityChecks() {
 
       <Section title={t('See for yourself')}>
         <p className="flex flex-wrap gap-x-6 gap-y-2">
-          <External href="/security">{t('The full security record')}</External>
-          <External href="/source">{t('Open the code')}</External>
+          <ExternalLink href="/security">{t('The full security record')}</ExternalLink>
+          <ExternalLink href="/source">{t('Open the code')}</ExternalLink>
           <TextLink to="/protection">{t('How your records are protected')}</TextLink>
           <TextLink to="/trust">{t('How to check this app')}</TextLink>
         </p>

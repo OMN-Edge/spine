@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES } from 'spine-core/languages.js';
 import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remindersDueMail, resetMail, verificationMail } from '../identity/index.js';
 import { signInCodeMail } from '../identity/index.js';
-import { withdrawalAcceptedMail, withdrawalDeclinedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
+import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
-import { CHANGES, newSignInMail, securityChangeMail, type Change } from '../identity/index.js';
+import { ACCESS, CHANGES, accessMail, newSignInMail, securityChangeMail, type AccessEvent, type Change } from '../identity/index.js';
 import { missing, recipientLanguage, tm, tmn } from '../mail/i18n.js';
 import { DICTIONARIES } from '../mail/translations.js';
 
@@ -21,9 +21,10 @@ function everyMail(language: string) {
     ...[1, 2, 5, 20, 21].map(n => remindersDueMail(to, n)),
     accessRequestMail(to, 'https://x.example/share-requests/1', at, null), accessRequestMail(to, 'https://x.example/share-requests/1', at, '203.0.113.9'),
     newSignInMail(to, at), signInCodeMail(to, '123456'),
-    withdrawalReceivedMail(to, at), withdrawalAcceptedMail(to, 499, 'eur'), withdrawalDeclinedMail(to, 'The service was fully used.'), withdrawalDeclinedMail(to, null),
+    withdrawalReceivedMail(to, at), withdrawalAcceptedMail(to, 499, 'eur'),
     welcomeMail(to), nudgeMail(to, 'user-1'), ...(['free', 'essential', 'premium'] as const).map(fits => trialEndsMail(to, 'user-1', { endsOn: '2027-01-15', pages: 12, questions: 3, translated: 1, fits })),
     ...(Object.keys(CHANGES) as Change[]).map(c => securityChangeMail(to, c, at, { email: 'b@example.org' })),
+    ...(Object.keys(ACCESS) as AccessEvent[]).map(e => accessMail(to, e, at, { email: 'b@example.org' })),
   ];
 }
 
@@ -68,7 +69,7 @@ describe('mail in the languages of the screens', () => {
     expect(tmn('ro', 20, one, other)).toBe('20 de mementouri sunt scadente');
     expect(tmn('fr', 3, one, other)).toBe('3 rappels arrivent à échéance');
     expect(tmn('en', 1, one, other)).toBe(one);
-    expect(tm('de', '{email} gave up its seat in your plan', { email: 'x@y.z' })).toBe('x@y.z hat den Platz in Ihrem Tarif aufgegeben');
+    expect(tm('de', '{email} gave up their seat in your plan, on {when}.', { email: 'x@y.z', when: '1. Januar' })).toBe('x@y.z hat am 1. Januar den Platz in Ihrem Tarif aufgegeben.');
   });
 });
 

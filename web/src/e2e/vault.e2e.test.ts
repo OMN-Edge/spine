@@ -383,7 +383,15 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     expect(entry.grant.role).toBe('self');
     expect(entry.grant.others.map(o => o.delegate_email)).toEqual(['coparent@example.com']);
     const held = entry.profileKey.slice();
+    // A vault's sequence is the account's that holds it: the parent's, who has written more, is further on than the teenager's new one. So the
+    // mark a device keeps of how far a person's records had got is kept per way in (own id, or the grant), not per person (S-43, T-91).
+    const own = await parent.createProfile('Parent');
+    for (let i = 0; i < 30; i++) await parent.put(own, 'bundle', `bundle-own-x${String(i).padStart(4, '0')}`, new TextEncoder().encode('the parent’s own'));
+    await parent.put(child, 'bundle', 'bundle-child-0002', new TextEncoder().encode('more'));
+    const high = (objects: Array<{ profile_id: string; seq: number }>) => Math.max(...objects.filter(o => o.profile_id === child).map(o => o.seq));
+    const before = high((await VaultSession.delegated(teen, entry.grant.id, child, entry.profileKey).list(0)).objects);
     await teen.promote(entry);
+    expect(high((await teen.list(0)).objects)).toBeLessThan(before);
 
     // They are theirs now, in the teenager's own vault, under a key of the teenager's account.
     expect(await teen.loadProfiles()).toContainEqual({ id: child, name: 'Alex', born: '2008-01-05' }); // theirs: no longer a child in someone's care

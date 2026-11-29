@@ -20,6 +20,9 @@ export const NOT_REGISTERED: VatSettings = { registered: false, from: null, oss:
 
 export const EXEMPT_NOTE = 'Scutit de TVA conform art. 310 din Codul fiscal';
 export const NOT_TAXABLE_NOTE = 'Neimpozabil în România conform art. 278 alin. (5) lit. h) din Codul fiscal';
+/** The two mentions in English, for the page of a buyer who is not written to in Romanian. */
+export const EXEMPT_NOTE_EN = 'Exempt from VAT under art. 310 of the Romanian Fiscal Code';
+export const NOT_TAXABLE_NOTE_EN = 'Not taxable in Romania under art. 278 para. (5) lit. h) of the Romanian Fiscal Code';
 
 /**
  * The standard rate of each EU country on a service (a subscription to software has no reduced rate), by ISO country code (Greece is GR, not its VAT prefix EL). Read on 2026-11-19 from the Your Europe table as a
@@ -38,12 +41,25 @@ export interface VatTreatment {
   zeroVat: ZeroVat;
 }
 
-/** What an invoice dated `onDate` to a person in `country` carries. `exemptNote` words the art. 310 mention otherwise than the law's own, where the accountant asks for it. */
-export function vatTreatment(country: string, onDate: string, settings: VatSettings, options: { exemptNote?: string | undefined } = {}): VatTreatment {
+/** How the art. 310 mention is worded where it is not the law's own: the accountant's Romanian (`''` for no mention at all), and its English. */
+export interface ExemptWording { exemptNote?: string | undefined; exemptNoteEn?: string | undefined }
+
+/**
+ * The mention of a seller that is not registered for VAT, as the settings word it. The law's own words have the law's English beside them; an accountant's wording has the
+ * English the operator wrote for it, and with none the page for a buyer abroad carries the Romanian (never the law's English beside words that may say something else).
+ */
+export function exemptMention(options: ExemptWording = {}): ZeroVat {
+  if (options.exemptNote === '') return { category: 'O' };
+  const english = options.exemptNoteEn || (options.exemptNote === undefined || options.exemptNote === EXEMPT_NOTE ? EXEMPT_NOTE_EN : '');
+  return { category: 'O', note: options.exemptNote ?? EXEMPT_NOTE, ...(english ? { noteEn: english } : {}) };
+}
+
+/** What an invoice dated `onDate` to a person in `country` carries. `options` word the art. 310 mention otherwise than the law's own, where the accountant asks for it. */
+export function vatTreatment(country: string, onDate: string, settings: VatSettings, options: ExemptWording = {}): VatTreatment {
   const c = country.toUpperCase();
   const registered = settings.registered && (!settings.from || onDate >= settings.from);
-  const exempt: ZeroVat = { category: 'O', ...(options.exemptNote === undefined ? { note: EXEMPT_NOTE } : options.exemptNote ? { note: options.exemptNote } : {}) };
-  const notTaxable: ZeroVat = { category: 'O', note: NOT_TAXABLE_NOTE };
+  const exempt = exemptMention(options);
+  const notTaxable: ZeroVat = { category: 'O', note: NOT_TAXABLE_NOTE, noteEn: NOT_TAXABLE_NOTE_EN };
   if (!isEuCountry(c)) return { percent: 0, zeroVat: notTaxable };
   if (!registered) return { percent: 0, zeroVat: exempt };
   const home = EU_VAT_RATES.RO!;

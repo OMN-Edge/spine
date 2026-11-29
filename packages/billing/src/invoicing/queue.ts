@@ -1,5 +1,5 @@
 import { alert as alertOperator, log as logger, store as billingStore } from '../host.js';
-import type { Sale } from '../provider.js';
+import type { Sale, SaleReason } from '../provider.js';
 import type { InvoiceState, QueuedInvoice } from '../store.js';
 import { euMinorOf } from './threshold.js';
 import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice } from './issuer.js';
@@ -34,7 +34,7 @@ export interface InvoicingContext {
   /** Where the invoice's VAT is the buyer's own (the buyer's country and the company's registration), the percent to put on each line, by the day the invoice is dated (the day of the payment, never after today); absent, `config.vatPercent` stands. Spine's own e-Factura link decides it itself, when it makes the invoice. */
   vat?: VatFor;
   /** Told once when a document is made (an invoice, or a credit note for a refund), where the settings say the application tells the buyer; a failure is the host's to log, never the invoice's. */
-  made?: (document: { ref: string; userId: string | null; number: string; credit: boolean }) => Promise<void>;
+  made?: (document: { ref: string; issuerRef: string; userId: string | null; number: string; credit: boolean; reason: SaleReason | null; subscriptionId: string | null }) => Promise<void>;
   /** Told once when a document is made, with what it was made from (`draft`, for an invoice) or whose it reverses (`reverses`, the payment's reference, for a credit note) and the number the issuer gave it, so the host can keep the document as a person reads it. A failure is the host's to log, never the invoice's. */
   keep?: (document: { ref: string; credit: boolean; draft: InvoiceDraft | null; reverses: string | null; issued: IssuedInvoice }) => Promise<void>;
   now?: () => Date;
@@ -44,7 +44,7 @@ export interface InvoicingContext {
 export function draftOf(ref: string, sale: Sale, config: InvoicingSettings): InvoiceDraft {
   return {
     id: ref, paidAt: sale.paidAt, currency: sale.currency, buyer: sale.buyer, sendEmail: false,
-    lines: sale.lines.map(l => ({ name: l.name, amountMinor: l.amountMinor, quantity: l.quantity, vatPercent: config.vatPercent })),
+    lines: sale.lines.map(l => ({ ...l, vatPercent: config.vatPercent })),
   };
 }
 
@@ -113,7 +113,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, next_attempt_at: now().toISOString(), ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
     await store.metrics.bump('invoice_issued', now().toISOString().slice(0, 10));
     if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? ref.slice('storno:'.length) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: err instanceof Error ? err.message : String(err) }));
-    if (ctx.config.mail && ctx.made) await ctx.made({ ref, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref) }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
+    if (ctx.config.mail && ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
     if (next === 'done') return 'done';
     current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number };
   }

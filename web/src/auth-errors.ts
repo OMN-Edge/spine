@@ -26,6 +26,15 @@ function common(t: T, err: unknown): string | null {
 /** Asking for a link (sign-up, a new confirmation link, a reset link). */
 export const requestError = (t: T, err: unknown, fallback: string): string => common(t, err) ?? fallback;
 
+/**
+ * A refusal at sign-in that is a step not yet taken, not a mistake: the address not confirmed, the account not approved. Said as a notice,
+ * not in the red of an error, as the approval already was (T-14); null for a refusal that is an error.
+ */
+export function notYet(err: unknown): 'unverified' | 'waiting' | null {
+  const { code } = refusalOf(err);
+  return code === 'email_not_verified' ? 'unverified' : code === 'awaiting_approval' ? 'waiting' : null;
+}
+
 /** Signing in. `step` is where the person is: the server's 400 and 401 mean a different thing at each. */
 export function signInError(t: T, err: unknown, step: 'password' | 'code' | 'passkey'): string {
   const { status, code } = refusalOf(err);

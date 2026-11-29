@@ -1,12 +1,13 @@
 import CompanyLine from '../components/CompanyLine';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { inputClass, Notice, secondaryButtonClass } from '../components/AuthCard';
 import TwoFactor from '../components/TwoFactor';
 import Sessions from '../components/Sessions';
 import YourData from '../components/YourData';
+import PeopleCard from '../components/PeopleCard';
+import InviteCard from '../components/InviteCard';
 import PlanCard from '../components/PlanCard';
 import AdministrationCard from '../components/AdministrationCard';
 import SeatsCard from '../components/SeatsCard';
@@ -54,25 +55,23 @@ export default function Account() {
   const heading = 'text-xs font-medium uppercase tracking-wide text-gray-500 mt-10 scroll-mt-6';
 
   return (
-    <div className="max-w-4xl mx-auto lg:grid lg:grid-cols-[11rem_minmax(0,28rem)] lg:gap-10 lg:justify-center">
+    <div className="max-w-4xl mx-auto lg:grid lg:grid-cols-[11rem_minmax(0,42rem)] lg:gap-10 lg:justify-center">
       <nav aria-label={t('Account')} className="hidden lg:block">
         <ul className="sticky top-6 space-y-1 text-sm">
           {groups.map(g => <li key={g.id}><a href={`#${g.id}`} className="block rounded-lg px-3 py-1.5 text-gray-600 hover:bg-white hover:text-gray-900">{g.label}</a></li>)}
         </ul>
       </nav>
 
-      <div className="max-w-md mx-auto w-full lg:max-w-none">
+      <div className="max-w-2xl mx-auto w-full lg:max-w-none">
         <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Account')}</h1>
         <p className="text-sm text-gray-500 mb-6">{email}</p>
 
         <h2 id="plan" className={`${heading} !mt-0`}>{t('Plan and people')}</h2>
         <PlanCard />
+        {/* The seats of a shared plan come before the invitation of a friend: the two are different links, and a family's is the one meant for its own. */}
         <SeatsCard />
-        <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
-          <h3 className="font-medium text-gray-900 mb-1">{t('People')}</h3>
-          <p className="text-sm text-gray-500 mb-3">{t('Keep the records of someone you look after, such as a child or a parent, apart from your own.')}</p>
-          <Link to="/profiles" className="text-sm text-brand-600 hover:underline">{t('See and add people')}</Link>
-        </section>
+        <InviteCard />
+        <PeopleCard />
         <AccountLanguage />
 
         <h2 id="security" className={heading}>{t('Sign-in and security')}</h2>

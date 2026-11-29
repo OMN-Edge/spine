@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
-import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, ChangePreview, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, WebhookRead } from '../provider.js';
+import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, ChangePreview, RetryOutcome, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, SaleLine, SaleReason, WebhookRead } from '../provider.js';
 
 /** The API version every request asks for, so a change Stripe makes later cannot change what this code reads. A webhook endpoint pins its own (set it to this one). */
 export const STRIPE_VERSION = '2026-10-28.endive';
@@ -48,8 +48,8 @@ function parseEvent(rawBody: string): StripeEvent | null {
 /** What an invoice's line says Stripe wrote for a subscription ("1 × Spine Premium (at €4.99 / month)", or a change of plan's "Remaining time on Spine Family after …"), as the plain product name a checkout's line gives. */
 function invoiceLineName(description: unknown): unknown {
   if (typeof description !== 'string') return description;
-  // A change of plan's lines are "Remaining time on Spine Family after 22 Nov 2026" and "Unused time on Spine Premium after …": the plan is the name.
-  const prorated = /^(?:Remaining|Unused) time on (.+?) after .+$/.exec(description.trim());
+  // A change of plan's lines are "Remaining time on Spine Family after 22 Nov 2026" and "Unused time on Spine Premium (with 20.0% off) after …": the plan is the name.
+  const prorated = /^(?:Remaining|Unused) time on (.+?)(?: \(with [^)]*\))? after .+$/.exec(description.trim());
   if (prorated) return prorated[1];
   return description.replace(/^\d+\s*[×x]\s*/, '').replace(/\s*\(at [^)]*\)\s*$/, '').trim() || description;
 }
@@ -78,9 +78,30 @@ function codeOf(promo: Record<string, unknown>): DiscountCode | null {
   };
 }
 
+/** The address a paid checkout returns to, with the session's id as `ref` (Stripe's template, which must reach it unencoded). */
+const withSessionRef = (url: string): string => `${url}${url.includes('?') ? '&' : '?'}ref={CHECKOUT_SESSION_ID}`;
 /** An id that may come bare or expanded into the object it names. */
 const idOf = (v: unknown): string | null => str(v) ?? (v && typeof v === 'object' ? str((v as { id?: unknown }).id) : null);
 const isoOfUnix = (v: unknown): string | null => (typeof v === 'number' && Number.isFinite(v) ? new Date(v * 1000).toISOString() : null);
+/** The time a line pays for, from the two instants Stripe gives; null where either is missing or they are the same (a thing bought once has no period). */
+function periodOf(start: unknown, end: unknown): { from: string; to: string } | null {
+  const from = isoOfUnix(start);
+  const to = isoOfUnix(end);
+  return from && to && to > from ? { from, to } : null;
+}
+/**
+ * What names the discount of a payment: the code the buyer typed and its percent, from the session's or the invoice's `discounts` with the promotion code and its coupon expanded.
+ * Nothing where there is not exactly one discount (two cannot be told apart on a line), and no percent for a coupon that is gone or takes an amount off.
+ */
+function discountName(discounts: unknown): { code?: string; percent?: number } {
+  if (!Array.isArray(discounts) || discounts.length !== 1 || !discounts[0] || typeof discounts[0] !== 'object') return {};
+  const d = discounts[0] as Record<string, unknown>;
+  const promo = d.promotion_code && typeof d.promotion_code === 'object' ? (d.promotion_code as Record<string, unknown>) : null;
+  const coupon = [(promo?.promotion as { coupon?: unknown } | undefined)?.coupon, promo?.coupon, d.coupon].find(c => !!c && typeof c === 'object') as Record<string, unknown> | undefined;
+  const code = str(promo?.code);
+  const percent = typeof coupon?.percent_off === 'number' && coupon.percent_off > 0 ? coupon.percent_off : null;
+  return { ...(code ? { code } : {}), ...(percent ? { percent } : {}) };
+}
 /** The user Spine put in the purchase: a bounded string, as for any provider. */
 const userId = (v: unknown): string | null => { const id = str(v); return id && id.length <= 64 ? id : null; };
 
@@ -203,9 +224,10 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       }
       if (event.type === 'invoice.paid') return { ok: true, event: renewalEvent(event) };
       if (event.type === 'charge.refunded') return { ok: true, event: await refundEvent(event) };
-      if (event.type === 'checkout.session.completed') {
+      // A session paid by a delayed method (a bank debit) completes without the money, and `async_payment_succeeded` brings it later: the same
+      // session, applied by its id once, whichever of the two arrives paid.
+      if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
         const s = event.data.object;
-        // A session paid later (a delayed method) completes without the money; its own event follows.
         if (s.payment_status !== 'paid' && s.payment_status !== 'no_payment_required') return { ok: true, event: { kind: 'ignored', id: event.id } };
         const sessionId = str(s.id);
         if (!sessionId) return { ok: false, status: 400, error: 'not an event' };
@@ -232,12 +254,20 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
         'line_items[0][quantity]': '1',
         client_reference_id: user,
         // Paid: Spine's page that waits for this payment to be confirmed and says what it gave; left without paying: back where the plans are chosen.
-        success_url: presentation.returnUrl('done', addon ?? 'plan'),
+        // Stripe writes the session's id in place of the braces, so that page can find this payment's invoice among the account's.
+        success_url: withSessionRef(presentation.returnUrl('done', addon ?? 'plan')),
         cancel_url: presentation.returnUrl('back'),
+        // The price the application named is the one charged: Stripe's page does not offer the buyer's local currency at its own rate, whatever the dashboard says.
+        'adaptive_pricing[enabled]': 'false',
       };
       // Without the billing details (a Stripe account that does not issue invoices through Spine) the page asks for the address; with them the customer holds it.
       if (!buyer?.hasDetails) params.billing_address_collection = 'required';
-      if (addon) { params['metadata[user_id]'] = user; params['metadata[addon]'] = addon; } else params['subscription_data[metadata][user_id]'] = user;
+      if (addon) { params['metadata[user_id]'] = user; params['metadata[addon]'] = addon; } else {
+        params['subscription_data[metadata][user_id]'] = user;
+        // Stripe's flexible billing mode (its default at the pinned API version, said here so it never depends on a default): it can pause a subscription whose payment
+        // failed at every retry and resume it once paid, which the operator's failed-payment setting asks for (docs/billing.md).
+        params['subscription_data[billing_mode][type]'] = 'flexible';
+      }
       // Where the operator is the seller, the buyer asks for the service to start at once and is told that this ends the right of withdrawal once it is fully provided (EU
       // consumer law for digital services): a box that has to be ticked, with these words in the buyer's language. Stripe keeps the answer with the session.
       const words = presentation.checkoutWords(buyer?.language);
@@ -304,8 +334,9 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       const session = ref.startsWith('cs_');
       if (!session && !ref.startsWith('in_')) throw new Error('not a payment the provider knows');
       const out = session
-        ? await call('GET', `/v1/checkout/sessions/${encodeURIComponent(ref)}`, { 'expand[0]': 'line_items' })
-        : await call('GET', `/v1/invoices/${encodeURIComponent(ref)}`);
+        // Beside the lines: the subscription, for the period the payment is for, and the discount's code and coupon, which name a discount on the invoice.
+        ? await call('GET', `/v1/checkout/sessions/${encodeURIComponent(ref)}`, { 'expand[0]': 'line_items', 'expand[1]': 'subscription', 'expand[2]': 'discounts.promotion_code.promotion.coupon' })
+        : await call('GET', `/v1/invoices/${encodeURIComponent(ref)}`, { 'expand[0]': 'discounts.promotion_code.promotion.coupon' });
       const checkoutDetails = (session ? out.customer_details : { name: out.customer_name, email: out.customer_email, address: out.customer_address, tax_ids: out.customer_tax_ids }) as
         { name?: unknown; email?: unknown; address?: Record<string, unknown> | null; tax_ids?: Array<{ value?: unknown }> | null } | null | undefined;
       // The buyer is the customer record when the account gave its billing details (what the invoice needs, county included, as the app collected it); the page's own
@@ -322,32 +353,49 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       const country = str(details?.address?.country);
       const currency = str(out.currency);
       if (!name || !email || !country || !currency) throw new Error('a payment the provider returned has no buyer or currency to invoice');
-      const raw = session
-        ? ((out.line_items as { data?: Array<{ description?: unknown; amount_total?: unknown; quantity?: unknown }> } | undefined)?.data ?? []).map(l => ({ name: l.description, amount: l.amount_total, quantity: l.quantity }))
-        // A line's `amount` on an invoice is before its discounts, which are listed beside it (`discount_amounts`): the invoice is for what was paid, so they are taken off.
-        : ((out.lines as { data?: Array<{ description?: unknown; amount?: unknown; quantity?: unknown; discount_amounts?: Array<{ amount?: unknown }> | null }> } | undefined)?.data ?? []).map(l => ({
-          name: invoiceLineName(l.description), quantity: l.quantity,
-          amount: typeof l.amount === 'number' ? l.amount - (l.discount_amounts ?? []).reduce((sum, d) => sum + (typeof d.amount === 'number' ? d.amount : 0), 0) : l.amount,
-        }));
-      const listed = raw.flatMap(l => (str(l.name) && typeof l.amount === 'number' && l.amount > 0 ? [{ name: str(l.name)!, amountMinor: l.amount, quantity: typeof l.quantity === 'number' && l.quantity >= 1 ? l.quantity : 1 }] : []));
+      // A line is what was charged for it, and beside it what was taken off (a session's line has `amount_discount`, an invoice's lists `discount_amounts` and its `amount` is
+      // before them) and the time it pays for (the subscription's current period for a session, the line's own on an invoice).
+      const sub = (session && out.subscription && typeof out.subscription === 'object' ? out.subscription : null) as { items?: { data?: Array<{ current_period_start?: unknown; current_period_end?: unknown }> }; current_period_start?: unknown; current_period_end?: unknown } | null;
+      const subPeriod = sub ? periodOf(sub.items?.data?.[0]?.current_period_start ?? sub.current_period_start, sub.items?.data?.[0]?.current_period_end ?? sub.current_period_end) : null;
+      type RawLine = { name: unknown; described: unknown; amount: unknown; quantity: unknown; off: number; period: { from: string; to: string } | null };
+      const raw: RawLine[] = session
+        ? ((out.line_items as { data?: Array<{ description?: unknown; amount_total?: unknown; amount_discount?: unknown; quantity?: unknown }> } | undefined)?.data ?? []).map(l => ({
+          name: l.description, described: l.description, amount: l.amount_total, quantity: l.quantity, off: typeof l.amount_discount === 'number' && l.amount_discount > 0 ? l.amount_discount : 0, period: subPeriod,
+        }))
+        : ((out.lines as { data?: Array<{ description?: unknown; amount?: unknown; quantity?: unknown; discount_amounts?: Array<{ amount?: unknown }> | null; period?: { start?: unknown; end?: unknown } | null }> } | undefined)?.data ?? []).map(l => {
+          const off = (l.discount_amounts ?? []).reduce((sum, d) => sum + (typeof d.amount === 'number' ? d.amount : 0), 0);
+          return { name: invoiceLineName(l.description), described: l.description, quantity: l.quantity, amount: typeof l.amount === 'number' ? l.amount - off : l.amount, off: off > 0 ? off : 0, period: periodOf(l.period?.start, l.period?.end) };
+        });
+      const named = discountName(out.discounts);
+      const listed: SaleLine[] = raw.flatMap(l => (str(l.name) && typeof l.amount === 'number' && l.amount > 0 ? [{
+        name: str(l.name)!, amountMinor: l.amount, quantity: typeof l.quantity === 'number' && l.quantity >= 1 ? l.quantity : 1,
+        ...(l.off > 0 ? { discount: { amountMinor: l.off, ...named } } : {}), ...(l.period ? { period: l.period } : {}),
+      }] : []));
       // A change of plan charged now (a proration) is a line for the rest of the period on the new price and a credit for what was left of the old: the
-      // invoice is for what was paid, so it is one line, named for the new plan, of the amount the buyer paid, never the new price in full.
-      const credited = raw.some(l => typeof l.amount === 'number' && l.amount < 0);
+      // invoice is for what was paid, so it is one line, named for the new plan, of the amount the buyer paid, never the new price in full. It says which
+      // plan was left (the credit's, read from "Unused time on …") and the time the payment is for.
+      const credits = raw.filter(l => typeof l.amount === 'number' && l.amount < 0);
+      const credited = credits.length > 0;
+      const left = credits.map(l => (typeof l.described === 'string' && /^Unused time on /.test(l.described.trim()) ? str(l.name) : null)).find(Boolean) ?? null;
       const paid = typeof out.amount_paid === 'number' ? out.amount_paid : typeof out.total === 'number' ? out.total : 0;
       // A discount on the whole invoice rather than on its lines, or anything else that makes the lines add up to another amount than was paid, is treated as a change
       // of plan is: one line, of what was paid. An invoice never says another amount than the payment.
       const adds = listed.reduce((sum, l) => sum + l.amountMinor, 0) === paid;
-      const lines = !session && (credited || (paid > 0 && !adds))
-        ? (paid > 0 && listed.length > 0 ? [{ name: [...listed].sort((x, y) => y.amountMinor - x.amountMinor)[0]!.name, amountMinor: paid, quantity: 1 }] : [])
+      const largest = [...listed].sort((x, y) => y.amountMinor - x.amountMinor)[0];
+      const lines: SaleLine[] = !session && (credited || (paid > 0 && !adds))
+        ? (paid > 0 && largest ? [{ name: largest.name, amountMinor: paid, quantity: 1, ...(largest.period ? { period: largest.period } : {}), ...(credited && left && left !== largest.name ? { replaces: left } : {}) }] : [])
         : listed;
       if (lines.length === 0) throw new Error('a payment the provider returned has nothing to invoice');
       const paidAt = isoOfUnix(session ? out.created : (out.status_transitions as { paid_at?: unknown } | undefined)?.paid_at) ?? isoOfUnix(out.created) ?? new Date().toISOString();
       const taxId = str(heldMeta.tax_id) ?? str(details?.tax_ids?.[0]?.value);
       const sector = str(heldMeta.sector);
       const address = [str(details?.address?.line1), str(details?.address?.line2)].filter(Boolean).join(', ');
+      // A session is the first payment of a plan or a thing bought once; an invoice of Stripe's own is a later period, or a change of plan charged at once.
+      const reason: SaleReason = session ? (out.mode === 'payment' ? 'once' : 'purchase') : out.billing_reason === 'subscription_update' ? 'change' : out.billing_reason === 'subscription_cycle' ? 'renewal' : 'purchase';
       return {
-        paidAt, currency: currency.toUpperCase(), lines,
-        buyer: { name, email, country: country.toUpperCase(), ...(str(details?.address?.city) ? { city: str(details?.address?.city)! } : {}), ...(str(details?.address?.state) ? { region: str(details?.address?.state)! } : {}), ...(sector ? { sector } : {}), ...(address ? { address } : {}), ...(taxId ? { taxId } : {}) },
+        paidAt, currency: currency.toUpperCase(), lines, reason,
+        subscriptionId: idOf(out.subscription) ?? idOf((out.parent as { subscription_details?: { subscription?: unknown } } | null | undefined)?.subscription_details?.subscription) ?? null,
+        buyer: { name, email, country: country.toUpperCase(), ...(str(details?.address?.city) ? { city: str(details?.address?.city)! } : {}), ...(str(details?.address?.state) ? { region: str(details?.address?.state)! } : {}), ...(sector ? { sector } : {}), ...(address ? { address } : {}), ...(str(details?.address?.postal_code) ? { postalCode: str(details?.address?.postal_code)! } : {}), ...(taxId ? { taxId } : {}) },
       };
     },
 
@@ -376,6 +424,33 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       const last = ((invoices.data as Array<{ amount_paid?: unknown; currency?: unknown }> | undefined) ?? [])[0];
       const currency = str(last?.currency)?.toUpperCase();
       return typeof last?.amount_paid === 'number' && last.amount_paid > 0 && currency ? { amountMinor: last.amount_paid, currency } : null;
+    },
+
+    /** The invoice Stripe would make for the subscription's next period, asked for and never made: what it will charge, whatever price and discount the subscription holds. */
+    async nextPayment(subscriptionId: string): Promise<{ amountMinor: number; currency: string; at: string | null } | null> {
+      // A subscription that is ending has no invoice to come, which Stripe says as an error of its own.
+      const preview = await call('POST', '/v1/invoices/create_preview', { subscription: subscriptionId }).catch(err => { if (/\(invoice_upcoming_none\)/.test(String(err))) return null; throw err; });
+      const currency = str(preview?.currency)?.toUpperCase();
+      // The preview's `period_end` is the end of the period that is running: the day the next one is paid for.
+      return preview && typeof preview.amount_due === 'number' && preview.amount_due >= 0 && currency ? { amountMinor: preview.amount_due, currency, at: isoOfUnix(preview.period_end) ?? null } : null;
+    },
+
+    /** The subscription's latest invoice, if it is still owed (`open`), paid now with the payment method the customer has; Stripe's own retries go on as before if it is refused. */
+    async retryPayment(subscriptionId: string, key: string): Promise<RetryOutcome> {
+      const sub = await call('GET', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { 'expand[0]': 'latest_invoice' });
+      const invoice = sub.latest_invoice as { id?: unknown; status?: unknown; hosted_invoice_url?: unknown } | null | undefined;
+      const id = str(invoice?.id);
+      if (!id || invoice?.status !== 'open') return { status: 'nothing' };
+      try {
+        const paid = await call('POST', `/v1/invoices/${encodeURIComponent(id)}/pay`, {}, key);
+        return paid.status === 'paid' ? { status: 'paid' } : { status: 'declined', reason: null };
+      } catch (err) {
+        const code = /\(([a-z0-9_]+)\)/.exec(String(err))?.[1] ?? null;
+        const url = str(invoice?.hosted_invoice_url);
+        if (code === 'invoice_payment_intent_requires_action' && url?.startsWith('https://')) return { status: 'confirm', url };
+        if (String(err).includes('answered 402')) return { status: 'declined', reason: code };
+        throw err;
+      }
     },
 
     /**

@@ -2,9 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import { logger } from 'spine-core/logger.js';
-import { COUNTS, FOUNDING_LIMIT, isUpgrade, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count, type PaidPlan } from 'spine-core/billing/plans.js';
+import { COUNTS, FOUNDING_LIMIT, PAST_DUE_GRACE_DAYS, isUpgrade, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count, type PaidPlan } from 'spine-core/billing/plans.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { loadPrices } from '../billing/catalog.js';
+import { renewalOf } from '../billing/renewal.js';
 import { billingProvider, MANAGE_ACTIONS, type Buyer, type ManageAction } from '../billing/provider.js';
 import { applyProviderEvent, type Outcome } from 'spine-billing/events.js';
 import { plansFor } from '../plans/mapping.js';
@@ -18,6 +19,7 @@ import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
 import { contextFromSettings, efacturaFromSettings, invoiceNewPayment, reverseRefunded } from '../billing/invoicing/queue.js';
 import { linkIsValid, signedLink } from 'spine-anaf/index.js';
 import { ownPdf, pdfKeyOf } from '../billing/invoicing/own-pdf.js';
+import { invoiceSummary } from '../billing/invoicing/summary.js';
 import { PDF_PATH } from 'spine-billing/invoicing/efactura.js';
 import { alertOperator } from '../billing/invoicing/alert.js';
 import { withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
@@ -42,6 +44,12 @@ async function buyerOf(userId: string): Promise<Buyer | undefined> {
   const [user, sub, held] = await Promise.all([store.users.findById(userId), store.billing.get(userId), store.billing.customerOf(userId)]);
   // The customer the account gave its billing details as, else the one a subscription already has (which holds none).
   return user ? { customerId: held ?? sub?.customer_id ?? null, email: user.email, language: user.language, hasDetails: held !== null } : undefined;
+}
+
+/** The day a plan whose payment is failing stops giving what it gives, unless the payment goes through first: the grace after the period's end (`subscriptionEntitles`). */
+function stopsAt(sub: { status: string; current_period_end: string | null }): string | null {
+  if (sub.status !== 'past_due' || !sub.current_period_end) return null;
+  return new Date(Date.parse(sub.current_period_end) + PAST_DUE_GRACE_DAYS * 86_400_000).toISOString();
 }
 
 /** The days a buyer has to withdraw from a purchase (EU consumer law, for a digital service). */
@@ -127,15 +135,19 @@ export async function billingRoutes(app: FastifyInstance) {
       pooled ? store.family.pool(standing.holder, now.toISOString()) : Promise.resolve(null),
       linkUse('views'), linkUse('egress'),
     ]);
+    // What the next payment will be, as the provider says it (`billing/renewal.ts`): the page names the sum beside the day.
+    const renewal = sub && subscriptionEntitles(sub, now) ? await renewalOf(config, sub) : null;
     return reply.header('Cache-Control', 'no-store').send({
       enabled: true,
       plan: e.plan,
       seat: standing.seat,
       trial_ends_at: e.plan === 'trial' ? trialEnd(user) : null,
       subscription: sub && subscriptionEntitles(sub, now)
-        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? sub.current_period_end : null, renews_at: sub.cancel_scheduled ? null : sub.current_period_end, provider: sub.provider }
+        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? sub.current_period_end : null, renews_at: sub.cancel_scheduled ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
         : null,
       can_manage: !!sub?.customer_id && sub.provider === config.provider,
+      // A plan paused by the payment provider after its payment failed at every retry: nothing is given until it is paid, and paying resumes it.
+      paused: !!sub && sub.status === 'paused' && sub.provider === config.provider && !!sub.subscription_id,
       // Whether a purchase asks for the billing details first (the operator issues the invoices).
       billing_details: needsDetails(config),
       // Whether to offer withdrawing from the purchase (the fourteen days), and until when.
@@ -225,7 +237,7 @@ export async function billingRoutes(app: FastifyInstance) {
     await store.metrics.bump('withdrawal_requested', day());
     // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
     const mailer = getMailer();
-    if (mailer.enabled) await mailer.send(withdrawalReceivedMail({ email: user.email, language: user.language }, at)).catch(err => logger.warn('the withdrawal confirmation could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
+    if (mailer.enabled) await mailer.send(withdrawalReceivedMail({ email: user.email, language: user.language, time_zone: user.time_zone }, at)).catch(err => logger.warn('the withdrawal confirmation could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
     await alertOperator('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${at.slice(0, 10)}.`, 'Decide within 14 days: refund (and end the plan) or decline, on /admin.']);
     return reply.send({ ok: true, requested_at: at });
   });
@@ -236,9 +248,14 @@ export async function billingRoutes(app: FastifyInstance) {
     const paging = pagingOf(req.query, 20);
     if (!config.enabled || !needsDetails(config)) return reply.send({ invoices: [], ...pageInfo(paging, 0) });
     const [rows, total] = await Promise.all([getAccountsStore().billing.invoicesMadeOf(req.userId, paging.limit, paging.offset), getAccountsStore().billing.invoicesMadeCountOf(req.userId)]);
+    // What each is for and its total, from the document kept for it; neither where none is kept.
+    const said = await Promise.all(rows.map(r => invoiceSummary(r)));
     return reply.header('Cache-Control', 'no-store').send({
       ...pageInfo(paging, total),
-      invoices: rows.map(r => ({ ref: r.ref, number: r.series ? `${r.series}-${r.number}` : r.number, at: r.created_at, credit_note: r.ref.startsWith('storno:') })),
+      invoices: rows.map((r, i) => ({
+        ref: r.ref, number: r.series ? `${r.series}-${r.number}` : r.number, at: r.created_at, credit_note: r.ref.startsWith('storno:'),
+        what: said[i]?.what ?? null, total_minor: said[i]?.totalMinor ?? null, currency: said[i]?.currency ?? null,
+      })),
     });
   });
   app.post<{ Body: { ref?: unknown } }>('/api/billing/invoices/pdf', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
@@ -431,6 +448,22 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   // The provider's page for the card, invoices, switching and cancelling, opened where the person asked: the overview, or straight to cancelling or to the card. Spine holds none of that.
+  // A payment that failed, charged again now to the payment method the account has (after changing the card, the buyer need not wait for the provider's next try).
+  app.post('/api/billing/retry', { preHandler: requireAuth, config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } }, async (req, reply) => {
+    const config = loadBillingConfig();
+    if (!config.enabled) return reply.status(404).send({ error: 'this instance has no plans' });
+    const sub = await getAccountsStore().billing.get(req.userId);
+    if (!sub?.subscription_id || sub.provider !== config.provider || (sub.status !== 'past_due' && sub.status !== 'paused')) return reply.status(409).send({ error: 'no payment is owed', code: 'nothing_owed' });
+    try {
+      const outcome = await billingProvider(config).retryPayment(sub.subscription_id, `retry:${sub.subscription_id}:${randomUUID()}`);
+      logger.info('a failed payment was tried again', { event: 'payment_retry', outcome: outcome.status });
+      return reply.send(outcome);
+    } catch (err) {
+      logger.warn('a failed payment could not be tried again', { reason: err instanceof Error ? err.message : String(err) });
+      return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
+    }
+  });
+
   app.post<{ Body: { action?: unknown } | null }>('/api/billing/portal', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const config = loadBillingConfig();
     if (!config.enabled) return reply.status(404).send({ error: 'this instance has no plans' });

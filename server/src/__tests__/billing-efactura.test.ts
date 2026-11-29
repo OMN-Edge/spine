@@ -389,7 +389,7 @@ describe('Spine’s own e-Factura link', () => {
   });
 
   describe('the queue', () => {
-    const SALE: Sale = { paidAt: '2026-11-16T09:00:00.000Z', currency: 'EUR', buyer: { name: 'Ion Popescu', email: 'ion@spine.test', country: 'RO', city: 'Cluj-Napoca', region: 'CJ', address: 'Str. Mare 5' }, lines: [{ name: 'Spine Premium', amountMinor: 1190, quantity: 1 }] };
+    const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-16T09:00:00.000Z', currency: 'EUR', buyer: { name: 'Ion Popescu', email: 'ion@spine.test', country: 'RO', city: 'Cluj-Napoca', region: 'CJ', address: 'Str. Mare 5' }, lines: [{ name: 'Spine Premium', amountMinor: 1190, quantity: 1 }] };
     it('takes a payment to an invoice with Spine’s own issuer, and a refund to its credit note, each sent to ANAF and decided', async () => {
       const authorise = anaf({ '/token': [tokenAnswer(days(90), days(365))] });
       const link = new AnafLink(settings(authorise.fetcher), store());
@@ -549,6 +549,15 @@ describe('Spine’s own e-Factura link', () => {
       expect(note()).toBe('Scutit de TVA conform art. 310 din Codul fiscal');
       expect(note({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA' })).toBe('Scutit de TVA');
       expect(note({ SPINE_INVOICING_VAT_NOTE: 'off' })).toBeUndefined();
+      // The English beside it, for the page of a buyer abroad: the law's with the law's Romanian, the operator's with the operator's, and none the operator did not write.
+      const english = (over: Record<string, string | undefined> = {}) => {
+        const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
+        const config = loadInvoicingConfig(loadBillingConfig(env), env);
+        return config.enabled && config.issuer === 'spine' ? config.direct.zeroVat.noteEn : 'not spine';
+      };
+      expect(english()).toBe('Exempt from VAT under art. 310 of the Romanian Fiscal Code');
+      expect(english({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA' })).toBeUndefined();
+      expect(english({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA', SPINE_INVOICING_VAT_NOTE_EN: 'Exempt from VAT' })).toBe('Exempt from VAT');
     });
 
     it('are read whole, with the sealing key checked before the process starts', () => {

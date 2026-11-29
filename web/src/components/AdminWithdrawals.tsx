@@ -8,8 +8,9 @@ import Pager, { usePage } from './Pager';
 type Row = Awaited<ReturnType<typeof api.admin.withdrawals>>['requests'][number];
 
 /**
- * The buyers who asked to withdraw from a purchase (the fourteen days), for the operator to decide: refund in full or an amount, which also ends the plan, or decline with
- * a reason the buyer is told. Only an administrator's buttons work; a refusal is shown as the server words it. A request that could not be done at the payment provider stays here to be tried again.
+ * The buyers who asked to withdraw from a purchase (the fourteen days), for the operator to pay back: what the days not yet run are worth (the suggestion), all of it, or an
+ * amount, each of which also ends the plan. A withdrawal within the fourteen days is not refused (`docs/legal/refunds.md`). Only an administrator's buttons work; a refusal is
+ * shown as the server words it. A request that could not be done at the payment provider stays here to be tried again.
  */
 export default function AdminWithdrawals() {
   const { t, tn } = useI18n();
@@ -17,15 +18,14 @@ export default function AdminWithdrawals() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
   const [amounts, setAmounts] = useState<Record<string, string>>({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [paging, setPaging] = useState({ total: 0, limit: 25 });
   const [page, setPage] = usePage();
   const load = useCallback(() => { api.admin.withdrawals(page).then(r => { setRows(r.requests); setPaging({ total: r.total, limit: r.limit }); }).catch(() => setError(t('Could not load the withdrawal requests.'))); }, [t, page]);
   useEffect(load, [load]);
 
-  const decide = async (id: string, action: 'refund' | 'decline', extra: { amount?: number; note?: string } = {}) => {
+  const decide = async (id: string, extra: { amount?: number } = {}) => {
     setError('');
-    try { await api.admin.decideWithdrawal(id, action, extra); load(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not decide the request')); }
+    try { await api.admin.decideWithdrawal(id, extra); load(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not decide the request')); }
   };
   if (rows === null && !error) return null;
   return (
@@ -52,22 +52,15 @@ export default function AdminWithdrawals() {
                 const money = (minor: number) => format.money(minor, sg.currency);
                 return (
                   <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
-                    <span>{sg.basis === 'unused'
-                      ? t('Suggested: pay back {amount}, the whole payment, as nothing was used.', { amount: money(sg.refundMinor) })
-                      : t('Suggested: pay back {amount} and keep {kept}, for {days} of {period} days.', { amount: money(sg.refundMinor), kept: money(sg.keptMinor), days: sg.days, period: sg.periodDays })}</span>
-                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, 'refund', { amount: sg.refundMinor / 100 })} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Pay back the suggested amount and end the plan')}</button>}
+                    <span>{t('Suggested: pay back {amount} and keep {kept}, for {days} of {period} days.', { amount: money(sg.refundMinor), kept: money(sg.keptMinor), days: sg.days, period: sg.periodDays })}</span>
+                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, { amount: sg.refundMinor / 100 })} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Pay back the suggested amount and end the plan')}</button>}
                   </div>
                 );
               })()}
               <div className="flex flex-wrap items-center gap-2">
-                {/* With nothing used the suggestion is the whole payment, which this button would pay back too. */}
-                {row.suggested?.basis !== 'unused' && <button type="button" onClick={() => void decide(row.id, 'refund')} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Refund in full and end the plan')}</button>}
+                <button type="button" onClick={() => void decide(row.id)} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Refund in full and end the plan')}</button>
                 <input aria-label={t('Amount')} inputMode="decimal" placeholder={t('Amount')} value={amounts[row.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [row.id]: e.target.value }))} className="w-24 rounded border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
-                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, 'refund', { amount })} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input aria-label={t('Reason for declining (the buyer is told)')} placeholder={t('Reason for declining (the buyer is told)')} value={reasons[row.id] ?? ''} onChange={e => setReasons(r => ({ ...r, [row.id]: e.target.value }))} className="flex-1 min-w-[12rem] rounded border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
-                <button type="button" onClick={() => void decide(row.id, 'decline', reasons[row.id]?.trim() ? { note: reasons[row.id]!.trim() } : {})} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Decline')}</button>
+                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, { amount })} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
               </div>
             </li>
           );

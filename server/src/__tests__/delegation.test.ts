@@ -47,8 +47,7 @@ describe('letting another account into a profile', () => {
   const complete = async (who: string, grant: string, key: string, ownerCookie = owner) => {
     const done = await call('PUT', `/api/delegations/${grant}/key`, who, { wrapped_key: key, ...BINDING });
     if (done.statusCode !== 200) return done;
-    expect((await call('PUT', `/api/delegations/${grant}/pin`, ownerCookie, { pin: K('n') })).statusCode).toBe(200);
-    expect((await call('POST', `/api/delegations/${grant}/state`, ownerCookie, { state: 'active' })).statusCode).toBe(200);
+    expect((await call('PUT', `/api/delegations/${grant}/pin`, ownerCookie, { pin: K('n'), activate: true })).statusCode).toBe(200);
     return done;
   };
   const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, who: string, payload?: unknown) => app.inject({ method, url, headers: { cookie: who }, payload: payload as object | undefined });
@@ -64,6 +63,54 @@ describe('letting another account into a profile', () => {
     expect((await call('GET', '/api/delegations', guest)).json().invites).toEqual([]);
     // Someone who is not the owner cannot make an invitation for the owner's profile.
     expect((await invite('guardian', 'j'.repeat(43), PROOF, guest)).statusCode).toBe(404);
+  });
+
+  it('carries a sealed note that whoever holds the code reads before signing in, and nobody else, and the grant keeps it', async () => {
+    const id = 'n'.repeat(43);
+    const proof = 'r'.repeat(43);
+    const note = K('s').slice(0, 80);
+    expect((await call('POST', '/api/delegations/invites', owner, { id, profile_id: PROFILE, role: 'viewer', wrapped: WRAPPED, proof_hash: hex(proof), owner_blob: K('o'), note: 'not sealed!' })).statusCode).toBe(400);
+    expect((await call('POST', '/api/delegations/invites', owner, { id, profile_id: PROFILE, role: 'viewer', wrapped: WRAPPED, proof_hash: hex(proof), owner_blob: K('o'), note })).statusCode).toBe(201);
+    const signedOut = (p: string) => app.inject({ method: 'POST', url: '/api/delegations/invites/note', payload: { id, proof: p } });
+    const seen = await signedOut(proof);
+    expect(seen.statusCode).toBe(200);
+    // What it allows and the sealed note; not who sent it, which only someone signed in sees.
+    expect(seen.json()).toEqual({ role: 'viewer', expires_at: expect.any(String), note });
+    expect(seen.body).not.toContain('owner@spine.test');
+    expect((await signedOut('q'.repeat(43))).statusCode).toBe(404);
+    expect((await call('POST', '/api/delegations/invites/preview', guest, { id, proof })).json()).toMatchObject({ owner_email: 'owner@spine.test', note });
+    // The owner's list of waiting invitations carries it, with the blob the owner's devices open it with.
+    expect((await call('GET', '/api/delegations', owner)).json().invites.find((i: { id: string }) => i.id === id)).toMatchObject({ note, owner_blob: K('o') });
+    // Claimed, the note stays with the grant, for the owner to name who they let in; the link then shows nothing.
+    const claimed = await call('POST', '/api/delegations/claim', guest, { id, proof });
+    expect((await call('GET', '/api/delegations', owner)).json().owned.find((g: { id: string }) => g.id === claimed.json().grant.id)).toMatchObject({ note, owner_blob: K('o') });
+    expect((await signedOut(proof)).statusCode).toBe(404);
+    // The one let in is told, by mail and under subjects of their own, when their access starts, is paused, is back and ends.
+    const grant = claimed.json().grant.id;
+    const subjects = async () => { await new Promise(r => setTimeout(r, 20)); return mails.filter(m => m.to === 'guest@spine.test').map(m => m.subject); };
+    mails.length = 0;
+    expect((await complete(guest, grant, K('k'))).statusCode).toBe(200);
+    expect(await subjects()).toEqual(['You can open records someone keeps']);
+    expect((await call('POST', `/api/delegations/${grant}/state`, owner, { state: 'paused' })).statusCode).toBe(200);
+    expect((await call('POST', `/api/delegations/${grant}/state`, owner, { state: 'paused' })).statusCode).toBe(200); // no change, no mail
+    expect((await call('POST', `/api/delegations/${grant}/state`, owner, { state: 'active' })).statusCode).toBe(200);
+    // A link the one let in made of these records is the owner's to end too, and the rest end with their access (T-101).
+    const publish = (share: string) => app.inject({ method: 'PUT', url: `/api/shared/${share}`, headers: { cookie: guest, 'content-type': 'application/octet-stream', 'x-spine-pass-check': 'c'.repeat(43), 'x-spine-expires': new Date(Date.now() + 86_400_000).toISOString(), 'x-spine-profile': PROFILE }, payload: Buffer.from('sealed copy') });
+    const meta = (share: string) => app.inject({ method: 'GET', url: `/api/shared/${share}/meta` });
+    const [first, second] = ['3f1c2b9e-0000-4000-8000-00000000a001', '3f1c2b9e-0000-4000-8000-00000000a002'];
+    expect((await publish(first)).statusCode).toBe(201);
+    expect((await publish(second)).statusCode).toBe(201);
+    const stranger = await createTestUser('stranger-links@spine.test');
+    expect((await call('DELETE', `/api/shared/${second}`, await loginAs(app, stranger.email, stranger.password))).statusCode).toBe(404);
+    expect((await call('DELETE', `/api/shared/${first}`, owner)).statusCode).toBe(200);
+    expect((await meta(first)).statusCode).toBe(410); // ended
+    expect((await meta(second)).statusCode).toBe(200);
+    expect((await call('POST', `/api/delegations/${grant}/revoke`, owner, {})).statusCode).toBe(200);
+    expect(await subjects()).toEqual(['You can open records someone keeps', 'Your access to records was paused', 'Your access to records is back', 'Your access to records ended']);
+    const ended = mails.filter(m => m.to === 'guest@spine.test').at(-1)!;
+    expect(ended.text).toContain('owner@spine.test ended your access to records they keep');
+    expect(ended.text).not.toMatch(/password/i);
+    expect((await meta(second)).statusCode).toBe(410);
   });
 
   it('is spent once, by someone who shows the proof, and not by the owner', async () => {
@@ -83,7 +130,7 @@ describe('letting another account into a profile', () => {
     expect((await call('POST', '/api/delegations/claim', guest, { id: INVITE_ID, proof: PROOF })).statusCode).toBe(404);
     expect((await preview(guest, PROOF)).statusCode).toBe(404); // used: nothing to show
     await new Promise(r => setTimeout(r, 20));
-    expect(mails.some(m => m.to === 'owner@spine.test' && /accepted your invitation/.test(m.text))).toBe(true);
+    expect(mails.some(m => m.to === 'owner@spine.test' && m.subject === 'Someone accepted your invitation' && /guest@spine\.test accepted your invitation/.test(m.text))).toBe(true);
   });
 
 
@@ -250,7 +297,11 @@ describe('letting another account into a profile', () => {
 
       // The dates of the child's reminders are the owner's until the promotion (SECURITY.md M-53): they are mailed to whoever looks after the child.
       expect(await getAccountsStore().reminderDates.replace(OWNER_ID, child, [{ id: 'reminder-promoted-01', dueOn: '2031-01-01' }], 500)).toBe('ok');
+      // A link the other guardian made of the child's records ends when the child takes them over and that guardian's access ends (T-101).
+      const GUARDIAN_LINK = '7a2e9c41-0000-4000-8000-00000000c001';
+      expect((await app.inject({ method: 'PUT', url: `/api/shared/${GUARDIAN_LINK}`, headers: { cookie: guardian.cookie, 'content-type': 'application/octet-stream', 'x-spine-pass-check': 'c'.repeat(43), 'x-spine-expires': new Date(Date.now() + 86_400_000).toISOString(), 'x-spine-profile': child }, payload: Buffer.from('sealed copy') })).statusCode).toBe(201);
       const moved = await call('POST', `/api/delegations/${asSelf}/promote`, teen.cookie, promoteBody(['object-c-0001'], [{ id: asGuardian }]));
+      expect((await app.inject({ method: 'GET', url: `/api/shared/${GUARDIAN_LINK}/meta` })).statusCode).toBe(410);
       expect(moved.statusCode).toBe(200);
       // After it they are the person's own, and the old owner is not mailed about them.
       expect(await getAccountsStore().reminderDates.count(teen.id)).toBe(1);

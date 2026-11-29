@@ -32,6 +32,15 @@ function niceStep(span: number, targetTicks: number): number {
 // The palette's colours (web/palette.js), so each theme draws its own.
 const colour = (flag: string | null) => `rgb(var(--c-${flag === 'high' ? 'red-600' : flag === 'low' ? 'amber-600' : 'brand-500'}))`;
 
+/** A point's mark: a triangle up for a high value, down for a low one, a dot in range. The shape says it where the colour cannot: to red-green
+ *  colour blindness a high point and one in range differ only in how light they are, and a value can be out of its own range inside the band. */
+export function markPath(flag: string | null, x: number, y: number): string | null {
+  if (flag !== 'high' && flag !== 'low') return null;
+  const s = flag === 'high' ? 1 : -1;
+  const at = (dx: number, dy: number) => `${(x + dx).toFixed(1)},${(y + s * dy).toFixed(1)}`;
+  return `M${at(0, -8)} L${at(7, 4.5)} L${at(-7, 4.5)} Z`;
+}
+
 // A value known only to its month ("2026-03") sits at the start of that month.
 const day = (iso: string) => Date.parse(`${iso.length === 7 ? `${iso}-01` : iso}T00:00:00Z`);
 const format = (n: number) => String(Number(n.toFixed(3)));
@@ -98,13 +107,18 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
 
       {drawn.length > 1 && <polyline points={line} fill="none" stroke="rgb(var(--c-brand-400))" strokeWidth={2} strokeLinejoin="round" />}
 
-      {drawn.map(p => (
-        <Link key={p.id} to={documentHref(p.document_id)}>
-          <circle cx={px(day(p.taken_on!))} cy={py(p.value_num!)} r={5.5} fill={colour(p.flag)} className="stroke-white" strokeWidth={2}>
-            <title>{`${p.value_text}${p.unit ? ` ${p.unit}` : ''} · ${p.taken_on}${p.taken_on!.length === 7 ? ` (${tr('month only')})` : ''}${p.document_title ? ` · ${p.document_title}` : ''}`}</title>
-          </circle>
-        </Link>
-      ))}
+      {drawn.map(p => {
+        const x = px(day(p.taken_on!)), y = py(p.value_num!);
+        const title = <title>{`${p.value_text}${p.unit ? ` ${p.unit}` : ''} · ${p.taken_on}${p.taken_on!.length === 7 ? ` (${tr('month only')})` : ''}${p.document_title ? ` · ${p.document_title}` : ''}`}</title>;
+        const path = markPath(p.flag, x, y);
+        return (
+          <Link key={p.id} to={documentHref(p.document_id)}>
+            {path
+              ? <path d={path} fill={colour(p.flag)} className="stroke-white" strokeWidth={2} strokeLinejoin="round">{title}</path>
+              : <circle cx={x} cy={y} r={5.5} fill={colour(p.flag)} className="stroke-white" strokeWidth={2}>{title}</circle>}
+          </Link>
+        );
+      })}
     </svg>
   );
 }

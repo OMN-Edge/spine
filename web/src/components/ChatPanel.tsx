@@ -16,6 +16,7 @@ import { useGuide } from '../guide';
 import { lockPage } from '../page-lock';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
+import { bubbleHidden, useBubble } from './chat-bubble';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 
 /** How long the panel takes to come and go, in milliseconds (the class `duration-300`). */
@@ -69,6 +70,24 @@ export default function ChatPanel() {
   const [tucked, setTucked] = useState(false);
   // And while a field of the page is being written in: on a phone the button would sit on it (the profile's Allergies box, T-57).
   const [writing, setWriting] = useState(false);
+  // And while the page asks something in place (End access, Leave, Delete: a role of alertdialog), whose buttons it would sit on (T-100).
+  const [asking, setAsking] = useState(false);
+  // On a phone the button can be dragged to where it covers nothing, like a chat bubble (chat-bubble.ts).
+  const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 639px)').matches);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 639px)');
+    const change = () => setPhone(query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  const bubble = useBubble(phone, location.pathname);
+  useEffect(() => {
+    const look = () => setAsking([...document.querySelectorAll('[role=alertdialog]')].some(e => !e.closest('aside')));
+    const watch = new MutationObserver(look);
+    watch.observe(document.body, { childList: true, subtree: true });
+    look();
+    return () => watch.disconnect();
+  }, []);
   useEffect(() => {
     let last = window.scrollY;
     const onScroll = () => {
@@ -227,8 +246,8 @@ export default function ChatPanel() {
       )}
       <button
         // One floating thing, not two: what the app has to say (an upload read) is the button's count, and pressing it opens that conversation.
-        type="button" onClick={() => { chat.setOpen(true); if (chat.unread > 0 && waiting) void chat.openConversation(waiting.id); }} aria-label={chat.unread > 0 ? t('Ask your records') + ` (${chat.unread})` : t('Ask your records')}
-        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${tucked || writing ? 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0' : ''}`}
+        type="button" style={bubble.style} {...bubble.handlers} onClick={() => { if (bubble.wasDrag()) return; chat.setOpen(true); if (chat.unread > 0 && waiting) void chat.openConversation(waiting.id); }} aria-label={chat.unread > 0 ? t('Ask your records') + ` (${chat.unread})` : t('Ask your records')}
+        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${tucked || writing || asking || bubbleHidden(location.pathname) ? 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0' : ''}`}
       >
         <svg viewBox="0 0 24 24" className="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" />

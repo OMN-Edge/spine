@@ -182,6 +182,9 @@ export interface UserRecord {
   language: string | null;
   /** The IANA time zone the account's browser reports, so a mail can say a time in it; null until a signed-in page has told it. */
   time_zone?: string | null;
+  /** The account holder's own name: the one person in the records marked as them ("Me"), sent by the app when it is saved; null until then. Shown to those the account
+   *  invites and shares a plan with, in its mail and to the operator, in place of an address. Never another person's name. */
+  display_name?: string | null;
   created_at: string;
   /** When the administrator approved an account that had to wait (`SPINE_REGISTRATION=approval`); null for every other account. The trial is counted from it. */
   approved_at?: string | null;
@@ -265,6 +268,8 @@ export interface UserRepository {
   setLanguage(id: string, language: string | null): Promise<void>;
   /** The time zone a mail writes times in (an IANA name, checked by the route), or null. */
   setTimeZone(id: string, timeZone: string | null): Promise<void>;
+  /** The account holder's own name, the person in the records marked as them, as the app sends it (checked by the route), or null. */
+  setDisplayName(id: string, name: string | null): Promise<void>;
   createToken(token: NewUserToken): Promise<void>;
   /**
    * Spends a token and returns whose it was, or null if it is unknown, the wrong
@@ -944,7 +949,7 @@ export interface SubscriptionRecord {
  * profiles they hold (the number, which it already sees as the kind of each sealed object), and an organizer is told nothing of what a
  * member keeps. Every method names the acting account first: the organizer for what is the plan's, the member for what is their own.
  */
-export interface FamilyMember { id: string; email: string; joined_at: string }
+export interface FamilyMember { id: string; email: string; /** The member's own name (`users.display_name`), where they have one. */ name: string | null; joined_at: string }
 export interface FamilyInvite { id: string; created_at: string; expires_at: string }
 /** Why an invitation could not be accepted. `invalid` covers a wrong, spent or expired code and an invitation from oneself. */
 export type SeatRefusal = 'invalid' | 'already_member' | 'is_organizer' | 'cooldown' | 'full';
@@ -1178,13 +1183,16 @@ export interface DelegationRecord {
   owner_blob: string | null;
   delegate_pin: string | null;
   owner_pin: string | null;
+  /** The names the invitation carried, sealed under its key (the owner's devices open it with `owner_blob`): who the owner let in, by the name they gave. */
+  note: string | null;
 }
 
-export interface DelegationInvite { id: string; profile_id: string; role: DelegationRole; expires_at: string }
+/** A waiting invitation, with what lets the owner's devices read the names it carries (`owner_blob` opens `note`). */
+export interface DelegationInvite { id: string; profile_id: string; role: DelegationRole; expires_at: string; owner_blob: string | null; note: string | null }
 
 export interface DelegationRepository {
   /** The owner's: leaves an invitation for a profile. `proofHash` is what the claimant must show the hash of. */
-  invite(ownerId: string, invite: { id: string; profileId: string; role: DelegationRole; wrapped: string; proofHash: string; ownerBlob?: string | null; now: string; expiresAt: string }): Promise<void>;
+  invite(ownerId: string, invite: { id: string; profileId: string; role: DelegationRole; wrapped: string; proofHash: string; ownerBlob?: string | null; note?: string | null; now: string; expiresAt: string }): Promise<void>;
   invites(ownerId: string, now: string): Promise<DelegationInvite[]>;
   cancelInvite(ownerId: string, id: string): Promise<boolean>;
   /**
@@ -1193,7 +1201,12 @@ export interface DelegationRepository {
    */
   claim(delegateId: string, id: string, proofHash: string, now: string, grantId: string): Promise<{ grant: DelegationRecord; wrapped: string } | null>;
   /** The delegate's, before claiming: who an invitation is from and what it lets them do, under the same conditions as `claim`; it changes nothing. */
-  peek(delegateId: string, id: string, proofHash: string, now: string): Promise<{ owner_user_id: string; role: DelegationRole; expires_at: string } | null>;
+  peek(delegateId: string, id: string, proofHash: string, now: string): Promise<{ owner_user_id: string; role: DelegationRole; expires_at: string; note: string | null } | null>;
+  /**
+   * Whoever holds the code, signed in or not, before anything else: what the invitation allows, until when, and its note (the names, sealed under
+   * a key only the code makes; the server cannot read it). Null if the code is wrong, used or ended. Changes nothing.
+   */
+  peekNote(id: string, proofHash: string, now: string): Promise<{ role: DelegationRole; expires_at: string; note: string | null } | null>;
   /**
    * The delegate completes a pending grant with the profile key sealed to their own key, and, from a device that binds keys through the code,
    * the hello and the pin of the owner's key; false if it is not theirs or not pending. A bound grant starts `paused`: the owner confirms the
@@ -1718,7 +1731,7 @@ export interface Episode {
 }
 
 export interface EpisodeRepository {
-  /** The user's episodes, in the states asked for (all by default), most recent first. */
+  /** The user's episodes, in the states asked for (all by default): the newest care first (by its last document's date, undated last), then the newest made. */
   list(userId: string, states?: EpisodeState[]): Promise<Episode[]>;
   find(userId: string, id: string): Promise<Episode | null>;
   /**
@@ -1912,6 +1925,11 @@ export interface SharedBundle {
   passCheck: string | null;
   /** `share`: a copy of chosen records with an end time. `card`: an emergency card (one for each person the account keeps records for), with no end (its own switch is the owner's). */
   kind: 'share' | 'card';
+  /**
+   * Which person's records a share is of, by the profile's random id, sent by the device that made it (null for a card, or a share made before
+   * it was kept): the owner of that person may end it, and it ends with the access of whoever made it (T-101).
+   */
+  profileId: string | null;
 }
 
 /** A card the server will remind its owner about: the account and the card's id. Nothing of what is on it is known here. */
@@ -1942,7 +1960,7 @@ export interface SharedRepository {
   /** Public: by the id in the link. Revoked and expired ones are returned as they are; the caller decides. */
   get(id: string): Promise<SharedBundle | null>;
   /** The owner's: makes the row, or replaces its metadata when the same owner publishes again; 'taken' if the id is someone else's. */
-  put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
+  put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null; profileId?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
   /** The owner says the card is still right (or sends it again): the year for the yearly reminder starts over. False if it is not theirs, not a card, or off. */
   touchCard(userId: string, id: string, now: string): Promise<boolean>;
   /** Live cards last reviewed before one date and not reminded since another: whom to remind. */
@@ -1964,6 +1982,8 @@ export interface SharedRepository {
   update(userId: string, id: string, patch: { expiresAt?: string; requireApproval?: boolean }): Promise<boolean>;
   /** Ends it now and forgets every wrapped key; false if it is not this owner's or already revoked. */
   revoke(userId: string, id: string, now: string): Promise<boolean>;
+  /** Ends every live share this account made of one person's records, when its access to them ends; answers their ids, whose files go. */
+  revokeOf(userId: string, profileId: string, now: string): Promise<string[]>;
   /** Live shares (not the emergency card) and the bytes they hold, for the owner's limits. */
   usage(userId: string, now: string): Promise<{ bundles: number; bytes: number }>;
   /** Bundles that have ended (past their end, or revoked) and still have files: their wrapped keys are forgotten and their sizes zeroed, and the ids come back so the caller deletes the files. */

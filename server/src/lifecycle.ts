@@ -5,7 +5,7 @@ import { publicUrl } from 'spine-core/config.js';
 import { logger } from 'spine-core/logger.js';
 import { composeMail } from './mail/layout.js';
 import { getMailer, type MailMessage } from './mail/index.js';
-import { recipientLanguage, tm, type Recipient } from './mail/i18n.js';
+import { recipientLanguage, recipientTimeZone, tm, type Recipient } from './mail/i18n.js';
 import { mailDay } from './mail/when.js';
 import { standingOf } from './plans/seat.js';
 import { billingOn } from './billing/config.js';
@@ -47,7 +47,7 @@ export function welcomeMail(to: Recipient): MailMessage {
     to,
     subject: tm(lang, 'Welcome to Spine'),
     heading: tm(lang, 'Welcome to Spine'),
-    intro: [tm(lang, 'Your account is ready.'), tm(lang, 'The first step is to add the documents you already have. Spine reads them, sorts them and puts them on a timeline.')],
+    intro: [tm(lang, 'Your account is ready.'), tm(lang, 'The first step is to add the documents you already have. Spine reads them, sorts them and puts them on a timeline.'), tm(lang, 'If you came from an invitation to someone’s records, open Spine in the same browser: the invitation is shown first.')],
     action: { label: tm(lang, 'Add your documents'), url: publicUrl('/upload') },
     kind: 'news',
   });
@@ -78,7 +78,7 @@ export function trialEndsMail(to: Recipient, userId: string, s: TrialSummary): M
     to,
     subject: tm(lang, 'Your Spine trial ends in two weeks'),
     heading: tm(lang, 'Your Spine trial ends in two weeks'),
-    intro: [tm(lang, 'Your trial ends on {date}. After that you can still see and export everything you added; adding documents and asking questions need a plan.', { date: mailDay(lang, s.endsOn) }), fits],
+    intro: [tm(lang, 'Your trial ends on {date}. After that you can still see and export everything you added; adding documents and asking questions need a plan.', { date: mailDay(lang, s.endsOn, recipientTimeZone(to)) }), fits],
     details: [[tm(lang, 'Pages read'), String(s.pages)], [tm(lang, 'Questions asked'), String(s.questions)], [tm(lang, 'Pages translated'), String(s.translated)]],
     action: { label: tm(lang, 'See the plans'), url: publicUrl('/account') },
     kind: 'news',
@@ -124,7 +124,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
       if (!reachable(row) || (await optedOut(store, row.id))) continue;
       const user = await store.users.findById(row.id);
       if (!user) continue;
-      const to = { email: user.email, language: user.language };
+      const to = { email: user.email, language: user.language, time_zone: user.time_zone };
 
       // Two weeks before the trial ends, once: what was done, and the plan that fits.
       if (billing) {
@@ -132,7 +132,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
         const end = Date.parse(trialEnd(user));
         if (standing?.entitlements.plan === 'trial' && end - now.getTime() <= TRIAL_MAIL_DAYS * DAY_MS && (await claim(store, user.id, TRIAL))) {
           const [pages, questions, translated] = await Promise.all(['total:pages', 'total:messages', 'total:translated'].map(k => store.usage.aiUsed(user.id, k)));
-          const summary = { endsOn: new Date(end).toISOString().slice(0, 10), pages: pages!, questions: questions!, translated: translated!, fits: 'free' as const };
+          const summary = { endsOn: new Date(end).toISOString(), pages: pages!, questions: questions!, translated: translated!, fits: 'free' as const };
           await mailer.send(trialEndsMail(to, user.id, { ...summary, fits: planThatFits(summary) }));
           sent++;
           continue;

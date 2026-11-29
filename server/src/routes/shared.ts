@@ -11,6 +11,7 @@ import { RECEIPT_TASKS, receiptKeys, receiptMessage, receiptSchema, signedBy } f
 import { readSlots } from '../read-slots.js';
 import { readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
+import { OBJECT_ID } from '../vault-files.js';
 
 /** The most page images one share may hold. */
 const MAX_BLOBS = 10_000;
@@ -223,7 +224,10 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!(await spaceFor(req.body.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     const passCheck = req.headers['x-spine-pass-check'];
     if (typeof passCheck !== 'string' || !PASS_CHECK.test(passCheck)) return reply.status(400).send({ error: 'the pass check is needed, in the expected form' });
-    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck }, new Date().toISOString());
+    // Which person's records the copy is of, as the device that made it says: their owner may end it, and it ends with its maker's access (T-101).
+    const profile = req.headers['x-spine-profile'];
+    if (profile !== undefined && (typeof profile !== 'string' || !OBJECT_ID.test(profile))) return reply.status(400).send({ error: 'the person is not named in the expected form' });
+    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck, profileId: (profile as string | undefined) ?? null }, new Date().toISOString());
     if (put !== 'ok') return reply.status(put === 'taken' ? 404 : 409).send({ error: put === 'taken' ? 'not found' : 'this share was revoked' });
     if (!keep) await removeBlobs(id);
     await writeBundle(id, req.body);
@@ -305,8 +309,15 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     return reply.send({ ok: true });
   });
 
+  // Ended by the account that made it, or by the owner of the person whose records it is of: a link someone let in made of them is the owner's
+  // to end too (T-101). The owner is the account that keeps that person (their profile record is in its vault).
   app.delete<{ Params: { id: string } }>('/api/shared/:id', { preHandler: requireAuth }, async (req, reply) => {
-    if (!SHARE_ID.test(req.params.id) || !(await getAccountsStore().shared.revoke(req.userId, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
+    const store = getAccountsStore();
+    if (!SHARE_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
+    const found = await store.shared.get(req.params.id);
+    const keeper = found?.profileId && found.userId !== req.userId ? await store.vault.get(req.userId, found.profileId) : null;
+    const by = keeper && keeper.kind === 'profile' && !keeper.deleted ? found!.userId : req.userId;
+    if (!(await store.shared.revoke(by, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     await removeShare(req.params.id);
     return reply.send({ ok: true });
   });

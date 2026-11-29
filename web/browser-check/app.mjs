@@ -207,8 +207,9 @@ try {
     await go('/');
     await waitDemo('Follow one value from one blood test to the next');
     await press('Follow one value');
+    // A value is a circle, or a triangle where it is out of range.
     let points = 0;
-    for (let t = 0; t < 30000 && points < 3; t += 250) { points = await d.evaluate(() => document.querySelectorAll('svg[role=img] circle').length); if (points < 3) await pause(250); }
+    for (let t = 0; t < 30000 && points < 3; t += 250) { points = await d.evaluate(() => document.querySelectorAll('svg[role=img] a > circle, svg[role=img] a > path').length); if (points < 3) await pause(250); }
     check((await d.evaluate(() => location.pathname)) === '/trends' && points >= 3, `its second opens one value drawn across its results (${points} points)`);
     await go('/');
     await waitDemo('Radiografie pulmonară', 30000);
@@ -382,6 +383,33 @@ try {
     await waitFor('Add or manage people', 5000);
     await click('Add or manage people');
     await waitFor('Add a person');
+  };
+  // A person's own page, from the list: `which` is the start of their name, or null for the one open now.
+  const openPersonPage = async which => {
+    await openPeople();
+    const row = await p.evaluateHandle(w => [...document.querySelectorAll('a[href^="/people/"]')].find(a => (w === null ? a.innerText.includes('Open now') : a.innerText.trim().startsWith(w))) ?? null, which);
+    await row.asElement().click();
+    await waitFor('← People', 10000);
+  };
+  // Makes an invitation from a person's page: their name, what they may do (the label of its choice), then the code, read from "Or read them a
+  // code", and the link it makes (the page offers it to send or copy, not printed).
+  const makeInvitation = async (guest, may) => {
+    await click('Let someone in');
+    await type('form input[maxlength="60"]', guest);
+    if (may) await p.evaluate(m => [...document.querySelectorAll('form label')].find(l => l.innerText.trim().startsWith(m))?.querySelector('input')?.click(), may);
+    await click('Make the invitation');
+    const made = await waitFor(`An invitation for ${guest}`, 20000);
+    await p.evaluate(() => [...document.querySelectorAll('summary')].find(x => x.innerText.trim() === 'Or read them a code')?.click());
+    await wait(300);
+    const code = (await text()).match(/\b([0-9A-Z]{4}-){4}[0-9A-Z]{2}\b/)?.[0] ?? '';
+    return { made, code, link: `http://localhost:${front}/invite#${code.replace(/-/g, '')}` };
+  };
+  // Adds a person from the list's form, a child where a birth date is given.
+  const addPerson = async (name, born) => {
+    await click('Add a person');
+    await type('form input[maxlength="60"]', name);
+    if (born) { await p.click('form input[type=checkbox]'); await type('form input[inputmode="numeric"]', born); }
+    await click('Add');
   };
   const type = async (sel, v) => { await p.waitForSelector(sel, { visible: true }); await p.type(sel, v); };
 
@@ -1164,7 +1192,7 @@ try {
     for (let t = 0; t < 40000 && !both; t += 3000) {
       await wait(3000);
       const here = await text(); const there = await dText();
-      both = here.includes('Another device made changes') && there.includes('Another device made changes');
+      both = here.includes('These records changed since you opened them') && there.includes('These records changed since you opened them');
     }
     check(both, 'each device is told, without a reload, that the other made changes');
     for (const [page, read, who] of [[p, text, 'first'], [d, dText, 'second']]) {
@@ -1235,6 +1263,24 @@ try {
     await again.type('input[autocapitalize="characters"]', code);
     await clickIn(again, 'Continue');
     check(await (async () => { for (let t = 0; t < 15000; t += 250) { if ((await again.evaluate(() => document.body.innerText)).includes('not valid, or it has expired')) return true; await wait(250); } return false; })(), 'the same code does not work a second time');
+    // A device the owner refuses is told it was refused, not that its code expired (T-97).
+    {
+      await clickIn(p, 'Show a code');
+      await confirmIfAsked(p);
+      await waitFor('Waiting for the other device', 15000);
+      const second = await p.evaluate(() => document.querySelector('[aria-label="Your code"]')?.textContent ?? '');
+      const rctx = await browser.createBrowserContext();
+      const r = await rctx.newPage();
+      await r.goto(`http://localhost:${front}/pair`, { waitUntil: 'networkidle0' });
+      await r.type('input[autocapitalize="characters"]', second);
+      await clickIn(r, 'Continue');
+      await waitFor('A browser is asking to open your records', 20000);
+      await clickIn(p, 'Refuse');
+      let told = '';
+      for (let t = 0; t < 20000 && !told; t += 250) { const now = await r.evaluate(() => document.body.innerText); if (/did not allow|not valid, or it has expired/.test(now)) told = now; else await wait(250); }
+      check(told.includes('The other device did not allow this one.'), `a refused device is told it was refused (${told.replace(/\s+/g, ' ').slice(0, 120)})`);
+      await rctx.close();
+    }
     // What the server holds is sealed: it never saw the code or the key it makes.
     check(sentOut.some(line => line.includes('/api/enrol/')) && !sentOut.some(line => line.includes(code.replace(/-/g, '')) || line.includes(code)), 'the code is not in anything the devices sent to the server');
     check(eErrors.length === 0, `no errors on the new device${eErrors.length ? `: ${eErrors[0]}` : ''}`);
@@ -1270,10 +1316,12 @@ try {
     check(await waitFor('See and add people'), 'the account page offers people');
     await click('See and add people');
     check(await waitFor('Add a person'), 'the page of people opens');
-    await type('input[aria-label=Name]', 'Child');
-    await click('Add');
+    await addPerson('Child');
     check(await waitFor('Child', 15000) && (await text()).includes('Open now'), 'another person is added next to the first');
-    await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(li => li.innerText.includes('Child'))?.querySelector('button'))).asElement().click();
+    check(/Child\s+Only you can open these/.test(await text()), 'and the list says who else can open each: only you (T-93)');
+    await (await p.evaluateHandle(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.trim().startsWith('Child')))).asElement().click();
+    check(await waitFor('← People', 10000) && (await text()).includes('Who else can open Child’s records'), "a person's row opens their own page, with who else can open them");
+    await click('Open Child’s records');
     check(await waitFor('Look around the demo first', 30000), "the other person's records start empty, apart from the first person's");
     check(!hasText(await text(), 'Radiografie pulmonară'), "and none of the first person's documents are in them");
     check((await text()).includes('Child'), "the page says whose records are open");
@@ -1283,17 +1331,18 @@ try {
     check(await p.evaluate(() => { const m = document.querySelector('[role=menu]'); const r = m.getBoundingClientRect(); const e = document.elementFromPoint(r.right - 6, r.bottom - 6); return !!e && m.contains(e); }), 'and the menu is drawn over whatever is beside it, the chat panel included');
     await click('Add or manage people');
     check(await waitFor('Add a person'), 'and from it the page of people');
-    await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(li => !li.innerText.includes('Open now'))?.querySelector('button'))).asElement().click();
+    await (await p.evaluateHandle(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => !a.innerText.includes('Open now')))).asElement().click();
+    await waitFor('← People', 10000);
+    await click('Open Jane Example’s records');
     check(await waitFor('Radiografie pulmonară', 30000), "the first person's records are back, as they were");
 
     // A person can be deleted, with everything kept for them: the name is typed to confirm, the password is asked for if it was not typed lately, and the others stay.
     await openPeople();
-    await type('input[aria-label=Name]', 'Temporary');
-    await click('Add');
+    await addPerson('Temporary');
     check(await waitFor('Temporary', 15000), 'a person to delete is added');
-    await p.evaluate(() => [...document.querySelectorAll('li')].find(li => li.innerText.includes('Temporary'))?.querySelectorAll('button').forEach(b => { if (b.innerText.trim() === 'Edit') b.click(); }));
-    check(await waitFor('Delete this person', 5000), 'a person has a Delete button in their edit panel');
-    await click('Delete this person');
+    await openPersonPage('Temporary');
+    check(await waitFor('Delete Temporary’s records', 5000), "a person's page ends with deleting their records");
+    await click('Delete Temporary’s records');
     check(await waitFor('Type Temporary to confirm', 5000), 'which asks for the name to be typed');
     check(await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Delete for good')?.disabled === true), 'and does not delete before it is');
     await p.type('[role=alert] input', 'Temporary');
@@ -1306,30 +1355,27 @@ try {
 
     // A child's records carry a birth date, kept sealed with them; without a real date they are refused.
     await openPeople();
-    await type('input[aria-label=Name]', 'Kid');
-    await p.click('input[type=checkbox]');
-    await type('input[aria-label="Born (year-month-day)"]', '2015-02-30');
-    await click('Add');
+    await addPerson('Kid', '2015-02-30');
     check(await waitFor('written year-month-day'), "a child's records are refused without a real birth date");
-    await p.focus('input[aria-label="Born (year-month-day)"]');
+    await p.focus('form input[inputmode="numeric"]');
     for (let i = 0; i < 12; i++) await p.keyboard.press('Backspace');
-    await p.type('input[aria-label="Born (year-month-day)"]', '2015-04-01');
+    await p.type('form input[inputmode="numeric"]', '2015-04-01');
     await click('Add');
     check(await waitFor('child,', 15000), 'a child is added, and shown with their age');
     await click('Timeline');
     await waitFor('Radiografie pulmonară');
 
     // A person's name and a child's birth date can be corrected, and the list shows the correction.
-    await openPeople();
-    await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(li => li.innerText.includes('Kid'))?.querySelectorAll('button')[1])).asElement().click();
-    await p.waitForSelector('li form input[maxlength="60"]', { visible: true });
-    await p.focus('li form input[maxlength="60"]');
+    await openPersonPage('Kid');
+    await click('Change');
+    await p.waitForSelector('form input[maxlength="60"]', { visible: true });
+    await p.focus('form input[maxlength="60"]');
     for (let i = 0; i < 12; i++) await p.keyboard.press('Backspace');
-    await p.type('li form input[maxlength="60"]', 'Kiddo');
-    await p.focus('li form input[inputmode="numeric"]');
+    await p.type('form input[maxlength="60"]', 'Kiddo');
+    await p.focus('form input[inputmode="numeric"]');
     for (let i = 0; i < 12; i++) await p.keyboard.press('Backspace');
-    await p.type('li form input[inputmode="numeric"]', '2010-01-01');
-    await (await p.evaluateHandle(() => [...document.querySelectorAll('li button[type=submit]')][0])).asElement().click();
+    await p.type('form input[inputmode="numeric"]', '2010-01-01');
+    await (await p.evaluateHandle(() => document.querySelector('form button[type=submit]'))).asElement().click();
     check(await waitFor('Kiddo', 15000) && /Kiddo[\s\S]{0,40}child, 16 years old/.test(await text()), "a person's name and a child's birth date can be corrected");
     await click('Timeline');
     await waitFor('Radiografie pulmonară');
@@ -1337,9 +1383,10 @@ try {
     // The emergency card: written with an official number kept off it until ticked, turned on, and printable at the size of a bank card.
     await click('Share');
     await waitFor('Your emergency card');
-    await click('Your emergency card');
+    // The Share page draws its list again as it looks for visitors, so a press can land on a link just replaced: pressed until the page changes.
+    for (let t = 0; t < 10000 && (await p.evaluate(() => location.pathname)) !== '/emergency'; t += 500) { await p.evaluate(() => document.querySelector('a[href="/emergency"]')?.click()); await wait(500); }
     check(await waitFor('Official details'), 'the emergency card is written under Share links');
-    check(await p.$eval('input[autocomplete="name"]', el => el.value) === 'Jane Example', 'the card starts from the name said on the first screen: it is written once');
+    check((await text()).includes('Jane Example') && !(await p.$('input[autocomplete="name"]')) && !!(await p.$('a[href^="/people/"]')), 'the card starts from the name said on the first screen, shown and changed on the person’s page: it is written once');
     await click('Add a detail');
     await type('input[aria-label="Number or value"]', '1234567890123');
     await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.includes('Put it on the card'))?.querySelector('input'))).asElement().click();
@@ -1415,28 +1462,34 @@ try {
     await waitFor('Radiografie pulmonară');
 
     // Letting someone in: a code is made on the device, shown once, and an invitation that is not used can be cancelled.
-    await openPeople();
-    check(await waitFor('Let someone in'), "who else can open a person's records is on the page of people, for each person");
-    check(!(await text()).includes('Ending access also gives'), 'with no warning about ending access while nobody has it');
-    await click('Let someone in');
-    await click('Make the invitation');
-    check(await waitFor('Tell this code to the person', 20000), 'a code is made for the invitation');
-    check(/\b[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{2}\b/.test(await text()), 'in groups of four that can be read out');
+    await openPersonPage(null);
+    check(await waitFor('Let someone in'), "who else can open a person's records is on their page");
+    {
+      const first = await makeInvitation('Someone Else');
+      check(first.made && (await text()).includes('to read Jane Example’s records'), 'an invitation is made for someone named, to read by default (T-92, T-94)');
+      check(await p.evaluate(() => [...document.querySelectorAll('button')].some(b => /^(Copy the link|Send the link)$/.test(b.innerText.trim()))) && !/https?:\/\/\S+\/invite#/.test(await text()), 'its link is sent or copied with a button, not printed (T-94)');
+      check(first.code !== '', 'and its code, in groups of four that can be read out, is behind "Or read them a code"');
+    }
     await click('Done');
-    check(await waitFor('An invitation is waiting'), 'the invitation is listed until it is used');
+    check(await waitFor('An invitation for Someone Else is waiting'), 'the invitation is listed by the name given, until it is used');
     await click('Cancel');
-    for (let t = 0; t < 8000 && (await text()).includes('An invitation is waiting'); t += 250) await wait(250);
-    check(!(await text()).includes('An invitation is waiting'), 'and cancelled');
+    for (let t = 0; t < 8000 && (await text()).includes('is waiting, until'); t += 250) await wait(250);
+    check(!(await text()).includes('is waiting, until'), 'and cancelled');
 
     // The owner confirms the code a new person's key makes before their access starts (SECURITY.md S-39): the person reads theirs out, the owner's page
     // shows the same, and "It is the same" starts the access. The person's page notices by itself and opens the records.
     const confirmWhoJoined = async (q, qWait, owner) => {
-      check(await qWait(`Read this code to ${owner}`, 40000), 'accepting waits for the owner to confirm the code the new account\'s key makes');
+      check(await qWait('Read this code to', 40000) && (await q.evaluate(() => document.body.innerText)).includes(owner), 'accepting waits for the owner to confirm the code the new account\'s key makes');
       const own = await q.evaluate(() => document.querySelector('[data-testid="grant-own-code"]')?.textContent ?? '');
       check(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(own), 'the new account is shown the code its key makes');
+      await click('Timeline');
+      check(await waitFor('is waiting for you to compare a code', 30000), 'every page of the owner says someone is waiting to compare a code (T-94)');
       await openPeople();
+      check(await waitFor('is waiting for you to compare a code, to open', 30000), 'the list of people says someone is waiting for the owner to compare codes (T-93)');
+      await click('Compare the codes');
       let shown = '';
-      for (let t = 0; t < 30000 && !shown; t += 250) { shown = await p.evaluate(() => document.querySelector('[data-testid="grant-code"]')?.textContent ?? ''); if (!shown) await wait(250); }
+      // The code is worked out once the page has read who is waiting: "…" until then.
+      for (let t = 0; t < 30000 && !shown; t += 250) { shown = await p.evaluate(() => document.querySelector('[data-testid="grant-code"]')?.textContent ?? ''); if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(shown)) { shown = ''; await wait(250); } }
       check(shown !== '' && shown === own, 'the owner is shown the same code the new account reads out');
       await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'It is the same')?.click());
       await wait(500);
@@ -1444,14 +1497,8 @@ try {
     };
     // The other side. A read-only invitation is made; a second account follows its link, signs in, joins, reads the person's records, and the
     // device does not let it change them.
-    await click('Let someone in');
-    await choose('What they can do', 'Can only read the records');
-    await click('Make the invitation');
-    check(await waitFor('Tell this code to the person', 20000), 'a read-only invitation is made');
-    const inviteText = await text();
-    const inviteCode = inviteText.match(/\b([0-9A-Z]{4}-){4}[0-9A-Z]{2}\b/)?.[0] ?? '';
-    const inviteLink = inviteText.match(/https?:\/\/\S+\/invite#\S+/)?.[0] ?? '';
-    check(inviteCode !== '' && inviteLink.includes(inviteCode.replace(/-/g, '')), 'its code and its link say the same code');
+    const { made: readOnlyMade, code: inviteCode, link: inviteLink } = await makeInvitation('Guest Example', 'Read the records');
+    check(readOnlyMade && inviteCode !== '', 'a read-only invitation is made');
     await click('Done');
     {
       const gctx = await browser.createBrowserContext();
@@ -1464,6 +1511,7 @@ try {
       // The link, followed by someone with no session, leads to signing in; the account is new, so the vault is made on the way.
       await q.goto(inviteLink.replace(/^https?:\/\/[^/]+/, `http://localhost:${front}`), { waitUntil: 'networkidle0' });
       check(await qWait('You have been invited', 15000), 'the link says the person has been invited, before any sign-in');
+      check(await qWait('Jane Example invites you to read their own records', 15000), 'and, before any sign-in, whose records and from whom, from the names sealed in the invitation (T-94)');
       await qClick('Sign in');
       await q.waitForSelector('input[type=email]', { visible: true });
       await q.type('input[type=email]', 'guest@example.com'); await q.type('input[type=password]', guestPassword); await qClick('Sign in');
@@ -1475,63 +1523,79 @@ try {
       check(await qWait('recovery kit', 20000), 'and keeps its own recovery kit');
       await (await q.$('input[type=checkbox]')).click(); await qClick('Continue');
       check(await qWait('Timeline', 30000), 'its records open with its own password, without asking for it again');
-      check(await qWait('You have an invitation waiting', 40000), 'once in, a note in the page says an invitation is waiting');
-      check(!(await qText()).includes('Pending invitation'), 'and nothing opens on its own');
-      await qClick('Open it');
-      check(await qWait('check@example.com invites you to read the records of someone they care for', 20000), 'the invitation says who it is from and what it allows, before it is used');
+      check(await qWait('Pending invitation', 40000), 'once in, the invitation is the first thing shown, and nothing opens on its own (T-94)');
+      check(await qWait('Jane Example (check@example.com) invites you to read their own records', 20000), 'the invitation says who it is from, by name and address, whose records and what it allows, before it is used');
       check(!/\b([0-9A-Z]{4}-){4}[0-9A-Z]{2}\b/.test(await qText()), 'and the code is not shown');
       await qClick('Accept');
       await confirmWhoJoined(q, qWait, 'check@example.com');
       // Accepting reloads the keys and the page of people is drawn again; the message that it worked has to survive that, so it is looked for often.
       let sawNotice = false; let listed = false;
-      for (let t = 0; t < 40000 && !(listed && sawNotice); t += 40) { const now = await qText(); sawNotice ||= now.includes('the records check@example.com shared with you. Switch between people') || now.includes('’s records, shared by check@example.com. Switch between people'); listed = now.includes('Shared by check@example.com'); await wait(40); }
+      for (let t = 0; t < 40000 && !(listed && sawNotice); t += 40) { const now = await qText(); sawNotice ||= now.includes('the records check@example.com shared with you. Switch between people') || now.includes('’s records, shared by check@example.com. Switch between people'); listed = now.includes('Kept by check@example.com'); await wait(40); }
       check(listed, 'accepting the invitation works');
       check(sawNotice, 'and the page says whose records are open now, and where to switch');
-      check(/only read/.test(await qText()), 'the person is listed as shared by the owner, as someone the guest can only read');
-      // Leaving shared records is asked once: Leave sits beside Open, and a tap that ends the access until the owner invites again must not happen by mistake.
-      await qClick('Leave');
-      check(await qWait('Leave these records?', 5000) && (await qText()).includes('Shared by check@example.com'), 'Leave asks before it ends the access, which is still there');
+      check(/Kept by check@example\.com, you can read them/.test(await qText()), 'the person is listed as kept by the owner, as someone the guest can only read');
+      // Leaving shared records is asked once, on the person's page: a tap that ends the access until the owner invites again must not happen by mistake.
+      await q.evaluate(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.includes('Kept by check@example.com'))?.click());
+      await qWait('← People', 10000);
+      await qClick('Leave these records');
+      check(await qWait('Leave these records?', 5000) && (await qText()).includes('Kept by check@example.com'), 'Leave asks before it ends the access, which is still there');
       await qClick('Cancel');
-      check(!(await qText()).includes('Leave these records?') && (await qText()).includes('Shared by check@example.com'), 'and cancelling leaves it as it was');
+      check(!(await qText()).includes('Leave these records?') && (await qText()).includes('Kept by check@example.com'), 'and cancelling leaves it as it was');
       // Spent: the same code does not work a second time, typed by hand.
+      await q.evaluate(() => document.querySelector('a[href="/profiles"]')?.click());
+      await qWait('Have a code from someone?', 10000);
+      await qClick('Have a code from someone?');
+      await q.waitForSelector('input[aria-label="The code"]', { visible: true });
+      await q.type('input[aria-label="The code"]', inviteCode.replace(/.$/, c => (c === 'A' ? 'B' : 'A'))); await qClick('See the invitation');
+      check(await qWait('The code is not right. Check each character.', 5000), 'a code typed wrong is said under its field (T-94)');
+      await q.evaluate(() => { const i = document.querySelector('input[aria-label="The code"]'); if (i) { i.select(); } });
+      await q.keyboard.press('Backspace');
       await q.type('input[aria-label="The code"]', inviteCode); await qClick('See the invitation');
       check(await qWait('This invitation cannot be used', 15000), 'the code does not work twice');
       // The shared person is open: the owner's sample records are there.
       await q.evaluate(() => [...document.querySelectorAll('a')].find(a => a.getAttribute('href') === '/')?.click());
       { const seen = await qWait('Radiografie pulmonară', 60000); check(seen, "the shared person's records, the owner's, are what is open"); if (!seen) console.log('     the guest sees:', (await qText()).replace(/\s+/g, ' ').slice(0, 500)); }
-      // A change made by someone who can only read is refused by the vault, and the page says it was not saved.
+      // Someone who can only read is told so, and is offered nothing that would change the records: no Upload, no Share, no Remove tag; nothing
+      // is sent, so the page never says changes are not saved (T-90).
+      check(await qWait('You are reading', 20000) && (await qText()).includes('check@example.com keeps them'), 'the reader is told whose records they read and who keeps them');
+      check(await q.evaluate(() => !document.querySelector('nav a[href="/upload"]') && !document.querySelector('nav a[href="/share"]') && !document.querySelector('nav a[href="/scan"]')), 'a reader is offered no Upload, Share or Take a photo in the menu');
       await q.evaluate(async () => { // the Library is under More in the top bar
         if (!document.querySelector('a[href="/library"]')) { document.querySelector('nav button[aria-haspopup=menu]:not([title]):not([aria-label])')?.click(); await new Promise(r => setTimeout(r, 100)); }
         [...document.querySelectorAll('a')].find(a => a.getAttribute('href') === '/library')?.click();
       });
-      await qWait('Remove tag', 20000);
-      const removed = await q.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim() === 'Remove tag'); b?.click(); return !!b; });
-      if (removed) { await wait(400); await q.evaluate(() => [...document.querySelectorAll('[role=alertdialog] button')].find(b => b.innerText.trim() === 'Remove tag')?.click()); }
-      check(removed && await qWait('Your latest changes are not saved yet', 30000), 'a change by someone who can only read is not kept, and the page says so');
+      await qWait('Filter tags', 20000);
+      await wait(1500);
+      check(!(await qText()).includes('Remove tag'), 'a reader is offered no Remove tag in the Library');
+      check(!(await qText()).includes('Your latest changes are not saved yet'), 'a reader is never told their changes are not saved');
+      await q.evaluate(() => { history.pushState(null, '', '/upload'); dispatchEvent(new PopStateEvent('popstate')); });
+      check(await qWait('not change them', 10000) && !(await qText()).includes('Take a photo'), 'Upload, reached by its address, tells a reader they cannot change these records');
       check(qErrors.length === 0, `no errors on the guest's page${qErrors.length ? `: ${qErrors[0]}` : ''}`);
       await gctx.close();
     }
-    // What the guest changed was refused: the owner still has all of it.
+    // Ending the reader's access asks first: one press opens the question and ends nothing (T-92).
+    await openPersonPage(null);
+    await waitFor('can only read them', 20000);
+    await click('End access');
+    check(await waitFor('access?', 5000) && (await text()).includes('your other devices will ask you to sign in again'), 'ending someone\'s access asks first and says what it costs');
+    await p.evaluate(() => [...document.querySelectorAll('[role=alertdialog] button')].find(b => b.innerText.trim() === 'Cancel')?.click());
+    await wait(500);
+    check((await text()).includes('can only read them') && !(await text()).includes('access?'), 'and cancelling leaves the reader let in');
+    // The guest's visit changed nothing of the owner's records.
     await click('Timeline');
     check(await waitFor('Radiografie pulmonară', 20000), "the owner's records are as they were");
 
     // A teenager's own records: the parent invites them as themselves, they accept, and the empty records their new account started with are
     // not kept beside them; at eighteen they take them over, the parent's device lets go of them, and the teenager decides who comes back.
     await openPeople();
-    await type('input[aria-label=Name]', 'Alex Example');
-    await p.click('input[type=checkbox]');
-    await type('input[aria-label="Born (year-month-day)"]', '2007-03-01');
-    await click('Add');
+    await addPerson('Alex Example', '2007-03-01');
     check(await waitFor('Alex Example', 15000), 'a child who is now eighteen is added');
-    await (await p.evaluateHandle(() => [...[...document.querySelectorAll('li')].find(l => l.innerText.startsWith('Alex Example'))?.querySelectorAll('button') ?? []].find(b => b.innerText.trim() === 'Let someone in'))).asElement().click();
-    await p.evaluate(() => [...document.querySelectorAll('li')].find(l => l.innerText.startsWith('Alex Example'))?.setAttribute('data-check', 'alex'));
-    await choose('What they can do', 'Is this person, with an account of their own', 'li[data-check=alex]');
-    await (await p.evaluateHandle(() => [...[...document.querySelectorAll('li')].find(l => l.innerText.startsWith('Alex Example'))?.querySelectorAll('button') ?? []].find(b => b.innerText.trim() === 'Make the invitation'))).asElement().click();
-    check(await waitFor('Tell this code to the person', 20000), 'an invitation for the person themselves is made');
-    const selfLink = (await text()).match(/https?:\/\/\S+\/invite#\S+/)?.[0] ?? '';
+    check(/Alex Example[\s\S]{0,40}Old enough to keep these themselves/.test(await text()), 'and the list says they are old enough to keep their records');
+    await openPersonPage('Alex Example');
+    const { made: selfMade, link: selfLink } = await makeInvitation('Alex', 'Keep them as their own');
+    check(selfMade, 'an invitation for the person themselves is made');
     await click('Done');
     // The parent has Alex's records open when the teenager takes them over.
-    await (await p.evaluateHandle(() => [...document.querySelectorAll('li')].find(l => l.innerText.startsWith('Alex Example'))?.querySelector('button'))).asElement().click();
+    await click('Open Alex Example’s records');
     check(await waitFor('Look around the demo first', 30000), "the parent opens Alex's records");
     {
       const tctx = await browser.createBrowserContext();
@@ -1544,6 +1608,7 @@ try {
       const qClick = async label => { const h = await q.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase())), label); await h.asElement().click(); };
       await q.goto(selfLink.replace(/^https?:\/\/[^/]+/, `http://localhost:${front}`), { waitUntil: 'networkidle0' });
       await qWait('You have been invited', 15000);
+      check(await qWait('invites you into your own records', 15000), 'the link to their own records says so before any sign-in');
       await qClick('Sign in');
       await q.waitForSelector('input[type=email]', { visible: true });
       await q.type('input[type=email]', 'teen@example.com'); await q.type('input[type=password]', teenPassword); await qClick('Sign in');
@@ -1555,8 +1620,7 @@ try {
       await qWait('recovery kit', 20000);
       await (await q.$('input[type=checkbox]')).click(); await qClick('Continue');
       await qWait('Timeline', 30000); // the records open with the password just chosen
-      check(await qWait('You have an invitation waiting', 40000), "the teenager's new account is told an invitation is waiting");
-      await qClick('Open it');
+      check(await qWait('Pending invitation', 40000), "the teenager's new account is shown the invitation first");
       check(await qWait('invites you into your own records', 20000), 'the invitation says it is to their own records');
       await qClick('Accept');
       await confirmWhoJoined(q, qWait, 'check@example.com');
@@ -1567,12 +1631,15 @@ try {
       for (let t = 0; t < 60000 && !only; t += 250) { const n = await names(); only = n.filter(x => !/@/.test(x)).every(x => x.startsWith('Alex Example')) && n.some(x => x.startsWith('Alex Example')); if (!only) await wait(250); }
       if (!only) console.log('     the teenager\'s people:', JSON.stringify(await names()));
       check(only, 'and the empty records the new account started with are gone: Alex is the only person in it');
-      check(await qWait('You are 18: these records can be yours', 10000), 'at eighteen they are offered to take the records over');
+      await q.evaluate(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.trim().startsWith('Alex Example'))?.click());
+      check(await qWait('You are 18: these records can be yours', 10000), 'at eighteen they are offered to take the records over, on their page');
       await qClick('Take over my records');
-      await qClick('Yes, take them over');
+      await qClick('Yes, they are mine now');
       for (let t = 0; t < 6000; t += 250) { if (await q.$('[role=dialog] input[type=password]')) { await q.type('[role=dialog] input[type=password]', TEEN_MASTER); await q.keyboard.press('Enter'); break; } await wait(250); }
       check(await qWait('These records are yours now', 60000), 'taking them over works, and the page says what happens to the people who looked after them');
       check(!(await qText()).includes('kept by check@example.com'), 'they are listed as their own records now, not as shared');
+      await wait(3000);
+      check(!(await qText()).includes('These records are older than the last time'), 'taking them over raises no alarm of an earlier state: the new account counts its own (T-91)');
       check(/check@example\.com · can change them · paused/.test(await qText()), 'the parent who kept them is listed, paused, with the choice to let them back in');
       const lost = (await qText()).split('\n').find(l => l.includes('took over'));
       if (lost) console.log('     the teenager\'s page says:', lost);
@@ -1582,7 +1649,7 @@ try {
       check(await waitFor('took over their own records', 90000), "the parent's device lets go of Alex's records and says why");
       check(await waitFor('Radiografie pulmonară', 30000), "and opens the parent's own records instead");
       // The teenager lets the parent back in; the parent sees Alex again, as shared by the teenager.
-      await q.evaluate(() => [...document.querySelectorAll('li li')].find(l => /check@example\.com · can change them · paused/.test(l.innerText))?.querySelector('button')?.click());
+      await q.evaluate(() => [...document.querySelectorAll('li')].find(l => /check@example\.com · can change them · paused/.test(l.innerText))?.querySelector('button')?.click());
       let resumed = false;
       for (let t = 0; t < 20000 && !resumed; t += 250) { resumed = /check@example\.com · can change them(?! · paused)/.test(await qText()); if (!resumed) await wait(250); }
       check(resumed, 'the teenager lets the parent back in');
@@ -1590,7 +1657,7 @@ try {
       await tctx.close();
     }
     await openPeople();
-    check(await waitFor('Shared by teen@example.com', 30000) && /Alex Example\s+Shared by teen@example\.com · you can change the records/.test(await text()), "the parent sees Alex's records again, shared by Alex and no longer as a child, once let back in");
+    check(await waitFor('Kept by teen@example.com', 30000) && /Alex Example\s+Kept by teen@example\.com, you can change them/.test(await text()), "the parent sees Alex's records again, shared by Alex and no longer as a child, once let back in");
     await click('Timeline');
     await waitFor('Radiografie pulmonară');
     await click('Timeline');
@@ -1636,13 +1703,17 @@ try {
   {
     await click('Timeline');
     await openAccount();
-    check(await waitFor('Shared plan', 20000), 'the account page of an account on the family plan has a card for sharing it');
+    check(await waitFor('Your family’s seats', 20000), 'the account page of an account on the family plan has a card for sharing it');
     check(/Seats: 1 of 6/.test(await text()) && /People in the plan: \d+ of 6/.test(await text()), 'and says how many seats and how many people the plan holds');
     check((await text()).includes('A seat gives you no access to what they keep'), 'and that a seat gives the one who pays no access to what a member keeps');
     check((await text()).includes('their seats end when this account is deleted'), 'and the delete screen of the one who pays says that deleting the account ends the seats');
-    await click('Invite an account');
+    await click('Invite a family member');
     check(await waitFor('Send this link to the person', 20000), 'inviting shows a link once');
-    const seatLink = await p.evaluate(() => document.querySelector('input[readonly]')?.value ?? '');
+    check(await p.evaluate(() => [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Copy link')) && !(await p.$('input[readonly]')), "the seat's link is copied or sent with a button, not read off a field (T-98)");
+    // The seat's card, not the referral's, which has the same buttons.
+    await p.evaluate(() => { const box = [...document.querySelectorAll('div')].find(d => d.firstElementChild?.textContent?.startsWith('Send this link to the person')); [...(box?.querySelectorAll('button') ?? [])].find(b => b.innerText.trim() === 'Show the link')?.click(); });
+    await wait(300);
+    const seatLink = (await text()).match(/https?:\/\/\S+\/family#\S+/)?.[0] ?? '';
     check(/\/family#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(seatLink), 'its secret is after the #, which a browser does not send');
     check(/An invitation waits until/.test(await text()), 'and the invitation is listed as waiting');
     await shot(p, '1-payer-invitation-made');
@@ -1664,11 +1735,12 @@ try {
       check(await qWait('Timeline', 40000), 'the second account signs in and its records open');
       check(await qWait('You have an invitation to a shared plan waiting', 40000), 'once in, a note says an invitation to a shared plan is waiting');
       await qClick('Open it');
-      check(await qWait('check@example.com has offered you a seat in their plan.', 20000), 'the offer says who it is from');
+      // Named by the payer's own person ("Me") once it has a name, beside the address; by the address alone before.
+      check(await qWait('Jane Example (check@example.com) has offered you a seat in their plan.', 20000), 'the offer says who it is from, by name');
       check((await qText()).includes('and nothing you keep'), 'and what the one who pays would and would not see');
       await shot(q, '2-invited-account-offer');
       await qClick('Take the seat');
-      check(await qWait('You hold a seat in the plan of check@example.com.', 20000), 'taking the seat works, and the card says whose plan it is');
+      check(await qWait('You hold a seat in the plan of Jane Example (check@example.com).', 20000), 'taking the seat works, and the card says whose plan it is, by name');
       check(await qWait('Your plan: Family', 20000), 'and the account has the family plan');
       check(!(await qText()).includes('Take the seat'), 'and the offer is gone');
       await shot(q, '3-member-has-the-seat');

@@ -14,7 +14,7 @@ import { pageInfo, pagingOf } from './paging.js';
 import { anafFromSettings, retryInvoice, settleInvoice } from '../billing/invoicing/queue.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
-import { withdrawalAcceptedMail, withdrawalDeclinedMail } from '../billing/withdrawal-mail.js';
+import { withdrawalAcceptedMail } from '../billing/withdrawal-mail.js';
 import { euSalesTotals } from 'spine-billing/invoicing/threshold.js';
 import { usedSince } from '../usage-report.js';
 import { suggestedRefund } from 'spine-billing/withdrawal-share.js';
@@ -154,8 +154,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   await adminAiRoutes(app, onlyAdmins);
   await adminCodesRoutes(app, onlyAdmins);
 
-  // Buyers' requests to withdraw from a purchase. The operator decides each: pays back (all of the last payment, or an amount) and ends the plan, or declines with a reason.
-  // The refund then reaches `charge.refunded`, which has the invoice reversed. The buyer is told either way.
+  // Buyers' requests to withdraw from a purchase. A withdrawal within the fourteen days is carried out, not refused (`docs/legal/refunds.md`): the operator pays back the days not
+  // yet run (the suggestion), or more, and the plan ends. The refund then reaches `charge.refunded`, which has the invoice reversed. The buyer is told.
   app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/withdrawals', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
     const store = getAccountsStore();
     const paging = pagingOf(req.query);
@@ -163,13 +163,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const config = loadBillingConfig();
     const rows = await Promise.all(open.map(async w => {
       const [user, sub, first] = await Promise.all([store.users.findById(w.user_id), store.billing.get(w.user_id), store.billing.firstPaymentAt(w.user_id)]);
-      // Whether the service was used since the purchase, and how many times the account has asked and been paid back before: what the operator weighs in deciding.
+      // What was used since the purchase and how many times the account has been paid back before: for the operator to see a pattern; neither changes what is paid back.
       const used = first ? await usedSince(store, w.user_id, new Date(first)) : null;
       // What to pay back, as a suggestion (`packages/billing/src/withdrawal-share.ts`): needs the last payment, which only the provider knows; a provider that cannot say gives none.
       let suggested: ReturnType<typeof suggestedRefund> | null = null;
       if (first && sub?.subscription_id && sub.interval && config.enabled && sub.provider === config.provider) {
         const paid = await billingProvider(config).lastPaid(sub.subscription_id).catch(() => null);
-        if (paid) suggested = suggestedRefund({ paidMinor: paid.amountMinor, currency: paid.currency, interval: sub.interval, paidAt: new Date(first), asked: new Date(w.requested_at), used });
+        if (paid) suggested = suggestedRefund({ paidMinor: paid.amountMinor, currency: paid.currency, interval: sub.interval, paidAt: new Date(first), asked: new Date(w.requested_at) });
       }
       return {
         id: w.id, email: user?.email ?? null, plan: sub?.plan ?? null, interval: sub?.interval ?? null, requested_at: w.requested_at, first_payment: first, used, suggested,
@@ -178,23 +178,18 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     }));
     return reply.header('Cache-Control', 'no-store').send({ requests: rows, ...pageInfo(paging, total) });
   });
-  app.post<{ Body: { id?: unknown; action?: unknown; amount?: unknown; note?: unknown } }>('/api/admin/withdrawals', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
-    const { id, action, amount, note } = req.body ?? {};
-    if (typeof id !== 'string' || (action !== 'refund' && action !== 'decline')) return reply.status(400).send({ error: 'id and an action, refund or decline, are needed' });
+  app.post<{ Body: { id?: unknown; action?: unknown; amount?: unknown } }>('/api/admin/withdrawals', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+    const { id, action, amount } = req.body ?? {};
+    if (action === 'decline') return reply.status(400).send({ error: 'a withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth, or more' });
+    if (typeof id !== 'string' || action !== 'refund') return reply.status(400).send({ error: 'id and the action refund are needed' });
     if (amount !== undefined && amount !== null && !(typeof amount === 'number' && Number.isFinite(amount) && amount > 0 && amount <= 100_000)) return reply.status(400).send({ error: 'amount must be a positive number' });
-    if (note !== undefined && note !== null && (typeof note !== 'string' || note.length > 500)) return reply.status(400).send({ error: 'note must be at most 500 characters' });
     const store = getAccountsStore();
     const request = await store.billing.withdrawal(id);
     if (!request || request.state !== 'requested') return reply.status(409).send({ error: 'there is no open request with this id' });
     const user = await store.users.findById(request.user_id);
     const at = new Date().toISOString();
     const mailer = getMailer();
-    const tell = async (message: ReturnType<typeof withdrawalDeclinedMail>) => { if (mailer.enabled) await mailer.send(message).catch(err => logger.warn('a withdrawal mail could not be sent', { reason: err instanceof Error ? err.message : String(err) })); };
-    if (action === 'decline') {
-      await store.billing.decideWithdrawal(id, { state: 'declined', refundedMinor: null, note: typeof note === 'string' && note.trim() ? note.trim() : null }, at);
-      if (user) await tell(withdrawalDeclinedMail({ email: user.email, language: user.language }, typeof note === 'string' && note.trim() ? note.trim() : null));
-      return reply.send({ ok: true });
-    }
+    const tell = async (message: ReturnType<typeof withdrawalAcceptedMail>) => { if (mailer.enabled) await mailer.send(message).catch(err => logger.warn('a withdrawal mail could not be sent', { reason: err instanceof Error ? err.message : String(err) })); };
     const config = loadBillingConfig();
     const sub = await store.billing.get(request.user_id);
     if (!config.enabled || sub?.provider !== config.provider || !sub.subscription_id) return reply.status(409).send({ error: 'there is no subscription to end and pay back here: refund it at the payment provider' });

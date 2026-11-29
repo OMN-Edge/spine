@@ -297,13 +297,13 @@ What each feature, current and planned, must satisfy in law, with the source. GD
 | CR-DEL-01 | Delegating a profile to another account is a disclosure the owner chooses; the delegate's rights and the owner's right to revoke are stated, and each grant is logged | GDPR Art. 6, 9(2)(a), 26 if roles are joint | Delegation | Future |
 | CR-EMG-01 | The emergency card is data the owner chooses to expose without approval: consent for that exposure is explicit, a scan is logged and notified, and the offline QR (data in the code) warns that anyone who sees the code reads the card | GDPR Art. 9(2)(a), 25, 32 | Emergency card | Built (the owner turns it on after being told who can read it; the lawyer confirms the consent wording) |
 | CR-REM-01 | Reminders restate the document, hold no medical text on the lock screen and are the owner's to switch off | GDPR Art. 5(1)(c); MDCG 2019-11 | Reminders | Built (**M-53**) |
-| CR-PAY-01 | A paid tier: price, renewal and cancellation shown before purchase, 14-day withdrawal right and digital-content rules, a processor agreement with the payment provider | Consumer Rights Directive 2011/83; Digital Content Directive (EU) 2019/770; GDPR Art. 28 | Subscription | Draft (pricing page, terms and privacy notice say it; the agreement with Stripe is the operator's to sign) |
+| CR-PAY-01 | A paid tier: price, renewal and cancellation shown before purchase, 14-day withdrawal right and digital-content rules, a processor agreement with the payment provider | Consumer Rights Directive 2011/83 art. 9, 13, 14, 16, as OUG 34/2014; Fiscal Code art. 319, 330 for the invoice; Digital Content Directive (EU) 2019/770; GDPR Art. 28 | Subscription | Draft (pricing page, terms and privacy notice say it; the agreement with Stripe is the operator's to sign; a withdrawal is still a request the operator answers, measured by use, where the ordinance gives a right that is carried out and a part kept by time: the articles and what follows are in [billing.md](billing.md#the-law-the-invoice-and-the-withdrawal-rest-on)) |
 | CR-MOB-01 | Store listings and privacy forms match the privacy notice and the intended purpose | Store policies; GDPR Art. 13; MDR Art. 7 | Mobile apps | Future |
 | CR-ENC-01 | An attested confidential-computing relay (so the relay could be said not to see content) is a security measure to be described in the notice and the DPIA when it replaces the current relay | GDPR Art. 25, 32, 35 | Relay | Future |
 
 ### References
 
-How these were checked: Law 190/2018 was opened on the legislation portal; Law 365/2002 Art. 5, Law 506/2004 Art. 4(5) and Law 46/2003 come from unofficial copies and press, with the portal link given where a search returned it; the dates and scope of the AI Act, the Cyber Resilience Act, the EHDS, eIDAS, NIS2 and the accessibility directive come from law-firm analyses and the Irish national cybersecurity centre, because the EUR-Lex pages would not load for the tool that did the checking. Article numbers of the EU instruments that no source confirmed are left out rather than guessed; open the EUR-Lex text before relying on one.
+How these were checked: Law 190/2018, Emergency Ordinance 34/2014 and the Fiscal Code were opened on the legislation portal (the last two on 2026-11-28, with the articles quoted in [billing.md](billing.md#the-law-the-invoice-and-the-withdrawal-rest-on)); Law 365/2002 Art. 5, Law 506/2004 Art. 4(5) and Law 46/2003 come from unofficial copies and press, with the portal link given where a search returned it; the dates and scope of the AI Act, the Cyber Resilience Act, the EHDS, eIDAS, NIS2 and the accessibility directive come from law-firm analyses and the Irish national cybersecurity centre, because the EUR-Lex pages would not load for the tool that did the checking. Article numbers of the EU instruments that no source confirmed are left out rather than guessed; open the EUR-Lex text before relying on one.
 
 EU instruments (official text):
 
@@ -318,11 +318,15 @@ EU instruments (official text):
 - Consumer Rights Directive 2011/83: https://eur-lex.europa.eu/eli/dir/2011/83/oj
 - Digital Content Directive (EU) 2019/770: https://eur-lex.europa.eu/eli/dir/2019/770/oj
 - E-commerce Directive 2000/31: https://eur-lex.europa.eu/eli/dir/2000/31/oj
+- VAT Directive 2006/112/EC (art. 79, art. 226 point (8), read on https://www.legislation.gov.uk/eudr/2006/112/article/226): https://eur-lex.europa.eu/eli/dir/2006/112/oj
+- Court of Justice, 8 October 2020, C-641/19, EU v PE Digital GmbH (the part of the price kept on a withdrawal is by time, on the whole contract's price): https://curia.europa.eu, read in a law journal's account
 - European Accessibility Act, Directive (EU) 2019/882: https://eur-lex.europa.eu/eli/dir/2019/882/oj
 
 Romanian law (legislation portal):
 
 - Law 190/2018 of 18 July 2018, implementing the GDPR (Official Gazette 651 of 26 July 2018); Art. 3(1) health data in automated decisions and profiling, Art. 3(2) public health: https://legislatie.just.ro/Public/DetaliiDocumentAfis/220052
+- Emergency Ordinance 34/2014 on consumers' rights in contracts with traders (transposes Directive 2011/83), art. 9, 13, 14, 16, consolidated: https://legislatie.just.ro/Public/DetaliiDocument/307805
+- Fiscal Code, Law 227/2015, art. 286, 287, 319, 330 (what an invoice says, discounts, the correcting invoice), consolidated: https://legislatie.just.ro/Public/DetaliiDocument/171282
 - Law 365/2002 on electronic commerce (republished), Art. 5: https://legislatie.just.ro/Public/DetaliiDocumentAfis/77218
 - Law 506/2004 on privacy in electronic communications, Art. 4(5): consolidated text on https://legislatie.just.ro (search "Legea 506/2004"); enforcement examples: https://startupcafe.ro/agentie-online-de-turism-amendata-pentru-cookie-urile-de-pe-site-ce-lege-a-incalcat-88031
 - Law 46/2003 on patients' rights (consolidated copy of 20.11.2023; the current form is on the portal): https://audit.ms.ro/media/documents/LEGE_Nr._46_2003_forma_la_data_de_20.11.2023.pdf

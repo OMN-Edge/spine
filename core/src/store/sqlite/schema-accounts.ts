@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS users (
   language TEXT,
   -- The IANA time zone the account's browser reports (Europe/Bucharest), so a mail says a time in it; NULL until a signed-in page has told it.
   time_zone TEXT,
+  -- The account holder's name, the one person in the records marked as them ("Me"), sent by the app when that person's name is saved; NULL until then.
+  -- Never another person's: the rest of the records' names stay sealed.
+  display_name TEXT,
   created_at TEXT NOT NULL,
   -- When an account that waited for the administrator was approved; NULL for one that never waited. The trial is counted from it.
   approved_at TEXT,
@@ -202,7 +205,8 @@ CREATE TABLE IF NOT EXISTS shared_bundles (
   kind TEXT NOT NULL DEFAULT 'share', -- 'share' | 'card' (an emergency card, with no end)
   reviewed_at TEXT, -- a card: when its owner last sent it or said it is still right
   reminded_at TEXT, -- a card: when the yearly reminder was last sent
-  pass_check TEXT -- a value only the share's key makes: what a recipient's browser shows to get the pass for its model calls (S-48); null for a copy made before it
+  pass_check TEXT, -- a value only the share's key makes: what a recipient's browser shows to get the pass for its model calls (S-48); null for a copy made before it
+  profile_id TEXT -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
 );
 
 CREATE TABLE IF NOT EXISTS shared_requests (
@@ -457,7 +461,8 @@ CREATE TABLE IF NOT EXISTS profile_invites (
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'offered',
-  owner_blob TEXT   -- the invitation's key sealed under the owner's account key, so the owner's devices can open the delegate's hello later (S-39)
+  owner_blob TEXT,  -- the invitation's key sealed under the owner's account key, so the owner's devices can open the delegate's hello later (S-39)
+  note TEXT         -- the names it carries (the person's, the one who invites, the one invited), sealed under a key only the code makes
 );
 CREATE INDEX IF NOT EXISTS idx_profile_invites_owner ON profile_invites(owner_user_id);
 
@@ -475,7 +480,8 @@ CREATE TABLE IF NOT EXISTS delegations (
   delegate_hello TEXT,
   owner_blob TEXT,
   delegate_pin TEXT,
-  owner_pin TEXT
+  owner_pin TEXT,
+  note TEXT        -- the names the invitation carried, sealed under its key (the owner's devices open it with owner_blob)
 );
 CREATE INDEX IF NOT EXISTS idx_delegations_owner ON delegations(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_delegations_delegate ON delegations(delegate_user_id);

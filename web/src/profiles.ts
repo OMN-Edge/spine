@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { PEOPLE_CHANGED, PROFILE_CHANGED, device, rememberProfile, type Person } from './core/client';
 import { vaultState } from './crypto/vault-state';
+import { VaultSession } from './crypto/vault-client';
 import { api } from './api';
 
 export type { Person };
@@ -51,6 +52,11 @@ export interface RemovalDeps {
   reload(): Promise<void>;
 }
 
+/** The account holder's own person ("Me"): its name is the account's, so it is renamed, never deleted. */
+export class SelfPersonError extends Error {
+  constructor() { super('the account holder’s own person cannot be removed'); this.name = 'SelfPersonError'; }
+}
+
 /** The account's only own person: removing them would leave records of nobody; erasing the records is the way to start over (Your data). */
 export class LastPersonError extends Error {
   constructor() { super('the only person this account keeps cannot be removed'); this.name = 'LastPersonError'; }
@@ -80,6 +86,7 @@ const realRemoval = (): RemovalDeps => {
 export async function removePerson(id: string, deps: RemovalDeps = realRemoval()): Promise<void> {
   const { profiles, current } = await deps.people();
   const mine = profiles.filter(p => !p.shared);
+  if (mine.find(p => p.id === id)?.self) throw new SelfPersonError();
   const next = mine.find(p => p.id !== id);
   if (!mine.some(p => p.id === id) || !next) throw new LastPersonError();
   // Not forced: records not yet saved stop it, and the person is told, rather than lose them to a failed removal.
@@ -100,9 +107,88 @@ export async function removePerson(id: string, deps: RemovalDeps = realRemoval()
 export async function changeProfile(id: string, change: { name?: string; born?: string }): Promise<void> {
   const session = vaultState.session();
   if (!session) throw new Error('the records are not open');
-  await session.loadProfiles();
+  const before = await session.loadProfiles();
   await session.updateProfile(id, change);
   await device.reloadKeys();
+  if (change.name !== undefined && before.find(p => p.id === id)?.self) await tellAccountName(change.name);
   const { current } = await device.profiles();
   if (id === current) await api.emergency.get().then(v => (v.published ? api.emergency.save(v.card) : undefined)).catch(() => undefined);
+}
+
+/**
+ * Whether the open person's records were let in to this account to read only (a `viewer` grant): the screens then offer nothing that changes
+ * them, and the device's core refuses it (`core/read-only.ts`). `null` while the people are not known, or the records are not read-only.
+ */
+export function readingOnly(people: People | null): { name: string; owner: string } | null {
+  const open = people?.profiles.find(p => p.id === people.current);
+  return open?.shared?.role === 'viewer' ? { name: open.name, owner: open.shared.owner } : null;
+}
+
+export function useReadingOnly(): { name: string; owner: string } | null {
+  return readingOnly(useProfiles(true).people);
+}
+
+/**
+ * Someone this account let in who waits for it to compare codes (SECURITY.md S-39), for the strip every page shows until it is done: by the name
+ * the invitation gave them, or their address, and whose records. Looked at again every quarter minute while the page is open.
+ */
+export function useWaitingGuest(open: boolean): { who: string; profileId: string } | null {
+  const [waiting, setWaiting] = useState<{ who: string; profileId: string } | null>(null);
+  useEffect(() => {
+    if (!open) { setWaiting(null); return; }
+    let live = true;
+    const look = async () => {
+      const session = vaultState.session();
+      if (!session) return;
+      try {
+        const g = (await session.delegations()).owned.find(x => VaultSession.needsConfirmation(x));
+        const names = g ? await session.inviteNames(g) : null;
+        if (live) setWaiting(g ? { who: names?.guest ?? g.delegate_email, profileId: g.profile_id } : null);
+      } catch { /* looked at again */ }
+    };
+    void look();
+    const timer = window.setInterval(() => void look(), 15000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [open]);
+  return waiting;
+}
+
+/** The name the server shows for the account: the "Me" person's, and none while it still has the name it was made with. Best effort: the records are changed either way. */
+export async function tellAccountName(name: string): Promise<void> {
+  const shown = name.trim();
+  await api.auth.setName(shown && shown !== 'Me' ? shown : null).catch(() => undefined);
+}
+
+/**
+ * Marks one of the account's own people as the account holder ("Me"), once, and tells the server their name. `add` makes a new person for the holder instead, for
+ * an account that keeps only others' records (a parent who keeps a child's): that person stays empty until something is added.
+ */
+export async function markSelf(choice: { id: string } | { add: string }): Promise<string> {
+  const session = vaultState.session();
+  if (!session) throw new Error('the records are not open');
+  const own = await session.loadProfiles();
+  if (own.some(p => p.self)) throw new Error('the account already has its own person');
+  let id: string;
+  let name: string;
+  if ('id' in choice) {
+    const person = own.find(p => p.id === choice.id);
+    if (!person) throw new Error('not one of the account’s people');
+    await session.updateProfile(person.id, { self: true });
+    ({ id, name } = person);
+  } else {
+    name = choice.add.trim() || 'Me';
+    id = await session.createProfile(name, { self: true });
+  }
+  await device.reloadKeys();
+  window.dispatchEvent(new Event(PEOPLE_CHANGED));
+  await tellAccountName(name);
+  return id;
+}
+
+/** What to ask about the account holder's own person: nothing (marked already, or the people not known), mark the one person made with the account at once, or ask which. */
+export function selfQuestion(people: Person[] | null): 'none' | { mark: string } | 'ask' {
+  if (!people) return 'none';
+  const own = people.filter(p => !p.shared);
+  if (own.length === 0 || own.some(p => p.self)) return 'none';
+  return own.length === 1 && own[0]!.name === 'Me' ? { mark: own[0]!.id } : 'ask';
 }

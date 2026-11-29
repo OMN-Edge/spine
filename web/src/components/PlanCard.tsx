@@ -2,13 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { BillingDetails } from 'spine-core/billing/billing-details';
 import { api, ApiError } from '../api';
-import { planChanged, useBilling } from '../billing';
+import { openProviderPage, planChanged, useBilling } from '../billing';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { buttonClass, Notice } from './AuthCard';
 import ArchiveProgress from './ArchiveProgress';
 import BillingDetailsForm from './BillingDetailsForm';
-import InviteLink from './InviteLink';
 import InvoiceList, { type InvoiceRow } from './InvoiceList';
 import { offerPlans, trialDaysLeft, wantsToBuy } from '../plan-offer';
 import { extraPages, importLeft } from '../reading-estimate';
@@ -28,9 +27,10 @@ export default function PlanCard() {
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [invoiceTotal, setInvoiceTotal] = useState(0);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [retried, setRetried] = useState<'paid' | 'declined' | null>(null);
   const [asking, setAsking] = useState<{ start: (() => Promise<{ url: string }>) | null; initial: BillingDetails | null } | null>(null);
-  // The card, the cancelling and the invoices are on the provider's page, and the person comes back from it by the browser's way back or another tab: what the
-  // plan says is read again then, since it is the provider's message to this server (not the person's return) that changes it.
+  // The card, the cancelling and the invoices are on the provider's page, in a tab of its own (`openProviderPage`): what the plan says is read again when this tab is
+  // shown again or the other tab says it is back, since it is the provider's message to this server (not the person's return) that changes it.
   useEffect(() => {
     const back = () => { if (document.visibilityState === 'visible') planChanged(); };
     const shown = (e: PageTransitionEvent) => { if (e.persisted) planChanged(); };
@@ -47,8 +47,9 @@ export default function PlanCard() {
     setError('');
     setBusy(true);
     try {
-      // The provider's page, not ours: the card is typed there, and nothing of it ever reaches this server.
-      window.location.assign((await start()).url);
+      // The provider's page, not ours, in a tab of its own: the card is typed there, nothing of it ever reaches this server, and this tab stays open, records and all.
+      await openProviderPage(start);
+      setBusy(false);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'billing_details_required') {
         const initial = await api.billing.details().then(r => r.details).catch(() => null);
@@ -66,6 +67,19 @@ export default function PlanCard() {
     try { await api.billing.withdraw(); setWithdrawing(false); planChanged(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not send the withdrawal request')); }
     setBusy(false);
   };
+  // A payment that failed, charged again now: the provider's own retries come days apart, and someone who just changed the card should not wait for them.
+  const retry = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      const outcome = await api.billing.retry();
+      if (outcome.status === 'confirm') { window.location.href = outcome.url; return; }
+      setRetried(outcome.status === 'declined' ? 'declined' : 'paid');
+      // The provider tells the server by its own message, a few seconds later.
+      if (outcome.status !== 'declined') window.setTimeout(planChanged, 4000);
+    } catch (err) { setError(err instanceof Error ? err.message : t('Could not try the payment again')); }
+    setBusy(false);
+  };
   const changeDetails = async () => {
     setError('');
     setAsking({ start: null, initial: await api.billing.details().then(r => r.details).catch(() => null) });
@@ -77,10 +91,14 @@ export default function PlanCard() {
   // The amounts are Stripe's, in the currency of its prices; where it cannot say what they are, nothing is offered for sale.
   const money = (n: number) => format.amount(n, prices?.currency ?? 'EUR');
   const paid = plan === 'essential' || plan === 'premium' || plan === 'family';
-  // The trial's questions and translated pages are totals for the whole trial, shown from the first day.
-  const chat = ai?.chat.allowance != null ? ai.chat : null;
-  const translation = ai?.translation.allowance != null ? ai.translation : null;
-  const trialUsedUp = (!!chat && chat.used >= chat.allowance!) || (!!translation && translation.used >= translation.allowance!) || (!!ai && ai.reading.allowance !== null && plan === 'trial' && ai.reading.used >= ai.reading.allowance);
+  // A plan that runs and renews can be cancelled; one that is ending, was granted, or is a seat in someone else's has nothing to cancel.
+  const cancellable = paid && !!sub && !sub.ends_at && billing.seat !== 'member';
+  const failing = sub?.status === 'past_due' && sub.provider !== 'operator' && !sub.ends_at;
+  // The trial's questions and translated pages are totals for the whole trial, shown from the first day. They are the trial's only: a plan that gives none of a thing (the free one) has no total of it to show or to use up.
+  const inTrial = plan === 'trial';
+  const chat = inTrial && ai?.chat.allowance ? ai.chat : null;
+  const translation = inTrial && ai?.translation.allowance ? ai.translation : null;
+  const trialUsedUp = inTrial && ((!!chat && chat.used >= chat.allowance!) || (!!translation && translation.used >= translation.allowance!) || (!!ai && !!ai.reading.allowance && ai.reading.used >= ai.reading.allowance));
   // Only adding has an allowance (the pages read); using is not limited, so questions, translation and link traffic are not shown here (the "Your archive" section says what was done).
   const bar = (used: number, of: number) => (
     <span className="block h-1.5 mt-1 rounded bg-gray-200" role="presentation"><span className="block h-1.5 rounded bg-brand-500" style={{ width: `${of > 0 ? Math.min(100, Math.max(1.5, Math.round((used / of) * 100))) : 0}%` }} /></span>
@@ -103,28 +121,50 @@ export default function PlanCard() {
   }
   return (
     <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
-      <h2 className="font-medium text-gray-900 mb-1">{t('Your plan')}: {name}</h2>
-      {plan === 'trial' && billing.trial_ends_at && <p className="text-sm text-gray-500 mb-1">{tn(trialDaysLeft(billing.trial_ends_at), 'Your trial: {n} day left.', 'Your trial: {n} days left.')}</p>}
-      {plan === 'trial' && billing.trial_ends_at && <p className="text-sm text-gray-500 mb-3">{t('Everything is included until {when}, up to the totals below. After that your archive stays visible and you can export it, and you keep the free plan unless you upgrade.', { when: day(billing.trial_ends_at) })}</p>}
+      {/* The trial is named once, with its days beside it. */}
+      <h2 className="font-medium text-gray-900 mb-1">{t('Your plan')}: {name}{plan === 'trial' && billing.trial_ends_at && `, ${tn(trialDaysLeft(billing.trial_ends_at), '{n} day left', '{n} days left')}`}</h2>
+      {plan === 'trial' && billing.trial_ends_at && <p className="text-sm text-gray-500 mb-3">{t('Everything is included until {when}, up to the totals below. After that you are on the free plan unless you choose a paid one: your archive stays visible and you can export it.', { when: day(billing.trial_ends_at) })}</p>}
       {plan === 'free' && <p className="text-sm text-gray-500 mb-3">{t('The free plan keeps your records, the timeline, search, export, the emergency card and one share link. Questions, connections and approving visitors are part of Essential and Premium, and translation of Premium.')}</p>}
-      {sub && (
+      {/* A payment that is failing is not a renewal to come: the day is not said above the sentence that says so. */}
+      {sub && (!failing || sub.founding) && (
         <p className="text-sm text-gray-500 mb-3">
           {sub.provider === 'operator'
             ? t('Granted to your account until {when}.', { when: day(sub.ends_at ?? '') })
             : sub.ends_at
               ? t('Your subscription ends on {when}; you keep {plan} until then.', { when: day(sub.ends_at), plan: name })
-              : t('Renews on {when}.', { when: sub.renews_at ? day(sub.renews_at) : '' })}
+              : failing ? null
+              : typeof sub.renews_minor === 'number' && sub.currency
+                ? t('Renews on {when} at {amount}.', { when: sub.renews_at ? day(sub.renews_at) : '', amount: format.money(sub.renews_minor, sub.currency) })
+                : t('Renews on {when}.', { when: sub.renews_at ? day(sub.renews_at) : '' })}
           {sub.founding && ` ${t('Founding member price, kept for as long as you stay subscribed.')}`}
         </p>
       )}
-      {sub?.status === 'past_due' && <p className="text-sm text-amber-700 mb-3">{t('Your last payment did not go through. Your plan continues for a few days while it is tried again; update your payment method to keep it.')}</p>}
+      {sub?.status === 'past_due' && retried !== 'paid' && (
+        <p className="text-sm text-amber-700 mb-3">
+          {sub.stops_at
+            ? t('Your last payment did not go through. Your plan stops on {date} unless it goes through: update your payment method, or try the payment again.', { date: day(sub.stops_at) })
+            : t('Your last payment did not go through. It is tried again over the next days, and your plan continues meanwhile; update your payment method to keep it.')}
+        </p>
+      )}
+      {/* Paused by the provider after the payment failed at every retry: the free plan's limits meanwhile, the records kept, and paying resumes the plan as it was. */}
+      {billing.paused && billing.can_manage && retried !== 'paid' && (
+        <div className="mb-3">
+          <p className="text-sm text-amber-700 mb-3">{t('Your paid plan is paused: its payment did not go through. Your records are all here; the free plan’s limits apply until the payment is made, and then your plan resumes as it was.')}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>
+            <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>
+          </div>
+        </div>
+      )}
+      {retried === 'paid' && <p role="status" className="text-sm text-gray-700 mb-3">{t('The payment went through. Your plan goes on.')}</p>}
+      {retried === 'declined' && <p role="alert" className="text-sm text-red-700 mb-3">{t('The payment was refused again. Update your payment method, then try again.')}</p>}
 
       <ul className="text-sm text-gray-700 space-y-3 mb-4">
         {ai && ai.reading.allowance !== null && (
           <li className={reading.nearly ? 'text-amber-700' : undefined}>
             {ai.reading.own_cap !== undefined
-              ? t('Shared with your household: you can add {left} pages {when}', { left: reading.left, when: ai.period === 'month' ? t('this month') : t('in the trial') })
-              : t('You can add {left} pages {when}', { left: reading.left, when: ai.period === 'month' ? t('this month') : t('in the trial') })}
+              ? tn(reading.left, 'Shared with your household: you can add {n} page {when}', 'Shared with your household: you can add {n} pages {when}', { when: ai.period === 'month' ? t('this month') : t('in the trial') })
+              : tn(reading.left, 'You can add {n} page {when}', 'You can add {n} pages {when}', { when: ai.period === 'month' ? t('this month') : t('in the trial') })}
             {ai.reading.own_cap !== undefined && reading.ownNearly && ` · ${t('your part: {left} of {cap} left', { left: Math.max(0, ai.reading.own_cap - (ai.reading.own_used ?? 0)), cap: ai.reading.own_cap })}`}
             {ai.reading.monthly !== undefined && <span className="block text-xs text-gray-500">{t('{n} more every month; what you do not use is kept for up to three months.', { n: ai.reading.monthly })}</span>}
             {reading.nearly && <span className="block text-xs">{ai.period === 'month' ? t('You can add more next month, or upgrade.') : t('The trial’s pages do not start again. Choose a plan to add more.')}</span>}
@@ -135,11 +175,12 @@ export default function PlanCard() {
         {translation && <li className={translation.used >= translation.allowance! ? 'text-amber-700' : undefined}>{t('Translated pages in the trial: {used} of {allowance}', { used: translation.used, allowance: translation.allowance! })}{bar(translation.used, translation.allowance!)}</li>}
         {extraPages(billing) > 0 && (
           <li>
-            {t('Extra pages: {n} left', { n: extraPages(billing) })}
-            {importLeft(billing) > 0 && <span className="block text-xs text-gray-500">{t('{n} of them are the one-off allowance for your archive that comes with the yearly plan. They are used after this month’s pages.', { n: importLeft(billing) })}</span>}
+            {/* Where every extra page is the yearly plan's one-off allowance, one line says so; a top-up beside it is told apart below. */}
+            {importLeft(billing) === extraPages(billing) ? t('Extra pages: {n} left, the one-off allowance for your archive.', { n: extraPages(billing) }) : t('Extra pages: {n} left', { n: extraPages(billing) })}
+            {importLeft(billing) > 0 && importLeft(billing) < extraPages(billing) && <span className="block text-xs text-gray-500">{t('{n} of them are the one-off allowance for your archive that comes with the yearly plan. They are used after this month’s pages.', { n: importLeft(billing) })}</span>}
           </li>
         )}
-        {!!billing.limits?.topup_left && billing.limits.pages === null && plan === 'free' && <li>{t('You still have {n} pages of a top-up: you can add them on the free plan too, beyond the pages it keeps.', { n: billing.limits.topup_left })}</li>}
+        {!!billing.limits?.topup_left && billing.limits.pages === null && plan === 'free' && <li>{tn(billing.limits.topup_left, 'You still have {n} page of a top-up: you can add it on the free plan too, beyond the pages it keeps.', 'You still have {n} pages of a top-up: you can add them on the free plan too, beyond the pages it keeps.')}</li>}
         {!!billing.limits?.pages_bonus && <li>{t('Pages you can keep: {n}, with {bonus} from invitations', { n: billing.limits.pages!, bonus: billing.limits.pages_bonus })}</li>}
         {vault && <li>{t('Storage: {used} of {limit} used', { used: format.bytes(vault.used_bytes), limit: format.bytes(vault.limit_bytes) })}{bar(vault.used_bytes, vault.limit_bytes)}</li>}
         {billing.people && <li>{t('People: up to {n}', { n: billing.people.limit })}</li>}
@@ -156,37 +197,48 @@ export default function PlanCard() {
           <Link to="/checkout?addon=page_topup" className={`${buttonClass} inline-block text-center`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
         </div>
       )}
-      {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, become a Founding member or choose a plan.')}</p>}
+      {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, choose a plan.')}{!!billing.founding_left && ` ${t('Premium by the year is at the founding price while places are left.')}`}</p>}
       {/* The plans, and buying one, are their own pages (`/plans`, then `/checkout`): here, a way there, made prominent when the trial nears its end or a total is used up. */}
       {!paid && prices && (
         <p className="mb-3 text-sm">
           <Link to="/plans" className={offer ? `${buttonClass} inline-block w-auto text-center` : 'rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50'}>{t('Choose a plan')}</Link>
         </p>
       )}
-      {billing.invite && (
-        <div className="space-y-1 mb-3">
-          <p className="text-sm text-gray-700">{t('Invite someone: when they make an account with your link they get {n} more pages, and you get {reward} when they choose a plan.', { n: billing.invite.pages, reward: billing.invite.reward_pages })}</p>
-          <InviteLink url={`${window.location.origin}/register?ref=invite&by=${billing.invite.token}`} />
-          <p className="text-xs text-gray-500">{t('You can be rewarded for {max} invitations; {done} so far.', { max: billing.invite.max, done: billing.invite.rewarded })}</p>
-        </div>
-      )}
-      {billing.can_manage && (
+      {/* What is done with a subscription, shown while there is one: an account the provider knows from a plan that has ended has its invoices below and the plans above. */}
+      {billing.can_manage && sub && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {/* A payment that did not go through comes first: the card is changed on the provider's page. */}
           {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>}
+          {sub?.status === 'past_due' && retried !== 'paid' && <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>}
           {paid && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Change plan')}</Link>}
-          <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Manage subscription')}</button>
+          {/* A plan that was cancelled and has not ended yet is kept on the provider's page, where the renewal is put back. */}
+          {paid && billing.seat !== 'member' && sub?.provider === 'stripe' && !!sub.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Keep {plan}', { plan: name })}</button>}
+          {/* An ending plan is not changed; the plans are still there to read, and to choose from when it ends. */}
+          {paid && billing.seat !== 'member' && !!sub?.ends_at && <Link to="/plans" className="text-brand-600 hover:underline">{t('See all plans')}</Link>}
+          {/* Cancelling is done on the provider's page, opened on that step; its message to the server is what marks the plan as ending. */}
+          {cancellable && <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
           {billing.billing_details && <button disabled={busy} onClick={() => void changeDetails()} className="text-brand-600 hover:underline">{t('Change billing details')}</button>}
-          {billing.withdrawal?.allowed && <button disabled={busy} onClick={() => setWithdrawing(true)} className="text-brand-600 hover:underline">{t('Withdraw from this purchase')}</button>}
+          <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Card and payments')}</button>
         </div>
       )}
-      {billing.withdrawal?.requested && <p className="text-sm text-gray-700 mt-3">{t('Your withdrawal request was sent. We will answer within 14 days.')}</p>}
+      {billing.can_manage && cancellable && sub?.renews_at && <p className="text-xs text-gray-500 mt-2">{t('Cancelling stops the renewal: you keep {plan} until {when}.', { plan: name, when: day(sub.renews_at) })}</p>}
+      {/* Withdrawing is the other way out, for fourteen days: it asks for the money back, so it is said apart from cancelling. */}
+      {billing.can_manage && billing.withdrawal?.allowed && (
+        <p className="text-xs text-gray-500 mt-1">
+          {t('Bought in the last 14 days? You can withdraw instead and get your money back.')}{' '}
+          <button disabled={busy} onClick={() => setWithdrawing(true)} className="text-brand-600 hover:underline">{t('Withdraw from this purchase')}</button>
+        </p>
+      )}
+      {billing.withdrawal?.requested && <p className="text-sm text-gray-700 mt-3">{t('You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.')}</p>}
       {withdrawing && (
         <div className="mt-3 border border-gray-200 rounded-lg p-3 space-y-2">
-          <p className="text-sm text-gray-700">{t('You can withdraw from this purchase within 14 days of buying it. We confirm by email at once and answer within 14 days. If we accept, your plan ends and we pay back what is due, to the way you paid.')}</p>
+          <p className="text-sm text-gray-700">{t('You can withdraw from this purchase within 14 days of buying it, with no reason given. Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid. We confirm by email at once.')}</p>
           {billing.withdrawal?.until && <p className="text-xs text-gray-500">{t('You can ask until {date}.', { date: day(billing.withdrawal.until) })}</p>}
-          <button disabled={busy} onClick={() => void withdraw()} className={buttonClass}>{t('Send my withdrawal request')}</button>
-          <button type="button" disabled={busy} onClick={() => setWithdrawing(false)} className="text-sm text-brand-600 hover:underline">{t('Cancel')}</button>
+          <p className="text-xs text-gray-500">{t('Cancelling is something else: it stops the renewal and you keep the plan to the end of what you paid for, with nothing paid back.')}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button disabled={busy} onClick={() => void withdraw()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Withdraw and end my plan')}</button>
+            <button type="button" disabled={busy} onClick={() => setWithdrawing(false)} className="text-sm text-brand-600 hover:underline">{t('Keep my plan')}</button>
+          </div>
         </div>
       )}
       {invoices.length > 0 && (

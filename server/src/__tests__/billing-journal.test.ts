@@ -136,7 +136,7 @@ describe('the month’s invoices for the accountant', () => {
       expect(lines).toHaveLength(5);
       expect(lines[1]).toBe('Factură;SPN-00001;05.11.2026;Ion Popescu;RO;0000000000000;EUR;11,90;0;0,00;11,90;5,0000;59,50;;cs_a;acceptată');
       expect(lines[3]).toContain(`"'=HYPERLINK(""http://evil.test"")"`);
-      expect(lines[4]).toBe('Notă de credit;SPN-00003;18.11.2026;Ion Popescu;RO;0000000000000;EUR;-11,90;0;0,00;-11,90;5,1500;-61,29;SPN-00001;SPN-00001;acceptată');
+      expect(lines[4]).toBe('Factură storno;SPN-00003;18.11.2026;Ion Popescu;RO;0000000000000;EUR;-11,90;0;0,00;-11,90;5,1500;-61,29;SPN-00001;SPN-00001;acceptată');
     });
 
     it('is a PDF to print and sign', async () => {

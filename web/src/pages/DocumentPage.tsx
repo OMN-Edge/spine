@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
+import { useReadingOnly } from '../profiles';
 import type { ReaderLanguage } from 'spine-core/languages';
 import { useOnDataChanged } from '../dataChanged';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -145,6 +146,8 @@ export default function DocumentPage() {
   const episodeNameOf = useEpisodeName(useMemo(() => (doc?.episode ? [doc.episode] : []), [doc?.episode]));
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<Draft | null>(null); // non-null exactly while editing
+  // Let in to read only: nothing here that would change the document is offered.
+  const reading = useReadingOnly() !== null;
   const guide = useGuide();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -280,7 +283,7 @@ export default function DocumentPage() {
         <p className="text-gray-900 font-medium">{t('This document could not be read.')}</p>
         <p className="text-sm text-gray-500 mt-1">{t(UNREAD_REASON[unreadReason([doc])])}</p>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          <button type="button" onClick={readAgain} className="rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Read again')}</button>
+          {!reading && <button type="button" onClick={readAgain} className="rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Read again')}</button>}
           <Link to={`/uploads/${doc.source_file_id}`} className="text-brand-600 hover:underline">{t('Pages and grouping')}</Link>
         </div>
       </div>
@@ -532,7 +535,7 @@ export default function DocumentPage() {
               {unread && (
                 <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
                   {t('It could not be read after its pages changed, so its details are from before.')} {t(UNREAD_REASON[unreadReason([doc])])}{' '}
-                  <button type="button" onClick={readAgain} className="font-medium text-brand-600 hover:underline">{t('Read again')}</button>
+                  {!reading && <button type="button" onClick={readAgain} className="font-medium text-brand-600 hover:underline">{t('Read again')}</button>}
                 </p>
               )}
               {!beingRead && !!doc.needs_reading && doc.grouping_confirmed === false && (
@@ -553,8 +556,8 @@ export default function DocumentPage() {
                 </p>
               )}
               <div className="mt-2 flex flex-wrap items-stretch gap-2">
-                <ReviewButton onClick={startEditing} />
-                {!demo && (
+                {!reading && <ReviewButton onClick={startEditing} />}
+                {!demo && !reading && (
                   <ReadAgainMenu
                     page={currentPage}
                     pages={pages}

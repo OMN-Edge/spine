@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { ConfigError } from 'spine-core/config.js';
 import type { BillingConfig } from '../config.js';
-import { EXEMPT_NOTE } from 'spine-anaf/index.js';
+import { exemptMention } from 'spine-anaf/index.js';
 import type { ZeroVat } from 'spine-anaf/index.js';
 
 /**
@@ -33,6 +33,8 @@ interface Common {
   mail: boolean;
   /** The wording of the art. 310 mention where it is not the law's own: set, `''` for none; unset, the law's. */
   exemptNote?: string;
+  /** The same in English, for the page of a buyer abroad: unset, the law's English beside the law's words, and the Romanian beside the accountant's. */
+  exemptNoteEn?: string;
 }
 
 export type InvoicingConfig =
@@ -79,9 +81,10 @@ export function readInvoicingConfig(env: NodeJS.ProcessEnv, billing: BillingConf
   // of the art. 310 mention can be set here: unset, the law's own; `off`, none.
   const rawNote = (env.SPINE_INVOICING_VAT_NOTE ?? '').trim();
   const exemptNote = rawNote.toLowerCase() === 'off' ? '' : rawNote ? rawNote.slice(0, 200) : undefined;
-  const wording = exemptNote === undefined ? {} : { exemptNote };
+  const rawNoteEn = (env.SPINE_INVOICING_VAT_NOTE_EN ?? '').trim().slice(0, 200);
+  const wording = { ...(exemptNote === undefined ? {} : { exemptNote }), ...(rawNoteEn ? { exemptNoteEn: rawNoteEn } : {}) };
   if (issuer === 'spine') {
-    const direct = readEfacturaConfig(env, efactura, { category: 'O', ...(exemptNote === undefined ? { note: EXEMPT_NOTE } : exemptNote ? { note: exemptNote } : {}) }, need, problems);
+    const direct = readEfacturaConfig(env, efactura, exemptMention(wording), need, problems);
     return { enabled: true, issuer, vatPercent: 0, efactura, mail, direct, ...wording };
   }
   if ((env.SPINE_INVOICING_SERIES ?? '').trim()) problems.push('SPINE_INVOICING_SERIES is Spine\'s own series; with SPINE_INVOICING_PROVIDER=billyou the service numbers the invoices (BILLYOU_SERIES_ID)');

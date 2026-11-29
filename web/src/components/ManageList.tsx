@@ -18,7 +18,7 @@ export interface ManagedItem {
  * A list of names the app extracted and the person reuses, with what can be done to each: rename (a name another
  * entry has makes the two one) and remove. The page decides what those do; this only asks and reports.
  */
-export default function ManageList({ items, filterLabel, removeLabel, removeWarning, onRename, onRemove, empty }: {
+export default function ManageList({ items, filterLabel, removeLabel, removeWarning, onRename, onRemove, empty, readOnly = false }: {
   items: ManagedItem[];
   filterLabel: string;
   removeLabel: string;
@@ -27,6 +27,8 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
   onRename: (item: ManagedItem, name: string) => Promise<string>;
   onRemove: (item: ManagedItem) => Promise<string>;
   empty: string;
+  /** Records let in to read only: the names and counts, with nothing to rename or remove. */
+  readOnly?: boolean;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
@@ -80,10 +82,12 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
                   <span className="block text-xs text-gray-500">{item.count}</span>
                 </span>
                 {/* Where there is a pointer, the actions show on the row it is over (or one tabbed into), so the list reads as names, not as a column of red. */}
+                {!readOnly && (<>
                 <span className="hidden sm:flex gap-3 text-xs shrink-0 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                   {actions(item)}
                 </span>
                 <button type="button" onClick={() => setMenuFor(m => (m === item.key ? null : item.key))} aria-expanded={menuFor === item.key} aria-label={t('Actions for {name}', { name: said(item) })} className="sm:hidden shrink-0 rounded px-2 py-1 text-lg leading-none text-gray-500 hover:bg-gray-100">⋯</button>
+                </>)}
               </div>
               {menuFor === item.key && <div className="sm:hidden mt-2 flex gap-4 text-sm">{actions(item)}</div>}
 

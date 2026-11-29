@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { BillingDetails } from 'spine-core/billing/billing-details';
+import { BUCHAREST, RO_COUNTIES, type BillingDetails } from 'spine-core/billing/billing-details';
 import { api, ApiError, type CheckoutPreview } from '../api';
-import { requestUpgrade, useBilling } from '../billing';
+import { planStanding, requestUpgrade, useBilling } from '../billing';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { useProfiles } from '../profiles';
 import BillingDetailsForm from '../components/BillingDetailsForm';
+import { Notice } from '../components/AuthCard';
 
 /**
  * Spine's checkout: everything before the card, which is typed on the payment provider's page and never reaches Spine. What is bought (a plan and period, or the page top-up), the
  * billing details the invoice needs (shown when held, asked for when not), a code, and how to pay; beside them, the order as the invoice will carry it, drawn as a sheet of paper.
+ * On a phone the sheet comes last, with the button, so its first line (what is bought, and today's sum) stands above the form too: nobody fills in an address before seeing the price.
  * The amounts are the server's (`GET /api/billing/checkout`), worked out from the provider's price and code, so what is shown is what is charged. A subscription is changed in the
  * dialog that says what the change costs now (`UpgradeDialog`), not here.
  */
@@ -20,6 +23,18 @@ export function itemOf(params: URLSearchParams): Item | null {
   const plan = params.get('plan');
   const interval = params.get('interval') === 'month' ? 'month' : 'year';
   return plan === 'essential' || plan === 'premium' || plan === 'family' ? { plan, interval } : null;
+}
+
+/** A refusal in the page's own words: the server's sentence is English and written for a log, so only its code is read. */
+const PROBLEMS: Record<string, string> = {
+  already_subscribed: msg('You already have a plan. Change it on the plans page.'),
+  plan_not_offered: msg('This is not sold for your account.'),
+  billing_details_required: msg('Save the billing details first.'),
+  not_the_payer: msg('Your account holds a seat in another account’s plan: the account that pays for it chooses the plan.'),
+};
+export function checkoutProblem(err: unknown, otherwise: string, t: (s: string) => string = s => s): string {
+  const words = err instanceof ApiError && err.code ? PROBLEMS[err.code] : undefined;
+  return words ? t(words) : otherwise;
 }
 
 export default function Checkout() {
@@ -36,17 +51,40 @@ export default function Checkout() {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { people } = useProfiles(true);
+  // Whose name the form starts from: the account's own first person, where they have written a name ("Me" is what a new account calls its records, and a child buys nothing).
+  const own = people?.profiles.find(p => !p.shared);
+  const buyer = own && own.kind !== 'child' && own.name !== 'Me' ? own.name : '';
 
   const load = useCallback(async (withCode: string) => {
     if (!item) return;
     setFailed('');
-    try { setPreview(await api.billing.checkoutPreview(item, withCode || undefined)); } catch (err) { setFailed(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
+    try { setPreview(await api.billing.checkoutPreview(item, withCode || undefined)); } catch (err) { setFailed(checkoutProblem(err, t('Something went wrong. Try again.'), t)); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, t]);
   useEffect(() => { void load(applied); }, [load, applied]);
 
-  const subscribed = !!billing?.subscription && billing.subscription.provider === 'stripe' && !billing.subscription.ends_at && (billing.plan === 'essential' || billing.plan === 'premium' || billing.plan === 'family');
+  const standing = billing ? planStanding(billing) : 'none';
+  const subscribed = standing === 'running';
   if (!item) return <Missing />;
+  if ('plan' in item && standing === 'ending') {
+    // A plan that is ending is still theirs, and nothing is sold over it: until when, and the way to keep it (the provider's page, where the renewal is put back).
+    const sub = billing!.subscription!;
+    const mine = billing!.plan === 'family' ? t('Family') : billing!.plan === 'essential' ? t('Essential') : t('Premium');
+    const when = sub.ends_at ? format.date(sub.ends_at) : '';
+    const keep = () => { setError(''); api.billing.portal().then(r => window.location.assign(r.url)).catch(() => setError(t('Could not open the payment page'))); };
+    return (
+      <div className="mx-auto max-w-xl space-y-4">
+        <h1 className="font-display text-[1.75rem] font-normal leading-tight text-gray-900">{t('Check out')}</h1>
+        <p className="text-sm text-gray-700">{sub.provider === 'stripe' ? t('{plan} is yours until {date} and then ends.', { plan: mine, date: when }) : t('Granted to your account until {when}.', { when })} {t('You can choose a plan when it ends.')}</p>
+        {error && <Notice kind="error">{error}</Notice>}
+        <div className="flex flex-wrap gap-3">
+          {sub.provider === 'stripe' && <button type="button" onClick={keep} className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t('Keep {plan}', { plan: mine })}</button>}
+          <Link to="/plans" className="self-center text-sm text-brand-600 hover:underline">{t('See the plans')}</Link>
+        </div>
+      </div>
+    );
+  }
   if (item && 'plan' in item && subscribed) {
     // A plan is not bought twice: a higher one is changed to, in the dialog that says what it costs now.
     return (
@@ -77,7 +115,7 @@ export default function Checkout() {
       window.location.assign(url);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'billing_details_required') setEditing(true);
-      setError(err instanceof Error ? err.message : t('Could not open the payment page'));
+      setError(checkoutProblem(err, t('Could not open the payment page'), t));
       setBusy(false);
     }
   };
@@ -98,14 +136,15 @@ export default function Checkout() {
         <div className="space-y-4">
           <h1 className="font-display text-[1.75rem] font-normal leading-tight text-gray-900">{t('Check out')}</h1>
           {failed && <p role="alert" className="text-sm text-red-700">{failed}</p>}
+          <OrderHead what={what} today={preview ? money(preview.today_minor) : null} />
 
           <section className="rounded-lg border border-gray-200 bg-white p-5">
             {asking ? (
-              <BillingDetailsForm initial={details} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); void load(applied); }} />
+              <BillingDetailsForm initial={details} suggestedName={buyer} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); void load(applied); }} />
             ) : (
               <>
                 <div className="flex items-baseline justify-between gap-3"><h2 className="font-medium text-gray-900">{t('Billing details')}</h2><button type="button" onClick={() => setEditing(true)} className="text-sm text-brand-600 hover:underline">{t('Change')}</button></div>
-                {details ? <Details d={details} /> : <p className="mt-2 text-sm text-gray-500">{t('Loading…')}</p>}
+                {details ? <HeldDetails d={details} /> : <p className="mt-2 text-sm text-gray-500">{t('Loading…')}</p>}
               </>
             )}
           </section>
@@ -133,8 +172,7 @@ export default function Checkout() {
           </section>
         </div>
 
-        <aside aria-label={t('Order')} className="relative space-y-3.5 rounded-sm bg-sheet p-5 text-sheet-ink shadow-[0_1px_0_rgba(21,34,30,.06),0_14px_30px_-18px_rgba(21,34,30,.45)] md:sticky md:top-6">
-          <span aria-hidden="true" className="absolute right-2.5 top-2.5 h-10 w-10 rounded-full border-[1.5px] border-brass opacity-50" />
+        <aside aria-label={t('Order')} className="space-y-3.5 rounded-sm bg-sheet p-5 text-sheet-ink shadow-[0_1px_0_rgba(21,34,30,.06),0_14px_30px_-18px_rgba(21,34,30,.45)] md:sticky md:top-6">
           <div>
             <h2 className="font-display text-lg font-medium">{what}</h2>
             {preview?.founding && <p className="text-xs text-sheet-ink/70">{t('Founding member price, kept for as long as you stay subscribed.')}</p>}
@@ -150,12 +188,12 @@ export default function Checkout() {
               <p className="text-xs text-sheet-ink/70">
                 {preview.renews_minor !== null && preview.renews_on
                   ? t('Renews on {date} at {amount}. Cancel at any time; withdraw within 14 days.', { date: format.date(preview.renews_on), amount: money(preview.renews_minor) })
-                  : t('Bought once. The pages do not run out at the end of the month.')}
+                  : t('Bought once. The pages do not run out at the end of the month. Within 14 days you can withdraw by writing to us; the pages not used are paid back.')}
               </p>
             </>
           ) : !failed ? <p className="text-sm text-sheet-ink/60">{t('Working out the price…')}</p> : null}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <button type="button" disabled={busy || !preview || asking} onClick={() => void pay()} className="w-full rounded bg-sheet-ink px-4 py-2.5 text-sm font-medium text-sheet hover:opacity-90 disabled:opacity-50">
+          <button type="button" disabled={busy || !preview || asking} onClick={() => void pay()} className={`w-full rounded px-4 py-2.5 text-sm font-medium ${asking ? 'border border-sheet-ink/40 text-sheet-ink/80' : 'bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50'}`}>
             {busy ? t('Opening the payment page…') : t('Continue to payment')}
           </button>
           {asking && <p className="text-xs text-sheet-ink/70">{t('Save the billing details first.')}</p>}
@@ -175,10 +213,24 @@ const CODE_WORDS: Record<string, string> = {
   code_first_purchase: msg('this code is for a first purchase, and this account has paid for a plan before'),
 };
 
-function Details({ d }: { d: BillingDetails }) {
+/** On a phone, where the sheet is the last thing on the page: its head, torn off and put first (what is bought, and today's sum once it is worked out). */
+export function OrderHead({ what, today }: { what: string; today: string | null }) {
+  const { t } = useI18n();
+  return (
+    <p className="flex items-baseline justify-between gap-3 rounded-sm bg-sheet px-4 py-2.5 text-sm text-sheet-ink md:hidden">
+      <span className="font-display text-base font-medium">{what}</span>
+      {today && <span className="shrink-0 tabular-nums">{t('Today')} <span className="font-semibold">{today}</span></span>}
+    </p>
+  );
+}
+
+/** The details an account holds, as the invoice will write them. */
+export function HeldDetails({ d }: { d: BillingDetails }) {
   const { t, lang } = useI18n();
   const country = (() => { try { return new Intl.DisplayNames([lang], { type: 'region' }).of(d.country) ?? d.country; } catch { return d.country; } })();
-  const place = [d.address, d.city, d.county, d.postalCode, country].filter(Boolean).join(', ');
+  // As a letter writes it, and as the invoice does: the county by its name, and Bucharest's sector where the county would repeat the city.
+  const county = d.county === BUCHAREST ? (d.sector ? `Sector ${d.sector}` : '') : RO_COUNTIES.find(c => c.code === d.county)?.name ?? d.county;
+  const place = [d.address, [d.postalCode, d.city].filter(Boolean).join(' '), county, country].filter(Boolean).join(', ');
   return (
     <dl className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
       <dt className="text-gray-500">{t('Name')}</dt><dd className="text-gray-900">{d.name}</dd>

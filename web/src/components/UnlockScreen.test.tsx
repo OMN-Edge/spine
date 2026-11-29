@@ -19,6 +19,14 @@ describe('the unlock screen', () => {
     expect(draw()).toContain('Type your password');
   });
 
+  it('says what brought the person here above the password, when it is given a word of it', () => {
+    vaultState.forgetOpenFailure();
+    const shown = text(renderToStaticMarkup(<MemoryRouter><UnlockScreen opened={() => undefined} signOut={() => undefined} notice="You left the payment page. Nothing was charged." /></MemoryRouter>));
+    expect(shown.indexOf('Nothing was charged.')).toBeGreaterThan(-1);
+    expect(shown.indexOf('Nothing was charged.')).toBeLessThan(shown.indexOf('Type your password'));
+    expect(draw()).not.toContain('Nothing was charged.');
+  });
+
   it('says the records did not open, not that the password is wrong, when the core failed after the key was accepted', async () => {
     device.unlock = () => Promise.reject(new Error('a row of pages still clashes'));
     vaultState.stashMaster(new Uint8Array(32));

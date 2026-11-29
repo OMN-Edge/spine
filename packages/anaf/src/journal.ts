@@ -95,7 +95,7 @@ export function csvText(value: string): string {
 }
 
 const HEADER = ['Tip', 'Număr', 'Data', 'Client', 'Țară', 'CUI/CNP', 'Valută', 'Valoare fără TVA', 'Cota TVA', 'TVA', 'Total', 'Curs BNR', 'Total în lei', 'Anulează factura', 'Referință plată', 'Stare ANAF'];
-const KIND = { invoice: 'Factură', credit: 'Notă de credit' } as const;
+const KIND = { invoice: 'Factură', credit: 'Factură storno' } as const;
 const STATE: Record<string, string> = { ok: 'acceptată', sent: 'trimisă', nok: 'refuzată', abroad: 'cumpărător în afara României' };
 
 /**
@@ -197,7 +197,7 @@ export function renderJournalPdf(journal: Journal, options: { brand?: DocumentBr
     pdf.moveTo(X, y + 13).lineTo(X + W, y + 13).lineWidth(0.4).strokeColor(RULE).stroke();
     y += 16;
   });
-  if (journal.rows.length === 0) { pdf.font('r').fontSize(9).fillColor(MUTED).text('Nicio factură sau notă de credit în această lună.', X + 4, y, { lineBreak: false }); y += 20; }
+  if (journal.rows.length === 0) { pdf.font('r').fontSize(9).fillColor(MUTED).text('Nicio factură și nicio factură storno în această lună.', X + 4, y, { lineBreak: false }); y += 20; }
 
   // The totals, for each currency, and the place to sign.
   if (y > PAGE.h - 130) { pdf.addPage({ size: [PAGE.w, PAGE.h], margin: 0 }); y = 36; }

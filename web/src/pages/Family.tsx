@@ -25,8 +25,8 @@ export default function Family() {
           <h1 className="font-display text-2xl font-normal text-gray-900">{t('You have been invited to a shared plan')}</h1>
           <p>{t('Someone has offered you a seat in their plan. Sign in, or make an account, and you will be offered to take it.')}</p>
           <p className="flex gap-4">
-            <Link to="/login" className="text-brand-600 hover:underline">{t('Sign in')}</Link>
-            <Link to="/register?ref=invite" className="text-brand-600 hover:underline">{t('Create an account')}</Link>
+            <Link to="/register?ref=invite" className="rounded bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700">{t('Create an account')}</Link>
+            <Link to="/login" className="self-center text-brand-600 hover:underline">{t('Sign in')}</Link>
           </p>
         </article>
       </div>

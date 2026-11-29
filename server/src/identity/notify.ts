@@ -38,11 +38,6 @@ export const CHANGES = {
   emailRecoveryOn: 'Recovery of your account by email was turned on',
   emailRecoveryOff: 'Recovery of your account by email was turned off',
   wiped: 'Your records were erased and your account started over, with the same password',
-  seatRemoved: 'Your seat in a shared plan was ended by the account that pays for it: your records are untouched and your account has its own plan again',
-  seatTaken: '{email} accepted your invitation and holds a seat in your plan',
-  seatLeft: '{email} gave up its seat in your plan',
-  delegationAccepted: "Someone accepted your invitation to a profile: their access starts when you confirm the code they read out to you, on that profile's page",
-  promoted: 'The records of a person you looked after were taken over by that person, and your access to them is paused until they let you back in',
   deviceEnrolled: 'A device was let in to your account by one that was signed in',
   passwordChanged: 'Your password was changed',
   recoveryKitReplaced: 'Your recovery kit was replaced',
@@ -68,3 +63,34 @@ export function securityChangeMail(to: Recipient, change: Change, at: string, va
     outro: [tm(lang, 'If that was you, there is nothing to do. If it was not, someone may know your password: reset it from the sign-in page with “Forgot your password?”, then end the sign-ins you do not recognise.')],
   });
 }
+
+/**
+ * Mail about who may open a person's records, to the side it happened to, each with a subject of its own: it is someone else's act, not a change
+ * to one's own account, so it does not speak of passwords. `{email}` is the other account's address; the server holds no person's name, so the
+ * records are "records they keep" (SECURITY.md P8).
+ */
+export const ACCESS = {
+  accepted: { subject: 'Someone accepted your invitation', text: '{email} accepted your invitation, on {when}. Their access starts when you compare the code they read out to you, on that person’s page in Spine.', action: 'Open People', path: '/profiles' },
+  letIn: { subject: 'You can open records someone keeps', text: '{email} let you open records they keep in Spine, on {when}.', action: 'Open Spine', path: '/profiles' },
+  paused: { subject: 'Your access to records was paused', text: '{email} paused your access to records they keep, on {when}. They open again when you are let back in.', action: 'Open Spine', path: '/profiles' },
+  resumed: { subject: 'Your access to records is back', text: '{email} let you back into records they keep, on {when}.', action: 'Open Spine', path: '/profiles' },
+  ended: { subject: 'Your access to records ended', text: '{email} ended your access to records they keep, on {when}. You can no longer open them.', action: 'Open Spine', path: '/profiles' },
+  promoted: { subject: 'Records you kept were taken over', text: 'The records of a person you looked after were taken over by that person, on {when}, and your access to them is paused until they let you back in.', action: 'Open People', path: '/profiles' },
+  seatTaken: { subject: 'Someone took a seat in your plan', text: '{email} accepted your invitation and holds a seat in your plan, since {when}.', action: 'Open your account', path: '/account' },
+  seatLeft: { subject: 'Someone left your plan', text: '{email} gave up their seat in your plan, on {when}.', action: 'Open your account', path: '/account' },
+  seatRemoved: { subject: 'Your seat in a shared plan ended', text: 'Your seat in a shared plan was ended by the account that pays for it, on {when}: your records are untouched and your account has its own plan again.', action: 'Open your account', path: '/account' },
+} as const;
+export type AccessEvent = keyof typeof ACCESS;
+
+export function accessMail(to: Recipient, event: AccessEvent, at: string, values: { email?: string } = {}): MailMessage {
+  const lang = recipientLanguage(to);
+  const m = ACCESS[event];
+  return composeMail({
+    to,
+    subject: tm(lang, m.subject),
+    heading: tm(lang, m.subject),
+    intro: [tm(lang, m.text, { ...values, when: mailMoment(lang, at, recipientTimeZone(to)) })],
+    action: { label: tm(lang, m.action), url: publicUrl(m.path) },
+  });
+}
+

@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, seedDocument, TEST_PASSWORD } from './helpers/seed.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { HEALTH_CONSENT_VERSION, TERMS_VERSION, legalText, operatorInfo } from '../legal.js';
+import { HEALTH_CONSENT_VERSION, TERMS_VERSION, contactWarning, legalText, operatorInfo } from '../legal.js';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { tmpdir } from 'os';
@@ -64,6 +64,14 @@ describe('the texts a person agrees to', () => {
     }
     expect(legalText('privacy', null, { SPINE_OPERATOR_CONTACT: 'support@example.test' })!.markdown).toContain('support@example.test');
     expect(legalText('privacy', null, {})!.markdown).not.toContain('{{');
+  });
+
+  it('starts a sentence with a capital where no operator is named, and the log tells an operator who set no address', () => {
+    const privacy = legalText('privacy', null, {})!.markdown;
+    expect(privacy).toMatch(/^The operator of this instance \("we"\) is the controller/m);
+    expect(privacy).not.toMatch(/(^|\. )the operator of this instance/m);
+    expect(contactWarning({})).toMatch(/SPINE_OPERATOR_CONTACT is not set/);
+    expect(contactWarning({ SPINE_OPERATOR_CONTACT: 'support@example.test' })).toBeNull();
   });
 
   it('has a refund policy that says what the terms say: Stripe through the operator, fourteen days, and no records are asked for', () => {

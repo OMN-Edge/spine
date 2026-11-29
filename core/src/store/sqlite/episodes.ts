@@ -65,9 +65,12 @@ export function episodeRepository(db: Database): EpisodeRepository {
   });
 
   return {
+    // The newest care first, as the timeline: by its last document's date (none last), then the newest made. Episodes proposed in one pass
+    // share their moment, so the date of the care, not the order of random ids, is what puts them in an order that stays.
     async list(userId, states) {
       const uid = owner(userId);
-      return (rows.all(uid) as Row[]).filter(r => !states || states.includes(r.state)).map(r => shape(r, uid));
+      const listed = (rows.all(uid) as Row[]).filter(r => !states || states.includes(r.state)).map(r => shape(r, uid));
+      return listed.sort((a, b) => (b.last_date ?? '').localeCompare(a.last_date ?? '') || b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
     },
 
     async find(userId, id) {

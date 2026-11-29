@@ -232,32 +232,44 @@ export function ShareSlip() {
 const SHARED_TITLES: Array<[string, string]> = [['Esame di laboratorio', '2027-02-03'], ['Diagnostica per immagini', '2027-02-10'], ['Visita', '2027-02-17']];
 
 /**
+ * The shared page's own words as a reader of Italian reads them (`it.json`, which the public pages do not load: `public-pages.test.tsx` holds
+ * these to it). The whole sheet is in Italian, one language a side, as the page that arrives is.
+ */
+export const SHARED_PAGE_IT = {
+  'Read-only shared view': 'Consultazione in sola lettura',
+  'Translated into {language}.': 'Tradotto in {language}.',
+  'Show original': 'Mostra l’originale',
+  'This link is open until {date}.': 'Questo link è aperto fino al {date}.',
+} as const;
+
+/**
  * What arrives: the page a doctor opens from the link the share slip makes, with the same invented clinic, documents and last day, as a
- * reader of Italian sees it. The documents are in Italian, which is what is translated; the page's own words are in the language of these
- * screens, since the screens are written in four languages and Italian is not one. The words are the shared page's own
- * (`PublicShareView.tsx`): read-only, the note that it is translated with the way back to the original, and the day it ends.
+ * reader of Italian sees it, all of it in Italian. The words are the shared page's own (`PublicShareView.tsx`): read-only, the note that
+ * it is translated with the way back to the original, and the day it ends.
  */
 export function SharedPage() {
-  const { t, lang } = useI18n();
-  const screens = screensIn(lang);
+  const { t } = useI18n();
+  const it = (english: keyof typeof SHARED_PAGE_IT, values: Record<string, string> = {}) => SHARED_PAGE_IT[english].replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
   return (
     <div role="img" aria-label={t('The page a doctor opens from a share link: a read-only view of three documents with their titles in Italian, a note that they are translated with a button that shows the original, and the day the link ends.')}
       className="leaf mx-auto w-full max-w-[26rem] rotate-[0.6deg] rounded-lg border-t-[3px] border-t-accent-stamp px-5 pb-4 pt-5 shadow-[0_18px_36px_-20px_rgb(21_34_30/0.5)]">
-      <p className="flex items-baseline justify-between gap-3">
-        <span className="font-display text-xl">{t('Read-only shared view')}</span>
-        <span lang="it" className="whitespace-nowrap text-sm">Italiano <span className="text-xs text-sheet-ink/50">▾</span></span>
-      </p>
-      <p className="mt-1 text-sm text-sheet-ink/60">{PAPERS.ro.short}</p>
-      <ul lang="it" className="mt-4 border-y border-sheet-ink/15 py-2 text-[0.95rem]">
-        {SHARED_TITLES.map(([title, day]) => (
-          <li key={title} className="flex items-baseline justify-between gap-3 py-1.5"><span className="font-medium">{title}</span><span lang={screens} className="font-mono text-sm text-sheet-ink/60">{formatDayMonth(day, screens)}</span></li>
-        ))}
-      </ul>
-      <p className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
-        <span className="text-sheet-ink/70">{t('Translated into {language}.', { language: languageName('it', lang) })}</span>
-        <span className="rounded border-[1.5px] border-sheet-ink/40 px-3 py-1 font-medium">{t('Show original')}</span>
-      </p>
-      <p className="mt-3 text-sm text-sheet-ink/60">{t('This link is open until {date}.', { date: formatDate('2027-03-14', screens) })}</p>
+      <div lang="it">
+        <p className="flex items-baseline justify-between gap-3">
+          <span className="font-display text-xl">{it('Read-only shared view')}</span>
+          <span className="whitespace-nowrap text-sm">Italiano <span className="text-xs text-sheet-ink/50">▾</span></span>
+        </p>
+        <p className="mt-1 text-sm text-sheet-ink/60">{PAPERS.ro.short}</p>
+        <ul className="mt-4 border-y border-sheet-ink/15 py-2 text-[0.95rem]">
+          {SHARED_TITLES.map(([title, day]) => (
+            <li key={title} className="flex items-baseline justify-between gap-3 py-1.5"><span className="font-medium">{title}</span><span className="font-mono text-sm text-sheet-ink/60">{formatDayMonth(day, 'it')}</span></li>
+          ))}
+        </ul>
+        <p className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
+          <span className="text-sheet-ink/70">{it('Translated into {language}.', { language: languageName('it', 'it') })}</span>
+          <span className="rounded border-[1.5px] border-sheet-ink/40 px-3 py-1 font-medium">{it('Show original')}</span>
+        </p>
+        <p className="mt-3 text-sm text-sheet-ink/60">{it('This link is open until {date}.', { date: formatDate('2027-03-14', 'it') })}</p>
+      </div>
     </div>
   );
 }

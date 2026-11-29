@@ -67,8 +67,9 @@ function addColumnsInPlace(db: Database): void {
   // Each side's key bound to the other through the invitation code (S-39, S-41): grants and invitations from before have none.
   const invites = columnsOf(db, 'profile_invites');
   if (invites.length > 0 && !invites.includes('owner_blob')) db.exec('ALTER TABLE profile_invites ADD COLUMN owner_blob TEXT');
+  if (invites.length > 0 && !invites.includes('note')) db.exec('ALTER TABLE profile_invites ADD COLUMN note TEXT');
   const grants = columnsOf(db, 'delegations');
-  for (const column of ['delegate_hello', 'owner_blob', 'delegate_pin', 'owner_pin']) {
+  for (const column of ['delegate_hello', 'owner_blob', 'delegate_pin', 'owner_pin', 'note']) {
     if (grants.length > 0 && !grants.includes(column)) db.exec(`ALTER TABLE delegations ADD COLUMN ${column} TEXT`);
   }
 
@@ -118,6 +119,8 @@ function addColumnsInPlace(db: Database): void {
   if (accounts.length > 0 && !accounts.includes('language')) db.exec('ALTER TABLE users ADD COLUMN language TEXT');
   // The time zone a mail writes times in: unset for every account from before.
   if (accounts.length > 0 && !accounts.includes('time_zone')) db.exec('ALTER TABLE users ADD COLUMN time_zone TEXT');
+  // The account holder's own name ("Me"): unset for every account from before, until the app sends it.
+  if (accounts.length > 0 && !accounts.includes('display_name')) db.exec('ALTER TABLE users ADD COLUMN display_name TEXT');
   // When an account that waited was approved, so its trial is counted from that day: unset for every account from before.
   if (accounts.length > 0 && !accounts.includes('approved_at')) db.exec('ALTER TABLE users ADD COLUMN approved_at TEXT');
 
@@ -128,6 +131,7 @@ function addColumnsInPlace(db: Database): void {
   if (bundles.length > 0 && !bundles.includes('reviewed_at')) db.exec('ALTER TABLE shared_bundles ADD COLUMN reviewed_at TEXT');
   if (bundles.length > 0 && !bundles.includes('reminded_at')) db.exec('ALTER TABLE shared_bundles ADD COLUMN reminded_at TEXT');
   if (bundles.length > 0 && !bundles.includes('pass_check')) db.exec('ALTER TABLE shared_bundles ADD COLUMN pass_check TEXT');
+  if (bundles.length > 0 && !bundles.includes('profile_id')) db.exec('ALTER TABLE shared_bundles ADD COLUMN profile_id TEXT');
 
   // What a subscription is to (Premium, or the family plan). Every earlier one is Premium.
   const subscriptions = columnsOf(db, 'subscriptions');

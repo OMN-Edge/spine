@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { rememberJoined, recentlyJoined, rememberTookOver, recentlyTookOver } from './invite';
+import { forgetInvite, keepInvite, pendingInvite, rememberJoined, recentlyJoined, rememberTookOver, recentlyTookOver } from './invite';
 
 /** A tab's session storage, as far as the helpers use it. */
 function fakeSession() {
@@ -50,3 +50,22 @@ describe('that records were just taken over, for the page of people', () => {
     expect(recentlyTookOver()).toBe(false);
   });
 });
+
+describe('an invitation followed from its link', () => {
+  beforeEach(() => { (globalThis as { localStorage?: unknown }).localStorage = fakeSession(); });
+  afterEach(() => { delete (globalThis as { localStorage?: unknown }).localStorage; });
+
+  it('is kept in the browser for a day, so the tab the confirmation link opens still has it', () => {
+    keepInvite('ABCD-EFGH', 1_000);
+    expect(pendingInvite(1_000 + 23 * 3_600_000)).toBe('ABCD-EFGH');
+    expect(pendingInvite(1_000 + 24 * 3_600_000)).toBeNull();
+    expect(pendingInvite(1_000)).toBeNull(); // gone once it ran out
+  });
+
+  it('is forgotten once used or declined', () => {
+    keepInvite('ABCD-EFGH', 1_000);
+    forgetInvite();
+    expect(pendingInvite(1_000)).toBeNull();
+  });
+});
+

@@ -23,6 +23,7 @@ export interface InvoiceDraft {
     /** Bucharest's sector (1 to 6), which an invoice to an address there needs. */
     sector?: string;
     address?: string;
+    postalCode?: string;
     /** The tax id a company gave at checkout, if any: its presence makes the buyer a company (B2B). */
     taxId?: string;
   };
@@ -34,11 +35,17 @@ export interface InvoiceDraft {
 export interface InvoiceLine {
   /** What was sold, as the invoice says it ("Spine Premium, yearly"). */
   name: string;
-  /** What was charged for the whole line, in minor units, tax included as the provider charged it. */
+  /** What was charged for the whole line, in minor units, tax included as the provider charged it (a discount already taken off). */
   amountMinor: number;
   quantity: number;
   /** The rate of VAT in the amount, in percent: 0 where the operator does not charge it. */
   vatPercent: number;
+  /** A discount taken off the line, already out of `amountMinor`: its amount, tax included, and the code and percent that name it. The invoice shows the list price and the discount apart. */
+  discount?: { amountMinor: number; code?: string; percent?: number };
+  /** The time the line pays for (ISO), for a subscription's period. */
+  period?: { from: string; to: string };
+  /** For a move to this plan charged now: the name of the plan it was moved from. */
+  replaces?: string;
 }
 
 export interface IssuedInvoice {

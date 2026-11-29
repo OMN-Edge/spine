@@ -81,6 +81,9 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
     async setTimeZone(id, timeZone) {
       await q('UPDATE users SET time_zone = $1 WHERE id = $2', [timeZone, id]);
     },
+    async setDisplayName(id, name) {
+      await q('UPDATE users SET display_name = $1 WHERE id = $2', [name, id]);
+    },
     async setLanguage(id, language) {
       await q('UPDATE users SET language = $1 WHERE id = $2', [language, id]);
     },

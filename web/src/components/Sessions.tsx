@@ -3,16 +3,9 @@ import { api } from '../api';
 import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { browserOf } from '../browser-name';
 
 type Row = Awaited<ReturnType<typeof api.auth.sessions.list>>[number];
-
-/** The browser name from a user-agent string, enough to tell a phone from a laptop; the full string proves nothing. */
-function browserOf(agent: string): string {
-  const a = agent.toLowerCase();
-  const browser = a.includes('edg/') ? 'Edge' : a.includes('firefox') ? 'Firefox' : a.includes('chrome') ? 'Chrome' : a.includes('safari') ? 'Safari' : '';
-  const system = a.includes('iphone') ? 'iPhone' : a.includes('ipad') ? 'iPad' : a.includes('android') ? 'Android' : a.includes('mac os') ? 'macOS' : a.includes('windows') ? 'Windows' : a.includes('linux') ? 'Linux' : '';
-  return [browser, system].filter(Boolean).join(' · ');
-}
 
 /** Where the account is signed in, with a way to end each one (SECURITY.md S-33). */
 export default function Sessions() {

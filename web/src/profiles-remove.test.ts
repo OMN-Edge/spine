@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LastPersonError, removePerson, type RemovalDeps } from './profiles';
+import { LastPersonError, removePerson, SelfPersonError, selfQuestion, type RemovalDeps } from './profiles';
 import type { Person } from './core/client';
 
 /**
@@ -45,6 +45,22 @@ describe('removing a person', () => {
     await expect(removePerson('a', only.deps)).rejects.toBeInstanceOf(LastPersonError);
     await expect(removePerson('grant:x', only.deps)).rejects.toBeInstanceOf(LastPersonError);
     expect(only.calls).toEqual([]);
+  });
+
+  it('never removes the account holder’s own person ("Me"), whatever else the account keeps', async () => {
+    const me = fake({ people: async () => ({ profiles: [{ ...person('a'), self: true }, person('b')], current: 'b' }) });
+    await expect(removePerson('a', me.deps)).rejects.toBeInstanceOf(SelfPersonError);
+    expect(me.calls).toEqual([]);
+  });
+
+  it('asks once which person is the account holder, and marks the one an account was made with at once', () => {
+    expect(selfQuestion(null)).toBe('none');
+    expect(selfQuestion([{ ...person('a'), name: 'Me' }])).toEqual({ mark: 'a' });
+    expect(selfQuestion([{ ...person('a'), name: 'Ana' }])).toBe('ask');
+    expect(selfQuestion([person('a'), person('b')])).toBe('ask');
+    expect(selfQuestion([{ ...person('a'), self: true }, person('b')])).toBe('none');
+    // People let in by others are not the account's own to choose from.
+    expect(selfQuestion([person('grant:x', true)])).toBe('none');
   });
 
   it('erases nothing when ending a link or an access fails, and goes on with the card down even if it was not up', async () => {

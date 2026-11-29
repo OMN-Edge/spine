@@ -10,6 +10,8 @@ import { loadBillingConfig } from '../config.js';
 import '../host.js';
 import { invoiceBrand } from './brand.js';
 import { invoiceReadyMail } from '../invoice-mail.js';
+import { invoiceSummary } from './summary.js';
+import type { SaleReason } from 'spine-billing/provider.js';
 import { getMailer } from '../../mail/index.js';
 import { loadInvoicingConfig, type InvoicingConfig } from './config.js';
 import { keepDocument } from './own-pdf.js';
@@ -31,11 +33,11 @@ function build(config: Active): NonNullable<typeof made> {
   const key = JSON.stringify([config.issuer, config.issuer === 'billyou' ? config.billyou : { ...config.direct, key: config.direct.key.toString('base64') }, config.vatPercent]);
   if (made?.key === key) return made;
   if (config.issuer === 'spine') {
-    const { exemptNote } = config;
+    const { exemptNote, exemptNoteEn } = config;
     const efactura = openEfactura({
       ...config.direct, seller: () => sellerOf(getAccountsStore()),
       // The VAT of each invoice: the buyer's country and the company's registration (`vat.ts`), read when it is made.
-      vat: async (country, date) => vatTreatment(country, date, await vatOf(getAccountsStore()), { exemptNote }),
+      vat: async (country, date) => vatTreatment(country, date, await vatOf(getAccountsStore()), { exemptNote, exemptNoteEn }),
     }, getAccountsStore().billing, { brand: invoiceBrand() });
     return (made = { key, issuer: efactura.issuer, efactura });
   }
@@ -71,7 +73,7 @@ export function contextFromSettings(env: NodeJS.ProcessEnv = process.env): Invoi
   // The buyer's document is Spine's own PDF whoever issues the invoice, and it carries the seller: with none saved the invoice waits, as Spine's own link's does, rather than be numbered at the service first.
   const vat = config.issuer === 'billyou' ? async (country: string, date: string) => {
     if (!(await sellerOf(getAccountsStore()))) throw new InvoiceError('no seller is set: an administrator saves it on the invoices page', true);
-    return vatTreatment(country, date, { ...(await vatOf(getAccountsStore())), oss: false }, { exemptNote: config.exemptNote });
+    return vatTreatment(country, date, { ...(await vatOf(getAccountsStore())), oss: false }, { exemptNote: config.exemptNote, exemptNoteEn: config.exemptNoteEn });
   } : undefined;
   return { issuer: issuerFor(config), config, readSale: ref => provider.readSale(ref), made: tellOfInvoice, keep: keepDocument(config), ...(vat ? { vat } : {}) };
 }
@@ -106,11 +108,32 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
   return reverse(refs, full, refundId, context === undefined ? contextFromSettings() : context);
 }
 
-/** Tells the account that an invoice or a credit note is ready, by a short mail with a link and nothing attached (and nothing of the records); no mail where none is set up or the account is gone. */
-async function tellOfInvoice(document: { userId: string | null; number: string; credit: boolean }): Promise<void> {
+/** Whether the account was paid back on a withdrawal in the last two days (the refund's event, and so its credit note, comes after the operator's decision). */
+async function withdrawnLately(userId: string): Promise<boolean> {
+  const since = Date.now() - 2 * 86_400_000;
+  return (await getAccountsStore().billing.withdrawals('refunded', 50)).some(w => w.user_id === userId && !!w.decided_at && Date.parse(w.decided_at) > since);
+}
+
+/**
+ * Tells the account that an invoice or a credit note is ready, by a short mail with a link and nothing attached (and nothing of the records): what was bought and the sum, from the
+ * document just kept, and a plan's next payment as the provider counts it now (the subscription's own row is written after the invoice, so it is not read here). No mail where none is
+ * set up or the account is gone; whatever cannot be read is left out of the mail, which is sent all the same.
+ */
+async function tellOfInvoice(document: { ref: string; issuerRef: string; userId: string | null; number: string; credit: boolean; reason: SaleReason | null; subscriptionId: string | null }): Promise<void> {
   const mailer = getMailer();
   if (!mailer.enabled || !document.userId) return;
   const user = await getAccountsStore().users.findById(document.userId);
   if (!user) return;
-  await mailer.send(invoiceReadyMail({ email: user.email, language: user.language }, document.number, document.credit));
+  // A withdrawal paid back has had its own mail, which says the sum and that the credit note follows: the credit note's is not sent as a second one.
+  if (document.credit && (await withdrawnLately(document.userId))) return;
+  const said = await invoiceSummary({ ref: document.ref, issuer_ref: document.issuerRef });
+  const config = loadBillingConfig();
+  const next = !document.credit && document.subscriptionId && config.enabled
+    ? await billingProvider(config).nextPayment(document.subscriptionId).catch(err => { logger.warn('a plan’s next payment could not be read for the mail', { reason: err instanceof Error ? err.message : String(err) }); return null; })
+    : null;
+  await mailer.send(invoiceReadyMail({ email: user.email, language: user.language, time_zone: user.time_zone }, {
+    number: document.number, credit: document.credit, reason: document.reason,
+    what: said?.what ?? null, totalMinor: said?.totalMinor ?? null, currency: said?.currency ?? null,
+    renewal: next ? { at: next.at, minor: next.amountMinor, currency: next.currency } : null,
+  }));
 }

@@ -238,7 +238,7 @@ export default function NewShareLink() {
         </div>
         {tick(about.showName, v => setAbout(a => ({ ...a, showName: v })), t('Show my name'), '')}
         {about.showName && <input aria-label={t('Name shown to the doctor')} placeholder={t('Your name, as the doctor knows it')} value={about.name} maxLength={120} onChange={e => setAbout(a => ({ ...a, name: e.target.value }))} className={input} />}
-        {about.showName && !about.name.trim() && <p className="text-xs text-gray-500">{t('Your name is kept in your profile, once, and starts here.')}{' '}<Link to="/emergency" className="text-brand-600 hover:underline">{t('Add it to your profile')}</Link></p>}
+        {about.showName && !about.name.trim() && <p className="text-xs text-gray-500">{t('Your name is kept in your profile, once, and starts here.')}{' '}<Link to={people ? `/people/${people.current}` : '/profiles'} className="text-brand-600 hover:underline">{t('Add it to your profile')}</Link></p>}
         {tick(about.includeNow && cardHasNow, v => setAbout(a => ({ ...a, includeNow: v })), t('Add what I take and have now, from my profile'), t('From your profile, in your own words. The link shows it as you last saved it, and follows your changes.'), !cardHasNow)}
         {!cardHasNow && <p className="text-xs text-gray-500 pl-6">{t('Nothing is written in your profile yet.')} <Link to="/emergency" className="text-brand-600 hover:underline">{t('Write it')}</Link></p>}
         <div>

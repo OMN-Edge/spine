@@ -10,7 +10,6 @@ import LockScreen from '../components/LockScreen';
 import CardQr from '../components/CardQr';
 import { buttonClass, inputClass, Notice } from '../components/AuthCard';
 import { Combobox } from '../components/Combobox';
-import { DateInput } from '../components/DateInput';
 import { LANGUAGES, languageChoice, useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
 import { copyLink } from '../share-link';
@@ -39,9 +38,10 @@ export default function Emergency() {
   const format = useFormat();
   const [view, setView] = useState<EmergencyView | null>(null);
   const [card, setCard] = useState<CardContent>(EMPTY_CARD);
-  // Who the person is: the profile's own name and birth date, written here and kept there (a card written before this took them as its own words, which are offered once).
+  // Who the person is: the profile's own name and birth date, shown here and changed on the person's page (a card written before this took them as its own words, which fill an empty profile once, on the next save).
   const [identity, setIdentity] = useState({ name: '', born: '' });
   const { people } = useProfiles(true);
+  const person = people?.profiles.find(p => p.id === people.current);
   const [text, setText] = useState({ allergies: '', conditions: '', medications: '' });
   // The second language's words, one to a line like the first's; kept with the card when saved.
   const [second, setSecond] = useState<{ language: string; allergies: string; conditions: string; medications: string; notes: string } | null>(null);
@@ -128,11 +128,15 @@ export default function Emergency() {
       )}
       <section className="bg-white border border-gray-200 rounded-lg p-5 space-y-3">
         <h2 className="font-medium text-gray-900">{t('About')}</h2>
-        <label className="block text-sm text-gray-700">{t('Name')}
-          <input className={inputClass} value={identity.name} maxLength={60} placeholder={t('Your name')} autoComplete="name" onChange={e => { setSaved(false); setIdentity(x => ({ ...x, name: e.target.value })); }} />
-        </label>
+        {/* The name and birth date are the person's, changed in one place: their page under People (T-105). */}
+        <div className="flex items-start justify-between gap-3 text-sm">
+          <div>
+            <p className="font-medium text-gray-900">{identity.name && identity.name !== 'Me' ? identity.name : t('No name yet')}</p>
+            <p className="mt-0.5 text-gray-600">{identity.born ? t('Born {date}', { date: identity.born }) : t('No birth date')}</p>
+          </div>
+          {person && !person.shared && <Link to={`/people/${person.id}`} className="shrink-0 text-brand-600 hover:underline">{t('Change')}</Link>}
+        </div>
         <div className="grid grid-cols-2 gap-3">
-          <label className="block text-sm text-gray-700">{t('Born (year or date)')}<DateInput className={inputClass} value={identity.born} onChange={born => { setSaved(false); setIdentity(x => ({ ...x, born })); }} max={new Date().toISOString().slice(0, 10)} /></label>
           <label className="block text-sm text-gray-700">{t('Blood type')}
             <Combobox ariaLabel={t('Blood type')} value={card.blood_type} onChange={v => set('blood_type', v)} className={inputClass}
               options={[{ value: '', label: t('Not known') }, ...BLOOD_TYPES.map(b => ({ value: b, label: b })), ...(card.blood_type && !(BLOOD_TYPES as readonly string[]).includes(card.blood_type) ? [{ value: card.blood_type, label: card.blood_type }] : [])]} />

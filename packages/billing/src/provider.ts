@@ -83,9 +83,26 @@ export interface Buyer { customerId: string | null; email: string; /** The accou
 export interface Sale {
   paidAt: string;
   currency: string;
-  buyer: { name: string; email: string; country: string; city?: string; region?: string; sector?: string; address?: string; taxId?: string };
-  lines: Array<{ name: string; amountMinor: number; quantity: number }>;
+  buyer: { name: string; email: string; country: string; city?: string; region?: string; sector?: string; address?: string; postalCode?: string; taxId?: string };
+  lines: SaleLine[];
+  /** What the payment was: a plan bought (`purchase`), a thing bought once (`once`), a plan's next period (`renewal`) or a move to another plan charged now (`change`): what the buyer is told of it. */
+  reason: SaleReason;
+  /** The subscription the payment is for, where it is for one: what the buyer is told of its next payment is asked for by it. */
+  subscriptionId?: string | null;
 }
+/**
+ * A line of a payment: what was charged for it (`amountMinor`, a discount already taken off), and what an invoice says beside the amount: the discount that was taken off (its
+ * amount, and the code and percent where the provider names them), the time a subscription's line pays for, and, for a move to this plan charged now, the plan it was moved from.
+ */
+export interface SaleLine {
+  name: string;
+  amountMinor: number;
+  quantity: number;
+  discount?: { amountMinor: number; code?: string; percent?: number };
+  period?: { from: string; to: string };
+  replaces?: string;
+}
+export type SaleReason = 'purchase' | 'once' | 'renewal' | 'change';
 
 /** What moving a subscription to another price costs now: what is due at once (the new price for the rest of the period, less what is left of the old), and what it renews at, when. */
 export interface ChangePreview { dueNowMinor: number; currency: string; renewsMinor: number; renewsAt: string | null }
@@ -95,6 +112,12 @@ export interface ChangePreview { dueNowMinor: number; currency: string; renewsMi
  * the payment on the provider's page (a bank that asks, a card that was declined), when nothing has changed yet.
  */
 export type ChangeOutcome = { status: 'done'; event: ProviderEvent } | { status: 'confirm'; url: string };
+
+/**
+ * What charging a failed payment again came to: `paid`; `declined` (the card was refused again, with the provider's fixed reason where it gave one); `confirm` (the bank asks
+ * the buyer to confirm, on the provider's page at `url`); `nothing` (no payment is owed).
+ */
+export type RetryOutcome = { status: 'paid' } | { status: 'declined'; reason: string | null } | { status: 'confirm'; url: string } | { status: 'nothing' };
 
 /** What the provider says one of its prices is: the amount in the major unit, its currency, and how often it repeats (null for a thing bought once). */
 export interface PriceReading { amount: number; currency: string; interval: string | null; /** The provider's id of the product it belongs to, when it says. */ productId?: string | null }
@@ -167,6 +190,13 @@ export interface BillingProvider {
   withdraw(input: { subscriptionId: string; amountMinor: number | null; key: string }): Promise<{ refundedMinor: number; currency: string }>;
   /** What the subscription's last payment was, in the minor unit, to suggest what to pay back on a withdrawal; null where the provider cannot say (the operator pays back there from its dashboard). */
   lastPaid(subscriptionId: string): Promise<{ amountMinor: number; currency: string } | null>;
+  /**
+   * What the subscription's next payment will be, as the provider counts it today (the price it was bought at, which may no longer be the one on sale, less a discount that
+   * still runs), in the minor unit, and the day it is due; null where there is none to come (it is ending) or the provider cannot say.
+   */
+  nextPayment(subscriptionId: string): Promise<{ amountMinor: number; currency: string; at: string | null } | null>;
+  /** Charges the subscription's payment that failed again, now, to the payment method it has (a buyer who changed the card need not wait for the provider's next try). Made once for `key`. */
+  retryPayment(subscriptionId: string, key: string): Promise<RetryOutcome>;
   /** What the provider says about one price the operator named (`catalog.ts` keeps it for a while and checks the set). */
   readPrice(id: string): Promise<PriceReading>;
   /** What moving the subscription to `priceId` at `at` (unix seconds, kept so the change costs what the preview said) costs now and renews at. */

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, type AuthOptions } from '../api';
 import { useAuth } from '../auth';
-import { refusalOf, requestError, signInError } from '../auth-errors';
+import { notYet, refusalOf, requestError, signInError } from '../auth-errors';
 import AuthCard, { buttonClass, Field, Notice, secondaryButtonClass } from '../components/AuthCard';
 import { useI18n } from '../i18n';
 import { vaultState } from '../crypto/vault-state';
@@ -81,10 +81,10 @@ export default function Login() {
       navigate(home);
     } catch (err) {
       // The server does not say which half of a wrong login was wrong, and the sentence here does not either.
-      const { code: refusal } = refusalOf(err);
-      if (refusal === 'awaiting_approval') return setWaiting(true);
-      setUnverified(refusal === 'email_not_verified');
-      setError(signInError(t, err, 'password'));
+      const step = notYet(err);
+      if (step === 'waiting') return setWaiting(true);
+      setUnverified(step === 'unverified');
+      if (!step) setError(signInError(t, err, 'password'));
     }
   };
 
@@ -177,11 +177,10 @@ export default function Login() {
         )}
         {error && <Notice kind="error">{error}</Notice>}
         {unverified && (
-          <p className="text-sm mb-3">
-            <button type="button" onClick={resend} className="text-brand-600 underline">
-              {t('Send the confirmation link again')}
-            </button>
-          </p>
+          <Notice kind="notice">
+            {t('Confirm your email address first: follow the link in the message we sent you.')}{' '}
+            <button type="button" onClick={resend} className="underline">{t('Send the confirmation link again')}</button>
+          </Notice>
         )}
         {resent && <Notice kind="ok">{t('If that address can receive mail, a link is on its way. Nothing after a few minutes? Ask for another.')}</Notice>}
         <button type="submit" className={buttonClass}>{t('Sign in')}</button>

@@ -10,6 +10,7 @@ import { billingOn, loadBillingConfig } from '../billing/config.js';
 import { createRelayGate } from '../plans/gate.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { loadPrices, resetCatalog } from '../billing/catalog.js';
+import { resetRenewals } from '../billing/renewal.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
 import { REWARD_PAGES } from '../plans/invitations.js';
@@ -118,7 +119,7 @@ describe('plans and payment', () => {
     await setSale();
   });
   // what is on sale is the catalog's, which outlives a test: Premium is the baseline and a test that sells more says so
-  afterEach(async () => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); await setSale(); });
+  afterEach(async () => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); resetRenewals(); await setSale(); });
   const priced = async () => withCatalog(loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>);
 
   const get = (url: string, headers: Record<string, string> = { cookie }) => app.inject({ method: 'GET', url, headers });
@@ -462,6 +463,35 @@ describe('plans and payment', () => {
       const res = await checkout('month', { cookie: await loginAs(app, user.email, user.password) });
       expect(res.statusCode).toBe(409);
       expect(res.json().code).toBe('already_subscribed');
+    });
+
+    it('says what the next payment will be as the provider counts it, never the price list’s amount, and nothing for a plan that is ending', async () => {
+      on();
+      const user = await createTestUser('renews@spine.test');
+      const row = { user_id: user.id, provider: 'stripe' as const, customer_id: 'ctm_r', subscription_id: 'sub_r', interval: 'year' as const, plan: 'premium' as const, status: 'active', founding: true, current_period_end: new Date(Date.now() + 200 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z' };
+      await getAccountsStore().billing.put(row);
+      const headers = { cookie: await loginAs(app, user.email, user.password) };
+      // The subscription was bought at a price no longer on the list (2490, where the list says 2900 for the founding year).
+      const api = stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { json: { amount_due: 2490, currency: 'eur' } } : undefined));
+      const previews = () => api.calls.filter(c => c.url.endsWith('/v1/invoices/create_preview'));
+      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: row.current_period_end, renews_minor: 2490, currency: 'EUR' });
+      expect(previews()[0]!.form.get('subscription')).toBe('sub_r');
+      // Asked once for a subscription as it stands, and again when it changes.
+      await get('/api/billing', headers);
+      expect(previews()).toHaveLength(1);
+      await getAccountsStore().billing.put({ ...row, cancel_scheduled: true, updated_at: '2026-02-01T00:00:00.000Z' });
+      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ ends_at: row.current_period_end, renews_at: null, renews_minor: null, currency: null });
+      expect(previews()).toHaveLength(1);
+    });
+
+    it('names no sum where the provider cannot say what the next payment is', async () => {
+      on();
+      const user = await createTestUser('renews-unknown@spine.test');
+      await getAccountsStore().billing.put({ user_id: user.id, provider: 'stripe', customer_id: 'ctm_u', subscription_id: 'sub_u', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z' });
+      stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { status: 500, json: { error: { code: 'api_error' } } } : undefined));
+      const body = (await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json();
+      expect(body.subscription).toMatchObject({ renews_minor: null, currency: null });
+      expect(body.subscription.renews_at).toBeTruthy();
     });
 
     it('opens the provider’s page for managing it, for an account that has paid', async () => {

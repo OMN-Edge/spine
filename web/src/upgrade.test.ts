@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planNeed } from './billing';
-import { upgradeChoice } from './components/UpgradeDialog';
+import { upgradeChoice, upgradeTitle } from './components/UpgradeDialog';
 import type { BillingView } from './api';
 
 /** Which refusal opens the upgrade dialog for what, and what the dialog offers an account: change its subscription now, buy one, ask the account that pays. */
@@ -38,6 +38,14 @@ describe('what the upgrade dialog offers', () => {
 
   it('offers a trial whose pages are used up the least paid plan, not “the most there is”', () => {
     expect(upgradeChoice({ need: 'reading' }, view({ plan: 'trial', subscription: null }))).toEqual({ target: 'essential', interval: 'year', mode: 'buy' });
+  });
+
+  it('heads the box with what is offered, and with what was done once the change is made', () => {
+    const t = (words: string, values: Record<string, string | number> = {}) => words.replace(/\{(\w+)\}/g, (_, k: string) => String(values[k]));
+    expect(upgradeTitle(t, { plan: 'family', interval: 'year' }, 'family', false)).toBe('Change to Family');
+    expect(upgradeTitle(t, { plan: 'family', interval: 'year' }, 'family', true)).toBe('You now have Family');
+    expect(upgradeTitle(t, { need: 'people' }, 'family', false)).toBe('Add another person');
+    expect(upgradeTitle(t, { need: 'people' }, 'family', true)).toBe('You now have Family');
   });
 
   it('takes a plan and an interval the person chose on the plan card as they are', () => {

@@ -42,6 +42,7 @@ export function userRepository(db: Database): UserRepository {
   const setEmailSecondFactor = db.prepare('UPDATE users SET email_second_factor = ? WHERE id = ?');
   const setLanguage = db.prepare('UPDATE users SET language = ? WHERE id = ?');
   const setTimeZone = db.prepare('UPDATE users SET time_zone = ? WHERE id = ?');
+  const setDisplayName = db.prepare('UPDATE users SET display_name = ? WHERE id = ?');
   const approve = db.prepare('UPDATE users SET approved = 1, approved_at = ?, email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND approved = 0');
   const markVerified = db.prepare(
     'UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL',
@@ -283,6 +284,9 @@ export function userRepository(db: Database): UserRepository {
 
     async setTimeZone(id, timeZone) {
       setTimeZone.run(timeZone, id);
+    },
+    async setDisplayName(id, name) {
+      setDisplayName.run(name, id);
     },
     async setLanguage(id, language) {
       setLanguage.run(language, id);

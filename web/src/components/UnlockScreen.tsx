@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { pendingInvite } from '../invite';
+import { pendingSeatInvite } from '../seat';
 import { useI18n } from '../i18n';
 import { vaultState, OpenError } from '../crypto/vault-state';
 import { coreStep } from '../core/client';
@@ -12,7 +14,7 @@ import AuthCard, { Field, Notice, buttonClass, secondaryButtonClass } from './Au
  * Shown when someone is signed in but the records are not open: after a reload, the page has forgotten the key, and the
  * records can only be opened with it. Nothing is sent: the password is turned into the key here.
  */
-export default function UnlockScreen({ opened, signOut }: { opened: () => void; signOut: () => void }) {
+export default function UnlockScreen({ opened, signOut, notice }: { opened: () => void; signOut: () => void; /** A word about what brought the person here, said above the password: they came back from the payment page without paying. */ notice?: string }) {
   const { t } = useI18n();
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -90,7 +92,10 @@ export default function UnlockScreen({ opened, signOut }: { opened: () => void; 
       footer={<button type="button" onClick={() => { void api.auth.logout().then(signOut); }} className="text-brand-600">{t('Sign out')}</button>}
     >
       <form onSubmit={submit}>
+        {notice && <Notice kind="notice">{notice}</Notice>}
         <p className="text-sm text-gray-600 mb-4">{t('Your records are encrypted on this device. Type your password to open them.')}</p>
+        {/* A link followed before the records were open: what it was for is said here, so the password is not asked for with no word of it (T-98). */}
+        {(pendingSeatInvite() || pendingInvite()) && <p className="text-sm text-brand-800 bg-brand-50 rounded px-3 py-2 mb-4">{pendingSeatInvite() ? t('The seat you were offered in a shared plan is shown once your records are open.') : t('The invitation you followed is shown once your records are open.')}</p>}
         <Field label={t('Password')} type="password" autoFocus autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
         {error && <Notice kind="error">{error}</Notice>}
         <button type="submit" disabled={busy || password.length === 0} className={buttonClass}>{busy ? t('Opening…') : t('Open')}</button>

@@ -8,7 +8,7 @@ import {
   createAccountKeys, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, openProfileRecord, sealObject, sealProfileRecord,
   unlockWithMaster, unlockWithPasskey, type KdfParams, type UnlockedKeys, type VaultKeyPayload,
 } from './keys.js';
-import { fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openGrantKey, openInvite, openPin, readHello, sealGrantKey, sealPin } from './delegation.js';
+import { fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openGrantKey, openInvite, openInviteNote, openPin, readHello, sealGrantKey, sealPin, type InviteNote } from './delegation.js';
 
 /**
  * The device's side of the vault: derive the credential, unlock the keys, and move sealed objects to and from the server. Everything
@@ -28,18 +28,21 @@ export interface ObjectMeta {
   updated_at: string;
 }
 
-/** What a profile's record says of who it is: a name, and for a child a birth date (sealed with it, so only devices that hold the key know it). */
-export interface ProfileSummary { id: string; name: string; kind?: 'child'; born?: string }
+/**
+ * What a profile's record says of who it is: a name, for a child a birth date, and whether it is the account holder's own person ("Me", one per account), whose name is
+ * also the account's (sent to the server: `profiles.ts`). Sealed with it, so only devices that hold the key know it.
+ */
+export interface ProfileSummary { id: string; name: string; kind?: 'child'; born?: string; self?: true }
 
 function readRecord(plain: Uint8Array): Omit<ProfileSummary, 'id'> {
-  const r = JSON.parse(new TextDecoder().decode(plain)) as { name?: unknown; kind?: unknown; born?: unknown };
-  return { name: typeof r.name === 'string' ? r.name : '', ...(r.kind === 'child' ? { kind: 'child' as const } : {}), ...(typeof r.born === 'string' ? { born: r.born } : {}) };
+  const r = JSON.parse(new TextDecoder().decode(plain)) as { name?: unknown; kind?: unknown; born?: unknown; self?: unknown };
+  return { name: typeof r.name === 'string' ? r.name : '', ...(r.kind === 'child' ? { kind: 'child' as const } : {}), ...(typeof r.born === 'string' ? { born: r.born } : {}), ...(r.self === true ? { self: true as const } : {}) };
 }
 
 /** What `GET /api/delegations` answers (SECURITY.md M-49). */
 export interface Delegations {
-  owned: Array<{ id: string; profile_id: string; delegate_email: string; delegate_public_key: string | null; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; created_at: string; delegate_hello: string | null; owner_blob: string | null; delegate_pin: string | null }>;
-  invites: Array<{ id: string; profile_id: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string }>;
+  owned: Array<{ id: string; profile_id: string; delegate_email: string; delegate_public_key: string | null; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; created_at: string; delegate_hello: string | null; owner_blob: string | null; delegate_pin: string | null; note?: string | null }>;
+  invites: Array<{ id: string; profile_id: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string; owner_blob?: string | null; note?: string | null }>;
   received: Array<{ id: string; owner_email: string; owner_public_key: string | null; profile_id: string; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; wrapped_key: string | null; owner_pin: string | null; delegate_pinned: boolean; others: Array<{ id: string; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; delegate_email: string; delegate_public_key: string | null }> }>;
 }
 
@@ -117,6 +120,23 @@ export async function prepareSignIn(
   return { credential: authValue, masterKey, kdf };
 }
 
+/**
+ * An invitation followed from its link, before signing in: what it allows, until when, and the names it carries, opened here with the code (the
+ * server hands over a note it cannot read). Null if the code is not valid, used or ended.
+ */
+export async function readInvitation(code: string, f: Fetch = defaultFetch): Promise<{ role: 'guardian' | 'viewer' | 'self'; expiresAt: string; names: InviteNote | null } | null> {
+  const invite = await fromInviteCode(code);
+  try {
+    const res = await f('/api/delegations/invites/note', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: invite.id, proof: invite.proof }) });
+    if (res.status === 404) return null;
+    if (!res.ok) return fail(res);
+    const seen = (await res.json()) as { role: 'guardian' | 'viewer' | 'self'; expires_at: string; note: string | null };
+    return { role: seen.role, expiresAt: seen.expires_at, names: await openInviteNote(invite.key, seen.note) };
+  } finally {
+    (await sodium()).memzero(invite.key);
+  }
+}
+
 /** The keys as the server holds them, sealed. Fetched alone so a page can have them ready before the password is typed. */
 export type KeysResponse = VaultKeyPayload & { seq: number };
 export async function fetchKeys(f: Fetch = defaultFetch): Promise<KeysResponse> {
@@ -190,11 +210,11 @@ export class VaultSession {
    * same key, and stored over the old one (`ConflictError` if another device changed it first). Only the account that owns the profile can: a
    * person let in cannot write the record. Nothing else in the vault changes.
    */
-  async updateProfile(profileId: string, change: { name?: string; born?: string }): Promise<void> {
+  async updateProfile(profileId: string, change: { name?: string; born?: string; self?: true }): Promise<void> {
     const got = await this.fetchObject(profileId);
     const key = this.keyOf(profileId);
     const current = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as Record<string, unknown>;
-    const next = { ...current, ...(change.name !== undefined ? { name: change.name } : {}), ...(change.born !== undefined ? { born: change.born } : {}) };
+    const next = { ...current, ...(change.name !== undefined ? { name: change.name } : {}), ...(change.born !== undefined ? { born: change.born } : {}), ...(change.self ? { self: true } : {}) };
     await this.send(profileId, 'profile', profileId, await sealProfileRecord(key, profileId, new TextEncoder().encode(JSON.stringify(next))), got.wrappedKey, got.seq);
   }
 
@@ -249,7 +269,7 @@ export class VaultSession {
     this.inflight.set(id, started);
   }
 
-  async createProfile(name: string, extra: { kind?: 'child'; born?: string } = {}): Promise<string> {
+  async createProfile(name: string, extra: { kind?: 'child'; born?: string; self?: true } = {}): Promise<string> {
     const id = await newId();
     const { profileKey, wrapped } = await newProfileKey(this.unlocked, id);
     const body = await sealProfileRecord(profileKey, id, new TextEncoder().encode(JSON.stringify({ name, ...extra })));
@@ -362,22 +382,30 @@ export class VaultSession {
   }
 
   /** Makes an invitation to one of my profiles. The code is for the person to tell the other; it is not kept. */
-  async invite(profileId: string, role: 'guardian' | 'viewer' | 'self'): Promise<{ code: string; expiresAt: string }> {
+  async invite(profileId: string, role: 'guardian' | 'viewer' | 'self', names?: InviteNote): Promise<{ code: string; expiresAt: string }> {
     // What the code opens holds this account's own public key, and the invitation's key is kept sealed under this account's key, so that the
     // other person's key reaches this account through the code and not through the server (SECURITY.md S-39, S-41).
-    const made = await makeInvite(this.keyOf(profileId), this.unlocked.publicKey, this.unlocked.accountKey);
-    const sent = await this.json<{ expires_at: string }>('/api/delegations/invites', 'POST', { id: made.id, profile_id: profileId, role, wrapped: made.wrapped, proof_hash: made.proofHash, owner_blob: made.ownerBlob });
+    const made = await makeInvite(this.keyOf(profileId), this.unlocked.publicKey, this.unlocked.accountKey, names);
+    const sent = await this.json<{ expires_at: string }>('/api/delegations/invites', 'POST', { id: made.id, profile_id: profileId, role, wrapped: made.wrapped, proof_hash: made.proofHash, owner_blob: made.ownerBlob, ...(made.note ? { note: made.note } : {}) });
     return { code: made.code, expiresAt: sent.expires_at };
+  }
+
+  /** The names an invitation of this account's carried (a waiting one, or the grant it became), opened with the key this account keeps for it. */
+  async inviteNames(item: { owner_blob?: string | null; note?: string | null }): Promise<InviteNote | null> {
+    if (!item.owner_blob || !item.note) return null;
+    const key = await inviteKeyFromBlob(this.unlocked.accountKey, item.owner_blob);
+    if (!key) return null;
+    try { return await openInviteNote(key, item.note); } finally { (await sodium()).memzero(key); }
   }
 
   cancelInvite(id: string): Promise<unknown> { return this.json(`/api/delegations/invites/${encodeURIComponent(id)}`, 'DELETE'); }
 
   /** Who an invitation is from and what it lets this account do, without using it. Throws (404) if the code is not valid, used or ended. */
-  async previewInvite(code: string): Promise<{ ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; expiresAt: string }> {
+  async previewInvite(code: string): Promise<{ ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; expiresAt: string; names: InviteNote | null }> {
     const invite = await fromInviteCode(code);
     try {
-      const seen = await this.json<{ owner_email: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string }>('/api/delegations/invites/preview', 'POST', { id: invite.id, proof: invite.proof });
-      return { ownerEmail: seen.owner_email, role: seen.role, expiresAt: seen.expires_at };
+      const seen = await this.json<{ owner_email: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string; note?: string | null }>('/api/delegations/invites/preview', 'POST', { id: invite.id, proof: invite.proof });
+      return { ownerEmail: seen.owner_email, role: seen.role, expiresAt: seen.expires_at, names: await openInviteNote(invite.key, seen.note) };
     } finally {
       (await sodium()).memzero(invite.key);
     }
@@ -562,8 +590,8 @@ export class VaultSession {
   async confirmGrant(g: Delegations['owned'][number]): Promise<void> {
     const key = await this.helloKeyOf(g);
     if (!key) throw new Error('the key of this person could not be checked');
-    await this.json(`/api/delegations/${encodeURIComponent(g.id)}/pin`, 'PUT', { pin: await sealPin(this.unlocked.accountKey, g.profile_id, key) });
-    await this.setGrantState(g.id, 'active');
+    // Pinned and started in one step, so the one let in is told once that their access started, not that it was resumed.
+    await this.json(`/api/delegations/${encodeURIComponent(g.id)}/pin`, 'PUT', { pin: await sealPin(this.unlocked.accountKey, g.profile_id, key), activate: true });
   }
 
   /**

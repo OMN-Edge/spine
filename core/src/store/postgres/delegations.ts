@@ -2,13 +2,14 @@ import type { DelegationInvite, DelegationRecord, DelegationRepository } from '.
 import { changed, many, one, type Begin, type Query } from './query.js';
 import { owner } from '../owner.js';
 
-const COLUMNS = 'id, owner_user_id, profile_id, delegate_user_id, role, wrapped_key, state, created_at, updated_at, delegate_hello, owner_blob, delegate_pin, owner_pin';
+const COLUMNS = 'id, owner_user_id, profile_id, delegate_user_id, role, wrapped_key, state, created_at, updated_at, delegate_hello, owner_blob, delegate_pin, owner_pin, note';
 const asGrant = (r: Record<string, unknown>): DelegationRecord => ({
   id: r.id as string, owner_user_id: r.owner_user_id as string, profile_id: r.profile_id as string, delegate_user_id: r.delegate_user_id as string,
   role: r.role as DelegationRecord['role'], wrapped_key: (r.wrapped_key as string | null) ?? null, state: r.state as DelegationRecord['state'],
   created_at: r.created_at as string, updated_at: r.updated_at as string,
   delegate_hello: (r.delegate_hello as string | null) ?? null, owner_blob: (r.owner_blob as string | null) ?? null,
   delegate_pin: (r.delegate_pin as string | null) ?? null, owner_pin: (r.owner_pin as string | null) ?? null,
+  note: (r.note as string | null) ?? null,
 });
 const prefixed = (alias: string) => COLUMNS.split(', ').map(c => `${alias}.${c}`).join(', ');
 
@@ -62,10 +63,10 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
       });
     },
     async invite(ownerId, i) {
-      await q('INSERT INTO profile_invites (id, owner_user_id, profile_id, role, wrapped, proof_hash, created_at, expires_at, owner_blob) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [i.id, owner(ownerId), i.profileId, i.role, i.wrapped, i.proofHash, i.now, i.expiresAt, i.ownerBlob ?? null]);
+      await q('INSERT INTO profile_invites (id, owner_user_id, profile_id, role, wrapped, proof_hash, created_at, expires_at, owner_blob, note) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)', [i.id, owner(ownerId), i.profileId, i.role, i.wrapped, i.proofHash, i.now, i.expiresAt, i.ownerBlob ?? null, i.note ?? null]);
     },
     async invites(ownerId, now) {
-      return many<DelegationInvite>(q, "SELECT id, profile_id, role, expires_at FROM profile_invites WHERE owner_user_id = $1 AND state = 'offered' AND expires_at > $2 ORDER BY created_at", [owner(ownerId), now]);
+      return many<DelegationInvite>(q, "SELECT id, profile_id, role, expires_at, owner_blob, note FROM profile_invites WHERE owner_user_id = $1 AND state = 'offered' AND expires_at > $2 ORDER BY created_at", [owner(ownerId), now]);
     },
     async cancelInvite(ownerId, id) {
       return (await changed(q, "DELETE FROM profile_invites WHERE owner_user_id = $1 AND id = $2 AND state = 'offered'", [owner(ownerId), id])) === 1;
@@ -73,15 +74,18 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
     async claim(delegateId, id, proofHash, now, grantId) {
       return begin(async run => {
         // Spent by one statement that also checks the proof, the end and the state: two claims cannot both succeed.
-        const spent = await one<{ owner_user_id: string; profile_id: string; role: DelegationRecord['role']; wrapped: string; owner_blob: string | null }>(run,
-          "UPDATE profile_invites SET state = 'used' WHERE id = $1 AND proof_hash = $2 AND state = 'offered' AND expires_at > $3 AND owner_user_id <> $4 RETURNING owner_user_id, profile_id, role, wrapped, owner_blob", [id, proofHash, now, owner(delegateId)]);
+        const spent = await one<{ owner_user_id: string; profile_id: string; role: DelegationRecord['role']; wrapped: string; owner_blob: string | null; note: string | null }>(run,
+          "UPDATE profile_invites SET state = 'used' WHERE id = $1 AND proof_hash = $2 AND state = 'offered' AND expires_at > $3 AND owner_user_id <> $4 RETURNING owner_user_id, profile_id, role, wrapped, owner_blob, note", [id, proofHash, now, owner(delegateId)]);
         if (!spent) return null;
-        await run("INSERT INTO delegations (id, owner_user_id, profile_id, delegate_user_id, role, state, created_at, updated_at, owner_blob) VALUES ($1, $2, $3, $4, $5, 'pending', $6, $6, $7)", [grantId, spent.owner_user_id, spent.profile_id, delegateId, spent.role, now, spent.owner_blob]);
+        await run("INSERT INTO delegations (id, owner_user_id, profile_id, delegate_user_id, role, state, created_at, updated_at, owner_blob, note) VALUES ($1, $2, $3, $4, $5, 'pending', $6, $6, $7, $8)", [grantId, spent.owner_user_id, spent.profile_id, delegateId, spent.role, now, spent.owner_blob, spent.note ?? null]);
         return { grant: asGrant((await one(run, `SELECT ${COLUMNS} FROM delegations WHERE id = $1`, [grantId]))!), wrapped: spent.wrapped };
       });
     },
     async peek(delegateId, id, proofHash, now) {
-      return one<{ owner_user_id: string; role: DelegationRecord['role']; expires_at: string }>(q, "SELECT owner_user_id, role, expires_at FROM profile_invites WHERE id = $1 AND proof_hash = $2 AND state = 'offered' AND expires_at > $3 AND owner_user_id <> $4", [id, proofHash, now, owner(delegateId)]);
+      return one<{ owner_user_id: string; role: DelegationRecord['role']; expires_at: string; note: string | null }>(q, "SELECT owner_user_id, role, expires_at, note FROM profile_invites WHERE id = $1 AND proof_hash = $2 AND state = 'offered' AND expires_at > $3 AND owner_user_id <> $4", [id, proofHash, now, owner(delegateId)]);
+    },
+    async peekNote(id, proofHash, now) {
+      return one<{ role: DelegationRecord['role']; expires_at: string; note: string | null }>(q, "SELECT role, expires_at, note FROM profile_invites WHERE id = $1 AND proof_hash = $2 AND state = 'offered' AND expires_at > $3", [id, proofHash, now]);
     },
     async complete(delegateId, id, wrappedKey, now, binding) {
       return (await changed(q, "UPDATE delegations SET wrapped_key = $1, delegate_hello = $2, owner_pin = $3, state = $4, updated_at = $5 WHERE id = $6 AND delegate_user_id = $7 AND state = 'pending'", [wrappedKey, binding.hello, binding.ownerPin, 'paused', now, id, owner(delegateId)])) === 1;

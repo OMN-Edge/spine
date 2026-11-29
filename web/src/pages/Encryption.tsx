@@ -25,8 +25,8 @@ export default function Encryption() {
         <div className="mt-8"><SealedPiece /></div>
       </Section>
 
-      <Section title={t('Five levels of keys')} wide>
-        <div className="max-w-2xl">
+      <Section title={t('Five levels of keys')}>
+        <div>
           <P>{t('Your records are not encrypted with your password. They are sealed under keys that are themselves sealed, level by level, up to a key made from your password.')}</P>
         </div>
         <KeyLadder levels={[
@@ -36,7 +36,7 @@ export default function Encryption() {
           { name: t('Profile key'), from: t('Sealed under the account key, one for each person'), text: t('256 random bits for each person you keep records for: you, a child, a parent.') },
           { name: t('Data key'), from: t('Sealed under the profile key, one for each piece'), text: t('256 random bits for each sealed piece: a set of changes, a part of the database, a file. Your records themselves are sealed under these.') },
         ]} />
-        <div className="mt-10 max-w-2xl">
+        <div className="mt-10">
           <P>{t('The levels are what make the rest possible. Changing your password seals one key again, not your records. Ending someone’s access seals the data keys under a new profile key, without touching the records themselves.')}</P>
           <P>{t('A passkey can open the account key too. The authenticator gives your device 32 bytes it never shows anyone else (the WebAuthn PRF extension), and the account key is sealed under a key made from them.')}</P>
         </div>

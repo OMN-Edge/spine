@@ -62,6 +62,16 @@ export async function ownAccountRoutes(app: FastifyInstance) {
 
   // The time zone the browser reports, so a mail says a time as the reader's clock does (a new sign-in at 16:05, not 14:05 UTC). Not a
   // security setting either; anything Intl does not know as a zone is refused, and null clears it.
+  // The account holder's own name: the app sends the name of the one person in the records marked as them ("Me") when it is saved, and null for none.
+  // It is shown to those the account invites or shares a plan with, in its mail and to the operator, in place of the address (docs/legal/privacy.md).
+  app.put<{ Body: { name?: unknown } }>('/api/account/name', { preHandler: [requireAuth, app.rateLimit({ max: 30, timeWindow: '10 minutes' })] }, async (req, reply) => {
+    const raw = req.body?.name;
+    const name = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : raw;
+    if (name !== null && (typeof name !== 'string' || name.length === 0 || name.length > 80 || /[\u0000-\u001f<>]/.test(name))) return reply.status(400).send({ error: 'name must be 1 to 80 characters, or null' });
+    await getAccountsStore().users.setDisplayName(req.userId, name);
+    return reply.send({ ok: true, name });
+  });
+
   app.put<{ Body: { time_zone?: unknown } }>('/api/account/time-zone', { preHandler: [requireAuth, app.rateLimit({ max: 30, timeWindow: '10 minutes' })] }, async (req, reply) => {
     const zone = req.body?.time_zone;
     if (zone !== null && !isTimeZone(zone)) return reply.status(400).send({ error: 'time_zone must be an IANA time zone, or null' });

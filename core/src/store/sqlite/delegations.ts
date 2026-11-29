@@ -2,24 +2,26 @@ import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { DelegationInvite, DelegationRecord, DelegationRepository } from '../types.js';
 
-const COLUMNS = 'id, owner_user_id, profile_id, delegate_user_id, role, wrapped_key, state, created_at, updated_at, delegate_hello, owner_blob, delegate_pin, owner_pin';
+const COLUMNS = 'id, owner_user_id, profile_id, delegate_user_id, role, wrapped_key, state, created_at, updated_at, delegate_hello, owner_blob, delegate_pin, owner_pin, note';
 const asGrant = (r: Record<string, unknown>): DelegationRecord => ({
   id: r.id as string, owner_user_id: r.owner_user_id as string, profile_id: r.profile_id as string, delegate_user_id: r.delegate_user_id as string,
   role: r.role as DelegationRecord['role'], wrapped_key: (r.wrapped_key as string | null) ?? null, state: r.state as DelegationRecord['state'],
   created_at: r.created_at as string, updated_at: r.updated_at as string,
   delegate_hello: (r.delegate_hello as string | null) ?? null, owner_blob: (r.owner_blob as string | null) ?? null,
   delegate_pin: (r.delegate_pin as string | null) ?? null, owner_pin: (r.owner_pin as string | null) ?? null,
+  note: (r.note as string | null) ?? null,
 });
 
 /** Every statement names the acting account, as the owner or as the delegate (SECURITY.md P12); `get` is the route's own check. */
 export function delegationRepository(db: Database): DelegationRepository {
-  const insertInvite = db.prepare('INSERT INTO profile_invites (id, owner_user_id, profile_id, role, wrapped, proof_hash, created_at, expires_at, owner_blob) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const invites = db.prepare("SELECT id, profile_id, role, expires_at FROM profile_invites WHERE owner_user_id = ? AND state = 'offered' AND expires_at > ? ORDER BY created_at");
+  const insertInvite = db.prepare('INSERT INTO profile_invites (id, owner_user_id, profile_id, role, wrapped, proof_hash, created_at, expires_at, owner_blob, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const invites = db.prepare("SELECT id, profile_id, role, expires_at, owner_blob, note FROM profile_invites WHERE owner_user_id = ? AND state = 'offered' AND expires_at > ? ORDER BY created_at");
   const cancel = db.prepare("DELETE FROM profile_invites WHERE owner_user_id = ? AND id = ? AND state = 'offered'");
   // Spent by one statement that also checks the proof, the end and the state: two claims cannot both succeed.
-  const spend = db.prepare("UPDATE profile_invites SET state = 'used' WHERE id = ? AND proof_hash = ? AND state = 'offered' AND expires_at > ? AND owner_user_id <> ? RETURNING owner_user_id, profile_id, role, wrapped, owner_blob");
-  const peek = db.prepare("SELECT owner_user_id, role, expires_at FROM profile_invites WHERE id = ? AND proof_hash = ? AND state = 'offered' AND expires_at > ? AND owner_user_id <> ?");
-  const insertGrant = db.prepare("INSERT INTO delegations (id, owner_user_id, profile_id, delegate_user_id, role, state, created_at, updated_at, owner_blob) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)");
+  const spend = db.prepare("UPDATE profile_invites SET state = 'used' WHERE id = ? AND proof_hash = ? AND state = 'offered' AND expires_at > ? AND owner_user_id <> ? RETURNING owner_user_id, profile_id, role, wrapped, owner_blob, note");
+  const peek = db.prepare("SELECT owner_user_id, role, expires_at, note FROM profile_invites WHERE id = ? AND proof_hash = ? AND state = 'offered' AND expires_at > ? AND owner_user_id <> ?");
+  const peekNote = db.prepare("SELECT role, expires_at, note FROM profile_invites WHERE id = ? AND proof_hash = ? AND state = 'offered' AND expires_at > ?");
+  const insertGrant = db.prepare("INSERT INTO delegations (id, owner_user_id, profile_id, delegate_user_id, role, state, created_at, updated_at, owner_blob, note) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)");
   // Inside this file only: the steps that already hold the id and have checked whose it is.
   const grant = db.prepare(`SELECT ${COLUMNS} FROM delegations WHERE id = ?`);
   const grantFor = db.prepare(`SELECT ${COLUMNS} FROM delegations WHERE id = ? AND (owner_user_id = ? OR delegate_user_id = ?)`);
@@ -32,9 +34,9 @@ export function delegationRepository(db: Database): DelegationRepository {
   const leave = db.prepare("UPDATE delegations SET state = 'revoked', wrapped_key = NULL, updated_at = ? WHERE delegate_user_id = ? AND id = ? AND state NOT IN ('revoked', 'promoted')");
   const rewrap = db.prepare("UPDATE delegations SET wrapped_key = ?, updated_at = ? WHERE owner_user_id = ? AND profile_id = ? AND id = ? AND state IN ('active', 'paused')");
   const claimTx = db.transaction((delegateId: string, id: string, proofHash: string, now: string, grantId: string) => {
-    const spent = spend.get(id, proofHash, now, delegateId) as { owner_user_id: string; profile_id: string; role: DelegationRecord['role']; wrapped: string; owner_blob: string | null } | undefined;
+    const spent = spend.get(id, proofHash, now, delegateId) as { owner_user_id: string; profile_id: string; role: DelegationRecord['role']; wrapped: string; owner_blob: string | null; note: string | null } | undefined;
     if (!spent) return null;
-    insertGrant.run(grantId, spent.owner_user_id, spent.profile_id, delegateId, spent.role, now, now, spent.owner_blob);
+    insertGrant.run(grantId, spent.owner_user_id, spent.profile_id, delegateId, spent.role, now, now, spent.owner_blob, spent.note ?? null);
     return { grant: asGrant(grant.get(grantId) as Record<string, unknown>), wrapped: spent.wrapped };
   });
   // Promotion at eighteen: see the interface. Everything that changes is in one transaction; what can be checked is checked first.
@@ -96,11 +98,12 @@ export function delegationRepository(db: Database): DelegationRepository {
       if (!done) throw new Error('the vault changed during the promotion');
       return done;
     },
-    async invite(ownerId, i) { insertInvite.run(i.id, owner(ownerId), i.profileId, i.role, i.wrapped, i.proofHash, i.now, i.expiresAt, i.ownerBlob ?? null); },
+    async invite(ownerId, i) { insertInvite.run(i.id, owner(ownerId), i.profileId, i.role, i.wrapped, i.proofHash, i.now, i.expiresAt, i.ownerBlob ?? null, i.note ?? null); },
     async invites(ownerId, now) { return invites.all(owner(ownerId), now) as DelegationInvite[]; },
     async cancelInvite(ownerId, id) { return cancel.run(owner(ownerId), id).changes === 1; },
     async claim(delegateId, id, proofHash, now, grantId) { return claimTx(owner(delegateId), id, proofHash, now, grantId); },
-    async peek(delegateId, id, proofHash, now) { return (peek.get(id, proofHash, now, owner(delegateId)) as { owner_user_id: string; role: DelegationRecord['role']; expires_at: string } | undefined) ?? null; },
+    async peek(delegateId, id, proofHash, now) { return (peek.get(id, proofHash, now, owner(delegateId)) as { owner_user_id: string; role: DelegationRecord['role']; expires_at: string; note: string | null } | undefined) ?? null; },
+    async peekNote(id, proofHash, now) { return (peekNote.get(id, proofHash, now) as { role: DelegationRecord['role']; expires_at: string; note: string | null } | undefined) ?? null; },
     // A grant whose keys are bound waits, paused, until the owner has confirmed the code the delegate's key makes (S-39); one from a device that does not bind is live as it was.
     async complete(delegateId, id, wrappedKey, now, binding) { return complete.run(wrappedKey, binding.hello, binding.ownerPin, 'paused', now, id, owner(delegateId)).changes === 1; },
     async setPin(ownerId, id, pin) { return setPin.run(pin, new Date().toISOString(), owner(ownerId), id).changes === 1; },

@@ -155,9 +155,16 @@ export function P({ children }: { children: ReactNode }) {
   return <p className="mt-4 leading-relaxed text-ink/80 first:mt-0">{children}</p>;
 }
 
+const TEXT_LINK = 'font-medium text-accent underline decoration-accent/40 decoration-[1.5px] underline-offset-4 hover:decoration-[3px]';
+
 /** A link inside running text, in the accent. */
 export function TextLink({ to, children }: { to: string; children: ReactNode }) {
-  return <Link to={to} className="font-medium text-accent underline decoration-accent/40 decoration-[1.5px] underline-offset-4 hover:decoration-[3px]">{children}</Link>;
+  return <Link to={to} className={TEXT_LINK}>{children}</Link>;
+}
+
+/** The same, to an address outside the app (the code, the docs, the security record: redirects to the repository), in a new tab. */
+export function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
+  return <a href={href} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>{children}</a>;
 }
 
 /** The page's main button: squarer than the app's, filled with the ink, and the accent when it is pointed at. */

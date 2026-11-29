@@ -10,9 +10,12 @@ import Families, { FamiliesPage } from './Families';
 import ForDoctors from './ForDoctors';
 import Encryption from './Encryption';
 import SecurityChecks from './SecurityChecks';
+import Trust from './Trust';
 import { EnglishOnly } from './LegalPage';
 import { PricingPage } from './Pricing';
 import { I18nProvider } from '../i18n';
+import italian from '../i18n/it.json';
+import { SHARED_PAGE_IT } from '../components/PublicDrawings';
 import type { Pricing as PricingData } from '../api';
 
 /**
@@ -101,6 +104,18 @@ describe('the pages before an account', () => {
     expect(/<footer.*<\/footer>/s.exec(render(<Landing />))?.[0]).toMatch(/href="\/security-checks"[^>]*>Security checks, for specialists</);
   });
 
+  it('draws a link to the repository as it draws a link inside the app, so none of them reads as plain text', () => {
+    const links = [...(/See for yourself.*?<\/section>/s.exec(render(<SecurityChecks />, '/security-checks'))?.[0] ?? '').matchAll(/<a [^>]*class="([^"]+)"[^>]*>([^<]+)</g)];
+    expect(links.map(l => l[2])).toEqual(['The full security record', 'Open the code', 'How your records are protected', 'How to check this app']);
+    expect(new Set(links.map(l => l[1])).size).toBe(1);
+  });
+
+  it('puts a section’s heading in the margin, but for the sections whose drawing or table takes the whole width', () => {
+    const above = [<HowItWorks />, <Families />, <Protection />, <Encryption />, <SecurityChecks />, <Trust />].flatMap(page =>
+      [...render(page).matchAll(/<section [^>]*data-rail="[^"]*"[^>]*>\s*<div[^>]*>\s*<h2 class="([^"]*)">([^<]+)</g)].filter(m => !m[1].includes('lg:col-span-4')).map(m => m[2]));
+    expect(above).toEqual(['A child’s records', 'Who can see what', 'At a glance', 'The attacks it is built to resist', 'How it stays that way']);
+  });
+
   it('says who can see what before it says how, on the page about protection', () => {
     const html = render(<Protection />, '/protection');
     expect(html.indexOf('id="who-can-see"')).toBeGreaterThan(0);
@@ -108,7 +123,7 @@ describe('the pages before an account', () => {
   });
 
   it('ends each page on one closing, the same on all of them', () => {
-    for (const page of [<HowItWorks />, <Families />, <Protection />, <Encryption />, <SecurityChecks />]) {
+    for (const page of [<HowItWorks />, <Families />, <Protection />, <Encryption />, <SecurityChecks />, <Trust />]) {
       const html = main(render(page));
       expect(text(html).match(/See it with invented records first\./g)).toHaveLength(1);
       expect(text(html).match(/Try the demo/g)).toHaveLength(1);
@@ -150,6 +165,8 @@ describe('the front page shows a paper read in another language', () => {
     expect(pressed(html, 'English')).toBe('true');
     for (const other of ['Italiano', 'Deutsch', 'Français']) expect(pressed(html, other)).toBe('false');
     expect(pressed(html, 'Română')).toBeUndefined();
+    // Drawn on the sheet, the chosen language is in the sheet's stamp, not the page's accent (docs/design.md, "Two grounds").
+    expect(/<button[^>]*class="([^"]*)"[^>]*aria-pressed="true"|<button[^>]*aria-pressed="true"[^>]*class="([^"]*)"/.exec(html)?.slice(1).join('')).toContain('bg-accent-stamp text-snow');
   });
 
   it('writes the number as the language of the reading does, under a paper that prints a comma', () => {
@@ -254,8 +271,8 @@ describe('how Spine works, in four steps', () => {
 
 /**
  * The page for the doctor a link was sent to: the four things a doctor asks before opening it, beside a drawing of what opens. The drawing is
- * true of the product: the documents are translated into the doctor's language, and the page's own words are in one of the four languages the
- * screens are written in, which Italian is not.
+ * true of the product: a reader of Italian reads the documents and the page's own words in Italian, so the sheet is in Italian whatever
+ * the visitor's language (one language a side, the owner's rule).
  */
 describe('the page for doctors', () => {
   const html = main(render(<ForDoctors />, '/for-doctors'));
@@ -275,13 +292,13 @@ describe('the page for doctors', () => {
     expect(text(html)).toContain('The time, the country and which documents you open are recorded for them. Your address is not kept.');
   });
 
-  it('draws the page a reader of Italian opens: the documents’ titles in Italian, the page’s own words in the language of the screens', () => {
-    const page = text(drawing(html));
-    for (const title of ['Esame di laboratorio', 'Diagnostica per immagini', 'Visita']) expect(page).toContain(title);
-    for (const own of ['Read-only shared view', 'Translated into Italian.', 'Show original', 'This link is open until 14 Mar 2027.']) expect(page).toContain(own);
-    expect(page).not.toMatch(/Mostra|Vista condivisa/);
-    const ro = text(drawing(main(renderIn('ro', <ForDoctors />, '/for-doctors'))));
-    for (const own of ['Vizualizare partajată, doar pentru citire', 'Arată originalul', 'Esame di laboratorio']) expect(ro).toContain(own);
+  it('draws the page a reader of Italian opens all in Italian, in every language of the screens, with the shared page’s own Italian words', () => {
+    for (const lang of ['en', 'ro'] as const) {
+      const page = text(drawing(lang === 'en' ? html : main(renderIn(lang, <ForDoctors />, '/for-doctors'))));
+      for (const words of ['Esame di laboratorio', 'Diagnostica per immagini', 'Visita', 'Consultazione in sola lettura', 'Tradotto in italiano.', 'Mostra l’originale', 'Questo link è aperto fino al 14/03/2027.']) expect(page).toContain(words);
+      expect(page).not.toMatch(/Read-only|Show original|Translated into|doar pentru citire|Arată originalul/);
+    }
+    for (const [english, words] of Object.entries(SHARED_PAGE_IT)) expect((italian as Record<string, string>)[english]).toBe(words);
   });
 
   it('says what Spine is after the answers, and leads to the front page', () => {
@@ -345,6 +362,14 @@ describe('the plans page', () => {
     expect(html).toContain('Founding price for the first 500 members');
     expect(html).not.toMatch(/of 500 taken|places left/);
     for (const total of ['100', '50', '30']) expect(html).toContain(total);
+  });
+
+  it('goes from the headline straight to the closing when there are no prices, with no empty band between them', () => {
+    for (const pricing of [{ enabled: true, essential: true, family: true, founding_left: 0 }, { enabled: false }] as PricingData[]) {
+      const html = main(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));
+      expect(html).not.toMatch(/<section class="landing-grid border-b/);
+      expect(html).not.toContain('<div class="mt-16">');
+    }
   });
 
   it('shows three plans in a row, the founding offer under them, and the family plan in a tile of its own below that the page links to', () => {

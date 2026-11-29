@@ -669,7 +669,7 @@ export interface BillingView {
   enabled: boolean;
   plan?: 'trial' | 'free' | 'essential' | 'premium' | 'family';
   trial_ends_at?: string | null;
-  subscription?: { status: string; interval: 'month' | 'year' | null; founding: boolean; ends_at: string | null; renews_at: string | null; provider: 'stripe' | 'operator' } | null;
+  subscription?: { status: string; interval: 'month' | 'year' | null; founding: boolean; ends_at: string | null; renews_at: string | null; /** While a payment is failing: the day the plan stops unless it goes through. */ stops_at?: string | null; /** What the next payment will be, as the payment provider counts it; absent where it cannot say. */ renews_minor?: number | null; currency?: string | null; provider: 'stripe' | 'operator' } | null;
   can_manage?: boolean;
   /** What the AI has done, in three meters: each in its own unit, the plan's (a pool on a plan with seats), and an account's own against its cap there. */
   /** What the plan lets the share links send in a month: times opened, and bytes (with what the owner's own devices read). */
@@ -686,6 +686,8 @@ export interface BillingView {
   invite?: { token: string; pages: number; reward_pages: number; rewarded: number; max: number };
   features?: { translation: boolean; chat: boolean; linking: boolean; related: boolean; files_export: boolean; approval_mode: boolean; delegation: boolean };
   people?: { limit: number };
+  /** The payment provider paused the plan after its payment failed at every retry; paying the payment resumes it. */
+  paused?: boolean;
   limits?: { pages: number | null; /** The pages of it that invitations added to the plan's own. */ pages_bonus?: number; /** Top-up pages left, which lift the limit until they are used. */ topup_left?: number };
   /** A purchase asks for the billing details first (the operator issues the invoices). */
   billing_details?: boolean;
@@ -780,8 +782,8 @@ export interface AdminDashboard {
 export type FamilyView =
   | { enabled: false }
   | { enabled: true; role: 'none'; profiles: { used: number; limit: number } }
-  | { enabled: true; role: 'member'; organizer_email: string; profiles: { used: number; limit: number }; cooldown_days: number }
-  | { enabled: true; role: 'organizer'; seats: { used: number; limit: number }; members: Array<{ id: string; email: string; joined_at: string }>; invites: Array<{ id: string; created_at: string; expires_at: string }>; profiles: { used: number; limit: number }; invite_days: number; cooldown_days: number };
+  | { enabled: true; role: 'member'; organizer_email: string; organizer_name?: string | null; profiles: { used: number; limit: number }; cooldown_days: number }
+  | { enabled: true; role: 'organizer'; seats: { used: number; limit: number }; members: Array<{ id: string; email: string; name?: string | null; joined_at: string }>; invites: Array<{ id: string; created_at: string; expires_at: string }>; profiles: { used: number; limit: number }; invite_days: number; cooldown_days: number };
 
 /** A follow-up a document asks for: proposed from what it says, a reminder once the owner confirms its date and words. */
 export interface Reminder {
@@ -868,7 +870,7 @@ export const api = {
     /** A request to withdraw from the purchase, which the operator decides. */
     withdraw: () => post<{ ok: boolean; requested_at: string }>('/api/billing/withdraw', {}),
     /** The account's invoices, and the address of one's PDF (asked for when it is pressed, since it does not last). */
-    invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean }> } & Paged>(`/api/billing/invoices?page=${page}&limit=${limit}`),
+    invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null }> } & Paged>(`/api/billing/invoices?page=${page}&limit=${limit}`),
     invoicePdf: (ref: string) => post<{ url: string }>('/api/billing/invoices/pdf', { ref }),
     /** The thing bought once: 100 more pages. */
     addon: (addon: 'page_topup', code?: string) => post<{ url: string }>('/api/billing/checkout', { addon, ...(code ? { code } : {}) }),
@@ -880,13 +882,14 @@ export const api = {
       post<{ changed: true; plan: string; interval: string } | { changed: false; confirm_url: string }>('/api/billing/change', { plan, interval, at }),
     /** The provider's page for the subscription: its overview, or straight to cancelling or to the card. */
     portal: (action?: 'cancel' | 'payment_method') => post<{ url: string }>('/api/billing/portal', action ? { action } : {}),
+    retry: () => post<{ status: 'paid' } | { status: 'declined'; reason: string | null } | { status: 'confirm'; url: string } | { status: 'nothing' }>('/api/billing/retry', {}),
   },
   family: {
     get: () => req<FamilyView>('/api/family'),
     invite: () => post<{ id: string; secret: string; expires_at: string }>('/api/family/invites', {}),
     cancelInvite: (id: string) => del<{ ok: true }>(`/api/family/invites/${encodeURIComponent(id)}`),
     remove: (memberId: string) => del<{ ok: true }>(`/api/family/members/${encodeURIComponent(memberId)}`),
-    preview: (id: string, secret: string) => post<{ organizer_email: string; expires_at: string; cooldown_days: number }>('/api/family/preview', { id, secret }),
+    preview: (id: string, secret: string) => post<{ organizer_email: string; organizer_name?: string | null; expires_at: string; cooldown_days: number }>('/api/family/preview', { id, secret }),
     join: (id: string, secret: string) => post<{ ok: true }>('/api/family/join', { id, secret }),
     leave: () => post<{ ok: true }>('/api/family/leave', {}),
   },
@@ -947,10 +950,10 @@ export const api = {
     /** Where to send the browser to sign in with the certificate at ANAF. */
     authoriseEfactura: () => post<{ url: string }>('/api/admin/efactura/authorise', {}),
     /** The buyers who asked to withdraw from a purchase, and the operator's decision: pay back (all, or an amount) and end the plan, or decline with a reason. */
-    withdrawals: (page = 1) => req<Paged & { requests: Array<{ id: string; email: string | null; plan: string | null; interval: string | null; requested_at: string; first_payment: string | null; used: { pages: number; questions: number; translated: number } | null; earlier_refunds: number; suggested: { refundMinor: number; keptMinor: number; currency: string; basis: 'unused' | 'time'; days: number; periodDays: number } | null }> }>(`/api/admin/withdrawals?page=${page}`),
+    withdrawals: (page = 1) => req<Paged & { requests: Array<{ id: string; email: string | null; plan: string | null; interval: string | null; requested_at: string; first_payment: string | null; used: { pages: number; questions: number; translated: number } | null; earlier_refunds: number; suggested: { refundMinor: number; keptMinor: number; currency: string; days: number; periodDays: number } | null }> }>(`/api/admin/withdrawals?page=${page}`),
     /** What each account with a subscription has (the plan, who bills it, its state and end), for an administrator only. */
     subscriptions: (page = 1) => req<Paged & { subscriptions: Array<{ email: string | null; plan: string; interval: string | null; provider: string; status: string; founding: boolean; until: string | null; ends: boolean }> }>(`/api/admin/subscriptions?page=${page}`),
-    decideWithdrawal: (id: string, action: 'refund' | 'decline', extra: { amount?: number; note?: string } = {}) => post<{ ok: boolean }>('/api/admin/withdrawals', { id, action, ...extra }),
+    decideWithdrawal: (id: string, extra: { amount?: number } = {}) => post<{ ok: boolean }>('/api/admin/withdrawals', { id, action: 'refund', ...extra }),
     /** What is sold (the server's `billing/products.ts`): each product with its prices as versions, whether each has been sent to the payment provider, and the prices named in the environment that are not yet in it. */
     catalog: () => req<CatalogView>('/api/admin/catalog'),
     saveProduct: (id: string, patch: { name?: string; description?: string | null; on_sale?: boolean }) => put<{ ok: boolean }>(`/api/admin/catalog/${encodeURIComponent(id)}`, patch),
@@ -1072,6 +1075,7 @@ export const api = {
     setLanguage: (language: string | null) => put<{ ok: boolean; language: string | null }>('/api/account/language', { language }),
     /** The browser's time zone, so a mail says a time on the reader's clock. */
     setTimeZone: (timeZone: string) => put<{ ok: boolean }>('/api/account/time-zone', { time_zone: timeZone }),
+    setName: (name: string | null) => put<{ ok: boolean; name: string | null }>('/api/account/name', { name }),
     /** The keys are made on the device; the server gets the derived credential and the sealed keys, never the password. */
     register: (email: string, account: { authValue: string; keys: VaultKeyPayload }, consent: { health_data: boolean; terms: boolean }, ref?: string, language?: string, by?: string) =>
       post<{ ok: boolean; pending?: boolean }>('/api/auth/register', { email, auth_value: account.authValue, keys: account.keys, consent_health_data: consent.health_data, accept_terms: consent.terms, ref, language, by }),

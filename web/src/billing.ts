@@ -26,6 +26,16 @@ export function useBilling(): BillingView | null {
 }
 
 /**
+ * Where an account stands with a paid plan, for the pages that sell one. `running`: it pays the provider and renews, so a higher plan is changed to at once.
+ * `ending`: the plan is theirs until a day and then ends (cancelled, or granted by the operator); the server sells nothing over it, so no page offers to.
+ */
+export function planStanding(billing: BillingView): 'none' | 'running' | 'ending' {
+  const sub = billing.subscription;
+  if (!sub || !(billing.plan === 'essential' || billing.plan === 'premium' || billing.plan === 'family')) return 'none';
+  return sub.provider === 'stripe' && !!sub.interval && !sub.ends_at ? 'running' : 'ending';
+}
+
+/**
  * Tells the device's core what the account's plan limits that only the app can count (the number of pages kept), now and whenever the plan
  * changes, so the core refuses what does not fit before it spends anything. A failed read tells it nothing: no limit is the safe side for a person
  * (their records are never made unreachable by a limit), and the server still counts everything that costs money.
@@ -63,6 +73,36 @@ export function assistantInPlan(billing: BillingView | null): boolean {
 const PLAN_CHANGED = 'spine:plan-changed';
 /** Something that changes what the plan gives (a seat taken or given up) happened: the screens that show the plan read it again. */
 export const planChanged = (): void => { window.dispatchEvent(new Event(PLAN_CHANGED)); };
+
+/**
+ * The payment provider's own pages (the card, the invoices, cancelling) open in a tab of their own and come back to `/billing/returned` there, which says so on this
+ * channel: a tab Spine is open in reads the plan again and answers, and the returning tab closes itself (`pages/BillingReturned.tsx`).
+ */
+export const BILLING_CHANNEL = 'spine-billing';
+if (typeof BroadcastChannel !== 'undefined' && typeof window !== 'undefined') {
+  const channel = new BroadcastChannel(BILLING_CHANNEL);
+  channel.onmessage = (e: MessageEvent) => {
+    if ((e.data as { kind?: unknown } | null)?.kind !== 'returned') return;
+    planChanged();
+    channel.postMessage({ kind: 'here' });
+  };
+}
+
+/** What the returning tab does once it has said it is back: closed (by itself, or it could not be), it shows where Spine is; with no Spine tab to answer, it is the one. */
+export function afterReturn(answered: boolean): 'note' | 'account' { return answered ? 'note' : 'account'; }
+
+/**
+ * Opens one of the provider's pages in a tab of its own, made in the click itself (a tab opened after a wait is blocked) and pointed at the page once its address is known.
+ * The new tab is not given a way back to this one (`opener`). Where the browser opens no tab, this one goes there.
+ */
+export async function openProviderPage(start: () => Promise<{ url: string }>): Promise<void> {
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  try {
+    const { url } = await start();
+    if (tab) tab.location.href = url; else window.location.assign(url);
+  } catch (err) { tab?.close(); throw err; }
+}
 
 /** A refusal that comes from the plan, in words the person is told (translated by the caller), or null for any other error. */
 export function planRefusal(err: unknown): string | null {
@@ -103,7 +143,7 @@ export const onUpgradeRequest = (handler: (request: UpgradeRequest) => void): ((
 };
 
 const PLAN_TEXT = {
-  trial: msg('You have used all the trial gives for this. Your archive stays visible and you can export it; become a Founding member or choose a plan on your account page to go on.'),
+  trial: msg('You have used all the trial gives for this. Your archive stays visible and you can export it; choose a plan on your account page to go on.'),
   allowance: msg('The AI reading in your plan is used up for now. It starts again next month, or you can upgrade on your account page.'),
   shares: msg('Your plan has one share link at a time. Revoke it, or upgrade on your account page for more.'),
   approval: msg('Approving visitors before they see a link is part of the paid plan. See your account page.'),

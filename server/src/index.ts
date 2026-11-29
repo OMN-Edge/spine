@@ -47,6 +47,7 @@ import { useLogger } from 'spine-core/logger.js';
 import { useAccountsStore } from './store.js';
 import { useSessionAuth } from './identity/index.js';
 import { asHttp } from './http-host.js';
+import { contactWarning } from './legal.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -209,6 +210,8 @@ try {
 if (accounts.length === 0) {
   app.log.warn('no user accounts exist — create one with: npm run cli -- create-user <email>');
 }
+const noContact = contactWarning();
+if (noContact) app.log.warn(noContact);
 
 // Work done on a clock (jobs.ts): at start and hourly, unless something outside runs it (`SPINE_JOBS=external`, a Cloud Run job).
 if (!jobsAreExternal()) {

@@ -118,7 +118,7 @@ export function renderHtml(c: MailContent, lang: InterfaceLanguage = recipientLa
       `<td class="btn" style="border-radius:6px;background:${ACCENT};">` +
       `<a href="${escapeHtml(c.action.url)}" style="display:inline-block;padding:12px 22px;font:500 15px/1 ${SANS};color:#ffffff;text-decoration:none;border-radius:6px;">${escapeHtml(c.action.label)}</a>` +
       `</td></tr></table>` +
-      `<p class="muted" style="margin:0 0 24px;font:400 13px/1.5 ${SANS};color:${MUTED};word-break:break-all;">${escapeHtml(tm(lang, 'Or paste this address into your browser:'))}<br><a class="link" href="${escapeHtml(c.action.url)}" style="color:${ACCENT};">${escapeHtml(c.action.url)}</a></p>`
+      `<p class="muted" style="margin:0 0 24px;font:400 13px/1.5 ${SANS};color:${MUTED};">${escapeHtml(tm(lang, 'Or paste this address into your browser:'))}<br><a class="link" href="${escapeHtml(c.action.url)}" style="color:${ACCENT};word-break:break-all;">${escapeHtml(c.action.url)}</a></p>`
     : '';
   const stop = c.unsubscribe
     ? `<br><a class="link" href="${escapeHtml(c.unsubscribe)}" style="color:${MUTED};">${escapeHtml(tm(lang, 'Stop these emails'))}</a>`

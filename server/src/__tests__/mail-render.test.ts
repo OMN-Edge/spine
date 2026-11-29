@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES } from 'spine-core/languages.js';
 import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remindersDueMail, resetMail, verificationMail, signInCodeMail, CHANGES, newSignInMail, securityChangeMail, type Change } from '../identity/index.js';
-import { withdrawalAcceptedMail, withdrawalDeclinedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
+import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
 import { invoiceReadyMail } from '../billing/invoice-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
 import { isTimeZone, mailMoment } from '../mail/when.js';
@@ -20,7 +20,7 @@ const everyMail = (language: string, time_zone: string | null = 'Europe/Buchares
     access: accessRequestMail(to, 'https://x.example/share-requests/1', at, '203.0.113.9'), signIn: newSignInMail(to, at), code: signInCodeMail(to, '482913'),
     security: securityChangeMail(to, 'passwordChanged' as Change, at), welcome: welcomeMail(to), nudge: nudgeMail(to, 'user-1'),
     trial: trialEndsMail(to, 'user-1', { endsOn: '2026-12-06', pages: 4, questions: 1, translated: 0, fits: 'essential' }),
-    invoice: invoiceReadyMail(to, 'SPN-00042', false), received: withdrawalReceivedMail(to, at), accepted: withdrawalAcceptedMail(to, 5929, 'eur'), declined: withdrawalDeclinedMail(to, null),
+    invoice: invoiceReadyMail(to, { number: 'SPN-00042', credit: false, reason: 'purchase', what: 'Spine Premium', totalMinor: 3120, currency: 'EUR', renewal: { at: '2027-11-28T10:00:00.000Z', minor: 3900, currency: 'EUR' } }), received: withdrawalReceivedMail(to, at), accepted: withdrawalAcceptedMail(to, 5929, 'eur'),
   };
 };
 
@@ -56,10 +56,8 @@ describe('the mail as it reads', () => {
   it('gives the contact address where it says to write, and in every footer, when the operator has one', () => {
     process.env.SPINE_OPERATOR_CONTACT = 'help@example.org';
     const mails = everyMail('en');
-    expect(mails.declined.text).toContain('write to us at help@example.org');
     for (const [name, m] of Object.entries(mails)) expect(m.text, name).toContain('Questions? Write to help@example.org.');
     delete process.env.SPINE_OPERATOR_CONTACT;
-    expect(everyMail('en').declined.text).toContain('/terms');
   });
 
   it('warns before a reset that only the recovery kit keeps what is stored, and shows a sign-in code large and alone', () => {

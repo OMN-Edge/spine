@@ -29,15 +29,18 @@ import Scan from './pages/Scan';
 import Pricing from './pages/Pricing';
 import Emergency from './pages/Emergency';
 import Profiles from './pages/Profiles';
+import Person from './pages/Person';
+import ReaderGuard from './components/ReaderGuard';
 import Plans from './pages/Plans';
 import Checkout from './pages/Checkout';
+import BillingReturned from './pages/BillingReturned';
 import CheckoutDone from './pages/CheckoutDone';
 import Invite from './pages/Invite';
 import Family from './pages/Family';
 import { pendingInvite } from './invite';
 import { usePageLimit } from './billing';
 import { pendingSeatInvite } from './seat';
-import { useProfiles } from './profiles';
+import { markSelf, personLabel, readingOnly, selfQuestion, useProfiles, useWaitingGuest } from './profiles';
 import ForDoctors from './pages/ForDoctors';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
@@ -54,7 +57,8 @@ import SyncNotice from './components/SyncNotice';
 import SaveStatus from './components/SaveStatus';
 import DemoBanner from './components/DemoBanner';
 import DemoCarryOver from './components/DemoCarryOver';
-import { PERSON_GONE, PROFILE_CHANGED, UnsavedChangesError, device, dismissPersonGone, personGone } from './core/client';
+import { goneStands } from './core/person-gone';
+import { PERSON_GONE, PROFILE_CHANGED, UnsavedChangesError, device, dismissPersonGone, personGone, type Gone } from './core/client';
 import PersonMenu from './components/PersonMenu';
 import Doctors from './pages/Doctors';
 import Library from './pages/Library';
@@ -73,7 +77,7 @@ import { Wordmark } from './components/Logo';
 import { isLanguage, msg, onLanguageChosen, useI18n } from './i18n';
 import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
-import { wherePersonWas } from './safe-path';
+import { leftPayment, wherePersonWas } from './safe-path';
 import { ScrollToHash } from './scroll-to-hash';
 import { AccountMenu, MORE_LINKS, MoreMenu, ReviewBadge, useReviewCount } from './components/TopBarMenus';
 import { UpgradeHost } from './components/UpgradeDialog';
@@ -88,6 +92,8 @@ const NAV_LINKS = [
 ];
 /** What the demo leaves out: there is no account to upload into or to share from, nothing in it is kept, and it has no emergency card. */
 const NOT_IN_DEMO = new Set(['/upload', '/share', '/emergency']);
+/** What someone let in to read only is not offered: each changes the records, or (Share) makes a link only the records could hold. */
+const NOT_FOR_READERS = new Set(['/upload', '/review', '/share', '/emergency']);
 
 /**
  * Whether the person signed out on purpose, as opposed to a session that ended where they were. A session that ended sends them back to
@@ -107,13 +113,31 @@ function Layout({ children }: { children: React.ReactNode }) {
   usePageLimit(!demo);
   // Whose records are open, always shown, with the others to switch to and the page where people are added and let in.
   const { people } = useProfiles(!demo);
-  // A person whose records were open was taken over by them (SECURITY.md M-51): another person is open now, and the page says why.
-  const [gone, setGone] = useState<string | null>(personGone());
+  // The account holder's own person: an account made with one person, still named as it was made, is that person, marked once; any other is asked on the people page.
   useEffect(() => {
-    const said = (e: Event) => setGone((e as CustomEvent<string>).detail);
+    const q = demo ? 'none' : selfQuestion(people?.profiles ?? null);
+    if (typeof q === 'object') void markSelf({ id: q.mark }).catch(() => undefined);
+  }, [demo, people]);
+  // Someone let in waits for this account to compare codes: every page says so until it is done (T-94).
+  const waitingGuest = useWaitingGuest(!demo && !!people);
+  // Signed in from an invitation's link: the invitation is the first thing shown, not empty records of one's own (T-94).
+  useEffect(() => {
+    if (!demo && people && pendingInvite() && location.pathname === '/') navigate('/profiles#invitations', { replace: true });
+  }, [demo, people, location.pathname, navigate]);
+  // The person whose records were open is not this account's to open any more (paused, ended, or taken over by them, SECURITY.md M-51): another
+  // person is open now, and the page says which of these it was.
+  const [gone, setGone] = useState<Gone | null>(personGone());
+  useEffect(() => {
+    const said = (e: Event) => setGone((e as CustomEvent<Gone>).detail);
     window.addEventListener(PERSON_GONE, said);
     return () => window.removeEventListener(PERSON_GONE, said);
   }, []);
+  // A take-over's strip goes once People has been seen; a pause's or an end's waits for Dismiss.
+  const lastPath = useRef(location.pathname);
+  useEffect(() => {
+    if (gone && !goneStands(gone, lastPath.current, location.pathname)) { dismissPersonGone(); setGone(null); }
+    lastPath.current = location.pathname;
+  }, [gone, location.pathname]);
 
   // A link was followed: the menu has done its job.
   useEffect(() => setMenuOpen(false), [location.pathname]);
@@ -152,8 +176,9 @@ function Layout({ children }: { children: React.ReactNode }) {
   // A demo opened from an account goes back to it: the page is loaded again, and the account's records open as they do on any load.
   const leave = async () => { if (demoFromAccount) { window.location.assign('/'); return; } await leaveDemo(); navigate('/'); };
   // Where the operator lets visitors read files of their own, the demo has Upload too.
-  const links = demo ? NAV_LINKS.filter(link => !NOT_IN_DEMO.has(link.to) || (link.to === '/upload' && demoUploads)) : NAV_LINKS;
-  const more = demo ? MORE_LINKS.filter(link => !NOT_IN_DEMO.has(link.to)) : MORE_LINKS;
+  const reading = readingOnly(people);
+  const links = (demo ? NAV_LINKS.filter(link => !NOT_IN_DEMO.has(link.to) || (link.to === '/upload' && demoUploads)) : NAV_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
+  const more = (demo ? MORE_LINKS.filter(link => !NOT_IN_DEMO.has(link.to)) : MORE_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
   // How many documents wait, beside Review (the demo's records are asked too).
   const waiting = useReviewCount(true);
 
@@ -231,7 +256,7 @@ function Layout({ children }: { children: React.ReactNode }) {
                 {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
               </NavLink>
             ))}
-            {!demo && (
+            {!demo && !reading && (
               <NavLink to="/scan" className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>
                 {/* The same name as the Upload page's button for the camera. */}
                 {t('Take a photo')}
@@ -266,14 +291,27 @@ function Layout({ children }: { children: React.ReactNode }) {
           {t('You have an invitation waiting.')} <Link to="/profiles#invitations" className="underline">{t('Open it')}</Link>
         </div>
       )}
+      {waitingGuest && location.pathname !== '/profiles' && !location.pathname.startsWith('/people/') && (
+        <div role="status" className="bg-brand-50 border-b border-brand-100 px-4 sm:px-6 py-2 text-sm text-brand-800">
+          {t('{who} is waiting for you to compare a code.', { who: waitingGuest.who })} <Link to={`/people/${encodeURIComponent(waitingGuest.profileId)}`} className="underline">{t('Open')}</Link>
+        </div>
+      )}
       {!demo && pendingSeatInvite() && location.pathname !== '/account' && (
         <div className="bg-brand-50 border-b border-brand-100 px-4 sm:px-6 py-2 text-sm text-brand-800">
           {t('You have an invitation to a shared plan waiting.')} <Link to="/account#shared" className="underline">{t('Open it')}</Link>
         </div>
       )}
+      {reading && gone === null && (
+        <div role="status" className="bg-brand-50 border-b border-brand-100 px-4 sm:px-6 py-2 text-sm text-brand-800">
+          {t('You are reading {name}’s records. {owner} keeps them.', { name: personLabel(reading.name, t), owner: reading.owner })}
+        </div>
+      )}
       {gone !== null && (
         <div role="status" className="bg-amber-50 border-b border-amber-100 px-4 sm:px-6 py-2 text-sm text-amber-900 flex items-center justify-between gap-3">
-          <span>{gone ? t('{name} took over their own records, so they are no longer in this account. Your access is paused until they let you back in.', { name: gone }) : t('These records were taken over by the person they are of, so they are no longer in this account. Your access is paused until they let you back in.')}</span>
+          <span>{gone.why === 'paused' ? t('{by} paused your access to {name}’s records, until they let you back in.', { by: gone.by, name: gone.name })
+            : gone.why === 'ended' ? t('Your access to {name}’s records has ended.', { name: gone.name })
+            : gone.name ? t('{name} took over their own records, so they are no longer in this account. Your access is paused until they let you back in.', { name: gone.name })
+            : t('These records were taken over by the person they are of, so they are no longer in this account. Your access is paused until they let you back in.')}</span>
           <button type="button" onClick={() => { dismissPersonGone(); setGone(null); }} className="shrink-0 underline">{t('Dismiss')}</button>
         </div>
       )}
@@ -307,7 +345,7 @@ function PrivateRoute({ children, inDemo = true }: { children: React.ReactNode; 
   if (authenticated && vaultNeeded) return <VaultSetup done={vaultMade} />;
   // The records are sealed in the vault and open only on this device, with the key made from the password.
   if (authenticated && deviceState === 'starting') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Opening…')}</div>;
-  if (authenticated && deviceState === 'locked') return <UnlockScreen opened={deviceOpened} signOut={() => setAuthenticated(false)} />;
+  if (authenticated && deviceState === 'locked') return <UnlockScreen opened={deviceOpened} signOut={() => setAuthenticated(false)} notice={leftPayment(location) ? t('You left the payment page. Nothing was charged.') : undefined} />;
   return authenticated ? <Layout><SaveStatus /><SyncNotice /><DemoCarryOver />{children}</Layout> : <Navigate to="/login" replace state={{ from: signedOutOnPurpose ? '/' : wherePersonWas(location) }} />;
 }
 
@@ -494,16 +532,16 @@ export default function App() {
         <Route path="/share/:id" element={<ShareRouter />} />
         <Route path="/demo" element={<DemoStart />} />
         <Route path="/" element={authenticated || demo ? <PrivateRoute><Timeline /></PrivateRoute> : <Landing />} />
-        <Route path="/upload" element={<PrivateRoute inDemo={!!demoUploads}><Upload /></PrivateRoute>} />
+        <Route path="/upload" element={<PrivateRoute inDemo={!!demoUploads}><ReaderGuard><Upload /></ReaderGuard></PrivateRoute>} />
         <Route path="/uploads/:id" element={<PrivateRoute><UploadPages /></PrivateRoute>} />
-        <Route path="/review" element={<PrivateRoute><ReviewQueue /></PrivateRoute>} />
+        <Route path="/review" element={<PrivateRoute><ReaderGuard><ReviewQueue /></ReaderGuard></PrivateRoute>} />
         <Route path="/review/fields" element={<PrivateRoute><FieldsToCheck /></PrivateRoute>} />
         <Route path="/documents/:id" element={<PrivateRoute><DocumentPage /></PrivateRoute>} />
         <Route path="/review/:id" element={<ReviewRedirect />} />
         <Route path="/trends" element={<PrivateRoute><Trends /></PrivateRoute>} />
         <Route path="/episodes" element={<PrivateRoute><Episodes /></PrivateRoute>} />
         <Route path="/reminders" element={<PrivateRoute inDemo={false}><Reminders /></PrivateRoute>} />
-        <Route path="/scan" element={<PrivateRoute inDemo={false}><Scan /></PrivateRoute>} />
+        <Route path="/scan" element={<PrivateRoute inDemo={false}><ReaderGuard><Scan /></ReaderGuard></PrivateRoute>} />
         <Route path="/doctors" element={<PrivateRoute><Doctors /></PrivateRoute>} />
         <Route path="/library" element={<PrivateRoute><Library /></PrivateRoute>} />
         <Route path="/doctors/:id" element={<PrivateRoute><DoctorPage /></PrivateRoute>} />
@@ -511,12 +549,16 @@ export default function App() {
         <Route path="/invite" element={<Invite />} />
         <Route path="/family" element={<Family />} />
         <Route path="/profiles" element={<PrivateRoute inDemo={false}><Profiles /></PrivateRoute>} />
+        <Route path="/people/:id" element={<PrivateRoute inDemo={false}><Person /></PrivateRoute>} />
         <Route path="/plans" element={<PrivateRoute inDemo={false}><Plans /></PrivateRoute>} />
         <Route path="/checkout" element={<PrivateRoute inDemo={false}><Checkout /></PrivateRoute>} />
-        <Route path="/checkout/done" element={<PrivateRoute inDemo={false}><CheckoutDone /></PrivateRoute>} />
-        <Route path="/emergency" element={<PrivateRoute inDemo={false}><Emergency /></PrivateRoute>} />
-        <Route path="/share" element={<PrivateRoute inDemo={false}><ShareLinks /></PrivateRoute>} />
-        <Route path="/share-links/new" element={<PrivateRoute inDemo={false}><NewShareLink /></PrivateRoute>} />
+        {/* Drawn before the password is asked: it shows the plan and the invoice, which the server tells a signed-in session, and asks nothing of the core. */}
+        <Route path="/checkout/done" element={<CheckoutDone />} />
+        {/* The tab the payment provider's own pages come back to: it tells the tab Spine is open in, and closes. Nothing of the account is on it. */}
+        <Route path="/billing/returned" element={<BillingReturned />} />
+        <Route path="/emergency" element={<PrivateRoute inDemo={false}><ReaderGuard><Emergency /></ReaderGuard></PrivateRoute>} />
+        <Route path="/share" element={<PrivateRoute inDemo={false}><ReaderGuard><ShareLinks /></ReaderGuard></PrivateRoute>} />
+        <Route path="/share-links/new" element={<PrivateRoute inDemo={false}><ReaderGuard><NewShareLink /></ReaderGuard></PrivateRoute>} />
         <Route path="/share-links/:id" element={<PrivateRoute inDemo={false}><ShareLinkDetail /></PrivateRoute>} />
         <Route path="/share-requests/:id" element={<PrivateRoute inDemo={false}><ShareRequestPage /></PrivateRoute>} />
         <Route path="/account" element={<PrivateRoute inDemo={false}><Account /></PrivateRoute>} />

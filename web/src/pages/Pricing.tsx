@@ -32,6 +32,8 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
   const [period, setPeriod] = useState<Period>(initialPeriod);
   const format = useFormat();
   const prices = pricing?.prices;
+  // The plans follow the headline only where there are prices to show; with none (no paid plans, or the provider not answering) the closing does.
+  const plans = Boolean(pricing?.enabled && prices);
   // A whole amount without its cents (€49, not €49.00); any other with them, written as the reader's language writes money.
   const money = (n: number) => format.amount(n, prices?.currency ?? 'EUR');
   // Every account starts on the trial: the way in is offered to a person who has no account, and not to one who has (the plans below have their own buttons).
@@ -42,7 +44,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
 
   return (
     <PublicPage options={options}>
-      <section className="landing-grid border-b border-ink/10">
+      <section className={`landing-grid ${plans ? 'border-b border-ink/10' : ''}`}>
         <div className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 sm:pt-20">
           <h1 className="max-w-3xl font-display text-[clamp(2.3rem,5vw,3.6rem)] font-normal leading-[1.06] tracking-[-0.015em]">
             {t('Pay for what you add. Everything you keep stays yours to use.')}
@@ -167,7 +169,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
         </>
       )}
 
-      <div className="mt-16">
+      <div className={plans ? 'mt-16' : ''}>
         <Closing options={options} title={t('See it with invented records first.')} />
       </div>
     </PublicPage>

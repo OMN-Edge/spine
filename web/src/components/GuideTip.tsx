@@ -142,7 +142,8 @@ export function GetStarted() {
   const showing = !!progress && !guide?.isDone('checklist') && !all;
   useEffect(() => { if (all && !guide?.isDone('checklist')) guide?.done('checklist'); }, [all]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (showing) guide?.shown('checklist'); }, [showing]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!showing || !progress) return null;
+  // Someone let in to read only has none of these steps to take in these records.
+  if (!showing || !progress || open?.shared?.role === 'viewer') return null;
   return <FirstSteps own={own} progress={progress} onHide={() => guide?.done('checklist')} saveName={name => (own ? changeProfile(own.id, { name }) : Promise.resolve())} />;
 }
 

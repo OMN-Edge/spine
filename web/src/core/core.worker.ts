@@ -4,6 +4,7 @@ import './shims/globals';
 import { Buffer } from 'buffer';
 import { startCore, type Core } from './boot';
 import { openFreshness } from '../crypto/freshness';
+import { whyGone, type Gone } from './person-gone';
 import { startShareCore, type ShareCore } from './boot-share';
 import { applyRelayConfig, relayFetch, relayToken, useTokenUrl } from './native/relay-auth';
 import { useRelayHooks } from 'spine-core/llm/adapters/relay';
@@ -100,7 +101,7 @@ async function start(opening: Uint8Array | { prf: Uint8Array; credentialId: stri
   const shared = await loadGrants(await received);
   knownProfiles = [...profiles, ...shared];
   // The person's own choice on this device, if it is still open to this account; else the first of this account's own.
-  const profileId = (preferred && knownProfiles.find(p => p.id === preferred)?.id) ?? profiles[0]?.id ?? (await session.createProfile('Me'));
+  const profileId = (preferred && knownProfiles.find(p => p.id === preferred)?.id) ?? profiles[0]?.id ?? (await session.createProfile('Me', { self: true }));
   trace((await relay) ? 'relay configured' : 'no relay');
   await openProfile(profileId, grants.has(profileId) ? await grants.get(profileId)!.session.list(0) : listed);
   trace('ready');
@@ -113,6 +114,8 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
   // The records are the profile's own; for one let in through a grant, its id at the owner's vault and the grant's session carry them.
   const records = view ? view.profileId : profileId;
   currentProfile = profileId;
+  // Let in to read only: the vault takes no write of theirs, so the core sends none and changes nothing (web/src/core/read-only.ts).
+  const reading = !!view && knownProfiles.find(p => p.id === profileId)?.shared?.role === 'viewer';
   // What a guardian reads in a person's records is charged to the account that holds them (a viewer writes nothing, so asks with their own pass): the pass for the model service comes through the grant (server/src/routes/delegation.ts).
   useTokenUrl(view && knownProfiles.find(p => p.id === profileId)?.shared?.role !== 'viewer' ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/relay-token` : '/api/relay/token');
   // What was fetched before is read from this device, so a reload brings in only what changed (SECURITY.md M-43). None where the browser has no storage.
@@ -122,7 +125,9 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
   let first: typeof listed | null = listed;
   core = await startCore({
     profileId: records,
-    freshness: await openFreshness(records),
+    // The mark is kept for this way in to the records (the person's own id, or the grant), not for the person: a vault's sequence is the
+    // account's that holds them, so records taken over at eighteen count again from the new account's, which is no earlier state (S-43).
+    freshness: await openFreshness(profileId),
     objects: {
       put: (kind, id, data, seq) => s.put(records, kind, id, data, seq),
       get: (id, kind) => s.get(id, kind),
@@ -135,6 +140,8 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
     onSaveState: state => (self as unknown as Worker).postMessage({ id: 0, save: state } satisfies FromWorker),
     onPeople: () => void peopleChanged().catch(err => console.warn('the list of people could not be read again:', (err as Error)?.message)),
   }, {
+    readOnly: reading,
+    theirs: !!view,
     // The dates of this person's reminders go to the server for the day's mail: through the account's own route, or a guardian's through the grant (a viewer's do not).
     reminders: view && knownProfiles.find(p => p.id === profileId)?.shared?.role === 'viewer' ? undefined : async items => {
       const url = view ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/reminder-dates` : '/api/reminder-dates';
@@ -161,15 +168,16 @@ async function rereadPeople(): Promise<void> {
     const was = knownProfiles.find(p => p.id === currentProfile);
     const wasProfile = grants.get(currentProfile)?.profileId;
     const own = await session.loadProfiles();
-    knownProfiles = [...own, ...(await loadGrants((await session.delegations()).received))];
-    let gone: string | null = null;
+    const { received } = await session.delegations();
+    knownProfiles = [...own, ...(await loadGrants(received))];
+    let gone: Gone | null = null;
     if (currentProfile && !knownProfiles.some(p => p.id === currentProfile)) {
       // Records this account just took over are its own now: they open as such, and nobody is told they were lost.
       const taken = wasProfile && own.some(p => p.id === wasProfile) ? wasProfile : null;
-      gone = taken ? null : was?.name ?? '';
+      gone = taken ? null : whyGone(was ?? { id: currentProfile, name: '' }, received);
       await core?.close(true).catch(() => undefined);
       core = null;
-      const next = taken ?? own[0]?.id ?? (await session.createProfile('Me'));
+      const next = taken ?? own[0]?.id ?? (await session.createProfile('Me', { self: true }));
       if (!own[0]) knownProfiles = [...(await session.loadProfiles()), ...knownProfiles];
       await openProfile(next, await session.list(0));
     }

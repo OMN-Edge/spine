@@ -21,6 +21,11 @@ html, body { overscroll-behavior-y: none; }
   input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']), textarea, select { background-color: rgb(var(--c-white)); }
 }
 :root { accent-color: theme('colors.brand.600'); }
+/* The dark theme's main button: the quiet green of the vertebrae with cream words (palette.js, --button), for every filled button however it
+   is written (bg-brand-600 with text-white, or the public pages' bg-accent with text-paper), so none glares on a dark page. Links and the
+   small filled marks (a dot, a meter) keep the brand's bright green. */
+[data-theme='dark'] :is(button, a).bg-brand-600, [data-theme='dark'] :is(button, a).bg-accent { background-color: rgb(var(--button)); color: rgb(var(--button-fg)); }
+[data-theme='dark'] :is(button, a).bg-brand-600:hover:not(:disabled), [data-theme='dark'] :is(button, a).bg-accent:hover:not(:disabled) { background-color: rgb(var(--button-hover)); }
 body { background-color: theme('colors.gray.50'); color: theme('colors.gray.900'); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 img, svg, video { max-width: 100%; }
 
