@@ -7,7 +7,7 @@ import { Annotation, StateGraph, MessagesAnnotation, START, END } from '@langcha
 import { ToolNode } from '@langchain/langgraph/prebuilt';
 import { getStore } from '../store/index.js';
 import { chainOf } from '../linking/index.js';
-import { buildAgentSystemPrompt, buildSharedAgentSystemPrompt } from '../llm/prompts.js';
+import { buildAgentSystemPrompt, buildHelpSystemPrompt, buildSharedAgentSystemPrompt, NEEDS_PLAN_WORD } from '../llm/prompts.js';
 import type { SupportedLanguage } from '../languages.js';
 import { DOC_TYPES, type ChatTurn } from '../llm/types.js';
 import { cleanTag } from '../tags.js';
@@ -67,6 +67,7 @@ export const TOOL_KINDS = {
   get_share_link: 'read',
   list_library: 'read',
   explain_spine: 'read',
+  offer_person: 'read',
   // An action tool prepares a proposal and nothing else (actions.ts); a test holds that the store is not written to.
   propose_share_link: 'action',
   propose_note: 'action',
@@ -195,7 +196,7 @@ const stateOf = (runtime: ToolRuntime): RunState => runtime.state as unknown as 
 const UNKNOWN = (label: string) => `There is no document ${label} in this conversation. Search first, then use the labels it returns.`;
 
 /** The tools, defined once. Each reads who is asking, and what this question has seen, from the state of the graph. */
-function buildTools(shared: boolean) {
+function buildTools(shared: boolean, help = false, records = false) {
 
   const searchDocuments = tool(async ({ query, doc_type, date_from, date_to, tag, provider, limit }, runtime: ToolRuntime) => {
     const { userId, registry, budget, looked, progress, scope } = stateOf(runtime);
@@ -346,11 +347,26 @@ function buildTools(shared: boolean) {
     schema: z.object({ topic: z.enum(HELP_TOPICS.map(t => t.id) as [string, ...string[]]) }),
   });
 
+  // A person to write to (DESIGN-10 section 4): the assistant never writes to support itself; this puts a button under its answer, which the person presses.
+  const offerPerson = tool(async (_input, runtime: ToolRuntime) => {
+    stateOf(runtime).looked.push(OFFERED_PERSON);
+    return 'The app shows a button under your answer, "Write to a person", which opens a form with the person’s question already in it, sealed for Spine’s support. Say in one sentence that they can press it. Spine has no phone line.';
+  }, {
+    name: 'offer_person',
+    description: 'Offer the person a way to write to a person at Spine. Use it when they ask for a person, support, someone to call or write to, or say an answer did not help. It changes nothing and sends nothing.',
+    schema: z.object({}),
+  });
+
+  // The desk's assistant while the person lets the one who answers read their records (T-174): the help texts and the share's own reading tools,
+  // held to the share's documents by its scope, as a doctor's are.
+  if (help && records) return [searchDocuments, getDocument, getTestSeries, listTests, explain];
+  // The help-only assistant (every plan, and an empty archive: D13, D19) has the help texts and nothing that reads a record.
+  if (help) return [explain, offerPerson];
   // A recipient gets no care chain (links between documents are the owner's, and no share route returns one: M-16) and no tool
   // that proposes a change: they have nothing to change.
   if (shared) return [searchDocuments, getDocument, getTestSeries, listTests];
   const actions = buildActionTools(runtime => stateOf(runtime) as never);
-  return [searchDocuments, getDocument, getTestSeries, listTests, connected, explain, ...actions.read, ...actions.action];
+  return [searchDocuments, getDocument, getTestSeries, listTests, connected, explain, offerPerson, ...actions.read, ...actions.action];
 }
 
 /** The text of a model reply, whether it came as a string or as parts. */
@@ -387,6 +403,9 @@ export function toKnownSections(answer: string): string {
  * A working label written as a name in the answer's sentences ("D7: the discharge letter", "see D12") is the document's title and date there: the
  * labels exist only inside citation brackets, and a reader asked to be misled was shown "D1: … D41:" (T-67). A bracket is left as it is.
  */
+/** A tool's name or its argument written into an answer ("[explain_spine:sharing]"), which the person cannot read: dropped. */
+export const withoutToolMarks = (answer: string): string => answer.replace(/\s*\[(?:explain_spine|offer_person|search_documents|get_document|get_test_series|list_tests|get_connected_documents|propose_[a-z_]+)(?::[^\]]*)?\]/g, '').replace(/[ \t]+([.,;:])/g, '$1');
+
 export function withoutBareLabels(answer: string, nameOf: (label: string) => string | null): string {
   // Only where it is used as a name: before a colon, or opening a line or a list item. "Vitamin D3" in a sentence is a vitamin.
   return answer.replace(/(\[[^\]]*\])|(^|\n)([ \t]*(?:[-*•][ \t]+)?)(D\d+)(?:\.[a-z]+)?(?![\w\]])|(?<![\w.])(D\d+)(?:\.[a-z]+)?(?=[ \t]*:)/g,
@@ -428,8 +447,8 @@ async function callStreaming(model: BaseChatModel, messages: BaseMessage[], prog
 const countRounds = (messages: BaseMessage[]) => messages.filter(m => AIMessage.isInstance(m) && (m as AIMessage).tool_calls?.length).length;
 
 /** The agent as a graph: built once for a model and reused, because nothing in it belongs to a question (that is in the state). */
-function buildGraph(model: BaseChatModel, shared: boolean) {
-  const tools = buildTools(shared);
+function buildGraph(model: BaseChatModel, shared: boolean, help = false, records = false) {
+  const tools = buildTools(shared, help, records);
   const bound = (model as unknown as { bindTools(t: unknown[]): BaseChatModel }).bindTools(tools);
   return new StateGraph(AgentState)
     .addNode('agent', async state => ({ messages: [await callStreaming(bound, state.messages, state.progress)] }))
@@ -449,13 +468,56 @@ function buildGraph(model: BaseChatModel, shared: boolean) {
     .addEdge('finish', END)
     .compile();
 }
-const graphs = new WeakMap<BaseChatModel, { owner?: ReturnType<typeof buildGraph>; shared?: ReturnType<typeof buildGraph> }>();
-const graphFor = (model: BaseChatModel, shared: boolean) => {
+const graphs = new WeakMap<BaseChatModel, { owner?: ReturnType<typeof buildGraph>; shared?: ReturnType<typeof buildGraph>; help?: ReturnType<typeof buildGraph>; desk?: ReturnType<typeof buildGraph> }>();
+const graphFor = (model: BaseChatModel, shared: boolean, help = false, records = false) => {
   const held = graphs.get(model) ?? {};
   graphs.set(model, held);
-  const key = shared ? 'shared' : 'owner';
-  return (held[key] ??= buildGraph(model, shared));
+  const key = help && records ? 'desk' : help ? 'help' : shared ? 'shared' : 'owner';
+  return (held[key] ??= buildGraph(model, shared, help, records));
 };
+
+/**
+ * Runs a model with the help texts as its one tool (and the offer of a person): the help-only assistant's, and the desk's (`chat/desk.ts`), which reads
+ * the help texts to draft a reply. Nothing of the records is reachable from here.
+ */
+export async function runHelpTools(model: BaseChatModel, messages: BaseMessage[], plans: boolean, progress: ChatProgress = {}, records: { owner: string; docs: Document[] } | null = null): Promise<{ text: string; offered: boolean; read: boolean }> {
+  const scope: Scope | null = records ? { docs: records.docs, ids: new Set(records.docs.map(d => d.id)) } : null;
+  const registry = new Registry();
+  const result = await graphFor(model, !!records, true, !!records).invoke(
+    { messages, userId: records?.owner ?? '', registry, budget: new Budget(), looked: [], progress, scope, proposals: [], plans },
+    { recursionLimit: records ? MAX_ROUNDS * 2 + 6 : 10, signal: AbortSignal.any([AbortSignal.timeout(DEADLINE_MS), ...(progress.signal ? [progress.signal] : [])]) },
+  );
+  // Labels a records answer cites become the documents' names, as a doctor's answer shows them; the bare label is dropped.
+  const nameOf = (label: string) => { const doc = registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
+  const raw = withoutToolMarks(textOf(result.messages.at(-1)).trim());
+  const text = records ? withoutBareLabels(splitCitations(raw), nameOf).replace(/\s*\[D\d+(?:\.[a-z]+)?\]/g, '') : raw;
+  return { text, offered: (result.looked as string[] | undefined)?.includes(OFFERED_PERSON) ?? false, read: registry.size > 0 };
+}
+
+/** What the help-only assistant answers when a question is about the person's own records, which it cannot see: the app then offers the plans. */
+export const NEEDS_PLAN = NEEDS_PLAN_WORD;
+const OFFERED_PERSON = 'offered to write to a person';
+
+/**
+ * A question answered from the help texts alone (D13, D19): the free plan's assistant, and anyone's on an empty archive. It is told the page and the screen's
+ * controls (the app's own words only, `web/src/screen-controls.ts`) and has one tool, `explain_spine`; nothing of the records goes to the model. A question
+ * about the records is answered with `plans: true` and no text.
+ */
+export async function askHelp(model: BaseChatModel, question: string, history: ChatTurn[], screen: ScreenContext | null, progress: ChatProgress = {}, language?: SupportedLanguage): Promise<ChatReply | null> {
+  const lines = [screen?.page ? `The page: ${screen.page}` : null, screen?.controls ? `What is on the screen to press, top to bottom (the words in quotes are exactly what the screen shows):\n${screen.controls}` : null, screen?.names ? `How the screens name the buttons and pages the help texts name: ${screen.names}` : null].filter(Boolean);
+  const messages: BaseMessage[] = [
+    new SystemMessage(buildHelpSystemPrompt(new Date().toISOString().slice(0, 10), language, screen?.support ?? null)),
+    ...history.filter(t => t.role === 'user').slice(-4).map(t => new HumanMessage(t.content)),
+    ...(lines.length > 0 ? [new HumanMessage(lines.join('\n\n'))] : []),
+    new HumanMessage(`Question: ${question}`),
+  ];
+  const result = await runHelpTools(model, messages, screen?.plans !== false, progress);
+  const answer = result.text;
+  const offered = result.offered ? { offerPerson: true as const } : {};
+  if (!answer) return null;
+  if (answer.includes(NEEDS_PLAN)) { progress.reset?.(); return { answer: null, sources: [], documents: 0, plans: true }; }
+  return { answer, sources: [], documents: 0, help: true, ...offered };
+}
 
 export async function askAgent(model: BaseChatModel, userId: string, question: string, history: ChatTurn[], screen: ScreenContext | null, progress: ChatProgress = {}, language?: SupportedLanguage): Promise<ChatReply | null> {
   const registry = new Registry();
@@ -502,7 +564,7 @@ async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMes
   const result = await graphFor(model, shared).invoke({ messages, ...init }, { recursionLimit: MAX_ROUNDS * 2 + 6, signal: AbortSignal.any([AbortSignal.timeout(DEADLINE_MS), ...(progress.signal ? [progress.signal] : [])]) });
   // A change was prepared but the model said nothing: the card still stands, with a plain line over it.
   const nameOf = (label: string) => { const doc = init.registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
-  const answer = withoutBareLabels(toKnownSections(splitCitations(withDocumentLabels(textOf(result.messages.at(-1)).trim(), init.registry))), nameOf) || (init.proposals.length > 0 ? 'I prepared this for you to confirm.' : '');
+  const answer = withoutToolMarks(withoutBareLabels(toKnownSections(splitCitations(withDocumentLabels(textOf(result.messages.at(-1)).trim(), init.registry))), nameOf)) || (init.proposals.length > 0 ? 'I prepared this for you to confirm.' : '');
   if (!answer) return null;
 
   // Sources: the labels the answer cites, if they were shown to the model; a section only if that section was.
@@ -516,7 +578,7 @@ async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMes
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
   }
-  return { answer, sources: [...sources, ...uncited(registry.docs(), sources)], documents: registry.size, looked, ...(init.proposals.length > 0 ? { proposals: init.proposals } : {}) };
+  return { answer, sources: [...sources, ...uncited(registry.docs(), sources)], documents: registry.size, looked, ...(init.proposals.length > 0 ? { proposals: init.proposals } : {}), ...(looked.includes(OFFERED_PERSON) ? { offerPerson: true as const } : {}) };
 }
 
 /** Owner-chosen text that goes into a prompt as context: one line, no control characters, cut. */

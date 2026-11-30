@@ -1,7 +1,7 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { meterKey } from 'spine-core/billing/plans.js';
 import { logger } from 'spine-core/logger.js';
-import { getMailer } from '../mail/index.js';
+import { alertJob } from '../staff/notices.js';
 import { fairUseOf, watchOf } from './fair-use.js';
 import { linkPosition } from './links.js';
 import { costKey, poolCostKey, type Family } from './cost.js';
@@ -57,11 +57,7 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
     await store.usage.aiAdd(userId, marker, 1);
     said.push(kind);
     logger.warn('an account is near a fair-use ceiling or its AI cost is high', { event: 'fair_use_watch', account: userId, plan: e.plan, kind, ...detail });
-    const to = process.env.SPINE_ALERT_EMAIL;
-    const mailer = getMailer();
-    if (to && mailer.enabled) {
-      await mailer.send({ to, subject: 'Spine: an account needs a look', text: `Account ${userId} (plan ${e.plan}): ${kind}.\n\n${Object.entries(detail).map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nNothing of what the account holds is in this message.\n` }).catch(() => undefined);
-    }
+    await alertJob('service', 'an account needs a look', [`Account ${userId} (plan ${e.plan}): ${kind}.`, ...Object.entries(detail).map(([k, v]) => `${k}: ${v}`)], `/admin/support/accounts/${encodeURIComponent(userId)}`).catch(() => undefined);
   };
   if (euros >= aiEurosPerMonth) await say('AI cost this month', month, { estimated_eur: euros.toFixed(2) });
   for (const r of readings) {

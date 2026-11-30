@@ -3,7 +3,7 @@ import { BYTES_PER_PAGE, linkKey, meterKey, TASK_FEATURE, type Count, type Entit
 import { standingOf, type Standing } from './seat.js';
 import { fairUseOf, syncFairUse, type FairUse } from './fair-use.js';
 import { windowMonths } from './window.js';
-import { FAMILY_OF, INSTANCE, costKey, euroKey, instanceCostKey, microEuros, poolCostKey, tokenKey } from './cost.js';
+import { FAMILY_OF, INSTANCE, costKey, euroKey, helpEuroKey, instanceCostKey, microEuros, poolCostKey, tokenKey } from './cost.js';
 import { watchAccount } from './watch.js';
 import { importGrant, pagesAllowed } from './carry.js';
 import { totalKey } from './totals.js';
@@ -11,7 +11,9 @@ import { topupLeft, useTopup } from './addons.js';
 
 /** What is said when a hidden ceiling stops an action: neutral, and never with a number. */
 export const FAIR_USE_MESSAGE = 'This account has reached its fair-use limit, contact support';
-export interface Refusal { status: number; error: string; code: 'plan_required' | 'allowance_used' | 'fair_use' }
+export interface Refusal { status: number; error: string; code: 'plan_required' | 'allowance_used' | 'fair_use' | 'help_rests' | 'not_support' }
+/** What is said when help's own hidden ceiling is met: it rests until the month turns; the device words it (never a number). */
+export const HELP_RESTS_MESSAGE = 'the assistant’s help rests until next month';
 
 export interface RelayCall {
   /** The random id the device gives every call of one piece of work (a chat question, a document's translation), so it is counted once. */
@@ -146,6 +148,18 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
     const feature = TASK_FEATURE[task];
     await syncFairUse(store());
     const fair = fairUseOf(e.plan);
+    // The desk's calls (a drafted reply, the answerer's question about an account) are for whoever holds the support key, and are the service's cost, not their plan's.
+    if (task === 'desk') {
+      if (who.share) return { status: 403, error: 'this is for the people who answer support', code: 'not_support' };
+      const held = await store().staff.heldBy(who.userId);
+      return held.some(h => h.sealed || h.boxed) ? null : { status: 403, error: 'this is for the people who answer support', code: 'not_support' };
+    }
+    // Help with using Spine is on every plan, held to a hidden ceiling of its own, apart from the one reading draws on (D22): it cannot stop a document being read, nor reading it.
+    if (task === 'help') {
+      if (who.share) return { status: 403, error: 'this is not part of a share', code: 'plan_required' };
+      const spent = await store().usage.aiUsed(who.userId, helpEuroKey(now().toISOString().slice(0, 7)));
+      return spent >= fair.monthly.helpEuros * 1e6 ? { status: 402, error: HELP_RESTS_MESSAGE, code: 'help_rests' } : null;
+    }
     if (feature && !e[feature]) return { status: 402, error: 'this is not part of the account’s plan', code: 'plan_required' };
     // A share's pass is the owner's translation, and nothing else of the owner's plan.
     if (who.share && task !== 'translation') return null;
@@ -226,6 +240,14 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       const month = now().toISOString().slice(0, 7);
       const { tokens, micro } = microEuros({ inBytes: requestBytes, outBytes: call.outBytes ?? 0, model: call.model, usage: call.usage });
       const family = FAMILY_OF[task];
+      // Help and the desk are counted apart: help to its own ceiling, the desk to the service's budget, and neither to the ceiling reading draws on.
+      if (task === 'help' || task === 'desk') {
+        await store().usage.aiAdd(who.userId, costKey(family, month), micro);
+        await store().usage.aiAdd(who.userId, tokenKey(family, month), tokens);
+        if (task === 'help') await store().usage.aiAdd(who.userId, helpEuroKey(month), micro);
+        await store().usage.aiAdd(INSTANCE, instanceCostKey(month), micro);
+        return;
+      }
       await store().usage.aiAdd(who.userId, costKey(family, month), micro);
       await store().usage.aiAdd(who.userId, euroKey(month), micro);
       await store().usage.aiAdd(who.userId, tokenKey(family, month), tokens);

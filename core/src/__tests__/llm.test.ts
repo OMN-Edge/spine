@@ -136,7 +136,7 @@ describe('task specs', () => {
     expect(specs.extraction.maxTokens).toBe(222);
     // The simple tasks are told not to deliberate; extraction thinks a little, so a long answer keeps its room.
     expect(Object.fromEntries(Object.values(specs).map(s => [s.name, s.reasoning]))).toEqual({
-      continuation: 'none', extraction: 'low', page: 'none', pageThinking: 'default', stamps: 'none', translation: 'none', titles: 'none', linking: 'none', grouping: 'none', summary: 'none', chat: 'default', agent: 'default',
+      continuation: 'none', extraction: 'low', page: 'none', pageThinking: 'default', stamps: 'none', translation: 'none', titles: 'none', linking: 'none', grouping: 'none', summary: 'none', chat: 'default', agent: 'default', help: 'none', desk: 'none',
     });
   });
 

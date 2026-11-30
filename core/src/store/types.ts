@@ -60,6 +60,9 @@ import type {
  *     all accounts. Nothing here answers more than a plan.
  *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
+ * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `close`, `reopen`, `counts`, `prune`) — the operator's side
+ *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
+ *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -84,6 +87,8 @@ export interface AccountsStore {
   delegations: DelegationRepository;
   family: FamilyRepository;
   reminderDates: ReminderDateRepository;
+  staff: StaffRepository;
+  support: SupportRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial
@@ -993,6 +998,145 @@ export interface ReminderDateRepository {
   count(userId: string): Promise<number>;
 }
 
+/** How far a person may go in a job: not at all, read, or read and change. */
+export type JobLevel = 'off' | 'look' | 'change';
+export type NoticeMode = 'each' | 'hourly' | 'morning';
+
+/** One person's jobs on the operator's side, and their notice hours (`server/src/staff/`). The administrator is named in the settings, not here. */
+export interface StaffRecord {
+  user_id: string;
+  support: boolean;
+  billing: JobLevel;
+  marketing: JobLevel;
+  given_by: string | null;
+  given_at: string;
+  /** Seven characters, Monday first, `1` for a day the person answers. */
+  notice_days: string;
+  /** Minutes after midnight in the person's own time zone. */
+  notice_from: number;
+  notice_to: number;
+  notice_mode: NoticeMode;
+  /** The languages this person reads, besides the one their screens are in, comma separated: a support message in one of them is not translated for them. */
+  read_languages: string;
+  /** The person's local day the morning mail was claimed for, and when the last daytime mail was. */
+  morning_on: string | null;
+  last_notice_at: string | null;
+}
+
+/** A line of the operator's log: who did what to whom, when. Never what a request said. */
+export interface OperatorLogRecord {
+  id: number;
+  at: string;
+  /** Who did it (an administrator, or the person themselves); null for the service. */
+  actor_id: string | null;
+  subject_id: string | null;
+  kind: string;
+  /** A small JSON object of times and names of jobs; never a word of a request. */
+  detail: string | null;
+}
+
+/** The desk's key pair: the public half, and who made it. Its private half is with each holder, sealed. */
+export interface SupportKeyRecord { id: string; public_key: string; made_by: string; made_at: string; retired_at: string | null }
+/**
+ * A person who answers and the support key, as they hold it: `sealed` under their own account key once they have opened it, or `boxed` from the one who
+ * gave it until then (an authenticated box from the giver's key pair to theirs).
+ */
+export interface SupportHolderRecord { key_id: string; user_id: string; sealed: string | null; boxed: string | null; given_by: string | null; given_at: string }
+
+export interface StaffRepository {
+  get(userId: string): Promise<StaffRecord | null>;
+  list(): Promise<StaffRecord[]>;
+  /** Gives or changes a person's jobs, keeping their notice hours. */
+  put(userId: string, jobs: { support: boolean; billing: JobLevel; marketing: JobLevel }, by: string, at: string): Promise<void>;
+  remove(userId: string): Promise<void>;
+  /** A person's notice hours; makes a row with no job for one who has none (the administrator). */
+  setNotices(userId: string, n: { days: string; from: number; to: number; mode: NoticeMode; languages?: string }, at: string): Promise<void>;
+  /** True once for a person and a local day: the morning mail is theirs to send. */
+  claimMorning(userId: string, day: string): Promise<boolean>;
+  /** True if no daytime mail was sent to the person since `notBefore`, and then `at` is the last one. */
+  claimNotice(userId: string, at: string, notBefore: string): Promise<boolean>;
+  log(entry: Omit<OperatorLogRecord, 'id'>): Promise<void>;
+  logPage(limit: number, offset?: number): Promise<OperatorLogRecord[]>;
+  logCount(): Promise<number>;
+  pruneLog(before: string): Promise<number>;
+  /** The support key new requests are sealed to, if one has been made. */
+  supportKey(): Promise<SupportKeyRecord | null>;
+  supportKeys(): Promise<SupportKeyRecord[]>;
+  /** Makes the first key, or a new one in place of the current, which is retired (still held, for the requests sealed to it). False if `replacing` is not the current one. */
+  makeSupportKey(key: Omit<SupportKeyRecord, 'retired_at'>, replacing: string | null): Promise<boolean>;
+  holders(keyId: string): Promise<SupportHolderRecord[]>;
+  heldBy(userId: string): Promise<SupportHolderRecord[]>;
+  putHolder(h: SupportHolderRecord): Promise<void>;
+  removeHolder(userId: string): Promise<void>;
+}
+
+export type SupportState = 'waiting' | 'answered' | 'closed';
+export type SupportAuthor = 'person' | 'support';
+export type SupportKind = 'text' | 'records_ask' | 'records_grant' | 'records_stop' | 'records_open';
+
+/** One request for help, as the server keeps it: who, which key, the times and its state; everything said in it is sealed (`web/src/crypto/support.ts`). */
+export interface SupportRequestRecord {
+  id: string;
+  user_id: string;
+  key_id: string;
+  /** The request's key sealed under the person's account key, and wrapped to the support key. */
+  wrapped_user: string;
+  wrapped_support: string;
+  /** What came with it (the page, the device, the help texts shown), sealed under the request's key. */
+  context: string;
+  state: SupportState;
+  opened_at: string;
+  last_at: string;
+  last_from: SupportAuthor;
+  answered_by: string | null;
+  closed_at: string | null;
+  closed_by: string | null;
+  person_seen_at: string | null;
+  /** Records opened to the one who asked (T-174): a small JSON of who, the share's id and until when; null when there is none. */
+  access: string | null;
+}
+
+export interface SupportMessageRecord {
+  request_id: string;
+  user_id: string;
+  seq: number;
+  author: SupportAuthor;
+  /** Who of the people who answer wrote it; null for the person. */
+  author_id: string | null;
+  kind: SupportKind;
+  body: string;
+  at: string;
+}
+
+export interface SupportRepository {
+  /** Opens a request with its first message; refused while the account has one that is not closed. */
+  open(userId: string, request: Omit<SupportRequestRecord, 'user_id' | 'state' | 'last_at' | 'last_from' | 'answered_by' | 'closed_at' | 'closed_by' | 'person_seen_at' | 'access'>, body: string): Promise<'ok' | 'open_exists'>;
+  ofUser(userId: string): Promise<SupportRequestRecord[]>;
+  get(userId: string, id: string): Promise<SupportRequestRecord | null>;
+  messages(userId: string, id: string): Promise<SupportMessageRecord[]>;
+  /** The person writes: the request waits for an answer again, a closed one opens. Null if there is no such request. */
+  addFromPerson(userId: string, id: string, kind: SupportKind, body: string, at: string): Promise<number | null>;
+  seen(userId: string, id: string, at: string): Promise<void>;
+  /** The person's messages since `since`, for the day's limit. */
+  writtenSince(userId: string, since: string): Promise<number>;
+  /** Removes a request, its messages and its keys; what it was, or null. */
+  remove(userId: string, id: string): Promise<SupportRequestRecord | null>;
+  setAccess(userId: string, id: string, access: string | null): Promise<void>;
+  /** The desk: one request, any account's. */
+  request(id: string): Promise<SupportRequestRecord | null>;
+  /** The desk: requests by state, the oldest waiting first, the latest answered first. */
+  deskList(state: SupportState, limit: number, offset?: number): Promise<SupportRequestRecord[]>;
+  /** The desk: every request of one account, oldest first, with its messages. */
+  deskOf(userId: string): Promise<Array<SupportRequestRecord & { messages: SupportMessageRecord[] }>>;
+  /** Someone who answers writes; the request is answered (or stays as it is for a message of another kind). */
+  addFromSupport(id: string, authorId: string, kind: SupportKind, body: string, at: string): Promise<number | null>;
+  close(id: string, by: string, at: string): Promise<boolean>;
+  reopen(id: string, at: string): Promise<boolean>;
+  counts(): Promise<{ waiting: number; answered: number; oldest_waiting_at: string | null }>;
+  /** Removes the requests closed before `before`; how many. */
+  prune(before: string): Promise<number>;
+}
+
 export interface BillingRepository {
   get(userId: string): Promise<SubscriptionRecord | null>;
   /** The accounts that have a subscription row, the most recently changed first: the operator's list on the admin page (plan, status, end; never what an account holds). */
@@ -1646,7 +1790,7 @@ export interface StoredMessage {
   /** The documents an answer cited, as it showed them. */
   sources: unknown[];
   /** Set on a reply with nothing to say (nothing matched). */
-  note: 'none' | 'failed' | 'off' | 'empty' | null;
+  note: 'none' | 'failed' | 'off' | 'empty' | 'plans' | null;
   created_at: string;
   /** Set for a message the page draws from `data` (`MessageKind`); `content` says the same in English for the model. */
   kind: MessageKind | null;

@@ -47,7 +47,7 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
   });
   afterAll(async () => {

@@ -6,7 +6,7 @@ import { AIMessageChunk, HumanMessage, coerceMessageLikeToMessage, mapChatMessag
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { convertToOpenAITool } from '@langchain/core/utils/function_calling';
 import type { StreamLine } from '../../relay/protocol.js';
-import type { TaskClients, TaskSpecs } from '../tasks.js';
+import { isProseTask, type TaskClients, type TaskSpecs } from '../tasks.js';
 import { LlmBlockedError, LlmConfigError, type CallMeta, type ChatLlmConfig } from '../types.js';
 import { ModelUnreachableError } from '../availability.js';
 
@@ -118,14 +118,14 @@ async function* chunksOf(body: ReadableStream<Uint8Array> | null): AsyncGenerato
 
 /** The chat model the agent graph binds tools to; each call is one request to the relay, and the model that answers is the relay's. */
 class RelayAgent extends BaseChatModel<AgentOptions> {
-  constructor(private readonly where: { endpoint: string; model: string }, private readonly work?: string) { super({}); }
+  constructor(private readonly where: { endpoint: string; model: string; task?: string }, private readonly work?: string) { super({}); }
   _llmType() { return 'spine-relay'; }
   /** The same model for the calls of one chat question, which carry the question's id. */
   forWork(work: string) { return new RelayAgent(this.where, work); }
   bindTools(tools: unknown[]) { return this.withConfig({ tools: tools.map(t => convertToOpenAITool(t as never)) } as never); }
 
   private request(messages: BaseMessage[], options: AgentOptions, stream: boolean) {
-    return postToRelay(this.where.endpoint, '/v1/task/agent', {
+    return postToRelay(this.where.endpoint, `/v1/task/${this.where.task ?? 'agent'}`, {
       model: this.where.model, messages: mapChatMessagesToStoredMessages(messages), tools: options.tools, stream,
     }, options.signal, { work: this.work });
   }
@@ -165,7 +165,7 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
   if (!endpoint) throw new LlmConfigError('SPINE_LLM_PROVIDER=relay requires SPINE_LLM_ENDPOINT: the relay\'s host');
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
-    if (task.name === 'agent') { clients.agent = new RelayAgent({ endpoint, model: config.model }) as unknown as TaskClients['agent']; continue; }
+    if (isProseTask(task.name)) { clients[task.name] = new RelayAgent({ endpoint, model: config.model, task: task.name }) as unknown as TaskClients['agent']; continue; }
     // The relay's adapter bound the schema and the token cap; the answer comes back parsed. A call that needs less than the cap says so (`max_tokens`).
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
       const maxTokens = options?.configurable?.maxTokens;

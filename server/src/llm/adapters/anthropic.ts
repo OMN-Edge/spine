@@ -1,5 +1,5 @@
 import { ChatAnthropic } from '@langchain/anthropic';
-import type { TaskClients, TaskSpecs } from 'spine-core/llm/tasks.js';
+import { isProseTask, type TaskClients, type TaskSpecs } from 'spine-core/llm/tasks.js';
 import { RunnableLambda } from '@langchain/core/runnables';
 import { LlmConfigError, type ChatLlmConfig } from 'spine-core/llm/types.js';
 import { capOf, sinkOf, takeStructured } from '../usage.js';
@@ -32,7 +32,7 @@ export function createAnthropicChat(
     });
     const model = modelWith(most);
     // The agent is the chat model as it is: the graph binds its tools. Every other task is bound to its schema.
-    if (task.name === 'agent') { clients.agent = model as unknown as TaskClients['agent']; continue; }
+    if (isProseTask(task.name)) { clients[task.name] = model as unknown as TaskClients['agent']; continue; }
     // With the raw message beside the parsed answer, so the tokens the provider counted reach the relay (`llm/usage.ts`).
     const bound = (m: ChatAnthropic) => m.withStructuredOutput(task.jsonSchema, { name: task.name, includeRaw: true });
     const structured = bound(model);

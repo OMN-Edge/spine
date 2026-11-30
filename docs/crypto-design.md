@@ -62,6 +62,15 @@ Records are not saved as a database file any more (SECURITY.md **M-38**). The so
 - **Shares** are the same form: the owner's device builds the allow-listed copy in a store of its own and seals its changes (`{v, owner, changes}`); the recipient's browser applies them to an empty store. Nothing about a share is a database file.
 - **Shares follow the records**: 15 seconds after the records change, each live link's copy is built again and sent only if it would hold something different (`POST /api/share-links/refresh`, a keyed digest in `share_link_keys`), under the same key. A closed device cannot refresh; the copy shows what it last held.
 
+## Support
+
+A request for help and its answers are sealed on the devices that write and read them (SECURITY.md **M-58**; `web/src/crypto/support.ts`).
+
+- **The support key**: an X25519 key pair made on an administrator's device the first time the desk is opened. The server keeps the public half and gives it to every signed-in device. The private half is sealed under the maker's account key (`spine/v1/support/key/<id>`), and given to another person with the support job in an authenticated box from the giver's account key pair to theirs, after both read the eight-character code of the receiver's public key (`keyCode`); the receiver opens it with the giver's public key and keeps it sealed under their own account key from then on. A public half that is not the private half's (`crypto_scalarmult_base`) is refused. A new key can be made in place of the current one; the retired one is kept for the requests sealed to it.
+- **A request's key**: random, sealed under the person's account key (`spine/v1/support/request-key/<request>`) and in a sealed box to the support key. What came with the request is sealed under it (`spine/v1/support/context/<request>`); each message too, with the request, the author and the kind in the context (`spine/v1/support/message/<request>/<author>/<kind>`), so a message cannot be moved to another request or passed off as the other side's.
+- **Records for the one who answers** (**M-59**): the person's device makes a share as for a doctor and seals the share's key in a sealed box to the account key of the answerer who asked, whose public half came inside their sealed message.
+- **Limits**: the server gives devices the support key's public half (its code is under every conversation, for a person to compare), and can make up a request as a person, since the public half is public.
+
 ## Status
 
 | Stage | State |

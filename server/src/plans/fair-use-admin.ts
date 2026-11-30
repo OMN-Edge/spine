@@ -17,6 +17,7 @@ const LABELS: Record<string, [string, FairUseRow['unit']]> = {
   'monthly.euros': ['What AI may cost an account in a month', 'euros'],
   'monthly.linkViews': ['Link opens a month', 'count'],
   'monthly.linkBytes': ['Link traffic a month', 'bytes'],
+  'monthly.helpEuros': ['What help with using Spine may cost an account in a month', 'euros'],
   'yearly.messages': ['Questions in 12 months', 'count'],
   'yearly.translatedPages': ['Translated pages in 12 months', 'count'],
   'yearly.linkBytes': ['Link traffic in 12 months', 'bytes'],

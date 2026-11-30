@@ -57,7 +57,7 @@ export function readNewCode(body: unknown, now = new Date()): { ok: true; code: 
   return { ok: true, code: { code, percentOff: pct, duration, months: duration === 'repeating' ? (months as number) : null, products: products as Product[], firstTimeOnly: b.first_time_only === true, maxRedemptions: max as number | null, expiresAt } };
 }
 
-export async function adminCodesRoutes(app: FastifyInstance, onlyAdmins: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>) {
+export async function adminCodesRoutes(app: FastifyInstance, look: (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>, change = look) {
   const enabled = async () => {
     const config = loadBillingConfig();
     if (!config.enabled) return null;
@@ -67,7 +67,7 @@ export async function adminCodesRoutes(app: FastifyInstance, onlyAdmins: (req: F
   };
   const unavailable = { error: 'this instance has no payment provider that holds codes', code: 'no_codes' };
 
-  app.get('/api/admin/codes', { preHandler: [requireAuth, onlyAdmins] }, async (_req, reply) => {
+  app.get('/api/admin/codes', { preHandler: [requireAuth, look] }, async (_req, reply) => {
     const on = await enabled();
     if (!on) return reply.status(404).send(unavailable);
     try {
@@ -81,7 +81,7 @@ export async function adminCodesRoutes(app: FastifyInstance, onlyAdmins: (req: F
     }
   });
 
-  app.post<{ Body: unknown }>('/api/admin/codes', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post<{ Body: unknown }>('/api/admin/codes', { preHandler: [requireAuth, change, requireRecentAuth], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const on = await enabled();
     if (!on) return reply.status(404).send(unavailable);
     const read = readNewCode(req.body);
@@ -100,7 +100,7 @@ export async function adminCodesRoutes(app: FastifyInstance, onlyAdmins: (req: F
     }
   });
 
-  app.post<{ Params: { id: string } }>('/api/admin/codes/:id/off', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/admin/codes/:id/off', { preHandler: [requireAuth, change, requireRecentAuth] }, async (req, reply) => {
     const on = await enabled();
     if (!on) return reply.status(404).send(unavailable);
     if (!/^[A-Za-z0-9_]{3,80}$/.test(req.params.id)) return reply.status(400).send({ error: 'not a code’s id' });

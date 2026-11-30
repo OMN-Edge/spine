@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { createRelayGate } from '../plans/gate.js';
 import { watchBudget } from '../plans/budget.js';
 import { dashboardOf, stateOf } from '../dashboard.js';
@@ -20,7 +20,7 @@ describe('the dashboard', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let sent: MailMessage[];
   const fakeMailer: Mailer = { get enabled() { return true; }, async send(m) { sent.push(m); } };
-  beforeAll(async () => { app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, MARKETING]) } }); });
+  beforeAll(async () => { app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), secondStep: false } }); });
   beforeEach(() => { sent = []; resetMailer(fakeMailer); });
   afterEach(() => { process.env = { ...saved }; resetMailer(null); });
   const store = () => getAccountsStore();
@@ -40,6 +40,7 @@ describe('the dashboard', () => {
 
   it('is read by the marketing role too, which can change nothing', async () => {
     const marketing = await createTestUser(MARKETING);
+    await giveJob(MARKETING, { marketing: 'look' }, false);
     const cookie = await loginAs(app, marketing.email, marketing.password);
     expect((await app.inject({ method: 'GET', url: '/api/admin/dashboard', headers: { cookie } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'GET', url: '/api/admin/accounts', headers: { cookie } })).statusCode).toBe(403);
@@ -48,7 +49,7 @@ describe('the dashboard', () => {
 
   it('lets an administrator change the targets, the budget and the reminders, the marketing role only read them, and keeps each within bounds', async () => {
     if (!(await store().users.findByEmail(ADMIN))) await createTestUser(ADMIN);
-    if (!(await store().users.findByEmail(MARKETING))) await createTestUser(MARKETING);
+    if (!(await store().users.findByEmail(MARKETING))) { await createTestUser(MARKETING); await giveJob(MARKETING, { marketing: 'look' }, false); }
     const asAdmin = await loginAs(app, ADMIN, TEST_PASSWORD);
     const asMarketing = await loginAs(app, MARKETING, TEST_PASSWORD);
     const put = (cookie: string, key: string, value: unknown) => app.inject({ method: 'PUT', url: '/api/admin/settings', headers: { cookie }, payload: { key, value } });
@@ -80,7 +81,7 @@ describe('the dashboard', () => {
 
   it('lets an administrator, and no one else, change the hidden ceilings, which then bind the relay without a file and without a restart', async () => {
     if (!(await store().users.findByEmail(ADMIN))) await createTestUser(ADMIN);
-    if (!(await store().users.findByEmail(MARKETING))) await createTestUser(MARKETING);
+    if (!(await store().users.findByEmail(MARKETING))) { await createTestUser(MARKETING); await giveJob(MARKETING, { marketing: 'look' }, false); }
     const asAdmin = await loginAs(app, ADMIN, TEST_PASSWORD);
     const asMarketing = await loginAs(app, MARKETING, TEST_PASSWORD);
     const get = (cookie?: string) => app.inject({ method: 'GET', url: '/api/admin/fair-use', headers: cookie ? { cookie } : {} });

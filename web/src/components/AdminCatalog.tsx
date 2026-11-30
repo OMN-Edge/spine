@@ -32,15 +32,15 @@ export default function AdminCatalog() {
   return (
     <section>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Products')}</h2>
+        <h2 className="text-lg font-semibold text-gray-900">{t('Products')}</h2>
         {view?.environment === 'sandbox' && <span className="rounded-full border border-amber-600/40 px-2.5 py-0.5 text-xs text-amber-700">{t('Test mode')}</span>}
       </div>
-      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
+      <div className="mt-5 rounded-xl border border-gray-200 bg-surface p-5">
         {error && <Notice kind="error">{error}</Notice>}
         {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
-        <p className="text-sm text-ink/80">{t('What is sold, and for how much. An amount is what a buyer pays, tax included.')}</p>
-        <p className="mt-1 text-sm text-ink/60">{t('A changed amount is a new price. The old one stays for the people who bought it.')}</p>
-        {view && !view.canPublish && <p className="mt-3 text-sm text-ink/70">{t('{provider} has its prices made in its own dashboard, so they are not changed here.', { provider })}</p>}
+        <p className="text-sm text-gray-800">{t('What is sold, and for how much. An amount is what a buyer pays, tax included.')}</p>
+        <p className="mt-1 text-sm text-gray-600">{t('A changed amount is a new price. The old one stays for the people who bought it.')}</p>
+        {view && !view.canPublish && <p className="mt-3 text-sm text-gray-700">{t('{provider} has its prices made in its own dashboard, so they are not changed here.', { provider })}</p>}
         {view?.canPublish && (
           <CatalogActions
             provider={provider} busy={busy}
@@ -75,8 +75,8 @@ export default function AdminCatalog() {
   );
 }
 
-const pill = 'rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50 disabled:hover:bg-transparent';
-const primary = 'rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-50';
+const pill = 'rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50 disabled:hover:bg-transparent';
+const primary = 'rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50';
 
 /** The two things done with the whole catalog, each one word, and a line that says what they do. */
 export function CatalogActions({ provider, busy, publishable = true, onPublish, onCheck }: { provider: string; busy: boolean; publishable?: boolean; onPublish: () => void; onCheck: () => void }) {
@@ -87,7 +87,7 @@ export function CatalogActions({ provider, busy, publishable = true, onPublish, 
         <button type="button" disabled={busy || !publishable} onClick={onPublish} className={publishable ? primary : pill} title={t('Send the new prices to {provider}', { provider })}>{t('Publish')}</button>
         <button type="button" disabled={busy} onClick={onCheck} className={pill} title={t('Compare the prices with what {provider} holds', { provider })}>{t('Check')}</button>
       </div>
-      <p className="mt-2 text-xs text-ink/60">
+      <p className="mt-2 text-xs text-gray-600">
         {t('Publish sends the new prices to {provider}. Check compares them with what {provider} holds.', { provider })}
       </p>
     </div>
@@ -110,23 +110,23 @@ export function ProductCard({ product, currency, busy, period, onRename, onSale,
   const changes = 'changes' in outcome ? outcome.changes : [];
   const symbol = format.symbol(currency);
   return (
-    <li className="rounded-lg border border-ink/10 bg-paper/40 p-4">
+    <li className="rounded-lg border border-gray-200 bg-gray-50 p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           {renaming ? (
             <div className="flex flex-wrap items-center gap-2">
-              <input aria-label={t('Name')} value={name} onChange={e => setName(e.target.value)} maxLength={120} className="min-w-0 rounded border border-ink/20 bg-paper px-3 py-1 text-sm" />
+              <input aria-label={t('Name')} value={name} onChange={e => setName(e.target.value)} maxLength={120} className="min-w-0 rounded border border-gray-300 bg-white px-3 py-1 text-sm" />
               <button type="button" disabled={busy || !name.trim() || name.trim() === product.name} onClick={() => void onRename(name.trim()).then(() => setRenaming(false))} className={primary}>{t('Save')}</button>
               <button type="button" onClick={() => { setName(product.name); setRenaming(false); }} className={pill}>{t('Cancel')}</button>
             </div>
           ) : (
             <div className="flex items-baseline gap-2">
-              <h3 className="font-medium text-ink">{product.name}</h3>
-              <button type="button" onClick={() => setRenaming(true)} className="text-xs text-ink/60 underline underline-offset-2 hover:text-ink">{t('Rename')}</button>
+              <h3 className="font-medium text-gray-900">{product.name}</h3>
+              <button type="button" onClick={() => setRenaming(true)} className="text-xs text-gray-600 underline underline-offset-2 hover:text-gray-900">{t('Rename')}</button>
             </div>
           )}
         </div>
-        <label className="flex shrink-0 items-center gap-2 text-sm text-ink/80">
+        <label className="flex shrink-0 items-center gap-2 text-sm text-gray-800">
           <input type="checkbox" checked={product.on_sale} disabled={busy} onChange={e => void onSale(e.target.checked)} />
           {t('Available')}
         </label>
@@ -137,23 +137,23 @@ export function ProductCard({ product, currency, busy, period, onRename, onSale,
           const state = stateOf(current);
           const typed = draft[p] ?? (current ? amountText(current.amount_minor) : '');
           return (
-            <div key={p} className="rounded-lg border border-ink/10 p-3">
+            <div key={p} className="rounded-lg border border-gray-200 p-3">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="uppercase tracking-wide text-ink/60">{period(p)}</span>
-                {state === 'sent' && <span className="rounded bg-accent/15 px-2 py-0.5 text-accent">{t('Sent')}</span>}
+                <span className="text-gray-600">{period(p)}</span>
+                {state === 'sent' && <span className="rounded bg-brand-100 px-2 py-0.5 text-brand-700">{t('Sent')}</span>}
                 {state === 'waiting' && <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700">{t('Not sent')}</span>}
-                {state === 'none' && <span className="text-ink/50">{t('No price')}</span>}
+                {state === 'none' && <span className="text-gray-500">{t('No price')}</span>}
               </div>
               <label className="mt-2 flex items-center gap-1.5">
-                <span className="text-sm text-ink/60" aria-hidden="true">{symbol}</span>
+                <span className="text-sm text-gray-600" aria-hidden="true">{symbol}</span>
                 <input
                   aria-label={t('{period} amount', { period: period(p) })} inputMode="decimal" placeholder="0.00" value={typed}
                   aria-invalid={invalid === p} onChange={e => setDraft({ ...draft, [p]: e.target.value })}
-                  className={`w-full min-w-0 rounded border bg-paper px-3 py-1 text-sm ${invalid === p ? 'border-red-500' : 'border-ink/20'}`}
+                  className={`w-full min-w-0 rounded border bg-white px-3 py-1 text-sm ${invalid === p ? 'border-red-500' : 'border-gray-300'}`}
                 />
               </label>
               {invalid === p && <div className="mt-1 text-xs text-red-600">{t('Not an amount')}</div>}
-              {current && current.earlier.length > 0 && <div className="mt-1.5 text-xs text-ink/55">{t('Earlier: {versions}', { versions: current.earlier.map(e => format.money(e.amount_minor, currency)).join(', ') })}</div>}
+              {current && current.earlier.length > 0 && <div className="mt-1.5 text-xs text-gray-600">{t('Earlier: {versions}', { versions: current.earlier.map(e => format.money(e.amount_minor, currency)).join(', ') })}</div>}
             </div>
           );
         })}

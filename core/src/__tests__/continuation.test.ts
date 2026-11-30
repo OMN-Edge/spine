@@ -59,6 +59,8 @@ function fakeClients(responses: unknown[]): Recorder {
       summary: clientFor('summary'),
       chat: clientFor('chat'),
       agent: clientFor('agent'),
+      help: clientFor('help'),
+      desk: clientFor('desk'),
     },
   };
 }

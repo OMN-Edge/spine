@@ -116,14 +116,17 @@ export function loadInstanceKind(env: NodeJS.ProcessEnv = process.env): Instance
   return instance;
 }
 
-/** The addresses that may read the operator's numbers and nothing else (`SPINE_MARKETING_EMAILS`, the marketing role: it cannot approve or refuse an account). */
-export function marketingEmails(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  return new Set((env.SPINE_MARKETING_EMAILS ?? '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean));
-}
-
 /** The addresses that may approve accounts from the app (`SPINE_ADMIN_EMAILS`, comma separated, compared lower-cased). The CLI needs none. */
 export function adminEmails(env: NodeJS.ProcessEnv = process.env): Set<string> {
   return new Set((env.SPINE_ADMIN_EMAILS ?? '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean));
+}
+
+/**
+ * Whether a person can let the one who answers their request read their records for a day (DESIGN-10 section 4b, SECURITY.md M-59, the terms' "Help from a
+ * person"). On unless `SPINE_SUPPORT_RECORDS=off`.
+ */
+export function supportRecords(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.SPINE_SUPPORT_RECORDS !== 'off';
 }
 
 /** The mail section on its own, so `getMailer()` does not depend on unrelated settings. */

@@ -156,6 +156,22 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
   const base = 'https://api.stripe.com';
   const headers = { authorization: `Bearer ${config.apiKey}`, 'stripe-version': STRIPE_VERSION };
 
+  /**
+   * The subscription's paid invoices, newest first: those paid since `since` (a day's grace for clocks), or the last one alone when there is no `since`. One without a time or an
+   * amount is kept (the provider decides what it can pay back of it).
+   */
+  async function paidInvoices(subscriptionId: string, since: string | null): Promise<Array<{ id: string | null; paid: number | null; currency: string | null }>> {
+    const list = await call('GET', '/v1/invoices', { subscription: subscriptionId, status: 'paid', limit: since ? '10' : '1' });
+    const from = since ? Date.parse(since) - 86_400_000 : null;
+    return ((list.data as Array<{ id?: unknown; amount_paid?: unknown; currency?: unknown; created?: unknown; status_transitions?: { paid_at?: unknown } }> | undefined) ?? [])
+      .filter(r => {
+        const at = typeof r.status_transitions?.paid_at === 'number' ? r.status_transitions.paid_at : typeof r.created === 'number' ? r.created : null;
+        return from === null || at === null || at * 1000 >= from;
+      })
+      .filter(r => r.amount_paid === undefined || (typeof r.amount_paid === 'number' && r.amount_paid > 0))
+      .map(r => ({ id: str(r.id) ?? null, paid: typeof r.amount_paid === 'number' ? r.amount_paid : null, currency: str(r.currency)?.toUpperCase() ?? null }));
+  }
+
   /** A form-encoded request: Stripe's API takes `a[b][c]=d`, not JSON. */
   async function call(method: 'GET' | 'POST' | 'DELETE', path: string, params?: Record<string, string>, idempotencyKey?: string): Promise<Record<string, unknown>> {
     const query = method === 'GET' && params ? `?${new URLSearchParams(params)}` : '';
@@ -405,25 +421,40 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
      * sees and repeats (each step is made once for the key, and a subscription already ended is not an error), and never the other way round. The refund's own event
      * then has the invoice reversed.
      */
-    async withdraw({ subscriptionId, amountMinor, key }: { subscriptionId: string; amountMinor: number | null; key: string }): Promise<{ refundedMinor: number; currency: string }> {
-      const invoices = await call('GET', '/v1/invoices', { subscription: subscriptionId, status: 'paid', limit: '1' });
-      const invoiceId = str(((invoices.data as Array<{ id?: unknown }> | undefined) ?? [])[0]?.id);
-      if (!invoiceId) throw new Error('there is no payment of the subscription to pay back');
-      const payments = await call('GET', '/v1/invoice_payments', { invoice: invoiceId, limit: '1' });
-      const intent = str((((payments.data as Array<{ payment?: { payment_intent?: unknown } }> | undefined) ?? [])[0]?.payment ?? {}).payment_intent);
-      if (!intent) throw new Error('the payment of the subscription cannot be found to pay back');
+    async withdraw({ subscriptionId, amountMinor, key, since }: { subscriptionId: string; amountMinor: number | null; key: string; since?: string | null }): Promise<{ refundedMinor: number; currency: string }> {
+      const invoices = await paidInvoices(subscriptionId, since ?? null);
+      if (invoices.length === 0) throw new Error('there is no payment of the subscription to pay back');
+      // Each payment's intent first, so a payment that cannot be found stops it before the plan is ended or anything is paid back.
+      const intents: Array<{ intent: string; paid: number | null }> = [];
+      for (const inv of invoices) {
+        if (!inv.id) throw new Error('the payment of the subscription cannot be found to pay back');
+        const payments = await call('GET', '/v1/invoice_payments', { invoice: inv.id, limit: '1' });
+        const intent = str((((payments.data as Array<{ payment?: { payment_intent?: unknown } }> | undefined) ?? [])[0]?.payment ?? {}).payment_intent);
+        if (!intent) throw new Error('the payment of the subscription cannot be found to pay back');
+        intents.push({ intent, paid: inv.paid });
+      }
       await call('DELETE', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { invoice_now: 'false', prorate: 'false' }, `${key}:end`).catch(err => { if (!/\(resource_missing\)/.test(String(err))) throw err; });
-      const refund = await call('POST', '/v1/refunds', { payment_intent: intent, ...(amountMinor ? { amount: String(amountMinor) } : {}) }, `${key}:refund`);
-      const refunded = refund.amount;
-      if (typeof refunded !== 'number') throw new Error('the payment provider gave no refund');
-      return { refundedMinor: refunded, currency: str(refund.currency)?.toUpperCase() ?? '' };
+      // The part named is taken from the newest payment first; each refund is made once for the key and its place in the list.
+      let left = amountMinor;
+      let refundedMinor = 0;
+      let currency = '';
+      for (const [i, { intent, paid }] of intents.entries()) {
+        if (left !== null && left <= 0) break;
+        const part = left === null || paid === null ? left : Math.min(left, paid);
+        const refund = await call('POST', '/v1/refunds', { payment_intent: intent, ...(part ? { amount: String(part) } : {}) }, i === 0 ? `${key}:refund` : `${key}:refund:${i + 1}`);
+        if (typeof refund.amount !== 'number') throw new Error('the payment provider gave no refund');
+        refundedMinor += refund.amount;
+        currency ||= str(refund.currency)?.toUpperCase() ?? '';
+        if (left !== null) left -= refund.amount;
+      }
+      return { refundedMinor, currency };
     },
 
-    async lastPaid(subscriptionId: string): Promise<{ amountMinor: number; currency: string } | null> {
-      const invoices = await call('GET', '/v1/invoices', { subscription: subscriptionId, status: 'paid', limit: '1' });
-      const last = ((invoices.data as Array<{ amount_paid?: unknown; currency?: unknown }> | undefined) ?? [])[0];
-      const currency = str(last?.currency)?.toUpperCase();
-      return typeof last?.amount_paid === 'number' && last.amount_paid > 0 && currency ? { amountMinor: last.amount_paid, currency } : null;
+    async paidSince(subscriptionId: string, since: string): Promise<{ amountMinor: number; currency: string; payments: number } | null> {
+      const invoices = await paidInvoices(subscriptionId, since);
+      const currency = invoices.find(i => i.currency)?.currency;
+      const amountMinor = invoices.reduce((sum, i) => sum + (i.paid ?? 0), 0);
+      return amountMinor > 0 && currency ? { amountMinor, currency, payments: invoices.length } : null;
     },
 
     /** The invoice Stripe would make for the subscription's next period, asked for and never made: what it will charge, whatever price and discount the subscription holds. */

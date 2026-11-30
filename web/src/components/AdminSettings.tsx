@@ -7,7 +7,7 @@ import { useI18n } from '../i18n';
  * `operator-settings.ts` says which there are and checks each value). The marketing role sees them and cannot change them. A setting left empty, or
  * set back, uses the server's variable or its default again. The names and the help are the server's, in English, as the guardrails are.
  */
-export default function AdminSettings({ onChanged }: { onChanged: () => void }) {
+export default function AdminSettings({ onChanged, prefixes, title, help }: { onChanged: () => void; prefixes?: string[]; title?: string; help?: string }) {
   const { t } = useI18n();
   const [rows, setRows] = useState<OperatorSetting[] | null>(null);
   const [canEdit, setCanEdit] = useState(false);
@@ -16,6 +16,7 @@ export default function AdminSettings({ onChanged }: { onChanged: () => void }) 
 
   useEffect(() => { api.admin.settings().then(r => { setRows(r.settings); setCanEdit(r.can_edit); }).catch(() => setRows(null)); }, []);
   if (!rows) return null;
+  const shown = prefixes ? rows.filter(s => prefixes.some(p => s.key.startsWith(p))) : rows;
 
   const save = async (key: string, value: number | null) => {
     setMessage(null);
@@ -34,10 +35,10 @@ export default function AdminSettings({ onChanged }: { onChanged: () => void }) 
 
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Settings')}</h2>
-      <p className="mt-1 text-sm text-ink/60">{canEdit ? t('Targets, the AI budget and the reminders. A change applies within half a minute.') : t('Only an administrator can change these.')}</p>
-      <ul className="mt-5 divide-y divide-ink/10 rounded-xl border border-ink/10 bg-surface">
-        {rows.map(s => {
+      <h2 className="text-lg font-semibold text-gray-900">{title ?? t('Settings')}</h2>
+      <p className="mt-1 text-sm text-gray-600">{canEdit ? (help ?? t('A change applies within half a minute.')) : t('You may read these; changing them is another job.')}</p>
+      <ul className="mt-5 divide-y divide-gray-200 rounded-xl border border-gray-200 bg-surface">
+        {shown.map(s => {
           const draft = drafts[s.key];
           const shown = draft ?? (s.value === null ? '' : String(s.value));
           const parsed = shown.trim() === '' ? null : Number(shown);
@@ -45,20 +46,20 @@ export default function AdminSettings({ onChanged }: { onChanged: () => void }) 
           return (
             <li key={s.key} className="grid gap-3 px-5 py-4 md:grid-cols-[1fr_auto] md:items-center">
               <div>
-                <p className="font-medium">{s.label} <span className="ml-1 rounded-full bg-ink/[0.06] px-2 py-0.5 text-xs font-normal text-ink/60">{SOURCE[s.source]}</span></p>
-                <p className="text-sm text-ink/60">{s.help}</p>
+                <p className="font-medium">{s.label} <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-normal text-gray-600">{SOURCE[s.source]}</span></p>
+                <p className="text-sm text-gray-600">{s.help}</p>
                 {message?.key === s.key && <p role="status" className={`mt-1 text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
               </div>
               <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); if (changed) void save(s.key, parsed); }}>
                 <label className="sr-only" htmlFor={`setting-${s.key}`}>{s.label}</label>
-                <span className="inline-flex items-center overflow-hidden rounded-full border border-ink/20 bg-surface focus-within:border-accent">
+                <span className="inline-flex items-center overflow-hidden rounded-full border border-gray-300 bg-surface focus-within:border-brand-500">
                   <input id={`setting-${s.key}`} type="number" inputMode="decimal" min={s.min} max={s.max} step={s.unit === 'euros' ? '0.01' : '1'} disabled={!canEdit}
                     value={shown} placeholder={t('off')} onChange={e => setDrafts(d => ({ ...d, [s.key]: e.target.value }))}
                     className="w-24 bg-surface px-3 py-1.5 text-right outline-none disabled:opacity-60" />
-                  <span className="w-12 pr-3 text-right text-sm text-ink/55">{suffix[s.unit]}</span>
+                  <span className="w-12 pr-3 text-right text-sm text-gray-600">{suffix[s.unit]}</span>
                 </span>
-                {canEdit && <button type="submit" disabled={!changed} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{t('Save')}</button>}
-                {canEdit && s.source === 'admin' && <button type="button" onClick={() => void save(s.key, null)} className="rounded px-3 py-1.5 text-sm text-ink/70 hover:bg-ink/5">{t('Reset')}</button>}
+                {canEdit && <button type="submit" disabled={!changed} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Save')}</button>}
+                {canEdit && s.source === 'admin' && <button type="button" onClick={() => void save(s.key, null)} className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">{t('Reset')}</button>}
               </form>
             </li>
           );

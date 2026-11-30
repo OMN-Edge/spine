@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser } from './helpers/seed.js';
+import { createTestUser, giveJob } from './helpers/seed.js';
 import { PREMIUM_SALE, setSale } from './helpers/catalog.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { changeVat } from '../billing/invoicing/vat.js';
@@ -31,9 +31,10 @@ describe('the admin checklist', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, READER]) } });
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false } });
     await createTestUser(ADMIN);
     await createTestUser(READER);
+    await giveJob(READER, { marketing: 'look' }, false);
     admin = await loginAs(app, ADMIN);
   });
   afterAll(async () => {

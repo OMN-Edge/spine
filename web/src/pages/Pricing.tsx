@@ -84,7 +84,8 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                   [true, t('About 3 pages of AI reading a month, kept for up to three months')],
                   [true, t('1 GB of storage')],
                   [true, t('One live share link, without translation')],
-                  [false, t('No questions and no translation')],
+                  [true, t('The assistant helps you use Spine')],
+                  [false, t('No questions about your records and no translation')],
                 ]}
               />
               {pricing.essential && prices.essential && (

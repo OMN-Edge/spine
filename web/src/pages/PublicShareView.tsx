@@ -137,6 +137,7 @@ function SharedContent({ shareId }: { shareId: string }) {
   const [translating, setTranslating] = useState(true);
   const [original, setOriginal] = useState(false);
   const [metaReady, setMetaReady] = useState(false);
+  const forSupport = new URLSearchParams(window.location.search).get('for') === 'support';
   const [landingUrl, setLandingUrl] = useState<string | null>(null);
   const [chatOn, setChatOn] = useState(false);
   const [about, setAbout] = useState<{ overview: Awaited<ReturnType<typeof api.publicShare.meta>>['overview']; created_at: string | null; expires_at: string | null; download: boolean } | null>(null);
@@ -212,6 +213,14 @@ function SharedContent({ shareId }: { shareId: string }) {
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Room at the foot for the floating "Ask", so it never covers the last lines (T-70). */}
+      {/* Opened from the support desk (T-174): whose records, that they are read only, until when, and that the person sees each opening. */}
+      {forSupport && (
+        <div role="note" className="border-b border-brand-200 bg-brand-50 px-4 py-2.5 text-sm text-brand-900 sm:px-6">
+          <p className="mx-auto max-w-3xl">{about?.overview?.by
+            ? t('Opened for Spine’s support: {person}’s records, read only, until {date}. {person} sees each time you open them.', { person: about.overview.by, date: about.expires_at ? format.dateTime(about.expires_at) : '' })
+            : t('Opened for Spine’s support: read only, until {date}. The person sees each time you open these records.', { date: about?.expires_at ? format.dateTime(about.expires_at) : '' })}</p>
+        </div>
+      )}
       <div className={`mx-auto px-4 sm:px-6 pt-8 ${chatOn ? 'pb-24' : 'pb-8'} ${openId ? 'max-w-6xl' : 'max-w-3xl'}`}>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0">

@@ -88,7 +88,6 @@ spec:
             - { name: SPINE_VAULT_MAX_MB, value: "25600" }
             # The operator's page, /admin: who may use it, and who may only read the numbers (docs/billing.md). Set the first before the first sign-in there.
             # - { name: SPINE_ADMIN_EMAILS, value: "you@example.com" }
-            # - { name: SPINE_MARKETING_EMAILS, value: "marketing@example.com" }
             # Plans (docs/billing.md; what is sold and for how much is the catalog on the admin page, not a setting). The relay and the hourly job need only SPINE_BILLING=on.
             # - { name: SPINE_BILLING, value: "on" }
             # - { name: STRIPE_SECRET_KEY, valueFrom: { secretKeyRef: { name: spine-stripe-secret-key, key: latest } } }

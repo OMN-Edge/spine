@@ -102,6 +102,10 @@ export interface ChatLlm {
    * Null where the implementation cannot offer one (a test double), and the caller then answers without tools.
    */
   agentModel(work?: string): BaseChatModel | null;
+  /** The same model under the `help` task: the help-only assistant every plan has (its own hidden ceiling at the relay). */
+  helpModel?(work?: string): BaseChatModel | null;
+  /** The same model under the `desk` task: what the people who answer support ask for (a drafted reply, a question about an account). */
+  deskModel?(): BaseChatModel | null;
 }
 
 /** A record as the chat model sees it. The label is the caller's ("D1"), not a database id. */

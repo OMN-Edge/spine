@@ -28,7 +28,7 @@ describe('withdrawing from a purchase', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
   });
   afterAll(async () => {
@@ -108,6 +108,50 @@ describe('withdrawing from a purchase', () => {
     // A withdrawal within the fourteen days is carried out, not refused: there is no decline, and the request stays to be paid back.
     expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'decline', note: 'Used.' } })).statusCode).toBe(400);
     expect((await store().billing.withdrawal(id))!.state).toBe('requested');
+  });
+
+  it('suggests and pays back every payment since the purchase, a change of plan within the days included, newest first', async () => {
+    const b = await buyer('wd-two', 5);
+    await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} });
+    const admin = await loginAs(app, ADMIN, TEST_PASSWORD);
+    const unix = (days: number) => Math.floor((Date.now() - days * 86_400_000) / 1000);
+    // The upgrade two days ago and the purchase five days ago; a payment of a month before the purchase is not part of it.
+    const invoices = { data: [
+      { id: 'in_up', amount_paid: 5780, currency: 'eur', created: unix(2) },
+      { id: 'in_first', amount_paid: 3120, currency: 'eur', created: unix(5) },
+      { id: 'in_old', amount_paid: 1900, currency: 'eur', created: unix(40) },
+    ] };
+    stripe({ '/v1/invoices': { json: invoices } });
+    const list = (await app.inject({ method: 'GET', url: '/api/admin/withdrawals', headers: { cookie: admin } })).json().requests as Array<{ email: string; suggested: { refundMinor: number; keptMinor: number; payments: number } }>;
+    const row = list.find(r => r.email === b.email)!;
+    expect(row.suggested.payments).toBe(2);
+    expect(row.suggested.refundMinor + row.suggested.keptMinor).toBe(5780 + 3120);
+    vi.unstubAllGlobals();
+    const calls = stripe({
+      '/v1/invoices?': { json: invoices },
+      'invoice=in_up': { json: { data: [{ payment: { payment_intent: 'pi_up' } }] } },
+      'invoice=in_first': { json: { data: [{ payment: { payment_intent: 'pi_first' } }] } },
+      '/v1/subscriptions/sub_wd-two': { json: { id: 'sub_wd-two', status: 'canceled' } },
+      '/v1/refunds': { json: { id: 're_x', amount: 0, currency: 'eur' } },
+    });
+    // The amount comes back as Stripe says; here each refund answers what it was asked for.
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> }) => {
+      const form = new URLSearchParams(init?.body ?? '');
+      calls.push({ method: init?.method ?? 'GET', url: String(url), form, headers: init?.headers ?? {} });
+      const u = String(url);
+      if (u.includes('/v1/refunds')) return new Response(JSON.stringify({ amount: Number(form.get('amount')), currency: 'eur' }));
+      if (u.includes('invoice=in_up')) return new Response(JSON.stringify({ data: [{ payment: { payment_intent: 'pi_up' } }] }));
+      if (u.includes('invoice=in_first')) return new Response(JSON.stringify({ data: [{ payment: { payment_intent: 'pi_first' } }] }));
+      if (u.includes('/v1/invoices')) return new Response(JSON.stringify(invoices));
+      return new Response(JSON.stringify({ id: 'sub_wd-two', status: 'canceled' }));
+    }));
+    const id = (await store().billing.openWithdrawalOf(b.id))!.id;
+    const res = await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund', amount: 70 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ refunded: 70, currency: 'EUR' });
+    const refunds = calls.filter(c => c.url.includes('/v1/refunds'));
+    expect(refunds.map(c => [c.form.get('payment_intent'), c.form.get('amount')])).toEqual([['pi_up', '5780'], ['pi_first', '1220']]);
+    expect(refunds.map(c => c.headers['idempotency-key'])).toEqual([`withdrawal:${id}:refund`, `withdrawal:${id}:refund:2`]);
   });
 
   it('ends the plan and pays the last payment back, in full or in part, when the operator says so, tells the buyer, and has the refund reverse the invoice', async () => {

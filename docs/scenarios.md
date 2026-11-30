@@ -1099,7 +1099,7 @@ Where the operator issues invoices, `/admin` has an Invoices panel: how many are
 Status: auto (`billing-invoicing-admin`, `billing-invoicing-operator`, `jobs`).
 
 ### 13.2h The operator looks at the numbers
-The page `/admin`, which is not part of the app (no menu, no records), asks for sign-in and then, for an address in `SPINE_ADMIN_EMAILS` or `SPINE_MARKETING_EMAILS`, says how many signed up today, in seven and in thirty days and from which source, how many started a checkout and paid, how far accounts got (read pages, imported, asked a question, translated), by week of sign-up, what the AI cost this month by plan and against `SPINE_AI_BUDGET_EUR`, and where people met a limit. Every guardrail turns amber or red when it is crossed. Under "Settings" an administrator changes a target, the budget, the account alert or the reminder interval, sees whether each is set here, from the environment or the default, and puts it back with "Reset"; a number out of bounds is refused with what is allowed, and the marketing role sees the settings without being able to change them. Anyone else gets nothing and the server refuses them. With a monthly budget set, the operator is told by mail when the month's estimated AI cost reaches half, four fifths and all of it, once each.
+The page `/admin`, which is not part of the app (no menu, no records), asks for sign-in and then, for an address in `SPINE_ADMIN_EMAILS` or someone given the marketing job, says how many signed up today, in seven and in thirty days and from which source, how many started a checkout and paid, how far accounts got (read pages, imported, asked a question, translated), by week of sign-up, what the AI cost this month by plan and against `SPINE_AI_BUDGET_EUR`, and where people met a limit. Every guardrail turns amber or red when it is crossed. Under "Settings" an administrator changes a target, the budget, the account alert or the reminder interval, sees whether each is set here, from the environment or the default, and puts it back with "Reset"; a number out of bounds is refused with what is allowed, and the marketing role sees the settings without being able to change them. Anyone else gets nothing and the server refuses them. With a monthly budget set, the operator is told by mail when the month's estimated AI cost reaches half, four fifths and all of it, once each.
 
 Status: auto (`dashboard`).
 
@@ -1302,6 +1302,40 @@ Status: auto (`check:admin-ai`, in a browser against the real relay and provider
 The same page lists what each model in use costs, in euros for a million tokens in and out: the cost estimate, and so the hidden euro ceilings, are counted from these. The providers' public price pages are read every day and on "Fetch prices now" (Anthropic's table; Google's page, whose non-global column applies and whose dated rows are taken for today). What a page names is only proposed, beside the price in use and the dollars and the rate it was made from; an administrator applies one. The operator is told by mail once when a page names a price that differs from the one in use. A page that cannot be read says so. Where a page changed shape and the parser finds nothing, the relay's model reads the part of the page that names the model, and its price is proposed, marked "read by the model", only where both numbers are on the page there; otherwise the page says the model's numbers were not on the page and nothing is proposed. A model's own price can be set by hand and forgotten.
 
 Status: auto (`price-fetch`: both pages' layouts, the row in force on a day, the non-global price, a changed page gives nothing, models matched by id with or without a version's date, the excerpt and the check of a number on the page; `price-reader`: what the model is asked and what of its answer is taken; `admin-ai`: a changed page read by the model and proposed, a number not on the page dropped; `admin-ai`: read, shown beside the price in use, applied one at a time, nothing applied by reading, the daily pass tells once, set by hand within bounds; `AdminAi`: proposals and buttons drawn).
+
+## 19. Asking a person for help, and answering
+
+### 19.1 The assistant helps on every plan
+On the free plan, and on an empty archive, a question about using Spine is answered from the help texts and the screen's own words, with no record read (the relay's `help` task, held to a hidden ceiling of its own that never stops a document being read). A question about the documents there is answered with the plans one press away. Past the ceiling the panel says the assistant rests until the month turns, with "Write to a person"; every other refusal (the day's count, a used total, the fair-use stop, a model that does not answer) is said in its own words with the same button. Asked for a person, or told an answer did not help, the assistant offers the button and sends nothing.
+
+Status: auto (`fair-use`: help admitted on the free plan, resting past its own ceiling while reading goes on, the month turning; `llm`: the tasks' budgets; `i18n-coverage`: every sentence in four languages).
+
+### 19.2 Writing to a person
+"Write to a person", under the assistant's field on every page, opens a form with the last question in it, says what goes with it and shows all of it on a press; Send seals it on the device. The request is a row of the list of conversations, named by what was asked, with the vertebra; while it waits it shows the short spine with when a person reads it, worked out from the hours of everyone who answers. An answer comes as a card signed with a first name, the chat's button counts it, and a mail says only that an answer waits.
+
+Status: auto (`support-store`, on both engines; `support`: one open request, the person's own only, the answer mailed with no word of it, twenty a day; `crypto/support`: opened by the person's devices and the desk and by no other account, a moved or relabelled message refused; `staff-hours`: the next reader across zones and a clock change).
+
+### 19.3 Deleting a request
+Its bin in the list asks in the app's red panel, says it is for both sides and that nobody can look back at it, and removes it at once; the desk no longer has it, and the operator's log keeps one line that a conversation existed.
+
+Status: auto (`support`: removed for both sides, the log's line with no word of it, another account cannot delete it).
+
+### 19.4 The desk
+The people with the support job open Support › Requests: who waits, oldest first, one person's whole thread opened with the support key on their device, a reply drafted from the conversation, what came with it, the account's facts and the help texts, the answerer's own assistant at the right, Send, and closing that asks first and can be opened again. The support key is made on the administrator's first visit and given to another person from People after both compare a code.
+
+The person writes in any language, whatever their account is in. The desk asks which language the first three messages of a conversation are in; when one is in a language the answerer does not read (their screens' and those under My notices), translation is on for that conversation: each of the person's messages is shown in the answerer's language with "Show original", and a reply goes in the language the person last wrote in, with the answerer's words one press away on the person's side. A person who changes language later is caught by "Translate" on any of their messages, and "Stop translating" turns it off; the browser remembers the choice for that person. The list shows what was asked in the answerer's language the same way.
+
+Status: auto (`desk`: what a translation may be asked; `support.it`: the real model names a message's language, a Russian one from an English account among them, translates both ways, and returns nothing for a message already in the language asked; `support`: the key made, given in a box and kept sealed, the desk for the support job only, close and open again, a person's words opening a closed request; `crypto/support`: a box the server made refused, a swapped public half refused; `staff`: who opens which page).
+
+### 19.5 Jobs and notices
+The administrator gives support, billing or marketing to a person on People, only with two-step sign-in on; each change is logged and mailed. Each person sets the days and hours they answer under My notices: the morning mail at the start of their day if anything of their jobs waits, a mail for each new request (at most one in fifteen minutes), one an hour, or nothing more; nothing outside their hours.
+
+Status: auto (`staff`: two-step sign-in required, a job's pages to that job alone, the log, notice hours within bounds; `staff-notices`: the morning mail once at the start of the day where the person is, a new request within the hours at most once in fifteen minutes, nothing at night or at the weekend, no name or words in any).
+
+### 19.6 Letting the one who answers read the records
+The one who answers can ask from the desk (which asks them first); the person gets a card from them by name and, on "Allow for 24 hours", their device makes a day's share of the open person's records sealed to that one person, who opens it from the desk in a new tab. It ends at the hour, on Stop, when the request is closed or deleted.
+
+Status: auto (`support`: off when switched off, only the person's own share recorded, ended at once when the request is closed).
 
 ## Gaps found while writing this
 

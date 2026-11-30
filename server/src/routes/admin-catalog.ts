@@ -14,14 +14,14 @@ type Guard = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
  * The product catalog on the admin page (`billing/products.ts`): an administrator edits what is commercial (the name, the description, whether a product is on sale, each amount), sends
  * it to the payment provider, and sees where the provider differs. Changes ask for a recent sign-in, as the other changes to what is sold do, and none is silent: each is logged.
  */
-export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard) {
+export async function adminCatalogRoutes(app: FastifyInstance, look: Guard, change: Guard = look) {
   const enabled = () => { const c = loadBillingConfig(); return c.enabled ? c : null; };
   const fail = (reply: FastifyReply, err: unknown) => {
     if (err instanceof CatalogError) return reply.status(err.status).send({ error: err.message });
     throw err;
   };
 
-  app.get('/api/admin/catalog', { preHandler: [requireAuth, onlyAdmins] }, async (_req, reply) => {
+  app.get('/api/admin/catalog', { preHandler: [requireAuth, look] }, async (_req, reply) => {
     const config = enabled();
     if (!config) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
     const provider = billingProvider(config);
@@ -35,7 +35,7 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
     });
   });
 
-  app.put<{ Params: { id: string }; Body: { name?: unknown; description?: unknown; on_sale?: unknown } }>('/api/admin/catalog/:id', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.put<{ Params: { id: string }; Body: { name?: unknown; description?: unknown; on_sale?: unknown } }>('/api/admin/catalog/:id', { preHandler: [requireAuth, change, requireRecentAuth] }, async (req, reply) => {
     if (!enabled()) return reply.status(404).send({ error: 'this instance has no plans' });
     const { name, description, on_sale } = req.body ?? {};
     if ((name !== undefined && typeof name !== 'string') || (description !== undefined && description !== null && typeof description !== 'string') || (on_sale !== undefined && typeof on_sale !== 'boolean')) return reply.status(400).send({ error: 'name, description and on_sale are a text, a text or null, and true or false' });
@@ -46,7 +46,7 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
     return reply.send({ ok: true });
   });
 
-  app.put<{ Params: { id: string }; Body: { period?: unknown; amount_minor?: unknown } }>('/api/admin/catalog/:id/price', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.put<{ Params: { id: string }; Body: { period?: unknown; amount_minor?: unknown } }>('/api/admin/catalog/:id/price', { preHandler: [requireAuth, change, requireRecentAuth] }, async (req, reply) => {
     if (!enabled()) return reply.status(404).send({ error: 'this instance has no plans' });
     const { period, amount_minor } = req.body ?? {};
     if (typeof period !== 'string' || typeof amount_minor !== 'number') return reply.status(400).send({ error: 'a period and an amount in cents are needed' });
@@ -57,7 +57,7 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
     } catch (err) { return fail(reply, err); }
   });
 
-  app.post('/api/admin/catalog/publish', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post('/api/admin/catalog/publish', { preHandler: [requireAuth, change, requireRecentAuth], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (req, reply) => {
     const config = enabled();
     if (!config) return reply.status(404).send({ error: 'this instance has no plans' });
     try {
@@ -68,7 +68,7 @@ export async function adminCatalogRoutes(app: FastifyInstance, onlyAdmins: Guard
     } catch (err) { return fail(reply, err); }
   });
 
-  app.post('/api/admin/catalog/check', { preHandler: [requireAuth, onlyAdmins], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (_req, reply) => {
+  app.post('/api/admin/catalog/check', { preHandler: [requireAuth, change], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (_req, reply) => {
     const config = enabled();
     if (!config) return reply.status(404).send({ error: 'this instance has no plans' });
     return reply.header('Cache-Control', 'no-store').send({ differences: await drift(SPINE_PRODUCTS, billingProvider(config)) });

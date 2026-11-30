@@ -289,5 +289,9 @@
  "To keep a copy, ask {name} for the files.": "Per conservarne una copia, chieda i file a {name}.",
  "To keep a copy, ask the person who shared this for the files.": "Per conservarne una copia, chieda i file alla persona che li ha condivisi.",
  "marked high on the paper": "segnato alto sul documento",
- "marked low on the paper": "segnato basso sul documento"
+ "marked low on the paper": "segnato basso sul documento",
+ "Opened for Spine’s support: {person}’s records, read only, until {date}. {person} sees each time you open them.": "Aperto per il supporto di Spine: i documenti di {person}, in sola lettura, fino al {date}. {person} vede ogni volta che li apri.",
+ "Opened for Spine’s support: read only, until {date}. The person sees each time you open these records.": "Aperto per il supporto di Spine: in sola lettura, fino al {date}. La persona vede ogni volta che apri questi documenti.",
+ "today at {time}": "oggi alle {time}",
+ "yesterday at {time}": "ieri alle {time}"
 }

@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { lockPage } from './page-lock';
 import { Routes, Route, Link, NavLink, useNavigate, useLocation, useParams, Navigate } from 'react-router-dom';
 import { api, demoLanguageOf, type DemoLanguage } from './api';
 import { AuthContext, useAuth } from './auth';
@@ -15,7 +14,6 @@ import Reset from './pages/Reset';
 import Account from './pages/Account';
 import Invoices from './pages/Invoices';
 import FieldsToCheck from './pages/FieldsToCheck';
-import { setNavOpen } from './nav-open';
 import Timeline from './pages/Timeline';
 import Upload from './pages/Upload';
 import UploadPages from './pages/UploadPages';
@@ -54,6 +52,7 @@ import VaultSetup from './pages/VaultSetup';
 import { vaultState } from './crypto/vault-state';
 import UnlockScreen from './components/UnlockScreen';
 import SyncNotice from './components/SyncNotice';
+import TopBar from './components/TopBar';
 import SaveStatus from './components/SaveStatus';
 import DemoBanner from './components/DemoBanner';
 import DemoCarryOver from './components/DemoCarryOver';
@@ -73,7 +72,6 @@ import ShareRouter from './pages/ShareRouter';
 import ShareRequestPage from './pages/ShareRequest';
 import ShareLinkDetail from './pages/ShareLinkDetail';
 import NewShareLink from './pages/NewShareLink';
-import { Wordmark } from './components/Logo';
 import { isLanguage, msg, onLanguageChosen, useI18n } from './i18n';
 import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
@@ -107,7 +105,6 @@ function Layout({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
   const chat = useChat();
   // The plan's limit on pages kept is held to by the core, which the server cannot tell by counting (`core/src/plan-limits.ts`).
   usePageLimit(!demo);
@@ -138,21 +135,6 @@ function Layout({ children }: { children: React.ReactNode }) {
     if (gone && !goneStands(gone, lastPath.current, location.pathname)) { dismissPersonGone(); setGone(null); }
     lastPath.current = location.pathname;
   }, [gone, location.pathname]);
-
-  // A link was followed: the menu has done its job.
-  useEffect(() => setMenuOpen(false), [location.pathname]);
-  // The floating pills hide while the menu is open (nav-open.ts).
-  useEffect(() => { setNavOpen(document.body, menuOpen); return () => setNavOpen(document.body, false); }, [menuOpen]);
-  // On a phone the menu is a panel under the top bar with a scroll of its own, over a page that is held still: it used to open inside the bar and push the page down, so a scroll went on into the
-  // timeline below it. It opens with the page at the top, where the bar is.
-  const bar = useRef<HTMLElement>(null);
-  const [barBottom, setBarBottom] = useState(0);
-  useEffect(() => {
-    if (!menuOpen || !window.matchMedia('(max-width: 1023px)').matches) return;
-    window.scrollTo(0, 0);
-    setBarBottom(bar.current?.getBoundingClientRect().bottom ?? 0);
-    return lockPage();
-  }, [menuOpen]);
 
   // Signing out drops what is on this device, so it does not go ahead over changes the vault does not have: the person is asked.
   const [losing, setLosing] = useState(false);
@@ -204,88 +186,66 @@ function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      <nav ref={bar} className="bg-white border-b border-gray-200">
-        <div className="px-4 sm:px-6 py-3 flex items-center gap-6">
-          <Link to="/" className="mr-2 lg:mr-4" aria-label={t('Spine, home')}><Wordmark /></Link>
-
-          {/* wide screens (1024px and up): the main pages, More, whose records are open, and the account's menu */}
-          <div className="hidden lg:flex items-center gap-6 flex-1">
-            {links.map(link => (
-              <NavLink key={link.to} to={link.to} end={link.to === '/'} className={linkClass}>
-                {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
-              </NavLink>
-            ))}
-            <MoreMenu links={more} />
-            <div className="ml-auto flex items-center gap-4">
-              {people && <PersonMenu people={people} />}
-              {demo ? (
-                <>
-                  <LanguageSwitcher />
-                  <ThemeSwitcher />
-                  <button onClick={() => void leave()} className="text-sm text-gray-500 hover:text-gray-900 whitespace-nowrap">{t('Leave the demo')}</button>
-                </>
-              ) : (
-                <AccountMenu email={email} onSignOut={() => void logout()} />
-              )}
-            </div>
-          </div>
-
-          {/* narrow screens: whose records are open, and a menu button */}
-          {people && <div className="lg:hidden ml-auto"><PersonMenu people={people} /></div>}
-          <button
-            type="button"
-            onClick={() => setMenuOpen(open => !open)}
-            aria-expanded={menuOpen}
-            aria-controls="nav-menu"
-            aria-label={menuOpen ? t('Close menu') : t('Open menu')}
-            className={`lg:hidden ${people ? '' : 'ml-auto'} -mr-2 p-2 rounded-lg text-gray-600 hover:bg-gray-100`}
-          >
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
-              {menuOpen ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
-            </svg>
-          </button>
-        </div>
-
-        {menuOpen && (
-          <div id="nav-menu" style={{ top: barBottom }} className="fixed inset-x-0 bottom-0 z-40 overflow-y-auto overscroll-contain border-t border-gray-100 bg-white px-4 pb-8 lg:hidden">
-            {links.map(link => (
-              <NavLink
-                key={link.to} to={link.to} end={link.to === '/'}
-                className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}
-              >
-                {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
-              </NavLink>
-            ))}
-            {!demo && !reading && (
-              <NavLink to="/scan" className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>
-                {/* The same name as the Upload page's button for the camera. */}
-                {t('Take a photo')}
-              </NavLink>
-            )}
-            <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('More')}</p>
-            {more.map(link => (
-              <NavLink
-                key={link.to} to={link.to}
-                className={({ isActive }) => `block py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}
-              >
-                {t(link.label)}
-              </NavLink>
-            ))}
-            {!demo && (
+      <TopBar
+        wide={<>
+          {links.map(link => (
+            <NavLink key={link.to} to={link.to} end={link.to === '/'} className={linkClass}>
+              {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
+            </NavLink>
+          ))}
+          <MoreMenu links={more} />
+          <div className="ml-auto flex items-center gap-4">
+            {people && <PersonMenu people={people} />}
+            {demo ? (
               <>
-                <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('Account')}</p>
-                <Link to="/account" className="block py-3 text-base text-gray-600 border-b border-gray-100 truncate">
-                  {t('Account')} <span className="text-gray-500">· {email}</span>
-                </Link>
+                <LanguageSwitcher />
+                <ThemeSwitcher />
+                <button onClick={() => void leave()} className="text-sm text-gray-500 hover:text-gray-900 whitespace-nowrap">{t('Leave the demo')}</button>
               </>
+            ) : (
+              <AccountMenu email={email} onSignOut={() => void logout()} />
             )}
-            <div className="py-3 flex items-center gap-2"><LanguageSwitcher /><ThemeSwitcher /></div>
-            {demo
-              ? <button onClick={() => void leave()} className="block w-full text-left py-3 text-base text-gray-600">{t('Leave the demo')}</button>
-              : <button onClick={() => void logout()} className="block w-full text-left py-3 text-base text-gray-600">{t('Sign out')}</button>}
           </div>
-        )}
-      </nav>
+        </>}
+        narrow={people ? <PersonMenu people={people} /> : undefined}
+        sheet={<>
+          {links.map(link => (
+            <NavLink
+              key={link.to} to={link.to} end={link.to === '/'}
+              className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}
+            >
+              {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
+            </NavLink>
+          ))}
+          {!demo && !reading && (
+            <NavLink to="/scan" className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>
+              {/* The same name as the Upload page's button for the camera. */}
+              {t('Take a photo')}
+            </NavLink>
+          )}
+          <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('More')}</p>
+          {more.map(link => (
+            <NavLink
+              key={link.to} to={link.to}
+              className={({ isActive }) => `block py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}
+            >
+              {t(link.label)}
+            </NavLink>
+          ))}
+          {!demo && (
+            <>
+              <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('Account')}</p>
+              <Link to="/account" className="block py-3 text-base text-gray-600 border-b border-gray-100 truncate">
+                {t('Account')} <span className="text-gray-500">· {email}</span>
+              </Link>
+            </>
+          )}
+          <div className="py-3 flex items-center gap-2"><LanguageSwitcher /><ThemeSwitcher /></div>
+          {demo
+            ? <button onClick={() => void leave()} className="block w-full text-left py-3 text-base text-gray-600">{t('Leave the demo')}</button>
+            : <button onClick={() => void logout()} className="block w-full text-left py-3 text-base text-gray-600">{t('Sign out')}</button>}
+        </>}
+      />
       {!demo && pendingInvite() && location.pathname !== '/profiles' && (
         <div className="bg-brand-50 border-b border-brand-100 px-4 sm:px-6 py-2 text-sm text-brand-800">
           {t('You have an invitation waiting.')} <Link to="/profiles#invitations" className="underline">{t('Open it')}</Link>

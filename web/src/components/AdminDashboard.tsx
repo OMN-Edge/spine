@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 
 /**
- * The operator's numbers, drawn for the page of its own (`pages/Admin.tsx`) in the public pages' look: Literata headings, paper and ink, the teal
+ * The operator's numbers, drawn for Marketing's first page (`pages/Admin.tsx`) on the app's grey ground, keeping Literata for the big numbers and the brand colour
  * accent for every bar (one series at a time, so one hue), and the state colours only for a guardrail's state, always with its icon and its word.
  * Nothing about a person. What the server says in English (a guardrail's name and note) is shown as it comes.
  */
@@ -35,8 +35,8 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
   return (
     <div className="space-y-14">
       <section>
-        <h1 className="font-display text-[clamp(2rem,4vw,3rem)] font-normal leading-tight">{t('How Spine is doing')}</h1>
-        <p className="mt-2 text-ink/65">{t('Counts only, never who. The numbers are worked out again every minute.')}</p>
+        <h1 className="text-xl font-semibold text-gray-900">{t('How Spine is doing')}</h1>
+        <p className="mt-2 text-gray-700">{t('Counts only, never who. The numbers are worked out again every minute.')}</p>
         <div className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Tile label={t('Sign-ups today')} value={n(w.today.signup)} sub={t('{week} in 7 days · {month} in 30 days', { week: n(w.days7.signup), month: n(w.days30.signup) })} />
           <Tile label={t('Payments today')} value={n(w.today.paid_event)} sub={t('{week} in 7 days · {month} in 30 days', { week: n(w.days7.paid_event), month: n(w.days30.paid_event) })} />
@@ -48,7 +48,7 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
       </section>
 
       <Block title={t('Are we on track?')} lead={t('The targets of the marketing plan for the first 30 days, and the alerts that need a look.')}>
-        <ul className="divide-y divide-ink/10 rounded-xl border border-ink/10 bg-surface">
+        <ul className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-surface">
           {data.guardrails.map(g => {
             const shown = g.value === null ? '–' : g.unit === 'percent' ? `${g.value}%` : String(g.value);
             const target = g.unit === 'percent' ? `${g.target}%` : String(g.target);
@@ -57,10 +57,10 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
                 <State state={g.state} />
                 <div>
                   <p className="font-medium">{g.key}</p>
-                  <p className="text-sm text-ink/60">{g.note}</p>
+                  <p className="text-sm text-gray-600">{g.note}</p>
                   {g.target > 0 && g.value !== null && <div className="mt-2 max-w-md"><Meter part={g.value} whole={g.target} /></div>}
                 </div>
-                <p className="text-right"><span className="font-display text-2xl">{shown}</span> <span className="text-sm text-ink/60">{t('target {target}', { target })}</span></p>
+                <p className="text-right"><span className="font-display text-2xl">{shown}</span> <span className="text-sm text-gray-600">{t('target {target}', { target })}</span></p>
               </li>
             );
           })}
@@ -85,15 +85,15 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
 
       {data.cohorts.length > 0 && (
         <Block title={t('Week by week')} lead={t('Each week’s new accounts, and how many of them went on to read, ask and translate.')}>
-          <div className="max-w-full overflow-x-auto rounded-xl border border-ink/10 bg-surface">
+          <div className="max-w-full overflow-x-auto rounded-xl border border-gray-200 bg-surface">
             <table className="w-full min-w-[34rem] text-left text-sm">
-              <thead className="text-ink/60"><tr className="border-b border-ink/10"><Th>{t('Week of sign-up')}</Th><Th right>{t('Accounts')}</Th><Th right>{t('Read pages')}</Th><Th right>{t('Asked a question')}</Th><Th right>{t('Translated a page')}</Th></tr></thead>
+              <thead className="text-gray-600"><tr className="border-b border-gray-200"><Th>{t('Week of sign-up')}</Th><Th right>{t('Accounts')}</Th><Th right>{t('Read pages')}</Th><Th right>{t('Asked a question')}</Th><Th right>{t('Translated a page')}</Th></tr></thead>
               <tbody>
                 {data.cohorts.map(c => (
-                  <tr key={c.week} className="border-b border-ink/5 last:border-0">
+                  <tr key={c.week} className="border-b border-gray-200 last:border-0">
                     <td className="px-4 py-3">{format.dayMonth(c.week)}</td>
                     <td className="px-4 py-3 text-right font-medium">{c.signups}</td>
-                    {[c.read, c.asked, c.translated].map((v, i) => <td key={i} className="whitespace-nowrap px-4 py-3 text-right">{v} <span className="text-ink/50">{pct(v, c.signups)}%</span></td>)}
+                    {[c.read, c.asked, c.translated].map((v, i) => <td key={i} className="whitespace-nowrap px-4 py-3 text-right">{v} <span className="text-gray-500">{pct(v, c.signups)}%</span></td>)}
                   </tr>
                 ))}
               </tbody>
@@ -104,12 +104,12 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
 
       <div className="grid gap-14 lg:grid-cols-2 lg:gap-10">
         <Block title={t('What the AI cost this month')} lead={t('The relay’s estimate by the token, not an invoice.')}>
-          <div className="rounded-xl border border-ink/10 bg-surface p-5">
-            <p><span className="font-display text-4xl">{eur(data.costs.euros)}</span>{budget !== null && <span className="ml-2 text-ink/60">{t('of a budget of {budget}', { budget: eur(budget) })}</span>}</p>
+          <div className="rounded-xl border border-gray-200 bg-surface p-5">
+            <p><span className="font-display text-4xl">{eur(data.costs.euros)}</span>{budget !== null && <span className="ml-2 text-gray-600">{t('of a budget of {budget}', { budget: eur(budget) })}</span>}</p>
             {budget !== null && <div className="mt-3"><Meter part={data.costs.euros} whole={budget} /></div>}
             <dl className="mt-5 grid grid-cols-2 gap-4 text-sm">
-              <div><dt className="text-ink/60">{t('Trial accounts, on average')}</dt><dd className="mt-1 text-lg">{data.costs.per_signup_trial === null ? '–' : eur(data.costs.per_signup_trial)}</dd></div>
-              <div><dt className="text-ink/60">{t('Accounts above the alert')}</dt><dd className="mt-1 text-lg">{data.costs.above_alert}</dd></div>
+              <div><dt className="text-gray-600">{t('Trial accounts, on average')}</dt><dd className="mt-1 text-lg">{data.costs.per_signup_trial === null ? '–' : eur(data.costs.per_signup_trial)}</dd></div>
+              <div><dt className="text-gray-600">{t('Accounts above the alert')}</dt><dd className="mt-1 text-lg">{data.costs.above_alert}</dd></div>
             </dl>
             <div className="mt-5">
               <Bars rows={Object.entries(data.costs.by_plan).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: t(PLAN_NAMES[k] ?? k), value: v, shown: eur(v) }))} max={Math.max(...Object.values(data.costs.by_plan), 0)} />
@@ -123,12 +123,12 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
       </div>
 
       <Block title={t('Activity')} lead={t('Counted by the day.')}>
-        <div className="overflow-x-auto rounded-xl border border-ink/10 bg-surface">
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-surface">
           <table className="w-full text-left text-sm">
-            <thead className="text-ink/60"><tr className="border-b border-ink/10"><Th>&nbsp;</Th><Th right>{t('Today')}</Th><Th right>{t('7 days')}</Th><Th right>{t('30 days')}</Th></tr></thead>
+            <thead className="text-gray-600"><tr className="border-b border-gray-200"><Th>&nbsp;</Th><Th right>{t('Today')}</Th><Th right>{t('7 days')}</Th><Th right>{t('30 days')}</Th></tr></thead>
             <tbody>
               {([[t('Sign-ups'), 'signup'], [t('Checkouts started'), 'checkout_started'], [t('Payments'), 'paid_event'], [t('Top-ups bought'), 'addon_page_topup'], [t('Invitation bonuses given'), 'invitation_bonus'], [t('Share links opened'), 'share_opened'], [t('Emergency cards opened'), 'card_opened']] as const).map(([label, key]) => (
-                <tr key={key} className="border-b border-ink/5 last:border-0"><td className="px-4 py-3">{label}</td><td className="px-4 py-3 text-right">{n(w.today[key])}</td><td className="px-4 py-3 text-right">{n(w.days7[key])}</td><td className="px-4 py-3 text-right">{n(w.days30[key])}</td></tr>
+                <tr key={key} className="border-b border-gray-200 last:border-0"><td className="px-4 py-3">{label}</td><td className="px-4 py-3 text-right">{n(w.today[key])}</td><td className="px-4 py-3 text-right">{n(w.days7[key])}</td><td className="px-4 py-3 text-right">{n(w.days30[key])}</td></tr>
               ))}
             </tbody>
           </table>
@@ -141,8 +141,8 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
 function Block({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{title}</h2>
-      {lead && <p className="mt-1 text-sm text-ink/60">{lead}</p>}
+      <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
+      {lead && <p className="mt-1 text-sm text-gray-600">{lead}</p>}
       <div className="mt-5">{children}</div>
     </section>
   );
@@ -150,10 +150,10 @@ function Block({ title, lead, children }: { title: string; lead?: string; childr
 
 function Tile({ label, value, sub, children }: { label: string; value: number | string; sub?: string; children?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-ink/10 bg-surface p-5">
-      <p className="text-sm text-ink/60">{label}</p>
+    <div className="rounded-xl border border-gray-200 bg-surface p-5">
+      <p className="text-sm text-gray-600">{label}</p>
       <p className="mt-2 font-display text-4xl leading-none">{value}</p>
-      {sub && <p className="mt-2 text-xs text-ink/55">{sub}</p>}
+      {sub && <p className="mt-2 text-xs text-gray-600">{sub}</p>}
       {children && <div className="mt-3">{children}</div>}
     </div>
   );
@@ -163,13 +163,13 @@ function Tile({ label, value, sub, children }: { label: string; value: number | 
 function Meter({ part, whole }: { part: number; whole: number }) {
   const width = whole > 0 ? Math.min(100, (part / whole) * 100) : 0;
   return (
-    <span className="block h-2 overflow-hidden rounded-full bg-ink/10" role="presentation">
-      <span className="block h-2 rounded-full bg-accent" style={{ width: `${width}%` }} />
+    <span className="block h-2 overflow-hidden rounded-full bg-gray-200" role="presentation">
+      <span className="block h-2 rounded-full bg-brand-600" style={{ width: `${width}%` }} />
     </span>
   );
 }
 
-/** One series as horizontal bars, its label and value in ink and the bar in the accent; the value is also the bar's title, for a pointer. */
+/** One series as horizontal bars, its label and value in the text colour and the bar in the brand colour; the value is also the bar's title, for a pointer. */
 function Bars({ rows, max }: { rows: Array<{ label: string; value: number; note?: string; shown?: string }>; max: number }) {
   return (
     <ul className="space-y-3">
@@ -177,10 +177,10 @@ function Bars({ rows, max }: { rows: Array<{ label: string; value: number; note?
         <li key={r.label} title={`${r.label}: ${r.shown ?? r.value}`}>
           <div className="flex items-baseline justify-between gap-3 text-sm">
             <span className="truncate">{r.label}</span>
-            <span className="shrink-0 font-medium">{r.shown ?? r.value}{r.note && <span className="ml-2 font-normal text-ink/50">{r.note}</span>}</span>
+            <span className="shrink-0 font-medium">{r.shown ?? r.value}{r.note && <span className="ml-2 font-normal text-gray-500">{r.note}</span>}</span>
           </div>
-          <span className="mt-1.5 block h-2.5 rounded-full bg-ink/[0.06]" role="presentation">
-            <span className="block h-2.5 rounded-full bg-accent" style={{ width: `${max > 0 ? Math.max(1.5, (r.value / max) * 100) : 0}%` }} />
+          <span className="mt-1.5 block h-2.5 rounded-full bg-gray-100" role="presentation">
+            <span className="block h-2.5 rounded-full bg-brand-600" style={{ width: `${max > 0 ? Math.max(1.5, (r.value / max) * 100) : 0}%` }} />
           </span>
         </li>
       ))}
@@ -195,7 +195,7 @@ function State({ state }: { state: 'ok' | 'amber' | 'red' | 'early' }) {
     ok: { cls: 'bg-green-50 text-green-800 border-green-200', word: t('On track'), path: 'M4.5 10.5l3.5 3.5 7.5-8' },
     amber: { cls: 'bg-amber-50 text-amber-800 border-amber-200', word: t('Watch'), path: 'M10 5v6M10 14.5v.5' },
     red: { cls: 'bg-red-50 text-red-800 border-red-200', word: t('Needs a look'), path: 'M6 6l8 8M14 6l-8 8' },
-    early: { cls: 'bg-ink/5 text-ink/70 border-ink/15', word: t('Too early'), path: 'M5 10h10' },
+    early: { cls: 'bg-gray-100 text-gray-700 border-gray-200', word: t('Too early'), path: 'M5 10h10' },
   }[state];
   return (
     <span className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${look.cls}`}>
@@ -211,5 +211,5 @@ function Th({ children, right = false }: { children: ReactNode; right?: boolean 
 
 function Empty() {
   const { t } = useI18n();
-  return <p className="rounded-xl border border-dashed border-ink/15 px-5 py-6 text-sm text-ink/55">{t('Nothing yet.')}</p>;
+  return <p className="rounded-xl border border-dashed border-gray-200 px-5 py-6 text-sm text-gray-600">{t('Nothing yet.')}</p>;
 }

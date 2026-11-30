@@ -210,6 +210,16 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       return { answer: validated.answer.trim(), sources };
     },
 
+    helpModel(work) {
+      const base = clients.help as unknown as (BaseChatModel & { forWork?: (id: string) => BaseChatModel }) | undefined;
+      const model = work && typeof base?.forWork === 'function' ? base.forWork(work) : base;
+      return model && typeof (model as { bindTools?: unknown }).bindTools === 'function' ? model : null;
+    },
+
+    deskModel() {
+      return (clients.desk as unknown as BaseChatModel | undefined) ?? null;
+    },
+
     agentModel(work) {
       const base = clients.agent as unknown as (BaseChatModel & { forWork?: (id: string) => BaseChatModel }) | undefined;
       // The model for one question carries the question's id, so what the questions cost is counted by question and not by call.

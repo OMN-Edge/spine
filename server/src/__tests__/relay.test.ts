@@ -108,6 +108,17 @@ describe('the relay', () => {
     expect(lines.map(l => l.chunk?.content).join('')).toBe('A sample answer.');
   });
 
+  it('runs help and the desk as it runs the agent: prose, with the tools the device names, and not for a share’s pass', async () => {
+    const tool = { type: 'function', function: { name: 'explain_spine', description: 'help', parameters: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'] } } };
+    for (const task of ['help', 'desk']) {
+      const res = await post(`/v1/task/${task}`, { messages: messages('how do I add a photo?'), tools: [tool] });
+      expect(res.status).toBe(200);
+      const { message } = (await res.json()) as { message: { type: string; data: { tool_calls: Array<{ name: string }> } } };
+      expect(message.data.tool_calls[0]).toMatchObject({ name: 'explain_spine' });
+      expect((await post(`/v1/task/${task}`, { messages: messages('x') }, mint('share:s1'))).status).toBe(403);
+    }
+  });
+
   it('says a refusal by the model as a refusal, without the provider’s words', async () => {
     const res = await post('/v1/task/translation', { messages: messages('x') });
     expect(res.status).toBe(422);

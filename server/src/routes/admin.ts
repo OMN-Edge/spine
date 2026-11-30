@@ -2,7 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { logger } from 'spine-core/logger.js';
-import { adminEmails, marketingEmails } from '../config.js';
+import { adminEmails } from '../config.js';
+import { may, needs, needsOneOf, requestJobs, holdsAJob } from '../staff/jobs.js';
+import { staffRoutes } from './staff.js';
+import { supportRoutes } from './support.js';
+import { SETTING_JOB } from '../operator-settings.js';
 import { approvedMail, deleteAccount, signInLink } from '../identity/index.js';
 import { getMailer } from '../mail/index.js';
 import { claimWelcome } from '../lifecycle.js';
@@ -30,42 +34,38 @@ import { invoiceBrand } from '../billing/invoicing/brand.js';
 import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'spine-anaf/index.js';
 
 /**
- * Approving the accounts that asked for one under `SPINE_REGISTRATION=approval`, from the app. Who may is `SPINE_ADMIN_EMAILS`, checked on every
- * request against the signed-in account's own address (never a value the request carries); the CLI (`approve-user`) needs none of this. A waiting
- * account holds no records, so refusing one deletes the account and nothing else.
+ * The operator's side, by job (SECURITY.md M-57; `staff/jobs.ts`): every route names the job it belongs to and whether it looks or changes, and the
+ * server checks it on every request against the signed-in account (never a value the request carries). The administrator is `SPINE_ADMIN_EMAILS`;
+ * the other jobs are given on the People page (`routes/staff.ts`). The CLI (`approve-user`) needs none of this. A waiting account holds no records, so
+ * refusing one deletes the account and nothing else.
  */
 export interface AdminRouteOptions {
-  /** Who may approve; defaults to `SPINE_ADMIN_EMAILS`, read at each request. Tests give their own. */
+  /** The administrators; defaults to `SPINE_ADMIN_EMAILS`, read at each request. Tests give their own. */
   admins?: () => Set<string>;
-  /** Who may read the numbers: the administrators and the marketing role (`SPINE_MARKETING_EMAILS`). Tests give their own. */
-  readers?: () => Set<string>;
+  /** Whether a job needs two-step sign-in (D17): always in a deployment; a test of something else may leave it out. */
+  secondStep?: boolean;
 }
 
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions = {}) {
   const admins = opts.admins ?? (() => adminEmails());
-  // The marketing role reads the numbers and can change nothing.
-  const readers = opts.readers ?? (() => new Set([...admins(), ...marketingEmails()]));
+  const doors = { admins, secondStep: opts.secondStep ?? true };
+  const onlyAdmins = needs(doors, 'service');
+  const door = (job: Parameters<typeof needs>[1], level: Parameters<typeof needs>[2] = 'look') => needs(doors, job, level);
+  const canChange = async (req: FastifyRequest, job: Parameters<typeof needs>[1]) => may(await requestJobs(req, doors), job, 'change');
 
-  const onlyAdmins = async (req: FastifyRequest, reply: FastifyReply) => {
-    const user = await getAccountsStore().users.findById(req.userId);
-    if (!user || !admins().has(user.email.toLowerCase())) return reply.status(403).send({ error: 'only an administrator can do this' });
-  };
-
-  // Whether the signed-in account has a place on the operator's page (administrator, or the marketing role that only reads), so the account page can offer a way there to those who do and show nothing to anyone else.
+  // What the signed-in account may do on the operator's side, so the account page offers a way there to those who hold a job, and the side shows each person their own jobs.
   app.get('/api/admin/role', { preHandler: [requireAuth] }, async (req, reply) => {
-    const user = await getAccountsStore().users.findById(req.userId);
-    const email = user?.email.toLowerCase() ?? '';
-    return reply.header('Cache-Control', 'no-store').send({ role: admins().has(email) ? 'admin' : readers().has(email) ? 'reader' : null });
+    const jobs = await requestJobs(req, doors);
+    return reply.header('Cache-Control', 'no-store').send({ role: jobs.admin ? 'admin' : holdsAJob(jobs) ? 'staff' : null, jobs });
   });
+
+  await staffRoutes(app, doors);
+  await supportRoutes(app, doors);
 
   // The numbers the operator and the marketing role look at: counts and the plans accounts are on, never a person (`dashboard.ts`). Worked out at most once a minute.
   let memo: { at: number; value: Dashboard } | null = null;
   // The numbers walk every account, so a second request while they are being worked out waits for the same answer instead of starting another walk.
   let working: Promise<Dashboard> | null = null;
-  const onlyReaders = async (req: FastifyRequest, reply: FastifyReply) => {
-    const user = await getAccountsStore().users.findById(req.userId);
-    if (!user || !readers().has(user.email.toLowerCase())) return reply.status(403).send({ error: 'only an administrator can do this' });
-  };
   const numbers = async (): Promise<Dashboard> => {
     if (!memo || Date.now() - memo.at > 60_000) {
       working ??= dashboardOf(getAccountsStore()).finally(() => { working = null; });
@@ -73,17 +73,17 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     }
     return memo.value;
   };
-  app.get('/api/admin/dashboard', { preHandler: [requireAuth, onlyReaders] }, async (_req, reply) => reply.header('Cache-Control', 'no-store').send(await numbers()));
+  app.get('/api/admin/dashboard', { preHandler: [requireAuth, door('marketing')] }, async (_req, reply) => reply.header('Cache-Control', 'no-store').send(await numbers()));
 
-  // The Overview's checklist (`admin-checklist.ts`): the setup steps left and what needs the operator now, as ids and numbers. The marketing role sees it too; the pages it leads to say who may act.
-  app.get('/api/admin/checklist', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
-    const user = await getAccountsStore().users.findById(req.userId);
-    return reply.header('Cache-Control', 'no-store').send({ ...(await checklistOf(getAccountsStore(), numbers)), can_act: !!user && admins().has(user.email.toLowerCase()) });
+  // The checklist (`admin-checklist.ts`): the setup steps left and what needs someone now, as ids and numbers, which Today shows each person under their jobs. Anyone with a job sees it; the pages it leads to say who may act.
+  const anyJob = needsOneOf(doors, [['support', 'look'], ['billing', 'look'], ['marketing', 'look']]);
+  app.get('/api/admin/checklist', { preHandler: [requireAuth, anyJob] }, async (req, reply) => {
+    return reply.header('Cache-Control', 'no-store').send({ ...(await checklistOf(getAccountsStore(), numbers)), can_act: (await requestJobs(req, doors)).admin });
   });
 
   // The invoices the operator owes (docs/billing.md): how many are in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold. A
   // reference and the service's own words, never a buyer. The operator mends one (retry, or settle by hand) with a recently typed password.
-  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/invoices', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
+  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/invoices', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
     const store = getAccountsStore();
     const paging = pagingOf(req.query);
     const [counts, stopped, eu] = await Promise.all([store.billing.invoiceCounts(), store.billing.invoicesStopped(paging.limit, paging.offset), euSalesTotals(store)]);
@@ -93,7 +93,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       eu: { year: eu.year, this_year: eu.thisYear / 100, last_year: eu.lastYear / 100, limit: eu.limit / 100 },
     });
   });
-  app.post<{ Body: { ref?: unknown; action?: unknown } }>('/api/admin/invoices', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.post<{ Body: { ref?: unknown; action?: unknown } }>('/api/admin/invoices', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
     const { ref, action } = req.body ?? {};
     if (typeof ref !== 'string' || ref.length === 0 || ref.length > 200 || (action !== 'retry' && action !== 'settle')) return reply.status(400).send({ error: 'ref and an action, retry or settle, are needed' });
     const done = await (action === 'retry' ? retryInvoice(ref) : settleInvoice(ref));
@@ -103,7 +103,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   // Spine's own link to ANAF's e-Factura (`SPINE_INVOICING_PROVIDER=spine` with `SPINE_EFACTURA=on`, docs/efactura.md): whether the operator has authorised it, until when, and the newest documents with ANAF's word on each.
   // The operator starts the authorisation here and finishes it in a browser that holds the certificate; ANAF sends the browser back to the callback, which has no session to rely on (the
   // cookie is SameSite=strict and the redirect comes from another site), so what it checks is the one-time `state` that only a recently typed password could have asked for.
-  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/efactura', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
+  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/efactura', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
     const efactura = anafFromSettings();
     if (!efactura) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
     const paging = pagingOf(req.query);
@@ -116,7 +116,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     });
   });
   // An invoice as the Ministry's own converter draws it from the XML ANAF takes, for the operator to compare with Spine's (`GET /api/billing/invoice-pdf/:id` is the buyer's). The service is public; it needs nothing from ANAF.
-  app.get<{ Params: { id: string } }>('/api/admin/efactura/:id/anaf-pdf', { preHandler: [requireAuth, onlyReaders], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string } }>('/api/admin/efactura/:id/anaf-pdf', { preHandler: [requireAuth, door('billing')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const efactura = anafFromSettings();
     if (!efactura) return reply.status(404).send({ error: 'e-Factura is not on here' });
     try {
@@ -125,20 +125,20 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       return reply.status(502).send({ error: err instanceof Error ? err.message : 'the Ministry’s converter did not answer' });
     }
   });
-  app.post('/api/admin/efactura/authorise', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (_req, reply) => {
+  app.post('/api/admin/efactura/authorise', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (_req, reply) => {
     const efactura = anafFromSettings();
     if (!efactura) return reply.status(404).send({ error: 'e-Factura is not on here' });
     return reply.header('Cache-Control', 'no-store').send({ url: await efactura.link.authorisationUrl() });
   });
   // ANAF's test service for the token: whether the authorisation is accepted, with nothing sent to e-Factura. An administrator's, since it uses the operator's token.
-  app.post('/api/admin/efactura/test', { preHandler: [requireAuth, onlyAdmins], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (_req, reply) => {
+  app.post('/api/admin/efactura/test', { preHandler: [requireAuth, door('billing', 'change')], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (_req, reply) => {
     const efactura = anafFromSettings();
     if (!efactura) return reply.status(404).send({ error: 'e-Factura is not on here' });
     return reply.header('Cache-Control', 'no-store').send(await efactura.link.hello());
   });
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>('/api/admin/efactura/callback', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { code, state } = req.query;
-    const back = (outcome: 'ok' | 'error') => reply.header('Cache-Control', 'no-store').redirect(`/admin/invoices?efactura=${outcome}`);
+    const back = (outcome: 'ok' | 'error') => reply.header('Cache-Control', 'no-store').redirect(`/admin/billing/company?efactura=${outcome}`);
     const efactura = anafFromSettings();
     if (!efactura || typeof code !== 'string' || typeof state !== 'string' || code.length > 2000 || state.length > 200) return back('error');
     try {
@@ -151,13 +151,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   });
 
   // What is sold and for how much (`billing/products.ts`): the catalog an administrator edits and sends to the payment provider.
-  await adminCatalogRoutes(app, onlyAdmins);
+  await adminCatalogRoutes(app, door('billing'), door('billing', 'change'));
   await adminAiRoutes(app, onlyAdmins);
-  await adminCodesRoutes(app, onlyAdmins);
+  await adminCodesRoutes(app, door('marketing'), door('marketing', 'change'));
 
   // Buyers' requests to withdraw from a purchase. A withdrawal within the fourteen days is carried out, not refused (`docs/legal/refunds.md`): the operator pays back the days not
   // yet run (the suggestion), or more, and the plan ends. The refund then reaches `charge.refunded`, which has the invoice reversed. The buyer is told.
-  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/withdrawals', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
+  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/withdrawals', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
     const store = getAccountsStore();
     const paging = pagingOf(req.query);
     const [open, total] = await Promise.all([store.billing.withdrawals('requested', paging.limit, paging.offset), store.billing.withdrawalCount('requested')]);
@@ -166,11 +166,12 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       const [user, sub, first] = await Promise.all([store.users.findById(w.user_id), store.billing.get(w.user_id), store.billing.firstPaymentAt(w.user_id)]);
       // What was used since the purchase and how many times the account has been paid back before: for the operator to see a pattern; neither changes what is paid back.
       const used = first ? await usedSince(store, w.user_id, new Date(first)) : null;
-      // What to pay back, as a suggestion (`packages/billing/src/withdrawal-share.ts`): needs the last payment, which only the provider knows; a provider that cannot say gives none.
-      let suggested: ReturnType<typeof suggestedRefund> | null = null;
+      // What to pay back, as a suggestion (`packages/billing/src/withdrawal-share.ts`): needs what was paid since the purchase (a change of plan within the days is a
+      // second payment of it), which only the provider knows; a provider that cannot say gives none.
+      let suggested: (ReturnType<typeof suggestedRefund> & { payments: number }) | null = null;
       if (first && sub?.subscription_id && sub.interval && config.enabled && sub.provider === config.provider) {
-        const paid = await billingProvider(config).lastPaid(sub.subscription_id).catch(() => null);
-        if (paid) suggested = suggestedRefund({ paidMinor: paid.amountMinor, currency: paid.currency, interval: sub.interval, paidAt: new Date(first), asked: new Date(w.requested_at) });
+        const paid = await billingProvider(config).paidSince(sub.subscription_id, first).catch(() => null);
+        if (paid) suggested = { ...suggestedRefund({ paidMinor: paid.amountMinor, currency: paid.currency, interval: sub.interval, paidAt: new Date(first), asked: new Date(w.requested_at) }), payments: paid.payments };
       }
       return {
         id: w.id, email: user?.email ?? null, plan: sub?.plan ?? null, interval: sub?.interval ?? null, requested_at: w.requested_at, first_payment: first, used, suggested,
@@ -179,7 +180,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     }));
     return reply.header('Cache-Control', 'no-store').send({ requests: rows, ...pageInfo(paging, total) });
   });
-  app.post<{ Body: { id?: unknown; action?: unknown; amount?: unknown } }>('/api/admin/withdrawals', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.post<{ Body: { id?: unknown; action?: unknown; amount?: unknown } }>('/api/admin/withdrawals', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
     const { id, action, amount } = req.body ?? {};
     if (action === 'decline') return reply.status(400).send({ error: 'a withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth, or more' });
     if (typeof id !== 'string' || action !== 'refund') return reply.status(400).send({ error: 'id and the action refund are needed' });
@@ -195,7 +196,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const sub = await store.billing.get(request.user_id);
     if (!config.enabled || sub?.provider !== config.provider || !sub.subscription_id) return reply.status(409).send({ error: 'there is no subscription to end and pay back here: refund it at the payment provider' });
     try {
-      const paid = await billingProvider(config).withdraw({ subscriptionId: sub.subscription_id, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}` });
+      const since = await store.billing.firstPaymentAt(request.user_id);
+      const paid = await billingProvider(config).withdraw({ subscriptionId: sub.subscription_id, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}`, since });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));
       if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, paid.refundedMinor, paid.currency));
@@ -206,40 +208,43 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     }
   });
 
-  // The settings the admin page changes (`operator-settings.ts`): the marketing role may read them, an administrator change them. A change is
-  // checked against the setting's bounds and takes effect within half a minute everywhere, the numbers at once.
-  app.get('/api/admin/settings', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
-    const settings = await operatorSettings(getAccountsStore());
-    const user = await getAccountsStore().users.findById(req.userId);
-    return reply.header('Cache-Control', 'no-store').send({ settings: settings.map(({ fallbackOf: _f, ...s }) => s), can_edit: !!user && admins().has(user.email.toLowerCase()) });
+  // The settings the operator's pages change (`operator-settings.ts`), each of a job (`SETTING_JOB`): the targets and the reminders are marketing's, the AI's
+  // are the service's. Each person reads those of their jobs and changes those they may change. A change is checked against the setting's bounds and
+  // takes effect within half a minute everywhere, the numbers at once.
+  const settingsDoor = needsOneOf(doors, [['marketing', 'look'], ['service', 'look']]);
+  app.get('/api/admin/settings', { preHandler: [requireAuth, settingsDoor] }, async (req, reply) => {
+    const jobs = await requestJobs(req, doors);
+    const settings = (await operatorSettings(getAccountsStore())).filter(s => may(jobs, SETTING_JOB(s.key), 'look'));
+    return reply.header('Cache-Control', 'no-store').send({ settings: settings.map(({ fallbackOf: _f, ...s }) => ({ ...s, can_edit: may(jobs, SETTING_JOB(s.key), 'change') })), can_edit: settings.some(s => may(jobs, SETTING_JOB(s.key), 'change')) });
   });
-  app.put<{ Body: { key?: unknown; value?: unknown } }>('/api/admin/settings', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.put<{ Body: { key?: unknown; value?: unknown } }>('/api/admin/settings', { preHandler: [requireAuth, settingsDoor, requireRecentAuth] }, async (req, reply) => {
+    if (typeof req.body?.key === 'string' && !may(await requestJobs(req, doors), SETTING_JOB(req.body.key), 'change')) return reply.status(403).send({ error: 'this setting is another job’s' });
     const problem = await changeSetting(getAccountsStore(), req.body?.key, req.body?.value ?? null, new Date().toISOString());
     if (problem) return reply.status(400).send({ error: problem });
     memo = null;
     logger.info('an operator setting was changed', { event: 'operator_setting', key: req.body?.key, account: req.userId });
-    const settings = await operatorSettings(getAccountsStore());
-    return reply.send({ settings: settings.map(({ fallbackOf: _f, ...s }) => s) });
+    const jobs = await requestJobs(req, doors);
+    const settings = (await operatorSettings(getAccountsStore())).filter(s => may(jobs, SETTING_JOB(s.key), 'look'));
+    return reply.send({ settings: settings.map(({ fallbackOf: _f, ...s }) => ({ ...s, can_edit: may(jobs, SETTING_JOB(s.key), 'change') })) });
   });
 
   // Who the invoices are made out by (`billing/invoicing/seller.ts`): read by the marketing role too, changed by an administrator. It is what Spine's own PDF of an invoice a service issued shows.
-  app.get('/api/admin/seller', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
-    const user = await getAccountsStore().users.findById(req.userId);
+  app.get('/api/admin/seller', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
     let issuer: string | null = null;
     let series: string | null = null;
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; series = config.enabled && config.issuer === 'spine' ? config.direct.series : null; } catch { issuer = null; }
-    return reply.header('Cache-Control', 'no-store').send({ seller: await sellerOf(getAccountsStore()), issuer, series, can_edit: !!user && admins().has(user.email.toLowerCase()) });
+    return reply.header('Cache-Control', 'no-store').send({ seller: await sellerOf(getAccountsStore()), issuer, series, can_edit: await canChange(req, 'billing') });
   });
-  app.put<{ Body: unknown }>('/api/admin/seller', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.put<{ Body: unknown }>('/api/admin/seller', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
     const problem = await changeSeller(getAccountsStore(), req.body, new Date().toISOString());
     if (problem) return reply.status(400).send({ error: problem });
     logger.info('the seller on invoices was changed', { event: 'invoice_seller', account: req.userId });
     return reply.send({ seller: await sellerOf(getAccountsStore()) });
   });
 
-  // The month's invoices and credit notes in one document for the accountant (`billing/invoicing/journal.ts`): a CSV a spreadsheet opens, or a PDF to print and sign. An administrator only:
-  // it lists every buyer of the month by name. Nothing is kept of it; it is drawn from the documents each time.
-  app.get<{ Querystring: { period?: string; format?: string } }>('/api/admin/invoices/export', { preHandler: [requireAuth, onlyAdmins], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
+  // The month's invoices and credit notes in one document for the accountant (`billing/invoicing/journal.ts`): a CSV a spreadsheet opens, or a PDF to print and sign. Billing's, who may
+  // look being the accountant: it lists every buyer of the month by name. Nothing is kept of it; it is drawn from the documents each time.
+  app.get<{ Querystring: { period?: string; format?: string } }>('/api/admin/invoices/export', { preHandler: [requireAuth, door('billing')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     let config;
     try { config = loadInvoicingConfig(loadBillingConfig()); } catch { config = { enabled: false as const }; }
     if (!config.enabled) return reply.status(404).send({ error: 'the operator does not issue invoices here' });
@@ -258,14 +263,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
 
   // Whether the company is registered for VAT, from which day, and whether it has joined the One Stop Shop (`billing/invoicing/vat.ts`): what decides the VAT on each invoice Spine's own e-Factura link makes.
   // Read by the marketing role too, changed by an administrator who has typed the password lately.
-  app.get('/api/admin/vat', { preHandler: [requireAuth, onlyReaders] }, async (req, reply) => {
-    const user = await getAccountsStore().users.findById(req.userId);
+  app.get('/api/admin/vat', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
     let issuer: string | null = null;
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
     const seller = await sellerOf(getAccountsStore());
-    return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: !!user && admins().has(user.email.toLowerCase()) });
+    return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: await canChange(req, 'billing') });
   });
-  app.put<{ Body: unknown }>('/api/admin/vat', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.put<{ Body: unknown }>('/api/admin/vat', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
     let issuer: string | null = null;
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
     const problem = await changeVat(getAccountsStore(), req.body, new Date().toISOString(), { oss: issuer === 'spine' });
@@ -288,8 +292,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     return reply.send({ sections: fairUseSections() });
   });
 
-  // What each account with a subscription has: the plan, who bills it, its state and when it ends or renews. The operator's list, so an administrator's only.
-  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/subscriptions', { preHandler: [requireAuth, onlyAdmins] }, async (req, reply) => {
+  // What each account with a subscription has: the plan, who bills it, its state and when it ends or renews. Billing's list.
+  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/subscriptions', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
     const store = getAccountsStore();
     const paging = pagingOf(req.query);
     const [rows, total] = await Promise.all([store.billing.subscriptions(paging.limit, paging.offset), store.billing.subscriptionCount()]);
@@ -300,14 +304,14 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     return reply.header('Cache-Control', 'no-store').send({ subscriptions: out, ...pageInfo(paging, total) });
   });
 
-  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/accounts', { preHandler: [requireAuth, onlyAdmins] }, async (req, reply) => {
+  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/accounts', { preHandler: [requireAuth, door('support')] }, async (req, reply) => {
     const paging = pagingOf(req.query);
     const store = getAccountsStore();
     const [waiting, total] = await Promise.all([store.users.listWaiting(paging.limit, paging.offset), store.users.countWaiting()]);
     return reply.send({ ...pageInfo(paging, total), pending: waiting.map(u => ({ id: u.id, email: u.email, created_at: u.created_at, email_confirmed: !!u.email_verified_at })) });
   });
 
-  app.post<{ Params: { id: string } }>('/api/admin/accounts/:id/approve', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/admin/accounts/:id/approve', { preHandler: [requireAuth, door('support', 'change'), requireRecentAuth] }, async (req, reply) => {
     const store = getAccountsStore();
     const user = await store.users.findById(req.params.id);
     if (!user || !(await store.users.approve(user.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such account waiting for approval' });
@@ -319,7 +323,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     return reply.send({ ok: true });
   });
 
-  app.post<{ Params: { id: string } }>('/api/admin/accounts/:id/refuse', { preHandler: [requireAuth, onlyAdmins, requireRecentAuth] }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/admin/accounts/:id/refuse', { preHandler: [requireAuth, door('support', 'change'), requireRecentAuth] }, async (req, reply) => {
     const user = await getAccountsStore().users.findById(req.params.id);
     // Only one that is still waiting: an approved account's records are its owner's, and are not the administrator's to remove.
     if (!user || user.approved !== 0) return reply.status(404).send({ error: 'no such account waiting for approval' });

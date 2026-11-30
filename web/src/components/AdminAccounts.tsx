@@ -30,19 +30,19 @@ export default function AdminAccounts() {
   if (rows === null) return null;
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Accounts waiting for approval')}</h2>
-      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
-      <p className="text-sm text-ink/60 mb-4">{paging.total === 0 ? t('No one is waiting.') : tn(paging.total, '{n} person is waiting.', '{n} people are waiting.')}</p>
+      <h2 className="text-lg font-semibold text-gray-900">{t('Accounts waiting for approval')}</h2>
+      <div className="mt-5 rounded-xl border border-gray-200 bg-surface p-5">
+      <p className="text-sm text-gray-600 mb-4">{paging.total === 0 ? t('No one is waiting.') : tn(paging.total, '{n} person is waiting.', '{n} people are waiting.')}</p>
       {error && <Notice kind="error">{error}</Notice>}
-      <ul className="divide-y divide-ink/10">
+      <ul className="divide-y divide-gray-200">
         {rows.map(row => (
           <li key={row.id} className="py-3 flex flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div className="text-sm text-ink break-all">{row.email}</div>
-              <div className="text-xs text-ink/60">{format.dateTime(row.created_at)}{row.email_confirmed ? '' : ` · ${t('address not confirmed')}`}</div>
+              <div className="text-sm text-gray-900 break-all">{row.email}</div>
+              <div className="text-xs text-gray-600">{format.dateTime(row.created_at)}{row.email_confirmed ? '' : ` · ${t('address not confirmed')}`}</div>
             </div>
-            <button type="button" onClick={() => void act(() => api.admin.approve(row.id))} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Approve')}</button>
-            <button type="button" onClick={() => void act(() => api.admin.refuse(row.id))} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Refuse')}</button>
+            <button type="button" onClick={() => void act(() => api.admin.approve(row.id))} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Approve')}</button>
+            <button type="button" onClick={() => void act(() => api.admin.refuse(row.id))} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Refuse')}</button>
           </li>
         ))}
       </ul>

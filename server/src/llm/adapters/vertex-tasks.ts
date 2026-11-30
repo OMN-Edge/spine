@@ -4,7 +4,7 @@ import { AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import { ChatGenerationChunk } from '@langchain/core/outputs';
 import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
 import type { ChatVertexAI } from '@langchain/google-vertexai';
-import type { TaskClients, TaskSpecs } from 'spine-core/llm/tasks.js';
+import { isProseTask, type TaskClients, type TaskSpecs } from 'spine-core/llm/tasks.js';
 import { logger } from 'spine-core/logger.js';
 import { LlmBlockedError, type ChatLlmConfig } from 'spine-core/llm/types.js';
 
@@ -93,8 +93,8 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
     // The agent is the chat model as it is, with its thinking left to it: the graph binds the tools and reads the replies.
-    if (task.name === 'agent') {
-      clients.agent = new Agent({
+    if (isProseTask(task.name)) {
+      clients[task.name] = new Agent({
         model: config.model,
         location: config.region,
         endpoint,

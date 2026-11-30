@@ -36,7 +36,7 @@ describe.each([
     process.env.DATA_DIR = dir;
     for (const k of [...Object.keys(ENV), 'SPINE_INVOICING_MAIL', 'SPINE_EFACTURA']) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     const store = getAccountsStore();
     expect(await changeSeller(store, SELLER, '2026-01-01T00:00:00.000Z')).toBeNull();

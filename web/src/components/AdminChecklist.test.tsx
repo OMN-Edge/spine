@@ -24,9 +24,9 @@ describe('the admin checklist', () => {
     expect(page).toContain('Save the company that issues the invoices (done)');
     expect(page).toContain('Stripe runs on a test key.');
     expect(page).toContain('the relay did not answer');
-    expect(html).toContain('href="/admin/products"');
-    expect(html).toContain('href="/admin/ai"');
-    expect(html).not.toContain('href="/admin/invoices"'); // the seller is done
+    expect(html).toContain('href="/admin/billing/products"');
+    expect(html).toContain('href="/admin/service/ai"');
+    expect(html).not.toContain('href="/admin/billing/company"'); // the seller is done
   });
 
   it('says each issue in a sentence with its number, and leads to the page that fixes it', () => {
@@ -38,12 +38,14 @@ describe('the admin checklist', () => {
     expect(page).toContain('at 72% of the ceiling for VAT registration');
     expect(page).toContain('Could not check the accounts: the database is busy');
     expect(page).not.toContain('Before you sell');
-    for (const to of ['/admin/products', '/admin/subscriptions', '/admin/invoices']) expect(html).toContain(`href="${to}"`);
+    for (const to of ['/admin/billing/products', '/admin/billing/withdrawals', '/admin/billing/company']) expect(html).toContain(`href="${to}"`);
   });
 
-  it('gives the marketing role no way to the pages only an administrator opens', () => {
-    const html = draw({ can_act: false, issues: [{ id: 'prices_differ', count: 2 }, { id: 'invoices_stopped', count: 1 }] });
-    expect(html).not.toContain('href="/admin/products"');
-    expect(html).toContain('href="/admin/invoices"');
+  it('leads each person only to the pages of their jobs', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter><I18nProvider><ChecklistPanel list={{ steps: [], can_act: false, issues: [{ id: 'model_prices', count: 2 }, { id: 'invoices_stopped', count: 1 }] }} canOpen={job => job === 'billing'} /></I18nProvider></MemoryRouter>,
+    );
+    expect(html).not.toContain('href="/admin/service/ai"');
+    expect(html).toContain('href="/admin/billing/invoices"');
   });
 });

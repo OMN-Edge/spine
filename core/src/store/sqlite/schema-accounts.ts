@@ -392,6 +392,89 @@ CREATE TABLE IF NOT EXISTS metrics (
   PRIMARY KEY (name, day)
 );
 
+-- The operator's side by job (SECURITY.md M-57): who holds which job, set person by person on the People page (the administrator is named in the
+-- settings, not here), and each person's notice hours in their own zone. A job is not a key: it opens pages, never a record.
+CREATE TABLE IF NOT EXISTS staff_roles (
+  user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id),
+  support INTEGER NOT NULL DEFAULT 0,
+  billing TEXT NOT NULL DEFAULT 'off',
+  marketing TEXT NOT NULL DEFAULT 'off',
+  given_by TEXT,
+  given_at TEXT NOT NULL,
+  notice_days TEXT NOT NULL DEFAULT '1111111',
+  notice_from INTEGER NOT NULL DEFAULT 480,
+  notice_to INTEGER NOT NULL DEFAULT 1080,
+  notice_mode TEXT NOT NULL DEFAULT 'each',
+  read_languages TEXT NOT NULL DEFAULT '',
+  morning_on TEXT,
+  last_notice_at TEXT
+);
+
+-- The operator's log: who gave or took a job, who received the support key, that a person deleted a conversation with support. Times, ids and the
+-- names of jobs; never a word of a request. Kept a year.
+CREATE TABLE IF NOT EXISTS operator_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  actor_id TEXT,
+  subject_id TEXT,
+  kind TEXT NOT NULL,
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_operator_log_at ON operator_log(at);
+
+-- The desk's key pair (SECURITY.md M-58): its public half, which every signed-in device is given to seal a request to. The private half is with each
+-- person who answers, sealed under their own account key (support_holders). A retired key is kept for the requests sealed to it.
+CREATE TABLE IF NOT EXISTS support_keys (
+  id TEXT NOT NULL PRIMARY KEY,
+  public_key TEXT NOT NULL,
+  made_by TEXT NOT NULL,
+  made_at TEXT NOT NULL,
+  retired_at TEXT
+);
+CREATE TABLE IF NOT EXISTS support_holders (
+  key_id TEXT NOT NULL REFERENCES support_keys(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  sealed TEXT,
+  boxed TEXT,
+  given_by TEXT,
+  given_at TEXT NOT NULL,
+  PRIMARY KEY (key_id, user_id)
+);
+
+-- A person's requests for help (SECURITY.md M-58): who, which support key, the request's key wrapped twice, the times and the state. What was said and
+-- what came with it are sealed on the person's device; the server keeps bytes it cannot read. Erased a year after closing, by the person, or with the account.
+CREATE TABLE IF NOT EXISTS support_requests (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  key_id TEXT NOT NULL,
+  wrapped_user TEXT NOT NULL,
+  wrapped_support TEXT NOT NULL,
+  context TEXT NOT NULL,
+  state TEXT NOT NULL,
+  opened_at TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  last_from TEXT NOT NULL,
+  answered_by TEXT,
+  closed_at TEXT,
+  closed_by TEXT,
+  person_seen_at TEXT,
+  access TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_support_requests_user ON support_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_support_requests_state ON support_requests(state, last_at);
+CREATE TABLE IF NOT EXISTS support_messages (
+  request_id TEXT NOT NULL REFERENCES support_requests(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  seq INTEGER NOT NULL,
+  author TEXT NOT NULL,
+  author_id TEXT,
+  kind TEXT NOT NULL,
+  body TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (request_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_support_messages_user ON support_messages(user_id, at);
+
 -- The few settings the operator changes from the admin page, by name (server/src/operator-settings.ts lists them and checks each value): the
 -- dashboard's targets, the AI budget, the reminder interval. Not an account's data.
 CREATE TABLE IF NOT EXISTS operator_settings (

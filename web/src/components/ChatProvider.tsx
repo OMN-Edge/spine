@@ -46,8 +46,12 @@ export interface Turn {
   proposals?: Proposal[];
   /** Answered without tools, because the assistant could not use them just now: it could not prepare a change. Not kept. */
   limited?: boolean;
-  /** A reply with nothing to say: nothing matched, it was switched off, or it failed. */
-  note?: 'none' | 'failed' | 'off' | 'full' | 'stopped' | 'empty';
+  /** A reply with nothing to say: nothing matched, it was switched off, or it failed; `plans`: a question about the records on a plan without answers from them; `refused`: a limit said in its own words (T-165). */
+  note?: 'none' | 'failed' | 'off' | 'full' | 'stopped' | 'empty' | 'plans' | 'refused';
+  /** Which limit refused it: the relay's code (`help_rests`, `fair_use`, `allowance_used`, `plan_required`), the day's (`limit`) or the model's absence (`unavailable`). */
+  refusal?: string;
+  /** The assistant offered a person to write to: a button under the answer. */
+  offerPerson?: boolean;
 }
 
 /** An answer on its way: what the agent has looked at so far, and the text written so far. */
@@ -142,6 +146,9 @@ interface ChatApi {
   setOffer: (key: string | null) => void;
 }
 
+/** The refusals the panel says in their own words (T-165): the relay's codes, the day's count and a model that does not answer. */
+const REFUSALS = new Set(['help_rests', 'fair_use', 'allowance_used', 'plan_required', 'limit', 'unavailable']);
+
 const ChatContext = createContext<ChatApi | null>(null);
 export const useChat = (): ChatApi | null => useContext(ChatContext);
 
@@ -150,7 +157,7 @@ const REMEMBER = 'spine.chat.current';
 const remembered = (): string | null => { try { return localStorage.getItem(REMEMBER); } catch { return null; } };
 const remember = (id: string | null) => { try { if (id) localStorage.setItem(REMEMBER, id); else localStorage.removeItem(REMEMBER); } catch { /* it works without */ } };
 
-const toTurn = (m: { role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | null; kind?: 'upload' | 'regroup' | 'attachment' | 'help' | null; data?: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }): Turn =>
+const toTurn = (m: { role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | 'plans' | null; kind?: 'upload' | 'regroup' | 'attachment' | 'help' | null; data?: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }): Turn =>
   ({ role: m.role, content: m.content, sources: m.sources, ...(m.note ? { note: m.note } : {}), ...(m.kind === 'upload' && m.data ? { notice: m.data as UploadNotice } : {}), ...(m.kind === 'regroup' && m.data ? { regroupNotice: m.data as RegroupNotice } : {}), ...(m.kind === 'attachment' && m.data ? { attachment: m.data as AttachmentData } : {}), ...(m.kind === 'help' && m.data ? { help: m.data as HelpData } : {}) });
 
 export function ChatProvider({ authenticated, children }: { authenticated: boolean; children: React.ReactNode }) {
@@ -265,16 +272,19 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
       setCurrentId(reply.conversation.id); setTitle(reply.conversation.title); remember(reply.conversation.id);
       if (reply.conversation.id !== currentId) setOrigin(null);
       setTurns(prev => [...prev, reply.answer === null
-        ? { role: 'assistant', content: '', note: reply.empty ? 'empty' : 'none' }
-        : { role: 'assistant', content: reply.answer, sources: reply.sources, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}) }]);
+        ? { role: 'assistant', content: '', note: reply.empty ? 'empty' : reply.plans ? 'plans' : 'none' }
+        : { role: 'assistant', content: reply.answer, sources: reply.sources, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}), ...(reply.offerPerson ? { offerPerson: true } : {}) }]);
       void loadConversations();
     } catch (err) {
       // Dropped because the conversation was left (see `drop`): there is nothing to say in this one any more.
       if (controller.signal.aborted && asking.current !== controller) return;
       const message = err instanceof ApiError ? err.message : '';
+      // A limit is said in its own words, with a person to write to, never as "try again" when trying again cannot help (T-165).
+      const refusal = err instanceof ApiError && err.code && REFUSALS.has(err.code) ? err.code : null;
       setTurns(prev => [...prev, {
         role: 'assistant', content: '',
-        note: controller.signal.aborted ? 'stopped' : err instanceof ApiError && err.status === 409 ? (/full/.test(message) ? 'full' : 'off') : 'failed',
+        note: controller.signal.aborted ? 'stopped' : refusal ? 'refused' : err instanceof ApiError && err.status === 409 ? (/full/.test(message) ? 'full' : 'off') : 'failed',
+        ...(refusal ? { refusal } : {}),
       }]);
     } finally {
       // Unless a later question has taken over (this one was dropped), the page is free again.

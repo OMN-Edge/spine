@@ -31,29 +31,29 @@ export default function AdminInvoices() {
   const waiting = counts ? counts.pending + counts.issued : 0;
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Invoices')}</h2>
-      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
+      <h2 className="text-lg font-semibold text-gray-900">{t('Invoices')}</h2>
+      <div className="mt-5 rounded-xl border border-gray-200 bg-surface p-5">
       {error && <Notice kind="error">{error}</Notice>}
       {view && counts && (
         <>
-          <p className="text-sm text-ink/60 mb-3">{t('Invoices done: {done}. Waiting to be made or sent: {waiting}.', { done: counts.done, waiting })}</p>
-          <p className="text-sm text-ink/80 mb-2">{view.total === 0 ? t('Nothing is waiting for you.') : tn(view.total, '{n} invoice needs a look.', '{n} invoices need a look.')}</p>
-          <ul className="divide-y divide-ink/10">
+          <p className="text-sm text-gray-600 mb-3">{t('Invoices done: {done}. Waiting to be made or sent: {waiting}.', { done: counts.done, waiting })}</p>
+          <p className="text-sm text-gray-800 mb-2">{view.total === 0 ? t('Nothing is waiting for you.') : tn(view.total, '{n} invoice needs a look.', '{n} invoices need a look.')}</p>
+          <ul className="divide-y divide-gray-200">
             {view.stopped.map(row => (
               <li key={row.ref} className="py-3 flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm text-ink break-all">{row.ref}{row.invoice ? ` · ${row.invoice}` : ''}</div>
-                  {row.reason && <div className="text-xs text-ink/65 break-words">{row.reason}</div>}
-                  <div className="text-xs text-ink/60">{t('Tried: {n}', { n: row.attempts })} · {format.dateTime(row.at)}</div>
+                  <div className="text-sm text-gray-900 break-all">{row.ref}{row.invoice ? ` · ${row.invoice}` : ''}</div>
+                  {row.reason && <div className="text-xs text-gray-700 break-words">{row.reason}</div>}
+                  <div className="text-xs text-gray-600">{t('Tried: {n}', { n: row.attempts })} · {format.dateTime(row.at)}</div>
                 </div>
-                {row.can_retry && <button type="button" onClick={() => void act(row.ref, 'retry')} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Try again')}</button>}
-                <button type="button" onClick={() => void act(row.ref, 'settle')} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5">{t('Mark as done by hand')}</button>
+                {row.can_retry && <button type="button" onClick={() => void act(row.ref, 'retry')} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Try again')}</button>}
+                <button type="button" onClick={() => void act(row.ref, 'settle')} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Mark as done by hand')}</button>
               </li>
             ))}
           </ul>
           <Pager page={page} total={view.total} limit={view.limit} onPage={setPage} />
-          <p className="text-sm text-ink/80 mt-4">{t('Sales to consumers in other EU countries: {thisYear} this year, {lastYear} last year, against the {limit} limit.', { thisYear: money(view.eu.this_year), lastYear: money(view.eu.last_year), limit: money(view.eu.limit) })}</p>
-          <p className="text-xs text-ink/60">{t('Past the limit the buyer’s country’s VAT applies: talk to the accountant first.')}</p>
+          <p className="text-sm text-gray-800 mt-4">{t('Sales to consumers in other EU countries: {thisYear} this year, {lastYear} last year, against the {limit} limit.', { thisYear: money(view.eu.this_year), lastYear: money(view.eu.last_year), limit: money(view.eu.limit) })}</p>
+          <p className="text-xs text-gray-600">{t('Past the limit the buyer’s country’s VAT applies: talk to the accountant first.')}</p>
         </>
       )}
     </div>

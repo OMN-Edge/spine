@@ -26,7 +26,7 @@ export interface UsageRow {
   nearest: number;
 }
 
-const FAMILIES: Family[] = ['reading', 'chat', 'translation'];
+const FAMILIES: Family[] = ['reading', 'chat', 'translation', 'help', 'desk'];
 
 export async function usageReport(store: AccountsStore, month: string, now: Date = new Date()): Promise<UsageRow[]> {
   await syncFairUse(store);

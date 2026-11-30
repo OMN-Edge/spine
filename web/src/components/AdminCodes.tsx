@@ -52,16 +52,16 @@ export function CodesPanel({ codes, products, failed, onMade, onOff }: { codes: 
     const length = c.duration === 'once' ? t('First payment') : c.duration === 'forever' ? t('As long as the plan runs') : t('{n} months', { n: c.months ?? 0 });
     return c.products ? `${length}, ${c.products.map(p => NAME[p]).join(', ')}` : length;
   };
-  const field = 'w-full rounded border border-ink/20 bg-surface px-3 py-1.5 text-sm focus:border-accent';
+  const field = 'w-full rounded border border-gray-300 bg-surface px-3 py-1.5 text-sm focus:border-brand-500';
 
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Codes')}</h2>
-        <p className="mt-1 text-sm text-ink/60">{t('Discounts a person types at checkout. Made at Stripe, which applies them to the payment and the renewals they cover.')}</p>
+        <h2 className="text-lg font-semibold text-gray-900">{t('Codes')}</h2>
+        <p className="mt-1 text-sm text-gray-600">{t('Discounts a person types at checkout. Made at Stripe, which applies them to the payment and the renewals they cover.')}</p>
       </div>
 
-      <form onSubmit={make} className="space-y-4 rounded-xl border border-ink/10 bg-surface p-5">
+      <form onSubmit={make} className="space-y-4 rounded-xl border border-gray-200 bg-surface p-5">
         <h3 className="font-medium">{t('New code')}</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <label htmlFor="code-text" className="grid gap-1.5 text-sm">{t('Code')}<input id="code-text" value={code} onChange={e => setCode(e.target.value)} required placeholder="SPRING30" autoCapitalize="characters" spellCheck={false} className={field} /></label>
@@ -80,39 +80,39 @@ export function CodesPanel({ codes, products, failed, onMade, onOff }: { codes: 
               <label key={p} htmlFor={`code-p-${p}`} className="flex items-center gap-2"><input id={`code-p-${p}`} type="checkbox" checked={chosen.includes(p)} onChange={e => setChosen(c => (e.target.checked ? [...c, p] : c.filter(x => x !== p)))} />{NAME[p]}</label>
             ))}
           </div>
-          <p className="text-xs text-ink/55">{t('None ticked: everything sold.')}</p>
+          <p className="text-xs text-gray-600">{t('None ticked: everything sold.')}</p>
         </fieldset>
         <label htmlFor="code-first" className="flex items-center gap-2 text-sm"><input id="code-first" type="checkbox" checked={firstOnly} onChange={e => setFirstOnly(e.target.checked)} />{t('Only for an account’s first purchase')}</label>
-        <p className="text-xs text-ink/55">{t('100% off for the first payment gives a free year on a yearly plan: a card is still asked for, and the plan renews at its price.')}</p>
+        <p className="text-xs text-gray-600">{t('100% off for the first payment gives a free year on a yearly plan: a card is still asked for, and the plan renews at its price.')}</p>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={busy} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{busy ? t('Making…') : t('Make the code')}</button>
+          <button type="submit" disabled={busy} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{busy ? t('Making…') : t('Make the code')}</button>
           {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
         </div>
       </form>
 
       {failed && <p role="alert" className="text-sm text-red-700">{failed}</p>}
-      {codes && codes.length === 0 && <p className="text-sm text-ink/60">{t('No codes yet. The first one you make shows here, with how often it was used.')}</p>}
+      {codes && codes.length === 0 && <p className="text-sm text-gray-600">{t('No codes yet. The first one you make shows here, with how often it was used.')}</p>}
       {codes && codes.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-ink/10 bg-surface">
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-surface">
           <table className="w-full min-w-[40rem] text-sm">
-            <thead><tr className="border-b border-ink/10 text-left text-xs text-ink/60"><th className="px-4 py-2.5 font-medium">{t('Code')}</th><th className="px-4 py-2.5 font-medium">{t('Discount')}</th><th className="px-4 py-2.5 font-medium">{t('For')}</th><th className="px-4 py-2.5 font-medium">{t('Used')}</th><th className="px-4 py-2.5 font-medium">{t('Until')}</th><th className="px-4 py-2.5 font-medium">{t('First purchase only')}</th><th className="px-4 py-2.5"><span className="sr-only">{t('State')}</span></th></tr></thead>
+            <thead><tr className="border-b border-gray-200 text-left text-xs text-gray-600"><th className="px-4 py-2.5 font-medium">{t('Code')}</th><th className="px-4 py-2.5 font-medium">{t('Discount')}</th><th className="px-4 py-2.5 font-medium">{t('For')}</th><th className="px-4 py-2.5 font-medium">{t('Used')}</th><th className="px-4 py-2.5 font-medium">{t('Until')}</th><th className="px-4 py-2.5 font-medium">{t('First purchase only')}</th><th className="px-4 py-2.5"><span className="sr-only">{t('State')}</span></th></tr></thead>
             <tbody className="tabular-nums">
               {codes.map(c => {
                 const usedUp = c.maxRedemptions !== null && c.timesRedeemed >= c.maxRedemptions;
                 const ended = !!c.expiresAt && Date.parse(c.expiresAt) <= Date.now();
                 return (
-                  <tr key={c.id} className="border-b border-ink/10 last:border-0">
-                    <td className="whitespace-nowrap px-4 py-2.5"><code className="rounded bg-ink/[0.06] px-1.5 py-0.5">{c.code}</code></td>
+                  <tr key={c.id} className="border-b border-gray-200 last:border-0">
+                    <td className="whitespace-nowrap px-4 py-2.5"><code className="rounded bg-gray-100 px-1.5 py-0.5">{c.code}</code></td>
                     <td className="px-4 py-2.5">{c.percentOff}%</td>
                     <td className="px-4 py-2.5">{what(c)}</td>
                     <td className="whitespace-nowrap px-4 py-2.5">{c.maxRedemptions !== null ? t('{used} of {max}', { used: c.timesRedeemed, max: c.maxRedemptions }) : c.timesRedeemed}</td>
                     <td className="whitespace-nowrap px-4 py-2.5">{c.expiresAt ? format.date(c.expiresAt) : t('no end')}</td>
                     <td className="px-4 py-2.5">{c.firstTimeOnly ? t('Yes') : t('No')}</td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                      {!c.active ? <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-xs text-ink/60">{t('Off')}</span>
-                        : usedUp ? <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-xs text-ink/60">{t('Used up')}</span>
-                        : ended ? <span className="rounded-full bg-ink/[0.06] px-2 py-0.5 text-xs text-ink/60">{t('Ended')}</span>
-                        : <span className="inline-flex items-center gap-3"><span className="rounded-full bg-accent/10 px-2 py-0.5 text-xs text-accent">{t('On')}</span><button type="button" onClick={() => void onOff(c.id)} className="text-accent underline underline-offset-2">{t('Turn off')}</button></span>}
+                      {!c.active ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Off')}</span>
+                        : usedUp ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Used up')}</span>
+                        : ended ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Ended')}</span>
+                        : <span className="inline-flex items-center gap-3"><span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700">{t('On')}</span><button type="button" onClick={() => void onOff(c.id)} className="text-brand-700 underline underline-offset-2">{t('Turn off')}</button></span>}
                     </td>
                   </tr>
                 );

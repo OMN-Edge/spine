@@ -12,11 +12,14 @@ export const BYTES_PER_TOKEN = 4;
 /** What the response's headers are of the bytes written for it, taken off before they are counted as tokens. */
 const HEADER_BYTES = 200;
 
-export type Family = 'reading' | 'chat' | 'translation';
+export type Family = 'reading' | 'chat' | 'translation' | 'help' | 'desk';
 export const FAMILY_OF: Record<RelayTask, Family> = {
   continuation: 'reading', extraction: 'reading', page: 'reading', pageThinking: 'reading', stamps: 'reading', grouping: 'reading', summary: 'reading', linking: 'reading', embed: 'reading',
-  translation: 'translation', titles: 'translation', chat: 'chat', agent: 'chat',
+  translation: 'translation', titles: 'translation', chat: 'chat', agent: 'chat', help: 'help', desk: 'desk',
 };
+
+/** What help with using Spine cost an account in a month, as the provider counted it: held to its own ceiling (D22), never to the one reading draws on. */
+export const helpEuroKey = (month: string): string => `${month}:eur:help`;
 
 export const tokensOf = (bytes: number): number => Math.max(0, Math.round(bytes / BYTES_PER_TOKEN));
 

@@ -34,17 +34,17 @@ export default function AdminSubscriptions() {
   const state = (r: Row) => (r.provider === 'operator' ? t('Granted until {date}', { date: day(r.until) }) : `${t(STATES[r.status] ?? r.status)}${r.ends ? ` · ${t('ends then')}` : ''}`);
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Subscriptions')}</h2>
-      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
-      <p className="text-sm text-ink/60 mb-4">{paging.total === 0 ? t('No account has a subscription.') : t('{total} in all.', { total: paging.total })}</p>
+      <h2 className="text-lg font-semibold text-gray-900">{t('Subscriptions')}</h2>
+      <div className="mt-5 rounded-xl border border-gray-200 bg-surface p-5">
+      <p className="text-sm text-gray-600 mb-4">{paging.total === 0 ? t('No account has a subscription.') : t('{total} in all.', { total: paging.total })}</p>
       {rows.length > 0 && (
         <>
           <div className="hidden overflow-x-auto sm:block">
             <table className="w-full text-sm">
-              <thead className="text-left text-ink/60"><tr className="border-b border-ink/10"><th className="py-2 pr-4 font-normal">{t('Account')}</th><th className="py-2 pr-4 font-normal">{t('Plan')}</th><th className="py-2 pr-4 font-normal">{t('Billed by')}</th><th className="py-2 pr-4 font-normal">{t('State')}</th><th className="py-2 font-normal">{t('Paid until')}</th></tr></thead>
+              <thead className="text-left text-gray-600"><tr className="border-b border-gray-200"><th className="py-2 pr-4 font-normal">{t('Account')}</th><th className="py-2 pr-4 font-normal">{t('Plan')}</th><th className="py-2 pr-4 font-normal">{t('Billed by')}</th><th className="py-2 pr-4 font-normal">{t('State')}</th><th className="py-2 font-normal">{t('Paid until')}</th></tr></thead>
               <tbody>
                 {rows.map((r, i) => (
-                  <tr key={`${r.email}-${i}`} className="border-b border-ink/10 align-top last:border-0">
+                  <tr key={`${r.email}-${i}`} className="border-b border-gray-200 align-top last:border-0">
                     <td className="py-2 pr-4 break-all">{r.email ?? '—'}</td>
                     <td className="py-2 pr-4">{plan(r)}</td>
                     <td className="py-2 pr-4">{biller(r)}</td>
@@ -56,12 +56,12 @@ export default function AdminSubscriptions() {
             </table>
           </div>
           {/* A phone's width has no room for five columns: each account is two lines instead. */}
-          <ul className="divide-y divide-ink/10 sm:hidden">
+          <ul className="divide-y divide-gray-200 sm:hidden">
             {rows.map((r, i) => (
               <li key={`${r.email}-${i}`} className="py-3 text-sm">
                 <p className="break-all">{r.email ?? '—'}</p>
-                <p className="text-ink/60">{plan(r)} · {biller(r)}</p>
-                <p className="text-ink/60">{state(r)}{r.provider === 'operator' ? '' : ` · ${t('Paid until')} ${day(r.until)}`}</p>
+                <p className="text-gray-600">{plan(r)} · {biller(r)}</p>
+                <p className="text-gray-600">{state(r)}{r.provider === 'operator' ? '' : ` · ${t('Paid until')} ${day(r.until)}`}</p>
               </li>
             ))}
           </ul>

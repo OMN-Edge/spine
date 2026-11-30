@@ -4,6 +4,7 @@ import { remindCardReviews, sweepShares } from './routes/shared.js';
 import { sweepSessions } from './identity/index.js';
 import { sweepUnverified } from './identity/index.js';
 import { refreshCountryFile } from './geoip-update.js';
+import { noticeStaff } from './staff/notices.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
@@ -47,6 +48,10 @@ export const JOBS: Job[] = [
   { name: 'reading the model prices', run: () => watchPrices(getAccountsStore()) },
   // The estimated AI cost of the month against SPINE_AI_BUDGET_EUR; nothing without it.
   { name: 'watching the AI budget', run: () => watchBudget(getAccountsStore()) },
+  // What waits for the people who answer, at the start of their own day, and each hour for those who chose it (staff/notices.ts).
+  { name: 'telling the people who answer what waits', run: () => noticeStaff() },
+  // Requests closed a year ago, and the operator's log's lines older than a year (D11, D21).
+  { name: 'removing old requests and log lines', run: async () => { const s = getAccountsStore(); const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString(); return (await s.support.prune(yearAgo)) + (await s.staff.pruneLog(yearAgo)); } },
   // Where the country file is kept in the bucket, once a day; nothing anywhere else.
   { name: 'refreshing the country file', run: () => refreshCountryFile() },
 ];

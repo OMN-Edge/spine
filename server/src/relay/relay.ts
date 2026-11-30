@@ -3,7 +3,7 @@ import type { UsageRepository } from 'spine-core/store/types.js';
 import { OutputParserException } from '@langchain/core/output_parsers';
 import { mapChatMessagesToStoredMessages, mapStoredMessagesToChatMessages, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { LLM_TASKS, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
+import { isProseTask, LLM_TASKS, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
 import { LlmBlockedError } from 'spine-core/llm/types.js';
 import type { Embedder } from 'spine-core/embedding/types.js';
 import { EMBED_PATH, TASK_PATH, embedRequest, taskRequest, type StreamLine } from 'spine-core/relay/protocol.js';
@@ -181,7 +181,7 @@ export function createRelay(config: RelayConfig) {
     try { history = mapStoredMessagesToChatMessages(messages as never); } catch { reply(res, 400, 'not a request this service understands'); return false; }
 
     try {
-      if (task !== 'agent') {
+      if (!isProseTask(task)) {
         const done = holdOpen(res);
         const result = await clients[task].invoke(history, { signal: abort.signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; }, ...(max_tokens ? { maxTokens: max_tokens } : {}) } }).finally(done);
         const receipt = await receiptFor(task, req, subject, model, messages, result);
@@ -189,7 +189,7 @@ export function createRelay(config: RelayConfig) {
         log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
         return true;
       }
-      const agent = clients.agent as unknown as BaseChatModel & { bindTools?: (t: unknown[]) => BaseChatModel };
+      const agent = clients[task] as unknown as BaseChatModel & { bindTools?: (t: unknown[]) => BaseChatModel };
       const bound = tools && tools.length > 0 && agent.bindTools ? agent.bindTools(tools) : agent;
       if (!stream) {
         const done = holdOpen(res);

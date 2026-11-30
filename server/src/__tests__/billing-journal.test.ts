@@ -40,7 +40,7 @@ describe('the month’s invoices for the accountant', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, 'reader-journal@spine.test']) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     await createTestUser('reader-journal@spine.test');
     expect(await changeSeller(getAccountsStore(), SELLER, '2026-11-01T00:00:00.000Z')).toBeNull();

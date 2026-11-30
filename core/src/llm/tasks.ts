@@ -24,8 +24,14 @@ import {
  * provider is constrained with and the zod schema the interface validates against
  * cannot drift apart.
  */
-export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'titles', 'linking', 'grouping', 'summary', 'chat', 'agent'] as const;
+export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'titles', 'linking', 'grouping', 'summary', 'chat', 'agent', 'help', 'desk'] as const;
 export type LlmTask = (typeof LLM_TASKS)[number];
+/**
+ * The tasks whose client is the chat model itself, answering in prose with the tools a graph binds to it (`chat/agent.ts`): the agent, the help-only
+ * assistant and the desk's. Every adapter and the relay treat these alike; every other task is bound to its schema.
+ */
+export const PROSE_TASKS: readonly LlmTask[] = ['agent', 'help', 'desk'];
+export const isProseTask = (task: string): boolean => (PROSE_TASKS as readonly string[]).includes(task);
 
 export interface TaskSpec {
   name: LlmTask;
@@ -73,6 +79,9 @@ export const TASK_SCHEMAS = {
   chat: chatAnswerSchema,
   // The agent has no answer schema: it is the chat model itself, given tools, and it replies in prose. This only keeps the table whole.
   agent: z.object({}),
+  // The help-only assistant (every plan) and the desk's model (the drafted reply and the answerer's assistant): the chat model itself, in prose, as the agent.
+  help: z.object({}),
+  desk: z.object({}),
 } satisfies Record<LlmTask, z.ZodType>;
 
 export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
@@ -161,6 +170,21 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
       maxTokens: config.maxTokens.extraction,
       reasoning: 'default',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.agent) as Record<string, unknown>,
+    },
+    // How to use Spine, from the help texts alone (`chat/agent.ts`, `askHelp`): a step is a few sentences, so a short budget and no long thinking.
+    help: {
+      name: 'help',
+      maxTokens: config.maxTokens.continuation,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.help) as Record<string, unknown>,
+    },
+    // A reply for the person who answers support to read and send, or an answer to their question about the account (`chat/desk.ts`).
+    desk: {
+      name: 'desk',
+      // A whole reply, or a whole message translated: the reading tasks' short budget cut a translation mid-sentence.
+      maxTokens: config.maxTokens.extraction,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.desk) as Record<string, unknown>,
     },
   };
 }

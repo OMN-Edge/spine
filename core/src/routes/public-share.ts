@@ -1,3 +1,4 @@
+import { checkDeskAsk, deskAssist } from '../chat/desk.js';
 import { fileSystem } from '../files.js';
 import type { HttpApp, HttpRequest, HttpReply } from '../http.js';
 import { sharedChainOf } from '../linking/index.js';
@@ -312,6 +313,24 @@ export async function publicShareRoutes(app: HttpApp) {
       }
     },
   );
+
+  // The desk's assistant, while the person lets the one who answers read their records (T-174): run here, in the browser of the one who holds the share's key,
+  // with the share's documents as the only records it can read and the account's facts the desk sends. Only a link that allows questions (the support share does).
+  app.post<{ Params: { link: string }; Body: unknown }>('/api/share/:link/desk-assist', async (req, reply) => {
+    const ask = checkDeskAsk(req.body);
+    if (typeof ask === 'string') return reply.status(400).send({ error: ask });
+    const opened = await openLink(req, reply);
+    if (!opened) return;
+    const { link, store } = opened;
+    if (!link.allowChat || !chatEnabled()) return reply.status(404).send({ error: 'not found' });
+    try {
+      const answered = await deskAssist(ask, { owner: link.userId, docs: await store.documents.listForShare(link) });
+      return answered ? reply.header('Cache-Control', 'no-store').send(answered) : reply.status(503).send({ error: 'the assistant did not answer', code: 'unavailable' });
+    } catch (err) {
+      logger.warn('the desk’s assistant did not answer on a share', { shareLinkId: link.id, error: describeError(err) });
+      return reply.status(502).send({ error: 'the assistant did not answer' });
+    }
+  });
 
   // A page image, only for a link the owner allowed scans on, and only a page that belongs to a document in
   // that link's scope (and that the owner has not hidden). Anything else is the same 404, so the answer says

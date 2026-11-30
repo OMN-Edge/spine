@@ -35,15 +35,15 @@ export default function AdminFairUse() {
     <section>
       <details className="group">
         <summary className="cursor-pointer list-none">
-          <h2 className="inline font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Hidden ceilings')}</h2>
-          <span className="ml-3 text-sm text-accent group-open:hidden">{t('Show')}</span>
+          <h2 className="inline text-lg font-semibold text-gray-900">{t('Hidden ceilings')}</h2>
+          <span className="ml-3 text-sm text-brand-700 group-open:hidden">{t('Show')}</span>
         </summary>
-        <p className="mt-1 text-sm text-ink/60">{t('What stops an abuse of one account and that no normal use reaches. Never shown to anyone else. A change applies within half a minute, and a value that is too low blocks real people.')}</p>
+        <p className="mt-1 text-sm text-gray-600">{t('What stops an abuse of one account and that no normal use reaches. Never shown to anyone else. A change applies within half a minute, and a value that is too low blocks real people.')}</p>
         <div className="mt-5 space-y-6">
           {sections.map(sec => (
             <div key={sec.title}>
               <h3 className="mb-2 font-medium">{sec.title}</h3>
-              <ul className="divide-y divide-ink/10 rounded-xl border border-ink/10 bg-surface">
+              <ul className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-surface">
                 {sec.rows.map(r => {
                   const draft = drafts[r.path];
                   const shown = draft ?? show(r.unit, r.value);
@@ -51,17 +51,17 @@ export default function AdminFairUse() {
                   return (
                     <li key={r.path} className="grid gap-2 px-5 py-3 md:grid-cols-[1fr_auto] md:items-center">
                       <div>
-                        <p className="text-sm">{r.label} <span className="ml-1 rounded-full bg-ink/[0.06] px-2 py-0.5 text-xs text-ink/60">{r.source === 'admin' ? t('set here') : t('default')}</span></p>
+                        <p className="text-sm">{r.label} <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{r.source === 'admin' ? t('set here') : t('default')}</span></p>
                         {message?.path === r.path && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
                       </div>
                       <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); if (changed) void save(r.path, read(r.unit, shown)); }}>
                         <label className="sr-only" htmlFor={`fair-${r.path}`}>{r.label}</label>
-                        <span className="inline-flex items-center overflow-hidden rounded-full border border-ink/20 bg-surface focus-within:border-accent">
+                        <span className="inline-flex items-center overflow-hidden rounded-full border border-gray-300 bg-surface focus-within:border-brand-500">
                           <input id={`fair-${r.path}`} type="number" inputMode="decimal" min={0} step="any" value={shown} onChange={e => setDrafts(d => ({ ...d, [r.path]: e.target.value }))} className="w-28 bg-surface px-3 py-1.5 text-right outline-none" />
-                          <span className="w-10 pr-3 text-right text-sm text-ink/55">{SUFFIX[r.unit]}</span>
+                          <span className="w-10 pr-3 text-right text-sm text-gray-600">{SUFFIX[r.unit]}</span>
                         </span>
-                        <button type="submit" disabled={!changed} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90 disabled:opacity-40">{t('Save')}</button>
-                        {r.source === 'admin' && <button type="button" onClick={() => void save(r.path, null)} className="rounded px-3 py-1.5 text-sm text-ink/70 hover:bg-ink/5">{t('Reset')}</button>}
+                        <button type="submit" disabled={!changed} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Save')}</button>
+                        {r.source === 'admin' && <button type="button" onClick={() => void save(r.path, null)} className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">{t('Reset')}</button>}
                       </form>
                     </li>
                   );

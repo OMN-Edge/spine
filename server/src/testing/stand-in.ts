@@ -4,7 +4,7 @@ import { AIMessage, AIMessageChunk, type BaseMessage } from '@langchain/core/mes
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { convertToOpenAITool } from '@langchain/core/utils/function_calling';
 import { loadLlmConfig } from 'spine-core/config.js';
-import { buildTaskSpecs, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
+import { buildTaskSpecs, isProseTask, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
 import { registerLlmProvider } from 'spine-core/llm/index.js';
 import { registerEmbedder } from 'spine-core/embedding/index.js';
 
@@ -85,7 +85,7 @@ export function standInClients(results: Partial<Record<LlmTask, unknown>> = {}):
   const calls: StandInCall[] = [];
   const clients = {} as TaskClients;
   for (const task of Object.values(buildTaskSpecs(loadLlmConfig({})))) {
-    clients[task.name] = task.name === 'agent'
+    clients[task.name] = isProseTask(task.name)
       ? new StandInAgent(calls) as unknown as TaskClients['agent']
       : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' || task.name === 'titles' ? translatedWords(input) : null) ?? valueFor(task.jsonSchema); });
   }

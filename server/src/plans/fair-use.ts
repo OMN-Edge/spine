@@ -22,6 +22,8 @@ export interface MonthlyCeilings {
   linkViews: number;
   /** Bytes a month the links and the owner's own downloads send. */
   linkBytes: number;
+  /** What help with using Spine may cost an account in a month, in euros: a ceiling of its own, so asking for help never stops a document being read (D22). */
+  helpEuros: number;
 }
 export interface YearlyCeilings { messages: number; translatedPages: number; linkBytes: number }
 export interface FairUse { monthly: MonthlyCeilings; yearly: YearlyCeilings }
@@ -34,18 +36,18 @@ export interface Prices extends Price { models: Record<string, Price> }
 
 const GB = 1024 ** 3;
 const PREMIUM: FairUse = {
-  monthly: { euros: 20, linkViews: 5000, linkBytes: 50 * GB },
+  monthly: { euros: 20, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 },
   yearly: { messages: 2400, translatedPages: 3000, linkBytes: 100 * GB },
 };
 const twice = (f: FairUse): FairUse => ({
-  monthly: { euros: f.monthly.euros * 2, linkViews: f.monthly.linkViews * 2, linkBytes: f.monthly.linkBytes * 2 },
+  monthly: { euros: f.monthly.euros * 2, linkViews: f.monthly.linkViews * 2, linkBytes: f.monthly.linkBytes * 2, helpEuros: f.monthly.helpEuros * 2 },
   yearly: { messages: f.yearly.messages * 2, translatedPages: f.yearly.translatedPages * 2, linkBytes: f.yearly.linkBytes * 2 },
 });
 /** No ceiling: the trial's questions and translated pages have totals the person sees, which stop first. */
 const NONE = 1e9;
 export const DEFAULTS: Record<PlanId, FairUse> = {
   // The free plan has no questions and no translation, and its links are limited by the plan itself: only its reading costs anything, and a euro is far more than its pages do.
-  free: { monthly: { euros: 1, linkViews: 0, linkBytes: 0 }, yearly: { messages: 0, translatedPages: 0, linkBytes: 0 } },
+  free: { monthly: { euros: 1, linkViews: 0, linkBytes: 0, helpEuros: 0.5 }, yearly: { messages: 0, translatedPages: 0, linkBytes: 0 } },
   // The trial counts questions and translated pages in visible totals, so it has no yearly ceiling for them; what it may cost in a month is bounded in euros.
   trial: { monthly: { ...PREMIUM.monthly, euros: 5 }, yearly: { ...PREMIUM.yearly, messages: NONE, translatedPages: NONE } },
   // Essential asks questions but does not translate: no translated pages, and half Premium's euros.

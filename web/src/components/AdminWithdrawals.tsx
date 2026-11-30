@@ -30,18 +30,18 @@ export default function AdminWithdrawals() {
   if (rows === null && !error) return null;
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('Withdrawal requests')}</h2>
-      <div className="mt-5 rounded-xl border border-ink/10 bg-surface p-5">
+      <h2 className="text-lg font-semibold text-gray-900">{t('Withdrawal requests')}</h2>
+      <div className="mt-5 rounded-xl border border-gray-200 bg-surface p-5">
       {error && <Notice kind="error">{error}</Notice>}
-      {rows && <p className="text-sm text-ink/60 mb-3">{paging.total === 0 ? t('No one has asked to withdraw.') : tn(paging.total, '{n} request is waiting.', '{n} requests are waiting.')}</p>}
-      <ul className="divide-y divide-ink/10">
+      {rows && <p className="text-sm text-gray-600 mb-3">{paging.total === 0 ? t('No one has asked to withdraw.') : tn(paging.total, '{n} request is waiting.', '{n} requests are waiting.')}</p>}
+      <ul className="divide-y divide-gray-200">
         {rows?.map(row => {
           const amount = Number(amounts[row.id]);
           return (
             <li key={row.id} className="py-3 space-y-2">
-              <div className="text-sm text-ink break-all">{row.email ?? '—'}{row.plan ? ` · ${row.plan}${row.interval ? ` (${row.interval})` : ''}` : ''}</div>
-              <div className="text-xs text-ink/60">{t('Requested {date}', { date: format.date(row.requested_at) })}{row.first_payment ? ` · ${t('First payment {date}', { date: format.date(row.first_payment) })}` : ''}</div>
-              <div className="text-xs text-ink/80">
+              <div className="text-sm text-gray-900 break-all">{row.email ?? '—'}{row.plan ? ` · ${row.plan}${row.interval ? ` (${row.interval})` : ''}` : ''}</div>
+              <div className="text-xs text-gray-600">{t('Requested {date}', { date: format.date(row.requested_at) })}{row.first_payment ? ` · ${t('First payment {date}', { date: format.date(row.first_payment) })}` : ''}</div>
+              <div className="text-xs text-gray-800">
                 {row.used === null ? t('What was used since the purchase is not known.') : row.used.pages + row.used.questions + row.used.translated === 0
                   ? t('Nothing used since the purchase.')
                   : t('Used since the purchase: {pages} pages read, {questions} questions, {translated} pages translated.', row.used)}
@@ -51,16 +51,16 @@ export default function AdminWithdrawals() {
                 const sg = row.suggested;
                 const money = (minor: number) => format.money(minor, sg.currency);
                 return (
-                  <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-gray-900">
                     <span>{t('Suggested: pay back {amount} and keep {kept}, for {days} of {period} days.', { amount: money(sg.refundMinor), kept: money(sg.keptMinor), days: sg.days, period: sg.periodDays })}</span>
-                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, { amount: sg.refundMinor / 100 })} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Pay back the suggested amount and end the plan')}</button>}
+                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, { amount: sg.refundMinor / 100 })} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Pay back the suggested amount and end the plan')}</button>}
                   </div>
                 );
               })()}
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void decide(row.id)} className="rounded bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Refund in full and end the plan')}</button>
-                <input aria-label={t('Amount')} inputMode="decimal" placeholder={t('Amount')} value={amounts[row.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [row.id]: e.target.value }))} className="w-24 rounded border border-ink/20 bg-surface px-3 py-1.5 text-sm outline-none focus:border-accent" />
-                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, { amount })} className="rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
+                <button type="button" onClick={() => void decide(row.id)} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Refund in full and end the plan')}</button>
+                <input aria-label={t('Amount')} inputMode="decimal" placeholder={t('Amount')} value={amounts[row.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [row.id]: e.target.value }))} className="w-24 rounded border border-gray-300 bg-surface px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
+                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, { amount })} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
               </div>
             </li>
           );

@@ -68,7 +68,7 @@ describe('Spine’s own e-Factura link', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     // The seller is saved on the admin page, for e-Factura as for a service.
     expect(await changeSeller(getAccountsStore(), SELLER, T0.toISOString())).toBeNull();
@@ -483,11 +483,11 @@ describe('Spine’s own e-Factura link', () => {
       expect(url.origin + url.pathname).toBe('https://logincert.anaf.ro/anaf-oauth2/v1/authorize');
       const state = url.searchParams.get('state')!;
       const callback = (query: string) => app.inject({ method: 'GET', url: `/api/admin/efactura/callback?${query}` });
-      expect((await callback('code=x&state=guessed')).headers.location).toBe('/admin/invoices?efactura=error');
-      expect((await callback('error=access_denied')).headers.location).toBe('/admin/invoices?efactura=error');
+      expect((await callback('code=x&state=guessed')).headers.location).toBe('/admin/billing/company?efactura=error');
+      expect((await callback('error=access_denied')).headers.location).toBe('/admin/billing/company?efactura=error');
       vi.stubGlobal('fetch', vi.fn(async () => new Response(tokenAnswer(new Date(Date.now() + 90 * 86_400_000), new Date(Date.now() + 365 * 86_400_000)))));
-      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/invoices?efactura=ok');
-      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/invoices?efactura=error');
+      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/billing/company?efactura=ok');
+      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/billing/company?efactura=error');
       const status = (await app.inject({ method: 'GET', url: '/api/admin/efactura', headers: { cookie: await as(ADMIN) } })).json();
       expect(status).toMatchObject({ authorised: true, refreshDue: false });
     });

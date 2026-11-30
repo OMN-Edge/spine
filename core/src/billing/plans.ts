@@ -239,11 +239,13 @@ export const meterKey = (meter: Meter, e: Pick<Entitlements, 'aiPeriod'>, now: D
 };
 
 /** The tasks a relay runs, and the plan feature each needs (none: it is AI processing, which the allowance bounds). */
-export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'titles' | 'linking' | 'grouping' | 'summary' | 'chat' | 'agent' | 'embed';
+export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'titles' | 'linking' | 'grouping' | 'summary' | 'chat' | 'agent' | 'help' | 'desk' | 'embed';
 
 export const TASK_FEATURE: Record<RelayTask, 'translation' | 'titles' | 'chat' | 'linking' | 'related' | null> = {
   continuation: null, extraction: null, page: null, pageThinking: null, stamps: null, grouping: null, summary: null,
   translation: 'translation', titles: 'titles', chat: 'chat', agent: 'chat', linking: 'linking', embed: 'related',
+  // Help with using Spine is on every plan (D19), behind a hidden ceiling of its own; the desk's calls are for the people who hold the support key.
+  help: null, desk: null,
 };
 
 /**

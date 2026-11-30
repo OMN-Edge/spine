@@ -35,6 +35,9 @@ export const SETTINGS: readonly SettingDef[] = [
 ];
 
 export type SettingKey = (typeof SETTINGS)[number]['key'];
+
+/** Whose job a setting is: the targets and the reminders are marketing's, the AI's are the service's (the administrator's). An unknown key is the service's. */
+export const SETTING_JOB = (key: string): 'marketing' | 'service' => (key.startsWith('target.') || key.startsWith('mail.') ? 'marketing' : 'service');
 export interface SettingView extends SettingDef { value: number | null; source: 'admin' | 'environment' | 'default'; updated_at: string | null }
 
 const CACHE_MS = 30_000;

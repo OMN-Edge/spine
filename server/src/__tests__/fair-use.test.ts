@@ -58,18 +58,49 @@ describe('the hidden fair-use ceilings', () => {
   const at = (iso: string) => createRelayGate(() => store(), () => new Date(iso));
   const add = (user: string, key: string, amount: number) => store().usage.aiAdd(user, key, amount);
 
+  describe('help with using Spine, and the desk', () => {
+    it('answers help on the free plan, rests it past its own ceiling, and never lets it stop a document being read (D19, D22)', async () => {
+      const free = await account(null);
+      const month = '2026-11';
+      expect(await at('2026-11-20T10:00:00Z').admit(free.id, 'agent')).toMatchObject({ code: 'plan_required' });
+      expect(await at('2026-11-20T10:00:00Z').admit(free.id, 'help')).toBeNull();
+      // Help's cost goes to its own count, not to the one reading draws on.
+      await at('2026-11-20T10:00:00Z').settle(free.id, 'help', 4000, { usage: { inputTokens: 300_000, outputTokens: 10_000 } });
+      expect(await store().usage.aiUsed(free.id, `${month}:eur`)).toBe(0);
+      expect(await store().usage.aiUsed(free.id, `${month}:eur:help`)).toBeGreaterThan(400_000);
+      await add(free.id, `${month}:eur:help`, 200_000);
+      expect(await at('2026-11-20T10:00:00Z').admit(free.id, 'help')).toMatchObject({ code: 'help_rests' });
+      expect(await at('2026-11-20T10:00:00Z').admit(free.id, 'extraction')).toBeNull();
+      // The month turns, and it answers again.
+      expect(await at('2026-12-01T00:10:00Z').admit(free.id, 'help')).toBeNull();
+    });
+
+    it('runs the desk only for someone who holds the support key, and counts it to the service, not to them', async () => {
+      const ana = await account('premium');
+      expect(await at('2026-11-20T10:00:00Z').admit(ana.id, 'desk')).toMatchObject({ code: 'not_support' });
+      await store().staff.makeSupportKey({ id: 'desk-key-01', public_key: 'p', made_by: ana.id, made_at: '2026-11-01T00:00:00Z' }, (await store().staff.supportKey())?.id ?? null);
+      await store().staff.putHolder({ key_id: 'desk-key-01', user_id: ana.id, sealed: 's', boxed: null, given_by: ana.id, given_at: '2026-11-01T00:00:00Z' });
+      expect(await at('2026-11-20T10:00:00Z').admit(ana.id, 'desk')).toBeNull();
+      await at('2026-11-20T10:00:00Z').settle(ana.id, 'desk', 4000, { usage: { inputTokens: 1000, outputTokens: 1000 } });
+      expect(await store().usage.aiUsed(ana.id, '2026-11:eur')).toBe(0);
+      expect(await store().usage.aiUsed(ana.id, '2026-11:cost:desk')).toBeGreaterThan(0);
+    });
+  });
+
   describe('what they are, and where they are kept', () => {
     it('are the ceilings of the brief: monthly one in euros of what the AI cost and the link traffic, yearly for questions, translated pages and link traffic, and Family at twice Premium’s', () => {
       const p = fairUseOf('premium');
-      expect(p.monthly).toEqual({ euros: 20, linkViews: 5000, linkBytes: 50 * GB });
+      expect(p.monthly).toEqual({ euros: 20, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 });
       expect(p.yearly).toEqual({ messages: 2400, translatedPages: 3000, linkBytes: 100 * GB });
       const f = fairUseOf('family');
-      expect(f.monthly).toEqual({ euros: 40, linkViews: 10000, linkBytes: 100 * GB });
+      expect(f.monthly).toEqual({ euros: 40, linkViews: 10000, linkBytes: 100 * GB, helpEuros: 4 });
       expect(f.yearly).toEqual({ messages: 4800, translatedPages: 6000, linkBytes: 200 * GB });
       // Essential asks questions and does not translate, at half Premium's euros; the trial has visible totals for both and no yearly ceiling for them; the free plan's reading is a euro.
       expect(fairUseOf('essential')).toEqual({ monthly: { ...p.monthly, euros: 10 }, yearly: { ...p.yearly, translatedPages: 0 } });
       expect(fairUseOf('trial').monthly).toMatchObject({ euros: 5, linkViews: 5000 });
       expect(fairUseOf('free').monthly.euros).toBe(1);
+      // Help with using Spine has a ceiling of its own (D22): half a euro on the free plan, so it cannot take the euro reading draws on.
+      expect(fairUseOf('free').monthly.helpEuros).toBe(0.5);
       // Link opens are monthly only.
       expect(Object.keys(p.yearly)).not.toContain('linkViews');
     });
@@ -92,10 +123,10 @@ describe('the hidden fair-use ceilings', () => {
       // A value of the old kind (questions or translated pages a month, the reading multiple) is no longer one, and is left unused.
       config({ premium: { yearly: { messages: -1, translatedPages: 'many', nonsense: 4 }, monthly: { messages: 700, readingMultiple: 9, euros: 30 } } });
       expect(fairUseOf('premium').yearly).toEqual({ messages: 2400, translatedPages: 3000, linkBytes: 100 * GB });
-      expect(fairUseOf('premium').monthly).toEqual({ euros: 30, linkViews: 5000, linkBytes: 50 * GB });
+      expect(fairUseOf('premium').monthly).toEqual({ euros: 30, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 });
       process.env.SPINE_FAIR_USE_FILE = file;
       fs.writeFileSync(file, '{ not json');
-      const t = new Date(Date.now() + 5000); fs.utimesSync(file, t, t);
+      const t = new Date(Date.now() + 1000 * (++n + 5)); fs.utimesSync(file, t, t);
       expect(fairUseOf('premium').monthly.euros).toBe(20);
     });
 

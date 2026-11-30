@@ -6,7 +6,7 @@ import { acceptParts, acceptPhotoParts, AttachRefused } from '../ingestion/accep
 import { chatEnabled } from '../config.js';
 import { getStore } from '../store/index.js';
 import { MAX_MESSAGES } from '../store/types.js';
-import { askQuestion, MAX_QUESTION, MAX_TURNS, type ChatProgress, type ChatReply } from '../chat/index.js';
+import { askHelpOnly, askQuestion, MAX_QUESTION, MAX_TURNS, type ChatProgress, type ChatReply } from '../chat/index.js';
 import { checkScreen, type ScreenContext } from '../chat/screen.js';
 import type { ChatTurn } from '../llm/types.js';
 import { isSupportedLanguage } from '../languages.js';
@@ -15,9 +15,10 @@ import { helpTopic } from '../help.js';
 import { describeError } from '../failure.js';
 import { modelWait } from '../llm/availability.js';
 import { ACTIVITY_TITLE } from '../chat/notices.js';
+import { checkDeskAsk, deskAssist } from '../chat/desk.js';
 
 /** The relay's own refusals (`server/src/plans/gate.ts`): a 402 with one of these codes is the plan's words and quotes nothing; any other 402 is not passed on. */
-const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use']);
+const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use', 'help_rests']);
 const MAX_TITLE = 60;
 /** The conversation the answers about Spine go into when the person is not in one. */
 export const GUIDE_TITLE = 'Getting started';
@@ -37,6 +38,21 @@ const titleOf = (question: string) => {
  * is not theirs is a 404.
  */
 export async function chatRoutes(app: HttpApp) {
+  // The desk's model (DESIGN-10 section 2): a drafted reply, or an answer to the answerer's question, from what the desk shows and the help texts. It runs on
+  // this device through the relay's `desk` task, which only a holder of the support key may run; nothing is kept, and nothing is sent to the person.
+  app.post<{ Body: unknown }>('/api/desk-assist', { preHandler: [requireAuth] }, async (req, reply) => {
+    const ask = checkDeskAsk(req.body);
+    if (typeof ask === 'string') return reply.status(400).send({ error: ask });
+    try {
+      const answered = await deskAssist(ask);
+      return answered ? reply.header('Cache-Control', 'no-store').send(answered) : reply.status(503).send({ error: 'the assistant did not answer', code: 'unavailable' });
+    } catch (err) {
+      logger.warn('the desk’s assistant did not answer', { error: describeError(err) });
+      const code = (err as { code?: unknown }).code;
+      return reply.status(typeof (err as { status?: unknown }).status === 'number' && (err as { status: number }).status === 403 ? 403 : 502).send({ error: 'the assistant did not answer', ...(typeof code === 'string' ? { code } : {}) });
+    }
+  });
+
   app.addHook('preHandler', requireAuth);
 
   app.get('/api/chat/status', async (_req, reply) => reply.header('Cache-Control', 'no-store').send({ enabled: chatEnabled() }));
@@ -211,7 +227,7 @@ export async function chatRoutes(app: HttpApp) {
       if (typeof uploadId === 'string' && !where?.uploadId) where = { ...(where ?? { page: 'other' as const }), uploadId };
     }
 
-    type Outcome = { status: 200; body: ChatReply & { conversation: { id: string; title: string } } } | { status: number; error: string } | null;
+    type Outcome = { status: 200; body: ChatReply & { conversation: { id: string; title: string } } } | { status: number; error: string; code?: string } | null;
     const answerAndKeep = async (progress: ChatProgress): Promise<Outcome> => {
       let answered: ChatReply | null;
       try {
@@ -219,16 +235,21 @@ export async function chatRoutes(app: HttpApp) {
         // Nothing at all: no document, and no upload either (an upload being sorted has pages and no document yet, and is worth asking about).
         const nothing = !where?.uploadId && (await store.documents.listFor(req.userId, { limit: 1, offset: 0, includeHidden: true })).length === 0
           && (await store.sourceFiles.listFor(req.userId)).length === 0;
-        answered = nothing ? { answer: null, sources: [], documents: 0, empty: true } : await askQuestion(req.userId, question.trim(), history, where, progress, language);
+        // On an empty archive the help-only assistant answers (D13): the question may be about Spine itself, which a new person asks first; with no model for it, the app's own note.
+        answered = nothing
+          ? ((await askHelpOnly(question.trim(), history, where, progress, language)) ?? { answer: null, sources: [], documents: 0, empty: true })
+          : await askQuestion(req.userId, question.trim(), history, where, progress, language);
       } catch (err) {
         // The person went away: nothing to say and nothing to keep.
         if (progress.signal?.aborted) return null;
         // A model's reply can quote the records; describeError drops the quote, so the log holds no medical text.
         logger.warn('a question could not be answered', { error: describeError(err) });
         // The relay's daily allowance for the account is used up: say so, rather than that the question failed.
-        if (modelWait(err)?.reason === 'limit') return { status: 429, error: 'the daily allowance of model calls is used up; it starts again at midnight UTC' };
-        // The plan's own words (its total is used up) are the relay's and quote nothing: they reach the screen as they are.
-        if ((modelWait(err)?.reason === 'plan' || modelWait(err)?.reason === 'fair_use') && PLAN_CODES.has((err as { code?: unknown }).code as string)) return { status: 402, error: err instanceof Error ? err.message : 'the plan’s AI processing is used up' };
+        if (modelWait(err)?.reason === 'limit') return { status: 429, error: 'the daily allowance of model calls is used up; it starts again at midnight UTC', code: 'limit' };
+        // The plan's own words (its total is used up) are the relay's and quote nothing: they reach the screen as they are, with the code the panel words them by (T-165).
+        const code = (err as { code?: unknown }).code as string;
+        if ((modelWait(err)?.reason === 'plan' || modelWait(err)?.reason === 'fair_use') && PLAN_CODES.has(code)) return { status: 402, error: err instanceof Error ? err.message : 'the plan’s AI processing is used up', code };
+        if (modelWait(err)?.reason === 'unavailable') return { status: 503, error: 'the model does not answer just now', code: 'unavailable' };
         return { status: 502, error: 'could not answer just now' };
       }
       if (!answered) return { status: 502, error: 'could not answer just now' };
@@ -248,7 +269,7 @@ export async function chatRoutes(app: HttpApp) {
       await store.conversations.markRead(req.userId, conversation!.id);
       await store.conversations.append(req.userId, conversation!.id, [
         { id: uuidv4(), role: 'user', content: question.trim(), sources: [], note: null, createdAt: now },
-        { id: uuidv4(), role: 'assistant', content: answered.answer ?? '', sources: answered.sources, note: answered.empty ? 'empty' : answered.answer === null ? 'none' : null, createdAt: new Date().toISOString() },
+        { id: uuidv4(), role: 'assistant', content: answered.answer ?? '', sources: answered.sources, note: answered.empty ? 'empty' : answered.plans ? 'plans' : answered.answer === null ? 'none' : null, createdAt: new Date().toISOString() },
       ]);
       return { status: 200, body: { ...answered, conversation: { id: conversation!.id, title: conversation!.title } } };
     };
@@ -256,7 +277,7 @@ export async function chatRoutes(app: HttpApp) {
     if (stream !== true) {
       const outcome = await answerAndKeep({});
       if (!outcome) return reply.status(502).send({ error: 'could not answer just now' });
-      if ('error' in outcome) return reply.status(outcome.status).send({ error: outcome.error });
+      if ('error' in outcome) return reply.status(outcome.status).send({ error: outcome.error, ...(outcome.code ? { code: outcome.code } : {}) });
       return reply.header('Cache-Control', 'no-store').send(outcome.body);
     }
 
@@ -264,7 +285,7 @@ export async function chatRoutes(app: HttpApp) {
     return streamReply(reply, async progress => {
       const outcome = await answerAndKeep(progress);
       if (!outcome) return null;
-      return 'error' in outcome ? { type: 'error', status: outcome.status, error: outcome.error } : { type: 'done', reply: outcome.body };
+      return 'error' in outcome ? { type: 'error', status: outcome.status, error: outcome.error, ...(outcome.code ? { code: outcome.code } : {}) } : { type: 'done', reply: outcome.body };
     }, 'kept');
   });
 }

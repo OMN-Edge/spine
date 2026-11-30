@@ -76,7 +76,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     id: 'assistant',
     question: 'What can the assistant do?',
     paragraphs: [
-      'It answers questions from your own documents, with links to where each answer came from: when a test was done, how a value changed, what a letter says.',
+      'On every plan it helps you use Spine: how to add, find, check or share something, and which button to press. From Essential it also answers questions from your own documents, with links to where each answer came from: when a test was done, how a value changed, what a letter says.',
       'It can also prepare changes for you, such as a share link, a note, a correction, tags or a better grouping. Each one is shown as a card and nothing happens until you confirm it.',
       'It does not say what a result means for your health: that is a question for your doctor. Its answers are written by an AI model and can be wrong, so check what matters against the original.',
     ],
@@ -158,7 +158,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     question: 'Do I have to pay?',
     paragraphs: [
       'A new account starts with a trial of everything, for {trialMonths} months, up to the totals the Plans page shows. After it you keep the free plan, which costs nothing: your records, the timeline, search, export, the emergency card and one share link.',
-      'The free plan reads a few new pages a month and keeps one person. Questions to the assistant need Essential, translation needs Premium, and more people need the Family plan. The Plans page shows what each includes and what it costs.',
+      'The free plan reads a few new pages a month and keeps one person. The assistant helps you use Spine on every plan; its answers from your documents need Essential, translation needs Premium, and more people need the Family plan. The Plans page shows what each includes and what it costs.',
     ],
     withoutPlans: [
       'This Spine sells no plans: nothing is paid, and what it offers is there for every account.',
@@ -177,7 +177,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     id: 'contact',
     question: 'Who can I talk to?',
     paragraphs: [
-      'Write to the people who run Spine, at the address given here; it is also at the end of every email Spine sends. Say what you were trying to do and on which page. Never send your records or your password.',
+      'Press “Write to a person” under the assistant’s field: a person at Spine reads it and answers there, and a mail tells you. What you write is sealed on your device, and what page you were on goes with it, never your records. Signed out, write to the address at the end of every email Spine sends.',
       'For anything about your health or your results, talk to your doctor: the doctors named in your documents are yours, not Spine’s.',
     ],
   },

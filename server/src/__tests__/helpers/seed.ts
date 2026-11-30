@@ -178,3 +178,17 @@ export async function seedShareLink(overrides: {
   if (overrides.revoked) await store.shareLinks.revoke(userId, id);
   return id;
 }
+
+/**
+ * Gives an account jobs on the operator's side as the People page would, with two-step sign-in on (a job holds only then, D17). Call it after the
+ * account has signed in: the second step is turned on behind the session, so the sign-in itself had none.
+ */
+export async function giveJob(email: string, jobs: { support?: boolean; billing?: 'off' | 'look' | 'change'; marketing?: 'off' | 'look' | 'change' }, twoStep = true): Promise<void> {
+  const store = getAccountsStore();
+  const user = await store.users.findByEmail(email);
+  if (!user) throw new Error(`no account ${email}`);
+  const at = new Date().toISOString();
+  // The mailed code as the second step: turning it on ends no session, so the sign-in the test already made goes on.
+  if (twoStep) await store.users.setEmailSecondFactor(user.id, true);
+  await store.staff.put(user.id, { support: jobs.support ?? false, billing: jobs.billing ?? 'off', marketing: jobs.marketing ?? 'off' }, 'test', at);
+}

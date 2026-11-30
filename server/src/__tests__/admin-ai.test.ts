@@ -35,7 +35,7 @@ describe('the AI page', () => {
 
   beforeAll(async () => {
     process.env.DATA_DIR = dir;
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, 'reader-ai@spine.test']) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     await createTestUser('reader-ai@spine.test');
   });

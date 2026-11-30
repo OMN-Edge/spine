@@ -400,7 +400,7 @@ export type Proposal = { id: string } & (
   | { kind: 'update_share'; link: { id: string; label: string | null; expires_at: string }; label: { from: string | null; to: string | null } | null; expires: { from: string; to_days: number } | null; added: DocRef[]; removed: DocRef[]; total_after: number | null; calls: ProposedCall[] }
   | { kind: 'revoke_share'; link: { id: string; label: string | null; expires_at: string }; calls: ProposedCall[] }
 );
-export interface ChatReply { answer: string | null; sources: ChatSource[]; documents: number; looked?: string[]; proposals?: Proposal[]; limited?: boolean; empty?: true; conversation: { id: string; title: string } }
+export interface ChatReply { answer: string | null; sources: ChatSource[]; documents: number; looked?: string[]; proposals?: Proposal[]; limited?: boolean; empty?: true; help?: true; plans?: true; offerPerson?: true; conversation: { id: string; title: string } }
 /** What the agent is looking at while it works; the page words it. */
 export interface ChatStep { kind: 'search' | 'open' | 'series' | 'tests' | 'connections' | 'fields' | 'shares' | 'doctors' | 'uploads' | 'pages' | 'plan' | 'library' | 'help' | 'propose'; detail?: string }
 export interface ChatStreamHandlers {
@@ -448,7 +448,7 @@ export interface MatchQuestion {
 /** A file attached in the chat, as it was accepted. */
 export interface AttachedFile { name: string | null; upload_id: string | null; state: 'reading' | 'already_held' | 'skipped'; reason: string | null }
 export interface AttachmentData { files: AttachedFile[] }
-export interface StoredMessage { id: string; role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | null; created_at: string; kind: 'upload' | 'regroup' | 'attachment' | 'help' | null; data: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }
+export interface StoredMessage { id: string; role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | 'plans' | null; created_at: string; kind: 'upload' | 'regroup' | 'attachment' | 'help' | null; data: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }
 
 export type GuideKey = 'welcome' | 'tip.grouping' | 'tip.read' | 'tip.share' | 'tip.results' | 'tip.doctors' | 'tip.connections' | 'checklist';
 export interface GuideMark { shown: number; last_shown_at: string | null; done_at: string | null }
@@ -564,6 +564,39 @@ export interface SharedDocument {
 interface SharedPlace { page_id?: string; bbox_x0?: number | null; bbox_y0?: number | null; bbox_x1?: number | null; bbox_y1?: number | null }
 
 /** An error response, with the machine-readable `code` when the server sent one. */
+export type JobLevel = 'off' | 'look' | 'change';
+export interface StaffJobs { admin: boolean; support: boolean; billing: JobLevel; marketing: JobLevel; waitsForSecondFactor: boolean }
+export interface StaffNotices { days: string; from: number; to: number; mode: 'each' | 'hourly' | 'morning'; /** The languages this person reads besides their screens', a support message in one of them shown as written. */ languages?: string[] }
+export interface StaffPerson {
+  id: string; email: string; name: string | null; time_zone: string | null; admin: boolean; support: boolean; billing: JobLevel; marketing: JobLevel;
+  two_step: boolean; holds_key: boolean; key_opened: boolean; notices: StaffNotices | null;
+}
+export interface AccountView {
+  id: string; email: string; name: string | null; language: string | null; time_zone: string | null; created_at: string; approved: boolean; email_confirmed: boolean; two_step: boolean;
+  plan: { plan: string; trial: boolean; seat: string; pages: number | null } | null;
+  subscription: { plan: string; interval: string | null; status: string; until: string | null; ends: boolean; provider: string | null } | null;
+  this_month: { pages: number; questions: number }; sessions: number; last_seen: string | null; withdrawal: { requested_at: string } | null; requests: number;
+}
+export type SupportKind = 'text' | 'records_ask' | 'records_grant' | 'records_stop' | 'records_open';
+export interface SupportMessageRow { seq: number; author: 'person' | 'support'; kind: SupportKind; body: string; at: string; name: string | null }
+export interface SupportRequestRow {
+  id: string; key_id: string; state: 'waiting' | 'answered' | 'closed'; opened_at: string; last_at: string; last_from: 'person' | 'support'; closed_at: string | null;
+  person_seen_at: string | null; access: { by: string; name: string | null; link: string; until: string } | null; wrapped_user: string; answered_by: string | null; messages: SupportMessageRow[];
+}
+export interface DeskRequestRow {
+  id: string; key_id: string; state: 'waiting' | 'answered' | 'closed'; opened_at: string; last_at: string; last_from: 'person' | 'support'; closed_at: string | null;
+  user_id: string; email: string | null; name: string | null; language: string | null; wrapped_support: string; first: string | null;
+}
+export interface DeskThreadRequest {
+  id: string; key_id: string; state: 'waiting' | 'answered' | 'closed'; opened_at: string; last_at: string; last_from: 'person' | 'support'; closed_at: string | null;
+  access: { by: string; name: string | null; link: string; until: string } | null; wrapped_support: string; context: string; messages: SupportMessageRow[];
+}
+export interface DeskKeyView {
+  keys: Array<{ id: string; public_key: string; retired_at: string | null }>; current: string | null;
+  mine: Array<{ key_id: string; sealed: string | null; boxed: string | null; giver_public_key: string | null }>;
+  holders: Array<{ user_id: string; email: string | null; opened: boolean }>; own_public_key: string | null; can_make: boolean; records: boolean;
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
@@ -616,12 +649,12 @@ async function readReplyStream<T>(url: string, body: unknown, handlers: ChatStre
   let reply: T | null = null;
   const handle = (text: string) => {
     if (!text.trim()) return;
-    const event = JSON.parse(text) as { type: string; text?: string; reply?: T; status?: number; error?: string } & Partial<ChatStep>;
+    const event = JSON.parse(text) as { type: string; text?: string; reply?: T; status?: number; error?: string; code?: string } & Partial<ChatStep>;
     if (event.type === 'step' && event.kind) handlers.step({ kind: event.kind, detail: event.detail });
     else if (event.type === 'delta' && event.text) handlers.delta(event.text);
     else if (event.type === 'reset') handlers.reset();
     else if (event.type === 'done' && event.reply) reply = event.reply;
-    else if (event.type === 'error') throw new ApiError(event.error ?? 'could not answer', event.status ?? 502);
+    else if (event.type === 'error') throw new ApiError(event.error ?? 'could not answer', event.status ?? 502, event.code);
   };
   for (;;) {
     const { done, value } = await reader.read();
@@ -900,8 +933,19 @@ export const api = {
   waitlist: (email: string, source?: string) => post<{ ok: boolean }>('/api/waitlist', { email, source }),
   /** The accounts waiting for approval (SPINE_REGISTRATION=approval); only an address in SPINE_ADMIN_EMAILS is let see them. */
   admin: {
-    /** Whether this account has a place on the operator's page: an administrator, the marketing role that reads, or neither. */
-    role: () => req<{ role: 'admin' | 'reader' | null }>('/api/admin/role'),
+    /** What this account may do on the operator's side (the server's `staff/jobs.ts`): the administrator, someone with a job, or neither, and the jobs. */
+    role: () => req<{ role: 'admin' | 'staff' | null; jobs: StaffJobs }>('/api/admin/role'),
+    /** What waits for support, for Today: counts and the oldest time. */
+    today: () => req<{ jobs: StaffJobs; support: { waiting: number; answered: number; oldest_waiting_at: string | null } | null }>('/api/admin/today'),
+    /** The people who hold a job, and the administrators the settings name (the server's `routes/staff.ts`). */
+    people: () => req<{ people: StaffPerson[] }>('/api/admin/people'),
+    addPerson: (email: string, jobs: Pick<StaffJobs, 'support' | 'billing' | 'marketing'>) => post<{ person: StaffPerson }>('/api/admin/people', { email, ...jobs }),
+    setJobs: (id: string, jobs: Pick<StaffJobs, 'support' | 'billing' | 'marketing'>) => put<{ person: StaffPerson | null }>(`/api/admin/people/${encodeURIComponent(id)}`, jobs),
+    log: (page = 1) => req<Paged & { lines: Array<{ at: string; kind: string; actor: string | null; subject: string | null; detail: Record<string, unknown> | null }> }>(`/api/admin/log?page=${page}`),
+    notices: () => req<{ notices: StaffNotices; time_zone: string | null }>('/api/admin/notices'),
+    saveNotices: (n: StaffNotices) => put<{ ok: boolean }>('/api/admin/notices', n),
+    findAccounts: (q: string) => req<{ accounts: Array<{ id: string; email: string; name: string | null }> }>(`/api/admin/accounts/find?q=${encodeURIComponent(q)}`),
+    account: (id: string) => req<{ account: AccountView }>(`/api/admin/accounts/${encodeURIComponent(id)}/view`),
     /** What the operator looks at: counts and the plans accounts are on, never a person (the server's `dashboard.ts`). */
     dashboard: () => req<AdminDashboard>('/api/admin/dashboard'),
     /** The Overview's checklist (the server's `admin-checklist.ts`): the setup steps and what needs the operator now, as ids and numbers; the page holds the words. */
@@ -966,6 +1010,36 @@ export const api = {
     accounts: (page = 1) => req<Paged & { pending: Array<{ id: string; email: string; created_at: string; email_confirmed: boolean }> }>(`/api/admin/accounts?page=${page}`),
     approve: (id: string) => post<{ ok: boolean }>(`/api/admin/accounts/${encodeURIComponent(id)}/approve`, {}),
     refuse: (id: string) => post<{ ok: boolean }>(`/api/admin/accounts/${encodeURIComponent(id)}/refuse`, {}),
+  },
+  /** A person's requests for help, sealed on this device (`crypto/support.ts`); the server carries the bytes (SECURITY.md M-58). */
+  support: {
+    key: () => req<{ key: { id: string; public_key: string } | null; records: boolean }>('/api/support/key'),
+    /** Says which share holds the records opened to the one who asked, and until when (T-174); `end` takes it away. */
+    access: (id: string, link: string, until: string, by: string | null) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`, { link, until, by }),
+    endAccess: (id: string) => del<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`),
+    /** Whether someone who answers is within their hours now, and if not when the next one starts. */
+    hours: () => req<{ now: boolean; next: string | null }>('/api/support/hours'),
+    requests: () => req<{ requests: SupportRequestRow[] }>('/api/support/requests'),
+    open: (r: { id: string; key_id: string; wrapped_user: string; wrapped_support: string; context: string; body: string }) => post<{ ok: boolean; opened_at: string }>('/api/support/requests', r),
+    write: (id: string, kind: SupportKind, body: string) => post<{ seq: number; at: string }>(`/api/support/requests/${encodeURIComponent(id)}/messages`, { kind, body }),
+    seen: (id: string) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/seen`, {}),
+    remove: (id: string) => del<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}`),
+  },
+  /** The desk's model on this device (core's `chat/desk.ts`, the relay's `desk` task): a drafted reply, or an answer to the answerer's question. Nothing is kept or sent. */
+  deskAssist: (body: { mode: 'draft' | 'ask' | 'translate'; person_language: string | null; answerer_language: string; conversation: Array<{ from: 'person' | 'support'; text: string; at: string }>; account: string[]; context: string[]; question?: string; draft?: string; text?: string; to?: string; names?: string }) =>
+    post<{ answer: string | null; draft: string | null; read?: boolean; from?: string }>('/api/desk-assist', body),
+  /** The desk: the requests and one person's whole thread, opened with the support key on this device. */
+  desk: {
+    requests: (state: 'waiting' | 'answered' | 'closed', page = 1) => req<Paged & { requests: DeskRequestRow[]; counts: { waiting: number; answered: number; oldest_waiting_at: string | null } }>(`/api/desk/requests?state=${state}&page=${page}`),
+    person: (userId: string) => req<{ person: { id: string; email: string; name: string | null; language: string | null; time_zone: string | null }; requests: DeskThreadRequest[] }>(`/api/desk/people/${encodeURIComponent(userId)}`),
+    write: (id: string, kind: SupportKind, body: string) => post<{ seq: number }>(`/api/desk/requests/${encodeURIComponent(id)}/messages`, { kind, body }),
+    close: (id: string) => post<{ ok: boolean }>(`/api/desk/requests/${encodeURIComponent(id)}/close`, {}),
+    reopen: (id: string) => post<{ ok: boolean }>(`/api/desk/requests/${encodeURIComponent(id)}/reopen`, {}),
+    key: () => req<DeskKeyView>('/api/desk/key'),
+    makeKey: (k: { id: string; public_key: string; sealed: string; replacing: string | null }) => post<{ ok: boolean }>('/api/desk/key', k),
+    receiver: (userId: string) => req<{ public_key: string }>(`/api/desk/key/receiver/${encodeURIComponent(userId)}`),
+    give: (userId: string, keyId: string, boxed: string) => post<{ ok: boolean }>('/api/desk/key/holders', { user_id: userId, key_id: keyId, boxed }),
+    keep: (keyId: string, sealed: string) => post<{ ok: boolean }>('/api/desk/key/sealed', { key_id: keyId, sealed }),
   },
   /** Letting a new device in from one that is signed in (SECURITY.md M-41). The code never goes to the server. */
   enrol: {

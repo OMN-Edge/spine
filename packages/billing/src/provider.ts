@@ -186,10 +186,13 @@ export interface BillingProvider {
   saveBuyer(input: { userId: string; email: string; customerId: string | null; details: BillingDetails }): Promise<string>;
   /** The billing details held for a customer, to fill the form again; null where the provider holds none. */
   readBuyer(customerId: string): Promise<BillingDetails | null>;
-  /** Ends a subscription at once and pays back its last payment, in full or the part named: a buyer's withdrawal, decided by the operator. Done once for a key; says what was paid back. */
-  withdraw(input: { subscriptionId: string; amountMinor: number | null; key: string }): Promise<{ refundedMinor: number; currency: string }>;
-  /** What the subscription's last payment was, in the minor unit, to suggest what to pay back on a withdrawal; null where the provider cannot say (the operator pays back there from its dashboard). */
-  lastPaid(subscriptionId: string): Promise<{ amountMinor: number; currency: string } | null>;
+  /**
+   * Ends a subscription at once and pays back what was paid for it since `since` (the purchase: a change of plan in the fourteen days is a second payment of the same purchase),
+   * in full or the part named, the newest payment first; with no `since`, the last payment alone. A buyer's withdrawal, decided by the operator. Done once for a key; says what was paid back.
+   */
+  withdraw(input: { subscriptionId: string; amountMinor: number | null; key: string; since?: string | null }): Promise<{ refundedMinor: number; currency: string }>;
+  /** What was paid for the subscription since `since`, all of it, in the minor unit, and in how many payments, to suggest what to pay back on a withdrawal; null where the provider cannot say (the operator pays back there from its dashboard). */
+  paidSince(subscriptionId: string, since: string): Promise<{ amountMinor: number; currency: string; payments: number } | null>;
   /**
    * What the subscription's next payment will be, as the provider counts it today (the price it was bought at, which may no longer be the one on sale, less a discount that
    * still runs), in the minor unit, and the day it is due; null where there is none to come (it is ending) or the provider cannot say.

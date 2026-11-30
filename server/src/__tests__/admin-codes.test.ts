@@ -40,7 +40,7 @@ describe('the codes page', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, 'reader-codes@spine.test']) } });
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     await createTestUser('reader-codes@spine.test');
     await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });

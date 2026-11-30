@@ -56,6 +56,10 @@ A share is a **sealed copy**: the owner's device builds a copy that holds only w
 
 Stays visible to the operator: that a share exists, its expiry, when and from which country it was opened. Not which documents it holds: it sees only the id, meaningless to it, of a document a recipient says they opened.
 
+## Support
+
+What a person writes to support is sealed under a key of its own for the request, which their account key and the support key open (docs/crypto-design.md "Support"); the support key's private half is held by each person who answers, sealed under their own account key. The server keeps the sealed bytes, who wrote and when.
+
 ## The AI path
 
 - Every model call starts on the device: content is decrypted locally and sent over TLS to the relay, which forwards it to the provider the relay is configured with (Vertex AI at a regional EU endpoint, never the global one, in the author's deployment; Anthropic's API is the other adapter).

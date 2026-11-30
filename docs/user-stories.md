@@ -70,6 +70,13 @@ A person is often more than one profile: someone who moved as a child (P1) may n
 - **Served by:** records kept apart for each person and someone else let in (15.1, 15.2), sharing a person's records with a doctor (7.1).
 - **Missing:** nothing specific beyond the stories above; check each new screen in another person's records as well as the owner's own.
 
+### S8 — Stuck, and nobody to ask (P4, P5, P7)
+*I pressed everywhere and cannot find where to add my test results. I do not want to write an email to a company.*
+
+- **They need:** an answer in the app, in their language, and a person when the app cannot help, without explaining again what they were doing.
+- **Served by:** the assistant's help on every plan, a person one press away from the chat with the page they were on going along, the answer in the same place with a mail that says it waits (19.1–19.3); for the operator, the desk with a reply already written and the account's facts beside it, and notices only in their own hours (19.4, 19.5).
+- **Missing:** pictures and files in a conversation; a person who cannot sign in still writes to the address.
+
 ## How to use this page
 
 - A change to a screen names the profiles and stories it serves in its plan or review, and is checked against them, not only against the flow in scenarios.md.

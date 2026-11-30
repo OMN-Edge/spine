@@ -11,6 +11,8 @@ import { reminderDateRepository } from './reminder-dates.js';
 import { cookieSessionRepository, enrolmentRepository, invitationRepository, sessionRepository, usageRepository } from './small.js';
 import { userRepository } from './users.js';
 import { vaultRepository } from './vault.js';
+import { staffRepository } from './staff.js';
+import { supportRepository } from './support.js';
 
 /** Held while the schema is applied, so two instances starting together do not both run it. */
 const SCHEMA_LOCK = 7377001;
@@ -84,6 +86,8 @@ function accountsOver(q: Query, begin: Begin): Omit<AccountsStore, 'close'> {
     delegations: delegationRepository(q, begin),
     family: familyRepository(q, begin),
     reminderDates: reminderDateRepository(q, begin),
+    staff: staffRepository(q, begin),
+    support: supportRepository(q, begin),
     transaction: fn => begin((tq, nested) => fn({ ...accountsOver(tq, nested), async close() {} })),
   };
 }

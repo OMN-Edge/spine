@@ -27,7 +27,7 @@ describe('the pages of a list', () => {
     let cookie: string;
     const store = () => getAccountsStore();
     beforeAll(async () => {
-      app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+      app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
       await createTestUser(ADMIN);
       cookie = await loginAs(app, ADMIN, TEST_PASSWORD);
     });

@@ -46,6 +46,10 @@ describe('screen text', () => {
   // trust anchors, which really are the server's. The records are on the device, so a new string that says the server does something with
   // them is the fault this list exists to stop. Add a string here only after checking it against where the code runs.
   const REVIEWED = new Set<string>([
+    // Stage 10: the account's page names what the accounts database holds, which is the server's; a request to support is sealed on the device and the server carries bytes.
+    "What the server holds about this account. Its documents are on its own devices: nobody here can see them.",
+    "Sealed for Spine’s support. The server cannot read it.",
+    "It reads what the server holds about this account, and this conversation. Never a document.",
   "Switched off on this server",
   "This server does not send page images to the model, so a scan with no text layer stays empty. The operator can turn that on (see the setup guide); until then the scan itself is the only record of the page.",
   "{name} was not added: a photo can only be read by sending it to the AI model, and that is switched off on this server. A scanning app that saves a PDF works without it.",

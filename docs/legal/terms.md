@@ -22,6 +22,10 @@ Summaries, titles, extracted details, translations and answers to your questions
 
 A share link gives whoever has the whole link access to what you chose to share, until it expires or you revoke it. You decide who receives it. Someone who has already viewed shared records may have copied them; revoking a link cannot undo that.
 
+## Help from a person
+
+You can write to the people who run Spine from the app. What you write is sealed on your device for you and for them, and what came with it is listed before you send. Messages are translated by an AI model so that you and the person who answers can each read them in your own language; the original is always there to see. The person who answers can ask to read your records to help you. Nothing is shown to them unless you press "Allow for 24 hours": they can then read, and not change, the records of the person you have open, and ask the assistant about them, for 24 hours, until you press Stop, or until the request is closed or deleted, whichever comes first. They keep what they read confidential and use it only to answer you, and they give no medical opinion on it.
+
 ## What you must not do
 
 Do not upload anything you have no right to, use the service to harm or deceive anyone, try to get into other people's accounts or to disturb the service, or put in someone else's health records without their right or permission to do so.

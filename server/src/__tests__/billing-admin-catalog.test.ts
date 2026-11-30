@@ -67,7 +67,7 @@ describe('the catalog on the admin page', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     // what the operator has on sale already, as versions the catalog has sent
     await setSale({ 'premium:year': ['price_env_year', 2490], 'premium:month': ['price_env_month', 299], 'founding:year': ['price_env_founding', 1990], 'essential:year': ['price_env_ess_year', 1490], 'essential:month': ['price_env_ess_month', 199] });

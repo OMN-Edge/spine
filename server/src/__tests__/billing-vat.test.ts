@@ -8,7 +8,7 @@ import { efacturaIssuer } from 'spine-anaf/issuer.js';
 import { vatTreatment, type UblDocument } from 'spine-anaf/index.js';
 import type { InvoiceDraft } from 'spine-anaf/invoice.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { changeVat, readVat, vatOf } from '../billing/invoicing/vat.js';
 
@@ -32,9 +32,10 @@ describe('the company’s VAT', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, 'reader-vat@spine.test']) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), secondStep: false } });
     await createTestUser(ADMIN);
     await createTestUser('reader-vat@spine.test');
+    await giveJob('reader-vat@spine.test', { billing: 'look' }, false);
   });
   afterAll(async () => {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -61,7 +62,7 @@ describe('the company’s VAT', () => {
       expect(await vatOf(store())).toEqual({ registered: false, from: null, oss: false });
     });
 
-    it('are read and changed on the page: by an administrator who has just typed the password, read by the marketing role, not by anyone signed out', async () => {
+    it('are read and changed on the page: by an administrator who has just typed the password, read by billing, not by anyone signed out', async () => {
       expect((await app.inject({ method: 'GET', url: '/api/admin/vat' })).statusCode).toBe(401);
       const read = await app.inject({ method: 'GET', url: '/api/admin/vat', headers: { cookie: await as('reader-vat@spine.test') } });
       expect(read.statusCode).toBe(200);

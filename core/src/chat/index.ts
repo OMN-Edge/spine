@@ -3,7 +3,7 @@ import { getChatLlm } from '../llm/index.js';
 import { llmContextChars } from '../config.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
-import { askAgent, uncited } from './agent.js';
+import { askAgent, askHelp, uncited } from './agent.js';
 import { cardOf } from '../similarity/card.js';
 import { documentsForQuestion } from './retrieval.js';
 import { DOCUMENT_SECTIONS, describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
@@ -75,6 +75,12 @@ export interface ChatReply {
   proposals?: Proposal[];
   /** The agent could not be used (it failed), so this was answered without tools: it can read but cannot prepare a change. */
   limited?: boolean;
+  /** Answered from the help texts alone: the plan has no answers from the records, or the archive is empty (D13, D19). */
+  help?: true;
+  /** A question about the records on a plan that has no answers from them: the app offers the plans, and nothing was answered. */
+  plans?: true;
+  /** The assistant offered a person to write to: the panel puts the button under the answer (DESIGN-10 section 4). */
+  offerPerson?: true;
 }
 
 /** The conversation as the model gets it: only the last turns, text only, each cut. */
@@ -96,13 +102,14 @@ export async function askQuestion(userId: string, question: string, history: Cha
   // The agent decides what to look up; the fixed pipeline below is the fallback for a model that cannot use tools and for an agent that fails.
   // Every call of this question carries one random id, so the plan counts it as one message however many calls the assistant makes.
   const model = getChatLlm().agentModel?.(crypto.randomUUID()) ?? null;
-  // It runs on an empty archive too: the question may be about Spine itself (explain_spine), which a new person asks first.
   if (model) {
     try {
       return await askAgent(model, userId, question, trimHistory(history), screen, progress, language);
     } catch (err) {
       // The person left: nothing to answer for.
       if (progress.signal?.aborted) throw err;
+      // The plan has no answers from the records (the free plan): the help-only assistant answers instead, which every plan has (D19).
+      if (planRefused(err)) { progress.reset?.(); return askHelpOnly(question, history, screen, progress, language); }
       progress.reset?.();
       logger.warn('the chat agent failed; answering without tools', { error: describeError(err) });
       const fallback = await askWithoutTools(userId, question, history, screen, language);
@@ -110,6 +117,18 @@ export async function askQuestion(userId: string, question: string, history: Cha
     }
   }
   return askWithoutTools(userId, question, history, screen, language);
+}
+
+/** The relay said the plan does not include answers from the records: a 402 with its code, before anything was run. */
+const planRefused = (err: unknown): boolean => (err as { status?: unknown; code?: unknown } | null)?.status === 402 && (err as { code?: unknown }).code === 'plan_required';
+
+/**
+ * A question answered from the help texts alone, with no record read (D13, D19): every plan's assistant, and anyone's on an empty archive. Null where
+ * there is no model for it; a relay refusal (help's own ceiling met) is thrown for the route to say in its own words.
+ */
+export async function askHelpOnly(question: string, history: ChatTurn[], screen: ScreenContext | null, progress: ChatProgress = {}, language?: SupportedLanguage): Promise<ChatReply | null> {
+  const model = getChatLlm().helpModel?.(crypto.randomUUID()) ?? null;
+  return model ? askHelp(model, question, trimHistory(history), screen, progress, language) : null;
 }
 
 /** The fixed pipeline: our code finds the documents, the model reads what it is handed. */
