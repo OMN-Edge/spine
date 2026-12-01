@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BUBBLE_HOME, bubbleHidden, bubbleHome, movedBubble, snapBubble } from './chat-bubble';
+import fs from 'node:fs';
+import path from 'node:path';
+import { BUBBLE_HOME, bubbleHidden, bubbleHome, movedBubble, snapBubble, tuckAfter } from './chat-bubble';
 
 describe('the assistant’s button moved on a phone', () => {
   beforeEach(() => {
@@ -37,5 +39,22 @@ describe('the assistant’s button moved on a phone', () => {
     expect(bubbleHidden('/checkout')).toBe(true);
     expect(bubbleHidden('/checkout/done')).toBe(true);
     expect(bubbleHidden('/plans')).toBe(false);
+  });
+});
+
+describe('the assistant’s button while a page is read on a phone', () => {
+  it('steps aside read downwards past the top, comes back read upwards, and a small move changes nothing', () => {
+    expect(tuckAfter(0, 300)).toBe(true);
+    expect(tuckAfter(300, 200)).toBe(false);
+    expect(tuckAfter(0, 60)).toBe(false);
+    expect(tuckAfter(300, 304)).toBeNull();
+  });
+
+  it('steps aside in the demo too, whose button is its own (F-11: it sat on the timeline’s cards)', () => {
+    for (const file of ['DemoAsk.tsx', 'ChatPanel.tsx']) {
+      const source = fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');
+      expect(source, file).toContain('useTuckedWhileReading()');
+      expect(source, file).toContain('STEPPED_ASIDE');
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appWords, controlsFrom, describeControls, pickControl, quotedWords, type Seen } from './screen-controls';
+import { appWords, asksToErase, controlsFrom, controlsToShow, describeControls, pickControl, quotedWords, type Seen } from './screen-controls';
 
 /** Stage 9b's measure, as built: the screen's controls in the screens' own words, and nothing from the records ever. */
 const app = appWords({ 'Upload': 'Încarcă', 'New link': 'Link nou', 'Show documents ({n})': 'Arată documentele ({n})', 'Open the menu': 'Deschide meniul', 'Share links': 'Linkuri de partajare', 'Your name': 'Numele tău' }, false);
@@ -24,14 +24,14 @@ describe('what the assistant is told of a screen', () => {
     const told = describeControls(controlsFrom(screen, app, 844));
     expect(told).toContain('button "Deschide meniul" (top bar)');
     expect(told).toContain('heading "Linkuri de partajare" (first screen)');
-    expect(told).toContain('button "Link nou", the main button (filled) (first screen)');
+    expect(told).toContain('button "Link nou", the main button (first screen)');
     expect(told).toContain('button "Arată documentele (2)"');
     expect(told).toContain('a document card (first screen)');
     expect(told).toContain('a doctor (first screen)');
     expect(told).toContain('field "Numele tău"');
     expect(told).toContain('button "Încarcă" (screen 3, further down)');
     // Nothing from the records: a title, a person's name, a doctor. A field's value is never read.
-    expect(told).toContain('link "Link nou", the main button (filled)');
+    expect(told).toContain('link "Link nou", the main button');
     expect(told).toContain('a share link (first screen)');
     expect(told).not.toMatch(/Ecografie|Maria|Tipar|2025|Rossi/);
   });
@@ -45,4 +45,22 @@ describe('what the assistant is told of a screen', () => {
     const card = controlsFrom([seen('h2', { text: 'Link nou' }), seen('button', { text: 'Link nou' }), seen('button', { text: 'Link nou', className: 'bg-brand-600', top: 900 })], app, 844);
     expect(pickControl(card, 'link nou')).toMatchObject({ kind: 'button', main: true });
   });
+
+  it('marks a control that erases, tells it as such, and offers to show it only to a question about deleting (T-181)', () => {
+    const words = appWords({ 'Change password': 'Schimbă parola', 'Delete my documents': 'Șterge-mi documentele', 'Delete my account': 'Șterge-mi contul' }, false);
+    const account = controlsFrom([
+      seen('button', { text: 'Schimbă parola' }),
+      seen('button', { text: 'Șterge-mi documentele', className: 'text-red-600 hover:underline' }),
+      seen('button', { text: 'Șterge-mi contul', className: 'rounded bg-red-700 hover:bg-red-800' }),
+    ], words, 844);
+    expect(account.map(c => c.erases)).toEqual([false, true, true]);
+    expect(describeControls(account)).toContain('button "Șterge-mi contul", erases (red)');
+    expect(describeControls(account)).not.toContain('"Schimbă parola", erases');
+    const quoted = ['Schimbă parola', 'Șterge-mi documentele', 'Șterge-mi contul'];
+    expect(controlsToShow(account, quoted, 'ce fac eu aici?')).toEqual(['Schimbă parola']);
+    expect(controlsToShow(account, quoted, 'Cum îmi șterg contul?')).toEqual(quoted);
+    for (const q of ['How do I delete my account?', 'Comment supprimer mon compte ?', 'Wie lösche ich mein Konto?', 'remove my documents']) expect(asksToErase(q)).toBe(true);
+    for (const q of ['what am I doing here?', 'Was mache ich hier?', 'how do I change my password?']) expect(asksToErase(q)).toBe(false);
+  });
 });
+

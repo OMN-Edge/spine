@@ -159,9 +159,27 @@ describe('the invoice document', () => {
     for (const shown of ['16,52', '3,47', '19,99', 'VAT 21%', 'Spine page top-up (100 pages)']) expect(text).toContain(shown);
     expect(text).not.toContain('No VAT charged');
     expect(text).not.toContain('art. 310');
-    // The credit note of it is the same amounts, for the invoice it reverses.
+    // The credit note of it is the same amounts with the minus sign, for the invoice it reverses.
     const credit = spaced(await textOf(await renderInvoicePdf(doc({ kind: 'credit', id: 'SPN-00043', reverses: 'SPN-00042', buyer, currency: 'EUR', rate: 5, lines: [{ name: 'Spine page top-up (100 pages)', quantity: 1, netMinor: 1652, vatPercent: 21 }] }))));
-    for (const shown of ['16,52', '3,47', '19,99', 'SPN-00042']) expect(credit).toContain(shown);
+    for (const shown of ['-16,52', '-3,47', '-19,99 EUR', 'SPN-00042']) expect(credit).toContain(shown);
+  });
+
+  it('writes what a credit note takes back with the minus sign (art. 330 alin. (2)): the quantity, the amounts, the totals and the VAT in lei, and leaves an invoice and the XML as they were', async () => {
+    const buyer = { name: 'Maria Ionescu', country: 'RO', city: 'Cluj-Napoca', county: 'CJ', street: 'Strada Florilor 7' };
+    const lines = [{ name: 'Spine Premium, lunar', quantity: 1, netMinor: 1322, vatPercent: 21, discount: { netMinor: 330, code: 'TOAMNA', percent: 20 } }];
+    const reversed: UblDocument = doc({ kind: 'credit', id: 'SPN-00043', reverses: 'SPN-00042', buyer, currency: 'EUR', rate: 5, lines });
+    const credit = spaced(await textOf(await renderInvoicePdf(reversed)));
+    // The line at its list price, the discount given back beneath it, and the two adding to what is refunded: -16,52 + 3,30 = -13,22.
+    for (const shown of [' -1 ', '-16,52', '-3,47', ' 3,30 ', ' 0,69 ', '-13,22 EUR', '-2,78 EUR', '-16,00 EUR', '-13,90 lei', 'Amount due / Rest de plată: 0,00 EUR']) expect(credit).toContain(shown);
+    // The unit price is the price itself.
+    expect(credit).toMatch(/ -1 16,52 -16,52 /);
+    const invoice = spaced(await textOf(await renderInvoicePdf(doc({ buyer, currency: 'EUR', rate: 5, lines }))));
+    for (const shown of [' 1 16,52 16,52 ', '-3,30', '13,22 EUR', '16,00 EUR', '13,90 lei']) expect(invoice).toContain(shown);
+    for (const absent of ['-13,22', '-16,00', '-13,90']) expect(invoice).not.toContain(absent);
+    // To ANAF the document is a credit note by its type, with the amounts as the standard writes them.
+    const xml = buildUbl(reversed);
+    expect(xml).toContain('<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>');
+    expect(xml).not.toMatch(/>-\d/);
   });
 
   it('makes a credit note that names the invoice it reverses and says it was refunded, not paid', async () => {

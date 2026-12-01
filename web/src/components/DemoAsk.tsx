@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { STEPPED_ASIDE, useTuckedWhileReading } from './chat-bubble';
 
 /**
  * The assistant in the demo, to be seen and not used (the owner, 2026-11-27): the demo's core has no model (`core.worker.ts`, nothing leaves
@@ -31,11 +32,13 @@ export default function DemoAsk() {
   const { t } = useI18n();
   const format = useFormat();
   const [open, setOpen] = useState(false);
+  // On a phone it steps aside while the page is read downwards, as the account's button does (F-11).
+  const tucked = useTuckedWhileReading();
   if (!open) {
     return (
       <button
         type="button" onClick={() => setOpen(true)} aria-label={t('Ask your records')}
-        className="[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900"
+        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${tucked ? STEPPED_ASIDE : ''}`}
       >
         <svg viewBox="0 0 24 24" className="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" />

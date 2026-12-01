@@ -8,6 +8,10 @@ export type { Person };
 
 /** What a person is called on screen: "Me" is the name an account gives its own first records, and is shown in the reader's language; any other name is the owner's own and is shown as written. */
 export const personLabel = (name: string, t: (english: string) => string): string => (name === 'Me' ? t('Me') : name);
+/** Who keeps records someone let this account into: their name where their account has one, as the code screen named them, else their address (F-13). */
+export const keeperOf = (shared: { owner: string; ownerName?: string | null }): string => shared.ownerName || shared.owner;
+/** Who shared the records just joined, for the notice on arrival: the keeper by name where `joined` (the address the invitation came from) is theirs. */
+export const joinedFrom = (joined: string, shared: { owner: string; ownerName?: string | null }): string => (shared.owner === joined ? keeperOf(shared) : joined);
 export interface People { profiles: Person[]; current: string }
 
 /**
@@ -121,7 +125,7 @@ export async function changeProfile(id: string, change: { name?: string; born?: 
  */
 export function readingOnly(people: People | null): { name: string; owner: string } | null {
   const open = people?.profiles.find(p => p.id === people.current);
-  return open?.shared?.role === 'viewer' ? { name: open.name, owner: open.shared.owner } : null;
+  return open?.shared?.role === 'viewer' ? { name: open.name, owner: keeperOf(open.shared) } : null;
 }
 
 export function useReadingOnly(): { name: string; owner: string } | null {

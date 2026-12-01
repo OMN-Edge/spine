@@ -99,7 +99,7 @@ export function ReadingPaper() {
           <span className="basis-full text-sm font-medium text-sheet-ink/60">{t('Read from this page, in')}</span>
           {choices.map(code => (
             <button key={code} type="button" lang={code} aria-pressed={code === chosen} onClick={() => setPick({ on: screens, code })}
-              className={`rounded-sm px-2 py-1 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-stamp ${code === chosen ? 'bg-accent-stamp text-snow' : 'text-sheet-ink underline decoration-sheet-ink/30 decoration-[1.5px] underline-offset-4 hover:bg-honey/35'}`}>
+              className={`rounded-sm px-1.5 py-1 text-[0.8125rem] font-medium sm:px-2 sm:text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-stamp ${code === chosen ? 'bg-accent-stamp text-snow' : 'text-sheet-ink underline decoration-sheet-ink/30 decoration-[1.5px] underline-offset-4 hover:bg-honey/35'}`}>
               {READINGS[code].name}
             </button>
           ))}
@@ -319,6 +319,7 @@ export function WhoCanSee() {
       <Row who={t('You')}>{t('Everything, on your own device, once you have unlocked it.')}</Row>
       <Row who={t('A doctor you share with')}>{t('Only what the link shares, until it ends. No account or app needed.')}</Row>
       <Row who={t('People you let in')}>{t('The records of the person you let them into, as someone who can change them or only read them, until you end it.')}</Row>
+      <Row who={t('Spine’s support')}>{t('Only if you allow it, when they ask in a conversation you started: a copy of your records to read, for 24 hours or until you end it.')}</Row>
       <Row who={t('The AI relay')}>{t('The text of a request while it is answered. It does not store or log it.')}</Row>
       <Row who={t('The server')}>{t("Your email, the size and time of each sealed save, and your share links' dates and where they were opened. Not what your records say.")}</Row>
     </dl>

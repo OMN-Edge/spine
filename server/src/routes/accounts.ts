@@ -94,6 +94,9 @@ async function countSignup(ref: unknown): Promise<void> {
   }
 }
 
+/** A stop link this server did not sign: cut short, or not one of ours. */
+const NOT_A_STOP_LINK = { error: 'this link is incomplete', code: 'invalid_link' } as const;
+
 export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOptions = {}) {
   const registration = opts.registration ?? loadRegistrationMode();
   const instance = opts.instance ?? loadInstanceKind();
@@ -239,13 +242,15 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
   );
 
   // The link in a reminder or a trial mail: stops those, and only those (account mail is not one of them). The token is the account and a signature only this
-  // server can make, so it works signed in or not, and the answer is the same for a stale one as for a good one.
+  // server can make, so it works signed in or not. One this server did not sign (a link cut short in a mail program) is refused, so the page never says the mails
+  // stopped when nothing was done; a signed one for an account that is gone is answered as a good one.
   app.post<{ Body: { token?: unknown } }>(
     '/api/mail/unsubscribe',
     { preHandler: [perSource] },
     async (req, reply) => {
       const userId = userOfUnsubscribeToken(req.body?.token);
-      if (userId) await stopLifecycleMail(getAccountsStore(), userId);
+      if (!userId) return reply.status(400).send(NOT_A_STOP_LINK);
+      await stopLifecycleMail(getAccountsStore(), userId);
       return reply.send({ ok: true });
     },
   );
@@ -257,7 +262,8 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
     scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 1024 }, (_req, _body, done) => done(null, {}));
     scope.post<{ Params: { token: string } }>('/api/mail/unsubscribe/:token', { preHandler: [perSource] }, async (req, reply) => {
       const userId = userOfUnsubscribeToken(req.params.token);
-      if (userId) await stopLifecycleMail(getAccountsStore(), userId);
+      if (!userId) return reply.status(400).send(NOT_A_STOP_LINK);
+      await stopLifecycleMail(getAccountsStore(), userId);
       return reply.send({ ok: true });
     });
   });

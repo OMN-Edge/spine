@@ -4,7 +4,7 @@ import type { RelayTask } from 'spine-core/billing/plans.js';
 /**
  * What an account's AI use costs (SECURITY.md **M-45**), in euros, from what the provider counted: the tokens that went in (a page image included) and came out (what the
  * model thought included), each at the price of the model that was asked (`prices` in the fair-use file, the default pair for a model it does not name). The relay keeps no
- * content, so this is the one measure it has of a call, kept as numbers by the month and by kind of work (reading, chat, translation), and what the one ceiling in euros
+ * content, so this is the one measure it has of a call, kept as numbers by the month and by kind of work (`FAMILIES`), and what the one ceiling in euros
  * (`plans/gate.ts`), the operator's alerts and the usage report read. Where the provider did not say (a stand-in model, the embedder), the tokens are estimated from the bytes
  * of the request and the answer: about four bytes a token, which is near for text and far off for an image, which is why the provider's count is taken where it is given.
  */
@@ -12,11 +12,16 @@ export const BYTES_PER_TOKEN = 4;
 /** What the response's headers are of the bytes written for it, taken off before they are counted as tokens. */
 const HEADER_BYTES = 200;
 
-export type Family = 'reading' | 'chat' | 'translation' | 'help' | 'desk';
+/** The kinds of work a cost is kept by: reading an upload, sorting documents (grouping and joining them), questions, translation, help with using Spine and the desk. */
+export type Family = 'reading' | 'sorting' | 'chat' | 'translation' | 'help' | 'desk';
 export const FAMILY_OF: Record<RelayTask, Family> = {
-  continuation: 'reading', extraction: 'reading', page: 'reading', pageThinking: 'reading', stamps: 'reading', grouping: 'reading', summary: 'reading', linking: 'reading', embed: 'reading',
+  continuation: 'reading', extraction: 'reading', page: 'reading', pageThinking: 'reading', stamps: 'reading', summary: 'reading', embed: 'reading',
+  grouping: 'sorting', linking: 'sorting',
   translation: 'translation', titles: 'translation', chat: 'chat', agent: 'chat', help: 'help', desk: 'desk',
 };
+/** Every kind, and those an account's own ceiling in euros counts (help has its own, and the desk is the service's). */
+export const FAMILIES: Family[] = ['reading', 'sorting', 'chat', 'translation', 'help', 'desk'];
+export const ACCOUNT_FAMILIES: Family[] = ['reading', 'sorting', 'chat', 'translation'];
 
 /** What help with using Spine cost an account in a month, as the provider counted it: held to its own ceiling (D22), never to the one reading draws on. */
 export const helpEuroKey = (month: string): string => `${month}:eur:help`;

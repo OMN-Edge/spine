@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LastPersonError, removePerson, SelfPersonError, selfQuestion, type RemovalDeps } from './profiles';
+import { joinedFrom, LastPersonError, removePerson, SelfPersonError, selfQuestion, type RemovalDeps } from './profiles';
 import type { Person } from './core/client';
 
 /**
@@ -76,5 +76,13 @@ describe('removing a person', () => {
     const { deps, calls } = fake({ open: async () => { throw new Error('some changes are not saved yet'); } });
     await expect(removePerson('b', deps)).rejects.toThrow('not saved');
     expect(calls).toEqual([]);
+  });
+});
+
+describe('the notice on arriving in records shared with you', () => {
+  it('names the keeper by their name where the invitation came from their address, as every other line does (F-13), and by the address otherwise', () => {
+    expect(joinedFrom('ioana@example.com', { owner: 'ioana@example.com', ownerName: 'Ioana Exemplu' })).toBe('Ioana Exemplu');
+    expect(joinedFrom('ioana@example.com', { owner: 'ioana@example.com', ownerName: null })).toBe('ioana@example.com');
+    expect(joinedFrom('ioana@example.com', { owner: 'dan@example.com', ownerName: 'Dan Exemplu' })).toBe('ioana@example.com');
   });
 });

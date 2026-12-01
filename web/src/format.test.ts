@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { currencySymbol, formatMonth, startsWithCapital, formatAmount, formatBytes, formatDate, formatDateTime, formatDayMonth, formatMoney, formatNumber, formatTime } from './format';
+import { currencySymbol, formatMonth, startsWithCapital, formatAmount, formatBytes, formatDate, formatDateTime, formatDayMonth, formatMoney, formatNumber, formatTime, readNumber } from './format';
 
 /** Dates, times, money and sizes in the language of the screens (T-05), and a check that no screen writes one with the browser's own. */
 /** The spaces Intl writes between a number and its sign are not ordinary ones. */
@@ -64,6 +64,19 @@ describe('a size and a number', () => {
     expect(plain(formatBytes(640 * 1024 ** 2, 'de'))).toBe('640 MB');
     expect(plain(formatBytes(10, 'en'))).toBe('1 MB');
     expect(formatNumber(1234567, 'ro')).toBe('1.234.567');
+  });
+});
+
+describe('readNumber', () => {
+  it('reads a number back as each language writes it, and nothing else', () => {
+    for (const lang of ['en', 'ro', 'fr', 'de'] as const) {
+      for (const n of [10_000_000, 0.5, 0.24, 2400, 0]) expect(readNumber(formatNumber(n, lang), lang), `${lang} ${n}`).toBe(n);
+    }
+    expect(readNumber('0,5', 'ro')).toBe(0.5);
+    expect(readNumber('10.000.000', 'de')).toBe(10_000_000);
+    expect(readNumber('10 000 000', 'fr')).toBe(10_000_000);
+    expect(readNumber('0.5', 'en')).toBe(0.5);
+    for (const bad of ['', 'many', '-1', '1,2,3e4']) expect(readNumber(bad, 'en'), bad).toBeNaN();
   });
 });
 

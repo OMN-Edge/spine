@@ -10,6 +10,7 @@ import type {
 } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
 import { measurementKey } from '../reading-keys.js';
+import { testName } from '../../test-name.js';
 import { VISIBLE } from './visibility.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
@@ -236,19 +237,14 @@ export function measurementRepository(db: Database): MeasurementRepository {
         canonical: string; name: string; unit: string | null; value_text: string; value_num: number | null; taken_on: string | null; flag: MeasurementName['latest_flag'];
       }>;
       const byTest = new Map<string, MeasurementName>();
-      // A test is named by the name most of its values carry, not by its newest one (one paper's way of printing it); a tie goes to the newest.
-      const counts = new Map<string, Map<string, number>>();
-      for (const row of rows) { const c = counts.get(row.canonical) ?? new Map<string, number>(); c.set(row.name, (c.get(row.name) ?? 0) + 1); counts.set(row.canonical, c); }
-      const mostOf = (canonical: string, newest: string): string => {
-        let best = newest; let n = counts.get(canonical)?.get(newest) ?? 0;
-        for (const [name, k] of counts.get(canonical) ?? []) if (k > n) { best = name; n = k; }
-        return best;
-      };
+      // A test is named by the name most of its values carry (`testName`), the same on its page and a share's.
+      const names = new Map<string, string[]>();
+      for (const row of rows) names.set(row.canonical, [...(names.get(row.canonical) ?? []), row.name]);
       for (const row of rows) {
         const seen = byTest.get(row.canonical);
         byTest.set(row.canonical, {
           canonical: row.canonical,
-          name: mostOf(row.canonical, row.name),
+          name: testName(names.get(row.canonical)!),
           unit: row.unit ?? seen?.unit ?? null,
           count: (seen?.count ?? 0) + 1,
           latest_value_text: row.value_text,

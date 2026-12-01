@@ -77,8 +77,13 @@ describe('the mail about using Spine', () => {
     await sendLifecycleMail(store());
     expect(to(stops.email)).toHaveLength(0);
     expect(to(stays.email)).toHaveLength(1);
-    // A token that is not ours, or is another account’s with a changed id, is answered the same and changes nothing.
-    expect((await app.inject({ method: 'POST', url: '/api/mail/unsubscribe', payload: { token: `${stays.id}.${'0'.repeat(32)}` } })).json()).toEqual({ ok: true });
+    // A token that is not ours, or is another account’s with a changed id, is refused and changes nothing: the page says the link is incomplete, never that the mails stopped.
+    for (const token of [`${stays.id}.${'0'.repeat(32)}`, stays.id, '', undefined]) {
+      const refused = await app.inject({ method: 'POST', url: '/api/mail/unsubscribe', payload: { token } });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({ code: 'invalid_link' });
+    }
+    expect((await app.inject({ method: 'POST', url: `/api/mail/unsubscribe/${stays.id}.cut`, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: 'List-Unsubscribe=One-Click' })).statusCode).toBe(400);
     expect(userOfUnsubscribeToken(`${stays.id}.${unsubscribeToken(stops.id).split('.')[1]}`)).toBeNull();
     expect(userOfUnsubscribeToken(unsubscribeToken(stays.id))).toBe(stays.id);
     expect(userOfUnsubscribeToken(42)).toBeNull();

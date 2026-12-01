@@ -7,6 +7,8 @@ import { createTestUser } from './helpers/seed.js';
 import { topupLeft } from '../plans/addons.js';
 import { createRelayGate } from '../plans/gate.js';
 import { fairUseOf } from '../plans/fair-use.js';
+import { euroCeiling } from '../plans/ceiling.js';
+import { standingOf } from '../plans/seat.js';
 import { INSTANCE, costKey, instanceCostKey, poolCostKey } from '../plans/cost.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
@@ -195,7 +197,10 @@ describe('seats in a shared plan', () => {
       await join(payer, member);
       const gate = createRelayGate(() => store());
       const month = new Date().toISOString().slice(0, 7);
-      const ceiling = Math.round(fairUseOf('family').monthly.euros * 1e6);
+      // The household's: its base and the pool's pages (`plans/ceiling.ts`), the same whichever of its accounts asks.
+      const now = new Date();
+      const ceiling = (await euroCeiling(store(), (await standingOf(store(), member.id, now))!, member.id, fairUseOf('family'), now)).pool!;
+      expect(ceiling).toBe((await euroCeiling(store(), (await standingOf(store(), payer.id, now))!, payer.id, fairUseOf('family'), now)).pool);
       await store().usage.aiAdd(payer.id, poolCostKey(month), ceiling - 1000);
       expect(await gate.admit(member.id, 'extraction', { pages: 1 })).toBeNull();
       await store().usage.aiAdd(payer.id, poolCostKey(month), 1000);

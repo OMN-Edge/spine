@@ -8,6 +8,11 @@ const day = (now = new Date()) => now.toISOString().slice(0, 10);
 const PLACEHOLDER_MS = 3 * 24 * 3600e3;
 /** The placeholder is older than any message, so the subscription message that replaces it is never taken for a stale one. */
 const BEFORE_ANY_MESSAGE = '1970-01-01T00:00:00.000Z';
+/** Whether a row is still the one a completed purchase left: its end is the placeholder's, not a day the provider said, so no screen names it as the renewal. */
+export const awaitsProvider = (record: { updated_at: string }): boolean => record.updated_at === BEFORE_ANY_MESSAGE;
+/** When a row that still awaits the provider was written: its placeholder end, less the time it was given. Null for a row the provider has spoken of. */
+export const awaitedSince = (record: { updated_at: string; current_period_end: string | null }): number | null =>
+  awaitsProvider(record) && record.current_period_end ? Date.parse(record.current_period_end) - PLACEHOLDER_MS : null;
 
 export type Outcome = 'applied' | 'ignored' | 'unresolved';
 

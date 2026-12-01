@@ -54,7 +54,8 @@ function wordsOf(e: Seen<unknown>): string {
 
 const known = (words: string, app: AppWords) => !!words && (app.strings.has(words) || app.patterns.some(p => p.test(words)));
 
-export interface ScreenControl<E = HTMLElement> { el: E; kind: string; words: string | null; where: string; main: boolean }
+/** `erases`: drawn as a control that deletes (the app's red ones), told to the assistant as such and shown by "Show me" only when the question was about deleting. */
+export interface ScreenControl<E = HTMLElement> { el: E; kind: string; words: string | null; where: string; main: boolean; erases: boolean }
 
 const RECORD_LINKS: Array<[RegExp, string]> = [[/^\/documents\//, 'a document card'], [/^\/doctors\/./, 'a doctor'], [/^\/people\/./, 'a person'], [/^\/uploads\/./, 'an upload'], [/^\/share-links\/(?!new$)./, 'a share link']];
 
@@ -65,6 +66,7 @@ export function controlsFrom<E>(seen: Array<Seen<E>>, app: AppWords, screenHeigh
   for (const e of seen) {
     const where = e.inBar ? 'top bar' : e.top < screenHeight ? 'first screen' : `screen ${Math.floor(e.top / screenHeight) + 1}, further down`;
     const main = /\bbg-brand-600\b|\bbg-accent\b/.test(e.className);
+    const erases = /\b(?:bg|text)-red-[5-9]00\b/.test(e.className);
     const record = RECORD_LINKS.find(([re]) => e.tag === 'a' && re.test(e.href ?? ''));
     const kind = /^h[12]$/.test(e.tag) ? 'heading' : record ? record[1] : e.tag === 'a' ? 'link' : e.tag === 'button' || e.tag === 'summary' ? 'button' : e.tag === 'select' ? 'list'
       : e.type === 'checkbox' ? 'tick box' : e.type === 'file' ? 'file chooser' : 'field';
@@ -75,7 +77,7 @@ export function controlsFrom<E>(seen: Array<Seen<E>>, app: AppWords, screenHeigh
     const key = `${kind}|${said ?? ''}|${where}`;
     if (told.has(key)) continue;
     told.add(key);
-    out.push({ el: e.el, kind, words: said, where, main });
+    out.push({ el: e.el, kind, words: said, where, main, erases });
     if (out.length >= 60) break;
   }
   return out;
@@ -88,12 +90,20 @@ export function readControls(app: AppWords, root: ParentNode = document): Screen
 
 /** The controls as the assistant reads them: one a line. */
 export function describeControls(controls: Array<ScreenControl<unknown>>): string {
-  return controls.map(c => `${c.kind}${c.words ? ` "${c.words}"` : ''}${c.main ? ', the main button (filled)' : ''} (${c.where})`).join('\n').slice(0, 3000);
+  return controls.map(c => `${c.kind}${c.words ? ` "${c.words}"` : ''}${c.main ? ', the main button' : ''}${c.erases ? ', erases (red)' : ''} (${c.where})`).join('\n').slice(0, 3000);
 }
 
 /** The control on the screen now that has these words, for "Show me"; null when none is in view of the page. */
 export function findControl(words: string, app: AppWords): HTMLElement | null {
   return pickControl(readControls(app), words)?.el ?? null;
+}
+
+/** Whether a question is about deleting or removing something, in the screens' languages: only then is a control that erases worth showing. */
+export const asksToErase = (question: string): boolean => /(delet|remov|erase|șter|ster[gs]|elimin|supprim|effac|lösch|losch|entfern|borr|cancell|annull)/iu.test(question);
+
+/** Of the controls an answer quotes, those to offer "Show me" for: on the screen now, and one that erases only when the question was about deleting. */
+export function controlsToShow<E>(controls: Array<ScreenControl<E>>, quoted: string[], question: string): string[] {
+  return quoted.filter(words => { const c = pickControl(controls, words); return !!c && (!c.erases || asksToErase(question)); });
 }
 
 /** Of the controls with these words, the one to show: something to press before a heading of the same words, the main button before the rest. */

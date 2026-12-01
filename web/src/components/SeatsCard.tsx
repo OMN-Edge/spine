@@ -109,12 +109,13 @@ export default function SeatsCard() {
                     <span className="min-w-0">{m.name && <span className="block">{m.name}</span>}<span className={`block break-all ${m.name ? 'text-xs text-gray-500' : ''}`}>{m.email}</span><span className="block text-xs text-gray-500">{day(m.joined_at)}</span></span>
                     {asking !== m.id && <button onClick={() => setAsking(m.id)} className="shrink-0 text-xs text-brand-600 hover:underline">{t('Remove')}</button>}
                   </div>
+                  {/* The same shape as giving up a seat: ending someone's plan is a sentence and a full button, not a link beside a link (F-20). */}
                   {asking === m.id && (
-                    <p className="mt-2 text-xs text-gray-600">
-                      {t('Their records stay with them.')}{' '}
-                      <button disabled={busy} onClick={() => void run(async () => { await api.family.remove(m.id); setAsking(null); })} className="underline">{t('Yes, remove')}</button>{' '}
-                      <button onClick={() => setAsking(null)} className="underline">{t('No')}</button>
-                    </p>
+                    <div className="mt-2 space-y-2 text-sm">
+                      <p className="text-gray-700">{t('Their records stay with them.')}</p>
+                      <button disabled={busy} onClick={() => void run(async () => { await api.family.remove(m.id); setAsking(null); })} className={secondaryButtonClass}>{t('Yes, remove')}</button>
+                      <button onClick={() => setAsking(null)} className="ml-3 underline">{t('No')}</button>
+                    </div>
                   )}
                 </li>
               ))}

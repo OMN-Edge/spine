@@ -83,8 +83,8 @@ export default function ProfileAccess({ person }: { person: Person }) {
 
   return (
     <div className="text-sm">
-      {/* "Me" is what an account calls its own first records. */}
-      <h3 className="font-medium text-gray-800">{name === 'Me' ? t('Who else can open your records') : t('Who else can open {name}’s records', { name })}</h3>
+      {/* "Me" is what an account calls its own first records; the person marked as the account's own is "your records" too, whatever its name. */}
+      <h3 className="font-medium text-gray-800">{name === 'Me' || person.self ? t('Who else can open your records') : t('Who else can open {name}’s records', { name })}</h3>
       {mine.length === 0 && waiting.length === 0 && <p className="text-gray-500 mt-1">{t('No one else.')}</p>}
       <ul className="mt-1 divide-y divide-gray-100">
         {mine.map(g => VaultSession.needsConfirmation(g) ? (

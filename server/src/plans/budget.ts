@@ -1,7 +1,7 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { logger } from 'spine-core/logger.js';
 import { alertJob } from '../staff/notices.js';
-import { costKey, type Family } from './cost.js';
+import { FAMILIES, costKey } from './cost.js';
 import { settingOf } from '../operator-settings.js';
 
 /**
@@ -12,7 +12,6 @@ import { settingOf } from '../operator-settings.js';
  * counted by the day under its name and said only when no day of the month has it.
  */
 const STEPS = [50, 80, 100] as const;
-const FAMILIES: Family[] = ['reading', 'chat', 'translation', 'help', 'desk'];
 
 /** The estimated AI cost of the whole instance in a month, in euros. */
 export async function monthlyCost(store: AccountsStore, month: string): Promise<number> {

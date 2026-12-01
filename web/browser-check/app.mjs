@@ -1333,7 +1333,9 @@ try {
     check(await waitFor('Add a person'), 'and from it the page of people');
     await (await p.evaluateHandle(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => !a.innerText.includes('Open now')))).asElement().click();
     await waitFor('← People', 10000);
-    await click('Open Jane Example’s records');
+    // The account's own person is "You" on its page, whose button speaks of your records (F-12).
+    check(await p.evaluate(() => document.querySelector('h1')?.innerText.includes('You')), 'your own person is marked You on its page');
+    await click('Open your records');
     check(await waitFor('Radiografie pulmonară', 30000), "the first person's records are back, as they were");
 
     // A person can be deleted, with everything kept for them: the name is typed to confirm, the password is asked for if it was not typed lately, and the others stay.
@@ -1530,17 +1532,18 @@ try {
       await confirmWhoJoined(q, qWait, 'check@example.com');
       // Accepting reloads the keys and the page of people is drawn again; the message that it worked has to survive that, so it is looked for often.
       let sawNotice = false; let listed = false;
-      for (let t = 0; t < 40000 && !(listed && sawNotice); t += 40) { const now = await qText(); sawNotice ||= now.includes('the records check@example.com shared with you. Switch between people') || now.includes('’s records, shared by check@example.com. Switch between people'); listed = now.includes('Kept by check@example.com'); await wait(40); }
+      for (let t = 0; t < 40000 && !(listed && sawNotice); t += 40) { const now = await qText(); sawNotice ||= now.includes('the records Jane Example shared with you. Switch between people') || now.includes('’s records, shared by Jane Example. Switch between people'); listed = now.includes('Kept by Jane Example'); await wait(40); }
       check(listed, 'accepting the invitation works');
       check(sawNotice, 'and the page says whose records are open now, and where to switch');
-      check(/Kept by check@example\.com, you can read them/.test(await qText()), 'the person is listed as kept by the owner, as someone the guest can only read');
+      // The keeper by the name their account has, as the code screen named them, not by the address (F-13).
+      check(/Kept by Jane Example, you can read them/.test(await qText()), 'the person is listed as kept by the owner, by name, as someone the guest can only read');
       // Leaving shared records is asked once, on the person's page: a tap that ends the access until the owner invites again must not happen by mistake.
-      await q.evaluate(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.includes('Kept by check@example.com'))?.click());
+      await q.evaluate(() => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.includes('Kept by Jane Example'))?.click());
       await qWait('← People', 10000);
       await qClick('Leave these records');
-      check(await qWait('Leave these records?', 5000) && (await qText()).includes('Kept by check@example.com'), 'Leave asks before it ends the access, which is still there');
+      check(await qWait('Leave these records?', 5000) && (await qText()).includes('Kept by Jane Example'), 'Leave asks before it ends the access, which is still there');
       await qClick('Cancel');
-      check(!(await qText()).includes('Leave these records?') && (await qText()).includes('Kept by check@example.com'), 'and cancelling leaves it as it was');
+      check(!(await qText()).includes('Leave these records?') && (await qText()).includes('Kept by Jane Example'), 'and cancelling leaves it as it was');
       // Spent: the same code does not work a second time, typed by hand.
       await q.evaluate(() => document.querySelector('a[href="/profiles"]')?.click());
       await qWait('Have a code from someone?', 10000);
@@ -1557,7 +1560,7 @@ try {
       { const seen = await qWait('Radiografie pulmonară', 60000); check(seen, "the shared person's records, the owner's, are what is open"); if (!seen) console.log('     the guest sees:', (await qText()).replace(/\s+/g, ' ').slice(0, 500)); }
       // Someone who can only read is told so, and is offered nothing that would change the records: no Upload, no Share, no Remove tag; nothing
       // is sent, so the page never says changes are not saved (T-90).
-      check(await qWait('You are reading', 20000) && (await qText()).includes('check@example.com keeps them'), 'the reader is told whose records they read and who keeps them');
+      check(await qWait('You are reading', 20000) && (await qText()).includes('Jane Example keeps them'), 'the reader is told whose records they read and who keeps them');
       check(await q.evaluate(() => !document.querySelector('nav a[href="/upload"]') && !document.querySelector('nav a[href="/share"]') && !document.querySelector('nav a[href="/scan"]')), 'a reader is offered no Upload, Share or Take a photo in the menu');
       await q.evaluate(async () => { // the Library is under More in the top bar
         if (!document.querySelector('a[href="/library"]')) { document.querySelector('nav button[aria-haspopup=menu]:not([title]):not([aria-label])')?.click(); await new Promise(r => setTimeout(r, 100)); }
@@ -1624,7 +1627,7 @@ try {
       check(await qWait('invites you into your own records', 20000), 'the invitation says it is to their own records');
       await qClick('Accept');
       await confirmWhoJoined(q, qWait, 'check@example.com');
-      check(await qWait('Your own records, kept by check@example.com', 40000), 'accepting lists them as their own records, kept by the parent');
+      check(await qWait('Your own records, kept by Jane Example', 40000), 'accepting lists them as their own records, kept by the parent');
       check(await qWait('You are now in Alex Example’s records', 60000), 'and opens them');
       const names = async () => q.evaluate(() => [...document.querySelectorAll('li')].map(l => l.innerText.split('\n')[0].trim()).filter(Boolean));
       let only = false;
@@ -1637,7 +1640,7 @@ try {
       await qClick('Yes, they are mine now');
       for (let t = 0; t < 6000; t += 250) { if (await q.$('[role=dialog] input[type=password]')) { await q.type('[role=dialog] input[type=password]', TEEN_MASTER); await q.keyboard.press('Enter'); break; } await wait(250); }
       check(await qWait('These records are yours now', 60000), 'taking them over works, and the page says what happens to the people who looked after them');
-      check(!(await qText()).includes('kept by check@example.com'), 'they are listed as their own records now, not as shared');
+      check(!(await qText()).includes('kept by Jane Example'), 'they are listed as their own records now, not as shared');
       await wait(3000);
       check(!(await qText()).includes('These records are older than the last time'), 'taking them over raises no alarm of an earlier state: the new account counts its own (T-91)');
       check(/check@example\.com · can change them · paused/.test(await qText()), 'the parent who kept them is listed, paused, with the choice to let them back in');

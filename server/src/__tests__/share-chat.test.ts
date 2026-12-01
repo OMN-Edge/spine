@@ -254,3 +254,26 @@ describe('what a recipient’s search shows', () => {
     expect(out).not.toMatch(/Linked:|asked for/);
   });
 });
+
+describe('the desk’s assistant on a share (the support share, while the person allows it)', () => {
+  const desk = (shareId: string, body: unknown) => app.inject({ method: 'POST', url: `/api/share/${shareId}/desk-assist`, payload: body as Record<string, unknown> });
+  const asked = { mode: 'ask', question: 'What did the last result say?', conversation: [{ from: 'person', text: 'Can you look at my last result?', at: '2026-11-30T10:00:00Z' }], account: ['plan: premium'], context: [] };
+
+  it('answers from the link’s documents only, and refuses a link that does not allow questions, one that does not exist and a request that is not one', async () => {
+    const shared = await doc('Thyroid panel', 'TSH within range');
+    const hidden = await doc('Knee MRI', 'A torn meniscus');
+    model = new ScriptedModel([{ tools: [{ name: 'search_documents', args: { query: 'result' } }] }, { say: 'The thyroid panel was within range [D1].' }]);
+    resetChatLlm({ agentModel: () => model, deskModel: () => model, answerQuestion: async () => null } as unknown as ChatLlm);
+    const { id: shareId } = await link([shared.id]);
+    const res = await desk(shareId, asked);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(everything(model)).toContain('Thyroid panel');
+    expect(everything(model)).not.toContain('Knee MRI');
+    expect(everything(model)).not.toContain(hidden.id);
+    expect((await desk(shareId, { mode: 'nothing' })).statusCode).toBe(400);
+    // A link that is not one is answered as a link that has ended.
+    expect((await desk('no-such-link-0000', asked)).statusCode).toBe(410);
+    const { id: quiet } = await link([shared.id], { allow_chat: false });
+    expect((await desk(quiet, asked)).statusCode).toBe(404);
+  });
+});

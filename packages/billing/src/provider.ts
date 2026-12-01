@@ -198,6 +198,11 @@ export interface BillingProvider {
    * still runs), in the minor unit, and the day it is due; null where there is none to come (it is ending) or the provider cannot say.
    */
   nextPayment(subscriptionId: string): Promise<{ amountMinor: number; currency: string; at: string | null } | null>;
+  /**
+   * The subscription as the provider holds it now, as its message would say it (a `subscription` event dated when it was read), for a message that has not come: applied
+   * like one (`events.ts`), it replaces what is older and an older message that comes after it is ignored. Null where the provider has no such subscription.
+   */
+  readSubscription(subscriptionId: string): Promise<ProviderEvent | null>;
   /** Charges the subscription's payment that failed again, now, to the payment method it has (a buyer who changed the card need not wait for the provider's next try). Made once for `key`. */
   retryPayment(subscriptionId: string, key: string): Promise<RetryOutcome>;
   /** What the provider says about one price the operator named (`catalog.ts` keeps it for a while and checks the set). */

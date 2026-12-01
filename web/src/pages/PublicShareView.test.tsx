@@ -37,6 +37,13 @@ describe('a share link whose owner’s plan has used up the month', () => {
     expect(render()).toContain('incomplete or damaged');
   });
 
+  it('says whose page it is, and what to do, with the language to read it in, where a link no longer opens (F-31)', () => {
+    access.state = 'gone';
+    const page = render();
+    expect(page).toContain('Spine');
+    expect(page).toContain('Ask the person who sent it');
+  });
+
   it('says in the reader’s words, not the server’s, why the list cannot be read (T-62)', () => {
     const t = (x: string) => x;
     expect(readerFailure({ status: 410, message: 'link is not usable' }, t)).toBe('There is nothing in this link to read. Ask the person who sent it.');

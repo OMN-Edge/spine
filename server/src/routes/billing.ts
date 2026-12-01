@@ -6,8 +6,9 @@ import { COUNTS, FOUNDING_LIMIT, PAST_DUE_GRACE_DAYS, isUpgrade, linkKey, meterK
 import { loadBillingConfig } from '../billing/config.js';
 import { loadPrices } from '../billing/catalog.js';
 import { renewalOf } from '../billing/renewal.js';
+import { awaitingWord, confirmSubscription } from '../billing/confirm.js';
 import { billingProvider, MANAGE_ACTIONS, type Buyer, type ManageAction } from '../billing/provider.js';
-import { applyProviderEvent, type Outcome } from 'spine-billing/events.js';
+import { applyProviderEvent, awaitsProvider, type Outcome } from 'spine-billing/events.js';
 import { plansFor } from '../plans/mapping.js';
 import { withCatalog, type Priced } from '../plans/products.js';
 import { vaultBytesFor, liveSharesFor } from '../plans/entitlements.js';
@@ -85,7 +86,9 @@ export async function billingRoutes(app: FastifyInstance) {
     const held = await getAccountsStore().billing.foundingHeld();
     // Who sells: the operator, and the page says in whose name (the same name as the footer's company line).
     const seller = { seller: 'operator' as const, seller_name: (await currentOperator())?.name ?? null };
-    return reply.header('Cache-Control', 'public, max-age=60').send({ enabled: true, prices: await loadPrices(config), essential: !!config.essential, family: !!config.family, founding_left: Math.max(0, FOUNDING_LIMIT - held), ...seller });
+    // `on_sale`: whether the catalog has sent Premium and the founding price; without them no amount is ever shown, and the page says nothing is on sale rather than "try again".
+    const onSale = !!(config.prices.year && config.prices.month && config.prices.founding);
+    return reply.header('Cache-Control', 'public, max-age=60').send({ enabled: true, on_sale: onSale, prices: onSale ? await loadPrices(config) : null, essential: !!config.essential, family: !!config.family, founding_left: Math.max(0, FOUNDING_LIMIT - held), ...seller });
   });
 
   // The signed-in account's plan, what it has used and what it can change.
@@ -96,7 +99,9 @@ export async function billingRoutes(app: FastifyInstance) {
     const user = await store.users.findById(req.userId);
     if (!user) return reply.status(401).send({ error: 'not authenticated' });
     const now = new Date();
-    const sub = await store.billing.get(req.userId);
+    let sub = await store.billing.get(req.userId);
+    // A purchase whose subscription message has not come half a minute on: the provider is asked for it, so the plan's renewal is the provider's day (`billing/confirm.ts`).
+    if (sub && awaitingWord(config, sub, now.getTime()) === 'purchase' && (await confirmSubscription(config, sub, now.getTime())) === 'applied') sub = await store.billing.get(req.userId);
     // A seat in another's plan has that plan, and its allowances are the plan's, counted in a pool under the account that pays, with each account
     // held to a cap of its own (SECURITY.md M-52).
     const standing = (await standingOf(store, req.userId, now))!;
@@ -135,7 +140,8 @@ export async function billingRoutes(app: FastifyInstance) {
       pooled ? store.family.pool(standing.holder, now.toISOString()) : Promise.resolve(null),
       linkUse('views'), linkUse('egress'),
     ]);
-    // What the next payment will be, as the provider says it (`billing/renewal.ts`): the page names the sum beside the day.
+    // What the next payment will be, as the provider says it (`billing/renewal.ts`): the page names the sum beside the day. The day is the provider's too: until its
+    // subscription message has replaced the end a purchase was given for the meantime (`awaitsProvider`), none is said.
     const renewal = sub && subscriptionEntitles(sub, now) ? await renewalOf(config, sub) : null;
     return reply.header('Cache-Control', 'no-store').send({
       enabled: true,
@@ -143,7 +149,7 @@ export async function billingRoutes(app: FastifyInstance) {
       seat: standing.seat,
       trial_ends_at: e.plan === 'trial' ? trialEnd(user) : null,
       subscription: sub && subscriptionEntitles(sub, now)
-        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? sub.current_period_end : null, renews_at: sub.cancel_scheduled ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
+        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? sub.current_period_end : null, renews_at: sub.cancel_scheduled || awaitsProvider(sub) ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
         : null,
       can_manage: !!sub?.customer_id && sub.provider === config.provider,
       // A plan paused by the payment provider after its payment failed at every retry: nothing is given until it is paid, and paying resumes it.

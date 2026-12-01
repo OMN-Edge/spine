@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { groupForReview, reviewRow } from './review-queue';
 import { listTitle } from './titles';
@@ -30,5 +32,13 @@ describe('the review queue', () => {
     expect(listTitle('REȚETĂ MEDICALĂ', 'ro')).toBe('Rețetă medicală');
     expect(listTitle('RMN')).toBe('RMN');
     expect(listTitle('Bilet de externare')).toBe('Bilet de externare');
+  });
+});
+
+describe('the review queue’s titles', () => {
+  it('are translated as the queue is shown, and the queue says so while they are, as the timeline does (F-19)', () => {
+    const page = fs.readFileSync(path.join(import.meta.dirname, 'pages/ReviewQueue.tsx'), 'utf8');
+    expect(page).toMatch(/useListTitles\(docs\.map\(d => d\.id\)\)/);
+    expect(page).toContain('<ListTranslationNote translating={translating} stopped={stopped}');
   });
 });

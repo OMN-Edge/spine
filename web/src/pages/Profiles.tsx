@@ -3,7 +3,8 @@ import { visitorCode } from 'spine-core/share-code';
 import { sodium, toB64 } from '../crypto/sodium';
 import { Link } from 'react-router-dom';
 import { device } from '../core/client';
-import { openPerson, personLabel, useProfiles } from '../profiles';
+import { joinedFrom, keeperOf, openPerson, personLabel, useProfiles } from '../profiles';
+import { YouMark } from '../components/YouMark';
 import SelfQuestion from '../components/SelfQuestion';
 import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, type FamilyView } from '../api';
@@ -230,7 +231,7 @@ export default function Profiles() {
           <p className="mt-2 font-mono text-lg tracking-widest text-gray-900" data-testid="grant-own-code">{w.code}</p>
         </section>
       ))}
-      {joined && current?.shared && <Notice kind="ok">{current.name === joined ? t('You are now in the records {owner} shared with you. Switch between people from the menu at the top of the page.', { owner: joined }) : t('You are now in {name}’s records, shared by {owner}. Switch between people from the menu at the top of the page.', { name: current.name, owner: joined })}</Notice>}
+      {joined && current?.shared && <Notice kind="ok">{current.name === joined ? t('You are now in the records {owner} shared with you. Switch between people from the menu at the top of the page.', { owner: joinedFrom(joined, current.shared) }) : t('You are now in {name}’s records, shared by {owner}. Switch between people from the menu at the top of the page.', { name: current.name, owner: joinedFrom(joined, current.shared) })}</Notice>}
 
       {confirming.map(g => {
         const person = people.profiles.find(x => x.id === g.profile_id);
@@ -248,13 +249,13 @@ export default function Profiles() {
             <Link to={`/people/${encodeURIComponent(p.id)}`} className="flex items-center justify-between gap-3 p-4 hover:bg-gray-50">
               <span className="min-w-0">
                 <span className="text-gray-900">
-                  {personLabel(p.name, t)}{p.kind === 'child' && p.shared?.role !== 'self' && <span className="ml-2 text-xs text-gray-500 whitespace-nowrap">{ageLine(p.born)}</span>}
+                  {personLabel(p.name, t)}{p.self && <YouMark />}{p.kind === 'child' && p.shared?.role !== 'self' && <span className="ml-2 text-xs text-gray-500 whitespace-nowrap">{ageLine(p.born)}</span>}
                   {p.id === people.current && <span className="ml-2 text-xs text-green-700 whitespace-nowrap">{t('Open now')}</span>}
                 </span>
                 <span className="block text-sm text-gray-500 break-words">
                   {p.shared
-                    ? (p.shared.role === 'self' ? t('Your own records, kept by {owner}', { owner: p.shared.owner })
-                      : p.shared.role === 'guardian' ? t('Kept by {owner}, you can change them', { owner: p.shared.owner }) : t('Kept by {owner}, you can read them', { owner: p.shared.owner }))
+                    ? (p.shared.role === 'self' ? t('Your own records, kept by {owner}', { owner: keeperOf(p.shared) })
+                      : p.shared.role === 'guardian' ? t('Kept by {owner}, you can change them', { owner: keeperOf(p.shared) }) : t('Kept by {owner}, you can read them', { owner: keeperOf(p.shared) }))
                     : p.kind === 'child' && isAdult(p.born) ? t('Old enough to keep these themselves') : who(p.id)}
                 </span>
               </span>

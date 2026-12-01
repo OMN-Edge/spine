@@ -58,6 +58,13 @@ describe('a tag every account starts with', () => {
     expect(shown).not.toContain('medication');
   });
 
+  it('heads the library’s rows with a capital, the tags in use before a starter tag no document has (F-24)', async () => {
+    const { tagRows } = await import('./pages/Library');
+    const rows = tagRows([{ id: 1, name: 'allergy', document_count: 0 }, { id: 2, name: 'kidney stones', document_count: 3 }, { id: 3, name: 'cardiology', document_count: 2 }], english => english, text => text, n => String(n));
+    expect(rows.map(r => r.label)).toEqual(['Cardiology', 'Kidney stones', 'Allergy']);
+    expect(rows.map(r => r.name)).toEqual(['cardiology', 'kidney stones', 'allergy']);
+  });
+
   it('is named in words where two documents are said to share it', () => {
     expect(text(renderToStaticMarkup(<LinkWhyLine why={{ tags: ['follow-up-needed', 'tiroidă'] } as never} />))).toBe('same tags: Follow-up needed, tiroidă');
   });

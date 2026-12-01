@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { device, UnsavedChangesError } from '../core/client';
-import { changeProfile, LastPersonError, openPerson, personLabel, removePerson, SelfPersonError, useProfiles } from '../profiles';
+import { changeProfile, keeperOf, LastPersonError, openPerson, personLabel, removePerson, SelfPersonError, useProfiles } from '../profiles';
 import { askForPassword } from '../reauth';
 import { buttonClass, inputClass, Notice } from '../components/AuthCard';
 import { DateInput } from '../components/DateInput';
 import ProfileAccess from '../components/ProfileAccess';
+import { YouMark } from '../components/YouMark';
 import { vaultState } from '../crypto/vault-state';
 import { recentlyTookOver, rememberTookOver } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
@@ -110,12 +111,12 @@ export default function Person() {
   return (
     <div className="max-w-md mx-auto">
       <p className="mb-4 text-sm"><Link to="/profiles" className="text-brand-600 hover:underline">← {t('People')}</Link></p>
-      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{label}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{label}{p.self && <YouMark />}</h1>
       <p className="mt-1 text-sm text-gray-500">
         {p.shared
           ? (p.shared.role === 'self'
-            ? t('Your own records, kept by {owner}', { owner: p.shared.owner })
-            : p.shared.role === 'guardian' ? t('Kept by {owner}, you can change them', { owner: p.shared.owner }) : t('Kept by {owner}, you can read them', { owner: p.shared.owner }))
+            ? t('Your own records, kept by {owner}', { owner: keeperOf(p.shared) })
+            : p.shared.role === 'guardian' ? t('Kept by {owner}, you can change them', { owner: keeperOf(p.shared) }) : t('Kept by {owner}, you can read them', { owner: keeperOf(p.shared) }))
           : p.kind === 'child' ? (age === null ? t('child') : tn(age, 'child, {n} year old', 'child, {n} years old')) : null}
       </p>
 
@@ -123,7 +124,7 @@ export default function Person() {
       <div className="mt-5">
         {p.id === people.current
           ? <p className="text-sm text-green-700">{t('Open now')}</p>
-          : <button type="button" disabled={busy} onClick={() => void open()} className={outlined}>{t('Open {name}’s records', { name: label })}</button>}
+          : <button type="button" disabled={busy} onClick={() => void open()} className={outlined}>{p.self ? t('Open your records') : t('Open {name}’s records', { name: label })}</button>}
       </div>
       {unsaved && (
         <Notice kind="error">
@@ -135,7 +136,7 @@ export default function Person() {
       {p.shared?.role === 'self' && isAdult(p.born) && (
         <section className="mt-6 rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-900">
           <p className="font-medium">{t('You are 18: these records can be yours.')}</p>
-          <p className="mt-1">{t('Taking them over moves them into your own account, under a new key that only your account opens. {owner} is paused until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: p.shared.owner })}</p>
+          <p className="mt-1">{t('Taking them over moves them into your own account, under a new key that only your account opens. {owner} is paused until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: keeperOf(p.shared) })}</p>
           {taking
             ? <span className="mt-3 flex flex-wrap items-center gap-4">
                 <button disabled={busy} className="rounded bg-brand-600 px-3 py-1.5 text-white" onClick={() => void takeOver()}>{t('Yes, they are mine now')}</button>
@@ -182,7 +183,7 @@ export default function Person() {
         <section className="mt-8 text-sm">
           {leaving ? (
             <div role="alertdialog" aria-label={t('Leave these records?')} className="rounded-lg bg-red-50 px-3 py-2 text-red-900">
-              <p>{t('Leave these records? You will not be able to open them until {owner} invites you again.', { owner: p.shared.owner })}</p>
+              <p>{t('Leave these records? You will not be able to open them until {owner} invites you again.', { owner: keeperOf(p.shared) })}</p>
               <span className="mt-2 flex gap-4">
                 <button disabled={busy} onClick={() => void leave()} className="font-medium text-red-700 hover:underline">{t('Yes, leave')}</button>
                 <button disabled={busy} onClick={() => setLeaving(false)} className="text-gray-600 hover:underline">{t('Cancel')}</button>

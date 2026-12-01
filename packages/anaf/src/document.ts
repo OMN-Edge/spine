@@ -9,7 +9,9 @@ import { listNetOf, noteOf, totalsOf, type UblDocument } from './ubl.js';
  * language where the buyer's is English. The values are never translated. It names nothing of Spine's (S15): the brand's name, site and mark are given by the caller.
  * What it shows is what the law asks of an invoice (Codul fiscal art. 319 alin. (20)) as far as it applies to a sale like this one: the number in a series and the
  * date, the seller's name, address and tax id, the buyer's name and address (and tax id for a company), what was sold with the amount before VAT, the VAT rate and the
- * VAT, in lei too where the invoice is in another currency, and for a credit note the invoice it reverses. A discount is shown apart from the price (lit. i) of that
+ * VAT, in lei too where the invoice is in another currency, and for a credit note the invoice it reverses. A credit note's quantity and amounts carry the minus sign (art. 330
+ * alin. (2): a correcting invoice has its values "cu semnul minus"), so the page reads as the account's list does; the XML is a credit note by its type, with the amounts as the
+ * standard writes them (`ubl.ts`). A discount is shown apart from the price (lit. i) of that
  * paragraph: a reduction that is not in the unit price is on the invoice): the line carries the list price, and the discount is a row of its own beneath it, named, in the
  * document's colour, so the amounts of the two add to what was charged. The one sentence the document carries, the mention for no VAT, is in Romanian on a page with Romanian
  * beneath and in English on any other (alin. (36): an invoice may be in another language).
@@ -86,6 +88,8 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
   const two = language === 'en' ? null : LABELS[language];
   const color = options.brand?.color ?? '#0f766e';
   const credit = doc.kind === 'credit';
+  // What a credit note takes back is written with the minus sign: the quantity, each amount and the totals. The unit price is the price, on either.
+  const sign = credit ? -1 : 1;
   const t = totalsOf(doc);
   const s = doc.seller;
   const b = doc.buyer;
@@ -208,10 +212,10 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
     const listVat = discount ? Math.round((list * line.vatPercent) / 100) : vat;
     pdf.font('b').fontSize(9).fillColor(INK).text(line.name, cols[0]!.x, y, { width: cols[0]!.w });
     pdf.font('r').fontSize(9).fillColor(INK);
-    pdf.text(String(line.quantity), cols[1]!.x, y, { width: cols[1]!.w, align: 'right', lineBreak: false });
+    pdf.text(String(sign * line.quantity), cols[1]!.x, y, { width: cols[1]!.w, align: 'right', lineBreak: false });
     pdf.text(amount(Math.round(list / line.quantity)), cols[2]!.x, y, { width: cols[2]!.w, align: 'right', lineBreak: false });
-    pdf.text(amount(list), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
-    pdf.text(amount(listVat), cols[4]!.x, y, { width: cols[4]!.w, align: 'right', lineBreak: false });
+    pdf.text(amount(sign * list), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
+    pdf.text(amount(sign * listVat), cols[4]!.x, y, { width: cols[4]!.w, align: 'right', lineBreak: false });
     y += Math.max(pdf.heightOfString(line.name, { width: cols[0]!.w }), 12) + 2;
     // Beneath the name: the plan it was moved from, and the days it pays for.
     const beneath = [
@@ -229,8 +233,8 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
       pdf.font('b').fontSize(9).fillColor(color).text(named(one), cols[0]!.x + 8, y, { width: cols[2]!.x + cols[2]!.w - cols[0]!.x - 8, lineBreak: false });
       if (two) pdf.font('r').fontSize(7.5).fillColor(color).text(named(two), cols[0]!.x + 8, y + 11, { width: cols[2]!.x + cols[2]!.w - cols[0]!.x - 8, lineBreak: false });
       pdf.font('b').fontSize(9).fillColor(color);
-      pdf.text(amount(-discount.netMinor), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
-      pdf.text(amount(vat - listVat), cols[4]!.x, y, { width: cols[4]!.w - 8, align: 'right', lineBreak: false });
+      pdf.text(amount(sign * -discount.netMinor), cols[3]!.x, y, { width: cols[3]!.w, align: 'right', lineBreak: false });
+      pdf.text(amount(sign * (vat - listVat)), cols[4]!.x, y, { width: cols[4]!.w - 8, align: 'right', lineBreak: false });
       y += (two ? 30 : 20) + 6;
     }
     pdf.moveTo(X, y - 6).lineTo(X + W, y - 6).lineWidth(0.4).strokeColor(RULE).stroke();
@@ -246,11 +250,11 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
     pdf.font(strong ? 'b' : 'r').fontSize(strong ? 11 : 9).fillColor(INK).text(`${value} ${doc.currency}`, tx + 100, y, { width: 130, align: 'right', lineBreak: false });
     y += (two ? 26 : 16) + (strong ? 4 : 0);
   };
-  row('subtotal', one.subtotal, amount(t.netMinor));
-  for (const g of t.groups) row(g.percent === null ? 'noVat' : 'vat', g.percent === null ? one.noVat : `${one.vat} ${g.percent}%`, amount(g.vatMinor));
+  row('subtotal', one.subtotal, amount(sign * t.netMinor));
+  for (const g of t.groups) row(g.percent === null ? 'noVat' : 'vat', g.percent === null ? one.noVat : `${one.vat} ${g.percent}%`, amount(sign * g.vatMinor));
   pdf.moveTo(tx, y - 4).lineTo(X + W, y - 4).lineWidth(0.8).strokeColor(INK).stroke();
   y += 4;
-  row('total', one.total, amount(t.grossMinor), true);
+  row('total', one.total, amount(sign * t.grossMinor), true);
   if (doc.paid) {
     pdf.roundedRect(tx, y - 2, 230, two ? 46 : 32, 4).fill(TINT);
     const key = credit ? 'refunded' : 'paid';
@@ -265,7 +269,7 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
     const rate = doc.rate.toFixed(4).replace('.', ',');
     pdf.font('r').fontSize(7.5).fillColor(MUTED);
     pdf.text(`${both('rate')} ${day(doc.issueDate)}: 1 ${doc.currency} = ${rate} lei`, X, y, { width: W, align: 'right', lineBreak: false });
-    pdf.text(`${both('vatLei')}: ${amount(Math.round(t.vatMinor * doc.rate))} lei`, X, y + 11, { width: W, align: 'right', lineBreak: false });
+    pdf.text(`${both('vatLei')}: ${amount(sign * Math.round(t.vatMinor * doc.rate))} lei`, X, y + 11, { width: W, align: 'right', lineBreak: false });
     y += 28;
   }
   if (credit && doc.reverses) {

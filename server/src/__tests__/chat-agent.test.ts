@@ -7,7 +7,7 @@ import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser, seedDocument } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 import { resetChatLlm, type ChatLlm } from 'spine-core/llm/index.js';
-import { TOOL_KINDS, splitCitations, toKnownSections, withoutBareLabels } from 'spine-core/chat/agent.js';
+import { NEEDS_PLAN, TOOL_KINDS, splitCitations, toKnownSections, withoutBareLabels } from 'spine-core/chat/agent.js';
 import { checkScreen } from 'spine-core/chat/screen.js';
 
 /**
@@ -326,6 +326,18 @@ describe('fallbacks and switches', () => {
     resetChatLlm(llmWith(model));
     expect((await ask({ question: 'how do I start?' })).json()).toMatchObject({ answer: null, sources: [], empty: true });
     expect(model.seen).toHaveLength(0);
+  });
+
+  it('answers a question about the records on an empty archive with the note that there is nothing yet, never with the plans (T-180)', async () => {
+    const helper = new ScriptedModel([{ say: NEEDS_PLAN }]);
+    resetChatLlm({ ...llmWith(null), helpModel: () => helper } as unknown as ChatLlm);
+    const reply = (await ask({ question: 'what did my last blood test say?' })).json();
+    expect(helper.seen.length).toBeGreaterThan(0);
+    expect(reply).toMatchObject({ answer: null, empty: true });
+    expect(reply.plans).toBeUndefined();
+    // A question about Spine itself is still answered by the help.
+    resetChatLlm({ ...llmWith(null), helpModel: () => new ScriptedModel([{ say: 'Press Add documents at the top.' }]) } as unknown as ChatLlm);
+    expect((await ask({ question: 'how do I add a file?' })).json().answer).toBe('Press Add documents at the top.');
   });
 });
 

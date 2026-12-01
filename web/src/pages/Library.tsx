@@ -15,6 +15,17 @@ type Tab = 'tags' | 'providers' | 'tests';
  * tests behind the trends. Extraction names things as it reads them, so the same thing can arrive spelled several ways;
  * this is where the person tidies that. Doctors have their own page.
  */
+/**
+ * The library's rows of tags: the tags in use first, by name, and a starter tag no document has yet below them. Each starts with a capital here, as the
+ * starter tags' names do, so the list does not mix "Cardiology" with "kidney stones" (F-24); the tag itself is kept, and shown elsewhere, as written.
+ */
+export function tagRows(tags: Array<{ id: number; name: string; document_count: number }>, t: (english: string) => string, term: (text: string) => string, docs: (n: number) => string) {
+  const capital = (name: string) => name.charAt(0).toLocaleUpperCase() + name.slice(1);
+  return tags.map(x => ({ key: String(x.id), name: x.name, label: capital(tagName(x.name, t, term)), used: x.document_count > 0, count: docs(x.document_count) }))
+    .sort((a, b) => (a.used === b.used ? a.label.localeCompare(b.label) : a.used ? -1 : 1))
+    .map(({ used: _used, ...row }) => row);
+}
+
 export default function Library() {
   // Let in to read only: the lists are for finding, with nothing to rename or remove.
   const reading = useReadingOnly() !== null;
@@ -56,7 +67,7 @@ export default function Library() {
 
       {tab === 'tags' && (tags === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
         <ManageList readOnly={reading}
-          items={tags.map(x => ({ key: String(x.id), name: x.name, label: tagName(x.name, t, wording.tag), count: docs(x.document_count) })).sort((a, b) => a.label.localeCompare(b.label))}
+          items={tagRows(tags, t, wording.tag, docs)}
           filterLabel={t('Filter tags…')} empty={t('No tags yet. They are added as documents are read.')} removeLabel={t('Remove tag')}
           removeWarning={item => t('Remove the tag "{name}" from every document? The documents stay. Share links that use this tag will share nothing.', { name: item.label ?? item.name })}
           onRename={async (item, name) => {

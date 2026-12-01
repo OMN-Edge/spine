@@ -112,6 +112,10 @@ export default function PlanCard() {
   // The trial's own totals, each as a share used: the plans are offered late in the trial or when one is nearly used (`plan-offer.ts`).
   const shares_ = [r && r.allowance !== null && r.allowance > 0 ? r.used / r.allowance : 0, chat ? chat.used / chat.allowance! : 0, translation ? translation.used / translation.allowance! : 0];
   const offer = wantsToBuy(useLocation().search) || offerPlans({ plan, trialEndsAt: billing.trial_ends_at, used: plan === 'trial' ? shares_ : [] });
+  // A subscription the provider bills, with no day said for its end or its renewal: the server has the purchase and not yet the provider's word of the subscription.
+  const renewalUnknown = !!sub && sub.provider !== 'operator' && !sub.ends_at && !sub.renews_at;
+  // A withdrawal asked for ends the plan: nothing renews, and there is nothing to change, cancel or add to. What it means is said where the renewal was.
+  const withdrawn = !!billing.withdrawal?.requested;
   if (asking) {
     return (
       <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
@@ -125,17 +129,18 @@ export default function PlanCard() {
       <h2 className="font-medium text-gray-900 mb-1">{t('Your plan')}: {name}{plan === 'trial' && billing.trial_ends_at && `, ${tn(trialDaysLeft(billing.trial_ends_at), '{n} day left', '{n} days left')}`}</h2>
       {plan === 'trial' && billing.trial_ends_at && <p className="text-sm text-gray-500 mb-3">{t('Everything is included until {when}, up to the totals below. After that you are on the free plan unless you choose a paid one: your archive stays visible and you can export it.', { when: day(billing.trial_ends_at) })}</p>}
       {plan === 'free' && <p className="text-sm text-gray-500 mb-3">{t('The free plan keeps your records, the timeline, search, export, the emergency card and one share link. Questions, connections and approving visitors are part of Essential and Premium, and translation of Premium.')}</p>}
-      {/* A payment that is failing is not a renewal to come: the day is not said above the sentence that says so. */}
-      {sub && (!failing || sub.founding) && (
+      {/* A payment that is failing is not a renewal to come: the day is not said above the sentence that says so. Nor is a day the provider has not said yet (the minute after a purchase). */}
+      {withdrawn && <p className="text-sm text-gray-700 mb-3">{t('You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.')}</p>}
+      {sub && !withdrawn && (!(failing || renewalUnknown) || sub.founding) && (
         <p className="text-sm text-gray-500 mb-3">
           {sub.provider === 'operator'
             ? t('Granted to your account until {when}.', { when: day(sub.ends_at ?? '') })
             : sub.ends_at
               ? t('Your subscription ends on {when}; you keep {plan} until then.', { when: day(sub.ends_at), plan: name })
-              : failing ? null
+              : failing || !sub.renews_at ? null
               : typeof sub.renews_minor === 'number' && sub.currency
-                ? t('Renews on {when} at {amount}.', { when: sub.renews_at ? day(sub.renews_at) : '', amount: format.money(sub.renews_minor, sub.currency) })
-                : t('Renews on {when}.', { when: sub.renews_at ? day(sub.renews_at) : '' })}
+                ? t('Renews on {when} at {amount}.', { when: day(sub.renews_at), amount: format.money(sub.renews_minor, sub.currency) })
+                : t('Renews on {when}.', { when: day(sub.renews_at) })}
           {sub.founding && ` ${t('Founding member price, kept for as long as you stay subscribed.')}`}
         </p>
       )}
@@ -191,7 +196,7 @@ export default function PlanCard() {
       <ArchiveProgress />
 
       {error && <Notice kind="error">{error}</Notice>}
-      {billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (reading.nearly || billing.addons.page_topup.pages_left > 0) && (
+      {!withdrawn && billing.addons?.page_topup.buyable && prices?.addons?.page_topup !== undefined && (reading.nearly || billing.addons.page_topup.pages_left > 0) && (
         <div className="space-y-1 mb-3">
           <p className="text-sm text-gray-700">{t('Running out of pages? A top-up adds 100 pages that do not expire with the month. A bigger plan gives more pages every month, for less each.')}</p>
           <Link to="/checkout?addon=page_topup" className={`${buttonClass} inline-block text-center`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
@@ -210,18 +215,18 @@ export default function PlanCard() {
           {/* A payment that did not go through comes first: the card is changed on the provider's page. */}
           {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>}
           {sub?.status === 'past_due' && retried !== 'paid' && <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>}
-          {paid && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Change plan')}</Link>}
+          {paid && !withdrawn && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Change plan')}</Link>}
           {/* A plan that was cancelled and has not ended yet is kept on the provider's page, where the renewal is put back. */}
-          {paid && billing.seat !== 'member' && sub?.provider === 'stripe' && !!sub.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Keep {plan}', { plan: name })}</button>}
+          {paid && !withdrawn && billing.seat !== 'member' && sub?.provider === 'stripe' && !!sub.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Keep {plan}', { plan: name })}</button>}
           {/* An ending plan is not changed; the plans are still there to read, and to choose from when it ends. */}
-          {paid && billing.seat !== 'member' && !!sub?.ends_at && <Link to="/plans" className="text-brand-600 hover:underline">{t('See all plans')}</Link>}
+          {paid && !withdrawn && billing.seat !== 'member' && !!sub?.ends_at && <Link to="/plans" className="text-brand-600 hover:underline">{t('See all plans')}</Link>}
           {/* Cancelling is done on the provider's page, opened on that step; its message to the server is what marks the plan as ending. */}
-          {cancellable && <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
+          {cancellable && !withdrawn && <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>}
           {billing.billing_details && <button disabled={busy} onClick={() => void changeDetails()} className="text-brand-600 hover:underline">{t('Change billing details')}</button>}
           <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="text-brand-600 hover:underline">{t('Card and payments')}</button>
         </div>
       )}
-      {billing.can_manage && cancellable && sub?.renews_at && <p className="text-xs text-gray-500 mt-2">{t('Cancelling stops the renewal: you keep {plan} until {when}.', { plan: name, when: day(sub.renews_at) })}</p>}
+      {billing.can_manage && cancellable && !withdrawn && sub?.renews_at && <p className="text-xs text-gray-500 mt-2">{t('Cancelling stops the renewal: you keep {plan} until {when}.', { plan: name, when: day(sub.renews_at) })}</p>}
       {/* Withdrawing is the other way out, for fourteen days: it asks for the money back, so it is said apart from cancelling. */}
       {billing.can_manage && billing.withdrawal?.allowed && (
         <p className="text-xs text-gray-500 mt-1">
@@ -229,7 +234,6 @@ export default function PlanCard() {
           <button disabled={busy} onClick={() => setWithdrawing(true)} className="text-brand-600 hover:underline">{t('Withdraw from this purchase')}</button>
         </p>
       )}
-      {billing.withdrawal?.requested && <p className="text-sm text-gray-700 mt-3">{t('You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.')}</p>}
       {withdrawing && (
         <div className="mt-3 border border-gray-200 rounded-lg p-3 space-y-2">
           <p className="text-sm text-gray-700">{t('You can withdraw from this purchase within 14 days of buying it, with no reason given. Your plan ends, and within 14 days we pay back what you paid less the days that have passed, to the way you paid. We confirm by email at once.')}</p>

@@ -4,6 +4,7 @@ import { api, type Document, type UploadSummary } from '../api';
 import { groupForReview, reviewRow } from '../review-queue';
 import { useListTitles } from '../useListTitles';
 import SpineLog from '../components/SpineLog';
+import ListTranslationNote from '../components/ListTranslationNote';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useScreen } from '../components/ChatProvider';
@@ -17,7 +18,8 @@ export default function ReviewQueue() {
   const [docs, setDocs] = useState<Document[]>([]);
   const [uploads, setUploads] = useState<UploadSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const { titleOf } = useListTitles(docs.map(d => d.id), false);
+  // The queue is the first list a person reads after adding, and what they came to: its titles are translated into the screen's language as it is shown (F-19).
+  const { titleOf, translating, stopped } = useListTitles(docs.map(d => d.id));
   // The groups whose every document is listed; the others show their first few and how many more.
   const [whole, setWhole] = useState<string[]>([]);
 
@@ -43,6 +45,8 @@ export default function ReviewQueue() {
           ? t('Compare each with its pages, correct what is wrong, mark it reviewed.')
           : t('Documents you have not marked reviewed yet. Open one, compare what was read with its pages, correct what is wrong, and mark it reviewed.')}
       </p>
+      {/* Titles still in the papers' language say they are being translated, as the timeline's do (seen re-rendering F-19: Romanian titles on an English screen for some seconds, with no word why). */}
+      <ListTranslationNote translating={translating} stopped={stopped} className="-mt-3 mb-4" />
 
       {docs.some(d => (d.to_check ?? 0) > 0) && (
         <p className="mb-6"><Link to="/review/fields" className="inline-block rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Check the {n} values read with low confidence', { n: docs.reduce((n, d) => n + (d.to_check ?? 0), 0) })}</Link></p>

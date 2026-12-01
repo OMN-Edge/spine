@@ -95,12 +95,14 @@ describeLive('asking the assistant how Spine works', () => {
   });
 
   it('asked where to press, names a control the screen has, in its words, and says it in a few lines', async () => {
-    const controls = 'heading "Linkuri de partajare" (first screen)\nlink "Link nou", the main button (filled) (first screen)\nbutton "Descarcă documente ca fișiere" (first screen)\nbutton "Deschide meniul" (top bar)';
+    const controls = 'heading "Linkuri de partajare" (first screen)\nlink "Link nou", the main button (first screen)\nbutton "Descarcă documente ca fișiere" (first screen)\nbutton "Deschide meniul" (top bar)';
     const answer = (await ask(w, 'doctorul vrea sa vada analizele mele, unde apas?', ro('share', controls))).answer ?? '';
     expect(answer).toMatch(/[„"“]Link nou[”"]/);
     const quoted = [...answer.matchAll(/[„“"«]\s?([^„“”"«»\n]{2,60}?)\s?[”"»“]/g)].map(m => m[1].trim());
     const onScreen = [...controls.matchAll(/"([^"]+)"/g)].map(m => m[1]);
     for (const q of quoted) expect(onScreen, `quoted "${q}"`).toContain(q);
     expect(words(answer)).toBeLessThan(120);
+    // Where it is, in plain words: not the list's own description of it (F-27).
+    expect(answer).not.toMatch(/\bplin\b|primul ecran|filled|first screen/i);
   });
 });

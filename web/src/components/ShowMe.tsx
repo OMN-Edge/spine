@@ -1,17 +1,18 @@
 import { useLocation } from 'react-router-dom';
 import { screenWords, useI18n } from '../i18n';
-import { findControl, quotedWords, showControl } from '../screen-controls';
+import { controlsToShow, findControl, quotedWords, readControls, showControl } from '../screen-controls';
 
 /**
  * Under an answer that names something to press: "Show me „Link nou”", for each control it quotes that is on the screen now (two at most). Pressed,
  * the control is brought into view and marked as with a highlighter; on a phone, where the chat covers the page, the chat first goes back to its
- * bubble (`onLeave`), so the person sees the mark and the button together.
+ * bubble (`onLeave`), so the person sees the mark and the button together. A control that erases is offered only when the question was about deleting.
  */
-export default function ShowMe({ answer, onLeave }: { answer: string; onLeave: () => boolean }) {
+export default function ShowMe({ answer, question = '', onLeave }: { answer: string; question?: string; onLeave: () => boolean }) {
   const { t, lang } = useI18n();
   useLocation(); // drawn again on another page, where other controls are
   const app = screenWords(lang);
-  const found = quotedWords(answer).filter(words => findControl(words, app)).slice(0, 2);
+  // A button that erases is shown only to someone who asked about deleting (T-181).
+  const found = controlsToShow(readControls(app), quotedWords(answer), question).slice(0, 2);
   if (found.length === 0) return null;
   const show = (words: string) => {
     const left = onLeave();

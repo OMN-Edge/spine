@@ -96,6 +96,20 @@ describe('the page after paying', () => {
     expect(page).not.toContain('is active');
   });
 
+  it('names no renewal until the server has the day from the provider, and goes on asking for it only then', async () => {
+    const { renewalAwaited } = await import('./CheckoutDone');
+    const unsaid = premium({ subscription: { status: 'active', interval: 'month', founding: false, ends_at: null, renews_at: null, renews_minor: 499, currency: 'EUR', provider: 'stripe' } });
+    const page = text(await draw({ billing: unsaid, invoice: INVOICE }));
+    expect(page).toContain('Premium is active.');
+    expect(page).not.toContain('Renews on');
+    expect(renewalAwaited('plan', unsaid)).toBe(true);
+    // Known, ending, not a plan, or not here yet: there is nothing to ask again for.
+    expect(renewalAwaited('plan', premium())).toBe(false);
+    expect(renewalAwaited('plan', premium({ subscription: { ...unsaid.subscription!, ends_at: '2026-12-30T00:00:00.000Z' } }))).toBe(false);
+    expect(renewalAwaited('page_topup', unsaid)).toBe(false);
+    expect(renewalAwaited('plan', { enabled: true, plan: 'trial' })).toBe(false);
+  });
+
   it('is drawn while the records are locked, and asks the core nothing', async () => {
     shown.view = premium();
     shown.core.length = 0;

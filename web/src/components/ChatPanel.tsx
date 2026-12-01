@@ -16,7 +16,7 @@ import { useGuide } from '../guide';
 import { lockPage } from '../page-lock';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
-import { bubbleHidden, useBubble } from './chat-bubble';
+import { bubbleHidden, STEPPED_ASIDE, useBubble, useTuckedWhileReading } from './chat-bubble';
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
@@ -81,11 +81,11 @@ export default function ChatPanel() {
   const lastQuestion = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLElement>(null);
-  // On a phone the button is a round icon that steps aside while the page is read downwards, so it never rests on a card's text; scrolling up brings it back.
   // What the person has, for the questions the chat offers outside a document.
   const [tests, setTests] = useState<TrendName[]>([]);
   useEffect(() => { if (chat?.open) void api.trends.names().then(setTests).catch(() => undefined); }, [chat?.open]);
-  const [tucked, setTucked] = useState(false);
+  // On a phone the button is a round icon that steps aside while the page is read downwards (chat-bubble.ts).
+  const tucked = useTuckedWhileReading();
   // And while a field of the page is being written in: on a phone the button would sit on it (the profile's Allergies box, T-57).
   const [writing, setWriting] = useState(false);
   // And while the page asks something in place (End access, Leave, Delete: a role of alertdialog), whose buttons it would sit on (T-100).
@@ -107,20 +107,12 @@ export default function ChatPanel() {
     return () => watch.disconnect();
   }, []);
   useEffect(() => {
-    let last = window.scrollY;
-    const onScroll = () => {
-      const y = window.scrollY;
-      if (Math.abs(y - last) < 8) return;
-      setTucked(y > last && y > 80);
-      last = y;
-    };
     // What gets the focus, or, as it leaves one, what it goes to.
     const onIn = (e: FocusEvent) => setWriting(isField(e.target));
     const onOut = (e: FocusEvent) => setWriting(isField(e.relatedTarget));
-    window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('focusin', onIn);
     document.addEventListener('focusout', onOut);
-    return () => { window.removeEventListener('scroll', onScroll); document.removeEventListener('focusin', onIn); document.removeEventListener('focusout', onOut); };
+    return () => { document.removeEventListener('focusin', onIn); document.removeEventListener('focusout', onOut); };
   }, []);
 
   // The box grows with what is typed (up to a limit, then it scrolls) and shrinks back once the message is sent.
@@ -244,10 +236,12 @@ export default function ChatPanel() {
     const putOfferAway = (key: string) => { markOfferSeen(key); setPutAway(prev => [...prev, key]); };
     // Otherwise, for a person who has not started yet, the welcome is offered the next few times the app is opened, and can be put away.
     const offerWelcome = !waiting && !offering && guide?.welcome === 'note';
+    // On a phone the button steps aside while the page is read downwards, written in or asked about in place, and the note beside it goes with it (F-11).
+    const aside = tucked || writing || asking || bubbleHidden(location.pathname) ? STEPPED_ASIDE : '';
     return (
       <>
       {offering && (
-        <div className="[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 flex max-w-[16rem] items-start gap-1 sm:bottom-16 rounded-xl rounded-br-md border border-brand-200 bg-white py-2 pl-3.5 pr-1.5 text-sm text-gray-800 shadow-md">
+        <div className={`[body[data-nav-open]_&]:hidden fixed bottom-40 right-5 z-30 flex max-w-[16rem] items-start gap-1 sm:bottom-16 rounded-xl rounded-br-md border border-brand-200 bg-white py-2 pl-3.5 pr-1.5 text-sm text-gray-800 shadow-md transition ${aside}`}>
           <button type="button" onClick={() => { putOfferAway(offering); chat.startNew(); chat.setOpen(true); }} className="text-left">
             {t('Not sure what you are looking at?')} <span className="text-brand-600">{t('Ask the assistant')}</span>
           </button>
@@ -270,7 +264,7 @@ export default function ChatPanel() {
           const answered = support.requests?.find(r => r.unread);
           if (answered) { setSupportId(answered.row.id); setView('support'); } else if (chat.unread > 0 && waiting) void chat.openConversation(waiting.id);
         }} aria-label={chat.unread + support.unread > 0 ? t('Ask your records') + ` (${chat.unread + support.unread})` : t('Ask your records')}
-        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${tucked || writing || asking || bubbleHidden(location.pathname) ? 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0' : ''}`}
+        className={`[body[data-nav-open]_&]:hidden fixed bottom-24 right-5 z-30 flex items-center sm:bottom-5 gap-2 rounded-full border border-gray-200 bg-white/95 p-3 sm:py-2.5 sm:pl-3.5 sm:pr-4 text-sm text-gray-700 shadow-md backdrop-blur transition hover:shadow-lg hover:text-gray-900 ${aside}`}
       >
         <svg viewBox="0 0 24 24" className="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3zM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15z" />
@@ -488,7 +482,7 @@ export default function ChatPanel() {
                   return (
                     <>
                       <div className="text-gray-900"><Markdown text={oneCitationEach(turn.content, turn.sources ?? [])} cite={cite} /></div>
-                      <ShowMe answer={turn.content} onLeave={() => { const phone = window.matchMedia('(max-width: 767px)').matches; if (phone) chat.setOpen(false); return phone; }} />
+                      <ShowMe answer={turn.content} question={turns.slice(0, i).reverse().find(x => x.role === 'user')?.content ?? ''} onLeave={() => { const phone = window.matchMedia('(max-width: 767px)').matches; if (phone) chat.setOpen(false); return phone; }} />
                       <AnswerSources sources={sources} also={alsoRead(turn.content, turn.sources ?? [])} hrefOf={hrefOf} onFollow={follow} owner />
                       {(turn.proposals ?? []).map(p => <ProposalCard key={p.id} proposal={p} />)}
                       {turn.offerPerson && <button type="button" onClick={() => setView('write')} className="mt-3 rounded bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Write to a person')}</button>}

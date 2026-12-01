@@ -31,6 +31,10 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
   const sources = Object.entries(data.sources).sort((a, b) => b[1] - a[1]);
   const limits = Object.entries(data.limits).sort((a, b) => b[1] - a[1]);
   const budget = data.costs.budget_euros;
+  const KINDS: Record<AdminDashboard['costs']['by_kind'][number]['kind'], string> = {
+    reading: t('Reading, by the page'), sorting: t('Sorting documents'), chat: t('Questions, by the question'), translation: t('Translation, by the page'), help: t('Help with using Spine'), desk: t('The support desk'),
+  };
+  const cents = (euros: number) => t('{n} cents', { n: format.number(Math.round(euros * 1000) / 10) });
 
   return (
     <div className="space-y-14">
@@ -121,6 +125,24 @@ export default function AdminDashboardView({ data }: { data: AdminDashboard }) {
           {limits.length === 0 ? <Empty /> : <Bars rows={limits.map(([k, v]) => ({ label: LIMITS[k] ?? k, value: v }))} max={limits[0]![1]} />}
         </Block>
       </div>
+
+      <Block title={t('What each kind of work cost this month')} lead={t('Over every account. What one page, question or translated page cost is what the hidden ceilings are set from: a base, and a sum for each page.')}>
+        <div className="max-w-full overflow-x-auto rounded-xl border border-gray-200 bg-surface">
+          <table className="w-full min-w-[30rem] text-left text-sm">
+            <thead className="text-gray-600"><tr className="border-b border-gray-200"><Th>{t('Kind of work')}</Th><Th right>{t('Cost')}</Th><Th right>{t('How many')}</Th><Th right>{t('Each')}</Th></tr></thead>
+            <tbody>
+              {data.costs.by_kind.map(k => (
+                <tr key={k.kind} className="border-b border-gray-100 last:border-0">
+                  <td className="px-4 py-3">{KINDS[k.kind]}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right font-medium">{eur(Math.round(k.euros * 100) / 100)}</td>
+                  <td className="px-4 py-3 text-right">{k.done === null ? '–' : format.number(k.done)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right">{k.each === null ? '–' : cents(k.each)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Block>
 
       <Block title={t('Activity')} lead={t('Counted by the day.')}>
         <div className="overflow-x-auto rounded-xl border border-gray-200 bg-surface">

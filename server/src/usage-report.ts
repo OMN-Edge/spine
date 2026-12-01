@@ -3,7 +3,8 @@ import { linkKey, meterKey } from 'spine-core/billing/plans.js';
 import { standingOf } from './plans/seat.js';
 import { fairUseOf, syncFairUse } from './plans/fair-use.js';
 import { windowMonths } from './plans/window.js';
-import { costKey, tokenKey, type Family } from './plans/cost.js';
+import { FAMILIES, costKey, euroKey, tokenKey } from './plans/cost.js';
+import { euroCeiling } from './plans/ceiling.js';
 
 /**
  * What each account really used, for the operator (SECURITY.md **M-45**): the estimated cost of its AI use by kind of work, questions, translated pages, link
@@ -26,7 +27,6 @@ export interface UsageRow {
   nearest: number;
 }
 
-const FAMILIES: Family[] = ['reading', 'chat', 'translation', 'help', 'desk'];
 
 export async function usageReport(store: AccountsStore, month: string, now: Date = new Date()): Promise<UsageRow[]> {
   await syncFairUse(store);
@@ -54,7 +54,7 @@ export async function usageReport(store: AccountsStore, month: string, now: Date
       email: user.email, plan: e.plan, euros: costs.reduce((a, b) => a + b, 0) / 1e6, messages, translatedPages: translated,
       pagesRead: await own(meterKey('pages', e, when)), linkOpens: views, linkBytes: bytes, storageBytes: storage.bytes, chatTokens, translationTokens,
       nearest: Math.max(
-        share(costs.reduce((a, b) => a + b, 0), fair.monthly.euros * 1e6),
+        share(await own(euroKey(month)), (await euroCeiling(store, standing, user.id, fair, now)).account),
         share(views, fair.monthly.linkViews), share(bytes, fair.monthly.linkBytes),
         share(await yearly('messages'), fair.yearly.messages), share(await yearly('translated'), fair.yearly.translatedPages), share(yearBytes, fair.yearly.linkBytes),
       ),

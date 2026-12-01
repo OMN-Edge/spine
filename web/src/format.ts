@@ -45,6 +45,15 @@ export function formatNumber(n: number, lang: ScreenLanguage): string {
   return new Intl.NumberFormat(LOCALE[lang]).format(n);
 }
 
+/** A number typed as the language writes it ("10.000.000", "0,5" in Romanian; "10,000,000", "0.5" in English), back to a number: NaN where it is not one. */
+export function readNumber(text: string, lang: ScreenLanguage): number {
+  const parts = new Intl.NumberFormat(LOCALE[lang]).formatToParts(12345.6);
+  const group = parts.find(p => p.type === 'group')?.value ?? ',';
+  const decimal = parts.find(p => p.type === 'decimal')?.value ?? '.';
+  const plain = text.replace(/[\s\u00a0\u202f]/g, '').split(group).join('').replace(decimal, '.');
+  return /^\d+(\.\d+)?$/.test(plain) ? Number(plain) : Number.NaN;
+}
+
 /** An amount in whole units: no cents where there are none ("€49", "49 €"), two where there are ("€24.90", "24,90 €"); a symbol, not the code, where the currency has one in that language. */
 export function formatAmount(amount: number, currency: string, lang: ScreenLanguage): string {
   const whole = Number.isInteger(amount);

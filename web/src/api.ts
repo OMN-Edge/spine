@@ -694,7 +694,7 @@ export interface Paged { total: number; page: number; limit: number }
 /** What each plan costs, as Stripe says; a plan the operator does not sell is absent. Nothing here is written in the app. */
 export interface Prices { currency: string; essential?: { year: number; month: number }; premium: { year: number; month: number }; founding: { year: number }; family?: { year: number; month: number }; /** What the things bought once cost, for the ones sold here. */ addons?: { page_topup?: number } }
 /** `prices` is null while Stripe cannot say what they are: the screens then show no amount and offer no purchase. */
-export interface Pricing { enabled: boolean; prices?: Prices | null; founding_left?: number; /** Essential is sold here. */ essential?: boolean; /** The family plan is sold here. */ family?: boolean; /** Who sells: the operator, and the operator's name. */ seller?: 'operator'; seller_name?: string | null }
+export interface Pricing { enabled: boolean; /** The catalog has plans on sale (no prices with it means the provider could not be read just now). */ on_sale?: boolean; prices?: Prices | null; founding_left?: number; /** Essential is sold here. */ essential?: boolean; /** The family plan is sold here. */ family?: boolean; /** Who sells: the operator, and the operator's name. */ seller?: 'operator'; seller_name?: string | null }
 /** One meter of the plan: pages for reading, messages for chat, pages for translation. `own_*` only on a plan whose seats are shared. */
 export interface MeterView { used: number; /** What each month adds where unused pages carry over (the plan allowance is then what can be added by the end of this month). */ monthly?: number; /** Null where only adding is limited and using is only counted. */ allowance: number | null; own_used?: number; own_cap?: number }
 /** What the account page shows of the plan (the server's `GET /api/billing`). */
@@ -789,7 +789,7 @@ export interface AdminAiPage {
   check?: { configured: boolean; reached: boolean | null } | null;
 }
 
-export interface FairUseSection { title: string; rows: Array<{ path: string; label: string; unit: 'count' | 'bytes' | 'multiple' | 'fraction' | 'euros'; value: number; builtin: number; source: 'admin' | 'file or default' }> }
+export interface FairUseSection { title: string; rows: Array<{ path: string; label: string; unit: 'count' | 'bytes' | 'multiple' | 'fraction' | 'euros'; value: number; builtin: number; source: 'admin' | 'file or default'; none?: true; plan?: { n: number; per: 'month' | 'trial' } }> }
 
 /** The operator's numbers (the server's `GET /api/admin/dashboard`). */
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
@@ -806,7 +806,11 @@ export interface AdminDashboard {
   accounts: { total: number; by_plan: Record<string, number>; founding: { held: number; limit: number } };
   funnel: { signups: number; read: number; imported: number; asked: number; translated: number };
   cohorts: Array<{ week: string; signups: number; read: number; asked: number; translated: number }>;
-  costs: { month: string; euros: number; budget_euros: number | null; above_alert: number; by_plan: Record<string, number>; per_signup_trial: number | null };
+  costs: {
+    month: string; euros: number; budget_euros: number | null; above_alert: number; by_plan: Record<string, number>; per_signup_trial: number | null;
+    /** What each kind of work cost this month over every account, how much of it was done (pages read, questions, pages translated; null where it is not counted) and what one cost. */
+    by_kind: Array<{ kind: 'reading' | 'sorting' | 'chat' | 'translation' | 'help' | 'desk'; euros: number; done: number | null; each: number | null }>;
+  };
   limits: Record<string, number>;
   guardrails: Array<{ key: string; value: number | null; target: number; unit: 'percent' | 'count' | 'euros'; state: 'ok' | 'amber' | 'red' | 'early'; note: string }>;
 }

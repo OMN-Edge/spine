@@ -39,7 +39,7 @@ export function FamiliesPage({ options, familyPlan }: { options: PublicOptions; 
         <P>{t('Add a person and their records start empty, with their own documents, search, share links and emergency card. Switch between them without typing your password again.')}</P>
         {familyPlan && (
           <P>
-            {t('After the trial, keeping more than one person’s records needs the Family plan: up to {people} people, across up to {seats} accounts.', { people: PLANS.family.profiles, seats: PLANS.family.seats })}{' '}
+            {t('After the trial, keeping more than one person’s records needs the Family plan: up to {people} people, each with an account of their own if they want one.', { people: PLANS.family.profiles })}{' '}
             <TextLink to="/pricing#family">{t('Plans and prices')}</TextLink>
           </P>
         )}

@@ -3,6 +3,7 @@ import type { HttpApp } from '../http.js';
 import { getStore, type MeasurementPoint } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { DOC_TYPE_GUIDES } from '../llm/doc-types.js';
+import { testName } from '../test-name.js';
 import { unitKey } from '../units.js';
 
 /**
@@ -109,7 +110,7 @@ export function buildSeries(canonical: string, points: MeasurementPoint[]) {
   }
   return {
     canonical,
-    name: points[points.length - 1].name,
+    name: testName(points.map(p => p.name)),
     unit,
     points: points.map(p => {
       const isDrawable = drawable(p);

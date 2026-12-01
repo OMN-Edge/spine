@@ -126,6 +126,8 @@ const PHOTO_NAME = /\.(jpe?g|png|heic|heif|webp)$|\(\d+ photos\)\.pdf$/i;
 export function rowName(job: JobState, t: I18n['t'], titleOf?: (d: JobState['documents'][number]) => string | null | undefined): string {
   if (job.name && !PHOTO_NAME.test(job.name)) return job.name;
   if (job.documents.length > 0) return documentTitle(titled(job.documents[0], titleOf), t);
+  // Before its first document, a scan is named as one in the screen's language, never by the name its file was given ("scan … (2 photos).pdf").
+  if (job.name && PHOTO_NAME.test(job.name)) return t('A scan');
   return job.name || t('A file');
 }
 

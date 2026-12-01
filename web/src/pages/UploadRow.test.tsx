@@ -35,6 +35,8 @@ describe('an upload’s row', () => {
     expect(rowName(fromHistory(upload({ original_filename: 'scan 2026-11-25 p1.jpg' })), t)).toBe('Discharge letter');
     // The photos of a scan are kept as one PDF under a name made from the first photo's.
     expect(rowName(fromHistory(upload({ original_filename: 'scan 2026-11-25 p1 (2 photos).pdf' })), t)).toBe('Discharge letter');
+    // Before it has a document, a scan is "A scan", in the screen's language, not the English name its file was kept under (F-10).
+    for (const name of ['scan 2026-11-30 p1 (2 photos).pdf', 'scan 2026-11-30 p1.jpg']) expect(rowName(fromHistory(upload({ original_filename: name, status: 'processing', documents: [] })), t)).toBe('A scan');
   });
 
   it('says one state in words, never the pipeline’s own (“done”, “processing”, “queued”)', () => {

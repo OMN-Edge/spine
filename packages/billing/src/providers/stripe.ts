@@ -466,6 +466,14 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       return preview && typeof preview.amount_due === 'number' && preview.amount_due >= 0 && currency ? { amountMinor: preview.amount_due, currency, at: isoOfUnix(preview.period_end) ?? null } : null;
     },
 
+    /** The subscription as Stripe holds it, read the way its `customer.subscription.updated` message is, and dated now: what a message that did not come would have said. */
+    async readSubscription(subscriptionId: string): Promise<ProviderEvent | null> {
+      const sub = await call('GET', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`).catch(err => { if (/\(resource_missing\)/.test(String(err))) return null; throw err; });
+      if (!sub) return null;
+      const now = Math.floor(Date.now() / 1000);
+      return subscriptionEvent({ id: `read_${subscriptionId}_${now}`, type: 'customer.subscription.updated', created: now, data: { object: sub } });
+    },
+
     /** The subscription's latest invoice, if it is still owed (`open`), paid now with the payment method the customer has; Stripe's own retries go on as before if it is refused. */
     async retryPayment(subscriptionId: string, key: string): Promise<RetryOutcome> {
       const sub = await call('GET', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { 'expand[0]': 'latest_invoice' });

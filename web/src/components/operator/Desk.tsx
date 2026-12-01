@@ -198,7 +198,7 @@ function DeskOpen({ pairs, jobs, records, ownPublicKey }: { pairs: Map<string, S
     <div className="flex gap-6">
       {list}
       {userId ? <Thread key={userId} userId={userId} pairs={pairs} jobs={jobs} records={records} ownPublicKey={ownPublicKey} onChanged={() => setTick(n => n + 1)} />
-        : <div className="hidden flex-1 items-center justify-center text-sm text-gray-500 lg:flex">{waiting && waiting.length > 0 ? t('Open the oldest request on the left.') : t('Nobody is waiting.')}</div>}
+        : <div className="hidden flex-1 items-center justify-center text-sm text-gray-500 lg:flex">{waiting && waiting.length > 0 ? t('Open the oldest request on the left.') : t('A request opens here when someone writes.')}</div>}
     </div>
   );
 }

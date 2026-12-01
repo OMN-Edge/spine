@@ -60,7 +60,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
     return reply.header('Cache-Control', 'no-store').send({ key: key ? { id: key.id, public_key: key.public_key } : null, records: supportRecords() });
   });
 
-  // Records opened to the one who answers (T-174, off unless SPINE_SUPPORT_RECORDS=on): the person's device made a share of them, sealed to that person's
+  // Records opened to the one who answers (T-174, on unless SPINE_SUPPORT_RECORDS=off): the person's device made a share of them, sealed to that person's
   // key; this says which, and until when, so the desk shows it and the server ends it with the request. The share must be this account's own.
   app.post<{ Params: { id: string }; Body: { link?: unknown; until?: unknown; by?: unknown } }>('/api/support/requests/:id/access', { preHandler: [requireAuth] }, async (req, reply) => {
     if (!supportRecords()) return reply.status(404).send({ error: 'this is not on here' });

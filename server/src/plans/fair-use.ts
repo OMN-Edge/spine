@@ -16,8 +16,13 @@ import type { AccountsStore } from 'spine-core/store/types.js';
  * On a plan with seats the numbers are the plan's, for the household.
  */
 export interface MonthlyCeilings {
-  /** What an account's AI use may cost in a month, in euros, as the provider counted it (`plans/cost.ts`): the one ceiling on reading, questions and translation together. */
-  euros: number;
+  /**
+   * What an account's AI use may cost in a month, in euros, as the provider counted it (`plans/cost.ts`), before its pages: the part of the one ceiling on reading, questions
+   * and translation together that is for what pages do not count (questions, translation, sorting). The ceiling is this and `euroPerPage` for each page (`plans/ceiling.ts`).
+   */
+  baseEuros: number;
+  /** What the ceiling adds for each page the account may read in the month (read, or still open to it): twice what a page was measured to cost (2026-11-30, near 4.6 cents). */
+  euroPerPage: number;
   /** Times a month the links are opened. */
   linkViews: number;
   /** Bytes a month the links and the owner's own downloads send. */
@@ -35,28 +40,34 @@ export interface Price { inputPerMillionEur: number; outputPerMillionEur: number
 export interface Prices extends Price { models: Record<string, Price> }
 
 const GB = 1024 ** 3;
+/** Measured on 3.5 Flash (2026-11-30): a page read near 4.6 cents, a question near 10 on an archive of sixty pages, a translated page under one, sorting sixty pages near 2 €. */
+const PER_PAGE = 0.1;
 const PREMIUM: FairUse = {
-  monthly: { euros: 20, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 },
+  monthly: { baseEuros: 12, euroPerPage: PER_PAGE, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 },
   yearly: { messages: 2400, translatedPages: 3000, linkBytes: 100 * GB },
 };
+/** A household: twice of everything but what a page is given, which is the same page. */
 const twice = (f: FairUse): FairUse => ({
-  monthly: { euros: f.monthly.euros * 2, linkViews: f.monthly.linkViews * 2, linkBytes: f.monthly.linkBytes * 2, helpEuros: f.monthly.helpEuros * 2 },
+  monthly: { baseEuros: f.monthly.baseEuros * 2, euroPerPage: f.monthly.euroPerPage, linkViews: f.monthly.linkViews * 2, linkBytes: f.monthly.linkBytes * 2, helpEuros: f.monthly.helpEuros * 2 },
   yearly: { messages: f.yearly.messages * 2, translatedPages: f.yearly.translatedPages * 2, linkBytes: f.yearly.linkBytes * 2 },
 });
 /** No ceiling: the trial's questions and translated pages have totals the person sees, which stop first. */
-const NONE = 1e9;
+export const NONE = 1e9;
 export const DEFAULTS: Record<PlanId, FairUse> = {
-  // The free plan has no questions and no translation, and its links are limited by the plan itself: only its reading costs anything, and a euro is far more than its pages do.
-  free: { monthly: { euros: 1, linkViews: 0, linkBytes: 0, helpEuros: 0.5 }, yearly: { messages: 0, translatedPages: 0, linkBytes: 0 } },
-  // The trial counts questions and translated pages in visible totals, so it has no yearly ceiling for them; what it may cost in a month is bounded in euros.
-  trial: { monthly: { ...PREMIUM.monthly, euros: 5 }, yearly: { ...PREMIUM.yearly, messages: NONE, translatedPages: NONE } },
-  // Essential asks questions but does not translate: no translated pages, and half Premium's euros.
-  essential: { monthly: { ...PREMIUM.monthly, euros: 10 }, yearly: { ...PREMIUM.yearly, translatedPages: 0 } },
+  // The free plan has no questions and no translation, and its links are limited by the plan itself: only its reading costs anything, which its pages pay for. Help with
+  // using Spine has a euro of its own, some hundred answers.
+  free: { monthly: { baseEuros: 0.5, euroPerPage: PER_PAGE, linkViews: 0, linkBytes: 0, helpEuros: 1 }, yearly: { messages: 0, translatedPages: 0, linkBytes: 0 } },
+  // The trial counts questions and translated pages in visible totals, so it has no yearly ceiling for them; its base holds its fifty questions (near five euros),
+  // its thirty translated pages and a sorting of what it read, and its hundred pages add ten.
+  trial: { monthly: { ...PREMIUM.monthly, baseEuros: 8 }, yearly: { ...PREMIUM.yearly, messages: NONE, translatedPages: NONE } },
+  // Essential asks questions but does not translate: no translated pages, and a smaller base.
+  essential: { monthly: { ...PREMIUM.monthly, baseEuros: 8 }, yearly: { ...PREMIUM.yearly, translatedPages: 0 } },
   premium: PREMIUM,
   family: twice(PREMIUM),
 };
 export const DEFAULT_WATCH: Watch = { aiEurosPerMonth: 15, fractionOfCeiling: 0.8 };
-export const DEFAULT_PRICES: Prices = { inputPerMillionEur: 1.43, outputPerMillionEur: 8.61, models: {} };
+/** 3.5 Flash's, the relay's model: 1.65 and 9.90 dollars (Google's page, 2026-11-30) in euros. A model of its own price is set on the admin page. */
+export const DEFAULT_PRICES: Prices = { inputPerMillionEur: 1.51, outputPerMillionEur: 9.03, models: {} };
 
 export interface Loaded { fairUse: Record<PlanId, FairUse>; watch: Watch; prices: Prices }
 let loaded: { at: number; mtime: number; value: Loaded } | null = null;

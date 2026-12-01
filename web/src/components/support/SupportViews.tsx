@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../../api';
 import { useI18n } from '../../i18n';
+import { languageName } from '../../i18n/useTranslation';
 import { useFormat } from '../../format';
 import ReceiptSpine from '../ReceiptSpine';
 import VertebraMark from '../VertebraMark';
@@ -30,7 +31,7 @@ export function useWaitSentence(hours: { now: boolean; next: string | null } | n
 }
 
 export function WriteToPerson({ initial, context, onSend, contact }: { initial: string; context: SupportContext; onSend: (text: string) => Promise<void>; contact: string | null }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [text, setText] = useState(initial);
   const [all, setAll] = useState(false);
   const [state, setState] = useState<'idle' | 'busy' | 'no_key' | 'day' | 'failed'>('idle');
@@ -47,8 +48,9 @@ export function WriteToPerson({ initial, context, onSend, contact }: { initial: 
     t('Your device: {device}', { device: context.device === 'a phone' ? t('a phone') : t('a computer') }),
     t('Your browser: {browser}', { browser: context.browser || t('not known') }),
     t('Spine’s version: {version}', { version: context.version }),
-    t('The language of the screens: {language}', { language: context.language }),
-    context.records_open ? t('Whether your records were open: yes') : t('Whether your records were open: no'),
+    // The language by its name in the screen's own ("română", not "ro"), and whether the records were open as a sentence, not a "da" (F-15).
+    t('The language of the screens: {language}', { language: languageName(context.language, lang) }),
+    context.records_open ? t('Your records were open') : t('Your records were not open'),
     ...(context.help_shown.length > 0 ? [t('The help the assistant showed you: {texts}', { texts: context.help_shown.join(', ') })] : []),
   ];
   return (

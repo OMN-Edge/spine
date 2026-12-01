@@ -88,11 +88,13 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   app.get('/api/delegations', { preHandler: [requireAuth] }, async (req, reply) => {
     const now = new Date().toISOString();
     const [owned, invites, received] = await Promise.all([repo().ownedBy(req.userId), repo().invites(req.userId, now), repo().madeTo(req.userId)]);
+    // The keeper's name as well as the address, so the one let in reads who keeps the records as the code screen named them (F-13).
+    const names = new Map(await Promise.all([...new Set(received.map(g => g.owner_user_id))].map(async id => [id, (await getAccountsStore().users.findById(id))?.display_name ?? null] as const)));
     return reply.header('Cache-Control', 'no-store').send({
       // What binds each side's key to the other through the code (S-39, S-41), all sealed on a device.
       owned: owned.map(g => ({ id: g.id, profile_id: g.profile_id, delegate_email: g.delegate_email, delegate_public_key: g.delegate_public_key, role: g.role, state: g.state, created_at: g.created_at, delegate_hello: g.delegate_hello, owner_blob: g.owner_blob, delegate_pin: g.delegate_pin, note: g.note })),
       invites,
-      received: received.map(g => ({ id: g.id, owner_email: g.owner_email, owner_public_key: g.owner_public_key, profile_id: g.profile_id, role: g.role, state: g.state, wrapped_key: g.wrapped_key, owner_pin: g.owner_pin, delegate_pinned: g.delegate_pin !== null, others: g.others })),
+      received: received.map(g => ({ id: g.id, owner_email: g.owner_email, owner_name: names.get(g.owner_user_id) ?? null, owner_public_key: g.owner_public_key, profile_id: g.profile_id, role: g.role, state: g.state, wrapped_key: g.wrapped_key, owner_pin: g.owner_pin, delegate_pinned: g.delegate_pin !== null, others: g.others })),
     });
   });
 

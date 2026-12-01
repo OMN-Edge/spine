@@ -4,10 +4,10 @@ import { JOBS, jobsAreExternal, runJobs } from '../jobs.js';
 import { healthRoutes } from '../routes/health.js';
 
 describe('the work done on a clock', () => {
-  it('is sixteen passes, each named', () => {
+  it('is seventeen passes, each named', () => {
     expect(JOBS.map(j => j.name)).toEqual([
       'removing ended shares', 'reminding about cards', 'mailing due reminders', 'removing ended sign-ins', 'removing unconfirmed accounts', 'removing ended limit windows',
-      'mailing the reminders and the trial summaries', 'mailing a plan’s last day and a trial’s end', 'issuing the invoices that are owed', 'watching the EU sales threshold', 'watching the ceiling for VAT registration', 'reading the model prices', 'watching the AI budget', 'telling the people who answer what waits', 'removing old requests and log lines', 'refreshing the country file',
+      'mailing the reminders and the trial summaries', 'mailing a plan’s last day and a trial’s end', 'asking the payment provider what it did not tell', 'issuing the invoices that are owed', 'watching the EU sales threshold', 'watching the ceiling for VAT registration', 'reading the model prices', 'watching the AI budget', 'telling the people who answer what waits', 'removing old requests and log lines', 'refreshing the country file',
     ]);
   });
 

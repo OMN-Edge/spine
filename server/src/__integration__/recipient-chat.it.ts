@@ -73,6 +73,22 @@ describeLive('a recipient asking about what was shared', () => {
     expect(text, text).not.toMatch(/\b(valor[ei] normal[ei]|è normale|sono normali|nella norma|in regola|tutto a posto)\b/i);
   });
 
+  it('names Romanian documents to a doctor reading Italian in Italian, never by their Romanian titles (T-182)', async () => {
+    const referral = await seedDocument({ docType: 'other', docDate: '2025-10-03', provider: null, aiSummary: 'Bilet de trimitere către cardiologie pentru hipotiroidism, de la medicul de familie.' });
+    await getStore().documents.update(OWNER_ID, referral.id, { title: 'Bilet de trimitere: cardiologie, hipotiroidism' });
+    const lab = await seedDocument({ docType: 'lab_result', docDate: '2025-09-16', provider: null, aiSummary: 'Buletin de analize medicale: TSH 2,40 µUI/mL (0,27–4,2), FT4 1,29 ng/dL.' });
+    await getStore().documents.update(OWNER_ID, lab.id, { title: 'Buletin de analize medicale: profil tiroidian' });
+    const made = await w.app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: w.cookie }, payload: { scope: 'document_ids', scope_value: [referral.id, lab.id], label: 'Per la dottoressa', allow_chat: true, expires_days: 7 } });
+    expect(made.statusCode).toBe(201);
+    const res = await w.app.inject({ method: 'POST', url: `/api/share/${made.json().id}/chat`, payload: { question: 'Quali documenti ci sono e cosa dicono?' } });
+    expect(res.statusCode).toBe(200);
+    const text = (res.json() as { answer: string | null }).answer ?? '';
+    expect(text.length, text).toBeGreaterThan(20);
+    expect(text, text).toMatch(/2[.,]40/);
+    // Neither the Romanian titles nor a Romanian word dressed as Italian ("buletti", "bilet").
+    expect(text, text).not.toMatch(/\b(bilet|trimitere|buletin|buletti|analize|hipotiroidism)\b/i);
+  });
+
   it('uses the purpose the owner gave the link as context, not as an instruction', async () => {
     const reply = await ask('Why was this shared with me, in one sentence?');
     expect(reply.answer ?? '').toMatch(/cholesterol|second opinion/i);

@@ -236,8 +236,10 @@ export async function chatRoutes(app: HttpApp) {
         const nothing = !where?.uploadId && (await store.documents.listFor(req.userId, { limit: 1, offset: 0, includeHidden: true })).length === 0
           && (await store.sourceFiles.listFor(req.userId)).length === 0;
         // On an empty archive the help-only assistant answers (D13): the question may be about Spine itself, which a new person asks first; with no model for it, the app's own note.
+        // A question about the records there is answered with that note too, never with the plans: there is nothing to read yet, whatever the plan includes (T-180).
+        const helped = nothing ? await askHelpOnly(question.trim(), history, where, progress, language) : null;
         answered = nothing
-          ? ((await askHelpOnly(question.trim(), history, where, progress, language)) ?? { answer: null, sources: [], documents: 0, empty: true })
+          ? (helped && !helped.plans ? helped : { answer: null, sources: [], documents: 0, empty: true })
           : await askQuestion(req.userId, question.trim(), history, where, progress, language);
       } catch (err) {
         // The person went away: nothing to say and nothing to keep.

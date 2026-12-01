@@ -185,6 +185,8 @@ describe('P1 — deny by default', () => {
     'GET /api/share/:link/documents/:id/connections',
     // Public on purpose, and scoped by the link: share-chat.test.ts.
     'POST /api/share/:link/chat',
+    // Public on purpose, and scoped by the link as the chat is (a link that allows questions; the support share does): the desk's assistant run by the one who holds the share's key, share-chat.test.ts.
+    'POST /api/share/:link/desk-assist',
     // Public on purpose (lifecycle.test.ts): the link in a reminder stops those mails for the account its signed token names, signed in or not; a token that is
     // not ours is answered the same and changes nothing.
     'POST /api/mail/unsubscribe',

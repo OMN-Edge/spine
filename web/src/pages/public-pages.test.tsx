@@ -87,6 +87,11 @@ describe('the pages before an account', () => {
     expect(text(render(<Families />, '/families'))).toContain('If you delete your account, everyone you let in loses the records too.');
   });
 
+  it('names Spine’s support among those who can read the records, and on what terms, on both security pages', () => {
+    expect(text(render(<Protection />, '/protection'))).toContain('Only if you allow it, when they ask in a conversation you started: a copy of your records to read, for 24 hours or until you end it.');
+    expect(text(render(<Encryption />, '/encryption'))).toContain('If you let them read your records, your device makes a share for them, as for a doctor, and seals its key to the one who asked.');
+  });
+
   it('says the relay sees what passes through it, and does not promise it cannot', () => {
     expect(text(render(<Protection />, '/protection'))).toContain('The relay does see the text while it passes through.');
   });
@@ -335,7 +340,7 @@ describe('the page for families', () => {
 
   it('says what the family plan keeps where it is sold, as the plans count it, and nothing about plans before the server has answered', () => {
     const sold = text(main(render(<FamiliesPage options={options} familyPlan />, '/families')));
-    expect(sold).toContain(`needs the Family plan: up to ${PLANS.family.profiles} people, across up to ${PLANS.family.seats} accounts.`);
+    expect(sold).toContain(`needs the Family plan: up to ${PLANS.family.profiles} people, each with an account of their own if they want one.`);
     expect(render(<FamiliesPage options={options} familyPlan />, '/families')).toContain('href="/pricing#family"');
     for (const html of [render(<Families />, '/families'), render(<FamiliesPage options={options} familyPlan={false} />, '/families')]) {
       expect(text(main(html))).not.toContain('Family plan');
@@ -359,7 +364,8 @@ describe('the plans page', () => {
     expect(html).not.toContain('€49.00');
     expect(html).toContain('Includes 150 extra pages, once, to read your medical archive');
     expect(html).toContain('Includes 250 extra pages, once, to read your medical archive');
-    expect(html).toContain('Founding price for the first 500 members');
+    // The offer is said once: the paragraph says it is for the first 500 (F-05).
+    expect(html.match(/first 500/g)).toHaveLength(1);
     expect(html).not.toMatch(/of 500 taken|places left/);
     for (const total of ['100', '50', '30']) expect(html).toContain(total);
   });
@@ -450,9 +456,23 @@ describe('the plans page', () => {
     for (const plan of ['free', 'essential', 'premium', 'family']) expect(buttons.some(b => b[0] === `/register?plan=${plan}`)).toBe(true);
   });
 
+  it('keeps the yearly switch’s note on one line, under the word on a phone (it broke over two lines inside the pill)', () => {
+    const html = render(<PricingPage pricing={{ enabled: true, prices, essential: true, family: true, founding_left: 478 }} authenticated={false} options={options} />, '/pricing');
+    const note = html.match(/<span class="([^"]*)">extra pages for your archive<\/span>/)?.[1] ?? '';
+    expect(note).toContain('whitespace-nowrap');
+    expect(html).toMatch(/flex-col[^"]*sm:flex-row[^"]*">Yearly/);
+  });
+
+  it('says nothing is on sale where the catalog has nothing, and asks to try again only where the provider could not be read (F-04)', () => {
+    expect(draw({ enabled: true, on_sale: false, prices: null })).toContain('No plans are on sale on this Spine yet.');
+    expect(draw({ enabled: true, on_sale: false, prices: null })).not.toContain('Try again in a moment');
+    expect(draw({ enabled: true, on_sale: true, prices: null })).toContain('The prices cannot be shown right now. Try again in a moment.');
+  });
+
   it('says nothing of the founding places taken until a hundred are, then how many, then how many are left from a hundred left', () => {
     const founding = (left: number) => draw({ enabled: true, prices, essential: true, family: true, founding_left: left });
-    expect(founding(500)).toContain('Founding price for the first 500 members');
+    expect(founding(500)).toContain('For the first 500 people only');
+    expect(founding(500)).not.toContain('Founding price for the first 500 members');
     expect(founding(500)).not.toMatch(/of 500 taken|left/);
     expect(founding(350)).toContain('150 of 500 taken');
     expect(founding(350)).toContain('350 left');

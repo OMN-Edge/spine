@@ -52,7 +52,7 @@ let knownProfiles: Person[] = [];
 /** The profiles other accounts let this one into, each read through its grant (id `grant:<grant>`; SECURITY.md M-49). */
 const grants = new Map<string, { session: VaultSession; profileId: string }>();
 
-interface Person { id: string; name: string; kind?: 'child'; born?: string; shared?: { owner: string; role: 'guardian' | 'viewer' | 'self' } }
+interface Person { id: string; name: string; kind?: 'child'; born?: string; shared?: { owner: string; ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
 
 // Who is open, as the profile says: the card and a share link start from it, so a name is written once (core/src/identity.ts). "Me" is what an account calls its first records, not a name.
 useIdentity(() => {
@@ -75,7 +75,7 @@ async function loadGrants(received: Awaited<ReturnType<VaultSession['delegations
       const view = kept?.session ?? VaultSession.delegated(session!, grant.id, grant.profile_id, profileKey);
       const record = await view.profileRecord(grant.profile_id);
       // "Me" is what an account calls its own first records; to anyone let into them it means nothing, so the owner's address stands in.
-      people.push({ id, ...record, ...(record.name === 'Me' ? { name: grant.owner_email } : {}), shared: { owner: grant.owner_email, role: grant.role } });
+      people.push({ id, ...record, ...(record.name === 'Me' ? { name: grant.owner_name || grant.owner_email } : {}), shared: { owner: grant.owner_email, ownerName: grant.owner_name ?? null, role: grant.role } });
       next.set(id, { session: view, profileId: grant.profile_id });
     } catch { /* paused or ended meanwhile, or the key no longer opens it: left out */ }
   }

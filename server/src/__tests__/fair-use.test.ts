@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { linkKey } from 'spine-core/billing/plans.js';
+import { linkKey, TRIAL_TOTALS } from 'spine-core/billing/plans.js';
 import { logger } from 'spine-core/logger.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
@@ -13,6 +13,8 @@ import { fairUseOf, pricesOf, resetFairUse } from '../plans/fair-use.js';
 import { microEuros } from '../plans/cost.js';
 import { watchAccount, resetWatch } from '../plans/watch.js';
 import { standingOf } from '../plans/seat.js';
+import { euroCeiling } from '../plans/ceiling.js';
+import { addExtraPages } from '../plans/addons.js';
 import { windowMonths } from '../plans/window.js';
 import { costKey, tokenKey } from '../plans/cost.js';
 import { usageReport, formatReport } from '../usage-report.js';
@@ -68,7 +70,7 @@ describe('the hidden fair-use ceilings', () => {
       await at('2026-11-20T10:00:00Z').settle(free.id, 'help', 4000, { usage: { inputTokens: 300_000, outputTokens: 10_000 } });
       expect(await store().usage.aiUsed(free.id, `${month}:eur`)).toBe(0);
       expect(await store().usage.aiUsed(free.id, `${month}:eur:help`)).toBeGreaterThan(400_000);
-      await add(free.id, `${month}:eur:help`, 200_000);
+      await add(free.id, `${month}:eur:help`, Math.round(fairUseOf('free').monthly.helpEuros * 1e6));
       expect(await at('2026-11-20T10:00:00Z').admit(free.id, 'help')).toMatchObject({ code: 'help_rests' });
       expect(await at('2026-11-20T10:00:00Z').admit(free.id, 'extraction')).toBeNull();
       // The month turns, and it answers again.
@@ -90,19 +92,60 @@ describe('the hidden fair-use ceilings', () => {
   describe('what they are, and where they are kept', () => {
     it('are the ceilings of the brief: monthly one in euros of what the AI cost and the link traffic, yearly for questions, translated pages and link traffic, and Family at twice Premium’s', () => {
       const p = fairUseOf('premium');
-      expect(p.monthly).toEqual({ euros: 20, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 });
+      expect(p.monthly).toEqual({ baseEuros: 12, euroPerPage: 0.1, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 });
       expect(p.yearly).toEqual({ messages: 2400, translatedPages: 3000, linkBytes: 100 * GB });
       const f = fairUseOf('family');
-      expect(f.monthly).toEqual({ euros: 40, linkViews: 10000, linkBytes: 100 * GB, helpEuros: 4 });
+      // Twice of everything but what a page is given: a household's page is the same page.
+      expect(f.monthly).toEqual({ baseEuros: 24, euroPerPage: 0.1, linkViews: 10000, linkBytes: 100 * GB, helpEuros: 4 });
       expect(f.yearly).toEqual({ messages: 4800, translatedPages: 6000, linkBytes: 200 * GB });
-      // Essential asks questions and does not translate, at half Premium's euros; the trial has visible totals for both and no yearly ceiling for them; the free plan's reading is a euro.
-      expect(fairUseOf('essential')).toEqual({ monthly: { ...p.monthly, euros: 10 }, yearly: { ...p.yearly, translatedPages: 0 } });
-      expect(fairUseOf('trial').monthly).toMatchObject({ euros: 5, linkViews: 5000 });
-      expect(fairUseOf('free').monthly.euros).toBe(1);
-      // Help with using Spine has a ceiling of its own (D22): half a euro on the free plan, so it cannot take the euro reading draws on.
-      expect(fairUseOf('free').monthly.helpEuros).toBe(0.5);
+      // Essential asks questions and does not translate; the trial has visible totals for both and no yearly ceiling for them; the free plan's reading is paid by its pages.
+      expect(fairUseOf('essential')).toEqual({ monthly: { ...p.monthly, baseEuros: 8 }, yearly: { ...p.yearly, translatedPages: 0 } });
+      expect(fairUseOf('trial').monthly).toMatchObject({ baseEuros: 8, euroPerPage: 0.1, linkViews: 5000 });
+      expect(fairUseOf('free').monthly).toMatchObject({ baseEuros: 0.5, euroPerPage: 0.1 });
+      // Help with using Spine has a ceiling of its own (D22), a euro on the free plan, apart from what reading draws on.
+      expect(fairUseOf('free').monthly.helpEuros).toBe(1);
       // Link opens are monthly only.
       expect(Object.keys(p.yearly)).not.toContain('linkViews');
+    });
+
+    it('give a page twice what one was measured to cost, so the pages an account may read are never what stops it', () => {
+      // Measured on the real model (2026-11-30): a page took some 6,600 tokens in and 4,300 out.
+      const page = microEuros({ inBytes: 0, outBytes: 0, usage: { inputTokens: 6600, outputTokens: 4300 } }).micro;
+      for (const plan of ['free', 'trial', 'essential', 'premium', 'family'] as const) expect(fairUseOf(plan).monthly.euroPerPage * 1e6).toBeGreaterThan(1.9 * page);
+      // The trial's base holds its fifty questions (near ten cents each on an archive of sixty pages) and its thirty translated pages.
+      expect(fairUseOf('trial').monthly.baseEuros).toBeGreaterThanOrEqual(TRIAL_TOTALS.messages * 0.1 + TRIAL_TOTALS.translated * 0.01);
+    });
+
+    it('grow with the pages an account may read in the month: the month’s, the yearly plan’s import and a top-up’s, and do not shrink as they are read', async () => {
+      const user = await account('premium', 'year');
+      const now = new Date('2027-06-15T12:00:00Z');
+      const ceiling = async () => (await euroCeiling(store(), (await standingOf(store(), user.id, now))!, user.id, fairUseOf('premium'), now)).account;
+      // 12 € and 10 cents for each of the month's 30 pages and the import's 250.
+      expect(await ceiling()).toBe(Math.round((12 + 0.1 * 280) * 1e6));
+      await add(user.id, '2027-06:eur', 40e6 - 1);
+      expect(await at(now.toISOString()).admit(user.id, 'chat')).toBeNull();
+      await add(user.id, '2027-06:eur', 1);
+      expect(await at(now.toISOString()).admit(user.id, 'chat')).toMatchObject({ code: 'fair_use', error: FAIR_USE_MESSAGE });
+      // A top-up's hundred pages are a hundred more to read, and ten euros more of room.
+      await addExtraPages(store(), user.id, 100);
+      expect(await ceiling()).toBe(Math.round((12 + 0.1 * 380) * 1e6));
+      expect(await at(now.toISOString()).admit(user.id, 'chat')).toBeNull();
+      // Reading moves a page from open to read: the ceiling stays where it was.
+      for (let i = 0; i < 3; i++) await at(now.toISOString()).settle(user.id, 'page', 1000);
+      expect(await ceiling()).toBe(Math.round((12 + 0.1 * 380) * 1e6));
+      // The next month the pages read are the last month's: what is open is counted again.
+      const later = new Date('2027-07-15T12:00:00Z');
+      expect((await euroCeiling(store(), (await standingOf(store(), user.id, later))!, user.id, fairUseOf('premium'), later)).account).toBeGreaterThan(Math.round((12 + 0.1 * 300) * 1e6));
+    });
+
+    it('let a free account read the top-up pages it kept, past the euro its base was', async () => {
+      const user = await account(null);
+      const now = new Date('2027-06-15T12:00:00Z');
+      const ceiling = async () => (await euroCeiling(store(), (await standingOf(store(), user.id, now))!, user.id, fairUseOf('free'), now)).account;
+      const bare = await ceiling();
+      expect(bare).toBeLessThan(2e6);
+      await addExtraPages(store(), user.id, 100);
+      expect(await ceiling()).toBe(bare + 10e6);
     });
 
     it('are changed in a file, with no release and no restart, for one plan and one value at a time', () => {
@@ -121,25 +164,26 @@ describe('the hidden fair-use ceilings', () => {
 
     it('keep the built-in value for one the file gets wrong, and for a file that is not JSON', () => {
       // A value of the old kind (questions or translated pages a month, the reading multiple) is no longer one, and is left unused.
-      config({ premium: { yearly: { messages: -1, translatedPages: 'many', nonsense: 4 }, monthly: { messages: 700, readingMultiple: 9, euros: 30 } } });
+      config({ premium: { yearly: { messages: -1, translatedPages: 'many', nonsense: 4 }, monthly: { messages: 700, readingMultiple: 9, euros: 30, baseEuros: 30 } } });
       expect(fairUseOf('premium').yearly).toEqual({ messages: 2400, translatedPages: 3000, linkBytes: 100 * GB });
-      expect(fairUseOf('premium').monthly).toEqual({ euros: 30, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 });
+      // The old single ceiling (`euros`) is not one any more: a file that still names it keeps the built-in base.
+      expect(fairUseOf('premium').monthly).toEqual({ baseEuros: 30, euroPerPage: 0.1, linkViews: 5000, linkBytes: 50 * GB, helpEuros: 2 });
       process.env.SPINE_FAIR_USE_FILE = file;
       fs.writeFileSync(file, '{ not json');
       const t = new Date(Date.now() + 1000 * (++n + 5)); fs.utimesSync(file, t, t);
-      expect(fairUseOf('premium').monthly.euros).toBe(20);
+      expect(fairUseOf('premium').monthly.baseEuros).toBe(12);
     });
 
     it('name a price for a model apart from the default pair, and ignore one that is not a pair of numbers', () => {
       config({ prices: { inputPerMillionEur: 2, models: { 'gemini-x': { inputPerMillionEur: 0.5, outputPerMillionEur: 3 }, 'broken': { inputPerMillionEur: 'a' } } } });
       expect(pricesOf('gemini-x')).toEqual({ inputPerMillionEur: 0.5, outputPerMillionEur: 3 });
-      expect(pricesOf('another')).toMatchObject({ inputPerMillionEur: 2, outputPerMillionEur: 8.61 });
+      expect(pricesOf('another')).toMatchObject({ inputPerMillionEur: 2, outputPerMillionEur: 9.03 });
       expect(pricesOf('broken')).toMatchObject({ inputPerMillionEur: 2 });
       expect(pricesOf(null)).toMatchObject({ inputPerMillionEur: 2 });
       // A call costs the provider's tokens at the price of the model that was asked, and where none were counted, the bytes at a quarter a token.
       const million = { inputTokens: 1_000_000, outputTokens: 1_000_000 };
       expect(microEuros({ inBytes: 0, outBytes: 0, model: 'gemini-x', usage: million })).toEqual({ tokens: 2_000_000, micro: 3_500_000, measured: true });
-      expect(microEuros({ inBytes: 0, outBytes: 0, model: 'another', usage: million }).micro).toBe(Math.round(1e6 * 2 + 1e6 * 8.61));
+      expect(microEuros({ inBytes: 0, outBytes: 0, model: 'another', usage: million }).micro).toBe(Math.round(1e6 * 2 + 1e6 * 9.03));
       expect(microEuros({ inBytes: 4000, outBytes: 1200, model: 'gemini-x' })).toEqual({ tokens: 1000 + 250, micro: Math.round(1000 * 0.5 + 250 * 3), measured: false });
     });
   });
@@ -181,7 +225,7 @@ describe('the hidden fair-use ceilings', () => {
     it('refuses at the monthly ceiling in euros too, in the same words, without waiting for the year', async () => {
       const user = await account();
       const now = '2027-06-15T12:00:00Z';
-      await add(user.id, '2027-06:eur', fairUseOf('premium').monthly.euros * 1e6);
+      await add(user.id, '2027-06:eur', (await euroCeiling(store(), (await standingOf(store(), user.id, new Date(now)))!, user.id, fairUseOf('premium'), new Date(now))).account);
       expect(await at(now).admit(user.id, 'chat')).toMatchObject({ code: 'fair_use', error: FAIR_USE_MESSAGE });
       // The next month starts again.
       expect(await at('2027-07-01T00:00:00Z').admit(user.id, 'chat')).toBeNull();

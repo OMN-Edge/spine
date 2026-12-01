@@ -13,6 +13,13 @@ const CHUNK = 60;
  * With `warm` false only what is kept is asked for and nothing is started, for a list of every document that is not itself what the reader came to see.
  * `titleOf` and `summaryOf` give what to show for a document: the translation where there is one, else the document's own.
  */
+/**
+ * Whether a list asks again for titles still being translated, given how many rounds in a row brought none (`idle`) and whether this one brought some:
+ * as long as each round brings some, so a long list (a queue of thirty) is translated to its end, and for at most eight rounds, three seconds apart,
+ * that bring none. The rounds without news so far, or null to stop.
+ */
+export const askAgain = (pending: boolean, idle: number, fresh: boolean): number | null => (!pending ? null : fresh ? 0 : idle < 8 ? idle + 1 : null);
+
 export function useListTitles(ids: string[], warm = true) {
   const { lang } = useI18n();
   const [titles, setTitles] = useState<Record<string, string | null>>({});
@@ -26,21 +33,26 @@ export function useListTitles(ids: string[], warm = true) {
     if (!key) return;
     let live = true;
     let timer: number | undefined;
-    let tries = 0;
+    let idle = 0;
+    const known = new Set<string>();
     const all = key.split(',');
     const load = async () => {
       let pending = false;
+      let fresh = false;
       let stop: TranslationStop | null = null;
       for (let i = 0; i < all.length && live; i += CHUNK) {
         const answer = await api.documents.titles(all.slice(i, i + CHUNK), lang, warm).catch(() => null);
         if (!answer || !live) continue;
         pending ||= answer.pending;
         stop ??= answer.stopped ?? null;
+        for (const [id, title] of Object.entries(answer.titles)) if (title != null && !known.has(id)) { known.add(id); fresh = true; }
         setTitles(held => ({ ...held, ...answer.titles }));
         setSummaries(held => ({ ...held, ...(answer.summaries ?? {}) }));
       }
       if (!live) return;
-      const again = pending && tries++ < 8;
+      const next = askAgain(pending, idle, fresh);
+      const again = next !== null;
+      if (again) idle = next;
       setTranslating(warm && again);
       setStopped(warm ? stop : null);
       if (again) timer = window.setTimeout(() => { void load(); }, 3000);

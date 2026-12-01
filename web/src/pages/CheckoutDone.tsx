@@ -20,7 +20,8 @@ import { wherePersonWas } from '../safe-path';
  * the server tells a signed-in session (`/api/billing`, `/api/billing/invoices`). It asks nothing of the device's core and opens nothing of the vault.
  *
  * A plan is the account's only once the provider has told this server (a signed message that takes a few seconds), so the page says it is waiting, asks again every two seconds,
- * and says what was bought once it is there. After a minute it says how it will know, and goes on asking, more slowly, so that it corrects itself.
+ * and says what was bought once it is there. After a minute it says how it will know, and goes on asking, more slowly, so that it corrects itself. The day of the renewal
+ * is the provider's to say, in a second message: until the server has it the page names none (`renewalAwaited`) and goes on asking, so the line appears with the true day.
  */
 const EVERY_MS = 2000;
 const SLOWLY_MS = 10_000;
@@ -36,6 +37,12 @@ export function arrived(bought: string, billing: BillingView | null): boolean {
   if (bought === 'page_topup') return (billing.addons?.page_topup.pages_left ?? 0) > 0;
   const paid = billing.plan === 'essential' || billing.plan === 'premium' || billing.plan === 'family';
   return paid && billing.subscription?.provider === 'stripe';
+}
+
+/** Whether a plan that has arrived still has no day for its renewal: the provider's word of the subscription is not here yet (a plan that is ending has none to come). */
+export function renewalAwaited(bought: string, billing: BillingView | null): boolean {
+  const sub = billing?.subscription;
+  return bought === 'plan' && arrived(bought, billing) && !!sub && !sub.renews_at && !sub.ends_at;
 }
 
 /**
@@ -142,22 +149,27 @@ export default function CheckoutDone() {
   const [late, setLate] = useState(false);
   const since = useRef(Date.now());
   const invoiceAwaited = here && !!billing?.billing_details && !invoice;
+  const renewalWaited = renewalAwaited(bought, billing);
   const signedIn = authenticated && !demo;
 
   useEffect(() => {
-    if (!signedIn || (here && !invoiceAwaited)) return;
+    if (!signedIn || (here && !invoiceAwaited && !renewalWaited)) return;
     let timer = 0;
     const ask = () => {
       const waited = Date.now() - since.current;
       if (!here) { planChanged(); if (waited > LATE_AFTER_MS) setLate(true); }
       else if (waited > INVOICE_WAIT_MS) return;
-      else void api.billing.invoices(1, 5).then(r => { const found = r.invoices.find(i => (ref ? i.ref === ref : !i.credit_note && Date.now() - Date.parse(i.at) < RECENT_MS)); if (found) setInvoice(found); }).catch(() => undefined);
+      else {
+        // The plan is here: its invoice and the day it renews follow, each asked for until it is known.
+        if (renewalWaited) planChanged();
+        if (invoiceAwaited) void api.billing.invoices(1, 5).then(r => { const found = r.invoices.find(i => (ref ? i.ref === ref : !i.credit_note && Date.now() - Date.parse(i.at) < RECENT_MS)); if (found) setInvoice(found); }).catch(() => undefined);
+      }
       timer = window.setTimeout(ask, waited > LATE_AFTER_MS ? SLOWLY_MS : EVERY_MS);
     };
     // The invoice is usually made by the time the plan is here: asked for at once, the plan after the first wait.
-    timer = window.setTimeout(ask, here ? 0 : EVERY_MS);
+    timer = window.setTimeout(ask, here && invoiceAwaited ? 0 : EVERY_MS);
     return () => window.clearTimeout(timer);
-  }, [signedIn, here, invoiceAwaited, ref]);
+  }, [signedIn, here, invoiceAwaited, renewalWaited, ref]);
 
   if (demo) return <Navigate to="/" replace />;
   if (!authenticated) return <Navigate to="/login" replace state={{ from: wherePersonWas(location) }} />;

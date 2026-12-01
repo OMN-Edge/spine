@@ -57,6 +57,17 @@ describe('the plan tile', () => {
     expect(draw(paid({ ends_at: '2026-12-15T00:00:00.000Z', renews_at: null, renews_minor: 249, currency: 'EUR' }))).not.toContain('€2.49');
   });
 
+  it('names no renewal while the server has no day for it (the minute after a purchase), and keeps the founding price’s sentence', () => {
+    const unsaid = draw(paid({ renews_at: null, renews_minor: 249, currency: 'EUR' }));
+    expect(unsaid).not.toContain('Renews on');
+    expect(unsaid).not.toContain('€2.49');
+    expect(unsaid).not.toContain('Cancelling stops the renewal');
+    for (const action of ACTIONS) expect(unsaid).toContain(action);
+    const founding = draw(paid({ renews_at: null, founding: true }));
+    expect(founding).not.toContain('Renews on');
+    expect(founding).toContain('Founding member price');
+  });
+
   it('says when the plan will end, and offers the way to keep it and no change of a plan that is ending', () => {
     const page = draw(paid({ ends_at: '2026-12-15T00:00:00.000Z', renews_at: null }));
     expect(page).toContain('Your subscription ends on');
@@ -134,6 +145,15 @@ describe('the plan tile', () => {
     expect(source).not.toContain('If we accept');
     expect(page.indexOf('Card and payments')).toBeLessThan(page.indexOf('Withdraw from this purchase'));
     expect(draw(paid())).not.toContain('Withdraw from this purchase');
+  });
+
+  it('says only that the plan ends once a withdrawal is asked for: no renewal, and nothing to change, cancel or add to; the card and the payments stay', () => {
+    const page = draw(paid({ renews_minor: 3900, currency: 'EUR' }, { withdrawal: { allowed: false, until: null, requested: true }, addons: { page_topup: { buyable: true, pages_left: 100 } }, prices: { currency: 'EUR', addons: { page_topup: 5 } } } as Partial<BillingView>));
+    expect(page).toContain('You have withdrawn from this purchase. Your plan ends');
+    for (const gone of ['Renews on', 'Change plan', 'Cancel plan', 'Cancelling stops the renewal', 'Add 100 pages']) expect(page).not.toContain(gone);
+    expect(page).toContain('Card and payments');
+    // Where the renewal was: the first thing under the plan's name.
+    expect(page.indexOf('You have withdrawn')).toBeLessThan(page.indexOf('Card and payments'));
   });
 
   it('offers no payment actions to a plan the operator granted or a seat in someone else\'s plan', () => {

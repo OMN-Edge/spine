@@ -15,6 +15,7 @@ import { useSharedTerms } from '../useListTitles';
 import { translatedOverview } from 'spine-core/share-overview';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
+import { Wordmark } from '../components/Logo';
 import { useShareAccess } from '../core/share/access';
 import { deviceFetch, deviceObjectUrl } from '../core/client';
 import { pagesPdf, pdfName } from '../page-pdf';
@@ -67,11 +68,14 @@ export default function PublicShareView() {
   if (state === 'open') return <SharedContent shareId={shareId} />;
   if (state === 'checking') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
   if (state === 'gone' || state === 'unknown' || state === 'broken' || state === 'limit' || state === 'paused') {
+    // A doctor sent a link that no longer opens reads what it was (Spine's name) and what to do, in the page's normal type, not two grey lines on an empty page (F-31).
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="min-h-screen flex items-center justify-center px-4">
         <div className="text-center max-w-sm">
-          <p className="text-gray-900 font-medium mb-2">{t('Link unavailable')}</p>
-          <p className="text-gray-500 text-sm">{state === 'gone' ? t('This link has ended. Ask the person who sent it for a new one.') : state === 'unknown' ? t('This link does not open. It may have ended a while ago, or the address may not be whole. Ask the person who sent it.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')}</p>
+          <Wordmark className="mb-8" />
+          <h1 className="text-lg text-gray-900 font-medium mb-2">{t('Link unavailable')}</h1>
+          <p className="text-gray-700">{state === 'gone' ? t('This link has ended. Ask the person who sent it for a new one.') : state === 'unknown' ? t('This link does not open. It may have ended a while ago, or the address may not be whole. Ask the person who sent it.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')}</p>
+          <div className="mt-8 flex items-center justify-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
         </div>
       </div>
     );

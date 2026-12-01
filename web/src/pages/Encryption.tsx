@@ -47,6 +47,7 @@ export default function Encryption() {
           <Item title={t('Someone you let in')}>{t('The person’s profile key is sealed to the other account’s public key, as a sealed box (X25519 with XSalsa20-Poly1305) that only that account’s private key opens.')}</Item>
           <Item title={t('A share link')}>{t('A copy of only what the link shares, sealed under a random 256-bit key of its own, which opens nothing else. The key is in the address after the # sign, which a browser never sends. A link that needs your approval leaves the key out: the visitor’s browser makes a key pair, and your device seals the share key to it.')}</Item>
           <Item title={t('The emergency card')}>{t('Sealed under its own random 256-bit key, which is in the card’s address and its code, after the # sign.')}</Item>
+          <Item title={t('Support')}>{t('A request for help and its answers are sealed under a random key of their own, which your account key and the support key open. Only the people who answer hold the support key’s private half. If you let them read your records, your device makes a share for them, as for a doctor, and seals its key to the one who asked.')}</Item>
           <Item title={t('Codes for an invitation or a new device')}>{t('80 random bits, typed or followed from a link, used once and only for a short while: a week for an invitation, ten minutes for a device.')}</Item>
         </ul>
       </Section>

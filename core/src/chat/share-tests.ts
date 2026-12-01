@@ -1,5 +1,6 @@
 import { getStore, type MeasurementName } from '../store/index.js';
 import type { Document } from '../types.js';
+import { testName } from '../test-name.js';
 
 /**
  * The tests of the documents a link shares, and no others. The owner's `measurements.names` counts every document, and its
@@ -8,8 +9,11 @@ import type { Document } from '../types.js';
  */
 export async function sharedTestNames(owner: string, docs: Document[]): Promise<MeasurementName[]> {
   const byName = new Map<string, MeasurementName>();
+  // Each test's names, with the day each was printed: the test is called what the owner's list calls it (`testName`).
+  const named = new Map<string, Array<{ name: string; on: string }>>();
   for (const doc of docs) {
     for (const m of await getStore().measurements.listForDocument(owner, doc.id)) {
+      named.set(m.canonical, [...(named.get(m.canonical) ?? []), { name: m.name, on: m.taken_on ?? '' }]);
       const held = byName.get(m.canonical);
       const newer = !held || (m.taken_on ?? '') >= (held.latest_taken_on ?? '');
       byName.set(m.canonical, {
@@ -24,5 +28,6 @@ export async function sharedTestNames(owner: string, docs: Document[]): Promise<
       });
     }
   }
+  for (const [canonical, test] of byName) test.name = testName((named.get(canonical) ?? []).sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0)).map(n => n.name));
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }

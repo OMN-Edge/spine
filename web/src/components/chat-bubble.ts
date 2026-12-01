@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 
 /** Where the assistant's button rests on a phone: against the left or the right edge, so far up from the bottom (in CSS pixels). */
 export interface BubblePlace { side: 'left' | 'right'; bottom: number }
@@ -28,6 +28,27 @@ export function snapBubble(x: number, y: number, width: number, height: number, 
 export const bubbleHome = (pathname: string): BubblePlace => (pathname === '/plans' ? { ...BUBBLE_HOME, side: 'left' } : BUBBLE_HOME);
 /** The pages it is not shown on, on a phone: paying is one column of fields with its button at the foot, and nothing there is asked of the records. */
 export const bubbleHidden = (pathname: string): boolean => pathname === '/checkout' || pathname.startsWith('/checkout/');
+/** The classes that put it out of the way on a phone. */
+export const STEPPED_ASIDE = 'max-sm:pointer-events-none max-sm:translate-y-24 max-sm:opacity-0';
+/** After the page moved from `last` to `y`: whether it steps aside (read downwards, past the top) or comes back (read upwards); null for a move too small to tell. */
+export const tuckAfter = (last: number, y: number): boolean | null => (Math.abs(y - last) < 8 ? null : y > last && y > 80);
+/** Whether it is out of the way now: it steps aside while the page is read downwards, so it never rests on a card's text, and scrolling up brings it back. */
+export function useTuckedWhileReading(): boolean {
+  const [tucked, setTucked] = useState(false);
+  useEffect(() => {
+    let last = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const next = tuckAfter(last, y);
+      if (next === null) return;
+      setTucked(next);
+      last = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+  return tucked;
+}
 
 /** The place the person moved it to on this device, if they did (and the store can be read): it holds on every page. */
 export function movedBubble(): BubblePlace | null {

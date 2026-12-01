@@ -150,14 +150,14 @@ describe('the AI page', () => {
       expect(problems).toEqual([]);
       // 4,50 lei a dollar and 5,00 a euro: 0,9 euro a dollar. 3.5 Flash is the relay's: 1,65 and 9,90 dollars in euros.
       expect(proposals.map((p: { model: string }) => p.model).sort()).toEqual(['claude-sonnet-5-5', 'gemini-3.5-flash']);
-      expect(proposals.find((p: { model: string }) => p.model === 'gemini-3.5-flash')).toMatchObject({ inputPerMillionEur: 1.485, outputPerMillionEur: 8.91, current: { input: 1.43, output: 8.61, own: false } });
+      expect(proposals.find((p: { model: string }) => p.model === 'gemini-3.5-flash')).toMatchObject({ inputPerMillionEur: 1.485, outputPerMillionEur: 8.91, current: { input: 1.51, output: 9.03, own: false } });
       // Nothing is applied by reading.
       await syncFairUse(store());
-      expect(pricesOf('gemini-3.5-flash')).toMatchObject({ inputPerMillionEur: 1.43, outputPerMillionEur: 8.61 });
+      expect(pricesOf('gemini-3.5-flash')).toMatchObject({ inputPerMillionEur: 1.51, outputPerMillionEur: 9.03 });
       const applied = await call('POST', '/api/admin/ai/prices/apply', admin, { model: 'gemini-3.5-flash' });
       expect(applied.statusCode).toBe(200);
       expect(pricesOf('gemini-3.5-flash')).toEqual({ inputPerMillionEur: 1.485, outputPerMillionEur: 8.91 });
-      expect(pricesOf('claude-sonnet-5-5')).toMatchObject({ inputPerMillionEur: 1.43 });
+      expect(pricesOf('claude-sonnet-5-5')).toMatchObject({ inputPerMillionEur: 1.51 });
       expect(applied.json().prices.proposals.map((p: { model: string }) => p.model)).toEqual(['claude-sonnet-5-5']);
       expect(applied.json().prices.models).toEqual([{ model: 'gemini-3.5-flash', input: 1.485, output: 8.91 }]);
     });
@@ -199,7 +199,7 @@ describe('the AI page', () => {
       expect((await call('PUT', '/api/admin/ai/prices', admin, { model: 'gemini-3.7-flash', input: 5000, output: 4 })).statusCode).toBe(400);
       expect((await call('PUT', '/api/admin/ai/prices', admin, { model: 'a b', input: 1, output: 1 })).statusCode).toBe(400);
       expect((await call('PUT', '/api/admin/ai/prices', admin, { model: 'gemini-3.7-flash', input: null })).statusCode).toBe(200);
-      expect(pricesOf('gemini-3.7-flash')).toMatchObject({ inputPerMillionEur: 1.43 });
+      expect(pricesOf('gemini-3.7-flash')).toMatchObject({ inputPerMillionEur: 1.51 });
     });
 
     it('are watched daily: the operator is told once of the differences, nothing is changed, and told again only when they are others', async () => {
@@ -208,7 +208,7 @@ describe('the AI page', () => {
       expect(alerts).toHaveLength(1);
       expect(alerts[0]!.lines.join('\n')).toContain('gemini-3.5-flash');
       expect(alerts[0]!.lines.join('\n')).toContain('Nothing was changed');
-      expect(pricesOf('gemini-3.5-flash')).toMatchObject({ inputPerMillionEur: 1.43 });
+      expect(pricesOf('gemini-3.5-flash')).toMatchObject({ inputPerMillionEur: 1.51 });
       expect(await watchPrices(store(), now)).toBe(0);
       expect(alerts).toHaveLength(1);
       // The provider changes a price: another set, another mail.

@@ -248,7 +248,7 @@ export class UnsavedChangesError extends Error {
 }
 
 /** A person whose records the account may open: its own, a child's, or one another account let it into. */
-export interface Person { id: string; name: string; kind?: 'child'; born?: string; /** The account holder's own person ("Me"). */ self?: true; shared?: { owner: string; role: 'guardian' | 'viewer' | 'self' } }
+export interface Person { id: string; name: string; kind?: 'child'; born?: string; /** The account holder's own person ("Me"). */ self?: true; shared?: { owner: string; /** The keeper's name, where their account has one (the address otherwise names them). */ ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
 
 /** The owner's core: their vault, opened with the master key. */
 export const device = new CoreWorker();

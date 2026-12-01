@@ -53,7 +53,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
             {t('What differs is how many pages you add. Asking about your records, translating them, sharing and exporting are not counted on the plans that include them.')}
           </p>
           {pricing && !pricing.enabled && <p className="mt-6 max-w-2xl text-ink/80">{t('This Spine has no paid plans. Everything in it is available to the people who have an account.')}</p>}
-          {pricing?.enabled && !prices && <p className="mt-6 max-w-2xl text-ink/80">{t('The prices cannot be shown right now. Try again in a moment.')}</p>}
+          {pricing?.enabled && !prices && <p className="mt-6 max-w-2xl text-ink/80">{pricing.on_sale === false ? t('No plans are on sale on this Spine yet.') : t('The prices cannot be shown right now. Try again in a moment.')}</p>}
         </div>
       </section>
 
@@ -221,7 +221,8 @@ function PeriodSwitch({ period, onChange }: { period: Period; onChange: (p: Peri
   );
   return (
     <div role="radiogroup" aria-label={t('How often you pay')} className="inline-flex items-center gap-1 rounded border border-ink/15 bg-surface p-1">
-      {button('year', <>{t('Yearly')} <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${period === 'year' ? 'bg-honey text-band' : 'bg-honey/30 text-ink'}`}>{t('extra pages for your archive')}</span></>)}
+      {/* On a phone the note goes under the word, whole: in the pill beside it, it broke over two lines. */}
+      {button('year', <span className="inline-flex flex-col items-center gap-1 sm:flex-row sm:gap-0">{t('Yearly')} <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs sm:ml-1 ${period === 'year' ? 'bg-honey text-band' : 'bg-honey/30 text-ink'}`}>{t('extra pages for your archive')}</span></span>)}
       {button('month', t('Monthly'))}
     </div>
   );
@@ -275,7 +276,7 @@ function Founding({ price, regular, left }: { price: string; regular: string; le
   const stage = foundingStage(left);
   return (
     <section className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
-      <div className="grid gap-8 rounded-lg border border-accent/30 bg-accent/5 p-6 sm:p-10 md:grid-cols-[1.3fr_1fr] md:items-center">
+      <div className={`grid gap-8 rounded-lg border border-accent/30 bg-accent/5 p-6 sm:p-10 ${stage === 'quiet' ? '' : 'md:grid-cols-[1.3fr_1fr]'} md:items-center`}>
         <div>
           <p className="text-sm font-medium text-accent">{t('Founding members')}</p>
           <h2 className="mt-3 font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">
@@ -283,16 +284,14 @@ function Founding({ price, regular, left }: { price: string; regular: string; le
           </h2>
           <p className="mt-4 max-w-xl leading-relaxed text-ink/75">{t('For the first 500 people only, instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.', { regular })}</p>
         </div>
-        <div>
-          {stage === 'quiet' && <p className="text-sm font-medium text-ink/80">{t('Founding price for the first 500 members')}</p>}
+        {/* While few are taken the paragraph above says it is for the first 500, and nothing is said twice; once they are counted, the count stands beside it. */}
+        {stage !== 'quiet' && <div>
           {stage === 'count' && <p className="flex items-baseline justify-between text-sm text-ink/70"><span>{t('{taken} of 500 taken', { taken })}</span><span className="font-medium text-ink">{t('{left} left', { left })}</span></p>}
           {stage === 'scarce' && <p className="text-sm font-medium text-ink">{t('Only {left} founding places left', { left })}</p>}
-          {stage !== 'quiet' && (
-            <span className="mt-2 block h-3 overflow-hidden rounded-full bg-ink/10" role="presentation">
-              <span className="block h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, Math.round((taken / FOUNDING_PLACES) * 100))}%` }} />
-            </span>
-          )}
-        </div>
+          <span className="mt-2 block h-3 overflow-hidden rounded-full bg-ink/10" role="presentation">
+            <span className="block h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, Math.round((taken / FOUNDING_PLACES) * 100))}%` }} />
+          </span>
+        </div>}
       </div>
     </section>
   );
