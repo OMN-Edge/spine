@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
-import { BONUS_PAGES, LINK_DAYS, MAX_REWARDED, REWARD_PAGES, grantInvitation, inviteToken, inviterOf, keptBonus, rewardInviter, rewardsOnTheWay } from '../plans/invitations.js';
+import { BONUS_PAGES, LINK_DAYS, MAX_REWARDED, REWARD_PAGES, grantInvitation, inviteToken, inviterOf, keptBonus, rewardDue, rewardInviter, rewardsOnTheWay } from '../plans/invitations.js';
 import { topupLeft } from '../plans/addons.js';
 
 const CONSENT = { consent_health_data: true, accept_terms: true };
@@ -88,6 +88,19 @@ describe('the invitation bonus', () => {
     await store().invitations.record(invitee.id, inviter.id, long.toISOString());
     expect(await store().invitations.sweep(new Date(Date.now() - LINK_DAYS * 86_400_000).toISOString())).toBeGreaterThanOrEqual(1);
     expect(await store().invitations.take(invitee.id, '1970-01-01T00:00:00.000Z')).toBeNull();
+  });
+
+  it('deletes a link nobody bought by once ninety days have passed, on the hour', async () => {
+    const inviter = await createTestUser('inviter-old@spine.test');
+    const invitee = await createTestUser('invitee-old@spine.test');
+    const made = new Date();
+    await store().invitations.record(invitee.id, inviter.id, made.toISOString());
+    // Within the ninety days the row stays: a second note of it is refused.
+    await rewardDue(store(), new Date(made.getTime() + (LINK_DAYS - 1) * 86_400_000));
+    expect(await store().invitations.record(invitee.id, inviter.id, made.toISOString())).toBe(false);
+    // Past them the hourly work deletes it, with no other account being made.
+    await rewardDue(store(), new Date(made.getTime() + (LINK_DAYS + 1) * 86_400_000));
+    expect(await store().invitations.record(invitee.id, inviter.id, made.toISOString())).toBe(true);
   });
 
   it('is gone with either account', async () => {

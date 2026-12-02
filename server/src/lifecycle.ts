@@ -30,7 +30,7 @@ export const TRIAL_MAIL_DAYS = 14;
 
 const secret = () => process.env.SESSION_SECRET ?? '';
 const mac = (userId: string) => createHmac('sha256', secret()).update(`unsubscribe\0${userId}`, 'utf8').digest('hex').slice(0, 32);
-/** What the link that stops these mails carries: the account and a signature only this server can make. It is in the address's fragment, so it never reaches a log. */
+/** What the link that stops these mails carries: the account and a signature only this server can make. In the footer's link it is in the address's fragment, which reaches no log; the mail program's own one-click unsubscribe (`oneClickUnsubscribe` in `mail/layout.ts`) posts it in the path, where a request log may keep it. It can only stop these mails. */
 export const unsubscribeToken = (userId: string): string => `${userId}.${mac(userId)}`;
 export function userOfUnsubscribeToken(token: unknown): string | null {
   if (typeof token !== 'string' || token.length > 200) return null;

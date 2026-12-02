@@ -66,9 +66,11 @@ export async function noteInviteePurchase(store: AccountsStore, buyerId: string,
 
 /**
  * The hourly work: each invited account whose purchase is past the withdrawal window. Its inviter is rewarded if it still has the plan it bought (one withdrawn, or
- * ended, rewards nobody); either way the row is gone. Answers how many were rewarded.
+ * ended, rewards nobody); either way the row is gone. A link nobody bought by in ninety days is forgotten here too, on the hour and not when the next invited account
+ * happens to be made: the privacy notice says it is deleted then. Answers how many were rewarded.
  */
 export async function rewardDue(store: AccountsStore, now: Date = new Date()): Promise<number> {
+  await store.invitations.sweep(daysBefore(now, LINK_DAYS));
   let rewarded = 0;
   for (const buyerId of await store.invitations.due(daysBefore(now, REWARD_AFTER_DAYS))) {
     if (subscriptionEntitles(await store.billing.get(buyerId), now)) { if (await rewardInviter(store, buyerId, now)) rewarded++; }
