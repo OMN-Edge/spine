@@ -809,7 +809,7 @@ export interface SessionRecord {
 /** An offer to let a new device in, as the signed-in side sees it. Never the sealed key. */
 /**
  * Who invited an account, kept only until the account first buys a plan (the inviter is then rewarded, `server/src/plans/invitations.ts`) or the link is too old.
- * The row is the invitee's (`user_id`); the inviter has no list of the people they invited, and is told nothing of who bought. Deleting either account deletes the row.
+ * The row is the invitee's (`user_id`); the inviter has no list of the people they invited, and is told nothing of who bought, only the day a reward of theirs arrives (`awaitedBy`). Deleting either account deletes the row.
  */
 export interface InvitationRepository {
   /** Notes that `inviterId` invited the account, once: false where the account already has a row. */
@@ -820,6 +820,11 @@ export interface InvitationRepository {
   markBought(userId: string, at: string, notBefore: string): Promise<boolean>;
   /** The accounts whose purchase was noted at `before` or earlier: their inviters' rewards are due (the whole instance, for the hourly work). */
   due(before: string): Promise<string[]>;
+  /**
+   * The accounts the acting account invited whose reward still waits, with when each first bought a plan, oldest first: what lets the server tell it that pages
+   * are on their way and when. The server tells the inviter the days, never who.
+   */
+  awaitedBy(userId: string): Promise<Array<{ buyerId: string; boughtAt: string }>>;
   /** Forgets every link made before `before` that nobody bought by; answers how many. */
   sweep(before: string): Promise<number>;
 }

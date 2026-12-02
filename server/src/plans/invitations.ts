@@ -77,6 +77,23 @@ export async function rewardDue(store: AccountsStore, now: Date = new Date()): P
   return rewarded;
 }
 
+/**
+ * The rewards an account is waiting for, as the day each arrives (the purchase's day and the withdrawal window), soonest first: what its invitation card shows, so
+ * that the two weeks are a date and not a silence. Only those that will be given: a purchase whose plan no longer stands is left out, and so is one past the five.
+ * A day, never who bought.
+ */
+export async function rewardsOnTheWay(store: AccountsStore, inviterId: string, now: Date = new Date()): Promise<string[]> {
+  const room = MAX_REWARDED - (await store.usage.aiUsed(inviterId, REWARDED));
+  if (room <= 0) return [];
+  const waiting = await store.invitations.awaitedBy(inviterId);
+  const standing: string[] = [];
+  for (const { buyerId, boughtAt } of waiting) {
+    if (standing.length >= room) break;
+    if (subscriptionEntitles(await store.billing.get(buyerId), now)) standing.push(new Date(new Date(boughtAt).getTime() + REWARD_AFTER_DAYS * 86_400_000).toISOString());
+  }
+  return standing;
+}
+
 /** Rewards the account's inviter now, once, and forgets the link. Answers whether it rewarded. A fifth reward is the last. */
 export async function rewardInviter(store: AccountsStore, buyerId: string, now: Date = new Date()): Promise<boolean> {
   const inviterId = await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));

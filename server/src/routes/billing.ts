@@ -15,7 +15,7 @@ import { vaultBytesFor, liveSharesFor } from '../plans/entitlements.js';
 import { importGrant, pagesAllowed } from '../plans/carry.js';
 import { TOTALS, totalKey } from '../plans/totals.js';
 import { standingOf } from '../plans/seat.js';
-import { inviteToken, keptBonus, MAX_REWARDED, BONUS_PAGES, REWARD_PAGES } from '../plans/invitations.js';
+import { inviteToken, keptBonus, rewardsOnTheWay, MAX_REWARDED, BONUS_PAGES, REWARD_PAGES } from '../plans/invitations.js';
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
 import { contextFromSettings, efacturaFromSettings, invoiceNewPayment, reverseRefunded } from '../billing/invoicing/queue.js';
 import { linkIsValid, signedLink } from 'spine-anaf/index.js';
@@ -175,7 +175,8 @@ export async function billingRoutes(app: FastifyInstance) {
         page_topup: { buyable: !!config.addons.pageTopup && mayBuy('page_topup', e.plan), pages_left: topup },
       },
       // The link this account can send: both sides get pages when someone makes an account with it, and it is rewarded for at most `max` of them.
-      invite: { token: inviteToken(req.userId), pages: BONUS_PAGES, reward_pages: REWARD_PAGES, rewarded: Math.min(MAX_REWARDED, await store.usage.aiUsed(req.userId, 'bonus:rewarded')), max: MAX_REWARDED },
+      // `on_the_way`: the day each reward still waiting arrives (a purchase's withdrawal window), never who bought.
+      invite: { token: inviteToken(req.userId), pages: BONUS_PAGES, reward_pages: REWARD_PAGES, rewarded: Math.min(MAX_REWARDED, await store.usage.aiUsed(req.userId, 'bonus:rewarded')), max: MAX_REWARDED, on_the_way: await rewardsOnTheWay(store, req.userId) },
       features: { translation: e.translation, chat: e.chat, linking: e.linking, related: e.related, files_export: e.filesExport, approval_mode: e.approvalMode, delegation: e.delegation },
       people: { limit: e.profiles },
       // What the app holds itself to, because the server cannot count into sealed records (`core/src/plan-limits.ts`).

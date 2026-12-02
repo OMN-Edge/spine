@@ -2858,6 +2858,7 @@
  "See all plans": "Alle Tarife ansehen",
  "Invite a friend": "Jemanden einladen",
  "When they make an account with your link they get {n} more pages, and you get {reward} two weeks after they choose a plan, if they keep it.": "Wer mit Ihrem Link ein Konto anlegt, erhält {n} Seiten mehr, und Sie erhalten {reward} zwei Wochen nachdem die Person einen Tarif gewählt hat, wenn sie ihn behält.",
+ "{pages} pages are on their way: they arrive on {date}, if the plan is kept.": "{pages} Seiten sind unterwegs: sie kommen am {date} an, wenn der Tarif behalten wird.",
  "This link is for someone outside your plan. A seat in your plan is given above, under “Your family’s seats”.": "Dieser Link ist für jemanden außerhalb Ihres Tarifs. Einen Platz in Ihrem Tarif vergeben Sie weiter oben, unter „Die Plätze Ihrer Familie“.",
  "Your family’s seats": "Die Plätze Ihrer Familie",
  "Invite a family member": "Jemanden aus der Familie einladen",

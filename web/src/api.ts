@@ -716,7 +716,7 @@ export interface BillingView {
   /** The things bought once: whether this account may buy each now, and what is left of it. */
   addons?: { page_topup: { buyable: boolean; pages_left: number } };
   /** The link this account can send, what each side gets, and how many of the most it has been rewarded for. */
-  invite?: { token: string; pages: number; reward_pages: number; rewarded: number; max: number };
+  invite?: { token: string; pages: number; reward_pages: number; rewarded: number; max: number; on_the_way?: string[] };
   features?: { translation: boolean; chat: boolean; linking: boolean; related: boolean; files_export: boolean; approval_mode: boolean; delegation: boolean };
   people?: { limit: number };
   /** The payment provider paused the plan after its payment failed at every retry; paying the payment resumes it. */

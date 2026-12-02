@@ -2858,6 +2858,7 @@
  "See all plans": "Voir tous les forfaits",
  "Invite a friend": "Inviter un ami",
  "When they make an account with your link they get {n} more pages, and you get {reward} two weeks after they choose a plan, if they keep it.": "Quand cette personne crée un compte avec votre lien, elle reçoit {n} pages de plus, et vous en recevez {reward} deux semaines après qu’elle a choisi un forfait, si elle le garde.",
+ "{pages} pages are on their way: they arrive on {date}, if the plan is kept.": "{pages} pages sont en route : elles arrivent le {date}, si le forfait est gardé.",
  "This link is for someone outside your plan. A seat in your plan is given above, under “Your family’s seats”.": "Ce lien est pour une personne extérieure à votre forfait. Une place dans votre forfait se donne plus haut, sous « Les places de votre famille ».",
  "Your family’s seats": "Les places de votre famille",
  "Invite a family member": "Inviter quelqu’un de la famille",

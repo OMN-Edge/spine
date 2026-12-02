@@ -225,12 +225,18 @@ describe('the plan tile', () => {
     const invite = { token: 'tok-1', pages: 10, reward_pages: 50, rewarded: 1, max: 5 };
     const card = draw(paid({}, { invite }));
     expect(card).not.toMatch(/invit/i);
-    const friend = (view: BillingView) => { shown.view = view; return text(renderToStaticMarkup(<InviteCard />)); };
+    const friend = (view: BillingView) => { shown.view = view; return text(renderToStaticMarkup(<InviteCard />)).replace(/\u00a0/g, ' '); };
     const own = friend(paid({}, { invite }));
     expect(own).toContain('Invite a friend');
     expect(own).toContain('When they make an account with your link they get 10 more pages, and you get 50 two weeks after they choose a plan, if they keep it.');
     expect(own).toContain('You can be rewarded for 5 invitations; 1 so far.');
     expect(own).not.toContain('outside your plan');
+    expect(own).not.toContain('on their way');
+    // A reward that waits is a date, not a silence: friends who chose a plan on the same day are one line, in the order they arrive.
+    const waiting = friend(paid({}, { invite: { ...invite, on_the_way: ['2026-12-16T09:00:00.000Z', '2026-12-16T11:30:00.000Z', '2026-12-20T09:00:00.000Z'] } }));
+    expect(waiting).toContain('100 pages are on their way: they arrive on 16 Dec 2026, if the plan is kept.');
+    expect(waiting).toContain('50 pages are on their way: they arrive on 20 Dec 2026, if the plan is kept.');
+    expect(waiting.indexOf('16 Dec 2026')).toBeLessThan(waiting.indexOf('20 Dec 2026'));
     // On a plan with seats the two invitations are told apart, and the family's comes first on the page.
     expect(friend(paid({}, { plan: 'family', seat: 'organizer', invite }))).toContain('This link is for someone outside your plan. A seat in your plan is given above, under “Your family’s seats”.');
     expect(seatsTitle('organizer')).toBe('Your family’s seats');

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
-import { BONUS_PAGES, LINK_DAYS, MAX_REWARDED, REWARD_PAGES, grantInvitation, inviteToken, inviterOf, keptBonus, rewardInviter } from '../plans/invitations.js';
+import { BONUS_PAGES, LINK_DAYS, MAX_REWARDED, REWARD_PAGES, grantInvitation, inviteToken, inviterOf, keptBonus, rewardInviter, rewardsOnTheWay } from '../plans/invitations.js';
 import { topupLeft } from '../plans/addons.js';
 
 const CONSENT = { consent_health_data: true, accept_terms: true };
@@ -50,6 +50,31 @@ describe('the invitation bonus', () => {
     expect(await topupLeft(store(), inviter.id)).toBe(MAX_REWARDED * REWARD_PAGES);
     expect(await grantInvitation(store(), token, invited[0]!.id)).toBe(false);
     expect(await topupLeft(store(), invited[0]!.id)).toBe(BONUS_PAGES);
+  });
+
+  it('tells an inviter of the rewards on their way only as many as it can still be given, soonest first', async () => {
+    const inviter = await createTestUser('inviter-way@spine.test');
+    const now = new Date();
+    const day = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString();
+    // Seven invited accounts with a plan, bought one a day; the inviter was rewarded twice before.
+    for (let i = 0; i < MAX_REWARDED + 2; i++) {
+      const buyer = await createTestUser(`buyer-way-${i}@spine.test`);
+      await store().invitations.record(buyer.id, inviter.id, day(20));
+      await store().billing.put({ user_id: buyer.id, provider: 'stripe', customer_id: `cus_way_${i}`, subscription_id: `sub_way_${i}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(now.getTime() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: now.toISOString() });
+      expect(await store().invitations.markBought(buyer.id, day(i + 1), day(90))).toBe(true);
+    }
+    await store().usage.aiAdd(inviter.id, 'bonus:rewarded', 2);
+    const way = await rewardsOnTheWay(store(), inviter.id, now);
+    expect(way).toHaveLength(MAX_REWARDED - 2);
+    // The oldest purchase arrives first: bought seven days ago, it arrives in seven.
+    expect(way[0]).toBe(new Date(new Date(day(MAX_REWARDED + 2)).getTime() + 14 * 86_400_000).toISOString());
+    expect([...way].sort()).toEqual(way);
+    // One invited but who has not bought is no reward on its way, and an account past its five is told of none.
+    const idle = await createTestUser('inviter-way-idle@spine.test');
+    await store().invitations.record((await createTestUser('buyer-way-idle@spine.test')).id, idle.id, day(1));
+    expect(await rewardsOnTheWay(store(), idle.id, now)).toEqual([]);
+    await store().usage.aiAdd(inviter.id, 'bonus:rewarded', 3);
+    expect(await rewardsOnTheWay(store(), inviter.id, now)).toEqual([]);
   });
 
   it('forgets who invited an account after ninety days, and rewards nobody then', async () => {

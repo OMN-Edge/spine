@@ -139,6 +139,7 @@ export function invitationRepository(q: Query): InvitationRepository {
     },
     async markBought(userId, at, notBefore) { return (await changed(q, 'UPDATE invitations SET bought_at = $1 WHERE user_id = $2 AND bought_at IS NULL AND created_at >= $3', [at, owner(userId), notBefore])) > 0; },
     async due(before) { return (await many<{ user_id: string }>(q, 'SELECT user_id FROM invitations WHERE bought_at IS NOT NULL AND bought_at <= $1 ORDER BY bought_at LIMIT 1000', [before])).map(r => r.user_id); },
+    async awaitedBy(userId) { return (await many<{ user_id: string; bought_at: string }>(q, 'SELECT user_id, bought_at FROM invitations WHERE inviter_id = $1 AND bought_at IS NOT NULL ORDER BY bought_at LIMIT 50', [owner(userId)])).map(r => ({ buyerId: r.user_id, boughtAt: r.bought_at })); },
     async sweep(before) { return changed(q, 'DELETE FROM invitations WHERE created_at < $1 AND bought_at IS NULL', [before]); },
   };
 }

@@ -69,7 +69,8 @@ http.createServer((req, res) => {
   req.pipe(up);
 }).listen(front);
 const server = spawn('node', ['dist/index.js'], { cwd: path.join(root, 'server'), env, stdio: ['ignore', fs.openSync(path.join(out, 'server.log'), 'w'), fs.openSync(path.join(out, 'server.log'), 'a')] });
-await new Promise(r => setTimeout(r, 3000));
+// The server looks at the seeded subscriptions whose period has ended before it listens (some thirty calls to the provider): wait for it to answer, not for a fixed time.
+for (let w = 0; ; w += 250) { if (w > 90000) throw new Error('the server did not start'); try { await fetch(`http://127.0.0.1:${port}/api/config`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 const base = `http://localhost:${front}`;
 
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: (process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean), defaultViewport: null });
@@ -226,12 +227,15 @@ try {
       // The profile page, empty and then written: the name and birth date are the person's own, the health lists feed the card and a share link.
       await h.go('/emergency'); await wait(2500);
       await h.shot('acc-d-profile-empty');
-      await p.type('input[autocomplete="name"]', 'Ana Exemplu');
-      await p.type('input[inputmode="numeric"]', '1990-04-02');
-      const areas = await p.$$('textarea');
-      await areas[0].type('Penicillin'); await areas[1].type('Levothyroxine 50 µg'); await areas[2].type('Hypothyroidism');
-      await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save the profile')?.click()); await wait(3500);
-      await h.shot('acc-d-profile-saved');
+      // The form has changed since this was written: a field that is not found is said and the run goes on to the other screens.
+      try {
+        await p.type('input[autocomplete="name"]', 'Ana Exemplu');
+        await p.type('input[inputmode="numeric"]', '1990-04-02');
+        const areas = await p.$$('textarea');
+        await areas[0].type('Penicillin'); await areas[1].type('Levothyroxine 50 µg'); await areas[2].type('Hypothyroidism');
+        await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save the profile')?.click()); await wait(3500);
+        await h.shot('acc-d-profile-saved');
+      } catch (e) { log('the profile was not written:', e.message); errors.push(`profile form: ${e.message}`); }
     }
     for (const r of routes) { await h.go(r); await wait(2500); await h.shot(`acc-${tag}-${r.slice(1).replace(/\//g, '-')}`); }
     if (tag === 'd') {

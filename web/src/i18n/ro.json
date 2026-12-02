@@ -2858,6 +2858,7 @@
  "See all plans": "Vezi toate planurile",
  "Invite a friend": "Invită un prieten",
  "When they make an account with your link they get {n} more pages, and you get {reward} two weeks after they choose a plan, if they keep it.": "Când își face un cont cu linkul tău primește {n} pagini în plus, iar tu primești {reward} la două săptămâni după ce alege un plan, dacă îl păstrează.",
+ "{pages} pages are on their way: they arrive on {date}, if the plan is kept.": "{pages} pagini sunt pe drum: ajung pe {date}, dacă planul este păstrat.",
  "This link is for someone outside your plan. A seat in your plan is given above, under “Your family’s seats”.": "Linkul acesta este pentru cineva din afara planului tău. Un loc în planul tău se dă mai sus, la „Locurile familiei tale”.",
  "Your family’s seats": "Locurile familiei tale",
  "Invite a family member": "Invită pe cineva din familie",

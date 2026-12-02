@@ -273,9 +273,19 @@ describe('plans and payment', () => {
       await hook(eventBody('subscription.created', subscription(buyer.id, { id: 'sub_reward' })));
       // Not at once: a purchase can be withdrawn in its fourteen days (S-79).
       expect(await topupLeft(store, inviter.id)).toBe(0);
+      // What the inviter is told meanwhile: the day it arrives, two weeks on, and nothing of who bought. The buyer, and anyone else, is told of none.
+      const waiting = async (u: { email: string; password: string }) => (await get('/api/billing', { cookie: await loginAs(app, u.email, u.password) })).json().invite;
+      const told = await waiting(inviter);
+      expect(told).toMatchObject({ rewarded: 0, reward_pages: REWARD_PAGES });
+      expect(told.on_the_way).toHaveLength(1);
+      expect(Math.abs(new Date(told.on_the_way[0]).getTime() - (Date.now() + 14 * 86_400_000))).toBeLessThan(60_000);
+      expect(JSON.stringify(told)).not.toContain(buyer.id);
+      expect((await waiting(buyer)).on_the_way).toEqual([]);
       expect(await rewardDue(store, new Date(Date.now() + 13 * 86_400_000))).toBe(0);
       expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(1);
       expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
+      // Arrived: nothing is on the way any more, and the count is one.
+      expect(await waiting(inviter)).toMatchObject({ rewarded: 1, on_the_way: [] });
       // Told again, or renewed, there is nothing left to reward.
       await hook(eventBody('subscription.updated', subscription(buyer.id, { id: 'sub_reward' })));
       expect(await rewardDue(store, new Date(Date.now() + 30 * 86_400_000))).toBe(0);
@@ -286,7 +296,10 @@ describe('plans and payment', () => {
       const withdrawn = await createTestUser('reward-withdrawn@spine.test', { createdAt: LONG_AGO });
       await store.invitations.record(withdrawn.id, other.id, new Date().toISOString());
       await hook(eventBody('subscription.created', subscription(withdrawn.id, { id: 'sub_reward_withdrawn' })));
+      expect((await waiting(other)).on_the_way).toHaveLength(1);
       await hook(eventBody('subscription.canceled', subscription(null, { id: 'sub_reward_withdrawn', status: 'canceled', current_billing_period: null, scheduled_change: null })));
+      // A reward that will not come is not said to be on its way.
+      expect((await waiting(other)).on_the_way).toEqual([]);
       expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(0);
       expect(await topupLeft(store, other.id)).toBe(0);
       expect(await store.invitations.take(withdrawn.id, '1970-01-01T00:00:00.000Z')).toBeNull();
