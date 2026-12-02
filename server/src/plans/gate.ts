@@ -9,10 +9,11 @@ import { countersOf, type Counter } from './counters.js';
 import { euroCeiling } from './ceiling.js';
 import { monthKey, totalKey } from './totals.js';
 import { topupLeft, useTopup } from './addons.js';
+import { settingOf } from '../operator-settings.js';
 
 /** What is said when a hidden ceiling stops an action: neutral, and never with a number. */
 export const FAIR_USE_MESSAGE = 'This account has reached its fair-use limit, contact support';
-export interface Refusal { status: number; error: string; code: 'plan_required' | 'allowance_used' | 'fair_use' | 'help_rests' | 'not_support' }
+export interface Refusal { status: number; error: string; code: 'plan_required' | 'allowance_used' | 'fair_use' | 'help_rests' | 'desk_rests' | 'not_support' }
 /** What is said when help's own hidden ceiling is met: it rests until the month turns; the device words it (never a number). */
 export const HELP_RESTS_MESSAGE = 'the assistant’s help rests until next month';
 
@@ -27,6 +28,8 @@ export interface RelayCall {
   model?: string | null;
   /** What the provider counted for the call, in tokens. */
   usage?: { inputTokens: number; outputTokens: number };
+  /** The call failed after the provider worked on it (an answer cut off, one not in the form asked for, a connection the caller closed): it is charged what it cost, and counts no page, question or translation. */
+  failed?: boolean;
   /**
    * The pages the call reads, in an upload: a page is charged to the plan once for an upload, however many times it is read again (a tab ended by a phone and the file started
    * over), and a read someone asks for again names a new key, so it is charged. Without it the call is counted by its size, as it always was.
@@ -51,8 +54,9 @@ export interface RelayCall {
  * either is used up: the pool is what the plan has, the account's own is the cap that keeps one account from adding all of it (SECURITY.md **M-52**).
  * A share's translation is the owner's translation; a share's other calls are bounded by the share's own daily count.
  *
- * A call is checked before and charged after it succeeds, so a failed call costs nothing; several in flight at once can each pass the check
- * and overshoot an allowance by a few calls, which is bounded by the relay's own daily count and is the right way round for the person.
+ * A call is checked before and charged after: one that succeeded adds to the plan's counts and its cost; one that failed after the provider worked on it adds only
+ * its cost, to the ceiling in euros, since the provider billed it (S-73). Several in flight at once can each pass the check and overshoot an allowance by a few calls,
+ * which is bounded by the relay's cap on calls running at once for a pass (and, for a share or a demo, its daily count).
  */
 export interface RelayGate {
   admit(subject: string, task: RelayTask, call?: RelayCall): Promise<Refusal | null>;
@@ -132,7 +136,11 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
     if (task === 'desk') {
       if (who.share) return { status: 403, error: 'this is for the people who answer support', code: 'not_support' };
       const held = await store().staff.heldBy(who.userId);
-      return held.some(h => h.sealed || h.boxed) ? null : { status: 403, error: 'this is for the people who answer support', code: 'not_support' };
+      if (!held.some(h => h.sealed || h.boxed)) return { status: 403, error: 'this is for the people who answer support', code: 'not_support' };
+      // Held to a ceiling of its own a month, the operator's (S-76): the service pays for it, and no plan or daily count bounds it.
+      const spent = await store().usage.aiUsed(who.userId, costKey(FAMILY_OF.desk, now().toISOString().slice(0, 7)));
+      const ceiling = (await settingOf(store(), 'ai.desk_person')) ?? 30;
+      return spent >= ceiling * 1e6 ? { status: 402, error: 'the desk’s AI has reached this month’s limit for you', code: 'desk_rests' } : null;
     }
     // Help with using Spine is on every plan, held to a hidden ceiling of its own, apart from the one reading draws on (D22): it cannot stop a document being read, nor reading it.
     if (task === 'help') {
@@ -193,7 +201,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       if (!standing) return;
       const e = standing.entitlements;
       await syncFairUse(store());
-      const count = countOf(task);
+      const count = call.failed ? null : countOf(task);
       if (count === 'pages') {
         // The pages this call adds: those of its upload not charged before (a file started over, or a scan whose page was read as an image and is now read as text, adds none), else counted by size.
         let read = 0;
@@ -221,7 +229,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
           await store().usage.aiAdd(who.userId, monthKey(count, now().toISOString().slice(0, 7)), n);
         }
       }
-      // What the call cost, in euros from the provider's own count of tokens, by kind of work: what the ceiling in euros reads, the numbers the plans' prices are to be checked against, and what the operator is told by.
+      // What the call cost, in euros from the provider's own count of tokens (a failed call too: the provider billed it, S-73), by kind of work: what the ceiling in euros reads, the numbers the plans' prices are to be checked against, and what the operator is told by.
       const month = now().toISOString().slice(0, 7);
       const { tokens, micro } = microEuros({ inBytes: requestBytes, outBytes: call.outBytes ?? 0, model: call.model, usage: call.usage });
       const family = FAMILY_OF[task];

@@ -77,10 +77,12 @@ CREATE TABLE IF NOT EXISTS device_enrolments (
 CREATE INDEX IF NOT EXISTS idx_device_enrolments_user ON device_enrolments(user_id);
 
 -- Who invited an account, until it first buys a plan or ninety days pass (store/types.ts, InvitationRepository). The invitee's row; deleted with either account.
+-- bought_at: when it first bought a plan; the inviter is rewarded once the withdrawal window after it has passed (S-79).
 CREATE TABLE IF NOT EXISTS invitations (
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   inviter_id TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  bought_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS user_recovery_codes (
@@ -256,9 +258,13 @@ CREATE TABLE IF NOT EXISTS invoice_queue (
   -- The state to go back to when the operator retries one that stopped (where it had got to), and what the invoice counts for in the EU consumer threshold (minor units of EUR; negative for a storno).
   resume TEXT,
   eu_minor BIGINT,
+  -- For a storno of part of a payment: the part it reverses (minor units, tax included); null for a whole invoice.
+  refund_minor BIGINT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+ALTER TABLE invoice_queue ADD COLUMN IF NOT EXISTS refund_minor BIGINT;
+ALTER TABLE invitations ADD COLUMN IF NOT EXISTS bought_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_invoice_queue_due ON invoice_queue(state, next_attempt_at);
 
 -- The operator's e-Factura link (anaf/): ANAF's authorisation sealed with a key that is not here, the authorisation being asked for, the

@@ -23,7 +23,6 @@ export function supportRepository(db: Database): SupportRepository {
   const touchPerson = db.prepare('UPDATE support_requests SET person_seen_at = ? WHERE user_id = ? AND id = ?');
   const fromSupport = db.prepare("UPDATE support_requests SET state = 'answered', last_at = ?, last_from = 'support', answered_by = ? WHERE id = ? AND state <> 'closed'");
   const seen = db.prepare('UPDATE support_requests SET person_seen_at = ? WHERE user_id = ? AND id = ?');
-  const writtenSince = db.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE user_id = ? AND author = 'person' AND at >= ?");
   const dropMessages = db.prepare('DELETE FROM support_messages WHERE user_id = ? AND request_id = ?');
   const drop = db.prepare('DELETE FROM support_requests WHERE user_id = ? AND id = ?');
   const setAccess = db.prepare('UPDATE support_requests SET access = ? WHERE user_id = ? AND id = ?');
@@ -84,7 +83,6 @@ export function supportRepository(db: Database): SupportRepository {
     async messages(userId, id) { return messages.all(owner(userId), id) as SupportMessageRecord[]; },
     async addFromPerson(userId, id, kind, body, at) { return addFromPerson(owner(userId), id, kind, body, at); },
     async seen(userId, id, at) { seen.run(at, owner(userId), id); },
-    async writtenSince(userId, since) { return (writtenSince.get(owner(userId), since) as { n: number }).n; },
     async remove(userId, id) { return remove(owner(userId), id); },
     async setAccess(userId, id, access) { setAccess.run(access, owner(userId), id); },
     async request(id) { return (byId.get(id) as SupportRequestRecord | undefined) ?? null; },

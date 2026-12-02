@@ -31,6 +31,7 @@ export const SETTINGS: readonly SettingDef[] = [
   { key: 'target.founding', label: 'Founding member places taken', help: 'How many of the 500 founding places you want taken by now.', unit: 'count', min: 0, max: 500, fallback: 25 },
   { key: 'ai.budget', label: 'Monthly AI budget', help: 'You are told at half, four fifths and all of it, once each, by mail to the alert address. Empty: not watched.', unit: 'euros', min: 1, max: 1_000_000, fallback: null, env: 'SPINE_AI_BUDGET_EUR' },
   { key: 'ai.account_alert', label: 'AI cost of one account that needs a look', help: 'An account whose estimated AI cost in a month reaches this is reported and counted on the dashboard.', unit: 'euros', min: 1, max: 100_000, fallback: 15, fallbackOf: () => watchOf().aiEurosPerMonth },
+  { key: 'ai.desk_person', label: 'Monthly AI cost of the support desk, per person who answers', help: 'Drafted replies and translations on the desk past this in a month are refused for that person until the next month.', unit: 'euros', min: 1, max: 10_000, fallback: 30 },
   { key: 'mail.nudge_days', label: 'Days between reminders to add documents', help: 'The mail “Had an appointment lately?”, at most once in this many days. Empty: none.', unit: 'days', min: 7, max: 365, fallback: null, env: 'SPINE_NUDGE_DAYS' },
 ];
 

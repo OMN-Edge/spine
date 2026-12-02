@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildUbl, digitsOf, money, routeOf, totalsOf, UblError, type UblDocument } from '../ubl.js';
-import { netLines } from '../issuer.js';
+import { netLines, partLines } from '../issuer.js';
 
 /** The e-Factura XML (`ubl.ts`): what ANAF's rules ask of it, and that the files are valid UBL against the OASIS schemas the repository keeps. */
 const SELLER = { name: 'Omni Edge SRL', tradeName: 'Spine', cif: '12345678', registerNo: 'J40/1234/2020', street: 'Str. Exemplului 1', city: 'Sector 1', county: 'B', sector: '1', postalCode: '010101', email: 'billing@spine.test' };
@@ -185,5 +185,25 @@ describe('the invoice as e-Factura takes it', () => {
       [draft({ kind: 'credit', id: 'SPN-00002', reverses: 'SPN-00001', lines: [{ name: 'Spine Family', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' }, replaces: 'Spine Premium' }] }), 'CreditNote'],
     ];
     for (const [doc, root] of cases) expect(validate(buildUbl(doc), root), `${doc.kind} ${doc.id}`).toBe('');
+  });
+});
+
+describe('a credit note for part of an invoice', () => {
+  it('takes each line’s share of what was paid back, its net at the line’s own rate, the last line the cent rounding leaves, and no discount', () => {
+    const lines = [
+      { name: 'Spine Premium', quantity: 1, netMinor: 4050, vatPercent: 21, discount: { netMinor: 1000, code: 'SPRING20' } },
+      { name: '100 more pages', quantity: 1, netMinor: 1652, vatPercent: 21 },
+    ];
+    // 49.01 and 19.99 with VAT, 69.00 in all: 34.50 paid back is 24.51 of the first (half, rounded) and the 9.99 left of the second, each without its 21%.
+    const part = partLines(lines, 3450);
+    expect(part.map(l => l.netMinor)).toEqual([2026, 826]);
+    expect(part.every(l => !('discount' in l))).toBe(true);
+    // With no VAT the shares are the amounts, and add up to what was paid back.
+    const free = partLines([{ name: 'Spine Family', quantity: 1, netMinor: 8900, vatPercent: 0 }], 8876);
+    expect(free).toEqual([{ name: 'Spine Family', quantity: 1, netMinor: 8876, vatPercent: 0 }]);
+    const two = partLines([{ name: 'a', quantity: 1, netMinor: 1000, vatPercent: 0 }, { name: 'b', quantity: 1, netMinor: 333, vatPercent: 0 }], 1001);
+    expect(two.reduce((sum, l) => sum + l.netMinor, 0)).toBe(1001);
+    // All of it, or more, is the invoice's own lines.
+    expect(partLines(lines, 6900)).toBe(lines);
   });
 });

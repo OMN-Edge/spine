@@ -23,6 +23,11 @@ const MAX_BODY = 12_000; // a 4,000-character message, sealed and in base64, wit
 const MAX_CONTEXT = 16_000;
 const MAX_WRAPPED = 400;
 const PER_DAY = 20;
+/**
+ * The day's count of what a person wrote, in a meter that deleting a request does not touch (the messages are deleted with it, so counting them let open, delete,
+ * open go on without end: SECURITY.md S-77). Counted before the message is kept, in one step, so twenty sent at once cannot all pass.
+ */
+const wroteToday = (userId: string) => getAccountsStore().usage.aiAdd(userId, `support:${new Date().toISOString().slice(0, 10)}`, 1);
 const PERSON_KINDS: readonly SupportKind[] = ['text', 'records_grant', 'records_stop'];
 const SUPPORT_KINDS: readonly SupportKind[] = ['text', 'records_ask', 'records_open'];
 const STATES: readonly SupportState[] = ['waiting', 'answered', 'closed'];
@@ -103,7 +108,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
     const key = await s.staff.supportKey();
     if (!key || key.id !== b.key_id) return reply.status(409).send({ error: 'the support key has changed: fetch it again', code: 'key_changed' });
     const at = new Date().toISOString();
-    if ((await s.support.writtenSince(req.userId, new Date(Date.now() - 86_400_000).toISOString())) >= PER_DAY) return reply.status(429).send({ error: 'twenty messages a day', code: 'day_limit' });
+    if ((await wroteToday(req.userId)) > PER_DAY) return reply.status(429).send({ error: 'twenty messages a day', code: 'day_limit' });
     const done = await s.support.open(req.userId, { id: b.id, key_id: b.key_id, wrapped_user: b.wrapped_user, wrapped_support: b.wrapped_support, context: b.context, opened_at: at }, b.body);
     if (done === 'open_exists') return reply.status(409).send({ error: 'one request at a time: write in the one that is open', code: 'open_exists' });
     supportEvents.emit('new', { userId: req.userId, at });
@@ -114,7 +119,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
     const { kind, body } = req.body ?? {};
     if (!PERSON_KINDS.includes(kind as SupportKind) || !b64(body, MAX_BODY)) return reply.status(400).send({ error: 'a kind and a sealed body are needed' });
     const s = store();
-    if ((await s.support.writtenSince(req.userId, new Date(Date.now() - 86_400_000).toISOString())) >= PER_DAY) return reply.status(429).send({ error: 'twenty messages a day', code: 'day_limit' });
+    if ((await wroteToday(req.userId)) > PER_DAY) return reply.status(429).send({ error: 'twenty messages a day', code: 'day_limit' });
     const at = new Date().toISOString();
     const seq = await s.support.addFromPerson(req.userId, req.params.id, kind as SupportKind, body, at);
     if (seq === null) return reply.status(404).send({ error: 'no such request, or another one is open' });

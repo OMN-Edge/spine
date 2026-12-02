@@ -18,7 +18,7 @@ import { ACTIVITY_TITLE } from '../chat/notices.js';
 import { checkDeskAsk, deskAssist } from '../chat/desk.js';
 
 /** The relay's own refusals (`server/src/plans/gate.ts`): a 402 with one of these codes is the plan's words and quotes nothing; any other 402 is not passed on. */
-const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use', 'help_rests']);
+const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use', 'help_rests', 'desk_rests']);
 const MAX_TITLE = 60;
 /** The conversation the answers about Spine go into when the person is not in one. */
 export const GUIDE_TITLE = 'Getting started';

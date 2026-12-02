@@ -131,7 +131,12 @@ describe('requests for help', () => {
     const at = new Date().toISOString();
     expect((await call('POST', '/api/support/requests', ion, request('req-ion-0001', 'key-one-0001'))).statusCode).toBe(200);
     const ionId = (await store.users.findByEmail('ion-support@example.com'))!.id;
-    for (let i = 0; i < 19; i++) await store.support.addFromPerson(ionId, 'req-ion-0001', 'text', sealed(20 + i), at);
+    const today = `support:${at.slice(0, 10)}`;
+    await store.usage.aiAdd(ionId, today, 19 - (await store.usage.aiUsed(ionId, today))); // nineteen written today, the request's first message among them
+    expect((await call('POST', '/api/support/requests/req-ion-0001/messages', ion, { kind: 'text', body: sealed(49) })).statusCode).toBe(200);
     expect((await call('POST', '/api/support/requests/req-ion-0001/messages', ion, { kind: 'text', body: sealed(50) })).json().code).toBe('day_limit');
+    // Deleting the request deletes what was said, and not the day's count: opening another is refused too (S-77).
+    expect((await call('DELETE', '/api/support/requests/req-ion-0001', ion)).statusCode).toBe(200);
+    expect((await call('POST', '/api/support/requests', ion, request('req-ion-0002', 'key-one-0001'))).json().code).toBe('day_limit');
   });
 });

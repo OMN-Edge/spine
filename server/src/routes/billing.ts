@@ -28,6 +28,7 @@ import { getMailer } from '../mail/index.js';
 import { randomUUID } from 'node:crypto';
 import { grantOnce, mayBuy, topupLeft, type Addon } from '../plans/addons.js';
 import { currentOperator } from '../operator.js';
+import { recipientLanguage } from '../mail/i18n.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck, type CodeProblem } from '../billing/codes.js';
 
@@ -194,7 +195,8 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   // The billing details an invoice needs (where the operator issues invoices): read to fill the form, and kept as the provider's customer, never here.
-  app.get('/api/billing/details', { preHandler: requireAuth }, async (req, reply) => {
+  // Each read asks the provider with the operator's key, so it is limited like the save: a loop of reads would otherwise spend the operator's own rate at Stripe (S-78).
+  app.get('/api/billing/details', { preHandler: requireAuth, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const config = loadBillingConfig();
     if (!config.enabled) return reply.status(404).send({ error: 'this instance has no plans' });
     if (!needsDetails(config)) return reply.send({ required: false, details: null });
@@ -219,7 +221,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const user = await store.users.findById(req.userId);
     if (!user) return reply.status(404).send({ error: 'not found' });
     try {
-      const customerId = await billingProvider(config).saveBuyer({ userId: req.userId, email: user.email, customerId: await store.billing.customerOf(req.userId), details: parsed.data });
+      const customerId = await billingProvider(config).saveBuyer({ userId: req.userId, email: user.email, customerId: await store.billing.customerOf(req.userId), details: parsed.data, language: recipientLanguage(user) });
       await store.billing.setCustomer(req.userId, customerId, new Date().toISOString());
       return reply.send({ ok: true });
     } catch (err) {
@@ -505,7 +507,7 @@ export async function billingRoutes(app: FastifyInstance) {
       }
       // A refund reverses the invoice made for the payment; it changes no plan.
       if (event.kind === 'refund') {
-        await reverseRefunded(event.saleRefs, event.full, event.id);
+        await reverseRefunded(event.saleRefs, event.full, event.id, undefined, event.refunds && event.paidMinor !== undefined ? { paidMinor: event.paidMinor, refunds: event.refunds } : undefined);
         await store.billing.recordEvent(event.id, new Date().toISOString());
         return reply.send({ ok: true });
       }

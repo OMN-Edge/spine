@@ -5,6 +5,7 @@ import { sweepSessions } from './identity/index.js';
 import { sweepUnverified } from './identity/index.js';
 import { refreshCountryFile } from './geoip-update.js';
 import { noticeStaff } from './staff/notices.js';
+import { dropStaleHolders } from './staff/jobs.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
@@ -15,6 +16,7 @@ import { processDueInvoices } from './billing/invoicing/queue.js';
 import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
 import { watchVatCeiling } from './billing/invoicing/ceiling.js';
 import { watchPrices } from './plans/price-watch.js';
+import { rewardDue } from './plans/invitations.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -50,8 +52,12 @@ export const JOBS: Job[] = [
   { name: 'watching the ceiling for VAT registration', run: () => watchVatCeiling(getAccountsStore()) },
   // What the models in use cost on the providers' price pages, against what the estimate uses: proposals for the admin page, and the operator told once of a difference; nothing is applied.
   { name: 'reading the model prices', run: () => watchPrices(getAccountsStore()) },
+  // An invitation's reward, once the purchase it waits for is past its fourteen days and still stands (S-79).
+  { name: 'rewarding invitations whose purchase stands', run: () => rewardDue(getAccountsStore()) },
   // The estimated AI cost of the month against SPINE_AI_BUDGET_EUR; nothing without it.
   { name: 'watching the AI budget', run: () => watchBudget(getAccountsStore()) },
+  // A holding of the support key of someone who no longer has the support job (S-76).
+  { name: 'ending support-key holdings without the job', run: () => dropStaleHolders() },
   // What waits for the people who answer, at the start of their own day, and each hour for those who chose it (staff/notices.ts).
   { name: 'telling the people who answer what waits', run: () => noticeStaff() },
   // Requests closed a year ago, and the operator's log's lines older than a year (D11, D21).

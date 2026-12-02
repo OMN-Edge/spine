@@ -44,7 +44,6 @@ export function supportRepository(q: Query, begin: Begin): SupportRepository {
       });
     },
     async seen(userId, id, at) { await q('UPDATE support_requests SET person_seen_at = $1 WHERE user_id = $2 AND id = $3', [at, owner(userId), id]); },
-    async writtenSince(userId, since) { return Number((await one<{ n: number }>(q, "SELECT COUNT(*) AS n FROM support_messages WHERE user_id = $1 AND author = 'person' AND at >= $2", [owner(userId), since]))!.n); },
     async remove(userId, id) {
       const uid = owner(userId);
       return begin(async run => {

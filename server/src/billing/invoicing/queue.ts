@@ -4,7 +4,7 @@ import { billyouIssuer } from 'spine-billing/invoicing/billyou.js';
 import { bnrRate } from 'spine-billing/invoicing/bnr.js';
 import { openEfactura, type EfacturaForBilling as Efactura } from 'spine-billing/invoicing/efactura.js';
 import { InvoiceError, type InvoiceIssuer } from 'spine-billing/invoicing/issuer.js';
-import { processInvoice, reverseRefunded as reverse, type InvoicingContext } from 'spine-billing/invoicing/queue.js';
+import { processInvoice, reverseRefunded as reverse, type InvoicingContext, type RefundParts } from 'spine-billing/invoicing/queue.js';
 import { billingProvider, type Enabled } from '../provider.js';
 import { loadBillingConfig } from '../config.js';
 import '../host.js';
@@ -104,8 +104,8 @@ export async function processDueInvoices(limit = 20): Promise<number> {
 
 
 /** A payment was refunded at the provider: the invoice made for it is reversed (`spine-billing`), in the context from the settings unless one is given. */
-export async function reverseRefunded(refs: string[], full: boolean, refundId: string, context?: InvoicingContext | null): Promise<void> {
-  return reverse(refs, full, refundId, context === undefined ? contextFromSettings() : context);
+export async function reverseRefunded(refs: string[], full: boolean, refundId: string, context?: InvoicingContext | null, parts?: RefundParts): Promise<void> {
+  return reverse(refs, full, refundId, context === undefined ? contextFromSettings() : context, parts);
 }
 
 /** Whether the account was paid back on a withdrawal in the last two days (the refund's event, and so its credit note, comes after the operator's decision). */

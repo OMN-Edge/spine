@@ -14,7 +14,7 @@ export function jobsMail(to: Recipient, jobs: { support: boolean; billing: JobLe
   if (jobs.billing === 'look') lines.push(tm(lang, 'Billing: you can read the invoices, the payments and the subscriptions.'));
   if (jobs.billing === 'change') lines.push(tm(lang, 'Billing: you can read the invoices, the payments and the subscriptions, and pay back.'));
   if (jobs.marketing === 'look') lines.push(tm(lang, 'Marketing: you can read the numbers.'));
-  if (jobs.marketing === 'change') lines.push(tm(lang, 'Marketing: you can read the numbers and make codes.'));
+  if (jobs.marketing === 'change') lines.push(tm(lang, 'Marketing: you can read the numbers and change the targets and the mail to people.'));
   const none = lines.length === 0;
   return composeMail({
     to,

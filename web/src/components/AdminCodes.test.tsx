@@ -6,7 +6,7 @@ import { CodesPanel } from './AdminCodes';
 
 /** The Codes page of the admin, drawn: the form for a new code, and each code with what it is for, how often it was used, until when, and whether it is on. */
 const code = (over: Partial<AdminCode> = {}): AdminCode => ({ id: 'promo_1', code: 'SPRING30', percentOff: 30, duration: 'once', months: null, products: null, firstTimeOnly: true, maxRedemptions: 30, timesRedeemed: 12, expiresAt: '2099-03-31T23:59:59.000Z', active: true, ...over });
-const draw = (codes: AdminCode[] | null, failed = '') => renderToStaticMarkup(<I18nProvider><CodesPanel codes={codes} products={['essential', 'premium', 'family', 'page_topup']} failed={failed} onMade={() => undefined} onOff={async () => undefined} /></I18nProvider>);
+const draw = (codes: AdminCode[] | null, failed = '', canChange = true) => renderToStaticMarkup(<I18nProvider><CodesPanel codes={codes} products={['essential', 'premium', 'family', 'page_topup']} failed={failed} canChange={canChange} onMade={() => undefined} onOff={async () => undefined} /></I18nProvider>);
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
 describe('the codes page', () => {
@@ -33,5 +33,12 @@ describe('the codes page', () => {
 
   it('says why the codes could not be read', () => {
     expect(text(draw(null, 'the payment provider could not be reached; try again in a moment'))).toContain('the payment provider could not be reached');
+  });
+
+  it('shows the marketing job the codes and neither the form nor Turn off, which are an administrator’s', () => {
+    const html = draw([code()], '', false);
+    expect(text(html)).toContain('SPRING30');
+    expect(html).not.toContain('id="code-text"');
+    expect(text(html)).not.toContain('Turn off');
   });
 });

@@ -34,7 +34,7 @@ export const COUNTRIES: readonly string[] = (
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 export const billingDetailsSchema = z.object({
-  /** Who is invoiced: a person, or a company's name. */
+  /** Who is invoiced: a person. Spine is sold to people (docs/efactura.md): there is no company's tax id, and a field sent with one is dropped. */
   name: text(200),
   country: z.string().refine(c => COUNTRIES.includes(c), 'not a country'),
   /** The county's code, for Romania (required there, and nowhere else asked). */
@@ -44,8 +44,6 @@ export const billingDetailsSchema = z.object({
   city: text(100),
   address: text(200),
   postalCode: z.string().trim().max(20).optional(),
-  /** A company's tax id (a CUI, or a VAT id); a person has none. */
-  taxId: z.string().trim().max(40).optional(),
 }).superRefine((d, ctx) => {
   if (d.country === 'RO') {
     if (!d.county || !RO_COUNTIES.some(c => c.code === d.county)) ctx.addIssue({ code: 'custom', path: ['county'], message: 'a county is needed for an address in Romania' });

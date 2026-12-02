@@ -12,15 +12,15 @@ import { buildTestApp } from './helpers/app.js';
 const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR' }, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1 }] };
 const CONFIG = { enabled: true as const, issuer: 'billyou' as const, vatPercent: 21, efactura: false, mail: true, billyou: { apiKey: 'k', seriesId: 's', zeroVat: null } };
 
-interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[] }
+interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[]; parts: Array<{ reason: string; part?: { key: string; grossMinor: number } }> }
 /** An issuer that answers from a script: each call to `issue` takes the next answer, an `Error` being thrown. */
-function fake(answers: Array<IssuedInvoice | Error>, over: { repeatSafe?: boolean; anaf?: Array<{ sent: boolean; code: number; text: string } | Error>; reverse?: Array<IssuedInvoice | null | Error> } = {}): Fake {
-  const out: Fake = { drafts: [], sent: 0, reversed: [], issuer: undefined as never };
+function fake(answers: Array<IssuedInvoice | Error>, over: { repeatSafe?: boolean; reversesPart?: boolean; anaf?: Array<{ sent: boolean; code: number; text: string } | Error>; reverse?: Array<IssuedInvoice | null | Error> } = {}): Fake {
+  const out: Fake = { drafts: [], sent: 0, reversed: [], parts: [], issuer: undefined as never };
   out.issuer = {
-    id: 'fake', repeatSafe: over.repeatSafe ?? true,
+    id: 'fake', repeatSafe: over.repeatSafe ?? true, ...(over.reversesPart ? { reversesPart: true } : {}),
     async issue(draft) { out.drafts.push(draft); const next = answers.shift(); if (!next) throw new Error('unexpected call'); if (next instanceof Error) throw next; return next; },
     async pdfUrl() { return 'https://pdf.example/x.pdf'; },
-    async reverse(invoice) { out.reversed.push(invoice.id); const next = over.reverse?.shift(); if (next === undefined) throw new Error('unexpected reverse'); if (next instanceof Error) throw next; return next; },
+    async reverse(invoice, reason, _on, part) { out.reversed.push(invoice.id); out.parts.push({ reason, ...(part ? { part } : {}) }); const next = over.reverse?.shift(); if (next === undefined) throw new Error('unexpected reverse'); if (next instanceof Error) throw next; return next; },
     async sendToAnaf() { out.sent++; const next = over.anaf?.shift() ?? { sent: true, code: 1, text: '' }; if (next instanceof Error) throw next; return next; },
   };
   return out;
@@ -270,5 +270,36 @@ describe('the queue of invoices', () => {
     // Told again: the same row, not a second.
     await reverseRefunded([made], false, 're_part', ctx(fake([]), T0));
     expect((await store.billing.invoicesDue('2999-01-01T00:00:00Z', 1000)).filter(r => r.ref.startsWith(`storno:${made}`))).toHaveLength(0);
+  });
+
+  it('reverses a refund of part of a payment by itself where the issuer can: one storno for each refund, of what it paid back, its share of the EU sales, once each', async () => {
+    const store = getAccountsStore();
+    const paid = await queued(T0, 'user-withdrew');
+    await store.billing.updateInvoice(paid, { state: 'done', issuer_ref: 'inv_7', series: 'SPN', number: '00007', eu_minor: 8900 }, T0);
+    const g = fake([], { reversesPart: true, reverse: [{ id: 'storno_7a', series: 'SPN', number: '00008', link: null }, { id: 'storno_7b', series: 'SPN', number: '00009', link: null }] });
+    const kept: Array<{ ref: string; reverses: string | null }> = [];
+    const c = ctx(g, T0, { keep: async d => { kept.push({ ref: d.ref, reverses: d.reverses }); } });
+    // A withdrawal paid back less the day used: 88.76 of 89.00.
+    await reverseRefunded([paid], false, 'evt_1', c, { paidMinor: 8900, refunds: [{ id: 're_a', minor: 8876 }] });
+    expect(await row(`storno:${paid}:re_a`)).toMatchObject({ state: 'done', issuer_ref: 'storno_7a', refund_minor: 8876, eu_minor: -8876 });
+    expect(g.parts).toEqual([{ reason: 'Rambursare parțială', part: { key: 're_a', grossMinor: 8876 } }]);
+    expect(kept).toEqual([{ ref: `storno:${paid}:re_a`, reverses: paid }]);
+    // The rest paid back later: the provider lists both; the first is not reversed again, and the whole invoice is never reversed on top.
+    await reverseRefunded([paid], true, 'evt_2', c, { paidMinor: 8900, refunds: [{ id: 're_b', minor: 24 }, { id: 're_a', minor: 8876 }] });
+    expect(g.parts.map(p => p.part)).toEqual([{ key: 're_a', grossMinor: 8876 }, { key: 're_b', grossMinor: 24 }]);
+    expect(await row(`storno:${paid}:re_b`)).toMatchObject({ state: 'done', refund_minor: 24, eu_minor: -24 });
+    expect(await row(`storno:${paid}`)).toBeNull();
+    // A whole payment refunded at once is still the whole invoice, with no part.
+    const whole = await queued();
+    await store.billing.updateInvoice(whole, { state: 'done', issuer_ref: 'inv_8', series: 'SPN', number: '00010' }, T0);
+    const h = fake([], { reversesPart: true, reverse: [{ id: 'storno_8', series: 'SPN', number: '00011', link: null }] });
+    await reverseRefunded([whole], true, 'evt_3', ctx(h, T0), { paidMinor: 4900, refunds: [{ id: 're_c', minor: 4900 }] });
+    expect(h.parts).toEqual([{ reason: 'Rambursare' }]);
+    expect(await row(`storno:${whole}`)).toMatchObject({ state: 'done', refund_minor: null });
+    // An issuer that reverses only whole invoices (Billyou) leaves the part to the operator, as before.
+    const other = await queued();
+    await store.billing.updateInvoice(other, { state: 'done', issuer_ref: 'inv_9', series: 'SPN', number: '00012' }, T0);
+    await reverseRefunded([other], false, 'evt_4', ctx(fake([]), T0), { paidMinor: 4900, refunds: [{ id: 're_d', minor: 1000 }] });
+    expect(await row(`storno:${other}:evt_4`)).toMatchObject({ state: 'check', last_error: expect.stringContaining('reverses only whole invoices') });
   });
 });

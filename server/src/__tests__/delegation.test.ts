@@ -103,7 +103,13 @@ describe('letting another account into a profile', () => {
     expect((await publish(first)).statusCode).toBe(201);
     expect((await publish(second)).statusCode).toBe(201);
     const stranger = await createTestUser('stranger-links@spine.test');
-    expect((await call('DELETE', `/api/shared/${second}`, await loginAs(app, stranger.email, stranger.password))).statusCode).toBe(404);
+    const strangerCookie = await loginAs(app, stranger.email, stranger.password);
+    expect((await call('DELETE', `/api/shared/${second}`, strangerCookie)).statusCode).toBe(404);
+    // An object with the person's id in the stranger's own vault does not make the stranger their owner (S-75).
+    await app.inject({ method: 'PUT', url: '/api/vault/keys', headers: { cookie: strangerCookie }, payload: { auth_value: fakeAuthValue(), keys: fakeVaultKeys() } });
+    expect((await put(strangerCookie, PROFILE, 'profile', PROFILE, 'not theirs')).statusCode).toBeLessThan(300);
+    expect((await call('DELETE', `/api/shared/${second}`, strangerCookie)).statusCode).toBe(404);
+    expect((await meta(second)).statusCode).toBe(200);
     expect((await call('DELETE', `/api/shared/${first}`, owner)).statusCode).toBe(200);
     expect((await meta(first)).statusCode).toBe(410); // ended
     expect((await meta(second)).statusCode).toBe(200);

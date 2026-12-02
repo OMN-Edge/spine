@@ -4,7 +4,7 @@ import type { PlanMapping } from 'spine-billing/events.js';
 import type { Enabled } from '../billing/provider.js';
 import type { Addon } from './addons.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { rewardInviter } from './invitations.js';
+import { noteInviteePurchase } from './invitations.js';
 import { catalogProducts } from './products.js';
 import { tellOfPlanChange } from '../billing/plan-mail.js';
 
@@ -24,7 +24,7 @@ export function spinePlans(config: Enabled, catalog: Map<string, string> = new M
     // the row is one Spine's store gave, whose provider and plan are Spine's own names; the package types them as text
     entitles: (subscription, now) => subscriptionEntitles(subscription as SubscriptionRecord, now),
     // The first plan an invited account buys rewards whoever invited it (`invitations.ts`); asked again, there is nothing left to reward.
-    bought: async userId => { await rewardInviter(getAccountsStore(), userId).catch(() => undefined); },
+    bought: async userId => { await noteInviteePurchase(getAccountsStore(), userId).catch(() => undefined); },
     // A payment that failed, a plan paused after the last try, and one back once paid are told by mail (`billing/plan-mail.ts`).
     changed: (userId, previous, next) => tellOfPlanChange(userId, previous as SubscriptionRecord | null, next as SubscriptionRecord),
   };

@@ -1,15 +1,18 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { AccountsStore } from 'spine-core/store/types.js';
+import { subscriptionEntitles } from 'spine-core/billing/plans.js';
 import { addExtraPages } from './addons.js';
 
 /**
  * The invitation bonus (the marketing plan): a person invited by a link gets 10 more pages when they make an account, once, and the account that invited them gets 50
- * when that person first buys a plan (Essential, Premium, Family or the founding one: a top-up alone is not a plan), for at most 5 of them. The pages are the same as a top-up's
+ * two weeks after that person first buys a plan (Essential, Premium, Family or the founding one: a top-up alone is not a plan), if they still have it, for at most 5 of them:
+ * a purchase withdrawn within its fourteen days rewards nobody (SECURITY.md S-79). The pages are the same as a top-up's
  * (`addons.ts`): used once the month's are, and they do not run out with the month; on the free plan they also raise the pages kept (`keptLimit`), so what they read can be kept.
  *
  * **Who invited whom is kept only until it is used.** The link carries the inviter's id and a signature only this server can make (`inviteToken`). On making the account the server
- * checks it, gives the invitee their pages and keeps the inviter's id on the invitee's account (`store.invitations`). The first time that account buys a plan the row is taken and
- * deleted, and the inviter is rewarded; a row is forgotten after 90 days, and with either account. Nobody is told who bought: the inviter's count only goes up. The link is not
+ * checks it, gives the invitee their pages and keeps the inviter's id on the invitee's account (`store.invitations`). The first time that account buys a plan the row notes the day;
+ * once the withdrawal window after it has passed the hourly work takes and deletes the row, and rewards the inviter if the plan still stands; a row nobody bought by is forgotten
+ * after 90 days, and a row goes with either account. Nobody is told who bought: the inviter's count only goes up. The link is not
  * secret and can be passed on; what bounds it is the once and the five, which cost at most 250 pages for one account and 10 for another.
  */
 export const BONUS_PAGES = 10;
@@ -18,6 +21,8 @@ export const REWARD_PAGES = 50;
 export const MAX_REWARDED = 5;
 /** How long a link waits for a purchase. */
 export const LINK_DAYS = 90;
+/** How long a reward waits after the purchase: the fourteen days a buyer may withdraw in (docs/legal/refunds.md). */
+export const REWARD_AFTER_DAYS = 14;
 const RECEIVED = 'bonus:received';
 const REWARDED = 'bonus:rewarded';
 /** The pages the invitations gave an account, which the free plan keeps over its own limit. */
@@ -54,7 +59,25 @@ export async function grantInvitation(store: AccountsStore, token: unknown, invi
   return true;
 }
 
-/** An account bought a plan: if someone invited it, they are rewarded, once, and the link is forgotten. Answers whether it rewarded. A fifth reward is the last. */
+/** An account bought a plan: if someone invited it, the day is noted, and its inviter is rewarded by `rewardDue` once the withdrawal window has passed. */
+export async function noteInviteePurchase(store: AccountsStore, buyerId: string, now: Date = new Date()): Promise<boolean> {
+  return store.invitations.markBought(buyerId, now.toISOString(), daysBefore(now, LINK_DAYS));
+}
+
+/**
+ * The hourly work: each invited account whose purchase is past the withdrawal window. Its inviter is rewarded if it still has the plan it bought (one withdrawn, or
+ * ended, rewards nobody); either way the row is gone. Answers how many were rewarded.
+ */
+export async function rewardDue(store: AccountsStore, now: Date = new Date()): Promise<number> {
+  let rewarded = 0;
+  for (const buyerId of await store.invitations.due(daysBefore(now, REWARD_AFTER_DAYS))) {
+    if (subscriptionEntitles(await store.billing.get(buyerId), now)) { if (await rewardInviter(store, buyerId, now)) rewarded++; }
+    else await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));
+  }
+  return rewarded;
+}
+
+/** Rewards the account's inviter now, once, and forgets the link. Answers whether it rewarded. A fifth reward is the last. */
 export async function rewardInviter(store: AccountsStore, buyerId: string, now: Date = new Date()): Promise<boolean> {
   const inviterId = await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));
   if (!inviterId || !(await store.users.findById(inviterId))) return false;

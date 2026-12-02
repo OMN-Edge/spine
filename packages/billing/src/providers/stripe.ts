@@ -192,7 +192,7 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
   /**
    * A refund, traced to what was queued for the payment: the charge names its payment intent, and what Spine queued is the checkout session (a thing bought once, or the
    * first payment of a subscription) or the invoice (a renewal), which the payment intent reaches through the invoice payments. All are candidates; the queue says which
-   * it holds. A refund of part of a payment is said so: a storno reverses the whole invoice.
+   * it holds. Each refund made of the charge is listed with its amount, so a refund of part of the payment (a withdrawal's) is reversed by itself, once.
    */
   async function refundEvent(event: StripeEvent): Promise<ProviderEvent> {
     const charge = event.data.object;
@@ -217,7 +217,14 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       }
       refs.push(invoiceId);
     }
-    return { kind: 'refund', id: event.id, at: isoOfUnix(event.created), saleRefs: refs, full: charge.refunded === true || (amount > 0 && refunded >= amount), refundedMinor: refunded, currency };
+    const charged = str(charge.id);
+    // Unread (an outage, a key without the permission), the refunds are not listed and a refund of part of the payment is left to the operator, as it was: never the message lost.
+    const listed = charged ? await call('GET', '/v1/refunds', { charge: charged, limit: '100' }).catch(() => null) : null;
+    // Only refunds that went through, or are on their way; one that failed or was cancelled paid nothing back.
+    const refunds = ((listed?.data as Array<{ id?: unknown; amount?: unknown; status?: unknown }> | undefined) ?? [])
+      .filter(r => str(r.id) && typeof r.amount === 'number' && r.amount > 0 && r.status !== 'failed' && r.status !== 'canceled')
+      .map(r => ({ id: str(r.id)!, minor: r.amount as number }));
+    return { kind: 'refund', id: event.id, at: isoOfUnix(event.created), saleRefs: refs, full: charge.refunded === true || (amount > 0 && refunded >= amount), refundedMinor: refunded, currency, paidMinor: amount, ...(listed ? { refunds } : {}) };
   }
 
   /** What a completed Checkout Session bought: its payload does not carry the line items, so they are asked for, the prices on them being what counts (never what a message claims). */
@@ -320,12 +327,14 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
     },
 
     /** The billing details as the Stripe customer: made for the account, or changed if it has one. The county goes in the address's state, the rest of what Stripe has no place for in the metadata. */
-    async saveBuyer({ userId: user, email, customerId, details }: { userId: string; email: string; customerId: string | null; details: BillingDetails }): Promise<string> {
+    async saveBuyer({ userId: user, email, customerId, details, language }: { userId: string; email: string; customerId: string | null; details: BillingDetails; language?: string }): Promise<string> {
       const params: Record<string, string> = {
         name: details.name, email,
         'address[line1]': details.address, 'address[city]': details.city, 'address[country]': details.country,
         'address[postal_code]': details.postalCode ?? '', 'address[state]': details.county ?? '',
         'metadata[user_id]': user, 'metadata[tax_id]': details.taxId ?? '', 'metadata[sector]': details.sector ?? '',
+        // Stripe's own mails (the renewal reminder, a card that expires, a payment the bank asks to confirm) in the buyer's language, not the account's default.
+        ...(language ? { 'preferred_locales[0]': language } : {}),
       };
       const out = await call('POST', customerId ? `/v1/customers/${encodeURIComponent(customerId)}` : '/v1/customers', params);
       const id = str(out.id);

@@ -419,6 +419,30 @@ describe('Spine’s own e-Factura link', () => {
       expect(await processInvoice('storno:cs_queue_e1', { ...ctx, now: () => new Date(T0.getTime() + 12 * 60_000) })).toBe('done');
       expect(await store().efacturaDocument('credit:cs_queue_e1')).toMatchObject({ kind: 'credit', anaf_state: 'ok' });
     });
+
+    it('takes a refund of part of a payment to a credit note of that part, one for each refund, each naming the invoice', async () => {
+      const { fetcher } = anaf({});
+      const issuer = issuerOver(fetcher);
+      const config = { enabled: true as const, issuer: 'efactura' as const, vatPercent: 0, efactura: false as const, mail: false as const, direct: {} as never };
+      const ctx = { issuer, config, readSale: async () => SALE, now: () => T0 };
+      const store_ = getAccountsStore();
+      await store_.billing.queueInvoice('cs_queue_p1', null, T0.toISOString());
+      expect(await processInvoice('cs_queue_p1', ctx)).toBe('done');
+      const invoice = JSON.parse((await store().efacturaDocument('cs_queue_p1'))!.input!) as { id: string };
+      // A withdrawal paid back less the days used, then the rest.
+      await reverseRefunded(['cs_queue_p1'], false, 'evt_p1', ctx, { paidMinor: 1190, refunds: [{ id: 're_p1', minor: 1150 }] });
+      await reverseRefunded(['cs_queue_p1'], true, 'evt_p2', ctx, { paidMinor: 1190, refunds: [{ id: 're_p2', minor: 40 }, { id: 're_p1', minor: 1150 }] });
+      const first = await store().efacturaDocument('credit:cs_queue_p1:re_p1');
+      const second = await store().efacturaDocument('credit:cs_queue_p1:re_p2');
+      expect(first).toMatchObject({ kind: 'credit', reverses: 'cs_queue_p1' });
+      expect(second).toMatchObject({ kind: 'credit', reverses: 'cs_queue_p1' });
+      expect(first!.number).not.toBe(second!.number);
+      const lines = (d: typeof first) => JSON.parse(d!.input!) as { reverses: string; note: string; lines: Array<{ netMinor: number }> };
+      expect(lines(first)).toMatchObject({ reverses: invoice.id, note: 'Rambursare parțială', lines: [{ netMinor: 1150 }] });
+      expect(lines(second).lines).toEqual([expect.objectContaining({ netMinor: 40 })]);
+      // The whole invoice is never reversed on top of its parts.
+      expect(await store().efacturaDocument('credit:cs_queue_p1')).toBeNull();
+    });
   });
 
   describe('a refund through the webhook', () => {

@@ -73,7 +73,6 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.support.addFromPerson('maria', 'r1', 'text', 'sealed-4', T(9))).toBe(4);
       expect(await store.support.get('maria', 'r1')).toMatchObject({ state: 'waiting', closed_at: null });
       expect((await store.support.messages('maria', 'r1')).map(m => [m.seq, m.author, m.kind])).toEqual([[1, 'person', 'text'], [2, 'support', 'text'], [3, 'support', 'records_ask'], [4, 'person', 'text']]);
-      expect(await store.support.writtenSince('maria', T(0))).toBe(2);
       // Another account sees none of it.
       expect(await store.support.get('ion', 'r1')).toBeNull();
       expect(await store.support.messages('ion', 'r1')).toEqual([]);

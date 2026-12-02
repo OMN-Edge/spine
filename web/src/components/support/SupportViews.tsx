@@ -30,17 +30,18 @@ export function useWaitSentence(hours: { now: boolean; next: string | null } | n
   return t('A person reads it on {day} from {time}.', { day: next.toLocaleDateString(lang, { weekday: 'long' }), time });
 }
 
-export function WriteToPerson({ initial, context, onSend, contact }: { initial: string; context: SupportContext; onSend: (text: string) => Promise<void>; contact: string | null }) {
+export function WriteToPerson({ initial, context, onSend, contact, code = null, onAcceptKey }: { initial: string; context: SupportContext; onSend: (text: string) => Promise<void>; contact: string | null; code?: string | null; onAcceptKey?: () => void }) {
   const { t, lang } = useI18n();
   const [text, setText] = useState(initial);
   const [all, setAll] = useState(false);
-  const [state, setState] = useState<'idle' | 'busy' | 'no_key' | 'day' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'no_key' | 'key_changed' | 'day' | 'failed'>('idle');
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
     setState('busy');
     try { await onSend(text.trim()); setState('idle'); } catch (err) {
-      setState(err instanceof ApiError && err.code === 'no_key' ? 'no_key' : err instanceof ApiError && err.code === 'day_limit' ? 'day' : 'failed');
+      const code = err instanceof ApiError ? err.code : undefined;
+      setState(code === 'no_key' ? 'no_key' : code === 'key_changed' ? 'key_changed' : code === 'day_limit' ? 'day' : 'failed');
     }
   };
   const lines = [
@@ -61,6 +62,12 @@ export function WriteToPerson({ initial, context, onSend, contact }: { initial: 
       {all ? <ul className="list-disc space-y-0.5 pl-5 text-xs text-gray-600">{lines.map(l => <li key={l}>{l}</li>)}</ul>
         : <button type="button" onClick={() => setAll(true)} className="text-sm text-brand-700 hover:underline">{t('See all of it')}</button>}
       {state === 'no_key' && <p role="alert" className="text-red-700">{contact ? t('Nobody answers here yet. Write to {contact}.', { contact }) : t('Nobody answers here yet.')}</p>}
+      {state === 'key_changed' && (
+        <div role="alert" className="space-y-2 text-red-700">
+          <p>{t('The key your messages are sealed to has changed since you last wrote. Ask support for its code and send only if it is {code}.', { code: code ?? '' })}</p>
+          {onAcceptKey && <button type="button" onClick={() => { onAcceptKey(); setState('idle'); }} className="text-brand-700 underline underline-offset-2">{t('The codes match')}</button>}
+        </div>
+      )}
       {state === 'day' && <p role="alert" className="text-red-700">{t('You have written twenty messages today. Write again tomorrow.')}</p>}
       {state === 'failed' && <p role="alert" className="text-red-700">{t('Could not send. Check your connection and try again.')}</p>}
       <button type="submit" disabled={state === 'busy' || !text.trim()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Send')}</button>

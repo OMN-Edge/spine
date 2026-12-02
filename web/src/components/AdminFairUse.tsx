@@ -57,7 +57,7 @@ export default function AdminFairUse() {
                     <li key={r.path} className="grid gap-2 px-5 py-3 md:grid-cols-[1fr_auto] md:items-center">
                       <div>
                         <p className="text-sm">{r.label} <span className="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{r.source === 'admin' ? t('set here') : t('default')}</span></p>
-                        {r.plan && <p className="text-sm text-gray-600">{t(r.plan.per === 'trial' ? 'The trial itself allows {n} in all.' : 'The plan itself allows {n} a month.', { n: `${show(r.unit, r.plan.n)}${SUFFIX[r.unit] ? ` ${SUFFIX[r.unit]}` : ''}` })}</p>}
+                        {r.plan && <p className="text-sm text-gray-600">{r.plan.per === 'trial' ? t('The trial itself allows {n} in all.', { n: `${show(r.unit, r.plan.n)}${SUFFIX[r.unit] ? ` ${SUFFIX[r.unit]}` : ''}` }) : t('The plan itself allows {n} a month.', { n: `${show(r.unit, r.plan.n)}${SUFFIX[r.unit] ? ` ${SUFFIX[r.unit]}` : ''}` })}</p>}
                         {message?.path === r.path && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
                       </div>
                       <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); if (changed) void save(r.path, read(r.unit, shown)); }}>

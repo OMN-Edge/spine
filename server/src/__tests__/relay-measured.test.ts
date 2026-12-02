@@ -11,7 +11,7 @@ import { loadLlmConfig } from 'spine-core/config.js';
 import { createRelayChat, readsHeader, useRelayHooks } from 'spine-core/llm/adapters/relay.js';
 import { modelWait } from 'spine-core/llm/availability.js';
 import { standInClients } from '../testing/stand-in.js';
-import { createRelay, readsOf } from '../relay/relay.js';
+import { createRelay, IN_FLIGHT, readsOf } from '../relay/relay.js';
 import { issueToken } from '../relay/token.js';
 import type { RelayCall, RelayGate } from '../plans/gate.js';
 import { capOf, longestText, takeStructured, usageOf } from '../llm/usage.js';
@@ -84,19 +84,33 @@ describe('the relay with plans on', () => {
     expect(logs.find(l => l.task === 'extraction')).toMatchObject({ status: 200, tokens_in: 1500, tokens_out: 200, finish: 'STOP' });
   });
 
-  it('says an answer that did not parse is incomplete, charges nothing, and a device reads it as a parse failure and does not wait it out', async () => {
+  it('says an answer that did not parse is incomplete, charges what the provider counted and no page, and a device reads it as a parse failure and does not wait it out', async () => {
     mode = 'cut';
     settled.length = 0; logs.length = 0;
-    const res = await post('extraction', 'user-1');
+    const res = await post('extraction', 'user-1', { 'x-spine-reads': 'upload-0002:1' });
     expect(res.status).toBe(200); // kept alive: the failure is in the body, with its status
     expect(await res.json()).toMatchObject({ code: 'incomplete', status: 502, finish: 'MAX_TOKENS' });
-    expect(settled.filter(s => s.task === 'extraction')).toEqual([]);
+    // The provider billed it, so it is charged what it cost, marked failed so it adds no page (S-73).
+    expect(settled.filter(s => s.task === 'extraction').map(s => s.call)).toEqual([expect.objectContaining({ failed: true, usage: { inputTokens: 1500, outputTokens: 200 } })]);
     expect(logs.find(l => l.task === 'extraction')).toMatchObject({ status: 502, code: 'incomplete', finish: 'MAX_TOKENS' });
     const tasks = createRelayChat({ ...loadLlmConfig({}), provider: 'relay', endpoint: host, model: 'm' }, buildTaskSpecs(loadLlmConfig({})));
     const failed = await tasks.extraction.invoke([new HumanMessage('x')]).catch((err: unknown) => err);
     expect(failed).toBeInstanceOf(OutputParserException);
     expect((failed as { finish?: string }).finish).toBe('MAX_TOKENS'); // so the device does not ask again for the same cut-off answer
     expect(modelWait(failed)).toBeNull();
+  });
+
+  it('holds a pass to a number of calls running at once, so a burst cannot each pass the plan’s check before any is charged', async () => {
+    mode = 'cut';
+    const answers = await Promise.all(Array.from({ length: IN_FLIGHT + 6 }, () => post('extraction', 'user-burst')));
+    const refused = answers.filter(r => r.status === 429);
+    expect(refused).toHaveLength(6);
+    expect(await refused[0].json()).toMatchObject({ code: 'too_many_at_once' });
+    await Promise.all(answers.filter(r => r.status !== 429).map(r => r.text()));
+    // Once they have ended, the pass may call again.
+    const again = await post('extraction', 'user-burst');
+    expect(again.status).toBe(200);
+    await again.text();
   });
 
   it('gives the provider the room a device asked for, and says of a cut answer how long its longest text was: a number, in the body and the log', async () => {

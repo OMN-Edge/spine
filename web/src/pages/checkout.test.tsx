@@ -73,7 +73,7 @@ describe('the checkout', () => {
     expect(cluj).toContain('Str. Exemplu 1, 400001 Cluj-Napoca, Cluj, Romania');
     expect(cluj).not.toContain('CJ');
     expect(shownAs({ name: 'Maria Exemplu', country: 'RO', county: 'B', sector: '3', city: 'București', address: 'Str. Exemplu 1' })).toContain('Str. Exemplu 1, București, Sector 3, Romania');
-    expect(shownAs({ name: 'Ana Test', country: 'FR', city: 'Lyon', address: '1 Rue de Test', taxId: 'FR123456789' })).toContain('1 Rue de Test, Lyon, France');
+    expect(shownAs({ name: 'Ana Test', country: 'FR', city: 'Lyon', address: '1 Rue de Test' })).toContain('1 Rue de Test, Lyon, France');
   });
 
   it('says a refusal in the page’s own words, never the server’s English', async () => {

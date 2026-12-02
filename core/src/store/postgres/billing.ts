@@ -17,7 +17,7 @@ const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
   updated_at: r.updated_at as string,
 });
 
-const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor'];
+const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor'];
 const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note';
 const asWithdrawal = (r: Record<string, unknown>): WithdrawalRecord => ({
   id: r.id as string, user_id: r.user_id as string, state: r.state as WithdrawalRecord['state'], requested_at: r.requested_at as string, decided_at: (r.decided_at as string | null) ?? null,
@@ -31,11 +31,12 @@ const asDocument = (r: Record<string, unknown>): EfacturaDocument => ({
   anaf_state: (r.anaf_state as EfacturaDocument['anaf_state']) ?? null, anaf_message: (r.anaf_message as string | null) ?? null, signed: (r.signed as string | null) ?? null,
   created_at: r.created_at as string, updated_at: r.updated_at as string,
 });
-const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, created_at, updated_at';
+const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, created_at, updated_at';
 const asInvoice = (r: Record<string, unknown>): QueuedInvoice => ({
   ref: r.ref as string, user_id: (r.user_id as string | null) ?? null, state: r.state as QueuedInvoice['state'], attempts: Number(r.attempts), next_attempt_at: r.next_attempt_at as string,
   last_error: (r.last_error as string | null) ?? null, issuer_ref: (r.issuer_ref as string | null) ?? null, series: (r.series as string | null) ?? null, number: (r.number as string | null) ?? null,
   resume: (r.resume as QueuedInvoice['resume']) ?? null, eu_minor: r.eu_minor === null || r.eu_minor === undefined ? null : Number(r.eu_minor),
+  refund_minor: r.refund_minor === null || r.refund_minor === undefined ? null : Number(r.refund_minor),
   created_at: r.created_at as string, updated_at: r.updated_at as string,
 });
 

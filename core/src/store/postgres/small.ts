@@ -134,9 +134,11 @@ export function invitationRepository(q: Query): InvitationRepository {
     async record(userId, inviterId, at) { return (await changed(q, 'INSERT INTO invitations (user_id, inviter_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [owner(userId), inviterId, at])) > 0; },
     async take(userId, notBefore) {
       // The row is deleted by the call that finds it: a second call, or a second payment, finds nothing.
-      const gone = await one<{ inviter_id: string; created_at: string }>(q, 'DELETE FROM invitations WHERE user_id = $1 RETURNING inviter_id, created_at', [owner(userId)]);
-      return gone && gone.created_at >= notBefore ? gone.inviter_id : null;
+      const gone = await one<{ inviter_id: string; created_at: string; bought_at: string | null }>(q, 'DELETE FROM invitations WHERE user_id = $1 RETURNING inviter_id, created_at, bought_at', [owner(userId)]);
+      return gone && (gone.created_at >= notBefore || gone.bought_at !== null) ? gone.inviter_id : null;
     },
-    async sweep(before) { return changed(q, 'DELETE FROM invitations WHERE created_at < $1', [before]); },
+    async markBought(userId, at, notBefore) { return (await changed(q, 'UPDATE invitations SET bought_at = $1 WHERE user_id = $2 AND bought_at IS NULL AND created_at >= $3', [at, owner(userId), notBefore])) > 0; },
+    async due(before) { return (await many<{ user_id: string }>(q, 'SELECT user_id FROM invitations WHERE bought_at IS NOT NULL AND bought_at <= $1 ORDER BY bought_at LIMIT 1000', [before])).map(r => r.user_id); },
+    async sweep(before) { return changed(q, 'DELETE FROM invitations WHERE created_at < $1 AND bought_at IS NULL', [before]); },
   };
 }

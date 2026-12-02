@@ -49,13 +49,21 @@ export interface IssuedInvoice {
   link: string | null;
 }
 
+/** A refund of part of a payment: its own key, and what it paid back in minor units, tax included. */
+export interface RefundPart { key: string; grossMinor: number }
+
 export interface Issuer {
   readonly id: string;
   readonly repeatSafe: boolean;
+  /** Whether `reverse` takes a `part` (a credit note for part of an invoice). */
+  readonly reversesPart?: boolean;
   issue(draft: InvoiceDraft): Promise<IssuedInvoice>;
   pdfUrl(invoice: Pick<IssuedInvoice, 'id'>): Promise<string>;
-  /** `on` is the day the refund was made (an ISO time): a credit note is dated by it, not by the day it happens to be made. */
-  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string): Promise<IssuedInvoice | null>;
+  /**
+   * `on` is the day the refund was made (an ISO time): a credit note is dated by it, not by the day it happens to be made. `part`, for a refund of part of the payment (a withdrawal's):
+   * the refund's own key (one credit note each) and what it paid back, tax included; the credit note then reverses that much of the invoice's lines and no more.
+   */
+  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: RefundPart): Promise<IssuedInvoice | null>;
   /** `code` 0 is ANAF still deciding (asked again later), 1 accepted, 2 refused, -1 nothing to send. */
   sendToAnaf(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>): Promise<{ sent: boolean; code: number; text: string }>;
 }

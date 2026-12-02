@@ -175,6 +175,7 @@ function OperatorLog({ tick }: { tick: number }) {
       case 'support_key_made': return t('{who} made the support key', { who });
       case 'support_key_replaced': return t('{who} made a new support key', { who });
       case 'support_key_given': return t('{who} gave the support key to {whom}', { who, whom });
+      case 'key_holding_ended': return t('{whom} no longer holds the support key, having no support job', { whom });
       case 'support_deleted': return t('{whom} deleted a conversation with support (opened on {date})', { whom, date: typeof l.detail?.opened_at === 'string' ? format.date(l.detail.opened_at) : '' });
       default: return `${who}: ${l.kind}`;
     }

@@ -18,6 +18,7 @@ import { addExtraPages } from '../plans/addons.js';
 import { windowMonths } from '../plans/window.js';
 import { costKey, tokenKey } from '../plans/cost.js';
 import { usageReport, formatReport } from '../usage-report.js';
+import { dropStaleHolders } from '../staff/jobs.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
@@ -86,6 +87,21 @@ describe('the hidden fair-use ceilings', () => {
       await at('2026-11-20T10:00:00Z').settle(ana.id, 'desk', 4000, { usage: { inputTokens: 1000, outputTokens: 1000 } });
       expect(await store().usage.aiUsed(ana.id, '2026-11:eur')).toBe(0);
       expect(await store().usage.aiUsed(ana.id, '2026-11:cost:desk')).toBeGreaterThan(0);
+      // Its own ceiling a month for each person who answers, the operator's setting (S-76): past it the desk rests until the next month.
+      await add(ana.id, '2026-11:cost:desk', 30 * 1e6);
+      expect(await at('2026-11-20T10:00:00Z').admit(ana.id, 'desk')).toMatchObject({ status: 402, code: 'desk_rests' });
+      expect(await at('2026-12-01T00:10:00Z').admit(ana.id, 'desk')).toBeNull();
+    });
+
+    it('ends the holding of someone with no support job, an administrator taken off the list above all, and keeps those with the job (S-76)', async () => {
+      const gone = await createTestUser('former-admin-desk@spine.test');
+      const kept = await createTestUser('admin-desk@spine.test');
+      const key = (await store().staff.supportKey())!.id;
+      for (const u of [gone, kept]) await store().staff.putHolder({ key_id: key, user_id: u.id, sealed: 's', boxed: null, given_by: u.id, given_at: '2026-11-01T00:00:00Z' });
+      expect(await dropStaleHolders(new Set(['admin-desk@spine.test']))).toBeGreaterThanOrEqual(1);
+      expect(await store().staff.heldBy(gone.id)).toEqual([]);
+      expect((await store().staff.heldBy(kept.id)).length).toBe(1);
+      expect(await at('2026-11-20T10:00:00Z').admit(gone.id, 'desk')).toMatchObject({ code: 'not_support' });
     });
   });
 

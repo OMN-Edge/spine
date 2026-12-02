@@ -65,7 +65,11 @@ export type ProviderEvent =
       saleRef: string | null;
     }
   /** A payment was refunded: the references (`saleRef`s) it may be queued under, and whether the whole of it was. */
-  | { kind: 'refund'; id: string; at: string | null; saleRefs: string[]; full: boolean; refundedMinor: number; currency: string }
+  | {
+    kind: 'refund'; id: string; at: string | null; saleRefs: string[]; full: boolean; refundedMinor: number; currency: string;
+    /** What was paid, and each refund made of it so far (the provider's id and the amount), where the provider says: a refund of part of it is reversed by itself. */
+    paidMinor?: number; refunds?: Array<{ id: string; minor: number }>;
+  }
   /** Anything else the provider tells of. It is acknowledged and recorded, and changes nothing. */
   | { kind: 'ignored'; id: string };
 
@@ -183,7 +187,7 @@ export interface BillingProvider {
   /** What a payment was, read from the provider by the reference its event gave (`saleRef`): nothing of the buyer is kept here between the event and the invoice. */
   readSale(ref: string): Promise<Sale>;
   /** Keeps the billing details the account gave as the provider's customer (made, or changed if the account has one), and says its id: where the details are kept, never here. */
-  saveBuyer(input: { userId: string; email: string; customerId: string | null; details: BillingDetails }): Promise<string>;
+  saveBuyer(input: { userId: string; email: string; customerId: string | null; details: BillingDetails; /** The language the provider's own mails to the buyer are written in (a renewal reminder, a card that expires), as a two-letter code. */ language?: string }): Promise<string>;
   /** The billing details held for a customer, to fill the form again; null where the provider holds none. */
   readBuyer(customerId: string): Promise<BillingDetails | null>;
   /**

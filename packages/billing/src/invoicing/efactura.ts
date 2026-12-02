@@ -21,6 +21,7 @@ function asInvoiceIssuer(issuer: EfacturaIssuer): EfacturaForBilling['issuer'] {
   return {
     id: issuer.id,
     repeatSafe: issuer.repeatSafe,
+    ...(issuer.reversesPart ? { reversesPart: true } : {}),
     issue: wrapped(issuer.issue.bind(issuer)),
     pdfUrl: wrapped(issuer.pdfUrl.bind(issuer)),
     reverse: wrapped(issuer.reverse.bind(issuer)),

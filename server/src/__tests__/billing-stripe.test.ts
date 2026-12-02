@@ -373,9 +373,17 @@ describe('the billing details as the Stripe customer', () => {
     expect(Object.fromEntries(calls[0]!.form)).toMatchObject({ 'address[state]': '', 'metadata[tax_id]': '' });
   });
 
+  it('tells Stripe the buyer’s language, so its own mails (the renewal reminder, a card that expires) are written in it', async () => {
+    const calls = stripeApi({ json: { id: 'cus_new' } });
+    await provider.saveBuyer({ userId: 'user-1', email: 'ana@spine.test', customerId: null, details, language: 'ro' });
+    expect(Object.fromEntries(calls[0]!.form)).toMatchObject({ 'preferred_locales[0]': 'ro' });
+  });
+
   it('reads them back to fill the form, and says nothing of a customer that is not complete', async () => {
     stripeApi({ json: { id: 'cus_1', name: 'Ana Test', address: { line1: 'Str. Test 1', city: 'Cluj-Napoca', country: 'RO', state: 'CJ', postal_code: '400440' }, metadata: { tax_id: 'RO12345678' } } });
-    expect(await provider.readBuyer('cus_1')).toEqual(details);
+    // A tax id an older customer holds is not read back: Spine's buyers are people, and its details have no tax id.
+    const { taxId: _company, ...person } = details;
+    expect(await provider.readBuyer('cus_1')).toEqual(person);
     // A customer a checkout made has an address with no county: it is not details an invoice can be made from.
     stripeApi({ json: { id: 'cus_2', name: 'Ana Test', address: { line1: 'Str. Test 1', city: 'Cluj-Napoca', country: 'RO' }, metadata: {} } });
     expect(await provider.readBuyer('cus_2')).toBeNull();
@@ -438,6 +446,19 @@ describe('a refund', () => {
     expect(await read('charge.refunded', charge())).toMatchObject({ event: { saleRefs: ['in_9'] } });
     stripeApi({ json: { data: [{ id: 'cs_topup' }] } }, { json: { data: [] } });
     expect(await read('charge.refunded', charge({ amount_refunded: 100, refunded: false }))).toMatchObject({ event: { saleRefs: ['cs_topup'], full: false, refundedMinor: 100 } });
+  });
+
+  it('lists each refund made of the charge that paid something back, with what was paid, and loses nothing where the list cannot be read', async () => {
+    const calls = stripeApi(
+      { json: { data: [{ id: 'cs_plan' }] } }, { json: { data: [] } },
+      { json: { data: [{ id: 're_2', amount: 24, status: 'pending' }, { id: 're_1', amount: 8876, status: 'succeeded' }, { id: 're_0', amount: 500, status: 'failed' }] } },
+    );
+    expect(await read('charge.refunded', charge({ amount: 8900, amount_refunded: 8900 }))).toMatchObject({ event: { saleRefs: ['cs_plan'], full: true, paidMinor: 8900, refunds: [{ id: 're_2', minor: 24 }, { id: 're_1', minor: 8876 }] } });
+    expect(calls[2]!.url).toContain('/v1/refunds?charge=ch_1');
+    stripeApi({ json: { data: [{ id: 'cs_plan' }] } }, { json: { data: [] } }, { status: 403, json: { error: { code: 'more_permissions_required' } } });
+    const unread = await read('charge.refunded', charge({ amount: 8900, amount_refunded: 8876, refunded: false }));
+    expect(unread).toMatchObject({ ok: true, event: { kind: 'refund', full: false, refundedMinor: 8876 } });
+    expect((unread as { event: { refunds?: unknown } }).event.refunds).toBeUndefined();
   });
 
   it('is nothing where no payment intent or nothing refunded is named', async () => {

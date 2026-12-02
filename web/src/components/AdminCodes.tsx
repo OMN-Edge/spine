@@ -15,12 +15,15 @@ export default function AdminCodes() {
   const [codes, setCodes] = useState<AdminCode[] | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [failed, setFailed] = useState('');
+  // Made and turned off by an administrator only; the marketing job sees them.
+  const [canChange, setCanChange] = useState(false);
+  useEffect(() => { api.admin.role().then(r => setCanChange(r.jobs.admin)).catch(() => setCanChange(false)); }, []);
   const load = () => api.admin.codes().then(r => { setCodes(r.codes); setProducts(r.products); setFailed(''); }).catch(err => setFailed(err instanceof Error ? err.message : t('Could not load the codes.')));
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return <CodesPanel codes={codes} products={products} failed={failed} onMade={() => void load()} onOff={async id => { await api.admin.codeOff(id); await load(); }} />;
+  return <CodesPanel codes={codes} products={products} failed={failed} canChange={canChange} onMade={() => void load()} onOff={async id => { await api.admin.codeOff(id); await load(); }} />;
 }
 
-export function CodesPanel({ codes, products, failed, onMade, onOff }: { codes: AdminCode[] | null; products: Product[]; failed: string; onMade: () => void; onOff: (id: string) => Promise<void> }) {
+export function CodesPanel({ codes, products, failed, canChange = true, onMade, onOff }: { codes: AdminCode[] | null; products: Product[]; failed: string; canChange?: boolean; onMade: () => void; onOff: (id: string) => Promise<void> }) {
   const { t } = useI18n();
   const format = useFormat();
   const [code, setCode] = useState('');
@@ -61,7 +64,7 @@ export function CodesPanel({ codes, products, failed, onMade, onOff }: { codes: 
         <p className="mt-1 text-sm text-gray-600">{t('Discounts a person types at checkout. Made at Stripe, which applies them to the payment and the renewals they cover.')}</p>
       </div>
 
-      <form onSubmit={make} className="space-y-4 rounded-xl border border-gray-200 bg-surface p-5">
+      {canChange && <form onSubmit={make} className="space-y-4 rounded-xl border border-gray-200 bg-surface p-5">
         <h3 className="font-medium">{t('New code')}</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <label htmlFor="code-text" className="grid gap-1.5 text-sm">{t('Code')}<input id="code-text" value={code} onChange={e => setCode(e.target.value)} required placeholder="SPRING30" autoCapitalize="characters" spellCheck={false} className={field} /></label>
@@ -88,7 +91,7 @@ export function CodesPanel({ codes, products, failed, onMade, onOff }: { codes: 
           <button type="submit" disabled={busy} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{busy ? t('Making…') : t('Make the code')}</button>
           {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
         </div>
-      </form>
+      </form>}
 
       {failed && <p role="alert" className="text-sm text-red-700">{failed}</p>}
       {codes && codes.length === 0 && <p className="text-sm text-gray-600">{t('No codes yet. The first one you make shows here, with how often it was used.')}</p>}
@@ -112,7 +115,7 @@ export function CodesPanel({ codes, products, failed, onMade, onOff }: { codes: 
                       {!c.active ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Off')}</span>
                         : usedUp ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Used up')}</span>
                         : ended ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Ended')}</span>
-                        : <span className="inline-flex items-center gap-3"><span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700">{t('On')}</span><button type="button" onClick={() => void onOff(c.id)} className="text-brand-700 underline underline-offset-2">{t('Turn off')}</button></span>}
+                        : <span className="inline-flex items-center gap-3"><span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700">{t('On')}</span>{canChange && <button type="button" onClick={() => void onOff(c.id)} className="text-brand-700 underline underline-offset-2">{t('Turn off')}</button>}</span>}
                     </td>
                   </tr>
                 );

@@ -68,6 +68,12 @@ function addColumnsInPlace(db: Database): void {
   const invites = columnsOf(db, 'profile_invites');
   if (invites.length > 0 && !invites.includes('owner_blob')) db.exec('ALTER TABLE profile_invites ADD COLUMN owner_blob TEXT');
   if (invites.length > 0 && !invites.includes('note')) db.exec('ALTER TABLE profile_invites ADD COLUMN note TEXT');
+  // A storno of part of a payment says the part (a withdrawal's refund): queues from before have none.
+  const queue = columnsOf(db, 'invoice_queue');
+  if (queue.length > 0 && !queue.includes('refund_minor')) db.exec('ALTER TABLE invoice_queue ADD COLUMN refund_minor BIGINT');
+  // When an invited account bought (S-79): links from before have none.
+  const invitations = columnsOf(db, 'invitations');
+  if (invitations.length > 0 && !invitations.includes('bought_at')) db.exec('ALTER TABLE invitations ADD COLUMN bought_at TEXT');
   const grants = columnsOf(db, 'delegations');
   for (const column of ['delegate_hello', 'owner_blob', 'delegate_pin', 'owner_pin', 'note']) {
     if (grants.length > 0 && !grants.includes(column)) db.exec(`ALTER TABLE delegations ADD COLUMN ${column} TEXT`);

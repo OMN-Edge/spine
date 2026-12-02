@@ -9,7 +9,7 @@ import { buttonClass, fieldClass, Notice } from './AuthCard';
  * sector in Bucharest), which e-Factura cannot do without and the payment provider's page does not ask for. The details are kept with the payment provider as the
  * customer's record and read back here to fill the form again; each invoice made from them is kept by Spine too (`own-pdf.ts`), which the form says.
  *
- * What is wrong is said at its field, under it, and goes when the field is put right. A company's tax number is behind a line of its own: most buyers are a person.
+ * What is wrong is said at its field, under it, and goes when the field is put right. The buyer is a person: Spine is not sold to companies (docs/efactura.md).
  */
 type Field = keyof BillingDetails;
 type Draft = Partial<Record<Field, string>>;
@@ -38,7 +38,6 @@ const WORDS: Record<Field, string> = {
   city: msg('Write the city.'),
   address: msg('Write the street and number.'),
   postalCode: msg('This is too long.'),
-  taxId: msg('This is too long.'),
 };
 
 /** What is asked of a draft and what is wrong with it, a sentence for each field that is. What is only asked in Romania is not sent from anywhere else, and a field left empty is not sent at all. */
@@ -61,12 +60,9 @@ export function checkDetails(v: Draft): { details: BillingDetails } | { problems
 const labelClass = 'block text-sm text-gray-700 mb-1';
 
 /** The fields, from a draft and what is wrong with it. */
-export function DetailsFields({ v, problems, company, onCompany, change }: {
+export function DetailsFields({ v, problems, change }: {
   v: Draft;
   problems: Problems;
-  /** Whether the tax number's field is open. */
-  company: boolean;
-  onCompany: () => void;
   change: (next: Draft) => void;
 }) {
   const { t, lang } = useI18n();
@@ -83,7 +79,7 @@ export function DetailsFields({ v, problems, company, onCompany, change }: {
   return (
     <>
       <div className="mb-3">
-        <label className={labelClass} htmlFor="bd-name">{t('Name (a person or a company)')}</label>
+        <label className={labelClass} htmlFor="bd-name">{t('Name')}</label>
         <input id="bd-name" autoComplete="name" value={v.name ?? ''} onChange={set('name')} className={fieldClass} {...wrong('name')} />
         {said('name')}
       </div>
@@ -130,15 +126,6 @@ export function DetailsFields({ v, problems, company, onCompany, change }: {
         <input id="bd-postal" autoComplete="postal-code" value={v.postalCode ?? ''} onChange={set('postalCode')} className={fieldClass} {...wrong('postalCode')} />
         {said('postalCode')}
       </div>
-      {company ? (
-        <div className="mb-3">
-          <label className={labelClass} htmlFor="bd-tax">{t('Company tax number (a CUI or a VAT number)')}</label>
-          <input id="bd-tax" value={v.taxId ?? ''} onChange={set('taxId')} className={fieldClass} {...wrong('taxId')} />
-          {said('taxId')}
-        </div>
-      ) : (
-        <p className="mb-3 text-sm text-gray-700">{t('Buying for a company?')} <button type="button" onClick={onCompany} className="text-brand-600 hover:underline">{t('Add a tax number')}</button></p>
-      )}
     </>
   );
 }
@@ -153,7 +140,6 @@ export default function BillingDetailsForm({ initial, suggestedName = '', onSave
   const { t, lang } = useI18n();
   const [v, setV] = useState<Draft>(initial ?? { country: guessCountry(lang), name: suggestedName });
   const [problems, setProblems] = useState<Problems>({});
-  const [company, setCompany] = useState(!!initial?.taxId);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // The people are read after the page is drawn: the name is put in when it comes, unless one has been typed.
@@ -168,7 +154,7 @@ export default function BillingDetailsForm({ initial, suggestedName = '', onSave
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
-    const checked = checkDetails(company ? v : { ...v, taxId: undefined });
+    const checked = checkDetails(v);
     if ('problems' in checked) { setProblems(checked.problems); return; }
     setProblems({});
     setBusy(true);
@@ -185,7 +171,7 @@ export default function BillingDetailsForm({ initial, suggestedName = '', onSave
     <form onSubmit={submit} noValidate>
       <h2 className="font-medium text-gray-900 mb-1">{t('Billing details')}</h2>
       <p className="text-sm text-gray-500 mb-3">{t('Your invoice is made out to this name and address. The payment provider keeps them as your customer record, and Spine keeps a copy of each invoice for as long as the law requires.')}</p>
-      <DetailsFields v={v} problems={problems} company={company} onCompany={() => setCompany(true)} change={change} />
+      <DetailsFields v={v} problems={problems} change={change} />
       {error && <Notice kind="error">{error}</Notice>}
       <button type="submit" disabled={busy} className={buttonClass}>{busy ? t('Saving…') : t('Save and continue')}</button>
       <button type="button" disabled={busy} onClick={onCancel} className="mt-2 text-sm text-brand-600 hover:underline">{t('Cancel')}</button>

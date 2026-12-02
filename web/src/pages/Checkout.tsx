@@ -235,7 +235,6 @@ export function HeldDetails({ d }: { d: BillingDetails }) {
     <dl className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
       <dt className="text-gray-500">{t('Name')}</dt><dd className="text-gray-900">{d.name}</dd>
       <dt className="text-gray-500">{t('Address')}</dt><dd className="text-gray-900">{place}</dd>
-      <dt className="text-gray-500">{t('Invoice to')}</dt><dd className="text-gray-900">{d.taxId ? t('A company, tax id {id}', { id: d.taxId }) : t('A private person')}</dd>
     </dl>
   );
 }

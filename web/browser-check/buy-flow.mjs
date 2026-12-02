@@ -137,7 +137,7 @@ try {
   filled.push(await fill('bd-county', 'CJ'), await fill('bd-city', 'Cluj-Napoca'), await fill('bd-address', 'Strada Exemplului 4'));
   check(filled.every(Boolean), `the form's fields are found (${filled.join(',')})`);
   await clickText('Save and continue');
-  check(await waitFor('A private person', 30000), 'the details are kept and shown, made out to a private person');
+  check(await waitFor('Strada Exemplului 4, Cluj-Napoca, Cluj', 30000), 'the details are kept and shown as the invoice writes them');
   await shot('checkout-d-2-filled');
 
   // A wrong code, then the one made.

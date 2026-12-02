@@ -228,7 +228,7 @@ describe('the plan tile', () => {
     const friend = (view: BillingView) => { shown.view = view; return text(renderToStaticMarkup(<InviteCard />)); };
     const own = friend(paid({}, { invite }));
     expect(own).toContain('Invite a friend');
-    expect(own).toContain('When they make an account with your link they get 10 more pages, and you get 50 when they choose a plan.');
+    expect(own).toContain('When they make an account with your link they get 10 more pages, and you get 50 two weeks after they choose a plan, if they keep it.');
     expect(own).toContain('You can be rewarded for 5 invitations; 1 so far.');
     expect(own).not.toContain('outside your plan');
     // On a plan with seats the two invitations are told apart, and the family's comes first on the page.

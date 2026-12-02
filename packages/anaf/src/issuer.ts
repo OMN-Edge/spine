@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AnafError } from './error.js';
-import type { InvoiceDraft, Issuer, IssuedInvoice } from './invoice.js';
+import type { InvoiceDraft, Issuer, IssuedInvoice, RefundPart } from './invoice.js';
 import type { DocumentStore, StoredDocument } from './store.js';
 import { AnafLink, pdfOf } from './anaf.js';
 import { renderInvoicePdf, type DocumentBrand } from './document.js';
@@ -45,6 +45,26 @@ const printed = (d: Pick<StoredDocument, 'series' | 'number'>): string => `${d.s
 const romanianDate = (d: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 /** The same of a time as text; null for one that is no time. */
 const romanianDay = (iso: string): string | null => { const at = Date.parse(iso); return Number.isFinite(at) ? romanianDate(new Date(at)) : null; };
+
+/** What a line comes to with its VAT, as the document states it (the VAT of the line's net, rounded). */
+const grossOf = (l: UblLine): number => l.netMinor + Math.round((l.netMinor * l.vatPercent) / 100);
+
+/**
+ * The lines of a credit note for part of an invoice (a withdrawal paid back less the days used, art. 330 alin. (2)): each line's share of what was paid back, in proportion to what
+ * it came to, the last taking the cent rounding leaves, and each share's net taken out at the line's own rate. A discount is not carried (the share is of what was charged), and a
+ * refund of the whole or more is the invoice's own lines.
+ */
+export function partLines(lines: UblLine[], grossMinor: number): UblLine[] {
+  const total = lines.reduce((sum, l) => sum + grossOf(l), 0);
+  if (grossMinor >= total || total <= 0) return lines;
+  let left = grossMinor;
+  return lines.map((l, i) => {
+    const share = i === lines.length - 1 ? left : Math.round((grossMinor * grossOf(l)) / total);
+    left -= share;
+    const { discount: _discount, ...rest } = l;
+    return { ...rest, netMinor: l.vatPercent > 0 ? Math.round((share * 100) / (100 + l.vatPercent)) : share };
+  });
+}
 
 /**
  * What each line of a payment is without its VAT, the lines adding up to the whole's net exactly (the last takes the cent that rounding leaves). A discount is carried beside its
@@ -119,6 +139,7 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
   return {
     id: 'efactura',
     repeatSafe: true,
+    reversesPart: true,
 
     async issue(draft) {
       const today = romanianDate(now());
@@ -163,13 +184,16 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
       return pdfOf(d.xml, d.kind, fetcher);
     },
 
-    async reverse(invoice, reason, on) {
+    async reverse(invoice, reason, on, part?: RefundPart) {
       const original = await need(invoice.id);
       if (original.kind !== 'invoice' || !original.input) throw new AnafError(`${invoice.id} is not an invoice that can be reversed`, false);
-      const doc = await store.efacturaReserve(`credit:${invoice.id}`, 'credit', settings.series, romanianDate(on ? new Date(on) : now()), now().toISOString(), invoice.id);
+      // One credit note for the whole invoice, or one for each refund of part of it.
+      const key = part ? `credit:${invoice.id}:${part.key}` : `credit:${invoice.id}`;
+      const doc = await store.efacturaReserve(key, 'credit', settings.series, romanianDate(on ? new Date(on) : now()), now().toISOString(), invoice.id);
       if (doc.xml) return issued(doc);
       const before = JSON.parse(original.input) as UblDocument;
-      const input: UblDocument = { ...before, kind: 'credit', id: printed(doc), issueDate: doc.issue_date, reverses: before.id, note: reason.slice(0, 300) };
+      const lines = part ? partLines(before.lines, part.grossMinor) : before.lines;
+      const input: UblDocument = { ...before, kind: 'credit', id: printed(doc), issueDate: doc.issue_date, reverses: before.id, note: reason.slice(0, 300), lines };
       const xml = written(input);
       await store.efacturaUpdateDocument(doc.draft_id, { xml, input: JSON.stringify(input) }, now().toISOString());
       return issued(doc);

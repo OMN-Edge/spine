@@ -310,13 +310,14 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
   });
 
   // Ended by the account that made it, or by the owner of the person whose records it is of: a link someone let in made of them is the owner's
-  // to end too (T-101). The owner is the account that keeps that person (their profile record is in its vault).
+  // to end too (T-101). The owner is the account that let the link's maker into that person's records: a grant of theirs names both. An object in the
+  // requester's own vault proves nothing, since any account may write any id there (SECURITY.md S-75).
   app.delete<{ Params: { id: string } }>('/api/shared/:id', { preHandler: requireAuth }, async (req, reply) => {
     const store = getAccountsStore();
     if (!SHARE_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
     const found = await store.shared.get(req.params.id);
-    const keeper = found?.profileId && found.userId !== req.userId ? await store.vault.get(req.userId, found.profileId) : null;
-    const by = keeper && keeper.kind === 'profile' && !keeper.deleted ? found!.userId : req.userId;
+    const keeper = found?.profileId && found.userId !== req.userId && (await store.delegations.ownedBy(req.userId)).some(g => g.delegate_user_id === found.userId && g.profile_id === found.profileId);
+    const by = keeper ? found!.userId : req.userId;
     if (!(await store.shared.revoke(by, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     await removeShare(req.params.id);
     return reply.send({ ok: true });

@@ -50,6 +50,8 @@ export interface RelayConfig {
   maxShareBodyBytes?: number;
   /** The most a list's translation (`titles`) may send; `TITLES_BYTES` when not given. */
   maxTitlesBodyBytes?: number;
+  /** The most calls one pass may have running at once in this process; `IN_FLIGHT` when not given (SECURITY.md S-73). */
+  maxInFlight?: number;
   /** The clients for a model id (the default when undefined), or null when that model is not offered. */
   clients: (model: string | undefined) => TaskClients | null;
   embedder: () => Embedder;
@@ -75,6 +77,8 @@ const DEMO_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['continuation', '
 /** What a recipient's browser asks the relay for: translations, questions (the agent and the plain answer) and the search's embeddings. */
 /** The most a `titles` call may send: the translation prompt with a title and a summary, or a batch of a list's names, with room to spare. */
 export const TITLES_BYTES = 24 * 1024;
+/** Calls one pass may have running at once in a process (S-73): above the sixteen a device runs at most. */
+export const IN_FLIGHT = 24;
 const SHARE_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['translation', 'chat', 'agent', 'embed']);
 
 export function createRelay(config: RelayConfig) {
@@ -149,7 +153,8 @@ export function createRelay(config: RelayConfig) {
   };
 
   /** What a call used, as the provider counted it, kept for the plan's cost (`plans/cost.ts`) and the log: numbers only. */
-  interface Used { usage?: ModelUsage }
+  /** What a call used: the provider's count of tokens, and whether the caller closed the connection while the provider was working (it is billed all the same). */
+  interface Used { usage?: ModelUsage; closed?: boolean }
   const usageFields = (u?: ModelUsage) => (u ? { tokens_in: u.inputTokens, tokens_out: u.outputTokens, ...(u.finish ? { finish: u.finish } : {}) } : {});
 
   /** Each runner answers whether the call succeeded, which is when it is charged to the plan. */
@@ -213,6 +218,7 @@ export function createRelay(config: RelayConfig) {
       } catch (err) {
         const f = failure(err);
         status = abort.signal.aborted ? CLOSED : f.status;
+        used.closed = abort.signal.aborted;
         fromProvider = f.provider_status;
         if (!abort.signal.aborted) res.write(`${JSON.stringify({ error: f.error, code: f.code } satisfies StreamLine)}\n`);
       }
@@ -221,6 +227,7 @@ export function createRelay(config: RelayConfig) {
       return status === 200;
     } catch (err) {
       const f = failure(err);
+      used.closed = abort.signal.aborted;
       // Headers already sent: a kept-alive call (its failure goes in the body, with the status it would have had) or a stream (which says it in its last line).
       // For an answer that did not parse, why it ended (a reply cut at its token cap is not made whole by asking again: a device does not) and
       // how long its longest piece of text is: a number, from which the device tells an answer that ran away from one that was only long.
@@ -267,6 +274,9 @@ export function createRelay(config: RelayConfig) {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(answer));
   }
+
+  /** The calls each pass has running in this process. */
+  const inFlight = new Map<string, number>();
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = now();
@@ -325,16 +335,28 @@ export function createRelay(config: RelayConfig) {
       pages: Number.isInteger(pagesSaid) && pagesSaid >= 1 && pagesSaid <= 1000 ? pagesSaid : null,
       reads: readsOf(String(req.headers['x-spine-reads'] ?? '')),
     };
-    const refusal = await config.gate?.admit(who.userId, relayTask, call);
-    if (refusal) return refuse(refusal.status, refusal.error, refusal.code);
+    // With no daily count for an account that has a plan, what bounds a burst is how many of its calls may run at once: more than a device
+    // runs (SPINE_LLM_CONCURRENCY is at most 16), checked before the plan is asked, so several in flight cannot each pass its check (S-73).
+    const running = inFlight.get(who.userId) ?? 0;
+    if (running >= (config.maxInFlight ?? IN_FLIGHT)) return refuse(429, 'too many calls at once', 'too_many_at_once');
+    inFlight.set(who.userId, running + 1);
+    try {
+      const refusal = await config.gate?.admit(who.userId, relayTask, call);
+      if (refusal) return refuse(refusal.status, refusal.error, refusal.code);
 
-    const payload = await body(req, bodyLimit(who.userId));
-    if (!payload) return reply(res, 413, 'too large');
-    // What was written back, for the estimate of what the call cost (the relay keeps no content, so a count of bytes is what it has).
-    const wrote = req.socket.bytesWritten;
-    const used: Used = {};
-    const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started, used, who.userId);
-    if (ok) await config.gate?.settle(who.userId, relayTask, payload.length, { ...call, outBytes: req.socket.bytesWritten - wrote, model: (config.modelUsed ?? (m => m))(modelOf(payload)), usage: used.usage ? { inputTokens: used.usage.inputTokens, outputTokens: used.usage.outputTokens } : undefined }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
+      const payload = await body(req, bodyLimit(who.userId));
+      if (!payload) return reply(res, 413, 'too large');
+      // What was written back, for the estimate of what the call cost (the relay keeps no content, so a count of bytes is what it has).
+      const wrote = req.socket.bytesWritten;
+      const used: Used = {};
+      const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started, used, who.userId);
+      // A call that succeeded is charged to the plan. One that failed after the provider counted it (an answer cut off or not in the form asked for), or that the caller
+      // closed while the provider worked, cost the same and is charged what it cost, and nothing else: no page, question or translation (S-73).
+      if (ok || used.usage || used.closed) await config.gate?.settle(who.userId, relayTask, payload.length, { ...call, ...(ok ? {} : { failed: true }), outBytes: req.socket.bytesWritten - wrote, model: (config.modelUsed ?? (m => m))(modelOf(payload)), usage: used.usage ? { inputTokens: used.usage.inputTokens, outputTokens: used.usage.outputTokens } : undefined }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
+    } finally {
+      const left = (inFlight.get(who.userId) ?? 1) - 1;
+      if (left > 0) inFlight.set(who.userId, left); else inFlight.delete(who.userId);
+    }
   };
 }
 

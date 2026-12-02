@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
 import { readNewCode } from '../routes/admin-codes.js';
 
@@ -77,6 +77,16 @@ describe('the codes page', () => {
     const reader = await as('reader-codes@spine.test');
     expect((await app.inject({ method: 'GET', url: '/api/admin/codes', headers: { cookie: reader } })).statusCode).toBe(403);
     expect((await make(reader, { code: 'X1' })).statusCode).toBe(403);
+  });
+
+  it('lists the codes to the marketing job, which cannot make one or turn one off, even at its change level: a code can take a plan’s whole price', async () => {
+    stripe();
+    await createTestUser('marketing-codes@spine.test');
+    const marketing = await as('marketing-codes@spine.test');
+    await giveJob('marketing-codes@spine.test', { marketing: 'change' });
+    expect((await app.inject({ method: 'GET', url: '/api/admin/codes', headers: { cookie: marketing } })).statusCode).toBe(200);
+    expect((await make(marketing, { code: 'FREE100', percent_off: 100, duration: 'forever', products: ['premium'] })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/codes/promo_0/off', headers: { cookie: marketing } })).statusCode).toBe(403);
   });
 
   it('makes a code at Stripe for the plans chosen, as their products, lists it with Spine’s names for them, and refuses a second one of the same words while it is on', async () => {

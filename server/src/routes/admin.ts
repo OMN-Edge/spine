@@ -153,7 +153,8 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   // What is sold and for how much (`billing/products.ts`): the catalog an administrator edits and sends to the payment provider.
   await adminCatalogRoutes(app, door('billing'), door('billing', 'change'));
   await adminAiRoutes(app, onlyAdmins);
-  await adminCodesRoutes(app, door('marketing'), door('marketing', 'change'));
+  // Seen by whoever holds the marketing job; made and turned off by an administrator only: a code can take a plan's whole price.
+  await adminCodesRoutes(app, door('marketing'), onlyAdmins);
 
   // Buyers' requests to withdraw from a purchase. A withdrawal within the fourteen days is carried out, not refused (`docs/legal/refunds.md`): the operator pays back the days not
   // yet run (the suggestion), or more, and the plan ends. The refund then reaches `charge.refunded`, which has the invoice reversed. The buyer is told.

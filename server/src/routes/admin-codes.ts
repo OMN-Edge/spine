@@ -8,7 +8,7 @@ import { CODE_TEXT } from '../billing/codes.js';
 import { withCatalog, type Priced } from '../plans/products.js';
 
 /**
- * The discount codes of the operator (`web/src/components/AdminCodes.tsx`), for an administrator only: made here and kept at the payment provider, which applies them to what it
+ * The discount codes of the operator (`web/src/components/AdminCodes.tsx`), listed to whoever holds the marketing job, made or turned off by an administrator only: made here and kept at the payment provider, which applies them to what it
  * charges (`billing/codes.ts` checks one at checkout). A code is turned off, never deleted, so the payments and invoices that used one still name it. What a code is for is said in
  * Spine's products (Essential, Premium, Family, the top-up), sent as the provider's products of the prices on sale.
  */

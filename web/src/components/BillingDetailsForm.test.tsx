@@ -36,21 +36,18 @@ describe('the billing details form', () => {
   });
 
   it('offers every country, by name, and keeps the account’s own details to fill in again', () => {
-    const html = draw({ ...base, taxId: 'FR123456789', postalCode: '69001' });
+    const html = draw({ ...base, postalCode: '69001' });
     expect(html).toContain('>France</option>');
     expect(html).toContain('>Romania</option>');
     expect(html).toContain('value="Ana Test"');
-    expect(html).toContain('value="FR123456789"');
+    expect(html).toContain('value="69001"');
   });
 
-  it('keeps a company’s tax number behind a line of its own, open when one is held', () => {
-    const closed = draw(base);
-    expect(closed).toContain('Buying for a company?');
-    expect(closed).toContain('Add a tax number');
-    expect(closed).not.toContain('id="bd-tax"');
-    const held = draw({ ...base, taxId: 'FR123456789' });
-    expect(held).toContain('id="bd-tax"');
-    expect(held).not.toContain('Buying for a company?');
+  it('asks for a person’s details and no company’s tax number: Spine is sold to people', () => {
+    const html = draw(base);
+    expect(html).not.toContain('id="bd-tax"');
+    expect(html).not.toContain('Buying for a company?');
+    expect(html).not.toMatch(/company/i);
   });
 
   it('starts from the name it is given where none is held, and never over the account’s own', () => {
@@ -79,12 +76,12 @@ describe('what is wrong with the billing details', () => {
   });
 
   it('is nothing for details that are whole, and a county chosen for Romania is not sent from another country', () => {
-    expect(checkDetails({ name: ' Ana Test ', country: 'FR', county: 'CJ', sector: '2', city: 'Lyon', address: '1 Rue de Test', postalCode: '', taxId: '' }))
+    expect(checkDetails({ name: ' Ana Test ', country: 'FR', county: 'CJ', sector: '2', city: 'Lyon', address: '1 Rue de Test', postalCode: '' }))
       .toEqual({ details: { name: 'Ana Test', country: 'FR', city: 'Lyon', address: '1 Rue de Test' } });
   });
 
   it('stands under its own field, where a screen reader reads it with the field, and under no other', () => {
-    const html = renderToStaticMarkup(<DetailsFields v={{ country: 'RO', name: 'Ana Test' }} problems={{ county: 'Choose a county; an address in Romania needs one.', city: 'Write the city.' }} company={false} onCompany={() => undefined} change={() => undefined} />);
+    const html = renderToStaticMarkup(<DetailsFields v={{ country: 'RO', name: 'Ana Test' }} problems={{ county: 'Choose a county; an address in Romania needs one.', city: 'Write the city.' }} change={() => undefined} />);
     expect(html).toMatch(/<select id="bd-county"[^>]*aria-invalid="true"[^>]*aria-describedby="bd-county-error"/);
     expect(html).toMatch(/<\/select><p id="bd-county-error" role="alert"[^>]*>Choose a county; an address in Romania needs one\.<\/p>/);
     expect(html).toMatch(/<input id="bd-city"[^>]*aria-invalid="true"[^>]*aria-describedby="bd-city-error"[^>]*\/><p id="bd-city-error" role="alert"/);

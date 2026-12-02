@@ -83,3 +83,23 @@ export function needsOneOf(doors: Doors, which: Array<[Job, Level]>) {
     if (!which.some(([job, level]) => may(jobs, job, level))) return reply.status(403).send({ error: 'this needs another job' });
   };
 }
+
+/**
+ * The hourly work (S-76): a holding of the support key is removed from anyone who no longer has the support job by any road the People page does not see, an
+ * administrator taken out of `SPINE_ADMIN_EMAILS` above all, so the relay's desk calls (which read only the holding, the relay knowing no administrators) stop
+ * with the job. Someone whose job only waits for their two-step sign-in keeps theirs. Each removal is in the operator's log. Answers how many.
+ */
+export async function dropStaleHolders(admins: Set<string> = adminEmails()): Promise<number> {
+  const store = getAccountsStore();
+  const ids = new Set<string>();
+  for (const key of await store.staff.supportKeys()) for (const h of await store.staff.holders(key.id)) ids.add(h.user_id);
+  let dropped = 0;
+  for (const id of ids) {
+    const jobs = await jobsOf(id, admins);
+    if (may(jobs, 'support') || jobs.waitsForSecondFactor) continue;
+    await store.staff.removeHolder(id);
+    await store.staff.log({ at: new Date().toISOString(), actor_id: null, subject_id: id, kind: 'key_holding_ended', detail: null });
+    dropped++;
+  }
+  return dropped;
+}

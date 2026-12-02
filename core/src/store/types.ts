@@ -814,9 +814,13 @@ export interface SessionRecord {
 export interface InvitationRepository {
   /** Notes that `inviterId` invited the account, once: false where the account already has a row. */
   record(userId: string, inviterId: string, at: string): Promise<boolean>;
-  /** The account's inviter, if it has one made at `notBefore` or later, and forgets it: only one call gets the answer. */
+  /** The account's inviter, if it has one made at `notBefore` or later (or one it has bought by), and forgets it: only one call gets the answer. */
   take(userId: string, notBefore: string): Promise<string | null>;
-  /** Forgets every link made before `before`; answers how many. */
+  /** Notes when the account first bought a plan, if its link was made at `notBefore` or later and no purchase is noted yet: the reward waits for the withdrawal window. */
+  markBought(userId: string, at: string, notBefore: string): Promise<boolean>;
+  /** The accounts whose purchase was noted at `before` or earlier: their inviters' rewards are due (the whole instance, for the hourly work). */
+  due(before: string): Promise<string[]>;
+  /** Forgets every link made before `before` that nobody bought by; answers how many. */
   sweep(before: string): Promise<number>;
 }
 
@@ -1117,8 +1121,6 @@ export interface SupportRepository {
   /** The person writes: the request waits for an answer again, a closed one opens. Null if there is no such request. */
   addFromPerson(userId: string, id: string, kind: SupportKind, body: string, at: string): Promise<number | null>;
   seen(userId: string, id: string, at: string): Promise<void>;
-  /** The person's messages since `since`, for the day's limit. */
-  writtenSince(userId: string, since: string): Promise<number>;
   /** Removes a request, its messages and its keys; what it was, or null. */
   remove(userId: string, id: string): Promise<SupportRequestRecord | null>;
   setAccess(userId: string, id: string, access: string | null): Promise<void>;
@@ -1275,6 +1277,8 @@ export interface QueuedInvoice {
   resume: 'pending' | 'issued' | null;
   /** What the invoice counts for in the EU consumer threshold, in minor units of EUR (negative for a storno); null where it counts for nothing. */
   eu_minor: number | null;
+  /** For a storno of part of a payment: what it reverses, in minor units of the payment's currency, tax included; null for a whole invoice. */
+  refund_minor: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -1293,7 +1297,7 @@ export interface WithdrawalRecord {
   note: string | null;
 }
 
-export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor'>>;
+export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor'>>;
 
 /**
  * Letting another account see (and, for a guardian, write to) one profile of the owner's vault (FR-PRF-02, SECURITY.md **M-49**). The

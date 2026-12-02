@@ -377,6 +377,8 @@ export default function ChatPanel() {
             initial={[...turns].reverse().find(x => x.role === 'user' && !x.help && !x.attachment && !x.notice)?.content ?? ''}
             context={supportContext(pageName(chat.page, location.pathname), lang, turns.flatMap(x => (x.help && x.role !== 'user' ? [x.help.topic] : [])))}
             contact={contact}
+            code={support.code}
+            onAcceptKey={support.acceptKey}
             onSend={async text => { const id = await support.write(text, supportContext(pageName(chat.page, location.pathname), lang, turns.flatMap(x => (x.help && x.role !== 'user' ? [x.help.topic] : [])))); setSupportId(id); setView('support'); void support.loadHours(); }}
           />
         </div>

@@ -16,7 +16,7 @@ import { loadPrices, resetCatalog } from '../billing/catalog.js';
 import { resetRenewals } from '../billing/renewal.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
-import { REWARD_PAGES } from '../plans/invitations.js';
+import { REWARD_PAGES, rewardDue } from '../plans/invitations.js';
 import { loadConfig } from '../config.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { withCatalog } from '../plans/products.js';
@@ -263,17 +263,33 @@ describe('plans and payment', () => {
       expect(await getAccountsStore().billing.get(OWNER_ID)).toBeNull();
     });
 
-    it('reward whoever invited an account the first time it has a plan, once, and not for a payment that is only a top-up', async () => {
+    it('reward whoever invited an account two weeks after it first has a plan, if it still has it, once, and not for a payment that is only a top-up', async () => {
       on();
+      const store = getAccountsStore();
       const inviter = await createTestUser('reward-inviter@spine.test', { createdAt: LONG_AGO });
       const buyer = await createTestUser('reward-buyer@spine.test', { createdAt: LONG_AGO });
-      await getAccountsStore().invitations.record(buyer.id, inviter.id, new Date().toISOString());
-      expect(await topupLeft(getAccountsStore(), inviter.id)).toBe(0);
+      await store.invitations.record(buyer.id, inviter.id, new Date().toISOString());
+      expect(await topupLeft(store, inviter.id)).toBe(0);
       await hook(eventBody('subscription.created', subscription(buyer.id, { id: 'sub_reward' })));
-      expect(await topupLeft(getAccountsStore(), inviter.id)).toBe(REWARD_PAGES);
+      // Not at once: a purchase can be withdrawn in its fourteen days (S-79).
+      expect(await topupLeft(store, inviter.id)).toBe(0);
+      expect(await rewardDue(store, new Date(Date.now() + 13 * 86_400_000))).toBe(0);
+      expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(1);
+      expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
       // Told again, or renewed, there is nothing left to reward.
       await hook(eventBody('subscription.updated', subscription(buyer.id, { id: 'sub_reward' })));
-      expect(await topupLeft(getAccountsStore(), inviter.id)).toBe(REWARD_PAGES);
+      expect(await rewardDue(store, new Date(Date.now() + 30 * 86_400_000))).toBe(0);
+      expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
+
+      // A purchase withdrawn in its fourteen days rewards nobody, and the link is gone.
+      const other = await createTestUser('reward-inviter-2@spine.test', { createdAt: LONG_AGO });
+      const withdrawn = await createTestUser('reward-withdrawn@spine.test', { createdAt: LONG_AGO });
+      await store.invitations.record(withdrawn.id, other.id, new Date().toISOString());
+      await hook(eventBody('subscription.created', subscription(withdrawn.id, { id: 'sub_reward_withdrawn' })));
+      await hook(eventBody('subscription.canceled', subscription(null, { id: 'sub_reward_withdrawn', status: 'canceled', current_billing_period: null, scheduled_change: null })));
+      expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(0);
+      expect(await topupLeft(store, other.id)).toBe(0);
+      expect(await store.invitations.take(withdrawn.id, '1970-01-01T00:00:00.000Z')).toBeNull();
     });
 
     it('give the account the paid plan, and take the trial’s clock out of it', async () => {
@@ -745,6 +761,18 @@ describe('plans and payment', () => {
       expect(await pages()).toBe(5 + 2);
       await gate().settle(user.id, 'extraction', 9001);
       expect(await pages()).toBe(7 + 4);
+    });
+
+    it('charges a call that failed after the provider worked on it what it cost, and no page (S-73)', async () => {
+      const user = await paidAccount('gate-failed@spine.test');
+      const month = new Date().toISOString().slice(0, 7);
+      const store = getAccountsStore();
+      await gate().settle(user.id, 'extraction', 9000, { failed: true, usage: { inputTokens: 200_000, outputTokens: 256 }, reads: { upload: 'upload-0009', pages: [1] } });
+      expect(await store.usage.aiUsed(user.id, `${month}:pages`)).toBe(0);
+      expect(await store.usage.aiUsed(user.id, euroKey(month))).toBeGreaterThan(0);
+      // The page was not charged, so a later read of it that succeeds is.
+      await gate().settle(user.id, 'extraction', 9000, { reads: { upload: 'upload-0009', pages: [1] } });
+      expect(await store.usage.aiUsed(user.id, `${month}:pages`)).toBe(1);
     });
 
     it('lets a read of pages already charged through when the plan’s pages are used up, and turns away one that adds a page', async () => {

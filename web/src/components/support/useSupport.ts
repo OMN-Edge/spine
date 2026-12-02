@@ -3,6 +3,7 @@ import { browserOf } from 'spine-core/browser-name';
 import { api, ApiError, type SupportKind, type SupportRequestRow } from '../../api';
 import { vaultState } from '../../crypto/vault-state';
 import { keyCode, newRequest, openMessage, requestKeyForPerson, sealMessage } from '../../crypto/support';
+import { pinSupportKey, supportKeyChanged } from '../../crypto/support-pin';
 import { BUILD_VERSION } from '../../build-info';
 import { device } from '../../core/client';
 
@@ -68,8 +69,11 @@ export function useSupport(active: boolean) {
     }
     const k = key ?? (await api.support.key()).key;
     if (!k) throw new ApiError('Nobody answers here yet.', 0, 'no_key');
+    // Not sealed to a key other than the one this browser wrote to before until the person has compared its code (S-80).
+    if (supportKeyChanged(keys.publicKey, k.public_key)) throw new ApiError('The support key has changed.', 0, 'key_changed');
     const made = await newRequest(keys, k, text, context);
     await api.support.open({ id: made.id, key_id: made.key_id, wrapped_user: made.wrapped_user, wrapped_support: made.wrapped_support, context: made.context, body: made.body });
+    pinSupportKey(keys.publicKey, k.public_key);
     await refresh();
     return made.id;
   }, [requests, key, refresh]);
@@ -81,7 +85,13 @@ export function useSupport(active: boolean) {
     await refresh();
   }, [refresh]);
 
+  /** The person compared the new key's code with the one support gave them, and they match: this browser writes to it from now on. */
+  const acceptKey = useCallback(() => {
+    const keys = unlocked();
+    if (keys && key) pinSupportKey(keys.publicKey, key.public_key);
+  }, [key]);
+
   const seen = useCallback(async (id: string) => { await api.support.seen(id).catch(() => undefined); setRequests(rs => rs?.map(r => (r.row.id === id ? { ...r, unread: false } : r)) ?? rs); }, []);
   const remove = useCallback(async (id: string) => { await api.support.remove(id); await refresh(); }, [refresh]);
-  return { key, code, records, requests, hours, loadHours, refresh, write, answer, seen, remove, unread: requests?.filter(r => r.unread).length ?? 0 };
+  return { key, code, records, requests, hours, loadHours, refresh, write, answer, acceptKey, seen, remove, unread: requests?.filter(r => r.unread).length ?? 0 };
 }
