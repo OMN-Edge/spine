@@ -74,7 +74,9 @@ export function checkDetails(patch: DocumentPatch): string | null {
     if (value !== undefined && value !== null && text(value, max) === null) return `${name} must be text of at most ${max} characters`;
   }
   if (patch.doc_date !== undefined && patch.doc_date !== null && patch.doc_date !== '') {
-    const iso = /^\d{4}-\d{2}-\d{2}$/.test(String(patch.doc_date)) && !Number.isNaN(Date.parse(String(patch.doc_date)));
+    // A day that exists: `Date.parse` takes 31 February and moves it into March, so the day is read back and compared.
+    const day = String(patch.doc_date);
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
     if (!iso) return 'date must be a real day as YYYY-MM-DD';
   }
   if (patch.doc_type !== undefined && !(DOC_TYPES as readonly string[]).includes(String(patch.doc_type))) {

@@ -128,7 +128,7 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
             <Link to="/" className="rounded bg-brand-600 px-5 py-2.5 font-medium text-white hover:bg-brand-700">{t('Open your records')}</Link>
             {here && <Link to="/account" className="text-sm text-brand-600 hover:underline">{t('See your plan')}</Link>}
           </div>
-          {locked && <p className="mt-4 max-w-md text-sm text-gray-500">{t('Your password is asked next: your records open only with it, on this device.')}</p>}
+          {locked && <p className="mt-4 max-w-md text-sm text-gray-500">{t('Your password is asked next, or a passkey that opens your records: they open only with one of them, on this device.')}</p>}
         </div>
       </main>
     </div>

@@ -102,6 +102,17 @@ describe('a code by mail as the second step (SPINE_EMAIL_2FA=required)', () => {
     expect(await signedIn(cookieOf(done))).toBe(true);
   });
 
+  it('counts the first code of every sign-in with the resends, so signing in again and again does not fill the mailbox', async () => {
+    // Two sign-ins' worth of resends is the most one account is mailed in ten minutes, the first codes among them.
+    let refused = 0;
+    for (let i = 0; i < 2 * EMAIL_CODE_RESENDS + 2; i++) {
+      const { res } = await passwordStep(`10.0.1.${i + 1}`); // a source each, so only the account's own count can refuse
+      if (res.statusCode === 429) refused++;
+    }
+    expect(sent.length).toBeLessThanOrEqual(2 * EMAIL_CODE_RESENDS);
+    expect(refused).toBeGreaterThanOrEqual(2);
+  });
+
   it('mails a login only a few more codes, and none to a caller with no login waiting or one waiting for an authenticator', async () => {
     expect((await post('/api/auth/login/resend-code', {})).json()).toMatchObject({ code: 'login_expired' });
     expect(sent).toHaveLength(0);

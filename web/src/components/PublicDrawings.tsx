@@ -321,7 +321,7 @@ export function WhoCanSee() {
       <Row who={t('People you let in')}>{t('The records of the person you let them into, as someone who can change them or only read them, until you end it.')}</Row>
       <Row who={t('Spine’s support')}>{t('Only if you allow it, when they ask in a conversation you started: a copy of your records to read, for 24 hours or until you end it.')}</Row>
       <Row who={t('The AI relay')}>{t('The text of a request while it is answered. It does not store or log it.')}</Row>
-      <Row who={t('The server')}>{t("Your email, the size and time of each sealed save, and your share links' dates and where they were opened. Not what your records say.")}</Row>
+      <Row who={t('The server')}>{t("Your account (email, name, plan, invoices, the browsers you sign in from), the size and time of each sealed save, the days your reminders are due, and your share links' dates and which documents were opened, when and from which country. Not what your documents say.")}</Row>
     </dl>
   );
 }

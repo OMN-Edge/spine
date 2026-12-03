@@ -348,14 +348,15 @@ export default function Upload() {
   const [batchKeys, setBatchKeys] = useState<string[]>([]);
   // Pictures are offered where something can read them: local OCR on this device (scanned pages), or the model where the operator has
   // allowed images to leave. The demo has no Scan and no OCR, so there only the model reads them.
-  const [photos, setPhotos] = useState<{ enabled: boolean; where: string; onDevice: boolean } | null>(null);
+  // `images`: an image may go to the model (a page or a stamp read by it); `everyPage`: every page of every upload goes as an image.
+  const [photos, setPhotos] = useState<{ enabled: boolean; where: string; onDevice: boolean; images: boolean; everyPage: boolean } | null>(null);
   useEffect(() => {
     api.sourceFiles.capabilities()
       .then(c => {
         const onDevice = !demo && (c.reading.mode === 'ocr' || c.reading.mode === 'hybrid') && c.reading.ocr;
-        setPhotos({ enabled: c.aiReading.enabled || onDevice, where: whereTo(c.aiReading), onDevice });
+        setPhotos({ enabled: c.aiReading.enabled || onDevice, where: whereTo(c.aiReading), onDevice, images: c.aiReading.enabled, everyPage: c.reading.mode === 'multimodal' });
       })
-      .catch(() => setPhotos({ enabled: false, where: '', onDevice: false }));
+      .catch(() => setPhotos({ enabled: false, where: '', onDevice: false, images: false, everyPage: false }));
   }, [demo]);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -512,8 +513,12 @@ export default function Upload() {
           <p className="mt-2 text-sm text-gray-500">{t('Up to 200 MB a file.')}</p>
         </div>
         {photos?.onDevice
-          ? <p className="text-xs text-gray-500 mt-2">{t('A photo goes to Scan to be straightened, and is read on this device: nothing of it is sent to a model.')}</p>
-          : photos?.enabled && photos.where && <p className="text-xs text-gray-500 mt-2">{t('A photo is read by an AI model, through a relay that keeps nothing. A PDF with a text layer sends no image.')}</p>}
+          ? <p className="text-xs text-gray-500 mt-2">{photos.images
+            ? t('A photo goes to Scan to be straightened, and its words are read on this device. That text is sent to the model, as any document’s is, and an image of the photo may go too, to read a stamp or a page this device could not.')
+            : t('A photo goes to Scan to be straightened, and its words are read on this device. Only that text is sent to the model, as any document’s is.')}</p>
+          : photos?.enabled && photos.where && <p className="text-xs text-gray-500 mt-2">{photos.everyPage
+            ? t('A photo is read by an AI model, through a relay that keeps nothing. So is every page of a PDF, sent as an image.')
+            : t('A photo is read by an AI model, through a relay that keeps nothing. From a PDF with a text layer, only the pictures on a document’s last page are sent, to read a stamp or a signature.')}</p>}
         <input
           ref={fileRef}
           type="file"

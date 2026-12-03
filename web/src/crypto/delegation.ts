@@ -15,7 +15,7 @@ export { newEnrolmentCode as newInviteCode, readEnrolmentCode as readInviteCode,
  *                          ├──▶ key     (the profile key is sealed under it; it opens the invitation and nothing else)
  *                          └──▶ proof   (shown to claim the invitation; the server kept its hash)
  *
- * Whoever claims it opens the profile key with the code and seals it to their own key pair (a sealed box), which is what the grant holds.
+ * Whoever claims it opens the profile key with the code and seals it to their own key pair (an authenticated box from that key pair, never an anonymous sealed one), which is what the grant holds.
  * A later rotation of the profile key seals the new one to each delegate's public key without them being there.
  */
 const CONTEXT = 'spine/v1/invite-code';

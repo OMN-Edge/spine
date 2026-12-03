@@ -65,7 +65,7 @@ export default function DemoAsk() {
       </div>
       <div className="border-t border-gray-100 px-4 py-3">
         <input type="text" disabled aria-label={t('Your question')} placeholder={t('Ask about your records, or paste a file…')} className="w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm" />
-        <p className="mt-2 text-xs text-gray-500">{t('The demo answers no new questions: nothing in it leaves this device. In your own account you ask about your own papers.')}</p>
+        <p className="mt-2 text-xs text-gray-500">{t('The demo answers no new questions, and its papers do not leave this device; a file you add to it is read by the AI model, as in an account. In your own account you ask about your own papers.')}</p>
       </div>
     </aside>
   );

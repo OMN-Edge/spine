@@ -191,7 +191,9 @@ export default function ShareLinks() {
                   </p>
                   <LinkReadiness link={link} open={open} onRetry={() => void api.share.prepare(link.id).then(() => api.share.list()).then(setLinks).catch(() => undefined)} />
                   <ShareLinkActions link={link} className="mt-3" />
-                  {open && <p className="text-xs text-gray-500 mt-3">{tn(made.count, 'Whoever has the address can read this document until {date}.', 'Whoever has the address can read these {n} documents until {date}.', { date: format.date(link.expires_at) })}</p>}
+                  {open && <p className="text-xs text-gray-500 mt-3">{link.require_approval
+                    ? tn(made.count, 'Whoever has the address can ask to read this document until {date}, and reads it once you approve their browser.', 'Whoever has the address can ask to read these {n} documents until {date}, and reads them once you approve their browser.', { date: format.date(link.expires_at) })
+                    : tn(made.count, 'Whoever has the address can read this document until {date}.', 'Whoever has the address can read these {n} documents until {date}.', { date: format.date(link.expires_at) })}</p>}
                   {open && made.mail === false && <p className="text-xs text-amber-700 mt-2">{t('No email is set up on this server, so requests are not emailed. They wait on this page.')}</p>}
                   <div className="mt-3 flex items-center gap-4 text-xs">
                     <Link to={`/share-links/${link.id}`} className="text-brand-600 hover:underline">{t('Manage')}</Link>

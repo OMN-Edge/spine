@@ -120,7 +120,7 @@ function EmptyPage({ canRead }: { canRead: boolean }) {
       {target ? (
         <>
           <p>
-            {t('Pages with no text are normally sent to the model when the file is uploaded, but this one was not (or that reading failed).')} {canRead ? t('Use Read again, then Read page with AI, to have the model read it now.') : t('Finish reviewing, then you can have the model read it.')}
+            {t('The model did not read this page when the file was uploaded: it was not sent to it, or that reading failed.')} {canRead ? t('Use Read again, then Read page with AI, to have the model read it now.') : t('Finish reviewing, then you can have the model read it.')}
           </p>
         </>
       ) : (

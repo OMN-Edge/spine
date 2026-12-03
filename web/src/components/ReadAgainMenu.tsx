@@ -56,8 +56,8 @@ export default function ReadAgainMenu({
   /** What reading the whole document does on this server, in the words of how it is set up. */
   const wholeDocument = () => {
     switch (reading?.mode) {
-      case 'text': return t("It reads each page's text layer again, as an upload does here. Pages with no text layer stay empty.");
-      case 'ocr': return t('It reads each page again the way an upload does here: the text layer, then local OCR for pages that have none. Nothing leaves this device but the text for the extraction.');
+      case 'text': return t("It reads each page's text layer again, as an upload does here. Pages with no text layer stay empty, unless the upload is photos: the model reads those again, as it did then.");
+      case 'ocr': return t('It reads each page again the way an upload does here: the text layer, then local OCR for pages that have none. Nothing leaves this device but the text for the extraction, unless the upload is a single photo: the model reads it again, as it did then.');
       case 'multimodal': return tx('It sends every page image to {where}, as an upload does here.', { where: <strong>{where}</strong> });
       case 'hybrid': return tx(reading.ocr
         ? 'It reads each page again the way an upload does here: the text layer first, then local OCR, and only pages still without text are sent as images to {where}.'
@@ -65,7 +65,7 @@ export default function ReadAgainMenu({
       default: return t('It reads each page again the way an upload does here.');
     }
   };
-  const replaces = `${t("The pages' text is read again, and the title, date, provider, type, summary, tags and fields that you did not edit are replaced; the document goes back to Review. What you edited or added by hand, the grouping and your notes are kept.")}${reviewed ? ` ${t('You have reviewed it; it will need reviewing again.')}` : ''}`;
+  const replaces = `${t("The pages' text is read again: the title, date, provider, type, summary and fields that you did not edit are replaced, and the tags are chosen again, yours too; the document goes back to Review. What else you edited or added by hand, the grouping and your notes are kept.")}${reviewed ? ` ${t('You have reviewed it; it will need reviewing again.')}` : ''}`;
 
   const choose = (next: Action) => { setMenu(false); setError(''); setThinking(false); setAction(next); };
   const cancel = () => { setAction(null); setError(''); };

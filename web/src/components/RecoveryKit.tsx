@@ -34,8 +34,8 @@ export default function RecoveryKit({ recoveryKey, email, onDone, busy, action, 
 
   return (
     <div>
-      <p className="text-sm text-gray-700 mb-3">{t('This is your recovery kit. If you forget your password, it is the only way back into your records.')}</p>
-      <Notice kind="notice">{t('Spine cannot recover your records for you: nobody but you holds a key to them. Without your password and this kit, they are gone.')}</Notice>
+      <p className="text-sm text-gray-700 mb-3">{t('This is your recovery kit. If you forget your password, it is your way back into your records (a passkey that opens them is another).')}</p>
+      <Notice kind="notice">{t('Spine cannot recover your records for you: nobody but you holds a key to them. Without your password, this kit or a passkey that opens them, they are gone.')}</Notice>
       <div className="font-mono text-base tracking-wide bg-gray-50 border border-gray-200 rounded-lg p-3 my-3 break-all select-all" data-testid="recovery-kit">{kit}</div>
       <div className="flex flex-wrap gap-2 mb-4 text-sm">
         <button type="button" onClick={download} className={outlinedButtonClass}>{t('Save as a file')}</button>

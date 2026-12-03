@@ -21,7 +21,7 @@ getAccountsStore(): AccountsStore
 getParser(model?: string): Parser
 getMailer(): Mailer
 
-resetStore(): void    // tests only
+resetStore(replacement?: AccountsStore): void    // tests, and a device that locks
 ```
 
 `create*` is unit-testable with a config literal; `get*` reads config on first use. Reading config inside `get*` rather than at module load means nothing depends on an environment variable being set before a module is first imported. Both are synchronous and there is no `init` step. Nothing is wired by default: each host's entry point registers what the process uses (`useAccountsStore()`, `useDriver`, `useNativeTools`, `useFiles`, `useSettings`, the model providers) and a process that did not fails at first use, naming it (**S3**, [docs/structure-rules.md](../structure-rules.md)). The server's `index.ts` validates its configuration before it listens, so a bad setting stops the process there (**P3**) rather than at the first request.
@@ -48,33 +48,36 @@ Adding a provider is an adapter file in `server/src/llm/adapters/` registered by
 
 ## Layout
 
-The repository layout, file by file, is in [CLAUDE.md](../../CLAUDE.md#repo-layout). The directories that hold the interfaces: `core/src/llm/` (types, tasks, prompts, the `relay` adapter), `core/src/store/` (interfaces, registry, `sqlite/`, the only adapter, with all SQL), `core/src/parser/` (the contract, the registry, `adapters/{sidecar,ocr,multimodal,hybrid}.ts`; `sidecar.ts` is the text-layer parser), `core/src/embedding/`, `server/src/mail/` (`adapters/{none,brevo}.ts`) and `server/src/llm/adapters/` (the relay service's providers).
+The repository layout, file by file, is in [CLAUDE.md](../../CLAUDE.md#repo-layout). The directories that hold the interfaces: `core/src/llm/` (types, tasks, prompts, the `relay` adapter), `core/src/store/` (interfaces, registry, and the two adapters that hold all the SQL: `sqlite/`, and `postgres/` for the server's accounts), `core/src/parser/` (the contract, the registry, `adapters/{sidecar,ocr,multimodal,hybrid}.ts`; `sidecar.ts` is the text-layer parser), `core/src/embedding/`, `server/src/mail/` (`adapters/{none,brevo}.ts`) and `server/src/llm/adapters/` (the relay service's providers).
 
-Two import rules, both review failures if broken. Nothing outside `core/src/store/sqlite/` writes SQL, and `core` imports no native library and no program at all (`better-sqlite3`, `sharp`, poppler ...): what it needs from the machine it asks for as a **native tool** (`core/src/native-tools.ts`), and what it stores in it over a **driver** the host chooses. Nothing outside `server/src/llm/adapters/` imports a **provider** package (`ChatAnthropic`, `ChatVertexAI`): `core` knows one provider, `relay`, and the relay service registers the others (`server/src/providers.ts`). `boundary.test.ts` holds both. `@langchain/core` is allowed above that line: an adapter returns one of its `Runnable`s per task, so it is the seam type, not a provider SDK.
+Two import rules, both review failures if broken. Nothing outside the store's adapters (`core/src/store/sqlite/`, `core/src/store/postgres/`) writes SQL, and `core` imports no native library and no program at all (`better-sqlite3`, `sharp`, poppler ...): what it needs from the machine it asks for as a **native tool** (`core/src/native-tools.ts`), and what it stores in it over a **driver** the host chooses. Nothing outside `server/src/llm/adapters/` imports a **provider** package (`ChatAnthropic`, `ChatVertexAI`): `core` knows one provider, `relay`, and the relay service registers the others (`server/src/providers.ts`). `boundary.test.ts` holds the native rule for `core`, and S5 in `architecture.test.ts` holds who may import the SQLite engine or a provider package; no test looks for SQL text outside the adapters. `@langchain/core` is allowed above that line: an adapter returns one of its `Runnable`s per task, so it is the seam type, not a provider SDK.
 
 ## Store interface
 
-Repository interfaces — on the device `Store` has one for each kind of record (`SourceFileRepository`, `PageRepository`, `DocumentRepository`, `ExtractedFieldRepository`, `TagRepository`, `ShareLinkRepository`, doctors, measurements, episodes, links, chat, embeddings ...) plus `users`, `maintenance` and `changes` (the sync log); the server's `AccountsStore` has only `users`, `sessions`, `usage`, `vault`, `shared` and `maintenance`. No SQL leaves the adapter and no handler holds a database handle: the only `.prepare()` calls outside `store/sqlite/` are in the drivers that wrap a SQLite library (`web/src/core/sqlite-wasm.ts`). Two properties pay for it: isolation becomes structural, because handlers cannot write queries; and a second adapter is additive.
+Repository interfaces — on the device `Store` has one for each kind of record (`SourceFileRepository`, `PageRepository`, `DocumentRepository`, `ExtractedFieldRepository`, `TagRepository`, `ShareLinkRepository`, doctors, measurements, episodes, links, chat, embeddings ...) plus `changes` (the sync log) and every repository of the accounts; the server's `AccountsStore` has only the accounts' nineteen (`users`, `sessions`, `usage`, `vault`, `shared`, `billing`, `family`, `staff`, `support`, `maintenance` and the like). No SQL leaves the adapter and no handler holds a database handle: the only `.prepare()` calls outside `store/sqlite/` are in the drivers that wrap a SQLite library (`web/src/core/sqlite-wasm.ts`). Two properties pay for it: isolation becomes structural, because handlers cannot write queries; and a second adapter is additive.
 
 `createStore(config)` returns a `Store` holding the repositories, not a connection:
 
 ```ts
-export interface Store {
+export interface AccountsStore {          // the server's
   users:       UserRepository;
-  sourceFiles: SourceFileRepository;
-  pages:       PageRepository;
-  documents:   DocumentRepository;
-  fields:      ExtractedFieldRepository;
-  tags:        TagRepository;
-  shareLinks:  ShareLinkRepository;
+  sessions:    SessionRepository;
+  vault:       VaultRepository;
+  shared:      SharedRepository;
   maintenance: MaintenanceRepository;
+  // ... billing, family, staff, support and the rest
 
-  transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
+  transaction<T>(fn: (tx: AccountsStore) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+}
+
+export interface Store extends AccountsStore, RecordsStore {   // the device's
+  // RecordsStore: sourceFiles, pages, documents, fields, tags, shareLinks, ... changes
+  transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
 }
 ```
 
-- **Every method returns a `Promise`, though the only adapter is synchronous.** A networked store is async, and a sync interface would weld it to `better-sqlite3`.
+- **Every method returns a `Promise`, though the SQLite adapter is synchronous underneath.** A networked store is async (the Postgres adapter is), and a sync interface would weld it to `better-sqlite3`.
 - **`transaction` takes a `Store`, not a connection**, so repository code is identical inside and outside one. Ingestion writes a document, its tags and its fields together; a partial write leaves a document with no fields and no error. It uses explicit `BEGIN`/`COMMIT` (`db.transaction()` throws on a callback returning a promise) and `SAVEPOINT` for nesting. The connection is shared, so a statement issued elsewhere while the callback awaits lands inside the transaction. Several paths write in transactions (reading an upload, regrouping, moving a page, merging, restoring), which is why a callback should use only its `tx` and await nothing slow.
 - **Every method takes the acting user's id** as its first parameter, so the signature forces the caller to have resolved identity:
 
@@ -82,11 +85,11 @@ export interface Store {
 interface DocumentRepository {
   listFor(userId: string, filter: DocumentFilter): Promise<Document[]>;
   findFor(userId: string, id: string): Promise<Document | null>;
-  listForShare(link: ResolvedShareLink): Promise<Document[]>;   // one of nine exceptions
+  listForShare(link: ResolvedShareLink): Promise<Document[]>;   // one of ten exceptions
 }
 ```
 
-There is no `find(id)` without a user. **Nine exceptions**, enumerated in `store/types.ts` so a tenth has to be argued for: `shareLinks.findLive`, `createRequest` and `listForShare` (scoped by the link's owner, resolved from the link's id); `logAccess` (how the owner's device records an open the server reported, **P7**); `shared.*` (the public side of a sealed share, scoped by its random id, answering only metadata and sealed bytes); `maintenance.*` (boot-time work: stalled jobs, ended sign-ins, `snapshotTo`); `users.*` (the identity layer — login must find a user before there is an acting user); `enrolments.request` and `claim` (the unauthenticated side of letting a device in, scoped by the offer's id, **M-41**); `cookieSessions.*` (the cookie session's state, found by the digest of its random id); `billing.*` (the payment provider's lookups by its own ids and the count of founding prices, **M-45**); and `metrics.*` and `waitlist.*` (counts a day under a name, and addresses of people who are not accounts).
+There is no `find(id)` without a user. **Ten exceptions**, enumerated in `store/types.ts` so another has to be argued for: `shareLinks.findLive`, `createRequest` and `listForShare` (scoped by the link's owner, resolved from the link's id); `logAccess` (how the owner's device records an open the server reported, **P7**); `shared.get`, `createRequest`/`getRequest`, `logOpen` and `expired` (the public side of a sealed share, scoped by its random id, answering only metadata and sealed bytes); `maintenance.*` (boot-time work: stalled jobs, ended sign-ins, `snapshotTo`); `users.*` (the identity layer — login must find a user before there is an acting user); `enrolments.request` and `claim` (the unauthenticated side of letting a device in, scoped by the offer's id, **M-41**); `cookieSessions.*` (the cookie session's state, found by the digest of its random id); the payment provider's side of `billing` (its lookups by its own ids, the count of founding prices, the operator's list of subscriptions and the invoice queue, **M-45**); `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` (counts a day under a name, addresses of people who are not accounts, the settings the operator changes, and the products and prices on sale); and `staff.*` and the desk's side of `support.*` (the operator's side, reached only after the job is checked, **M-57**, **M-58**).
 
 What a method does with a record the caller does not own:
 
@@ -97,7 +100,7 @@ What a method does with a record the caller does not own:
 
 Routes check first and answer 404, never 403. `__tests__/isolation.test.ts` exercises all of it as a second user.
 
-Only the SQLite adapter exists, by intent: the interface is for portability, not because a second is planned. SQLite is single-writer. The device's database has one owner and the server's holds accounts only, so that is not a limit today; it would be the first thing to revisit if one database had to serve many writers.
+Two adapters exist: SQLite, and Postgres for the server's accounts only (`SPINE_STORE=postgres` with `SPINE_DATABASE_URL`; it refuses to make a store of records). SQLite is single-writer. The device's database has one owner and the server's holds accounts only, so that is not a limit today; it would be the first thing to revisit if one database had to serve many writers.
 
 ## LLM interface
 
@@ -123,13 +126,13 @@ So a deployment that needs EU residency must use a service account on standard V
 
 ### How the model is used
 
-Independent, stateless, single-turn prompts. No chaining, no agent loop, no tool use, no multi-turn state: any chat-completion API can back the interface, whereas tool-use and conversation formats differ across vendors. **One exception, kept out of the ingestion path: the chat agent** (below), which is handed the chat model itself by `ChatLlm.agentModel()` and binds its own read-only tools to it with LangGraph. Everything that reads or writes the archive's documents on upload is still stateless single-turn calls, and a model that cannot take tools simply gets the fixed pipeline.
+Independent, stateless, single-turn prompts. No chaining, no agent loop, no tool use, no multi-turn state: any chat-completion API can back the interface, whereas tool-use and conversation formats differ across vendors. **The exceptions, kept out of the ingestion path: the chat agent** (below), which is handed the chat model itself by `ChatLlm.agentModel()` and binds its own read-only tools to it with LangGraph, and the help and desk assistants, handed the same model under their own tasks (`helpModel()`, `deskModel()`) with the help texts as their tool. Everything that reads or writes the archive's documents on upload is still stateless single-turn calls, and a model that cannot take tools simply gets the fixed pipeline.
 
 | Call | Input | Output | `max_tokens` |
 |---|---|---|---|
 | `detectContinuation(prev, curr)` | the whole text of page N-1 and page N | `{is_continuation, confidence, reasoning}` | 1024 |
-| `extractFields(text)` | the whole document, each page under a `--- page N ---` marker | language, title, date, provider, type, summary, tags, `doctors[]`, `fields[]`, `measurements[]` | 16384 |
-| `readPage(image)` | one page image | `regions[]`: text blocks, no positions | 16384 |
+| `extractFields(text)` | the whole document, each page under a `--- page N ---` marker | language, title, date, provider, type, summary, tags, `doctors[]`, `fields[]`, `measurements[]` | 65536 |
+| `readPage(image)` | one page image | `regions[]`: text blocks, no positions | 32768 |
 
 ```
 parse → [continuation × (N-1)] → group into documents → [extract × M] → ground locally
@@ -185,11 +188,11 @@ The contract every adapter keeps, so nothing downstream has to guess:
 
 ## Mailer interface
 
-**Implemented.** `send({ to, subject, text })`, plus `enabled`. It exists for account messages only: verifying an address, a reset link, a notice of a sign-in from a new browser or of a changed security setting, and a share request waiting for approval; nothing else in the application sends mail. There is no attachment field and no way to add one, which is the control: a document cannot leave by this route because the route has no place to put it.
+**Implemented.** `send({ to, subject, text })`, plus `enabled`. It carries the server's messages about an account, never a record: verifying an address, a reset link, a sign-in code, a notice of a sign-in from a new browser or of a changed security setting, a share request waiting for approval, an emergency card opened, a reminder that is due (never what it is for), the welcome and trial mail, payments, plans, invoices and withdrawals, and the operator's alerts. There is no attachment field and no way to add one, which is the control: a document cannot leave by this route because the route has no place to put it.
 
 Adapters, chosen by `SPINE_MAILER`:
 
-- **`none`** — the default. Sends nothing and reports itself disabled. The server starts with it only when registration is `operator`; `open` with `none` refuses to start.
+- **`none`** — the default. Sends nothing and reports itself disabled. The server starts with it when registration is `operator` or `approval`; `open` with `none` refuses to start, and so does `SPINE_EMAIL_2FA=required`.
 - **`brevo`** — Brevo's transactional API over `fetch`: one request, a 10-second timeout, no retry (sending is user-triggered and a silent retry could mail a link twice). An error names the status and never the message, which holds a live link. Needs `BREVO_API_KEY`, `SPINE_MAIL_SENDER` and `SPINE_DOMAIN`.
 
 Mail is sent **after the response**, so how long the provider takes does not depend on whether an address has an account. A failure is logged, and the page tells the user to request another link.
@@ -198,6 +201,6 @@ Mail is sent **after the response**, so how long the provider takes does not dep
 
 Brevo is French (formerly Sendinblue), runs EU data centres and holds ISO 27001, which fits this deployment. **Confirm it in their DPA before relying on it** — what is available publicly is third-party summary, not contractual terms.
 
-It is a lower bar than inference regardless: under **P8** email carries a recipient address, a link and when an account event happened, never document text, a summary, a field or an attachment. So a mail provider processes personal data, never health data.
+It is a lower bar than inference regardless: under **P8** email carries a recipient address, a link and when an account event happened (and, for a payment, what was bought, the amount and the invoice's number), never document text, a summary, a field or an attachment. So a mail provider processes personal data, never health data.
 
-Metadata still leaks: a sender, subject or domain naming a service tells the provider, and anyone seeing the inbox, that the recipient uses it. That is the operator's call, as it is for any clinic or pharmacy that mails its patients under its own name, and it is not a legal requirement either way. The subjects are plain account wording ("Confirm your email address", "Reset your password", "New sign-in to your account", "Your password was changed", "Someone is waiting for your approval"), a test fails if the text mentions anything clinical, and the sender is **required configuration with no default** (`SPINE_MAIL_SENDER`) so the operator chooses the name on purpose. The links point at `SPINE_DOMAIN`, so the domain is visible too.
+Metadata still leaks: a sender, subject or domain naming a service tells the provider, and anyone seeing the inbox, that the recipient uses it. That is the operator's call, as it is for any clinic or pharmacy that mails its patients under its own name, and it is not a legal requirement either way. The subjects are plain account wording (for example "Confirm your email address", "Reset your password", "New sign-in to your account", "Your password was changed", "Someone opened your share link and is waiting"), a test fails if the verification, reset or invoice mail mentions anything clinical, and the sender is **required configuration with no default** (`SPINE_MAIL_SENDER`) so the operator chooses the name on purpose. The links point at `SPINE_DOMAIN`, so the domain is visible too.

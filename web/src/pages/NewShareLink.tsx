@@ -271,7 +271,7 @@ export default function NewShareLink() {
         <div>
           <label htmlFor="s-label" className={label}>{t('A name for this link')}</label>
           <input id="s-label" type="text" maxLength={80} value={name ?? suggested} onChange={e => setName(e.target.value)} className={input} />
-          <p className="text-xs text-gray-500 mt-1">{t('Only you see it.')}</p>
+          <p className="text-xs text-gray-500 mt-1">{t('Your recipient’s page does not show it, but it is kept in the link’s copy and, if they can ask questions, sent to the AI model with each one.')}</p>
         </div>
         <button type="button" disabled={creating || !ready} onClick={() => void create()} className={primary}>{creating ? t('Creating…') : t('Create link')}</button>
         {error && <p className="text-xs text-red-700" role="alert">{error}</p>}

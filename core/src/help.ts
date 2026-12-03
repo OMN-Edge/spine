@@ -25,7 +25,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     paragraphs: [
       'Add a PDF on the Upload page, or a photo of a paper document: the photo is straightened and cleaned first, and you choose how each page looks. You can also attach a file in this chat.',
       'Spine first reads the text of the pages and works out which pages belong together, so a file holding several documents becomes several. You check that grouping, and only then is each document read: its title, date, doctors, fields and results.',
-      'The file you added is kept as it is, so you can always go back to the original.',
+      'The file you added is kept, so you can always go back to the original. A Word or text file is kept as the PDF made from it, and an iPhone photo (HEIC) as a JPEG.',
     ],
   },
   {
@@ -51,7 +51,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     paragraphs: [
       'On the Share links page, make a link to all your records, to a tag, to a period, to an episode of care or to the documents you pick. Send the link to the doctor; they open it in a browser, with no account.',
       'A link ends by itself (after 7 days unless you choose otherwise), and you can end it at any time. You choose whether it shows the scanned pages, whether the doctor may ask questions about what you shared, and whether each new browser must wait for your approval.',
-      'The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it.',
+      'The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it. A link that waits for your approval has no key in its address: your device seals the key to each browser you approve.',
     ],
   },
   {
@@ -113,7 +113,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     question: 'What is an episode?',
     paragraphs: [
       'An episode groups the documents of one stretch of care, such as a visit, the tests before it and the letter after it, so you can see them together and share them with one link.',
-      'Spine suggests episodes from the documents alone: ones connected to each other, or from the same clinic within two weeks. A suggestion is named by its clinic and dates, and says nothing about your health. Nothing counts until you confirm it on the Episodes page, and you can make one yourself.',
+      'Spine suggests episodes from the documents alone: ones connected to each other and close in time (or, where connections are not looked for, ones from the same clinic within two weeks). A suggestion is named by its clinic and dates, and says nothing about your health. Nothing counts until you confirm it on the Episodes page, and you can make one yourself.',
     ],
   },
   {

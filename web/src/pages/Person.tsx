@@ -136,7 +136,7 @@ export default function Person() {
       {p.shared?.role === 'self' && isAdult(p.born) && (
         <section className="mt-6 rounded-lg bg-brand-50 px-4 py-3 text-sm text-brand-900">
           <p className="font-medium">{t('You are 18: these records can be yours.')}</p>
-          <p className="mt-1">{t('Taking them over moves them into your own account, under a new key that only your account opens. {owner} is paused until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: keeperOf(p.shared) })}</p>
+          <p className="mt-1">{t('Taking them over moves them into your own account, under a new key of your own. {owner} keeps that key but is paused, and reads nothing, until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: keeperOf(p.shared) })}</p>
           {taking
             ? <span className="mt-3 flex flex-wrap items-center gap-4">
                 <button disabled={busy} className="rounded bg-brand-600 px-3 py-1.5 text-white" onClick={() => void takeOver()}>{t('Yes, they are mine now')}</button>

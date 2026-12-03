@@ -54,6 +54,17 @@ function stopsAt(sub: { status: string; current_period_end: string | null }): st
   return new Date(Date.parse(sub.current_period_end) + PAST_DUE_GRACE_DAYS * 86_400_000).toISOString();
 }
 
+/**
+ * The day a plan bought on `from` next renews, as the provider counts it: the same day of the next month or year, and the month's last day where it has no such day
+ * (bought on 31 January, renewed on 28 or 29 February). Shown before the purchase; after it the provider's own day is shown.
+ */
+export function renewalDay(from: Date, interval: 'month' | 'year'): string {
+  const months = from.getUTCFullYear() * 12 + from.getUTCMonth() + (interval === 'year' ? 12 : 1);
+  const year = Math.floor(months / 12), month = months % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(from.getUTCDate(), lastDay))).toISOString().slice(0, 10);
+}
+
 /** The days a buyer has to withdraw from a purchase (EU consumer law, for a digital service). */
 const WITHDRAWAL_DAYS = 14;
 
@@ -358,7 +369,7 @@ export async function billingRoutes(app: FastifyInstance) {
       const details = customer ? await provider.readBuyer(customer) : null;
       const code = checked?.ok ? checked.code : null;
       const order = orderOf(Math.round(reading.amount * 100), purchase.interval, code);
-      const renewsOn = purchase.interval ? new Date(Date.now() + (purchase.interval === 'year' ? 365 : 30) * 86_400_000).toISOString().slice(0, 10) : null;
+      const renewsOn = purchase.interval ? renewalDay(new Date(), purchase.interval) : null;
       return reply.header('Cache-Control', 'no-store').send({
         plan: purchase.plan, interval: purchase.interval, addon: purchase.addon, founding: purchase.founding, currency: reading.currency.toUpperCase(),
         price_minor: order.priceMinor, discount_minor: order.discountMinor, today_minor: order.todayMinor, renews_minor: order.renewsMinor, renews_on: renewsOn,

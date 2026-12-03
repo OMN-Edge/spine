@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS user_totp (
   last_step INTEGER NOT NULL DEFAULT 0 -- newest time step accepted; blocks replay
 );
 
--- sha256 of each recovery code. A code is spent by one atomic UPDATE.
+-- scrypt of each recovery code, salted with the account's id (S-42). A code is spent by one atomic UPDATE.
 -- A passkey (WebAuthn credential) the person signed up on a device with. The public key is all that is kept; the private key never
 -- leaves the device. \`id\` is the credential id (base64url), unique across accounts. A passkey with user verification (a fingerprint,
 -- a face, a device PIN) is a sign-in in itself and stands in for the password and the second factor together.
@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS vault_keys (
 );
 
 -- One sealed object: its ciphertext is a file beside the others (vault/<user>/<id>), and what is kept here is what a server needs to
--- move it around and nothing it could read. \`kind\` is coarse (bundle, blob, library, embedding); \`profile_id\` is an opaque id.
+-- move it around and nothing it could read. \`kind\` is coarse (profile, bundle, blob, library, embedding, log); \`profile_id\` is an opaque id.
 CREATE TABLE IF NOT EXISTS vault_objects (
   user_id TEXT NOT NULL REFERENCES users(id),
   id TEXT NOT NULL,

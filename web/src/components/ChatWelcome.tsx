@@ -43,7 +43,7 @@ export function WelcomeCard({ greeting, suggestions, busy, onAsk, onHelp, onAdd 
       <details className="mt-1">
         <summary className="cursor-pointer text-brand-700 hover:underline">{t('More about answers')}</summary>
         <p className="mt-1.5">{t('Answers come only from your own documents, with links to where they came from. They are a reading of what the documents say, not medical advice: ask your doctor what they mean for you.')}</p>
-        <p className="mt-1.5">{t('Each question sends your words and the summaries and results of the matching documents (and the text of a few pages when you ask it to sort an upload) to the AI model this server uses. Your conversations are kept in your archive, in History, until you delete them.')}</p>
+        <p className="mt-1.5">{t('Each question sends your words, the conversation so far, and the summaries, notes, results, details and doctors of the matching documents (and the text of a few pages when the assistant reads them) to the AI model this server uses. Your conversations are kept in your archive, in History, until you delete them.')}</p>
       </details>
     </div>
   );

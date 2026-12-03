@@ -135,7 +135,7 @@ describe('a bad edit changes nothing', () => {
   it('refuses a date that is not a real day, a type the app does not know, and a non-boolean reviewed', async () => {
     const { id } = await document();
     const before = await load(id);
-    for (const body of [{ doc_date: '2026-13-45' }, { doc_date: 'yesterday' }, { doc_type: 'invoice' }, { reviewed: 'yes' }, { title: 'x'.repeat(201) }, { tags: ['ok', ''] }, { tags: 'lab' }]) {
+    for (const body of [{ doc_date: '2026-13-45' }, { doc_date: '2026-02-31' }, { doc_date: 'yesterday' }, { doc_type: 'invoice' }, { reviewed: 'yes' }, { title: 'x'.repeat(201) }, { tags: ['ok', ''] }, { tags: 'lab' }]) {
       expect((await patch(id, body)).statusCode, JSON.stringify(body)).toBe(400);
     }
     await untouched(id, before);

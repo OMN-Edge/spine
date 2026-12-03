@@ -162,7 +162,7 @@ export function SupportRow({ r, current, onOpen, onDelete }: { r: OpenedSupportR
       {asking && (
         <div role="alertdialog" aria-labelledby={`del-${r.row.id}`} className="mx-1 mb-2 mt-1 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
           <p id={`del-${r.row.id}`} className="font-medium">{t('Delete this conversation?')}</p>
-          <p className="mt-1">{t('Every message in it, yours and ours, is removed for good. When you write to support again, nobody there will be able to look back at it.')}</p>
+          <p className="mt-1">{t('Every message in it, yours and ours, is removed; database backups made earlier keep them, sealed, for a few days. When you write to support again, nobody there will be able to look back at it.')}</p>
           {r.row.state === 'waiting' && <p className="mt-1">{t('The question that waits is taken back with it, and nobody will answer it.')}</p>}
           <div className="mt-3 flex gap-2">
             <button type="button" onClick={() => void onDelete()} className="rounded bg-red-600 px-3 py-1.5 font-medium text-white hover:bg-red-700">{t('Delete for good')}</button>

@@ -37,7 +37,7 @@ import type {
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Nine exceptions to the user-scoping rule, each named here so that a tenth
+ * Ten exceptions to the user-scoping rule, each named here so that an eleventh
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from

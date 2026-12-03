@@ -68,11 +68,15 @@ export default function YourData() {
     t('No AI model is set up on this server, so nothing in your records is sent to one.'),
   ] : [
     t('Reading a document: the text of each document is sent to the model provider, {where}, to read out its details and summary.', { where }),
-    ...(caps.reading.images ? [t('A page with no text, and every photo, is sent as an image to the same provider, because only a model can read it.')] : [t('Pages with no text and photos are not sent anywhere: they are not read, because sending images is switched off on this server.')]),
+    ...(caps.reading.images ? [caps.reading.mode === 'multimodal'
+      ? t('Every page, and every photo, is sent as an image to the same provider, which reads it.')
+      : caps.reading.ocr
+        ? t('A page with no text, a scanned photo too, is read by local OCR first, and sent as an image to the same provider only when OCR cannot read it. A photo uploaded on its own is always sent.')
+        : t('A page with no text, and every photo, is sent as an image to the same provider, because only a model can read it.')] : [t('Pages with no text and photos are not sent anywhere: they are not read, because sending images is switched off on this server.')]),
     ...(caps.features?.translation ? [t('Translating: the details and your notes for a document are sent to the provider when someone asks for another language, yours or a recipient’s.')] : []),
-    ...(caps.features?.chat ? [t('Asking your records: your question and the summaries, notes and results of the matching documents are sent to the provider. Never a page image; the text of a few pages only when you ask the assistant to sort an upload.')] : []),
-    ...(caps.features?.linking ? [t('Looking for connected documents: the summaries of up to seven documents at a time are sent to the provider.')] : []),
-    ...(caps.similarity?.enabled ? [t('Finding documents by meaning: each document’s summary is sent to the embedding provider.')] : []),
+    ...(caps.features?.chat ? [t('Asking your records: your question, the conversation so far, and the summaries, notes, results, details and doctors of the matching documents are sent to the provider, with the text of a few pages when the assistant reads them. Never a page image.')] : []),
+    ...(caps.features?.linking ? [t('Looking for connected documents: a short card of each of up to seven documents at a time (title, type, clinic, date, summary, details, doctors, test names and your notes) is sent to the provider.')] : []),
+    ...(caps.similarity?.enabled ? [t('Finding documents by meaning: a short card of each document (title, type, clinic, date, summary, details, doctors and test names) is sent to the embedding provider.')] : []),
   ];
 
   return (

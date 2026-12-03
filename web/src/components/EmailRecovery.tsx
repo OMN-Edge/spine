@@ -37,7 +37,7 @@ export default function EmailRecovery() {
       <p className="text-sm text-gray-500 mb-3">
         {on
           ? t('If you forget your password, a link sent to your email can reset it. With your recovery kit your records stay as they are.')
-          : t('No recovery email is sent. Your password and your recovery kit are the only way back in: without both, your records cannot be recovered.')}
+          : t('No recovery email is sent. Your password, your recovery kit or a passkey that opens your records are the only ways back in: without any of them, your records cannot be recovered.')}
       </p>
       {error && <Notice kind="error">{error}</Notice>}
       <button type="button" onClick={change} disabled={busy} className={on ? 'text-sm text-red-700 hover:underline disabled:opacity-50' : `${secondaryButtonClass} disabled:opacity-50`}>{on ? t('Turn off recovery by email') : t('Turn on recovery by email')}</button>

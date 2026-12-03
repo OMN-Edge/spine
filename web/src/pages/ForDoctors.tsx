@@ -12,7 +12,7 @@ export default function ForDoctors() {
   const { t } = useI18n();
   const options = usePublicOptions();
   const answers = [
-    [t('No account, nothing to install'), t('The link opens in your browser, and you can only read. The key that opens it is in the link itself, so only someone who has the whole link can read it.')],
+    [t('No account, nothing to install'), t('The link opens in your browser, and you can only read. The key that opens it is in the link itself, so only someone who has the whole link can read it; if your patient approves each browser, the key comes to yours, sealed, once they do.')],
     [t('The documents in your language, the original a tap away'), t('Choose your language at the top of the page and the documents are shown in it. The translation is made by a machine and is not a certified one: the original document prevails, and you can show it at any time, with the scanned pages where your patient included them.')],
     [t('Only what your patient chose'), t('You see the documents they picked, until the day the link ends. They can end it sooner, and they may ask to approve your browser before it opens.')],
     [t('Your patient sees that you opened it'), t('The time, the country and which documents you open are recorded for them. Your address is not kept.')],

@@ -44,7 +44,7 @@ export default function Encryption() {
 
       <Section title={t('Keys for other people')}>
         <ul className="space-y-4">
-          <Item title={t('Someone you let in')}>{t('The person’s profile key is sealed to the other account’s public key, as a sealed box (X25519 with XSalsa20-Poly1305) that only that account’s private key opens.')}</Item>
+          <Item title={t('Someone you let in')}>{t('The person’s profile key is put in a box from your key pair to the other account’s public key (X25519 with XSalsa20-Poly1305, libsodium’s box): only your two accounts’ private keys open it, and the other account knows the key came from you.')}</Item>
           <Item title={t('A share link')}>{t('A copy of only what the link shares, sealed under a random 256-bit key of its own, which opens nothing else. The key is in the address after the # sign, which a browser never sends. A link that needs your approval leaves the key out: the visitor’s browser makes a key pair, and your device seals the share key to it.')}</Item>
           <Item title={t('The emergency card')}>{t('Sealed under its own random 256-bit key, which is in the card’s address and its code, after the # sign.')}</Item>
           <Item title={t('Support')}>{t('A request for help and its answers are sealed under a random key of their own, which your account key and the support key open. Only the people who answer hold the support key’s private half. If you let them read your records, your device makes a share for them, as for a doctor, and seals its key to the one who asked.')}</Item>
@@ -66,7 +66,7 @@ export default function Encryption() {
               <Row what={t('From your password to a key')} alg="Argon2id" settings={t('64 MiB of memory, 3 passes, random 16-byte salt')} />
               <Row what={t('Splitting one key into several')} alg={t('BLAKE2b (libsodium’s key derivation)')} settings={t('256-bit keys')} />
               <Row what={t('Sealing records and keys')} alg="XChaCha20-Poly1305" settings={t('256-bit key, random 192-bit nonce, 128-bit tag')} />
-              <Row what={t('Sealing a key to another person')} alg={t('X25519 and XSalsa20-Poly1305 (sealed box)')} settings={t('256-bit keys')} />
+              <Row what={t('Sealing a key to another person')} alg={t('X25519 and XSalsa20-Poly1305 (a box between two accounts, a sealed box to a browser or to support)')} settings={t('256-bit keys')} />
               <Row what={t('The value you sign in with, where it is kept')} alg="Argon2id" settings={t('Hashed again before it is stored: 19 MiB, 2 passes, its own salt')} />
               <Row what={t('In transit')} alg="HTTPS" settings={t('Browsers told to use nothing else for a year (HSTS)')} />
               <Row what={t('The app itself')} alg={t('SHA-384 and SHA-256')} settings={t('Each script and style checked by the browser; a list of every file anyone can compare')} />
@@ -76,7 +76,7 @@ export default function Encryption() {
       </Section>
 
       <Section title={t('What is not encrypted')}>
-        <P>{t('To store your records and send them back, the service has to see some things about them: your email address, how many sealed pieces you have, their sizes, when they changed and a rough kind for each; and for a share, when it ends, and when and from which country it was opened.')}</P>
+        <P>{t('To store your records and send them back, the service has to see some things about them: your email address and your name, how many sealed pieces you have, their sizes, when they changed, a rough kind for each and the person it belongs to (by a random id); the days your reminders are due; and for a share, when it ends, and when, from which country and at which document it was opened.')}</P>
         <P>{t('Everything about a document is inside the seal: its pages, title, date, tags, doctors, extracted values, summaries, your notes, and what search uses to compare meaning.')}</P>
       </Section>
 

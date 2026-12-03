@@ -7,6 +7,7 @@ import type { DiscountCode, ProviderCodes } from 'spine-billing/provider.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
 import { checkCode, orderOf } from '../billing/codes.js';
+import { renewalDay } from '../routes/billing.js';
 import { readBillingConfig } from '../billing/config.js';
 import { billingProvider, type Enabled } from '../billing/provider.js';
 
@@ -143,6 +144,11 @@ describe('the checkout, with a code', () => {
     expect(shown.statusCode).toBe(200);
     expect(shown.json()).toMatchObject({ plan: 'family', interval: 'year', addon: null, currency: 'EUR', price_minor: 8900, discount_minor: 0, today_minor: 8900, renews_minor: 8900, code: null, code_problem: null });
     expect(shown.json().renews_on).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // The same day of the next month or year, as the provider counts it, and the month's last day where there is none: not thirty days on.
+    expect(renewalDay(new Date('2027-01-31T10:00:00Z'), 'month')).toBe('2027-02-28');
+    expect(renewalDay(new Date('2027-03-15T10:00:00Z'), 'month')).toBe('2027-04-15');
+    expect(renewalDay(new Date('2027-12-20T10:00:00Z'), 'month')).toBe('2028-01-20');
+    expect(renewalDay(new Date('2028-02-29T10:00:00Z'), 'year')).toBe('2029-02-28');
   });
 
   it('takes a code off today’s payment and names it, and says in its own words why a code cannot be used, without failing the preview', async () => {

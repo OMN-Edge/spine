@@ -441,7 +441,7 @@ describe('the plans page', () => {
 
   it('says the refund in plain words, and the trial as three months', () => {
     const page = draw({ enabled: true, prices, essential: true, family: true, founding_left: 478 });
-    expect(page).toContain('minus the part of the year you already used');
+    expect(page).toContain('minus the days you already used');
     expect(page).not.toContain('less what the law lets us keep');
   });
 

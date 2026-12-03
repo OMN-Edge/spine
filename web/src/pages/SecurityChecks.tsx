@@ -52,7 +52,7 @@ export default function SecurityChecks() {
   const options = usePublicOptions();
 
   const everyChange: Array<[string, string]> = [
-    [t('Security tests'), t('A second user tries every route, and sign-in, sessions, sharing, the encryption and the assistant each have tests that fail if a protection is taken away.')],
+    [t('Security tests'), t('Every route is tried without a session, a second user tries to reach the first one’s records, and sign-in, sessions, sharing, the encryption and the assistant each have tests that fail if a protection is taken away.')],
     [t('Dependency audit'), t('A known serious vulnerability in any package stops the build.')],
     [t('Secret scanning'), t('The whole history of the code is searched for keys and passwords.')],
     [t('Static analysis'), t('The code is scanned for unsafe patterns.')],
@@ -86,11 +86,11 @@ export default function SecurityChecks() {
       [t('Account enumeration'), 'CWE-204', t('Sign-in, sign-up and password reset answer the same, in the same time, whether an address has an account or not.')],
       [t('Two-factor brute force and code replay'), 'CWE-307 · CWE-294', t('Five tries per account in ten minutes, and a code once used is never accepted again.')],
       [t('Session hijacking and session fixation'), 'CWE-613 · CWE-384', t('A cookie scripts cannot read, a new session at every sign-in, short lifetimes, and every signed-in browser listed for you to end.')],
-      [t('Password-reset takeover and reset poisoning'), 'CWE-640', t('Reset links are used once, built from the service’s own address, and cannot replace your keys without your second step and your recovery kit.')],
+      [t('Password-reset takeover and reset poisoning'), 'CWE-640', t('Reset links are used once, built from the service’s own address, and ask for your second step if you have one. Keeping your records through a reset needs your recovery kit; without it, a link can only start them over empty, and not even that if you turned recovery by email off.')],
       [t('Rate-limit evasion by IP spoofing'), 'CWE-348', t('The client’s address is taken only from the service’s own proxy, so a forged header cannot reset a limit.')],
     ]],
     [t('Between accounts and share links'), [
-      [t('Insecure direct object reference (IDOR)'), 'CWE-639', t('Every lookup is tied to the signed-in account by how the code is built, and a test tries every route as a second user.')],
+      [t('Insecure direct object reference (IDOR)'), 'CWE-639', t('Every lookup is tied to the signed-in account by how the code is built, and tests have a second user try to reach the first one’s records.')],
       [t('Share-link overreach'), 'CWE-285', t('A link opens a sealed copy of only what it covers; anything else does not exist for it.')],
       [t('Approval spoofing'), 'CWE-290', t('Before you approve a browser or let someone into your records, you compare a short code with them, so a request made up by someone else is told apart.')],
     ]],
@@ -110,7 +110,7 @@ export default function SecurityChecks() {
       [t('Data exfiltration through AI output'), 'OWASP LLM05', t('The page shows no image or link the AI makes up, and can talk only to Spine and its relay.')],
     ]],
     [t('Against abuse and the supply chain'), [
-      [t('Denial of service and denial of wallet'), 'CWE-400 · OWASP LLM10', t('Uploads, downloads, sign-ups and AI calls are all capped, per person and for the whole service.')],
+      [t('Denial of service and denial of wallet'), 'CWE-400 · OWASP LLM10', t('Uploads, sign-ups and AI calls are capped per person and for the whole service, and downloads per person and per address.')],
       [t('Email bombing'), 'CWE-770', t('Mail to any one address, and mail in total, is limited.')],
       [t('Algorithmic complexity attack'), 'CWE-407', t('Rate limiting stays fast however many addresses an attacker uses.')],
       [t('Compromised dependency'), 'CWE-1395', t('Every package is pinned, and a build stops on a serious advisory.')],
