@@ -63,7 +63,7 @@ export default function Admin() {
 
   if (!authenticated) return <Navigate to="/login" replace state={{ from: wherePersonWas(location) }} />;
   const WORDS: Record<string, string> = {
-    Support: t('Support'), Billing: t('Billing'), Marketing: t('Marketing'), Service: t('Service'), Requests: t('Requests'), Accounts: t('Accounts'), Subscriptions: t('Subscriptions'),
+    Support: t('Support'), Billing: t('Billing'), Marketing: t('Marketing'), Service: t('The service'), Requests: t('Requests'), Accounts: t('Accounts'), Subscriptions: t('Subscriptions'),
     Withdrawals: t('Withdrawals'), Invoices: t('Invoices'), 'Products and prices': t('Products and prices'), Company: t('Company'), Numbers: t('Numbers'), Targets: t('Targets'),
     Codes: t('Codes'), 'Mail to people': t('Mail to people'), 'Before you sell': t('Before you sell'), AI: t('AI'), Limits: t('Limits'), People: t('People'),
   };

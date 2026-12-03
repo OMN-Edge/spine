@@ -236,7 +236,7 @@ const SHARED_TITLES: Array<[string, string]> = [['Esame di laboratorio', '2027-0
  * these to it). The whole sheet is in Italian, one language a side, as the page that arrives is.
  */
 export const SHARED_PAGE_IT = {
-  'Read-only shared view': 'Consultazione in sola lettura',
+  'Read-only shared view': 'Vista condivisa in sola lettura',
   'Translated into {language}.': 'Tradotto in {language}.',
   'Show original': 'Mostra l’originale',
   'This link is open until {date}.': 'Questo link è aperto fino al {date}.',

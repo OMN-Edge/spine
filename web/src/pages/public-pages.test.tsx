@@ -300,7 +300,7 @@ describe('the page for doctors', () => {
   it('draws the page a reader of Italian opens all in Italian, in every language of the screens, with the shared page’s own Italian words', () => {
     for (const lang of ['en', 'ro'] as const) {
       const page = text(drawing(lang === 'en' ? html : main(renderIn(lang, <ForDoctors />, '/for-doctors'))));
-      for (const words of ['Esame di laboratorio', 'Diagnostica per immagini', 'Visita', 'Consultazione in sola lettura', 'Tradotto in italiano.', 'Mostra l’originale', 'Questo link è aperto fino al 14/03/2027.']) expect(page).toContain(words);
+      for (const words of ['Esame di laboratorio', 'Diagnostica per immagini', 'Visita', 'Vista condivisa in sola lettura', 'Tradotto in italiano.', 'Mostra l’originale', 'Questo link è aperto fino al 14/03/2027.']) expect(page).toContain(words);
       expect(page).not.toMatch(/Read-only|Show original|Translated into|doar pentru citire|Arată originalul/);
     }
     for (const [english, words] of Object.entries(SHARED_PAGE_IT)) expect((italian as Record<string, string>)[english]).toBe(words);

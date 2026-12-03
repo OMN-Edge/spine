@@ -63,7 +63,7 @@ export default function Today({ jobs, data }: { jobs: StaffJobs; data: TodayData
   const { t } = useI18n();
   const format = useFormat();
   const waits = useWaits(data);
-  const JOB_NAMES: Record<JobId, string> = { support: t('Support'), billing: t('Billing'), marketing: t('Marketing'), service: t('Service') };
+  const JOB_NAMES: Record<JobId, string> = { support: t('Support'), billing: t('Billing'), marketing: t('Marketing'), service: t('The service') };
   const holds: Record<JobId, boolean> = { support: jobs.support, billing: jobs.billing !== 'off', marketing: jobs.marketing !== 'off', service: jobs.admin };
   const order: JobId[] = ['support', 'billing', 'service', 'marketing'];
   const shown = order.filter(j => holds[j]);
