@@ -230,6 +230,19 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect(again[1]).toMatchObject({ skipped: true, reason: 'duplicate', existing_id: restored.id });
   });
 
+  it('puts a page that was turned back as it was turned, so its highlights are where its text is', async () => {
+    const d = await archive(OWNER_ID, ' turned');
+    await getStore().pages.rotate(OWNER_ID, d.pageIds[0], 90, { width: 1100, height: 800 });
+    const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;
+    const restored = ((await upload(otherCookie, 'spine-turned.zip', exported)).json() as Array<Record<string, any>>)[1];
+    expect((await untilDone(otherId, restored.id)).status).toBe('done');
+    const [first, second] = await getStore().pages.listForSourceFile(otherId, restored.id);
+    expect(first.rotation).toBe(90);
+    expect(first.image_width).toBeGreaterThan(first.image_height); // an upright page, turned
+    expect(second.rotation).toBe(0);
+    expect(second.image_width).toBeLessThan(second.image_height);
+  });
+
   it('recognises a document that is already there by its words, though its file is a new, smaller one', async () => {
     const d = await archive();
     const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;
@@ -532,6 +545,23 @@ describe('import of an ordinary zip', () => {
     // The same zip again: both are duplicates now.
     const again = (await upload(cookie, 'scans.zip', zip)).json() as Array<Record<string, any>>;
     expect(again[0].zip).toMatchObject({ kind: 'plain', accepted: 0, duplicates: 2 });
+  });
+
+  it('keeps every file of the zip and saves them to the vault before any is read, so a page closed in the middle loses nothing saved', async () => {
+    mockStartJob.mockClear();
+    const { useSaveNow } = await import('spine-core/work.js');
+    const atSave: Array<{ started: number; kept: number }> = [];
+    useSaveNow(async () => {
+      const kept = (await getStore().sourceFiles.listFor(OWNER_ID)).filter(f => ['held-a.pdf', 'held-b.pdf'].includes(f.original_filename ?? '')).length;
+      atSave.push({ started: mockStartJob.mock.calls.length, kept });
+    });
+    try {
+      const zip = await zipOf([{ name: 'held-a.pdf', data: makePdf(['held a']) }, { name: 'held-b.pdf', data: makePdf(['held b']) }]);
+      expect((await upload(cookie, 'held.zip', zip)).statusCode).toBe(200);
+      // Both were kept when the save was asked for, and none had started to be read; both start after.
+      expect(atSave).toEqual([{ started: 0, kept: 2 }]);
+      expect(mockStartJob).toHaveBeenCalledTimes(2);
+    } finally { useSaveNow(null); }
   });
 
   it('treats a manifest.json that is not an export as an ordinary file, and an empty zip as empty', async () => {

@@ -4,7 +4,7 @@ import { AIMessage, AIMessageChunk, type BaseMessage } from '@langchain/core/mes
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { convertToOpenAITool } from '@langchain/core/utils/function_calling';
 import { loadLlmConfig } from 'spine-core/config.js';
-import { buildTaskSpecs, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
+import { buildTaskSpecs, isProseTask, type LlmTask, type TaskClients } from 'spine-core/llm/tasks.js';
 import { registerLlmProvider } from 'spine-core/llm/index.js';
 import { registerEmbedder } from 'spine-core/embedding/index.js';
 
@@ -25,11 +25,32 @@ export function valueFor(schema: any, depth = 0, key = ''): unknown { // eslint-
     case 'number': case 'integer': return 0;
     case 'boolean': return false;
     // A document that says to come back in ten years, so the reminders flow can be seen end to end (the date is far enough never to be past).
-    case 'array': return key === 'follow_ups' ? [{ text: 'control peste 10 ani', after_months: 120, on_date: null, source_snippet: 'sample', page_number: 1 }] : [];
+    case 'array': return key === 'follow_ups' ? [{ text: 'control peste 10 ani', after_months: 120, on_date: null, page_number: 1 }] : [];
     // `follow_ups` has a default, so a schema does not list it as required; it is asked for by name so the reminders flow can be seen end to end.
     case 'object': return Object.fromEntries([...new Set([...(schema.required ?? Object.keys(schema.properties ?? {})), ...(schema.properties?.follow_ups ? ['follow_ups'] : [])])].map((k: string) => [k, valueFor(schema.properties?.[k], depth + 1, k)]));
     default: return null;
   }
+}
+
+/**
+ * A translation asked of the stand-in: each text of the record comes back as itself in `T[...]`, with its id, so a check can see which words came back where (the
+ * emergency card's words, a document's title, fields, results and specialties), and a translation is whole, as a model's is (a kept one is then whole too, M-56).
+ */
+function translatedWords(input: unknown): unknown {
+  const text = Array.isArray(input) ? input.map(m => (typeof (m as BaseMessage).content === 'string' ? (m as BaseMessage).content : '')).join('\n') : String(input);
+  const record = /Record \(JSON\):\n([\s\S]*?)\n\nRules:/.exec(text)?.[1];
+  if (!record) return null;
+  try {
+    const r = JSON.parse(record) as { title: string | null; summary: string | null; notes: string | null; fields?: Array<{ id: string; label: string | null; value: string }>; doctors?: Array<{ id: string; specialty: string | null }>; measurements?: Array<{ id: string; name: string }> };
+    const t = (s: string | null | undefined) => (s ? `T[${s}]` : null);
+    return {
+      ...(/not told the source language/.test(text) ? { source_language: 'ro' } : {}),
+      title: t(r.title), summary: t(r.summary), notes: t(r.notes),
+      fields: (r.fields ?? []).map(f => ({ id: f.id, label: t(f.label), value: `T[${f.value}]` })),
+      measurements: (r.measurements ?? []).map(m => ({ id: m.id, name: `T[${m.name}]` })),
+      doctors: (r.doctors ?? []).map(d => ({ id: d.id, specialty: t(d.specialty) })),
+    };
+  } catch { return null; }
 }
 
 export interface StandInCall { task: LlmTask; messages: BaseMessage[]; tools?: unknown[] }
@@ -64,9 +85,9 @@ export function standInClients(results: Partial<Record<LlmTask, unknown>> = {}):
   const calls: StandInCall[] = [];
   const clients = {} as TaskClients;
   for (const task of Object.values(buildTaskSpecs(loadLlmConfig({})))) {
-    clients[task.name] = task.name === 'agent'
+    clients[task.name] = isProseTask(task.name)
       ? new StandInAgent(calls) as unknown as TaskClients['agent']
-      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); return results[task.name] ?? valueFor(task.jsonSchema); });
+      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' || task.name === 'titles' ? translatedWords(input) : null) ?? valueFor(task.jsonSchema); });
   }
   return { clients, calls };
 }

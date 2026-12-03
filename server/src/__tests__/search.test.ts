@@ -12,8 +12,8 @@ afterAll(async () => { await app.close(); });
 
 const word = () => `w${uuidv4().replace(/-/g, '').replace(/[0-9]/g, d => 'ghijklmnop'[Number(d)]).slice(0, 14)}`; // letters only, always 14 long (the digits are mapped to letters), unique, never in other tests: a shorter one could be the start of another word, and a search matches by start
 
-async function search(q: string, c = cookie) {
-  const res = await app.inject({ method: 'GET', url: `/api/documents?q=${encodeURIComponent(q)}`, headers: { cookie: c } });
+async function search(q: string, c = cookie, lang = 'en') {
+  const res = await app.inject({ method: 'GET', url: `/api/documents?q=${encodeURIComponent(q)}&lang=${lang}`, headers: { cookie: c } });
   expect(res.statusCode, q).toBe(200);
   return (res.json() as Array<{ id: string; title: string | null }>).map(d => d.id);
 }
@@ -108,6 +108,37 @@ describe('finding a document by what is in it', () => {
     const res = await app.inject({ method: 'GET', url: `/api/documents?q=${term}&doc_type=lab_result`, headers: { cookie } });
     expect((res.json() as Array<{ id: string }>).map(d => d.id)).toEqual([a.id]);
     expect(b.id).toBeTruthy();
+  });
+});
+
+describe('finding a document by the words of its translation (what the screens show)', () => {
+  const kept = (over: object) => JSON.stringify({ title: null, summary: null, notes: null, fields: [], measurements: [], doctors: [], ...over });
+
+  it('finds it by a translated title, summary, field value or test name, once, with the translation’s line, and follows the translation', async () => {
+    const title = word(), summary = word(), value = word(), test = word();
+    const d = await make({ title: 'Profil lipidic', summary: 'Colesterol total crescut.' });
+    await getStore().translations.put(OWNER_ID, d.id, 'en', 'h1', kept({ title: `Lipid profile ${title}`, summary: `Total ${summary} raised.`, fields: [{ id: 'f', label: null, value: `Dx ${value}` }], measurements: [{ id: 'm', name: `Total ${test}` }] }), '2026-01-01T00:00:00Z');
+    for (const q of [title, summary, value, test]) expect(await search(q), q).toEqual([d.id]);
+    const res = await app.inject({ method: 'GET', url: `/api/documents?q=${summary}&lang=en`, headers: { cookie } });
+    // Searched in another language's screens, the English translation is not looked in.
+    expect(await search(summary, cookie, 'de')).toEqual([]);
+    expect((res.json() as Array<{ snippet: string }>)[0].snippet).toContain(summary);
+    // Kept in two languages, and also in its own words: still one result.
+    await getStore().translations.put(OWNER_ID, d.id, 'de', 'h1', kept({ title: `Lipidprofil ${title}` }), '2026-01-01T00:00:00Z');
+    expect(await search(title)).toEqual([d.id]);
+    // A translation made again replaces what it found.
+    await getStore().translations.put(OWNER_ID, d.id, 'en', 'h2', kept({ title: 'Lipid profile' }), '2026-01-02T00:00:00Z');
+    await getStore().translations.put(OWNER_ID, d.id, 'de', 'h2', kept({ title: 'Lipidprofil' }), '2026-01-02T00:00:00Z');
+    expect(await search(summary)).toEqual([]);
+    expect(await search(title)).toEqual([]);
+  });
+
+  it('never finds another user’s document by its translation', async () => {
+    const other = (await createTestUser(`tr-${uuidv4()}@example.com`)).id;
+    const term = word();
+    const d = await make({ userId: other });
+    await getStore().translations.put(other, d.id, 'en', 'h', kept({ title: term }), '2026-01-01T00:00:00Z');
+    expect(await search(term)).toEqual([]);
   });
 });
 

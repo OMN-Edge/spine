@@ -23,8 +23,8 @@ describe('the camera path on a phone', () => {
     expect(upload).toMatch(/!demo && photos\?\.enabled && \(\s*<Link to="\/scan"[^>]*sm:hidden/);
   });
 
-  it('has Scan in the phone menu', () => {
-    expect(read('App.tsx')).toMatch(/<NavLink to="\/scan"[\s\S]*?t\('Scan'\)/);
+  it('has the camera in the phone menu, under the name the Upload page’s button has', () => {
+    expect(read('App.tsx')).toMatch(/<NavLink to="\/scan"[\s\S]*?t\('Take a photo'\)/);
   });
 });
 

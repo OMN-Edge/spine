@@ -95,9 +95,30 @@ export function documentTitle(doc: Nameable, t: Translate = asWritten): string {
   return doc.provider ? `${type} · ${doc.provider}` : type;
 }
 
+/**
+ * A title as a list shows it: one printed in capitals ("REȚETĂ MEDICALĂ") in sentence case, so a list of them does not shout. The stored
+ * title is not changed; a short one (an acronym such as "RMN") is left as it is.
+ */
+export function listTitle(title: string, locale?: string): string {
+  const calm = (text: string) => {
+    if (text.length <= 4 || !/\p{Lu}/u.test(text) || /\p{Ll}/u.test(text)) return text;
+    const lower = text.toLocaleLowerCase(locale);
+    return lower.charAt(0).toLocaleUpperCase(locale) + lower.slice(1);
+  };
+  // A printed heading in capitals before what tells the paper apart ("BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană") is calmed too, and so is
+  // what follows it when that is in capitals ("Lettera medica: ENDOCRINOLOGIA").
+  const colon = title.indexOf(':');
+  if (colon <= 0) return calm(title);
+  const rest = title.slice(colon + 1);
+  const lead = rest.match(/^\s*/)?.[0] ?? '';
+  return `${calm(title.slice(0, colon))}:${lead}${calm(rest.slice(lead.length))}`;
+}
+
 /** The line under a title: who, what and when, skipping what is unknown. */
 export function documentByline(doc: Nameable & { doc_date?: string | null }, t: Translate = asWritten, date: (iso: string) => string = iso => iso): string {
-  return [doc.provider, doc.doc_type ? t(DOC_TYPE_NAMES[doc.doc_type] ?? doc.doc_type) : null, doc.doc_date ? date(doc.doc_date) : null]
+  // The kind as the card's pill and the filters name it: "Other", not the "Document" a title falls back to.
+  const kind = doc.doc_type === 'other' ? 'Other' : doc.doc_type ? DOC_TYPE_NAMES[doc.doc_type] ?? doc.doc_type : null;
+  return [doc.provider, kind ? t(kind) : null, doc.doc_date ? date(doc.doc_date) : null]
     .filter(Boolean)
     .join(' · ');
 }
@@ -111,9 +132,18 @@ export const STARTER_TAG_NAMES: Record<string, string> = {
   'follow-up-needed': msg('Follow-up needed'), cardiology: msg('Cardiology'), oncology: msg('Oncology'), lab: msg('Lab results'),
 };
 
-export function tagName(tag: string, t: (english: string) => string): string {
+/** A tag in the screen's language: a starter tag by the interface's own word, any other by its kept translation (`useTerms().tag`) where one is given; a tag the owner wrote, as written. */
+export function tagName(tag: string, t: (english: string) => string, term: (text: string) => string = text => text): string {
   const english = STARTER_TAG_NAMES[tag];
-  return english ? t(english) : tag;
+  return english ? t(english) : term(tag);
+}
+
+/**
+ * Tags as a list offers them: each under the name it is shown by and in that name's order. The value stays the stored name, which is what a
+ * document is filtered by, shared by and saved with: one tag has one name, whatever language its owner reads in.
+ */
+export function tagOptions(names: string[], t: (english: string) => string, term?: (text: string) => string): Array<{ value: string; label: string }> {
+  return names.map(name => ({ value: name, label: tagName(name, t, term) })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 type Say = (english: string, values?: Record<string, string | number>) => string;

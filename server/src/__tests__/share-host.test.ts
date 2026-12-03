@@ -122,6 +122,18 @@ describe('share links made by a device', () => {
     expect(await getStore().shareLinks.copyDigest(OWNER_ID, live.id)).toMatch(/^digest-/);
   });
 
+  it('makes no copy for a link whose stored scope cannot be trusted, and ends the copy there is', async () => {
+    // As two devices that changed one link could leave it: everything, with a leftover list. Read as it stands it would share the whole archive.
+    const { id } = (await create()).json<{ id: string }>();
+    expect(await getStore().shareLinks.update(OWNER_ID, id, { scope: 'all', scopeValue: JSON.stringify([doc]) }, new Date().toISOString())).toBe('ok');
+    expect(await getStore().shareLinks.findFor(OWNER_ID, id)).toMatchObject({ scope: 'all', scope_value: JSON.stringify([doc]) });
+    published = []; calls.length = 0;
+    expect((await call('POST', '/api/share-links/refresh')).statusCode).toBe(200);
+    expect(published.map(p => p.link.id)).not.toContain(id);
+    expect(calls).toContain('revoke:true');
+    expect(!!(await getStore().shareLinks.findFor(OWNER_ID, id))!.revoked).toBe(true);
+  });
+
   it('revokes at the server too, and says so when the server could not be told', async () => {
     const { id } = (await create()).json<{ id: string }>();
     calls.length = 0;

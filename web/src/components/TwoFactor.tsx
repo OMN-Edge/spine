@@ -85,7 +85,7 @@ export default function TwoFactor() {
     }
   };
 
-  const card = 'bg-white border border-gray-200 rounded-xl p-5 mt-6';
+  const card = 'bg-white border border-gray-200 rounded-lg p-5 mt-6';
 
   if (step.name === 'loading') return null;
 

@@ -41,14 +41,17 @@ export function clusterPages(sim: number[][], threshold: number, maxSize: number
 }
 
 /**
- * The order to read a group's pages in: by their own "page k of N" when every page has one for the same N, otherwise as they
- * were in the file.
+ * The order to read a group's pages in: by their own "page k of N" when every page has one for the same N, otherwise in the order the model
+ * gave for exactly these pages, otherwise as they were in the file.
  */
-export function readingOrder(group: number[], features: PageFeatures[]): number[] {
+export function readingOrder(group: number[], features: PageFeatures[], given?: number[]): number[] {
   const marks = group.map(i => features[i].marker);
   const total = marks[0]?.total;
   const numbered = marks.every(m => m && m.total === total) && new Set(marks.map(m => m!.index)).size === group.length;
-  return [...group].sort((a, b) => numbered ? features[a].marker!.index - features[b].marker!.index : features[a].number - features[b].number);
+  if (numbered) return [...group].sort((a, b) => features[a].marker!.index - features[b].marker!.index);
+  // No "page k of n" on every page: the order the model read them in, when it gave one for exactly these pages (a shuffled upload's position says nothing).
+  if (given && given.length === group.length && group.every(i => given.includes(i))) return [...given];
+  return [...group].sort((a, b) => features[a].number - features[b].number);
 }
 
 /** The mean similarity between a page and a group, for deciding where a left-over page might belong. */

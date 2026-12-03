@@ -2,7 +2,7 @@ import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { isSupportedLanguage } from '../languages.js';
-import { keptTerms, keptTexts, translateDocument, warmTranslations } from '../translation.js';
+import { keptTerms, keptTexts, translateDocument, translationStopped, warmTranslations } from '../translation.js';
 import { embeddingStatus, hybridSearch, relatedTo, scheduleSync } from '../similarity/index.js';
 
 /** Related documents, and search by words and meaning together. Owner only; every call is scoped to the signed-in user. */
@@ -30,7 +30,7 @@ export async function similarityRoutes(app: HttpApp) {
         if (done === null || done === 'not_found') missing.push(r.id);
         titled.push({ ...r, translated_title: done && done !== 'not_found' && done.status !== 'same' && done.status !== 'off' ? done.title : null });
       }
-      if (missing.length > 0) { pending = true; warmTranslations(req.userId, missing, language); }
+      if (missing.length > 0) { pending = true; warmTranslations(req.userId, missing, language, { titlesOnly: true }); }
     }
     return reply.header('Cache-Control', 'no-store').send({
       related: titled,
@@ -59,9 +59,12 @@ export async function similarityRoutes(app: HttpApp) {
       // `not_found` (not the caller's, or gone: the same as an id that never existed) and `off` (nothing kept, nothing to ask) give nothing.
     }
     // `warm=0`: a list of every document asks for what is kept only, so looking at it does not start the translation of an archive.
-    const warm = req.query.warm !== '0';
-    if (warm && missing.length > 0) warmTranslations(req.userId, missing, language);
-    return reply.header('Cache-Control', 'no-store').send({ titles, summaries, pending: warm && missing.length > 0 });
+    // Stopped (the plan, a ceiling, the model away): nothing is started, and the list is told why, once.
+    const stopped = missing.length > 0 ? translationStopped(req.userId, language) : null;
+    const warm = req.query.warm !== '0' && !stopped;
+    // Only the title and the summary, through the plan's `titles`: a list does not spend the pages a document's translation counts.
+    if (warm && missing.length > 0) warmTranslations(req.userId, missing, language, { titlesOnly: true });
+    return reply.header('Cache-Control', 'no-store').send({ titles, summaries, pending: warm && missing.length > 0, ...(stopped ? { stopped } : {}) });
   });
 
   // Specialties and test names in a language, as kept (`term_translations`), for the pages that list them across documents; what is not kept yet is translated in
@@ -73,11 +76,11 @@ export async function similarityRoutes(app: HttpApp) {
   });
 
   // The documents that match some words, or mean something like them, merged by rank.
-  app.get<{ Querystring: { q?: string; limit?: string } }>('/api/search/hybrid', async (req, reply) => {
+  app.get<{ Querystring: { q?: string; limit?: string; lang?: string } }>('/api/search/hybrid', async (req, reply) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 500) : '';
     if (!q) return reply.status(400).send({ error: 'q is required' });
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit ?? '30', 10) || 30, 1), 100);
-    const hits = await hybridSearch(req.userId, q, limit);
+    const hits = await hybridSearch(req.userId, q, limit, isSupportedLanguage(req.query.lang) ? req.query.lang : undefined);
     return reply.header('Cache-Control', 'no-store').send(hits.map(h => ({ ...h.doc, via: h.via })));
   });
 }

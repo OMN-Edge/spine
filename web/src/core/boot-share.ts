@@ -12,7 +12,8 @@ import { deviceSettings } from './native/settings';
 import { resetStore } from 'spine-core/store/index';
 import type { Change } from 'spine-core/store/types';
 import { publicShareRoutes } from 'spine-core/routes/public-share';
-import { openPart, openPartNow, sharePassCheck } from './share/keys';
+import { keptLookup, openKept, openPart, openPartNow, sealKept, sharePassCheck } from './share/keys';
+import { useKeptTranslations, type KeptCall } from 'spine-core/translation';
 import { useTokenUrl } from './native/relay-auth';
 import { useRelayHooks } from 'spine-core/llm/adapters/relay';
 import { relayFetch, relayToken } from './native/relay-auth';
@@ -57,7 +58,8 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
   });
 
   // Model calls (translating, a question) go through the relay with a pass for this share alone.
-  useTokenUrl(`/api/shared/${id}/relay-token`, 'POST', { check: await sharePassCheck(key, shareId) });
+  const check = await sharePassCheck(key, shareId);
+  useTokenUrl(`/api/shared/${id}/relay-token`, 'POST', { check });
   const config = (await (await fetch(`/api/shared/${id}/config`)).json().catch(() => ({ env: {} }))) as { env: Record<string, string> };
   Object.assign(deviceSettings, config.env);
   useRelayHooks({ tokenProvider: relayToken, fetchImpl: relayFetch });
@@ -73,9 +75,30 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
   await store.users.create({ id: copy.owner, email: 'shared@invalid.example', passwordHash: 'x', createdAt: now, verifiedAt: now, starterTags: false });
   await store.changes.apply(copy.changes);
 
+  // A translation this page causes is kept for the link, sealed with its key and with the relay's receipt, and one an earlier reader caused is read
+  // back and checked against this copy's text before the model is asked (SECURITY.md M-56). Neither failing stops the page: it translates as before.
+  useKeptTranslations({
+    subject: `share:${shareId}`,
+    async fetch(documentId, language) {
+      const lookup = await keptLookup(key, shareId, documentId, language);
+      const res = await fetch(`/api/shared/${id}/translations?lookup=${lookup}`, { headers: { 'x-spine-check': check } });
+      if (!res.ok) return [];
+      const { calls } = (await res.json()) as { calls: Array<{ receipt?: unknown; sealed?: unknown }> };
+      const opened = await Promise.all(calls.map(async c => (typeof c.sealed === 'string' ? { kept: await openKept(key, shareId, lookup, c.sealed), receipt: c.receipt } : null)));
+      return opened.filter(o => o?.kept && typeof o.kept === 'object').map(o => ({ ...(o!.kept as Omit<KeptCall, 'receipt'>), receipt: o!.receipt }));
+    },
+    keep(call) {
+      void (async () => {
+        const lookup = await keptLookup(key, shareId, call.document, call.language);
+        const { receipt, ...plain } = call;
+        await fetch(`/api/shared/${id}/translations`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ check, lookup, receipt, sealed: await sealKept(key, shareId, lookup, plain) }) });
+      })().catch(() => undefined);
+    },
+  });
+
   const local = new LocalApp();
   await publicShareRoutes(local);
-  const lock = () => { memory.useLoader(null); memory.clear(); resetStore(null); };
+  const lock = () => { memory.useLoader(null); memory.clear(); resetStore(null); useKeptTranslations(null); };
   return {
     inject: request => local.inject(request),
     lock,

@@ -34,9 +34,15 @@ export function rasterToBlob(r: Raster, quality = 0.92): Promise<Blob> {
 /** How a page is saved: as photographed and straightened, with shadows and fading cleaned up, in greys with more contrast, or in pure black and white. */
 export type PageFilter = 'original' | 'clean' | 'grey' | 'bw';
 
+/** Corners that cut out next to nothing of the picture: a page of a few pixels is not a page, and is never saved. */
+export class PageTooSmallError extends Error {
+  constructor() { super('the page is too small'); this.name = 'PageTooSmallError'; }
+}
+
 /** The page cut out and straightened, in each version. `quad` is in the photo's own pixels as loaded at `loaded.scale`. */
 export async function processPage(loaded: Loaded, quad: Quad): Promise<Record<PageFilter, Blob>> {
   const straight = await straighten(loaded.raster, quad);
+  if (straight.width * straight.height < 0.05 * loaded.width * loaded.height || Math.min(straight.width, straight.height) < 100) throw new PageTooSmallError();
   const clean = enhance(straight);
   const [original, cleaned, grey, bw] = await Promise.all([rasterToBlob(straight), rasterToBlob(clean), rasterToBlob(greyscale(clean)), rasterToBlob(blackAndWhite(clean))]);
   return { original, clean: cleaned, grey, bw };

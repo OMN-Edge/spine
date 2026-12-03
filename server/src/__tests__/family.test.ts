@@ -6,13 +6,16 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { topupLeft } from '../plans/addons.js';
 import { createRelayGate } from '../plans/gate.js';
+import { fairUseOf } from '../plans/fair-use.js';
+import { euroCeiling } from '../plans/ceiling.js';
+import { standingOf } from '../plans/seat.js';
+import { INSTANCE, costKey, instanceCostKey, poolCostKey } from '../plans/cost.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
   SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
 };
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 const profileHeaders = { 'content-type': 'application/octet-stream', 'x-spine-kind': 'profile', 'x-spine-profile': 'profile-0001', 'x-spine-wrapped-key': 'k'.repeat(100), 'x-spine-base-seq': '0' };
@@ -104,9 +107,15 @@ describe('seats in a shared plan', () => {
       await gate.settle(member.id, 'extraction', 10 * 1024);
       const month = new Date().toISOString().slice(0, 7);
       // The plan's pool is the payer's, and the member's own meter is the member's; the payer’s own is untouched.
-      expect(await store().usage.aiUsed(payer.id, `pool:${month}`)).toBe(100 + 125 * 10);
-      expect(await store().usage.aiUsed(member.id, month)).toBe(100 + 125 * 10);
-      expect(await store().usage.aiUsed(payer.id, month)).toBe(0);
+      // What the call cost is the member's own, and the household's, held under the payer: the plan's one ceiling in euros is the household's.
+      const cost = (await store().usage.aiUsed(member.id, costKey('reading', month)));
+      expect(cost).toBeGreaterThan(0);
+      expect(await store().usage.aiUsed(payer.id, poolCostKey(month))).toBe(cost);
+      expect(await store().usage.aiUsed(payer.id, costKey('reading', month))).toBe(0);
+      // Every call's estimated cost is also added to one count for the whole instance, which the monthly ceiling on sign-ups reads (signup-caps.test.ts).
+      const before = await store().usage.aiUsed(INSTANCE, instanceCostKey(month));
+      await gate.settle(member.id, 'extraction', 10 * 1024);
+      expect(await store().usage.aiUsed(INSTANCE, instanceCostKey(month))).toBeGreaterThan(before);
     });
 
     it('gives nobody invitation pages for a seat: a seat is not a purchase', async () => {
@@ -176,8 +185,27 @@ describe('seats in a shared plan', () => {
       const gate = createRelayGate(() => store());
       const month = new Date().toISOString().slice(0, 7);
       await gate.settle('share:share-seat-meter', 'translation', 2048);
-      expect(await store().usage.aiUsed(member.id, `${month}:translation`)).toBe(330);
-      expect(await store().usage.aiUsed(payer.id, `pool:${month}:translation`)).toBe(330);
+      const cost = await store().usage.aiUsed(member.id, costKey('translation', month));
+      expect(cost).toBeGreaterThan(0);
+      expect(await store().usage.aiUsed(payer.id, poolCostKey(month))).toBe(cost);
+    });
+
+    it('holds the household to the plan’s one ceiling in euros of what its AI cost, every account of it alike', async () => {
+      on();
+      const payer = await account('family');
+      const member = await account();
+      await join(payer, member);
+      const gate = createRelayGate(() => store());
+      const month = new Date().toISOString().slice(0, 7);
+      // The household's: its base and the pool's pages (`plans/ceiling.ts`), the same whichever of its accounts asks.
+      const now = new Date();
+      const ceiling = (await euroCeiling(store(), (await standingOf(store(), member.id, now))!, member.id, fairUseOf('family'), now)).pool!;
+      expect(ceiling).toBe((await euroCeiling(store(), (await standingOf(store(), payer.id, now))!, payer.id, fairUseOf('family'), now)).pool);
+      await store().usage.aiAdd(payer.id, poolCostKey(month), ceiling - 1000);
+      expect(await gate.admit(member.id, 'extraction', { pages: 1 })).toBeNull();
+      await store().usage.aiAdd(payer.id, poolCostKey(month), 1000);
+      for (const who of [member, payer]) expect(await gate.admit(who.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'fair_use' });
+      expect(await gate.admit(member.id, 'chat')).toMatchObject({ code: 'fair_use' });
     });
 
     it('shares storage over the accounts, and leaves share links to each: what one has left is what the others did not take', async () => {
@@ -216,7 +244,12 @@ describe('seats in a shared plan', () => {
       expect(mine).toMatchObject({ role: 'member', organizer_email: payer.email, profiles: { limit: 6 } });
       expect(mine).not.toHaveProperty('members');
       const theirs = (await call(payer, 'GET', '/api/family')).json();
-      expect(theirs).toMatchObject({ role: 'organizer', seats: { used: 2, limit: 6 }, members: [{ id: member.id, email: member.email }], invites: [] });
+      expect(theirs).toMatchObject({ role: 'organizer', seats: { used: 2, limit: 6 }, members: [{ id: member.id, email: member.email, name: null }], invites: [] });
+      // Each side is named by the account holder's own name where it has one, beside the address.
+      await getAccountsStore().users.setDisplayName(member.id, 'Ion Exemplu');
+      await getAccountsStore().users.setDisplayName(payer.id, 'Maria Exemplu');
+      expect((await call(payer, 'GET', '/api/family')).json().members[0]).toMatchObject({ email: member.email, name: 'Ion Exemplu' });
+      expect((await call(member, 'GET', '/api/family')).json()).toMatchObject({ organizer_email: payer.email, organizer_name: 'Maria Exemplu' });
       expect((await call(member, 'GET', '/api/billing')).json()).toMatchObject({ plan: 'family', seat: 'member' });
       expect((await call(payer, 'GET', '/api/billing')).json()).toMatchObject({ plan: 'family', seat: 'organizer', seats: { limit: 6 } });
     });

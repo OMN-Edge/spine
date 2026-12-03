@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import ro from './ro.json';
+import { appWords, type AppWords } from '../screen-controls';
 import fr from './fr.json';
 import de from './de.json';
-import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLanguage, isSupportedLanguage, type InterfaceLanguage, type SupportedLanguage } from 'spine-core/languages';
+import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, OWN_LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLanguage, isReaderLanguage, isSupportedLanguage, type InterfaceLanguage, type ReaderLanguage, type SupportedLanguage } from 'spine-core/languages';
 
 /**
  * The interface in four languages; documents are translated into any language of a longer list, and in one of those the screens are in
@@ -21,13 +22,9 @@ import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLa
 
 export type LanguageCode = SupportedLanguage;
 
-/** A language's name in itself ("Italiano"), from the browser, or in English where the browser cannot say. */
+/** A language's name in itself ("Italiano"), as written down (`OWN_LANGUAGE_NAMES`): a browser may not know it. */
 function ownName(code: SupportedLanguage): string {
-  try {
-    const name = new Intl.DisplayNames([code], { type: 'language' }).of(code);
-    if (name && name !== code) return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
-  } catch { /* an older browser */ }
-  return LANGUAGE_NAMES[code];
+  return OWN_LANGUAGE_NAMES[code] ?? LANGUAGE_NAMES[code];
 }
 
 /** Every language on offer: the four the screens are written in first, then the others by their English name. */
@@ -42,12 +39,37 @@ export const LANGUAGES: ReadonlyArray<{ code: LanguageCode; name: string; screen
  * A language as a choice in a list: named in itself and, where that differs, in English too ("Italiano (Italian)"), so the English order
  * can be followed and either name typed. In a sentence the name in itself is enough.
  */
-export const languageChoice = (code: LanguageCode): string => {
+export const languageChoice = (code: LanguageCode, screen = 'en'): string => {
   const own = LANGUAGES.find(l => l.code === code)?.name ?? LANGUAGE_NAMES[code];
-  return own === LANGUAGE_NAMES[code] ? own : `${own} (${LANGUAGE_NAMES[code]})`;
+  // Its own name, and in brackets the screen's name for it: "Deutsch (germană)" on a Romanian screen, "Română" alone there.
+  let named: string = LANGUAGE_NAMES[code];
+  if (screen !== 'en') { try { named = new Intl.DisplayNames([screen], { type: 'language' }).of(code) ?? named; } catch { /* the English name */ } }
+  return own.toLocaleLowerCase() === named.toLocaleLowerCase() ? own : `${own} (${named})`;
 };
 
 const DICTIONARIES: Record<Exclude<InterfaceLanguage, 'en'>, Record<string, string>> = { ro, fr, de };
+
+/**
+ * The pages a share's reader meets are also written in Italian and Spanish (`READER_LANGUAGES`, T-64). Those files hold the reader's strings
+ * only, so they are loaded on those pages alone (`useReaderPages`), and the owner's screens stay in the four.
+ */
+const READER_DICTIONARIES: Partial<Record<string, Record<string, string>>> = {};
+const loadReader: Record<string, () => Promise<{ default: Record<string, string> }>> = {
+  it: () => import('./it.json'),
+  es: () => import('./es.json'),
+};
+
+/** Loads a reader's language file once; true when it is there to use. */
+export async function loadReaderLanguage(lang: string): Promise<boolean> {
+  if (READER_DICTIONARIES[lang]) return true;
+  const load = loadReader[lang];
+  if (!load) return false;
+  READER_DICTIONARIES[lang] = (await load()).default;
+  return true;
+}
+
+/** The language the screens are written in on a reader's page: the reader's own where its file is loaded, else as everywhere else. */
+export const readerScreensIn = (lang: LanguageCode): ReaderLanguage => (isReaderLanguage(lang) && (isInterfaceLanguage(lang) || READER_DICTIONARIES[lang]) ? lang : 'en');
 const STORAGE_KEY = 'spine.lang';
 
 export const isLanguage = (value: unknown): value is LanguageCode => isSupportedLanguage(value);
@@ -72,6 +94,24 @@ export function initialLanguage(preferred?: string | null): LanguageCode {
 /** Marks an English string that is stored now and shown later (in a table of labels): `t(label)` finds its translation. */
 export const msg = (english: string) => english;
 
+/** One of the screens' strings as a language's screens show it (English where they are not written in it). */
+export const inScreens = (lang: LanguageCode, english: string): string => {
+  const screens = screensIn(lang);
+  return screens === 'en' ? english : DICTIONARIES[screens][english] ?? english;
+};
+
+/** The screens' own words in a language the screens are written in, for what the assistant may be told of a screen (`screen-controls.ts`). */
+const wordsCache = new Map<string, AppWords>();
+export function screenWords(lang: LanguageCode): AppWords {
+  const screens = screensIn(lang);
+  let found = wordsCache.get(screens);
+  if (!found) {
+    found = screens === 'en' ? appWords(DICTIONARIES.ro, true) : appWords(DICTIONARIES[screens], false);
+    wordsCache.set(screens, found);
+  }
+  return found;
+}
+
 const fill = (text: string, values?: Record<string, string | number>) =>
   values ? text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole)) : text;
 
@@ -81,6 +121,12 @@ export function onLanguageChosen(listener: ((lang: LanguageCode) => void) | null
 
 export interface I18n {
   lang: LanguageCode;
+  /** The language the screens are written in now: `lang` where they are, else English. */
+  screens: ReaderLanguage;
+  /** A share's reader's pages are open: the screens may be in a reader's language too. */
+  readerPages: boolean;
+  /** Called by the reader's pages while they are open. */
+  setReaderPages: (on: boolean) => void;
   /** The person picks a language: remembered in this browser, and passed to `onLanguageChosen`. */
   setLang: (lang: LanguageCode) => void;
   /** Switches to a language the account already has: remembered in this browser, and not reported as a choice. */
@@ -92,13 +138,16 @@ export interface I18n {
   tx: (english: string, values: Record<string, ReactNode>) => ReactNode;
 }
 
-const make = (lang: LanguageCode, setLang: (lang: LanguageCode) => void, preferLang: I18n['preferLang'] = () => {}, applyLang: I18n['applyLang'] = () => {}): I18n => {
-  const screens = screensIn(lang);
-  const dictionary: Record<string, string> = screens === 'en' ? {} : DICTIONARIES[screens];
+const make = (lang: LanguageCode, setLang: (lang: LanguageCode) => void, preferLang: I18n['preferLang'] = () => {}, applyLang: I18n['applyLang'] = () => {}, readerPages = false, setReaderPages: I18n['setReaderPages'] = () => {}): I18n => {
+  const screens = readerPages ? readerScreensIn(lang) : screensIn(lang);
+  const dictionary: Record<string, string> = screens === 'en' ? {} : (DICTIONARIES as Record<string, Record<string, string>>)[screens] ?? READER_DICTIONARIES[screens] ?? {};
   const t: I18n['t'] = (english, values) => fill(dictionary[english] ?? english, values);
   const rules = new Intl.PluralRules(screens);
   return {
     lang,
+    screens,
+    readerPages,
+    setReaderPages,
     setLang,
     applyLang,
     preferLang,
@@ -126,9 +175,18 @@ export const useI18n = () => useContext(Context);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<LanguageCode>(() => initialLanguage());
+  const [readerPages, setReaderPages] = useState(false);
+  // Bumped when a reader's language file has loaded, so the screens are drawn again in it.
+  const [loaded, setLoaded] = useState(0);
+  useEffect(() => {
+    if (!readerPages || READER_DICTIONARIES[lang] || !loadReader[lang]) return;
+    let live = true;
+    void loadReaderLanguage(lang).then(ok => { if (ok && live) setLoaded(n => n + 1); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [readerPages, lang]);
 
   // The screens' language: in a language they are not written in, they are English.
-  useEffect(() => { document.documentElement.lang = screensIn(lang); }, [lang]);
+  useEffect(() => { document.documentElement.lang = readerPages ? readerScreensIn(lang) : screensIn(lang); }, [lang, readerPages, loaded]);
 
   const applyLang = useCallback((next: LanguageCode) => {
     setLangState(next);
@@ -147,6 +205,26 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     if (!isLanguage(chosen)) setLangState(preferred);
   }, []);
 
-  const value = useMemo(() => make(lang, setLang, preferLang, applyLang), [lang, setLang, preferLang, applyLang]);
+  const value = useMemo(() => make(lang, setLang, preferLang, applyLang, readerPages, setReaderPages), [lang, setLang, preferLang, applyLang, readerPages, setReaderPages, loaded]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+/** The browser's own language, where a reader's page is written in it. */
+export const readerBrowserLanguage = (browser: string | undefined): LanguageCode | null => {
+  const code = (browser ?? '').slice(0, 2).toLowerCase();
+  return isReaderLanguage(code) ? code : null;
+};
+
+/**
+ * Marks the reader's pages as open while the calling page is: their strings are then in the reader's language where it has a file. A browser
+ * set to one of those languages starts in it, as a browser set to one of the four does everywhere; a language the reader chose here, or the
+ * one the link was made in, still comes first.
+ */
+export function useReaderPages(): void {
+  const { setReaderPages, preferLang } = useI18n();
+  useEffect(() => {
+    setReaderPages(true);
+    preferLang(readerBrowserLanguage(typeof navigator === 'undefined' ? undefined : navigator.language));
+    return () => setReaderPages(false);
+  }, [setReaderPages, preferLang]);
 }

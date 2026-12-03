@@ -218,6 +218,19 @@ describe('values over time in a share', () => {
     expect(JSON.stringify(series)).not.toContain(other.id);
   });
 
+  it('names a test as the owner’s list does, by the name most of its values carry, so the reader’s translation of it is the one kept (T-182)', async () => {
+    const docs = [await shared(), await shared(), await shared()];
+    // Two papers print it one way, the newest another.
+    for (const [i, name, on] of [[0, 'Tirotropină (TSH)', '2024-03-01'], [1, 'Tirotropină (TSH)', '2024-09-01'], [2, 'TSH', '2025-09-16']] as const) {
+      await getStore().measurements.create(OWNER_ID, { id: uuidv4(), documentId: docs[i]!.id, pageId: docs[i]!.pageId, name, canonical: 'tsh', valueText: '2.4', valueNum: 2.4, unit: 'µUI/mL', refLow: 0.27, refHigh: 4.2, flag: null, takenOn: on, sourceSnippet: null, bbox: null, confidence: 1 });
+    }
+    const shareId = await link('document_ids', docs.map(d => d.id));
+    const owner = (await getStore().measurements.names(OWNER_ID)).find(n => n.canonical === 'tsh')!.name;
+    expect(owner).toBe('Tirotropină (TSH)');
+    expect((await get(`/api/share/${shareId}/trends`)).json().find((n: { canonical: string }) => n.canonical === 'tsh').name).toBe(owner);
+    expect((await get(`/api/share/${shareId}/trends/series?name=tsh`)).json().name).toBe(owner);
+  });
+
   it('answers 404 for a test none of the shared documents has, and 410 for a dead link', async () => {
     const doc = await shared();
     const shareId = await link('document_ids', [doc.id]);

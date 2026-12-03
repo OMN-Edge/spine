@@ -14,9 +14,8 @@ import { buildJournal } from '../billing/invoicing/journal.js';
 const ADMIN = 'admin-journal@spine.test';
 const SELLER = { name: 'Omni Edge SRL', cif: '12345678', registerNo: 'J40/1234/2020', street: 'Str. Exemplului 1', city: 'Sector 1', county: 'B', sector: '1', postalCode: '010101' };
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_journal', STRIPE_WEBHOOK_SECRET: 'whsec_journal',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
-  SPINE_INVOICING_PROVIDER: 'efactura', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_DOMAIN: 'spine.test',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_journal', STRIPE_WEBHOOK_SECRET: 'whsec_journal',
+  SPINE_INVOICING_PROVIDER: 'spine', SPINE_EFACTURA: 'on', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_DOMAIN: 'spine.test',
   ANAF_CLIENT_ID: 'client-id', ANAF_CLIENT_SECRET: 'client-secret', SPINE_EFACTURA_REDIRECT_URI: 'https://spine.test/api/admin/efactura/callback', SPINE_EFACTURA_KEY: Buffer.alloc(32, 7).toString('base64'),
 };
 const doc = (over: Partial<UblDocument> & { id: string; issueDate: string }): UblDocument => ({
@@ -41,7 +40,7 @@ describe('the month’s invoices for the accountant', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, 'reader-journal@spine.test']) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     await createTestUser('reader-journal@spine.test');
     expect(await changeSeller(getAccountsStore(), SELLER, '2026-11-01T00:00:00.000Z')).toBeNull();
@@ -137,7 +136,7 @@ describe('the month’s invoices for the accountant', () => {
       expect(lines).toHaveLength(5);
       expect(lines[1]).toBe('Factură;SPN-00001;05.11.2026;Ion Popescu;RO;0000000000000;EUR;11,90;0;0,00;11,90;5,0000;59,50;;cs_a;acceptată');
       expect(lines[3]).toContain(`"'=HYPERLINK(""http://evil.test"")"`);
-      expect(lines[4]).toBe('Notă de credit;SPN-00003;18.11.2026;Ion Popescu;RO;0000000000000;EUR;-11,90;0;0,00;-11,90;5,1500;-61,29;SPN-00001;SPN-00001;acceptată');
+      expect(lines[4]).toBe('Factură storno;SPN-00003;18.11.2026;Ion Popescu;RO;0000000000000;EUR;-11,90;0;0,00;-11,90;5,1500;-61,29;SPN-00001;SPN-00001;acceptată');
     });
 
     it('is a PDF to print and sign', async () => {

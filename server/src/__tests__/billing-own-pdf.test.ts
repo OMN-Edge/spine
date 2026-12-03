@@ -11,6 +11,7 @@ import { keepDocument } from '../billing/invoicing/own-pdf.js';
 import { readSeller } from '../billing/invoicing/seller.js';
 import type { InvoiceIssuer, IssuedInvoice } from 'spine-billing/invoicing/issuer.js';
 import type { Sale } from '../billing/provider.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
 
@@ -20,8 +21,7 @@ import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
  */
 const ADMIN = 'admin-own-pdf@spine.test';
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_ownpdf', STRIPE_WEBHOOK_SECRET: 'whsec_ownpdf',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_ownpdf', STRIPE_WEBHOOK_SECRET: 'whsec_ownpdf',
   SPINE_INVOICING_PROVIDER: 'billyou', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_INVOICING_MAIL: 'off', BILLYOU_API_KEY: 'bk_ownpdf_not_real', BILLYOU_SERIES_ID: 'series_1',
 };
 const SELLER = {
@@ -29,7 +29,7 @@ const SELLER = {
   email: 'billing@example.com', phone: '+40 700 000 000',
   accounts: [{ iban: 'ro49 aaaa 1b31 0075 9384 0000', bank: 'Banca Exemplu', bic: 'exmpro22', currency: 'ron' }, { iban: 'RO12BBBB1B31007593840001', bank: 'Banca Exemplu', bic: 'EXMPRO22', currency: 'EUR' }],
 };
-const SALE: Sale = { paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Jonas Beispiel', email: 'jonas@example.com', country: 'DE', city: 'München', address: 'Musterstraße 12' }, lines: [{ name: 'Spine Premium', amountMinor: 1900, quantity: 1 }] };
+const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Jonas Beispiel', email: 'jonas@example.com', country: 'DE', city: 'München', address: 'Musterstraße 12' }, lines: [{ name: 'Spine Premium', amountMinor: 1900, quantity: 1 }] };
 
 async function textOf(pdf: Buffer): Promise<string> {
   const loaded = await getDocument({ data: new Uint8Array(pdf), useSystemFonts: false }).promise;
@@ -47,7 +47,7 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
   });
   afterAll(async () => {
@@ -64,10 +64,10 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     async reverse() { return { id: 'inv_own_2', series: 'TEST', number: '00023', link: null }; },
     async sendToAnaf() { return { sent: false, code: -1, text: 'not required' }; },
   });
-  const context = (now: string): InvoicingContext => {
+  const context = (now: string, sale: Sale = SALE): InvoicingContext => {
     const config = loadInvoicingConfig(loadBillingConfig());
     if (!config.enabled) throw new Error('invoicing is off');
-    return { issuer: issuer(), config, readSale: async () => SALE, now: () => new Date(now), keep: keepDocument(config, () => new Date(now)) };
+    return { issuer: issuer(), config, readSale: async () => sale, now: () => new Date(now), keep: keepDocument(config, () => new Date(now)) };
   };
   async function buyer(name: string) {
     const user = await createTestUser(`${name}@spine.test`);
@@ -103,7 +103,7 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     await store().billing.queueInvoice('cs_own_a', b.id, T0);
     expect(await processInvoice('cs_own_a', context(T0))).toBe('done');
     const kept = JSON.parse((await store().billing.invoiceDocument('cs_own_a'))!);
-    expect(kept).toMatchObject({ kind: 'invoice', id: 'TEST-00022', issueDate: '2026-11-15', currency: 'EUR', note: 'Payment cs_own_a', seller: { name: 'Exemplu Software SRL' }, buyer: { name: 'Jonas Beispiel', country: 'DE' } });
+    expect(kept).toMatchObject({ kind: 'invoice', id: 'TEST-00022', issueDate: '2026-11-15', currency: 'EUR', seller: { name: 'Exemplu Software SRL' }, buyer: { name: 'Jonas Beispiel', country: 'DE' } });
     // The seller changes: the invoice already made keeps the seller it was made with.
     await app.inject({ method: 'PUT', url: '/api/admin/seller', headers: { cookie: admin }, payload: { ...SELLER, name: 'Another Company SRL' } });
     const link = (await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'cs_own_a' } })).json().url as string;
@@ -112,11 +112,34 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     const text = await textOf(pdf.rawPayload);
-    for (const shown of ['TEST-00022', 'Exemplu Software SRL', 'RO-CJ', 'RO49 AAAA 1B31 0075 9384 0000 (RON)', 'BIC EXMPRO22', '+40 700 000 000', 'Jonas Beispiel', 'Rechnung', 'Payment cs_own_a', 'Valid without stamp or signature']) expect(text).toContain(shown);
+    for (const shown of ['TEST-00022', 'Exemplu Software SRL', '400000 Cluj-Napoca, Cluj, România', 'RO49 AAAA 1B31 0075 9384 0000 (RON)', 'BIC EXMPRO22', '+40 700 000 000', 'Jonas Beispiel', 'Rechnung']) expect(text).toContain(shown);
     expect(text).not.toContain('Another Company');
+    expect(text).not.toContain('cs_own_a'); // the payment provider's id is not printed for the buyer
     // A link that is not signed for this invoice gives nothing.
     expect((await app.inject({ method: 'GET', url: '/api/billing/invoice-pdf/cs_own_a?t=1.nope' })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: link.replace('cs_own_a', 'cs_other') })).statusCode).toBe(404);
+  });
+
+  it('is the paper of what was paid: the buyer’s postal code, the plan at its list price with the days it is for, the discount apart by its code, and the mention in the page’s language', async () => {
+    const b = await buyer('own-pdf-paper');
+    const admin = await loginAs(app, ADMIN, TEST_PASSWORD);
+    await app.inject({ method: 'PUT', url: '/api/admin/seller', headers: { cookie: admin }, payload: SELLER });
+    const sale: Sale = {
+      reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR',
+      buyer: { name: 'Andrei Exemplu', email: 'andrei@example.com', country: 'IT', city: 'Milano', address: 'Via Esempio 12', postalCode: '20121' },
+      lines: [{ name: 'Spine Premium', amountMinor: 3120, quantity: 1, discount: { amountMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-15T10:00:00.000Z', to: '2027-11-15T10:00:00.000Z' } }],
+    };
+    await store().billing.queueInvoice('cs_own_paper', b.id, T0);
+    expect(await processInvoice('cs_own_paper', context(T0, sale))).toBe('done');
+    const kept = JSON.parse((await store().billing.invoiceDocument('cs_own_paper'))!);
+    expect(kept).toMatchObject({ buyer: { postalCode: '20121', city: 'Milano', country: 'IT' }, lines: [{ name: 'Spine Premium', netMinor: 3120, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-15', to: '2027-11-15' } }] });
+    const link = (await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'cs_own_paper' } })).json().url as string;
+    const text = await textOf((await app.inject({ method: 'GET', url: link })).rawPayload);
+    for (const shown of ['20121 Milano, Italy', 'Spine Premium 1 39,00 39,00', '15.11.2026 – 15.11.2027', 'Discount, code SPRING20 (20%) -7,80', '31,20', 'Exempt from VAT under art. 310 of the Romanian Fiscal Code']) expect(text).toContain(shown);
+    expect(text).not.toMatch(/Scutit|Codul fiscal|, IT /);
+    // The list of invoices says what was paid, not the list price.
+    const rows = (await app.inject({ method: 'GET', url: '/api/billing/invoices', headers: { cookie: b.cookie } })).json().invoices as Array<{ ref: string; total_minor: number }>;
+    expect(rows.find(r => r.ref === 'cs_own_paper')).toMatchObject({ total_minor: 3120 });
   });
 
   it('makes the credit note of a refund from the invoice, naming it, and serves it the same way', async () => {
@@ -131,6 +154,8 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     const text = await textOf((await app.inject({ method: 'GET', url: link })).rawPayload);
     expect(text).toContain('Credit note');
     expect(text).toContain('TEST-00022');
+    // The reason sent to e-Factura is Romanian, and is not printed on a page in another language.
+    expect(text).not.toContain('Rambursare');
   });
 
   it('serves the service’s own PDF where no copy was kept (an invoice made before a seller was saved)', async () => {
@@ -141,6 +166,52 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
       ? new Response(JSON.stringify({ success: true, data: { downloadUrl: 'https://files.example/billyou.pdf', expiresIn: 600 } }))
       : new Response('{}', { status: 404 }))));
     expect((await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'cs_own_c' } })).json()).toEqual({ url: 'https://files.example/billyou.pdf' });
+  });
+
+  it('tells the buyer what was bought and the sum from the copy kept, and the plan’s next payment as the provider counts it; an outage there leaves the renewal out and the mail sent', async () => {
+    const b = await buyer('own-pdf-told');
+    const admin = await loginAs(app, ADMIN, TEST_PASSWORD);
+    await app.inject({ method: 'PUT', url: '/api/admin/seller', headers: { cookie: admin }, payload: SELLER });
+    const sent: MailMessage[] = [];
+    resetMailer({ get enabled() { return true; }, async send(m) { sent.push(m); } });
+    const base = context(T0);
+    const telling = (sale: Sale): InvoicingContext => ({ ...base, config: { ...base.config, mail: true }, readSale: async () => sale, made: contextFromSettings()!.made! });
+    const asked: string[] = [];
+    let down = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body?: string }) => {
+      asked.push(`${String(url)} ${init?.body ?? ''}`);
+      return down ? new Response(JSON.stringify({ error: { code: 'api_error' } }), { status: 500 }) : new Response(JSON.stringify({ amount_due: 4900, currency: 'eur', period_end: Date.parse('2027-11-15T10:00:00Z') / 1000 }));
+    }));
+    try {
+      await store().billing.queueInvoice('cs_own_told', b.id, T0);
+      expect(await processInvoice('cs_own_told', telling({ ...SALE, subscriptionId: 'sub_own_told' }))).toBe('done');
+      expect(asked).toEqual(['https://api.stripe.com/v1/invoices/create_preview subscription=sub_own_told']);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.to).toBe(b.email);
+      expect(sent[0]!.text).toContain('You bought Premium for €19.00. It renews on 15 November 2027 at €49.00.');
+      expect(sent[0]!.text).toContain('TEST-00022');
+      // The provider is down: the mail goes all the same, with what the copy says and no renewal.
+      down = true;
+      await store().billing.queueInvoice('cs_own_told2', b.id, T0);
+      expect(await processInvoice('cs_own_told2', telling({ ...SALE, subscriptionId: 'sub_own_told' }))).toBe('done');
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.text).toContain('You bought Premium for €19.00.');
+      expect(sent[1]!.text).not.toContain('renews');
+      // A thing bought once has no subscription: the provider is not asked.
+      asked.length = 0;
+      await store().billing.queueInvoice('cs_own_told3', b.id, T0);
+      expect(await processInvoice('cs_own_told3', telling({ ...SALE, reason: 'once', lines: [{ name: 'Spine page top-up (100 pages)', amountMinor: 500, quantity: 1 }] }))).toBe('done');
+      expect(asked).toEqual([]);
+      expect(sent[2]!.text).toContain('You bought Spine page top-up (100 pages) for €5.00.');
+      // A refund's credit note is told; after a withdrawal was paid back, whose own mail said the sum and that the credit note follows, it is not told twice.
+      await reverseRefunded(['cs_own_told'], true, 're_own_told', telling(SALE));
+      expect(sent).toHaveLength(4);
+      expect(sent[3]!.subject).toBe('Your refund');
+      await store().billing.requestWithdrawal('wd-own-told', b.id, new Date().toISOString());
+      await store().billing.decideWithdrawal('wd-own-told', { state: 'refunded', refundedMinor: 1900, note: null }, new Date().toISOString());
+      await reverseRefunded(['cs_own_told2'], true, 're_own_told2', telling(SALE));
+      expect(sent).toHaveLength(4);
+    } finally { resetMailer(null); }
   });
 
   it('waits for a seller before the invoice is numbered at the service, since the buyer’s PDF is always Spine’s own and carries the seller', async () => {

@@ -5,7 +5,7 @@ import { resetMailer, type MailMessage } from '../mail/index.js';
 import { loadMailConfig } from '../config.js';
 import { emailCodeMatches, hashEmailCode } from '../identity/index.js';
 import { base32Decode, hotp, stepAt } from '../identity/index.js';
-import { PENDING_LOGIN_MS, SECOND_FACTOR_ATTEMPTS } from '../routes/auth.js';
+import { EMAIL_CODE_RESENDS, PENDING_LOGIN_MS, SECOND_FACTOR_ATTEMPTS } from '../routes/auth.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { runCli } from '../cli.js';
 
@@ -88,6 +88,50 @@ describe('a code by mail as the second step (SPINE_EMAIL_2FA=required)', () => {
     const { cookie } = await passwordStep();
     vi.setSystemTime(Date.now() + PENDING_LOGIN_MS + 1000);
     expect((await post('/api/auth/login/second-factor', { code: codeIn(sent[0]) }, cookie)).json()).toMatchObject({ code: 'login_expired' });
+  });
+
+  it('mails another code when asked: the new one opens the login and the old one no longer does', async () => {
+    const { cookie } = await passwordStep();
+    const again = await post('/api/auth/login/resend-code', {}, cookie);
+    expect(again.statusCode).toBe(200);
+    expect(sent).toHaveLength(2);
+    const [old, fresh] = sent.map(codeIn);
+    if (old !== fresh) expect((await post('/api/auth/login/second-factor', { code: old }, cookie)).statusCode).toBe(401);
+    const done = await post('/api/auth/login/second-factor', { code: fresh }, cookie);
+    expect(done.statusCode).toBe(200);
+    expect(await signedIn(cookieOf(done))).toBe(true);
+  });
+
+  it('counts the first code of every sign-in with the resends, so signing in again and again does not fill the mailbox', async () => {
+    // Two sign-ins' worth of resends is the most one account is mailed in ten minutes, the first codes among them.
+    let refused = 0;
+    for (let i = 0; i < 2 * EMAIL_CODE_RESENDS + 2; i++) {
+      const { res } = await passwordStep(`10.0.1.${i + 1}`); // a source each, so only the account's own count can refuse
+      if (res.statusCode === 429) refused++;
+    }
+    expect(sent.length).toBeLessThanOrEqual(2 * EMAIL_CODE_RESENDS);
+    expect(refused).toBeGreaterThanOrEqual(2);
+  });
+
+  it('mails a login only a few more codes, and none to a caller with no login waiting or one waiting for an authenticator', async () => {
+    expect((await post('/api/auth/login/resend-code', {})).json()).toMatchObject({ code: 'login_expired' });
+    expect(sent).toHaveLength(0);
+
+    const { cookie } = await passwordStep();
+    for (let i = 0; i < EMAIL_CODE_RESENDS; i++) expect((await post('/api/auth/login/resend-code', {}, cookie)).statusCode).toBe(200);
+    const over = await post('/api/auth/login/resend-code', {}, cookie);
+    expect(over.statusCode).toBe(429);
+    expect(sent).toHaveLength(1 + EMAIL_CODE_RESENDS);
+    // The last code mailed still opens it: being refused another does not drop the login.
+    expect((await post('/api/auth/login/second-factor', { code: codeIn(sent[sent.length - 1]) }, cookie)).statusCode).toBe(200);
+  });
+
+  it('keeps the wrong tries counted across a new code, so asking again is not a way to guess longer', async () => {
+    const { cookie } = await passwordStep();
+    const wrongFor = (right: string) => (right === '000000' ? '111111' : '000000');
+    for (let i = 1; i < SECOND_FACTOR_ATTEMPTS; i++) expect((await post('/api/auth/login/second-factor', { code: wrongFor(codeIn(sent[sent.length - 1])) }, cookie)).statusCode).toBe(401);
+    expect((await post('/api/auth/login/resend-code', {}, cookie)).statusCode).toBe(200);
+    expect((await post('/api/auth/login/second-factor', { code: wrongFor(codeIn(sent[sent.length - 1])) }, cookie)).json()).toMatchObject({ code: 'login_expired' });
   });
 
   it('says so, and opens nothing, when the mail cannot be sent', async () => {

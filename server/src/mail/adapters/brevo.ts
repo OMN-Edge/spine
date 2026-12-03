@@ -42,6 +42,8 @@ export function createBrevoMailer(config: MailerConfig): Mailer {
           subject: message.subject,
           textContent: message.text,
           ...(message.html ? { htmlContent: message.html } : {}),
+          ...(message.replyTo ? { replyTo: { email: message.replyTo } } : {}),
+          ...(message.unsubscribe ? { headers: { 'List-Unsubscribe': `<${message.unsubscribe.url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}),
         }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });

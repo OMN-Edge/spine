@@ -13,6 +13,7 @@ const bundleOf = (r: Record<string, unknown>): SharedBundle => ({
   revokedAt: (r.revoked_at as string | null) ?? null,
   passCheck: (r.pass_check as string | null) ?? null,
   kind: r.kind === 'card' ? 'card' : 'share',
+  profileId: (r.profile_id as string | null) ?? null,
 });
 
 const requestOf = (r: Record<string, unknown>): SharedRequest => ({
@@ -33,7 +34,7 @@ export const MAX_PENDING_OPENS = 1000;
 /** Live emergency cards an account may have: one for each person it keeps records for. */
 const MAX_CARDS = 10;
 
-const BUNDLE = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check';
+const BUNDLE = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check, profile_id';
 const REQUEST = 'id, bundle_id, visitor_key, status, wrapped_key, note, country, requested_at, decided_at';
 
 export function sharedRepository(q: Query, begin: Begin): SharedRepository {
@@ -54,7 +55,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
             await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId]);
             if (Number((await one<{ n: number }>(run, "SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = $1 AND kind = 'card' AND revoked_at IS NULL", [userId]))!.n) >= MAX_CARDS) return 'too_many_cards' as const;
           }
-          await run('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)', [b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null]);
+          await run('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)', [b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null]);
           return 'ok' as const;
         }
         if (have.user_id !== userId) return 'taken' as const;
@@ -104,6 +105,11 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
       });
     },
 
+    async revokeOf(userId, profileId, now) {
+      const ids = (await many<{ id: string }>(q, "SELECT id FROM shared_bundles WHERE user_id = $1 AND profile_id = $2 AND kind = 'share' AND revoked_at IS NULL", [userId, profileId])).map(r => r.id);
+      for (const id of ids) await this.revoke(userId, id, now);
+      return ids;
+    },
     async revoke(userId, id, now) {
       return begin(async run => {
         const have = await bundle(run, id, true);

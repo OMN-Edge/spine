@@ -1,6 +1,6 @@
 import type { Database } from './driver.js';
 import { LOW_CONFIDENCE } from '../../confidence.js';
-import type { Document } from '../../types.js';
+import { READ_FAILURES, type Document } from '../../types.js';
 import type {
   DocumentFilter,
   DocumentPatch,
@@ -28,7 +28,7 @@ const ORDER = 'ORDER BY d.doc_date DESC NULLS LAST';
  */
 const COLUMNS =
   'd.id, d.source_file_id, d.page_start, d.page_end, d.title, d.doc_date, d.provider, ' +
-  'd.doc_type, d.ai_summary, d.user_notes, d.reviewed, d.language, d.needs_reading, ' +
+  'd.doc_type, d.ai_summary, d.user_notes, d.reviewed, d.language, d.needs_reading, d.read_failure, ' +
   // Values to check: read with low confidence, in a document the owner has not reviewed, and not edited by them (FR-EXT-04).
   `CASE WHEN d.reviewed = 1 THEN 0 ELSE (SELECT COUNT(*) FROM extracted_fields f WHERE f.document_id = d.id AND f.user_id = d.user_id AND f.owner_edited = 0 AND f.confidence < ${LOW_CONFIDENCE}) + ` +
   `(SELECT COUNT(*) FROM measurements m WHERE m.document_id = d.id AND m.user_id = d.user_id AND m.owner_edited = 0 AND m.confidence < ${LOW_CONFIDENCE}) END AS to_check`;
@@ -123,14 +123,29 @@ export function documentRepository(db: Database): DocumentRepository {
         // joining back to documents.user_id, so the index itself leaks nothing
         // (M-2). The snippet is cut from the matching column of the caller's own row, and the matched
         // words are wrapped in control characters (never in markup) that the page turns into emphasis.
+        // A document is found by its own words or by those of a translation kept of it (the words a person reads on the screen), once,
+        // at its best rank, with the snippet of the words that found it.
         sql = `
-          SELECT ${COLUMNS},
-            snippet(documents_fts, -1, char(1), char(2), '…', 16) AS snippet
+          SELECT ${COLUMNS}, h.snippet AS snippet, MIN(h.rank) AS rank
           FROM documents d
-          JOIN documents_fts ON documents_fts.rowid = d.rowid
-          WHERE d.user_id = ? AND documents_fts MATCH ?
+          JOIN (
+            SELECT documents_fts.rowid AS rid,
+              snippet(documents_fts, -1, char(1), char(2), '…', 16) AS snippet,
+              bm25(documents_fts, 10.0, 1.0, 3.0, 4.0, 3.0, 1.0) AS rank
+            FROM documents_fts WHERE documents_fts MATCH ?
+            UNION ALL
+            SELECT td.rowid AS rid,
+              snippet(document_translations_fts, -1, char(1), char(2), '…', 16) AS snippet,
+              bm25(document_translations_fts, 10.0, 4.0, 1.0) AS rank
+            FROM document_translations_fts
+            JOIN document_translations t ON t.rowid = document_translations_fts.rowid
+            JOIN documents td ON td.id = t.document_id AND td.user_id = t.user_id
+            WHERE document_translations_fts MATCH ? AND t.user_id = ? AND t.language = ?
+          ) h ON h.rid = d.rowid
+          WHERE d.user_id = ?
         `;
-        params.push(uid, match);
+        // Only the screen's language: a translation kept into another (a link's, another device's screens) would show words the reader does not read.
+        params.push(match, match, uid, filter.qLanguage ?? '', uid);
       } else {
         sql = `SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ?`;
         params.push(uid);
@@ -169,12 +184,13 @@ export function documentRepository(db: Database): DocumentRepository {
 
       // Best match first: a hit in the title counts for more than one deep in a page.
       sql += match !== null
-        ? ' ORDER BY bm25(documents_fts, 10.0, 1.0, 3.0, 4.0, 3.0, 1.0), d.rowid DESC'
+        ? ' GROUP BY d.rowid ORDER BY rank, d.rowid DESC'
         : ` ${ORDER}, d.rowid DESC`;
       sql += ' LIMIT ? OFFSET ?';
       params.push(filter.limit, filter.offset);
 
-      return db.prepare(sql).all(...params) as Document[];
+      const rows = db.prepare(sql).all(...params) as Array<Document & { rank?: number }>;
+      return match !== null ? rows.map(({ rank: _rank, ...row }) => row as Document) : rows;
     },
 
     async setRange(userId, id, pageStart, pageEnd) {
@@ -207,14 +223,19 @@ export function documentRepository(db: Database): DocumentRepository {
 
     async update(userId, id, patch: DocumentPatch) {
       const uid = owner(userId);
+      // Whether it is read changed: why it once could not be is no longer true, unless this patch is the one that says why.
+      if (patch.needs_reading !== undefined && patch.read_failure === undefined) patch = { ...patch, read_failure: null };
       const columns = (Object.keys(patch) as Array<keyof DocumentPatch>).filter(
-        (key): key is UpdatableColumn | 'reviewed' | 'needs_reading' =>
-          key === 'reviewed' || key === 'needs_reading' || (UPDATABLE_COLUMNS as readonly string[]).includes(key),
+        (key): key is UpdatableColumn | 'reviewed' | 'needs_reading' | 'read_failure' =>
+          key === 'reviewed' || key === 'needs_reading' || key === 'read_failure' || (UPDATABLE_COLUMNS as readonly string[]).includes(key),
       );
       if (columns.length === 0) return;
 
       const values = columns.map(key =>
-        key === 'reviewed' ? (patch.reviewed ? 1 : 0) : key === 'needs_reading' ? (patch.needs_reading ? 1 : 0) : (patch[key] as string | null),
+        key === 'reviewed' ? (patch.reviewed ? 1 : 0)
+          : key === 'needs_reading' ? (patch.needs_reading ? 1 : 0)
+          : key === 'read_failure' ? ((READ_FAILURES as readonly string[]).includes(patch.read_failure ?? '') ? patch.read_failure! : null)
+          : (patch[key] as string | null),
       );
       const sets = columns.map(key => `${key} = ?`).join(', ');
       db.prepare(`UPDATE documents SET ${sets} WHERE id = ? AND user_id = ?`).run(...values, id, uid);

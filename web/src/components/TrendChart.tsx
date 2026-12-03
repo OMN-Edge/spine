@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { TrendPoint } from '../api';
 import { useI18n } from '../i18n';
+import { useFormat } from '../format';
 
 /**
  * A value over time, drawn as SVG: a line through the points, the printed reference range as a
@@ -15,6 +16,11 @@ const W = 640;
 const H = 260;
 const PAD = { left: 52, right: 16, top: 26, bottom: 34 };
 
+/** The lowest the axis goes: never below zero for values that are all zero or more (a count, a level), which cannot be negative. */
+export function axisFloor(yMin: number, values: number[]): number {
+  return values.every(v => v >= 0) ? Math.max(0, yMin) : yMin;
+}
+
 /** A step that gives a few round tick values across a span: 1, 2, 5 times a power of ten. */
 function niceStep(span: number, targetTicks: number): number {
   const rough = span / targetTicks;
@@ -23,7 +29,17 @@ function niceStep(span: number, targetTicks: number): number {
   return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 5 ? 5 : 10) * power;
 }
 
-const colour = (flag: string | null) => (flag === 'high' ? '#dc2626' : flag === 'low' ? '#d97706' : '#0f766e');
+// The palette's colours (web/palette.js), so each theme draws its own.
+const colour = (flag: string | null) => `rgb(var(--c-${flag === 'high' ? 'red-600' : flag === 'low' ? 'amber-600' : 'brand-500'}))`;
+
+/** A point's mark: a triangle up for a high value, down for a low one, a dot in range. The shape says it where the colour cannot: to red-green
+ *  colour blindness a high point and one in range differ only in how light they are, and a value can be out of its own range inside the band. */
+export function markPath(flag: string | null, x: number, y: number): string | null {
+  if (flag !== 'high' && flag !== 'low') return null;
+  const s = flag === 'high' ? 1 : -1;
+  const at = (dx: number, dy: number) => `${(x + dx).toFixed(1)},${(y + s * dy).toFixed(1)}`;
+  return `M${at(0, -8)} L${at(7, 4.5)} L${at(-7, 4.5)} Z`;
+}
 
 // A value known only to its month ("2026-03") sits at the start of that month.
 const day = (iso: string) => Date.parse(`${iso.length === 7 ? `${iso}-01` : iso}T00:00:00Z`);
@@ -31,6 +47,7 @@ const format = (n: number) => String(Number(n.toFixed(3)));
 
 export default function TrendChart({ points, unit, documentHref = id => `/documents/${id}` }: { points: TrendPoint[]; unit: string | null; documentHref?: (documentId: string) => string }) {
   const { t: tr } = useI18n();
+  const dates = useFormat();
   const drawn = points.filter(p => p.charted && p.value_num !== null && p.taken_on);
   if (drawn.length === 0) return null;
 
@@ -48,7 +65,7 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
   if (yMin === yMax) { yMin -= 1; yMax += 1; }
   const step = niceStep(yMax - yMin, 4);
   const pad = (yMax - yMin) * 0.12;
-  yMin = Math.floor((yMin - pad) / step) * step;
+  yMin = axisFloor(Math.floor((yMin - pad) / step) * step, yValues);
   yMax = Math.ceil((yMax + pad) / step) * step;
 
   let xMin = Math.min(...xs);
@@ -66,7 +83,7 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
   const last = latest.taken_on!;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={tr('{n} values from {from} to {to}{unit}. A table of the values follows.', { n: drawn.length, from: first, to: last, unit: unit ? `, ${tr('in {unit}', { unit })}` : '' })}>
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={tr('{n} values from {from} to {to}{unit}. A table of the values follows.', { n: drawn.length, from: dates.date(first), to: dates.date(last), unit: unit ? `, ${tr('in {unit}', { unit })}` : '' })}>
       {low !== null || high !== null ? (
         <rect
           x={PAD.left} width={W - PAD.left - PAD.right}
@@ -85,18 +102,23 @@ export default function TrendChart({ points, unit, documentHref = id => `/docume
       ))}
       {unit && <text x={PAD.left - 44} y={12} fontSize={11} className="fill-gray-400">{unit}</text>}
 
-      <text x={PAD.left} y={H - 10} fontSize={11} className="fill-gray-500">{first}</text>
-      {first !== last && <text x={W - PAD.right} y={H - 10} textAnchor="end" fontSize={11} className="fill-gray-500">{last}</text>}
+      <text x={PAD.left} y={H - 10} fontSize={11} className="fill-gray-500">{dates.date(first)}</text>
+      {first !== last && <text x={W - PAD.right} y={H - 10} textAnchor="end" fontSize={11} className="fill-gray-500">{dates.date(last)}</text>}
 
-      {drawn.length > 1 && <polyline points={line} fill="none" stroke="#6dcfc0" strokeWidth={2} strokeLinejoin="round" />}
+      {drawn.length > 1 && <polyline points={line} fill="none" stroke="rgb(var(--c-brand-400))" strokeWidth={2} strokeLinejoin="round" />}
 
-      {drawn.map(p => (
-        <Link key={p.id} to={documentHref(p.document_id)}>
-          <circle cx={px(day(p.taken_on!))} cy={py(p.value_num!)} r={5.5} fill={colour(p.flag)} className="stroke-white" strokeWidth={2}>
-            <title>{`${p.value_text}${p.unit ? ` ${p.unit}` : ''} · ${p.taken_on}${p.taken_on!.length === 7 ? ` (${tr('month only')})` : ''}${p.document_title ? ` · ${p.document_title}` : ''}`}</title>
-          </circle>
-        </Link>
-      ))}
+      {drawn.map(p => {
+        const x = px(day(p.taken_on!)), y = py(p.value_num!);
+        const title = <title>{`${p.value_text}${p.unit ? ` ${p.unit}` : ''} · ${p.taken_on}${p.taken_on!.length === 7 ? ` (${tr('month only')})` : ''}${p.document_title ? ` · ${p.document_title}` : ''}`}</title>;
+        const path = markPath(p.flag, x, y);
+        return (
+          <Link key={p.id} to={documentHref(p.document_id)}>
+            {path
+              ? <path d={path} fill={colour(p.flag)} className="stroke-white" strokeWidth={2} strokeLinejoin="round">{title}</path>
+              : <circle cx={x} cy={y} r={5.5} fill={colour(p.flag)} className="stroke-white" strokeWidth={2}>{title}</circle>}
+          </Link>
+        );
+      })}
     </svg>
   );
 }

@@ -48,7 +48,7 @@ export function ConnectionsView({ data, id, titleOf }: { data: Connections; id: 
   return (
     <>
       {chain && (
-        <div id="section-chain" className="bg-white border border-gray-200 rounded-xl p-4 transition-shadow">
+        <div id="section-chain" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
           <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Connected documents')}</h3>
           <ol className="border-l-2 border-gray-200 ml-1 space-y-3">
             {chain.nodes.map(n => {
@@ -60,7 +60,7 @@ export function ConnectionsView({ data, id, titleOf }: { data: Connections; id: 
                     {here
                       ? <span className="text-sm font-medium text-gray-900 truncate">{name(n)}</span>
                       : <Link to={`?d=${n.id}`} className="text-sm text-brand-700 hover:underline truncate">{name(n)}</Link>}
-                    <span className="text-xs text-gray-400 shrink-0">{n.doc_date ? format.date(n.doc_date) : ''}</span>
+                    <span className="text-xs text-gray-500 shrink-0">{n.doc_date ? format.date(n.doc_date) : ''}</span>
                   </div>
                   {chain.edges.filter(e => e.to === n.id).map(e => (
                     <div key={`${e.from}|${e.kind}`} className="mt-1 text-xs text-gray-600">{phrase(e)}</div>

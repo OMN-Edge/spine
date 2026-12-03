@@ -26,9 +26,8 @@ const T0 = new Date('2026-11-16T10:00:00.000Z');
 const ADMIN = 'admin-efactura@spine.test';
 const SELLER = { name: 'Omni Edge SRL', tradeName: 'Spine', cif: '12345678', street: 'Str. Exemplului 1', city: 'Sector 1', county: 'B', sector: '1', postalCode: '010101' };
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_efactura', STRIPE_WEBHOOK_SECRET: 'whsec_efactura',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
-  SPINE_INVOICING_PROVIDER: 'efactura', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_DOMAIN: 'spine.test',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_efactura', STRIPE_WEBHOOK_SECRET: 'whsec_efactura',
+  SPINE_INVOICING_PROVIDER: 'spine', SPINE_EFACTURA: 'on', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', SPINE_DOMAIN: 'spine.test',
   ANAF_CLIENT_ID: 'client-id', ANAF_CLIENT_SECRET: 'client-secret', SPINE_EFACTURA_REDIRECT_URI: 'https://spine.test/api/admin/efactura/callback', SPINE_EFACTURA_KEY: KEY.toString('base64'),
 };
 
@@ -69,7 +68,7 @@ describe('Spine’s own e-Factura link', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
     // The seller is saved on the admin page, for e-Factura as for a service.
     expect(await changeSeller(getAccountsStore(), SELLER, T0.toISOString())).toBeNull();
@@ -390,7 +389,7 @@ describe('Spine’s own e-Factura link', () => {
   });
 
   describe('the queue', () => {
-    const SALE: Sale = { paidAt: '2026-11-16T09:00:00.000Z', currency: 'EUR', buyer: { name: 'Ion Popescu', email: 'ion@spine.test', country: 'RO', city: 'Cluj-Napoca', region: 'CJ', address: 'Str. Mare 5' }, lines: [{ name: 'Spine Premium', amountMinor: 1190, quantity: 1 }] };
+    const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-16T09:00:00.000Z', currency: 'EUR', buyer: { name: 'Ion Popescu', email: 'ion@spine.test', country: 'RO', city: 'Cluj-Napoca', region: 'CJ', address: 'Str. Mare 5' }, lines: [{ name: 'Spine Premium', amountMinor: 1190, quantity: 1 }] };
     it('takes a payment to an invoice with Spine’s own issuer, and a refund to its credit note, each sent to ANAF and decided', async () => {
       const authorise = anaf({ '/token': [tokenAnswer(days(90), days(365))] });
       const link = new AnafLink(settings(authorise.fetcher), store());
@@ -410,15 +409,39 @@ describe('Spine’s own e-Factura link', () => {
       expect(await processInvoice('cs_queue_e1', ctx)).toBe('issued');
       expect(await store_.billing.invoice('cs_queue_e1')).toMatchObject({ state: 'issued', series: 'SPN', issuer_ref: 'cs_queue_e1' });
       // ANAF is asked again when its time comes.
-      const later = { ...ctx, now: () => new Date(T0.getTime() + 6 * 60_000) };
+      const later = { ...ctx, now: () => new Date(T0.getTime() + 61 * 60_000) };
       expect(await processInvoice('cs_queue_e1', later)).toBe('done');
       expect((await store().efacturaDocument('cs_queue_e1'))!.anaf_state).toBe('ok');
 
       // The refund: a credit note, sent the same way.
       await reverseRefunded(['cs_queue_e1'], true, 're_1', later);
       expect(await store_.billing.invoice('storno:cs_queue_e1')).toMatchObject({ state: 'issued', issuer_ref: 'credit:cs_queue_e1' });
-      expect(await processInvoice('storno:cs_queue_e1', { ...ctx, now: () => new Date(T0.getTime() + 12 * 60_000) })).toBe('done');
+      expect(await processInvoice('storno:cs_queue_e1', { ...ctx, now: () => new Date(T0.getTime() + 122 * 60_000) })).toBe('done');
       expect(await store().efacturaDocument('credit:cs_queue_e1')).toMatchObject({ kind: 'credit', anaf_state: 'ok' });
+    });
+
+    it('takes a refund of part of a payment to a credit note of that part, one for each refund, each naming the invoice', async () => {
+      const { fetcher } = anaf({});
+      const issuer = issuerOver(fetcher);
+      const config = { enabled: true as const, issuer: 'efactura' as const, vatPercent: 0, efactura: false as const, mail: false as const, direct: {} as never };
+      const ctx = { issuer, config, readSale: async () => SALE, now: () => T0 };
+      const store_ = getAccountsStore();
+      await store_.billing.queueInvoice('cs_queue_p1', null, T0.toISOString());
+      expect(await processInvoice('cs_queue_p1', ctx)).toBe('done');
+      const invoice = JSON.parse((await store().efacturaDocument('cs_queue_p1'))!.input!) as { id: string };
+      // A withdrawal paid back less the days used, then the rest.
+      await reverseRefunded(['cs_queue_p1'], false, 'evt_p1', ctx, { paidMinor: 1190, refunds: [{ id: 're_p1', minor: 1150 }] });
+      await reverseRefunded(['cs_queue_p1'], true, 'evt_p2', ctx, { paidMinor: 1190, refunds: [{ id: 're_p2', minor: 40 }, { id: 're_p1', minor: 1150 }] });
+      const first = await store().efacturaDocument('credit:cs_queue_p1:re_p1');
+      const second = await store().efacturaDocument('credit:cs_queue_p1:re_p2');
+      expect(first).toMatchObject({ kind: 'credit', reverses: 'cs_queue_p1' });
+      expect(second).toMatchObject({ kind: 'credit', reverses: 'cs_queue_p1' });
+      expect(first!.number).not.toBe(second!.number);
+      const lines = (d: typeof first) => JSON.parse(d!.input!) as { reverses: string; note: string; lines: Array<{ netMinor: number }> };
+      expect(lines(first)).toMatchObject({ reverses: invoice.id, note: 'Rambursare parțială', lines: [{ netMinor: 1150 }] });
+      expect(lines(second).lines).toEqual([expect.objectContaining({ netMinor: 40 })]);
+      // The whole invoice is never reversed on top of its parts.
+      expect(await store().efacturaDocument('credit:cs_queue_p1')).toBeNull();
     });
   });
 
@@ -484,11 +507,11 @@ describe('Spine’s own e-Factura link', () => {
       expect(url.origin + url.pathname).toBe('https://logincert.anaf.ro/anaf-oauth2/v1/authorize');
       const state = url.searchParams.get('state')!;
       const callback = (query: string) => app.inject({ method: 'GET', url: `/api/admin/efactura/callback?${query}` });
-      expect((await callback('code=x&state=guessed')).headers.location).toBe('/admin/invoices?efactura=error');
-      expect((await callback('error=access_denied')).headers.location).toBe('/admin/invoices?efactura=error');
+      expect((await callback('code=x&state=guessed')).headers.location).toBe('/admin/billing/company?efactura=error');
+      expect((await callback('error=access_denied')).headers.location).toBe('/admin/billing/company?efactura=error');
       vi.stubGlobal('fetch', vi.fn(async () => new Response(tokenAnswer(new Date(Date.now() + 90 * 86_400_000), new Date(Date.now() + 365 * 86_400_000)))));
-      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/invoices?efactura=ok');
-      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/invoices?efactura=error');
+      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/billing/company?efactura=ok');
+      expect((await callback(`code=real&state=${state}`)).headers.location).toBe('/admin/billing/company?efactura=error');
       const status = (await app.inject({ method: 'GET', url: '/api/admin/efactura', headers: { cookie: await as(ADMIN) } })).json();
       expect(status).toMatchObject({ authorised: true, refreshDue: false });
     });
@@ -545,17 +568,26 @@ describe('Spine’s own e-Factura link', () => {
       const note = (over: Record<string, string | undefined> = {}) => {
         const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
         const config = loadInvoicingConfig(loadBillingConfig(env), env);
-        return config.enabled && config.issuer === 'efactura' ? config.direct.zeroVat.note : 'not efactura';
+        return config.enabled && config.issuer === 'spine' ? config.direct.zeroVat.note : 'not spine';
       };
       expect(note()).toBe('Scutit de TVA conform art. 310 din Codul fiscal');
       expect(note({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA' })).toBe('Scutit de TVA');
       expect(note({ SPINE_INVOICING_VAT_NOTE: 'off' })).toBeUndefined();
+      // The English beside it, for the page of a buyer abroad: the law's with the law's Romanian, the operator's with the operator's, and none the operator did not write.
+      const english = (over: Record<string, string | undefined> = {}) => {
+        const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
+        const config = loadInvoicingConfig(loadBillingConfig(env), env);
+        return config.enabled && config.issuer === 'spine' ? config.direct.zeroVat.noteEn : 'not spine';
+      };
+      expect(english()).toBe('Exempt from VAT under art. 310 of the Romanian Fiscal Code');
+      expect(english({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA' })).toBeUndefined();
+      expect(english({ SPINE_INVOICING_VAT_NOTE: 'Scutit de TVA', SPINE_INVOICING_VAT_NOTE_EN: 'Exempt from VAT' })).toBe('Exempt from VAT');
     });
 
     it('are read whole, with the sealing key checked before the process starts', () => {
       expect(problemsWith({})).toBe('');
       const config = loadInvoicingConfig(loadBillingConfig(), process.env);
-      expect(config).toMatchObject({ enabled: true, issuer: 'efactura', efactura: true, direct: { mode: 'test', series: 'SPN', publicUrl: 'https://spine.test', zeroVat: { category: 'O' } } });
+      expect(config).toMatchObject({ enabled: true, issuer: 'spine', efactura: true, mail: true, direct: { mode: 'test', series: 'SPN', publicUrl: 'https://spine.test', zeroVat: { category: 'O' } } });
       expect(problemsWith({ SPINE_EFACTURA_KEY: Buffer.alloc(8).toString('base64') })).toContain('32 random bytes');
       expect(problemsWith({ SPINE_EFACTURA_REDIRECT_URI: 'http://spine.test/cb' })).toContain('https');
       expect(problemsWith({ SPINE_EFACTURA_MODE: 'live' })).toContain('test or prod');

@@ -80,6 +80,28 @@ describe('the core, saving to and loading from the vault', () => {
     second.lock();
   });
 
+  it('never says read-only records have unsaved changes, even when the vault stops answering (the access ended)', async () => {
+    const { store } = vault('profile-hhhhhhhh');
+    let gone = false;
+    const ending: ObjectStore = { ...store, list: since => (gone ? Promise.reject(Object.assign(new Error('not found'), { status: 404 })) : store.list(since)) };
+    const core = await startCore({ objects: ending, profileId: 'profile-hhhhhhhh' }, {}, { readOnly: true, theirs: true });
+    gone = true;
+    await core.flush().catch(() => undefined);
+    expect(await core.saveState()).toMatchObject({ unsaved: false, error: null });
+  });
+
+  it('writes nothing into empty records someone else keeps, so their owner is not told of a change nobody made (T-95)', async () => {
+    const { objects, store } = vault('profile-gggggggg');
+    const core = await startCore({ objects: store, profileId: 'profile-gggggggg' }, {}, { theirs: true });
+    await core.flush();
+    expect(objects.size).toBe(0);
+    expect((await core.inject({ method: 'GET', url: '/api/tags' })).json<unknown[]>()).toEqual([]);
+    // Nor the guide's marks, which a timeline makes as it shows its first steps.
+    expect((await core.inject({ method: 'POST', url: '/api/guide/checklist/shown' })).statusCode).toBe(200);
+    await core.flush();
+    expect(objects.size).toBe(0);
+  });
+
   it('gives a new vault the starter tags once, and a tag the person deleted does not come back', async () => {
     const { store } = vault('profile-cccccccc');
     const first = await startCore({ objects: store, profileId: 'profile-cccccccc' });

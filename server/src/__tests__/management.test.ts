@@ -140,6 +140,31 @@ describe('tests', () => {
     expect((await call('POST', '/api/measurements/rename', cookie, { from: 'ldl cholesterol', to: '  ' })).statusCode).toBe(400);
   });
 
+  it('that may be one are asked about on the list, unless they sit side by side in one document or were answered', async () => {
+    const questions = async () => ((await call('GET', '/api/measurements/questions')).json() as { questions: Array<{ id: string; a: string; b: string }> }).questions;
+    const pair = (q: { a: string; b: string }) => [q.a, q.b].sort().join('|');
+    await value('free t3', 'Free T3'); await value('ft3', 'FT3 (triiodotironină liberă)');
+    expect((await questions()).map(pair)).toContain('free t3|ft3');
+    // Side by side in one paper: two tests, never asked.
+    const both = await value('free triiodothyronine', 'Free triiodothyronine');
+    const page = (await getStore().pages.listForSourceFile(OWNER_ID, both.sourceFileId))[0].id;
+    await getStore().measurements.create(OWNER_ID, { id: uuidv4(), documentId: both.id, pageId: page, name: 'FT3', canonical: 'ft3', valueText: '3', valueNum: 3, unit: 'x', refLow: null, refHigh: null, flag: null, takenOn: '2026-01-01', sourceSnippet: null, bbox: null, confidence: 1 });
+    expect((await questions()).map(pair)).not.toContain('free triiodothyronine|ft3');
+    const asked = (await questions()).find(q => pair(q) === 'free t3|ft3')!;
+    expect((await call('POST', '/api/match-decisions', cookie, { id: asked.id, decision: 'different' })).statusCode).toBe(200);
+    expect((await questions()).map(pair)).not.toContain('free t3|ft3');
+    expect((await call('GET', '/api/measurements/questions', otherCookie)).json()).toEqual({ questions: [], apart: [] });
+  });
+
+  it('tells the list which tests sit on one paper in one unit, so it never asks about them by their names (the two halves of a pressure)', async () => {
+    const d = await value('blood pressure systolic', 'TA sistolică');
+    const page = (await getStore().pages.listForSourceFile(OWNER_ID, d.sourceFileId))[0].id;
+    const unit = (await getStore().measurements.listForDocument(OWNER_ID, d.id))[0].unit;
+    await getStore().measurements.create(OWNER_ID, { id: uuidv4(), documentId: d.id, pageId: page, name: 'TA diastolică', canonical: 'blood pressure diastolic', valueText: '72', valueNum: 72, unit, refLow: null, refHigh: null, flag: null, takenOn: '2026-01-01', sourceSnippet: null, bbox: null, confidence: 1 });
+    const apart = ((await call('GET', '/api/measurements/questions')).json() as { apart: Array<[string, string]> }).apart.map(p => [...p].sort().join('|'));
+    expect(apart).toContain('blood pressure diastolic|blood pressure systolic');
+  });
+
   it('are removed with their values, leaving the documents', async () => {
     const d = await value('to-remove', 'To remove');
     expect((await call('DELETE', '/api/measurements?name=To-Remove')).json()).toEqual({ removed: 1 });

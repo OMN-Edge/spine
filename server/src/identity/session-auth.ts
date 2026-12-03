@@ -20,6 +20,8 @@ export interface PendingLogin {
   failures: number;
   /** Set when the second step is a code mailed to the address (`SPINE_EMAIL_2FA`, email-code.ts): the keyed hash of it. An authenticator is checked instead when there is none. */
   emailCode?: string;
+  /** How many more codes this login has been mailed after the first (`/api/auth/login/resend-code`): a few, so a login is not a way to fill a mailbox. */
+  resends?: number;
 }
 
 export interface SessionData {

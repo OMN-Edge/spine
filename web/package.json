@@ -11,7 +11,12 @@
     "check:browser": "node browser-check/run.mjs",
     "check:webkit": "BROWSER=webkit node browser-check/run.mjs",
     "check:app": "node browser-check/app.mjs",
-    "screens": "node browser-check/screens.mjs"
+    "check:admin-ai": "node browser-check/admin-ai.mjs",
+    "check:buy-flow": "node browser-check/buy-flow.mjs",
+    "screens": "node browser-check/screens.mjs",
+    "screens:grouping": "node browser-check/grouping-card.mjs",
+    "check:erase": "node browser-check/erase-and-regroup.mjs",
+    "check:sort": "node browser-check/sort-check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.2.8",

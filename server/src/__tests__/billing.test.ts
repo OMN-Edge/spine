@@ -1,18 +1,26 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { CHAT_MESSAGE, PAGE, PLANS, TRANSLATED_PAGE, TRIAL_MONTHS } from 'spine-core/billing/plans.js';
+import { PAGE, PLANS, TRIAL_MONTHS } from 'spine-core/billing/plans.js';
+import { costKey, euroKey, tokenKey } from '../plans/cost.js';
 import { fairUseOf } from '../plans/fair-use.js';
+import { euroCeiling } from '../plans/ceiling.js';
+import { standingOf } from '../plans/seat.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID, TEST_PASSWORD } from './helpers/seed.js';
 import { billingOn, loadBillingConfig } from '../billing/config.js';
+import { confirmWaiting, resetConfirmations } from '../billing/confirm.js';
 import { createRelayGate } from '../plans/gate.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { loadPrices, resetCatalog } from '../billing/catalog.js';
+import { resetRenewals } from '../billing/renewal.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
-import { topupLeft } from '../plans/addons.js';
-import { REWARD_PAGES } from '../plans/invitations.js';
+import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
+import { REWARD_PAGES, rewardDue } from '../plans/invitations.js';
 import { loadConfig } from '../config.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
+import { withCatalog } from '../plans/products.js';
+import { setSale, PREMIUM_SALE, ESSENTIAL_SALE, FAMILY_SALE, TOPUP_SALE } from './helpers/catalog.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { logger } from 'spine-core/logger.js';
 
@@ -21,7 +29,6 @@ const SECRET = 'whsec_test_secret_for_the_webhook';
 const KEY = ['sk', 'test', 'billing'].join('_');
 const BILLING = {
   SPINE_BILLING: 'on', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: SECRET,
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
 };
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 /** What Stripe says about each price (in the lowest unit); the tests write no price into the code under test, so these are all there is. */
@@ -113,8 +120,11 @@ describe('plans and payment', () => {
   beforeAll(async () => {
     app = await buildTestApp();
     cookie = await loginSession(app);
+    await setSale();
   });
-  afterEach(() => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); });
+  // what is on sale is the catalog's, which outlives a test: Premium is the baseline and a test that sells more says so
+  afterEach(async () => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); resetRenewals(); await setSale(); });
+  const priced = async () => withCatalog(loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>);
 
   const get = (url: string, headers: Record<string, string> = { cookie }) => app.inject({ method: 'GET', url, headers });
   const hook = (body: string, signature = sign(body)) => app.inject({ method: 'POST', url: '/api/billing/webhook', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, payload: body });
@@ -131,11 +141,18 @@ describe('plans and payment', () => {
       expect(loadBillingConfig({})).toEqual({ enabled: false });
       expect(() => loadBillingConfig({ SPINE_BILLING: 'on' })).toThrow(/STRIPE_SECRET_KEY/);
       expect(() => loadBillingConfig({ ...BILLING, STRIPE_SECRET_KEY: 'not-a-key' })).toThrow(/STRIPE_SECRET_KEY must be/);
-      expect(loadBillingConfig(BILLING)).toMatchObject({ enabled: true, environment: 'sandbox', prices: { founding: 'pri_founding' } });
+      expect(loadBillingConfig(BILLING)).toMatchObject({ enabled: true, environment: 'sandbox' });
+    });
+
+    it('name no price: what is in the environment sells nothing, and an empty catalog has nothing on sale', async () => {
+      Object.assign(process.env, BILLING, { SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding' });
+      await setSale({});
+      expect((await priced()).prices).toEqual({ year: null, month: null, founding: null });
+      expect((await get('/api/pricing', {})).json()).toMatchObject({ enabled: true, on_sale: false, prices: null });
     });
 
     it('do not go with a private instance, which has no plans to buy', () => {
-      const base = { SESSION_SECRET: 'x'.repeat(40), ...BILLING };
+      const base = { SESSION_SECRET: 'x'.repeat(40), ...BILLING, SPINE_INVOICING_PROVIDER: 'billyou', BILLYOU_API_KEY: 'k', BILLYOU_SERIES_ID: 's1' };
       expect(() => loadConfig({ ...base, SPINE_INSTANCE: 'private' })).toThrow(/does not go with SPINE_INSTANCE=private/);
       expect(loadConfig(base).billing.enabled).toBe(true);
     });
@@ -177,7 +194,29 @@ describe('plans and payment', () => {
       const body = (await get('/api/pricing', {})).json();
       expect(body).toMatchObject({ enabled: true, prices: null });
       expect(JSON.stringify(body)).not.toMatch(/\d+\.\d\d/);
-      expect(await loadPrices(loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>)).toBeNull();
+      expect(await loadPrices(await priced())).toBeNull();
+    });
+
+    it('counts the three months of an account that waited for approval from the day it was approved', async () => {
+      on();
+      stripe();
+      const DAY = 86_400_000;
+      const asked = new Date(Date.now() - 100 * DAY).toISOString();
+      const approvedOn = new Date(Date.now() - 20 * DAY).toISOString();
+      const store = getAccountsStore();
+      // Two accounts asked for on the same day, a hundred days ago: one waited eighty of them, the other was never made to wait.
+      const waited = await createTestUser('waited@spine.test', { approved: false, createdAt: asked, password: TEST_PASSWORD });
+      const never = await createTestUser('never-waited@spine.test', { createdAt: asked });
+      expect(await store.users.approve(waited.id, approvedOn)).toBe(true);
+      expect((await store.users.findById(waited.id))?.approved_at).toBe(approvedOn);
+      expect((await store.users.findById(never.id))?.approved_at ?? null).toBeNull();
+      expect((await accountEntitlements(waited.id))?.plan).toBe('trial');
+      expect((await accountEntitlements(never.id))?.plan).toBe('free');
+      // The account page is told the same date: three months after the approval.
+      const body = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: await loginAs(app, 'waited@spine.test', TEST_PASSWORD) } })).json();
+      const end = new Date(approvedOn);
+      end.setUTCMonth(end.getUTCMonth() + TRIAL_MONTHS);
+      expect(body).toMatchObject({ plan: 'trial', trial_ends_at: end.toISOString() });
     });
 
     it('puts an account past its trial on the free plan, with the free plan’s limits', async () => {
@@ -189,6 +228,26 @@ describe('plans and payment', () => {
       expect(await vaultBytesFor(OWNER_ID)).toBeGreaterThan(1024 ** 3);
       const cookieOld = await loginAs(app, old.email, old.password);
       expect((await get('/api/billing', { cookie: cookieOld })).json()).toMatchObject({ plan: 'free', ai: { period: 'month', reading: { allowance: 3, monthly: 3 }, chat: { allowance: 0 }, translation: { allowance: 0 } }, shares: { limit: 1 }, features: { translation: false } });
+    });
+  });
+
+  describe('pages of a top-up left on the free plan', () => {
+    it('lift the limit on pages kept while any are left, are read once the month’s are used, and the limit holds again once they are used up', async () => {
+      on();
+      const gate = () => createRelayGate(() => getAccountsStore());
+      const old = await createTestUser('topped@spine.test', { createdAt: LONG_AGO });
+      const cookie = await loginAs(app, old.email, old.password);
+      const limits = async () => (await get('/api/billing', { cookie })).json().limits;
+      expect(await limits()).toMatchObject({ pages: 50, topup_left: 0 });
+      // Bought on a plan that has since ended: the pages are still the account's.
+      await getAccountsStore().usage.aiAdd(old.id, 'once:topup:granted', 100);
+      expect(await limits()).toMatchObject({ pages: null, topup_left: 100 });
+      const month = new Date().toISOString().slice(0, 7);
+      await getAccountsStore().usage.aiAdd(old.id, `${month}:pages`, 3); // the free plan's month is used
+      expect(await gate().admit(old.id, 'extraction')).toBeNull();
+      await getAccountsStore().usage.aiAdd(old.id, 'once:topup:used', 100);
+      expect(await limits()).toMatchObject({ pages: 50, topup_left: 0 });
+      expect(await gate().admit(old.id, 'extraction')).toMatchObject({ code: 'allowance_used' });
     });
   });
 
@@ -204,17 +263,46 @@ describe('plans and payment', () => {
       expect(await getAccountsStore().billing.get(OWNER_ID)).toBeNull();
     });
 
-    it('reward whoever invited an account the first time it has a plan, once, and not for a payment that is only a top-up', async () => {
+    it('reward whoever invited an account two weeks after it first has a plan, if it still has it, once, and not for a payment that is only a top-up', async () => {
       on();
+      const store = getAccountsStore();
       const inviter = await createTestUser('reward-inviter@spine.test', { createdAt: LONG_AGO });
       const buyer = await createTestUser('reward-buyer@spine.test', { createdAt: LONG_AGO });
-      await getAccountsStore().invitations.record(buyer.id, inviter.id, new Date().toISOString());
-      expect(await topupLeft(getAccountsStore(), inviter.id)).toBe(0);
+      await store.invitations.record(buyer.id, inviter.id, new Date().toISOString());
+      expect(await topupLeft(store, inviter.id)).toBe(0);
       await hook(eventBody('subscription.created', subscription(buyer.id, { id: 'sub_reward' })));
-      expect(await topupLeft(getAccountsStore(), inviter.id)).toBe(REWARD_PAGES);
+      // Not at once: a purchase can be withdrawn in its fourteen days (S-79).
+      expect(await topupLeft(store, inviter.id)).toBe(0);
+      // What the inviter is told meanwhile: the day it arrives, two weeks on, and nothing of who bought. The buyer, and anyone else, is told of none.
+      const waiting = async (u: { email: string; password: string }) => (await get('/api/billing', { cookie: await loginAs(app, u.email, u.password) })).json().invite;
+      const told = await waiting(inviter);
+      expect(told).toMatchObject({ rewarded: 0, reward_pages: REWARD_PAGES });
+      expect(told.on_the_way).toHaveLength(1);
+      expect(Math.abs(new Date(told.on_the_way[0]).getTime() - (Date.now() + 14 * 86_400_000))).toBeLessThan(60_000);
+      expect(JSON.stringify(told)).not.toContain(buyer.id);
+      expect((await waiting(buyer)).on_the_way).toEqual([]);
+      expect(await rewardDue(store, new Date(Date.now() + 13 * 86_400_000))).toBe(0);
+      expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(1);
+      expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
+      // Arrived: nothing is on the way any more, and the count is one.
+      expect(await waiting(inviter)).toMatchObject({ rewarded: 1, on_the_way: [] });
       // Told again, or renewed, there is nothing left to reward.
       await hook(eventBody('subscription.updated', subscription(buyer.id, { id: 'sub_reward' })));
-      expect(await topupLeft(getAccountsStore(), inviter.id)).toBe(REWARD_PAGES);
+      expect(await rewardDue(store, new Date(Date.now() + 30 * 86_400_000))).toBe(0);
+      expect(await topupLeft(store, inviter.id)).toBe(REWARD_PAGES);
+
+      // A purchase withdrawn in its fourteen days rewards nobody, and the link is gone.
+      const other = await createTestUser('reward-inviter-2@spine.test', { createdAt: LONG_AGO });
+      const withdrawn = await createTestUser('reward-withdrawn@spine.test', { createdAt: LONG_AGO });
+      await store.invitations.record(withdrawn.id, other.id, new Date().toISOString());
+      await hook(eventBody('subscription.created', subscription(withdrawn.id, { id: 'sub_reward_withdrawn' })));
+      expect((await waiting(other)).on_the_way).toHaveLength(1);
+      await hook(eventBody('subscription.canceled', subscription(null, { id: 'sub_reward_withdrawn', status: 'canceled', current_billing_period: null, scheduled_change: null })));
+      // A reward that will not come is not said to be on its way.
+      expect((await waiting(other)).on_the_way).toEqual([]);
+      expect(await rewardDue(store, new Date(Date.now() + 15 * 86_400_000))).toBe(0);
+      expect(await topupLeft(store, other.id)).toBe(0);
+      expect(await store.invitations.take(withdrawn.id, '1970-01-01T00:00:00.000Z')).toBeNull();
     });
 
     it('give the account the paid plan, and take the trial’s clock out of it', async () => {
@@ -331,6 +419,22 @@ describe('plans and payment', () => {
       expect((await getAccountsStore().billing.get(user.id))?.status).toBe('past_due');
     });
 
+    it('mail the account when its payment fails, when its plan is paused, and when it is back, once each', async () => {
+      on();
+      const sent: MailMessage[] = [];
+      resetMailer({ enabled: true, async send(m) { sent.push(m); } });
+      try {
+        const user = await createTestUser('payment-mail@spine.test', { createdAt: LONG_AGO, language: 'ro' });
+        const at = (n: number) => ({ occurred_at: `2026-03-0${n}T00:00:00Z` });
+        await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_mail', status: 'active' }), at(1)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'past_due' }), at(2)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'past_due' }), at(3)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'paused' }), at(4)));
+        await hook(eventBody('subscription.updated', subscription(user.id, { id: 'sub_mail', status: 'active' }), at(5)));
+        expect(sent.filter(m => m.to === user.email).map(m => m.subject)).toEqual(['Plata ta nu a trecut', 'Planul tău este în pauză', 'Planul tău a revenit']);
+      } finally { resetMailer(null); }
+    });
+
     it('ignore what Spine does not use, and an account that is gone', async () => {
       on();
       expect((await hook(eventBody('customer.updated', { id: 'ctm_9' }))).statusCode).toBe(200);
@@ -410,6 +514,113 @@ describe('plans and payment', () => {
       expect(res.json().code).toBe('already_subscribed');
     });
 
+    it('says what the next payment will be as the provider counts it, never the price list’s amount, and nothing for a plan that is ending', async () => {
+      on();
+      const user = await createTestUser('renews@spine.test');
+      const row = { user_id: user.id, provider: 'stripe' as const, customer_id: 'ctm_r', subscription_id: 'sub_r', interval: 'year' as const, plan: 'premium' as const, status: 'active', founding: true, current_period_end: new Date(Date.now() + 200 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z' };
+      await getAccountsStore().billing.put(row);
+      const headers = { cookie: await loginAs(app, user.email, user.password) };
+      // The subscription was bought at a price no longer on the list (2490, where the list says 2900 for the founding year).
+      const api = stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { json: { amount_due: 2490, currency: 'eur' } } : undefined));
+      const previews = () => api.calls.filter(c => c.url.endsWith('/v1/invoices/create_preview'));
+      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: row.current_period_end, renews_minor: 2490, currency: 'EUR' });
+      expect(previews()[0]!.form.get('subscription')).toBe('sub_r');
+      // Asked once for a subscription as it stands, and again when it changes.
+      await get('/api/billing', headers);
+      expect(previews()).toHaveLength(1);
+      await getAccountsStore().billing.put({ ...row, cancel_scheduled: true, updated_at: '2026-02-01T00:00:00.000Z' });
+      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ ends_at: row.current_period_end, renews_at: null, renews_minor: null, currency: null });
+      expect(previews()).toHaveLength(1);
+    });
+
+    it('names no sum where the provider cannot say what the next payment is', async () => {
+      on();
+      const user = await createTestUser('renews-unknown@spine.test');
+      await getAccountsStore().billing.put({ user_id: user.id, provider: 'stripe', customer_id: 'ctm_u', subscription_id: 'sub_u', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '2026-01-01T00:00:00.000Z' });
+      stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { status: 500, json: { error: { code: 'api_error' } } } : undefined));
+      const body = (await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json();
+      expect(body.subscription).toMatchObject({ renews_minor: null, currency: null });
+      expect(body.subscription.renews_at).toBeTruthy();
+    });
+
+    it('names no renewal day between a purchase and the provider’s word of the subscription: the end written for the meantime is not one, and the day said afterwards is the provider’s', async () => {
+      on();
+      const user = await createTestUser('just-paid@spine.test', { createdAt: LONG_AGO });
+      const headers = { cookie: await loginAs(app, user.email, user.password) };
+      stripe(CATALOG, call => (call.url.endsWith('/v1/invoices/create_preview') ? { json: { amount_due: 499, currency: 'eur' } } : undefined));
+      await hook(eventBody('transaction.completed', { id: 'txn_paid', subscription_id: 'sub_paid', customer_id: 'ctm_paid', custom_data: { user_id: user.id }, items: [{ price: { id: 'pri_month' } }] }));
+      const before = (await get('/api/billing', headers)).json();
+      // The plan is the account's at once; the row's end is three days ahead, which is no day a payment is due.
+      expect(before.plan).toBe('premium');
+      expect((await getAccountsStore().billing.get(user.id))?.current_period_end).toBeTruthy();
+      expect(before.subscription).toMatchObject({ status: 'active', renews_at: null, ends_at: null });
+      const ends = new Date(Date.now() + 30 * 86400e3).toISOString().slice(0, 19) + '.000Z';
+      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_paid', customer_id: 'ctm_paid', items: [{ price: { id: 'pri_month' } }], billing_cycle: { interval: 'month' }, current_billing_period: { ends_at: ends } })));
+      expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: ends, ends_at: null });
+    });
+
+    describe('when the provider’s message does not come', () => {
+      afterEach(() => resetConfirmations());
+      /** The subscription as Stripe's API answers for it. */
+      const held = (user: string, id: string, end: string, status = 'active') => ({ id, object: 'subscription', status, customer: 'ctm_w', metadata: { user_id: user }, cancel_at_period_end: false, items: { data: [{ price: { id: 'pri_month', recurring: { interval: 'month' } }, current_period_end: unix(end) }] } });
+      /** A row a purchase left `ago` milliseconds since, which no subscription message has replaced. */
+      const waiting = async (email: string, id: string, ago: number) => {
+        const user = await createTestUser(email, { createdAt: LONG_AGO });
+        await getAccountsStore().billing.put({ user_id: user.id, provider: 'stripe', customer_id: 'ctm_w', subscription_id: id, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() - ago + 3 * 86400e3).toISOString(), cancel_scheduled: false, updated_at: '1970-01-01T00:00:00.000Z' });
+        return user;
+      };
+      const asks = (api: ReturnType<typeof stripe>, id: string) => api.calls.filter(c => c.method === 'GET' && c.url.includes(`/v1/subscriptions/${id}`)).length;
+      const config = () => loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>;
+
+      it('asks the provider for the subscription when the plan is looked at half a minute after paying, and names the provider’s day', async () => {
+        on();
+        const ends = new Date(Date.now() + 31 * 86400e3).toISOString().slice(0, 19) + '.000Z';
+        let user = await waiting('waits-fresh@spine.test', 'sub_fresh', 5_000);
+        const api = stripe(CATALOG, call => (call.url.includes('/v1/subscriptions/') ? { json: held(user.id, call.url.includes('sub_fresh') ? 'sub_fresh' : 'sub_late', ends) } : undefined));
+        // A few seconds on, the message is on its way: nothing is asked.
+        expect((await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json().subscription.renews_at).toBeNull();
+        expect(asks(api, 'sub_fresh')).toBe(0);
+        // A minute on, it is asked for, once however often the page looks, and the day is the provider's.
+        user = await waiting('waits-late@spine.test', 'sub_late', 60_000);
+        const headers = { cookie: await loginAs(app, user.email, user.password) };
+        expect((await get('/api/billing', headers)).json().subscription).toMatchObject({ renews_at: ends, ends_at: null, status: 'active' });
+        await get('/api/billing', headers);
+        expect(asks(api, 'sub_late')).toBe(1);
+        // A message older than what was read, sent again by the provider, changes nothing.
+        await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_late', customer_id: 'ctm_w', items: [{ price: { id: 'pri_month' } }], billing_cycle: { interval: 'month' }, current_billing_period: { ends_at: new Date(Date.now() + 3 * 86400e3).toISOString() } }), { occurred_at: new Date(Date.now() - 50_000).toISOString() }));
+        expect((await getAccountsStore().billing.get(user.id))?.current_period_end).toBe(ends);
+      });
+
+      it('asks every hour for a purchase still waiting and a renewal not told of, and tells the operator once of a purchase unconfirmed after a day', async () => {
+        on();
+        const store = getAccountsStore();
+        const ends = new Date(Date.now() + 29 * 86400e3).toISOString().slice(0, 19) + '.000Z';
+        const bought = await waiting('hourly-bought@spine.test', 'sub_hb', 10 * 60_000);
+        const renewed = await createTestUser('hourly-renewed@spine.test', { createdAt: LONG_AGO });
+        await store.billing.put({ user_id: renewed.id, provider: 'stripe', customer_id: 'ctm_w', subscription_id: 'sub_hr', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() - 2 * 3600e3).toISOString(), cancel_scheduled: false, updated_at: new Date(Date.now() - 30 * 86400e3).toISOString() });
+        const lost = await waiting('hourly-lost@spine.test', 'sub_hl', 25 * 3600e3);
+        // One that is in order is not asked about.
+        const fine = await createTestUser('hourly-fine@spine.test', { createdAt: LONG_AGO });
+        await store.billing.put({ user_id: fine.id, provider: 'stripe', customer_id: 'ctm_w', subscription_id: 'sub_hf', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: ends, cancel_scheduled: false, updated_at: new Date().toISOString() });
+        const api = stripe(CATALOG, call => {
+          const id = /\/v1\/subscriptions\/([a-z_]+)/.exec(call.url)?.[1];
+          if (id === 'sub_hl') return { status: 500, json: { error: { code: 'api_error' } } };
+          return id ? { json: held(id === 'sub_hb' ? bought.id : renewed.id, id, ends) } : undefined;
+        });
+        expect(await confirmWaiting(store, config())).toBe(2);
+        expect((await store.billing.get(bought.id))?.current_period_end).toBe(ends);
+        expect((await store.billing.get(renewed.id))?.current_period_end).toBe(ends);
+        expect(asks(api, 'sub_hf')).toBe(0);
+        // The operator is told (`alertOperator`), and the mark says it was.
+        expect(await store.usage.aiUsed(lost.id, 'alerted:unconfirmed:sub_hl')).toBe(1);
+        // An hour later the lost one is asked again and not told of again.
+        resetConfirmations();
+        await confirmWaiting(store, config(), Date.now() + 3600e3);
+        expect(asks(api, 'sub_hl')).toBe(2);
+        expect(await store.usage.aiUsed(lost.id, 'alerted:unconfirmed:sub_hl')).toBe(1);
+      });
+    });
+
     it('opens the provider’s page for managing it, for an account that has paid', async () => {
       on();
       expect((await app.inject({ method: 'POST', url: '/api/billing/portal', headers: { cookie } })).statusCode).toBe(404);
@@ -456,6 +667,8 @@ describe('plans and payment', () => {
   describe('what the relay asks before and after a call', () => {
     const gate = () => createRelayGate(() => getAccountsStore());
     /** An account on a paid plan (granted by the operator): the plan whose questions and translation have no allowance. */
+    /** What the account's AI use may cost this month before the gate refuses it (`plans/ceiling.ts`), in millionths of a euro. */
+    const ceilingOf = async (id: string) => { const now = new Date(); const st = (await standingOf(getAccountsStore(), id, now))!; return (await euroCeiling(getAccountsStore(), st, id, fairUseOf(st.entitlements.plan), now)).account; };
     const paidAccount = async (email: string, plan: 'essential' | 'premium' | 'family' = 'premium') => {
       const user = await createTestUser(email, { createdAt: LONG_AGO });
       await getAccountsStore().billing.put({ user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
@@ -466,16 +679,22 @@ describe('plans and payment', () => {
       for (const task of ['extraction', 'translation', 'chat'] as const) expect(await gate().admit('no-such-account', task), task).toMatchObject({ status: 402, code: 'plan_required' });
     });
 
-    it('lets a trial run everything, and counts what a call cost', async () => {
+    it('lets a trial run everything, and counts what a call cost, in euros from the provider’s own count of tokens', async () => {
       const user = await createTestUser('gate-trial@spine.test');
       expect(await gate().admit(user.id, 'translation')).toBeNull();
-      await gate().settle(user.id, 'extraction', 10 * 1024);
-      expect(await getAccountsStore().usage.aiUsed(user.id, 'trial')).toBe(100 + 125 * 10);
+      const month = new Date().toISOString().slice(0, 7);
+      // The default price: 1.51 a million tokens in and 9.03 out. A page image is a thousand or two tokens, whatever its bytes: the count is the provider's, not a guess from the size.
+      await gate().settle(user.id, 'extraction', 10 * 1024, { usage: { inputTokens: 4000, outputTokens: 1000 }, model: 'gemini-3.5-flash' });
+      expect(await getAccountsStore().usage.aiUsed(user.id, costKey('reading', month))).toBe(Math.round(4000 * 1.51 + 1000 * 9.03));
+      expect(await getAccountsStore().usage.aiUsed(user.id, tokenKey('reading', month))).toBe(5000);
+      // With no count from the provider, the bytes are estimated as tokens (a quarter each).
+      await gate().settle(user.id, 'embed', 4000, { outBytes: 200 });
+      expect(await getAccountsStore().usage.aiUsed(user.id, tokenKey('reading', month))).toBe(5000 + 1000);
     });
 
     it('keeps the free plan to reading, up to its allowance', async () => {
       const user = await createTestUser('gate-free@spine.test', { createdAt: LONG_AGO });
-      for (const task of ['translation', 'chat', 'agent', 'linking', 'embed'] as const) expect(await gate().admit(user.id, task), task).toMatchObject({ status: 402, code: 'plan_required' });
+      for (const task of ['translation', 'titles', 'chat', 'agent', 'linking', 'embed'] as const) expect(await gate().admit(user.id, task), task).toMatchObject({ status: 402, code: 'plan_required' });
       expect(await gate().admit(user.id, 'extraction')).toBeNull();
       const month = new Date().toISOString().slice(0, 7);
       await getAccountsStore().usage.aiAdd(user.id, `${month}:pages`, 10);
@@ -489,7 +708,7 @@ describe('plans and payment', () => {
       await getAccountsStore().usage.aiAdd(user.id, 'trial:pages', 1);
       for (const task of ['page', 'extraction'] as const) expect(await gate().admit(user.id, task), task).toMatchObject({ code: 'allowance_used' });
       // What is not a page is not counted as one: summaries, links and embeddings are not stopped by the pages, and using what is kept is not stopped.
-      for (const task of ['embed', 'linking', 'continuation', 'grouping', 'stamps', 'translation', 'chat', 'agent'] as const) expect(await gate().admit(user.id, task), task).toBeNull();
+      for (const task of ['embed', 'linking', 'continuation', 'grouping', 'summary', 'stamps', 'translation', 'chat', 'agent'] as const) expect(await gate().admit(user.id, task), task).toBeNull();
     });
 
     it('stops the next question at the trial’s 50 and the next translation at its 30, and tells the account page, with no hidden ceiling in the way', async () => {
@@ -507,6 +726,10 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'agent', { work: 'question-trial-0002' })).toMatchObject({ status: 402, code: 'allowance_used' });
       expect(await gate().admit(user.id, 'chat')).toMatchObject({ code: 'allowance_used' });
       expect(await gate().admit(user.id, 'translation', { work: 'translation-trial-2', pages: 1 })).toMatchObject({ status: 402, code: 'allowance_used' });
+      // A list's titles and summaries are not translated pages: let in past the 30, and counted in euros only.
+      expect(await gate().admit(user.id, 'titles', { work: 'titles-trial-1', pages: 12 })).toBeNull();
+      await gate().settle(user.id, 'titles', 2048, { work: 'titles-trial-1', pages: 12 });
+      expect(await store.usage.aiUsed(user.id, 'trial:translated')).toBe(30);
       // A share's translation is the owner's, so it stops too; what is not a question or a translation does not.
       await store.shared.put(user.id, { id: 'share-trial-totals', expiresAt: '2999-01-01T00:00:00.000Z', requireApproval: false, size: 1, blobs: 0, blobBytes: 0 }, LONG_AGO);
       expect(await gate().admit('share:share-trial-totals', 'translation')).toMatchObject({ code: 'allowance_used' });
@@ -514,37 +737,99 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'embed')).toBeNull();
     });
 
-    it('lets Essential ask questions and not translate, and counts its pages five a month', async () => {
+    it('lets Essential ask questions and translate its lists but not a document, and counts its pages ten a month', async () => {
       const user = await paidAccount('gate-essential@spine.test', 'essential');
       expect(await gate().admit(user.id, 'agent', { work: 'question-ess-0001' })).toBeNull();
       expect(await gate().admit(user.id, 'linking')).toBeNull();
       expect(await gate().admit(user.id, 'translation')).toMatchObject({ status: 402, code: 'plan_required' });
-      await getAccountsStore().usage.aiAdd(user.id, `${new Date().toISOString().slice(0, 7)}:pages`, 5 * 3);
+      // Its lists are in the reader's language: the titles and summaries, not a whole document.
+      expect(await gate().admit(user.id, 'titles', { work: 'titles-ess-0001', pages: 3 })).toBeNull();
+      await getAccountsStore().usage.aiAdd(user.id, `${new Date().toISOString().slice(0, 7)}:pages`, PLANS.essential.allowance.pages * 3);
       // Its yearly plan gives 150 pages once, used after the month's with nothing to tick.
       expect(await gate().admit(user.id, 'extraction')).toBeNull();
       await getAccountsStore().usage.aiAdd(user.id, 'once:import', PLANS.essential.allowance.import);
       expect(await gate().admit(user.id, 'extraction')).toMatchObject({ code: 'allowance_used' });
     });
 
-    it('holds reading to twice what the plan lets be added this month, the import released this month inside it', async () => {
+    it('charges a page once for an upload, however many times it is read again: a scan read as an image and then as text, a file started over; a read asked for again is charged', async () => {
+      const user = await paidAccount('gate-once@spine.test');
+      const month = new Date().toISOString().slice(0, 7);
+      const store = getAccountsStore();
+      const pages = () => store.usage.aiUsed(user.id, `${month}:pages`);
+      // A scan of two pages: each read as an image, then the document's text read for its details. Two pages in all, not four.
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0001', pages: [1] } });
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0001', pages: [2] } });
+      await gate().settle(user.id, 'extraction', 9000, { pages: 2, reads: { upload: 'upload-0001', pages: [1, 2] } });
+      expect(await pages()).toBe(2);
+      // The tab was ended and the file started over: the same pages again add nothing, though the model was asked again.
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0001', pages: [1] } });
+      await gate().settle(user.id, 'extraction', 9000, { pages: 2, reads: { upload: 'upload-0001', pages: [1, 2] } });
+      expect(await pages()).toBe(2);
+      // Another upload of the file, or a read the owner asked for again (a new key): charged.
+      await gate().settle(user.id, 'page', 0, { reads: { upload: 'upload-0002', pages: [1] } });
+      await gate().settle(user.id, 'extraction', 9000, { pages: 2, reads: { upload: 'upload-0001-rm1abc', pages: [1, 2] } });
+      expect(await pages()).toBe(2 + 1 + 2);
+      // A document of three pages, one of them already charged: two are added. A call that names no pages is counted by its size, as it was.
+      await gate().settle(user.id, 'extraction', 0, { reads: { upload: 'upload-0002', pages: [1, 2, 3] } });
+      expect(await pages()).toBe(5 + 2);
+      await gate().settle(user.id, 'extraction', 9001);
+      expect(await pages()).toBe(7 + 4);
+    });
+
+    it('charges a call that failed after the provider worked on it what it cost, and no page (S-73)', async () => {
+      const user = await paidAccount('gate-failed@spine.test');
+      const month = new Date().toISOString().slice(0, 7);
+      const store = getAccountsStore();
+      await gate().settle(user.id, 'extraction', 9000, { failed: true, usage: { inputTokens: 200_000, outputTokens: 256 }, reads: { upload: 'upload-0009', pages: [1] } });
+      expect(await store.usage.aiUsed(user.id, `${month}:pages`)).toBe(0);
+      expect(await store.usage.aiUsed(user.id, euroKey(month))).toBeGreaterThan(0);
+      // The page was not charged, so a later read of it that succeeds is.
+      await gate().settle(user.id, 'extraction', 9000, { reads: { upload: 'upload-0009', pages: [1] } });
+      expect(await store.usage.aiUsed(user.id, `${month}:pages`)).toBe(1);
+    });
+
+    it('lets a read of pages already charged through when the plan’s pages are used up, and turns away one that adds a page', async () => {
+      const store = getAccountsStore();
+      const free = await createTestUser('gate-once-free@spine.test', { createdAt: LONG_AGO });
+      await gate().settle(free.id, 'extraction', 0, { reads: { upload: 'upload-0003', pages: [1, 2, 3] } });
+      expect(await store.usage.aiUsed(free.id, `${new Date().toISOString().slice(0, 7)}:pages`)).toBe(3);
+      // The three pages of the plan are used. The same upload started over is let through; another upload, one more page of it, and a call that names none are not.
+      expect(await gate().admit(free.id, 'extraction', { reads: { upload: 'upload-0003', pages: [1, 2, 3] } })).toBeNull();
+      expect(await gate().admit(free.id, 'page', { reads: { upload: 'upload-0003', pages: [2] } })).toBeNull();
+      expect(await gate().admit(free.id, 'extraction', { reads: { upload: 'upload-0003', pages: [3, 4] } })).toMatchObject({ code: 'allowance_used' });
+      expect(await gate().admit(free.id, 'extraction', { reads: { upload: 'upload-0004', pages: [1] } })).toMatchObject({ code: 'allowance_used' });
+      expect(await gate().admit(free.id, 'extraction')).toMatchObject({ code: 'allowance_used' });
+    });
+
+    it('holds an account to one ceiling in euros of what its AI use cost this month, whatever it was spent on, and the plans each have their own', async () => {
       const store = getAccountsStore();
       const month = new Date().toISOString().slice(0, 7);
-      // Essential, yearly: five pages and the whole import of 150, so twice 155 pages; the import is not blocked by a ceiling made of the month's five.
-      const essential = await paidAccount('gate-reading-ess@spine.test', 'essential');
-      await store.usage.aiAdd(essential.id, month, 154 * PAGE);
-      expect(await gate().admit(essential.id, 'extraction', { pages: 1 })).toBeNull();
-      await store.usage.aiAdd(essential.id, month, 156 * PAGE);
+      const euros = (n: number) => Math.round(n * 1e6);
+      // Premium: its base and its pages. Spent on reading, it stops reading, questions and translation alike, in the same neutral words with no number.
+      const premium = await paidAccount('gate-euros-premium@spine.test');
+      await store.usage.aiAdd(premium.id, euroKey(month), (await ceilingOf(premium.id)) - euros(0.5));
+      for (const task of ['extraction', 'chat', 'agent', 'translation'] as const) expect(await gate().admit(premium.id, task)).toBeNull();
+      await store.usage.aiAdd(premium.id, euroKey(month), euros(0.5));
+      for (const task of ['extraction', 'embed', 'chat', 'agent', 'translation'] as const) expect(await gate().admit(premium.id, task)).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
+      // Essential, the trial and the free plan each have their own.
+      const essential = await paidAccount('gate-euros-ess@spine.test', 'essential');
+      await store.usage.aiAdd(essential.id, euroKey(month), await ceilingOf(essential.id));
       expect(await gate().admit(essential.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'fair_use' });
-      // The trial: twice its 100 pages in all.
-      const trial = await createTestUser('gate-reading-trial@spine.test');
-      await store.usage.aiAdd(trial.id, 'trial', 199 * PAGE);
+      const trial = await createTestUser('gate-euros-trial@spine.test');
+      await store.usage.aiAdd(trial.id, euroKey(month), (await ceilingOf(trial.id)) - euros(0.01));
       expect(await gate().admit(trial.id, 'embed')).toBeNull();
-      await store.usage.aiAdd(trial.id, 'trial', PAGE);
+      await store.usage.aiAdd(trial.id, euroKey(month), euros(0.01));
       expect(await gate().admit(trial.id, 'embed')).toMatchObject({ code: 'fair_use' });
-      // Free: twice its three pages.
-      const free = await createTestUser('gate-reading-free@spine.test', { createdAt: LONG_AGO });
-      await store.usage.aiAdd(free.id, month, 6 * PAGE);
+      const free = await createTestUser('gate-euros-free@spine.test', { createdAt: LONG_AGO });
+      await store.usage.aiAdd(free.id, euroKey(month), await ceilingOf(free.id));
+      // The estimates the months before were kept as (by the size of a request: a page image counted a hundred times too many tokens) do not count towards it.
+      const old = await paidAccount('gate-euros-old@spine.test');
+      await store.usage.aiAdd(old.id, costKey('reading', month), euros(500));
+      expect(await gate().admit(old.id, 'extraction', { pages: 1 })).toBeNull();
       expect(await gate().admit(free.id, 'continuation')).toMatchObject({ code: 'fair_use' });
+      // The next month starts again.
+      const later = new Date(); later.setUTCDate(15); later.setUTCMonth(later.getUTCMonth() + 1);
+      expect(await createRelayGate(() => store, () => later).admit(premium.id, 'extraction', { pages: 1 })).toBeNull();
     });
 
     it('counts what is read, asked and translated apart, and what is not a page is not counted as one', async () => {
@@ -562,26 +847,13 @@ describe('plans and payment', () => {
       // With no word from the device, the pages are guessed from the size of the text, at least one.
       await gate_.settle(user.id, 'extraction', 9001);
       expect(await store.usage.aiUsed(user.id, `${month}:pages`)).toBe(4 + 4);
-      // Each kind of call is also counted in the cost ceiling of its own kind.
-      expect(await store.usage.aiUsed(user.id, month)).toBeGreaterThan(0);
+      // What each kind of call cost is kept by the kind of work, in millionths of a euro.
+      expect(await store.usage.aiUsed(user.id, costKey('reading', month))).toBeGreaterThan(0);
       await gate_.settle(user.id, 'agent', 8 * 1024);
-      expect(await store.usage.aiUsed(user.id, `${month}:chat`)).toBe(256);
+      expect(await store.usage.aiUsed(user.id, costKey('chat', month))).toBeGreaterThan(0);
       await gate_.settle(user.id, 'translation', 2048);
-      expect(await store.usage.aiUsed(user.id, `${month}:translation`)).toBe(330);
-    });
-
-    it('stops a kind of work only at the ceiling no use of an archive reaches, and says so neutrally, with no number', async () => {
-      const user = await paidAccount('gate-ceiling@spine.test');
-      const month = new Date().toISOString().slice(0, 7);
-      const store = getAccountsStore();
-      await store.usage.aiAdd(user.id, `${month}:chat`, fairUseOf('premium').monthly.messages * CHAT_MESSAGE);
-      expect(await gate().admit(user.id, 'chat')).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
-      expect(await gate().admit(user.id, 'agent')).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
-      expect(await gate().admit(user.id, 'extraction')).toBeNull();
-      expect(await gate().admit(user.id, 'translation')).toBeNull();
-      await store.usage.aiAdd(user.id, `${month}:translation`, fairUseOf('premium').monthly.translatedPages * TRANSLATED_PAGE);
-      expect(await gate().admit(user.id, 'translation')).toMatchObject({ code: 'fair_use', error: 'This account has reached its fair-use limit, contact support' });
-      expect(await gate().admit(user.id, 'extraction')).toBeNull();
+      expect(await store.usage.aiUsed(user.id, costKey('translation', month))).toBeGreaterThan(0);
+      expect(await store.usage.aiUsed(user.id, tokenKey('chat', month))).toBeGreaterThan(0);
     });
 
     it('counts a chat question once however many calls it takes, and never refuses a question for want of an allowance', async () => {
@@ -613,10 +885,10 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'translation', { work: 'translation-cccc-3', pages: 400 })).toBeNull();
     });
 
-    it('holds a device that never tells the truth about what it sends to the cost ceiling behind the counts', async () => {
+    it('holds a device that never tells the truth about what it sends to the ceiling in euros behind the counts', async () => {
       const user = await paidAccount('gate-backstop@spine.test');
       const month = new Date().toISOString().slice(0, 7);
-      await getAccountsStore().usage.aiAdd(user.id, `${month}:chat`, fairUseOf('premium').monthly.messages * CHAT_MESSAGE);
+      await getAccountsStore().usage.aiAdd(user.id, euroKey(month), await ceilingOf(user.id));
       expect(await gate().admit(user.id, 'agent', { work: 'question-cccc-0003' })).toMatchObject({ code: 'fair_use' });
     });
 
@@ -725,24 +997,25 @@ describe('plans and payment', () => {
   });
 
   describe('the Essential plan', () => {
-    const ESSENTIAL = { SPINE_STRIPE_PRICE_ESSENTIAL_YEAR: 'pri_essential_year', SPINE_STRIPE_PRICE_ESSENTIAL_MONTH: 'pri_essential_month' };
 
-    it('is sold only when both its prices are named', () => {
-      expect(loadBillingConfig(BILLING)).toMatchObject({ essential: null });
-      expect(loadBillingConfig({ ...BILLING, ...ESSENTIAL })).toMatchObject({ essential: { year: 'pri_essential_year', month: 'pri_essential_month' } });
-      expect(() => loadBillingConfig({ ...BILLING, SPINE_STRIPE_PRICE_ESSENTIAL_MONTH: 'pri_essential_month' })).toThrow(/both SPINE_STRIPE_PRICE_ESSENTIAL_YEAR and SPINE_STRIPE_PRICE_ESSENTIAL_MONTH/);
+    it('is sold only when the catalog has both its prices on sale', async () => {
+      expect(await priced()).toMatchObject({ essential: null });
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
+      expect(await priced()).toMatchObject({ essential: { year: 'pri_essential_year', month: 'pri_essential_month' } });
+      await setSale();
+      expect(await priced()).toMatchObject({ essential: null });
     });
 
     it('is shown at the amounts Stripe gives, a yearly one and a monthly one', async () => {
       on();
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       stripe();
       expect((await get('/api/pricing', {})).json()).toMatchObject({ essential: true, prices: { essential: { year: 24.9, month: 2.49 } } });
     });
 
     it('is refused a price that is not a yearly and a monthly one, or in another currency', async () => {
       on();
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       stripe({ ...CATALOG, pri_essential_month: { amount: '249', interval: 'year' } });
       expect((await get('/api/pricing', {})).json().prices).toBeNull();
       resetCatalog();
@@ -758,7 +1031,7 @@ describe('plans and payment', () => {
         return reply({ active: true, unit_amount: Number(price.amount), currency: 'eur', recurring: price.interval ? { interval: price.interval } : null });
       });
       vi.stubGlobal('fetch', fetchMock);
-      const config = loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>;
+      const config = await priced();
       await Promise.all(Array.from({ length: 30 }, () => loadPrices(config)));
       // The three prices of Premium and its founding place, once, not thirty times.
       expect(fetchMock.mock.calls.length).toBe(3);
@@ -767,7 +1040,7 @@ describe('plans and payment', () => {
     it('keeps the last prices it had while Stripe is out, and asks again after a while', async () => {
       on();
       stripe();
-      const config = loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>;
+      const config = await priced();
       const first = await loadPrices(config, 1_000_000);
       expect(first).toMatchObject({ premium: { year: 49 } });
       vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
@@ -786,14 +1059,14 @@ describe('plans and payment', () => {
       // From an address of its own: the checkout is limited to ten a minute for each, and the other tests of this file use up the test client's.
       const ask = (interval: string) => app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: who }, remoteAddress: '10.9.9.9', payload: { plan: 'essential', interval } });
       expect((await ask('year')).statusCode).toBe(400);
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       expect((await ask('month')).statusCode).toBe(200);
       expect(api.checkouts().map(f => f.get('line_items[0][price]'))).toEqual(['pri_essential_month']);
     });
 
     it('is the plan a subscription to its prices gives', async () => {
       on();
-      Object.assign(process.env, ESSENTIAL);
+      await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       const user = await createTestUser('essential-payer@spine.test', { createdAt: LONG_AGO });
       const res = await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_ess', items: [{ price: { id: 'pri_essential_month' } }], billing_cycle: { interval: 'month' } })));
       expect(res.statusCode).toBe(200);
@@ -803,7 +1076,6 @@ describe('plans and payment', () => {
   });
 
   describe('what is bought once', () => {
-    const ADDONS = { SPINE_STRIPE_PRICE_TOPUP_PAGES: 'pri_topup' };
     // A completed checkout's line items are asked of Stripe.
     beforeEach(() => { stripe(); });
     const gate = () => createRelayGate(() => getAccountsStore());
@@ -822,7 +1094,7 @@ describe('plans and payment', () => {
       const free = await granted('addon-view-free@spine.test', null);
       const who = await loginAs(app, free.email, free.password);
       expect((await get('/api/billing', { cookie: who })).json().addons).toMatchObject({ page_topup: { buyable: false } });
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       resetCatalog();
       const view = (await get('/api/billing', { cookie: who })).json();
       expect(view.addons).toMatchObject({ page_topup: { buyable: false, pages_left: 0 } });
@@ -834,7 +1106,7 @@ describe('plans and payment', () => {
 
     it('opens a checkout for the top-up only for the plans that add by the month, and only where it is sold', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const api = stripe();
       const free = await granted('addon-buy-free@spine.test', null);
       const premium = await granted('addon-buy-premium@spine.test', 'premium');
@@ -843,22 +1115,22 @@ describe('plans and payment', () => {
       expect((await ask(premium, 'page_topup', '10.9.9.21')).statusCode).toBe(200);
       expect((await ask(premium, 'translation_pack', '10.9.9.21')).statusCode).toBe(400);
       expect(api.checkouts().map(f => [f.get('line_items[0][price]'), f.get('metadata[addon]')])).toEqual([['pri_topup', 'page_topup']]);
-      Object.assign(process.env, { SPINE_STRIPE_PRICE_TOPUP_PAGES: '' });
+      await setSale();
       expect((await ask(premium, 'page_topup', '10.9.9.22')).statusCode).toBe(400);
     });
 
     it('applies a purchase once even when Stripe tells of it twice at the same moment', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const user = await granted('addon-race@spine.test', 'premium');
       const answers = await Promise.all([bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race'), bought(user.id, 'pri_topup', 'txn_race')]);
       expect(answers.map(r => r.statusCode)).toEqual([200, 200, 200]);
-      expect(await topupLeft(store(), user.id)).toBe(250);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 
-    it('adds 250 pages once the month’s are used, and they last past the month', async () => {
+    it('adds 100 pages once the month’s are used, and they last past the month', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       const user = await granted('addon-topup@spine.test', 'essential');
       const month = new Date().toISOString().slice(0, 7);
       await store().usage.aiAdd(user.id, `${month}:pages`, 15);
@@ -867,21 +1139,21 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
       await bought(user.id, 'pri_topup', 'txn_topup_1');
       await bought(user.id, 'pri_topup', 'txn_topup_1');
-      expect(await topupLeft(store(), user.id)).toBe(250);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toBeNull();
       await gate().settle(user.id, 'extraction', 4096, { pages: 10 });
-      expect(await topupLeft(store(), user.id)).toBe(240);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES - 10);
       expect(await store().usage.aiUsed(user.id, `${month}:pages`)).toBe(15);
-      await gate().settle(user.id, 'extraction', 4096, { pages: 240 });
+      await gate().settle(user.id, 'extraction', 4096, { pages: TOPUP_PAGES - 10 });
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
       // A new month has its own pages again, and what the top-up left is still there for after them.
       await bought(user.id, 'pri_topup', 'txn_topup_2');
-      expect(await topupLeft(store(), user.id)).toBe(250);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 
     it('is applied to the account the payment names, never to one that is gone or unnamed', async () => {
       on();
-      Object.assign(process.env, ADDONS);
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
       expect((await bought('no-such-account', 'pri_topup', 'txn_nobody')).statusCode).toBe(200);
       const body = eventBody('transaction.completed', { id: 'txn_unnamed', status: 'completed', items: [{ price: { id: 'pri_topup' } }] });
       expect((await hook(body)).statusCode).toBe(200);
@@ -889,12 +1161,13 @@ describe('plans and payment', () => {
   });
 
   describe('the family plan', () => {
-    const FAMILY = { SPINE_STRIPE_PRICE_FAMILY_YEAR: 'pri_family_year', SPINE_STRIPE_PRICE_FAMILY_MONTH: 'pri_family_month' };
 
-    it('is sold only when both its prices are named', () => {
-      expect(loadBillingConfig(BILLING)).toMatchObject({ family: null });
-      expect(loadBillingConfig({ ...BILLING, ...FAMILY })).toMatchObject({ family: { year: 'pri_family_year', month: 'pri_family_month' } });
-      expect(() => loadBillingConfig({ ...BILLING, SPINE_STRIPE_PRICE_FAMILY_YEAR: 'pri_family_year' })).toThrow(/both SPINE_STRIPE_PRICE_FAMILY_YEAR and SPINE_STRIPE_PRICE_FAMILY_MONTH/);
+    it('is sold only when the catalog has both its prices on sale', async () => {
+      expect(await priced()).toMatchObject({ family: null });
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
+      expect(await priced()).toMatchObject({ family: { year: 'pri_family_year', month: 'pri_family_month' } });
+      await setSale();
+      expect(await priced()).toMatchObject({ family: null });
     });
 
     it('is offered on the pricing page and the account page only where it is sold', async () => {
@@ -902,7 +1175,7 @@ describe('plans and payment', () => {
       stripe();
       expect((await get('/api/pricing', {})).json()).toMatchObject({ family: false });
       expect((await get('/api/pricing', {})).json().prices.family).toBeUndefined();
-      Object.assign(process.env, FAMILY);
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       resetCatalog();
       expect((await get('/api/pricing', {})).json()).toMatchObject({ family: true, prices: { family: { year: 89, month: 8.99 } } });
       expect((await get('/api/billing')).json()).toMatchObject({ family: true, people: { limit: 6 } });
@@ -917,7 +1190,7 @@ describe('plans and payment', () => {
       const refused = await ask('family', 'year');
       expect(refused.statusCode).toBe(400);
       expect(refused.json().code).toBe('plan_not_offered');
-      Object.assign(process.env, FAMILY);
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       expect((await ask('family', 'year')).statusCode).toBe(200);
       expect((await ask('family', 'month')).statusCode).toBe(200);
       expect(api.checkouts().map(f => f.get('line_items[0][price]'))).toEqual(['pri_family_year', 'pri_family_month']);
@@ -925,7 +1198,7 @@ describe('plans and payment', () => {
 
     it('is the plan a subscription to its prices gives, with six people and others let in', async () => {
       on();
-      Object.assign(process.env, FAMILY);
+      await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       const user = await createTestUser('family-payer@spine.test', { createdAt: LONG_AGO });
       expect((await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_family', items: [{ price: { id: 'pri_family_year' } }] })))).statusCode).toBe(200);
       expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ plan: 'family', founding: false });

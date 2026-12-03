@@ -3,7 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { meterKey } from 'spine-core/billing/plans.js';
 import { standingOf } from '../plans/seat.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 
 /** The subscriptions on the admin page (an administrator's list), and what a withdrawal request shows of the use made since the purchase. */
 const ADMIN = 'admin-subscriptions@spine.test';
@@ -14,9 +14,10 @@ describe('the subscriptions and the use shown with a withdrawal', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   const store = () => getAccountsStore();
   beforeAll(async () => {
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, MARKETING]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), secondStep: false } });
     await createTestUser(ADMIN);
     await createTestUser(MARKETING);
+    await giveJob(MARKETING, { marketing: 'look' }, false);
   });
   afterAll(async () => { await app.close(); });
   const as = (email: string) => loginAs(app, email, TEST_PASSWORD);
@@ -33,10 +34,10 @@ describe('the subscriptions and the use shown with a withdrawal', () => {
   it('says to each account whether it has a place on the operator’s page, so the account page can offer a way there to the ones that do', async () => {
     const role = async (cookie?: string) => (await app.inject({ method: 'GET', url: '/api/admin/role', headers: cookie ? { cookie } : {} }));
     expect((await role()).statusCode).toBe(401);
-    expect((await role(await as(ADMIN))).json()).toEqual({ role: 'admin' });
-    expect((await role(await as(MARKETING))).json()).toEqual({ role: 'reader' });
+    expect((await role(await as(ADMIN))).json()).toMatchObject({ role: 'admin', jobs: { admin: true } });
+    expect((await role(await as(MARKETING))).json()).toMatchObject({ role: 'staff', jobs: { admin: false, support: false, billing: 'off', marketing: 'look' } });
     await createTestUser('plain-account@spine.test');
-    expect((await role(await as('plain-account@spine.test'))).json()).toEqual({ role: null });
+    expect((await role(await as('plain-account@spine.test'))).json()).toMatchObject({ role: null });
   });
 
   it('lists what each account pays for, to an administrator only', async () => {

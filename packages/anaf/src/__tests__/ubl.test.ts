@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildUbl, digitsOf, money, routeOf, totalsOf, UblError, type UblDocument } from '../ubl.js';
-import { netLines } from '../issuer.js';
+import { netLines, partLines } from '../issuer.js';
 
 /** The e-Factura XML (`ubl.ts`): what ANAF's rules ask of it, and that the files are valid UBL against the OASIS schemas the repository keeps. */
 const SELLER = { name: 'Omni Edge SRL', tradeName: 'Spine', cif: '12345678', registerNo: 'J40/1234/2020', street: 'Str. Exemplului 1', city: 'Sector 1', county: 'B', sector: '1', postalCode: '010101', email: 'billing@spine.test' };
@@ -130,13 +130,80 @@ describe('the invoice as e-Factura takes it', () => {
     expect(t.groups).toHaveLength(1);
   });
 
+  it('takes the VAT out of what the buyer paid once the seller is registered, and adds none on top: 19,99 at 21% is 16,52 and 3,47, and the buyer still pays 19,99', () => {
+    const lines = netLines([{ name: 'Spine page top-up', amountMinor: 1999, quantity: 1, vatPercent: 21 }]);
+    expect(lines).toEqual([{ name: 'Spine page top-up', quantity: 1, netMinor: 1652, vatPercent: 21 }]);
+    expect(totalsOf({ lines, zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 1652, vatMinor: 347, grossMinor: 1999 });
+    // Not registered: nothing is taken out, and the total is what was paid.
+    expect(totalsOf({ lines: netLines([{ name: 'Spine page top-up', amountMinor: 1999, quantity: 1, vatPercent: 0 }]), zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 1999, vatMinor: 0, grossMinor: 1999 });
+    // The VAT of a total is the rate of the net, rounded (BR-CO-17), so for a few prices no net and VAT add up to exactly what was paid: the invoice is a cent off, never more (Premium, 49,00 a
+    // year at 21%, is 40,50 and 8,51, 49,01). Every price of the catalog, at the rates a buyer can be charged, is within a cent.
+    for (const paid of [249, 899, 1999, 2490, 3900, 4900, 8900]) {
+      for (const percent of [19, 21, 25.5]) {
+        const t = totalsOf({ lines: netLines([{ name: 'x', amountMinor: paid, quantity: 1, vatPercent: percent }]), zeroVat: { category: 'O' } });
+        expect(t.netMinor + t.vatMinor).toBe(t.grossMinor);
+        expect(Math.abs(t.grossMinor - paid)).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(totalsOf({ lines: netLines([{ name: 'Premium, yearly', amountMinor: 4900, quantity: 1, vatPercent: 21 }]), zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 4050, vatMinor: 851, grossMinor: 4901 });
+  });
+
+  it('shows a discount apart from the price: the line at its list price, the discount as the line’s allowance with what names it, and every total as it was (BG-27, BR-41, BR-42)', () => {
+    const paid = { name: 'Spine Premium', amountMinor: 3120, quantity: 1, discount: { amountMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28T20:38:01.000Z', to: '2027-11-28T20:38:01.000Z' } };
+    // Not registered for VAT: the amounts are the buyer's own. The period is the days in Romania (20:38 in winter is the same day there; 22:30 is the next).
+    const lines = netLines([{ ...paid, vatPercent: 0 }]);
+    expect(lines).toEqual([{ name: 'Spine Premium', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' } }]);
+    expect(netLines([{ ...paid, vatPercent: 0, period: { from: '2026-11-28T22:30:00.000Z', to: '2027-11-28T22:30:00.000Z' } }])[0]!.period).toEqual({ from: '2026-11-29', to: '2027-11-29' });
+    const xml = buildUbl(draft({ lines }));
+    expect(xml).toContain('<cbc:LineExtensionAmount currencyID="RON">31.20</cbc:LineExtensionAmount><cac:InvoicePeriod><cbc:StartDate>2026-11-28</cbc:StartDate><cbc:EndDate>2027-11-28</cbc:EndDate></cac:InvoicePeriod>');
+    expect(xml).toContain('<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Reducere cod SPRING20 (20%)</cbc:AllowanceChargeReason><cbc:Amount currencyID="RON">7.80</cbc:Amount></cac:AllowanceCharge>');
+    expect(xml).toContain('<cbc:PriceAmount currencyID="RON">39</cbc:PriceAmount>');
+    expect(totalsOf({ lines, zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 3120, vatMinor: 0, grossMinor: 3120 });
+    // Registered: the discount is without VAT like the line, the two adding to the list price's net (32,23 = 25,79 + 6,44), and the VAT is of what was charged.
+    const taxed = netLines([{ ...paid, vatPercent: 21 }]);
+    expect(taxed[0]).toMatchObject({ netMinor: 2579, discount: { netMinor: 644 } });
+    expect(totalsOf({ lines: taxed, zeroVat: { category: 'O' } })).toMatchObject({ netMinor: 2579, vatMinor: 542, grossMinor: 3121 });
+    // A discount with no code or percent is still named, and one of nought is none.
+    expect(buildUbl(draft({ lines: netLines([{ name: 'x', amountMinor: 900, quantity: 1, vatPercent: 0, discount: { amountMinor: 100 } }]) }))).toContain('<cbc:AllowanceChargeReason>Reducere</cbc:AllowanceChargeReason>');
+    expect(buildUbl(draft({ lines: netLines([{ name: 'x', amountMinor: 900, quantity: 1, vatPercent: 0, discount: { amountMinor: 0 } }]) }))).not.toContain('AllowanceCharge');
+  });
+
+  it('says of a move to another plan which plan was left, in the item’s description (BT-154)', () => {
+    const lines = netLines([{ name: 'Spine Family', amountMinor: 5780, quantity: 1, vatPercent: 0, replaces: 'Spine Premium' }]);
+    expect(lines[0]).toMatchObject({ replaces: 'Spine Premium' });
+    expect(buildUbl(draft({ lines }))).toContain('<cac:Item><cbc:Description>Schimbare de la Spine Premium</cbc:Description><cbc:Name>Spine Family</cbc:Name>');
+  });
+
   it.runIf(hasXmllint)('is valid UBL 2.1 for an invoice, a credit note, a taxed invoice in euro and a company, by the OASIS schemas', () => {
     const cases: Array<[UblDocument, 'Invoice' | 'CreditNote']> = [
       [draft(), 'Invoice'],
       [draft({ buyer: { ...ROMANIAN, name: 'Client SRL', taxId: 'RO98765432' } }), 'Invoice'],
       [draft({ currency: 'EUR', seller: { ...SELLER, vatId: 'RO12345678' }, rate: 4.9772, lines: [{ name: 'Plan', quantity: 2, netMinor: 10001, vatPercent: 21 }, { name: 'Top-up', quantity: 1, netMinor: 2500, vatPercent: 21 }] }), 'Invoice'],
       [draft({ kind: 'credit', id: 'SPN-00002', reverses: 'SPN-00001', note: 'Rambursare' }), 'CreditNote'],
+      // A discount, a period and a change of plan, on an invoice and on the credit note of it.
+      [draft({ lines: [{ name: 'Spine Family', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' }, replaces: 'Spine Premium' }] }), 'Invoice'],
+      [draft({ kind: 'credit', id: 'SPN-00002', reverses: 'SPN-00001', lines: [{ name: 'Spine Family', quantity: 1, netMinor: 3120, vatPercent: 0, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-28', to: '2027-11-28' }, replaces: 'Spine Premium' }] }), 'CreditNote'],
     ];
     for (const [doc, root] of cases) expect(validate(buildUbl(doc), root), `${doc.kind} ${doc.id}`).toBe('');
+  });
+});
+
+describe('a credit note for part of an invoice', () => {
+  it('takes each line’s share of what was paid back, its net at the line’s own rate, the last line the cent rounding leaves, and no discount', () => {
+    const lines = [
+      { name: 'Spine Premium', quantity: 1, netMinor: 4050, vatPercent: 21, discount: { netMinor: 1000, code: 'SPRING20' } },
+      { name: '100 more pages', quantity: 1, netMinor: 1652, vatPercent: 21 },
+    ];
+    // 49.01 and 19.99 with VAT, 69.00 in all: 34.50 paid back is 24.51 of the first (half, rounded) and the 9.99 left of the second, each without its 21%.
+    const part = partLines(lines, 3450);
+    expect(part.map(l => l.netMinor)).toEqual([2026, 826]);
+    expect(part.every(l => !('discount' in l))).toBe(true);
+    // With no VAT the shares are the amounts, and add up to what was paid back.
+    const free = partLines([{ name: 'Spine Family', quantity: 1, netMinor: 8900, vatPercent: 0 }], 8876);
+    expect(free).toEqual([{ name: 'Spine Family', quantity: 1, netMinor: 8876, vatPercent: 0 }]);
+    const two = partLines([{ name: 'a', quantity: 1, netMinor: 1000, vatPercent: 0 }, { name: 'b', quantity: 1, netMinor: 333, vatPercent: 0 }], 1001);
+    expect(two.reduce((sum, l) => sum + l.netMinor, 0)).toBe(1001);
+    // All of it, or more, is the invoice's own lines.
+    expect(partLines(lines, 6900)).toBe(lines);
   });
 });

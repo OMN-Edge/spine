@@ -8,7 +8,7 @@ import type {
   PageWithoutPath,
 } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
-import { rotateBox, type Turn } from '../../geometry.js';
+import { rotateBox, rotatePixelBox, type Turn } from '../../geometry.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function pageRepository(db: Database): PageRepository {
@@ -18,9 +18,9 @@ export function pageRepository(db: Database): PageRepository {
     INSERT INTO pages (
       id, user_id, source_file_id, page_number, source_page, image_path, image_width, image_height,
       raw_text, elements, extraction_source,
-      is_continuation, continuation_confidence, continuation_reasoning
+      is_continuation, continuation_confidence, continuation_reasoning, rotation
     )
-    SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM source_files WHERE id = ? AND user_id = ?
   `);
 
@@ -28,7 +28,7 @@ export function pageRepository(db: Database): PageRepository {
     'UPDATE pages SET raw_text = ?, elements = ?, extraction_source = ? WHERE id = ? AND user_id = ?',
   );
   const listForSourceFile = db.prepare(`
-    SELECT id, page_number, source_page, raw_text, is_continuation, image_width, image_height, extraction_source, hidden, rotation
+    SELECT id, page_number, source_page, raw_text, is_continuation, continuation_confidence, image_width, image_height, extraction_source, hidden, rotation
     FROM pages WHERE source_file_id = ? AND user_id = ? ORDER BY page_number
   `);
 
@@ -71,8 +71,9 @@ export function pageRepository(db: Database): PageRepository {
   const findGrounding = db.prepare(
     'SELECT elements, image_width, image_height FROM pages WHERE id = ? AND user_id = ?',
   );
-  const findRotationState = db.prepare('SELECT elements, rotation FROM pages WHERE id = ? AND user_id = ?');
+  const findRotationState = db.prepare('SELECT elements, rotation, image_width, image_height FROM pages WHERE id = ? AND user_id = ?');
   const setRotation = db.prepare('UPDATE pages SET elements = ?, image_width = ?, image_height = ?, rotation = ? WHERE id = ? AND user_id = ?');
+  const setSize = db.prepare('UPDATE pages SET elements = ?, image_width = ?, image_height = ? WHERE id = ? AND user_id = ?');
   // The boxes of what was read from a page move with it. Both tables name the page and carry the same four columns.
   const boxed = (table: 'extracted_fields' | 'measurements') => ({
     list: db.prepare(`SELECT id, bbox_x0 AS x0, bbox_y0 AS y0, bbox_x1 AS x1, bbox_y1 AS y1 FROM ${table} WHERE page_id = ? AND user_id = ? AND bbox_x0 IS NOT NULL`),
@@ -98,6 +99,7 @@ export function pageRepository(db: Database): PageRepository {
         page.isContinuation === null ? null : page.isContinuation ? 1 : 0,
         page.continuationConfidence,
         page.continuationReasoning,
+        page.rotation ?? 0,
         page.sourceFileId,
         uid,
       );
@@ -106,10 +108,12 @@ export function pageRepository(db: Database): PageRepository {
 
     async rotate(userId, pageId, turn: Turn, size) {
       const uid = owner(userId);
-      const row = findRotationState.get(pageId, uid) as { elements: string | null; rotation: number } | undefined;
+      const row = findRotationState.get(pageId, uid) as { elements: string | null; rotation: number; image_width: number; image_height: number } | undefined;
       if (!row) return false;
       const elements = (row.elements ? JSON.parse(row.elements) : []) as UnstructuredElement[];
-      const moved = elements.map(e => (e.bbox ? { ...e, bbox: rotateBox(e.bbox, turn) } : e));
+      // An element's box is in the picture's pixels; a field's and a result's is a fraction of the page.
+      const was = { width: row.image_width, height: row.image_height };
+      const moved = elements.map(e => (e.bbox ? { ...e, bbox: rotatePixelBox(e.bbox, turn, was, size) } : e));
       setRotation.run(JSON.stringify(moved), size.width, size.height, (row.rotation + turn) % 360, pageId, uid);
       for (const table of boxedTables) {
         for (const b of table.list.all(pageId, uid) as Array<{ id: string; x0: number; y0: number; x1: number; y1: number }>) {
@@ -120,12 +124,36 @@ export function pageRepository(db: Database): PageRepository {
       return true;
     },
 
+    async remeasure(userId, pageId, size) {
+      const uid = owner(userId);
+      const row = findGrounding.get(pageId, uid) as { elements: string | null; image_width: number; image_height: number } | undefined;
+      if (!row) return false;
+      const kx = row.image_width > 0 ? size.width / row.image_width : 1;
+      const ky = row.image_height > 0 ? size.height / row.image_height : 1;
+      const elements = (row.elements ? JSON.parse(row.elements) : []) as UnstructuredElement[];
+      // The text layer's boxes were scaled to the stored size (`parser/adapters/sidecar.ts`) and follow it; OCR's are the picture's own pixels and stay.
+      const moved = elements.map(e => (e.bbox && e.source === 'native_text' ? { ...e, bbox: { x0: e.bbox.x0 * kx, y0: e.bbox.y0 * ky, x1: e.bbox.x1 * kx, y1: e.bbox.y1 * ky } } : e));
+      setSize.run(JSON.stringify(moved), size.width, size.height, pageId, uid);
+      // A box placed from the text layer was a fraction of the stored size and is right already. One placed from OCR's pixels against a size
+      // too large is a speck in the corner: it is the one that, taken as a fraction of the true size, is still a box on the page.
+      for (const table of boxedTables) {
+        for (const b of table.list.all(pageId, uid) as Array<{ id: string; x0: number; y0: number; x1: number; y1: number }>) {
+          const n = { x0: b.x0 / kx, y0: b.y0 / ky, x1: b.x1 / kx, y1: b.y1 / ky };
+          if (kx < 1 && ky < 1 && n.x1 <= 1.001 && n.y1 <= 1.001) table.set.run(n.x0, n.y0, n.x1, n.y1, b.id, uid);
+        }
+      }
+      return true;
+    },
+
     async updateReading(userId, pageId, reading) {
       const uid = owner(userId);
       // A reading of the PDF's own text layer comes back in the file's orientation; the image may have been turned since. Boxes
       // from OCR are of the image as it is, and a model's reading has none.
-      const turned = (findRotationState.get(pageId, uid) as { rotation: number } | undefined)?.rotation ?? 0;
-      const elements = turned === 0 ? reading.elements : reading.elements.map(e => (e.bbox && e.source === 'native_text' ? { ...e, bbox: rotateBox(e.bbox, turned as Turn) } : e));
+      // The reading scaled those boxes to the turned picture's size, so they are turned within it.
+      const state = findRotationState.get(pageId, uid) as { rotation: number; image_width: number; image_height: number } | undefined;
+      const turned = state?.rotation ?? 0;
+      const size = { width: state?.image_width ?? 0, height: state?.image_height ?? 0 };
+      const elements = turned === 0 ? reading.elements : reading.elements.map(e => (e.bbox && e.source === 'native_text' ? { ...e, bbox: rotatePixelBox(e.bbox, turned as Turn, size, size) } : e));
       return updateReading.run(reading.rawText, JSON.stringify(elements), reading.extractionSource, pageId, uid).changes === 1;
     },
 

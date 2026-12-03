@@ -16,7 +16,22 @@ export const SUPPORTED_LANGUAGES = [
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 export type InterfaceLanguage = (typeof INTERFACE_LANGUAGES)[number];
 
+/**
+ * The languages the pages a share's reader meets are written in (the shared records, the emergency card, the paper with a code): the
+ * interface's four and the languages people are most often sent abroad to. The owner's own screens stay in the four (T-64).
+ */
+export const READER_LANGUAGES = [...INTERFACE_LANGUAGES, 'it', 'es'] as const;
+export type ReaderLanguage = (typeof READER_LANGUAGES)[number];
+export const isReaderLanguage = (value: unknown): value is ReaderLanguage =>
+  typeof value === 'string' && (READER_LANGUAGES as readonly string[]).includes(value);
+
 /** Each language's name in English, as the model is told it. */
+/**
+ * Each language's name in itself, written down rather than asked of the browser: a browser's language data can lack one (the render's Chrome named
+ * Albanian only in English), and a list of languages to choose from should read the same everywhere.
+ */
+export const OWN_LANGUAGE_NAMES: Record<SupportedLanguage, string> = { en: "English", ro: "Română", fr: "Français", de: "Deutsch", it: "Italiano", es: "Español", pt: "Português", nl: "Nederlands", pl: "Polski", cs: "Čeština", sk: "Slovenčina", hu: "Magyar", bg: "Български", el: "Ελληνικά", hr: "Hrvatski", sl: "Slovenščina", sr: "Српски", bs: "Bosanski", mk: "Македонски", sq: "Shqip", uk: "Українська", ru: "Русский", tr: "Türkçe", sv: "Svenska", da: "Dansk", nb: "Norsk bokmål", fi: "Suomi", et: "Eesti", lv: "Latviešu", lt: "Lietuvių", ca: "Català", ar: "العربية", he: "עברית", fa: "فارسی", hi: "हिन्दी", bn: "বাংলা", ur: "اردو", zh: "中文", ja: "日本語", ko: "한국어", vi: "Tiếng Việt", th: "ไทย", id: "Indonesia", ms: "Melayu", sw: "Kiswahili" };
+
 export const LANGUAGE_NAMES: Record<SupportedLanguage, string> = {
   en: 'English', ro: 'Romanian', fr: 'French', de: 'German',
   it: 'Italian', es: 'Spanish', pt: 'Portuguese', nl: 'Dutch', pl: 'Polish', cs: 'Czech', sk: 'Slovak', hu: 'Hungarian', bg: 'Bulgarian',

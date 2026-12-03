@@ -1,5 +1,6 @@
 import { NOBODY, type PersonIdentity } from './identity.js';
 import { z } from 'zod';
+import { SUPPORTED_LANGUAGES, type SupportedLanguage } from './languages.js';
 
 /**
  * The emergency card (FR-EMG, CR-EMG-01): a short card the owner writes of what someone helping them needs to know at once. It is kept
@@ -23,22 +24,75 @@ export const detailSchema = z.object({
 });
 export type CardDetail = z.infer<typeof detailSchema>;
 
-/** The words the card's own headings are written in, in each language of the screens (the offline code's headings are English, as they always were). */
-export const CARD_LABELS = {
-  en: { allergies: 'Allergies', medicines: 'Medicines', conditions: 'Conditions', notes: 'Notes' },
-  ro: { allergies: 'Alergii', medicines: 'Medicamente', conditions: 'Afecțiuni', notes: 'Note' },
-  fr: { allergies: 'Allergies', medicines: 'Médicaments', conditions: 'Affections', notes: 'Notes' },
-  de: { allergies: 'Allergien', medicines: 'Medikamente', conditions: 'Erkrankungen', notes: 'Hinweise' },
-} as const;
-export type CardLanguage = keyof typeof CARD_LABELS;
-export const CARD_LANGUAGES = Object.keys(CARD_LABELS) as CardLanguage[];
+type CardHeadings = { allergies: string; medicines: string; conditions: string; notes: string };
+const headings = ([allergies, medicines, conditions, notes]: readonly [string, string, string, string]): CardHeadings => ({ allergies, medicines, conditions, notes });
+
+/**
+ * The words the card's own headings are written in, for every language documents are translated into, so a card's second language can be any
+ * of them (T-54). Four words a language, written once here, not asked of a model (the owner's decision). The offline code's first headings are
+ * English, as they always were.
+ */
+const HEADINGS: Record<SupportedLanguage, readonly [string, string, string, string]> = {
+  en: ['Allergies', 'Medicines', 'Conditions', 'Notes'],
+  ro: ['Alergii', 'Medicamente', 'Afecțiuni', 'Notițe'],
+  fr: ['Allergies', 'Médicaments', 'Affections', 'Notes'],
+  de: ['Allergien', 'Medikamente', 'Erkrankungen', 'Hinweise'],
+  it: ['Allergie', 'Farmaci', 'Patologie', 'Note'],
+  es: ['Alergias', 'Medicamentos', 'Enfermedades', 'Notas'],
+  pt: ['Alergias', 'Medicamentos', 'Doenças', 'Notas'],
+  nl: ['Allergieën', 'Medicijnen', 'Aandoeningen', 'Opmerkingen'],
+  pl: ['Alergie', 'Leki', 'Choroby', 'Uwagi'],
+  cs: ['Alergie', 'Léky', 'Onemocnění', 'Poznámky'],
+  sk: ['Alergie', 'Lieky', 'Ochorenia', 'Poznámky'],
+  hu: ['Allergiák', 'Gyógyszerek', 'Betegségek', 'Megjegyzések'],
+  bg: ['Алергии', 'Лекарства', 'Заболявания', 'Бележки'],
+  el: ['Αλλεργίες', 'Φάρμακα', 'Παθήσεις', 'Σημειώσεις'],
+  hr: ['Alergije', 'Lijekovi', 'Bolesti', 'Napomene'],
+  sl: ['Alergije', 'Zdravila', 'Bolezni', 'Opombe'],
+  sr: ['Алергије', 'Лекови', 'Болести', 'Напомене'],
+  bs: ['Alergije', 'Lijekovi', 'Bolesti', 'Napomene'],
+  mk: ['Алергии', 'Лекови', 'Болести', 'Белешки'],
+  sq: ['Alergji', 'Ilaçe', 'Sëmundje', 'Shënime'],
+  uk: ['Алергії', 'Ліки', 'Захворювання', 'Примітки'],
+  ru: ['Аллергии', 'Лекарства', 'Заболевания', 'Примечания'],
+  tr: ['Alerjiler', 'İlaçlar', 'Hastalıklar', 'Notlar'],
+  sv: ['Allergier', 'Läkemedel', 'Sjukdomar', 'Anteckningar'],
+  da: ['Allergier', 'Medicin', 'Sygdomme', 'Bemærkninger'],
+  nb: ['Allergier', 'Legemidler', 'Sykdommer', 'Merknader'],
+  fi: ['Allergiat', 'Lääkkeet', 'Sairaudet', 'Huomautukset'],
+  et: ['Allergiad', 'Ravimid', 'Haigused', 'Märkused'],
+  lv: ['Alerģijas', 'Zāles', 'Slimības', 'Piezīmes'],
+  lt: ['Alergijos', 'Vaistai', 'Ligos', 'Pastabos'],
+  ca: ['Al·lèrgies', 'Medicaments', 'Malalties', 'Notes'],
+  ar: ['الحساسية', 'الأدوية', 'الحالات المرضية', 'ملاحظات'],
+  he: ['אלרגיות', 'תרופות', 'מחלות', 'הערות'],
+  fa: ['آلرژی‌ها', 'داروها', 'بیماری‌ها', 'یادداشت‌ها'],
+  hi: ['एलर्जी', 'दवाइयाँ', 'बीमारियाँ', 'टिप्पणियाँ'],
+  bn: ['অ্যালার্জি', 'ওষুধ', 'রোগ', 'টীকা'],
+  ur: ['الرجی', 'ادویات', 'بیماریاں', 'نوٹس'],
+  zh: ['过敏', '药物', '疾病', '备注'],
+  ja: ['アレルギー', '服用中の薬', '持病', '備考'],
+  ko: ['알레르기', '복용 약', '질환', '참고 사항'],
+  vi: ['Dị ứng', 'Thuốc', 'Bệnh lý', 'Ghi chú'],
+  th: ['การแพ้', 'ยา', 'โรคประจำตัว', 'หมายเหตุ'],
+  id: ['Alergi', 'Obat', 'Penyakit', 'Catatan'],
+  ms: ['Alahan', 'Ubat', 'Penyakit', 'Catatan'],
+  sw: ['Mzio', 'Dawa', 'Magonjwa', 'Maelezo'],
+};
+export const CARD_LABELS = Object.fromEntries(Object.entries(HEADINGS).map(([code, words]) => [code, headings(words)])) as Record<SupportedLanguage, CardHeadings>;
+export type CardLanguage = SupportedLanguage;
+export const CARD_LANGUAGES: readonly CardLanguage[] = SUPPORTED_LANGUAGES;
+
+/** A second language written right to left sets its part of the card right to left. */
+const RIGHT_TO_LEFT = new Set<string>(['ar', 'he', 'fa', 'ur']);
+export const cardDirection = (language: string): 'rtl' | 'ltr' => (RIGHT_TO_LEFT.has(language) ? 'rtl' : 'ltr');
 
 /**
  * The card's second language: what the owner wrote, in another, so a paramedic who does not read the first can read the card. Translated once by the model when the owner asks, shown to the owner
  * to correct, and kept as their words from then on. The headings are fixed (`CARD_LABELS`); the names and the phone numbers are not translated.
  */
 export const secondSchema = z.object({
-  language: z.enum(['en', 'ro', 'fr', 'de']),
+  language: z.enum(SUPPORTED_LANGUAGES),
   allergies: items(120, 20),
   conditions: items(120, 20),
   medications: items(120, 30),
@@ -64,6 +118,8 @@ export const cardSchema = z.object({
   language: line(5),
   /** The same in a second language, if the owner made one. */
   second: secondSchema.nullable().default(null),
+  /** The day its owner last checked or changed it (YYYY-MM-DD), set on the card that is sent and printed, so a reader can tell how old the lists are (T-55). */
+  checked_on: line(10),
 });
 
 export type CardContent = z.infer<typeof cardSchema>;
@@ -75,7 +131,7 @@ export class CardError extends Error {
   }
 }
 
-export const EMPTY_CARD: CardContent = { v: 1, name: '', born: '', blood_type: '', allergies: [], conditions: [], medications: [], contacts: [], details: [], notes: '', language: '', second: null };
+export const EMPTY_CARD: CardContent = { v: 1, name: '', born: '', blood_type: '', allergies: [], conditions: [], medications: [], contacts: [], details: [], notes: '', language: '', second: null, checked_on: '' };
 
 /** The card as stored, from anything a request or an old row held; throws `CardError` in words when it cannot be. */
 export function normaliseCard(input: unknown): CardContent {
@@ -129,7 +185,7 @@ export function cardText(c: CardContent, limit = OFFLINE_BYTES): { text: string;
 }
 
 function fit(c: CardContent, limit: number): { text: string; omitted: number } {
-  const head = ['EMERGENCY CARD', c.name && `Name: ${c.name}`, c.born && `Born: ${c.born}`, c.blood_type && `Blood: ${c.blood_type}`].filter(Boolean) as string[];
+  const head = ['EMERGENCY CARD', c.name && `Name: ${c.name}`, c.born && `Born: ${c.born}`, c.blood_type && `Blood: ${c.blood_type}`, c.checked_on && `Checked: ${c.checked_on}`].filter(Boolean) as string[];
   const sections: Array<[string, string[]]> = [
     ['Allergies', c.allergies], ['Medicines', c.medications], ['Conditions', c.conditions],
     ['Contact', c.contacts.map(x => [x.name, x.relation && `(${x.relation})`, x.phone].filter(Boolean).join(' '))],

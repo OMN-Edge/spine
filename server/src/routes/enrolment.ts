@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
+import { REAUTH_REQUIRED, recentlyAuthenticated, requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { countryOf } from '../geo.js';
-import { mailAfter, newSignInMail, securityChangeMail } from '../identity/index.js';
+import { mailAfter, newSignInMail, securityChangeMail, signInFrom } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { cleanHeader, startSession } from '../identity/index.js';
 import { maySignIn, type SessionData } from '../identity/index.js';
@@ -61,9 +61,11 @@ export async function enrolmentRoutes(app: FastifyInstance, opts: EnrolmentRoute
     return reply.header('Cache-Control', 'no-store').send({ offer: await store().current(req.userId, new Date().toISOString()) });
   });
 
-  app.post<{ Body: { approve?: unknown } }>('/api/enrol/decision', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
+  // Approving lets a browser in, so it asks for the password typed in the last minutes; refusing gives nothing away, and has no step before it (F-18).
+  app.post<{ Body: { approve?: unknown } }>('/api/enrol/decision', { preHandler: [requireAuth] }, async (req, reply) => {
     const approve = req.body?.approve;
     if (typeof approve !== 'boolean') return reply.status(400).send({ error: 'approve or refuse' });
+    if (approve && !recentlyAuthenticated(req)) return reply.status(403).send(REAUTH_REQUIRED);
     if (!(await store().decide(req.userId, approve, new Date().toISOString()))) return reply.status(404).send({ error: 'no device is waiting' });
     req.log.info({ userId: req.userId, approve }, 'device enrolment decided');
     return reply.send({ ok: true });
@@ -108,7 +110,7 @@ export async function enrolmentRoutes(app: FastifyInstance, opts: EnrolmentRoute
     await req.session.regenerate();
     const device = await startSession(req, reply, user.id, user.auth_version, { passwordTyped: false });
     // Always told: a way in that needed no password is worth a mail even from a browser the account knows.
-    mailAfter(req, user.id, device === 'new' ? newSignInMail(user, new Date().toISOString()) : securityChangeMail(user, 'deviceEnrolled', new Date().toISOString()), 'device enrolled');
+    mailAfter(req, user.id, device === 'new' ? newSignInMail(user, new Date().toISOString(), await signInFrom(req)) : securityChangeMail(user, 'deviceEnrolled', new Date().toISOString()), 'device enrolled');
     req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded by enrolment');
     return reply.header('Cache-Control', 'no-store').send({ ok: true, email: user.email, credential_id: `enrol:${id}`, wrapped_key: got.wrapped });
   });

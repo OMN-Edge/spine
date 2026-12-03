@@ -92,6 +92,8 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
     for (const d of rows(`SELECT specialty FROM doctors WHERE user_id = ? AND id IN (${marks(doctorIds.length)})`, o.userId, ...doctorIds)) hold('specialty', d.specialty);
     for (const t of rows(`SELECT name FROM tags WHERE user_id = ? AND id IN (${marks(tagIds.length)})`, o.userId, ...tagIds)) hold('tag', t.name);
     for (const m of rows(`SELECT name FROM measurements WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs)) hold('test', m.name);
+    // What the patient wrote for this link's reader, as the copy carries it (T-65).
+    for (const text of o.link.overviewTexts ?? []) hold('overview', text);
 
     // Only the confirmed links between two documents both shared.
     for (const l of rows(`SELECT * FROM document_links WHERE user_id = ? AND state = 'confirmed' AND from_document_id IN (${inDocs}) AND to_document_id IN (${inDocs})`, o.userId, ...docs, ...docs)) {
@@ -126,7 +128,7 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
   insert('share_links', {
     id: o.link.id, user_id: o.userId, label: o.link.label, scope: 'document_ids', scope_value: JSON.stringify(docs),
     created_at: o.link.createdAt, expires_at: o.link.expiresAt, include_scans: o.includeScans ? 1 : 0, language: o.link.language,
-    require_approval: 0, allow_chat: o.link.allowChat ? 1 : 0, overview: o.link.overview ?? null,
+    require_approval: 0, allow_chat: o.link.allowChat ? 1 : 0, allow_download: o.link.allowDownload ? 1 : 0, overview: o.link.overview ?? null,
   });
   return { images };
 }

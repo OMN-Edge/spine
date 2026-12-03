@@ -3,14 +3,27 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { buildTestApp, loginSession } from './helpers/app.js';
+import { setSale } from './helpers/catalog.js';
+import { RO_COUNTIES } from 'spine-core/billing/billing-details.js';
+import { countyName } from 'spine-anaf/counties.js';
 
 /** The billing details an invoice needs: asked for only where the operator issues invoices, kept as the provider's customer, and a purchase waits for them. */
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_details', STRIPE_WEBHOOK_SECRET: 'whsec_details',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_details', STRIPE_WEBHOOK_SECRET: 'whsec_details',
   SPINE_INVOICING_PROVIDER: 'billyou', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', BILLYOU_API_KEY: 'bk_details_not_real', BILLYOU_SERIES_ID: 'series_1',
 };
 const RO = { name: 'Ana Test', country: 'RO', county: 'CJ', city: 'Cluj-Napoca', address: 'Str. Test 1' };
+
+describe('a county on an invoice', () => {
+  it('is written by the name the form offers it under, for every county of the form (the invoice’s code keeps its own list, naming nothing of the application: S15)', () => {
+    for (const county of RO_COUNTIES) {
+      expect(countyName(county.code), county.code).toBe(county.name);
+      expect(countyName(`RO-${county.code.toLowerCase()}`)).toBe(county.name);
+    }
+    // Anything else is left as it was written.
+    expect(countyName('ZZ')).toBe('ZZ');
+  });
+});
 
 describe('the billing details', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
@@ -22,6 +35,7 @@ describe('the billing details', () => {
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
     app = await buildTestApp();
+    await setSale();
     cookie = await loginSession(app);
   });
   afterAll(async () => {
@@ -67,10 +81,14 @@ describe('the billing details', () => {
 
   it('are kept as the provider’s customer, which is all that is kept here, and the purchase then uses it', async () => {
     const calls = stripe();
-    const saved = await put(RO);
+    // A company's tax id sent with them is not kept: the buyer is a person, and no invoice goes to a company's ANAF space.
+    const saved = await put({ ...RO, taxId: 'RO98765432' });
     expect(saved.statusCode).toBe(200);
     expect(calls[0]!.url).toBe('https://api.stripe.com/v1/customers');
     expect(calls[0]!.form.get('address[state]')).toBe('CJ');
+    expect(calls[0]!.form.get('metadata[tax_id]')).toBe('');
+    // Stripe's own mails go in the account's language (English for one that has chosen none).
+    expect(calls[0]!.form.get('preferred_locales[0]')).toBe('en');
     const go = await checkout();
     expect(go.statusCode).toBe(200);
     expect(go.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
@@ -85,6 +103,13 @@ describe('the billing details', () => {
     expect(read.json()).toMatchObject({ required: true, details: { name: 'Ana Test', country: 'RO', county: 'CJ' } });
     expect((await put({ ...RO, city: 'Dej' })).statusCode).toBe(200);
     expect(calls.at(-1)!.url).toBe('https://api.stripe.com/v1/customers/cus_details');
+  });
+
+  it('are read from the provider at most twenty times a minute, so a loop of reads cannot spend the operator’s own rate there (S-78)', async () => {
+    const calls = stripe({ id: 'cus_details', name: 'Ana Example', address: { country: 'FR', line1: '1 rue Example', city: 'Lyon' } });
+    const answers = await Promise.all(Array.from({ length: 25 }, () => app.inject({ method: 'GET', url: '/api/billing/details', headers: { cookie } })));
+    expect(answers.filter(a => a.statusCode === 429).length).toBeGreaterThan(0);
+    expect(calls.filter(c => c.url.includes('/v1/customers/')).length).toBeLessThanOrEqual(20);
   });
 
   it('say the provider cannot be reached when it cannot, and keep nothing', async () => {

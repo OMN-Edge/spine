@@ -2,6 +2,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
+// The page is drawn inside the public header and footer, which read the theme and whether the device prefers dark while they are drawn; there
+// is no DOM in these tests, so those are given (as in public-pages.test.tsx).
+Object.assign(globalThis, {
+  document: { documentElement: { getAttribute: () => null } },
+  window: { matchMedia: () => ({ matches: false }), location: { search: '' } },
+});
+
 const SHA = 'a'.repeat(40);
 
 async function render(commit: string): Promise<string> {

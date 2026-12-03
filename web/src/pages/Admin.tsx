@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { wherePersonWas } from '../safe-path';
-import { api, ApiError, type AdminDashboard } from '../api';
+import { api, ApiError, type StaffJobs } from '../api';
 import { useAuth } from '../auth';
-import AdminAccounts from '../components/AdminAccounts';
+import TopBar from '../components/TopBar';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import AdminDashboardView from '../components/AdminDashboard';
+import { ChecklistPanel, type JobId } from '../components/AdminChecklist';
 import AdminSettings from '../components/AdminSettings';
 import AdminFairUse from '../components/AdminFairUse';
+import AdminAi from '../components/AdminAi';
+import AdminCodes from '../components/AdminCodes';
 import AdminInvoices from '../components/AdminInvoices';
 import AdminSeller from '../components/AdminSeller';
 import AdminInvoiceExport from '../components/AdminInvoiceExport';
@@ -15,89 +19,168 @@ import AdminCatalog from '../components/AdminCatalog';
 import AdminEfactura from '../components/AdminEfactura';
 import AdminWithdrawals from '../components/AdminWithdrawals';
 import AdminSubscriptions from '../components/AdminSubscriptions';
+import Today, { useToday, useWaits } from '../components/operator/Today';
+import AccountsPage from '../components/operator/AccountPage';
+import People from '../components/operator/People';
+import Notices from '../components/operator/Notices';
+import Desk from '../components/operator/Desk';
 import { useI18n } from '../i18n';
-import { useFormat } from '../format';
-import '@fontsource/literata/400.css';
-import { LogoMark } from '../components/Logo';
 
 /**
- * The operator's pages, `/admin` and the ones under it, apart from the app: no records and no menu of the app's, only the numbers (`server/src/dashboard.ts`) and what the
- * operator decides, in a menu of its own: the overview, the subscriptions (and the withdrawals), the invoices (and the e-Factura link), the accounts waiting for approval and the settings.
- * It signs in as everything else does and comes back here. Who may see it is the server's to say (`SPINE_ADMIN_EMAILS`, and `SPINE_MARKETING_EMAILS` for
- * the numbers); anyone else is told it is not for them and sees nothing. It is not linked from anywhere and is kept out of search (`robots.txt`).
+ * The operator's side, `/admin` and the pages under it (DESIGN-10 section 1): apart from the app (no records, outside the records' lock), under the app's own
+ * bar, by job. Today says what waits for this person under each of their jobs; each job has its pages in a row under the bar (on a phone, in the sheet).
+ * Who holds which job is the server's to say on every request (`server/src/staff/jobs.ts`): the administrator holds them all, and a person given a job
+ * on People sees that job and lands on it. Anyone else is told it is not for them and sees nothing. It is not linked from anywhere and is kept out of search.
  */
+interface Job { id: JobId; label: string; base: string; pages: Array<[string, string]>; holds: (j: StaffJobs) => boolean }
+const JOBS: Job[] = [
+  { id: 'support', label: 'Support', base: '/admin/support', pages: [['requests', 'Requests'], ['accounts', 'Accounts']], holds: j => j.support },
+  { id: 'billing', label: 'Billing', base: '/admin/billing', pages: [['subscriptions', 'Subscriptions'], ['withdrawals', 'Withdrawals'], ['invoices', 'Invoices'], ['products', 'Products and prices'], ['company', 'Company']], holds: j => j.billing !== 'off' },
+  { id: 'marketing', label: 'Marketing', base: '/admin/marketing', pages: [['numbers', 'Numbers'], ['targets', 'Targets'], ['codes', 'Codes'], ['mail', 'Mail to people']], holds: j => j.marketing !== 'off' },
+  { id: 'service', label: 'Service', base: '/admin/service', pages: [['setup', 'Before you sell'], ['ai', 'AI'], ['limits', 'Limits'], ['people', 'People']], holds: j => j.admin },
+];
+
+/** Where the addresses of the page before the jobs lead now. */
+const MOVED: Array<[string, string]> = [
+  ['subscriptions', '/admin/billing/subscriptions'], ['products', '/admin/billing/products'], ['codes', '/admin/marketing/codes'], ['invoices', '/admin/billing/invoices'],
+  ['accounts', '/admin/support/accounts'], ['ai', '/admin/service/ai'], ['settings', '/admin/service/ai'],
+];
+
 export default function Admin() {
   const { t } = useI18n();
-  const format = useFormat();
   const { authenticated, email } = useAuth();
   const location = useLocation();
-  const menu = [
-    { to: '/admin', label: t('Overview') },
-    { to: '/admin/subscriptions', label: t('Subscriptions') },
-    { to: '/admin/products', label: t('Products') },
-    { to: '/admin/invoices', label: t('Invoices') },
-    { to: '/admin/accounts', label: t('Accounts') },
-    { to: '/admin/settings', label: t('Settings') },
-  ];
-  const [data, setData] = useState<AdminDashboard | null>(null);
+  const [jobs, setJobs] = useState<StaffJobs | null>(null);
   const [state, setState] = useState<'loading' | 'ok' | 'forbidden' | 'failed'>('loading');
-  const [at, setAt] = useState<Date | null>(null);
-
-  const reload = () => api.admin.dashboard()
-    .then(d => { setData(d); setState('ok'); setAt(new Date()); })
-    .catch(err => setState(err instanceof ApiError && err.status === 403 ? 'forbidden' : 'failed'));
   useEffect(() => {
     if (!authenticated) return;
-    let live = true;
-    const load = () => api.admin.dashboard()
-      .then(d => { if (live) { setData(d); setState('ok'); setAt(new Date()); } })
-      .catch(err => { if (live) setState(err instanceof ApiError && err.status === 403 ? 'forbidden' : 'failed'); });
-    void load();
-    // The server works the numbers out at most once a minute; looking more often changes nothing.
-    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 60_000);
-    return () => { live = false; window.clearInterval(timer); };
+    api.admin.role()
+      .then(r => { if (r.role) { setJobs(r.jobs); setState('ok'); } else setState(r.jobs.waitsForSecondFactor ? 'failed' : 'forbidden'); if (r.jobs.waitsForSecondFactor) setJobs(r.jobs); })
+      .catch(err => setState(err instanceof ApiError && err.status === 403 ? 'forbidden' : 'failed'));
   }, [authenticated]);
+  const today = useToday(state === 'ok' ? jobs : null);
+  const waits = useWaits(today);
 
   if (!authenticated) return <Navigate to="/login" replace state={{ from: wherePersonWas(location) }} />;
+  const WORDS: Record<string, string> = {
+    Support: t('Support'), Billing: t('Billing'), Marketing: t('Marketing'), Service: t('The service'), Requests: t('Requests'), Accounts: t('Accounts'), Subscriptions: t('Subscriptions'),
+    Withdrawals: t('Withdrawals'), Invoices: t('Invoices'), 'Products and prices': t('Products and prices'), Company: t('Company'), Numbers: t('Numbers'), Targets: t('Targets'),
+    Codes: t('Codes'), 'Mail to people': t('Mail to people'), 'Before you sell': t('Before you sell'), AI: t('AI'), Limits: t('Limits'), People: t('People'),
+  };
+  const say = (w: string) => WORDS[w] ?? w;
+  const held = jobs ? JOBS.filter(j => j.holds(jobs)) : [];
+  const count = (id: JobId) => waits[id].filter(w => w.state === 'waiting').length;
+  const total = held.reduce((n, j) => n + count(j.id), 0);
+  const active = held.find(j => location.pathname.startsWith(j.base)) ?? null;
+  const badge = (n: number) => (n > 0 ? <span className="ml-1.5 rounded-full bg-gray-200 px-1.5 text-xs font-medium text-gray-700">{n}</span> : null);
+  const linkClass = ({ isActive }: { isActive: boolean }) => `inline-flex items-center text-sm whitespace-nowrap ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600 hover:text-gray-900'}`;
+  const own = (
+    <details className="relative">
+      <summary className="cursor-pointer list-none text-sm text-gray-600 hover:text-gray-900">{email} ▾</summary>
+      <div className="absolute right-0 z-30 mt-2 w-48 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+        <Link to="/admin/notices" className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">{t('My notices')}</Link>
+        <Link to="/" className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">{t('Back to Spine')}</Link>
+      </div>
+    </details>
+  );
+
   return (
-    <div className="min-h-screen bg-paper text-ink antialiased">
-      <header className="border-b border-ink/10">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <span className="inline-flex items-center gap-2">
-            <LogoMark className="h-7 w-7 text-accent" />
-            <span className="font-display text-xl font-medium">Spine</span>
-            <span className="rounded-full border border-ink/15 px-2.5 py-0.5 text-xs font-medium uppercase tracking-[0.12em] text-ink/70">{t('Admin')}</span>
-          </span>
-          <div className="flex items-center gap-4 text-sm text-ink/60">
-            {at && <span className="hidden md:inline">{t('Updated {time}', { time: format.time(at) })}</span>}
-            {email && <span className="hidden sm:inline">{email}</span>}
-            <Link to="/" className="rounded-full border border-ink/20 px-4 py-1.5 font-medium text-ink hover:bg-ink/5">{t('Back to Spine')}</Link>
-          </div>
-        </div>
-      </header>
-      <nav aria-label={t('Admin')} className="border-b border-ink/10">
-        <div className="mx-auto flex max-w-6xl flex-wrap gap-x-1 px-4 sm:px-6">
-          {menu.map(item => (
-            <NavLink key={item.to} to={item.to} end={item.to === '/admin'} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium ${isActive ? 'border-accent text-ink' : 'border-transparent text-ink/60 hover:text-ink'}`}>{item.label}</NavLink>
+    <div className="min-h-screen bg-gray-50">
+      <TopBar
+        home="/admin"
+        homeLabel={t('The operator’s side, Today')}
+        after={<span className="text-sm text-gray-600">{t('Admin')}</span>}
+        wide={state === 'ok' ? <>
+          <NavLink to="/admin" end className={linkClass}>{t('Today')}{badge(total)}</NavLink>
+          {held.map(j => <NavLink key={j.id} to={j.base} className={linkClass}>{say(j.label)}{badge(count(j.id))}</NavLink>)}
+          <div className="ml-auto flex items-center gap-4"><LanguageSwitcher />{own}</div>
+        </> : <div className="ml-auto flex items-center gap-4"><LanguageSwitcher />{own}</div>}
+        sheet={<>
+          <NavLink to="/admin" end className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>{t('Today')}{badge(total)}</NavLink>
+          {held.map(j => (
+            <div key={j.id} className="border-b border-gray-100 py-2">
+              <p className="py-1 text-base font-medium text-gray-900">{say(j.label)}{badge(count(j.id))}</p>
+              {j.pages.map(([path, label]) => <NavLink key={path} to={`${j.base}/${path}`} className={({ isActive }) => `block py-2 pl-3 text-base ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>{say(label)}</NavLink>)}
+            </div>
           ))}
-        </div>
-      </nav>
-      <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-        {state === 'loading' && <p className="text-ink/50">{t('Loading…')}</p>}
-        {state === 'forbidden' && <p className="font-display text-2xl">{t('This page is for the administrator.')}</p>}
-        {state === 'failed' && <p className="text-red-700">{t('Could not load the numbers.')}</p>}
-        {state === 'ok' && data && (
+          <Link to="/admin/notices" className="block py-3 text-base text-gray-600 border-b border-gray-100">{t('My notices')}</Link>
+          <Link to="/" className="block py-3 text-base text-gray-600">{t('Back to Spine')}</Link>
+          <div className="py-3"><LanguageSwitcher /></div>
+        </>}
+      />
+      {active && (
+        <nav aria-label={say(active.label)} className="hidden border-b border-gray-200 bg-white lg:block">
+          <div className="flex gap-x-6 px-6">
+            {active.pages.map(([path, label]) => (
+              <NavLink key={path} to={`${active.base}/${path}`} className={({ isActive }) => `whitespace-nowrap border-b-2 py-2.5 text-sm ${isActive ? 'border-brand-600 font-medium text-gray-900' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>{say(label)}</NavLink>
+            ))}
+          </div>
+        </nav>
+      )}
+      <main className="px-4 py-6 sm:px-6 sm:py-8">
+        {state === 'loading' && <p className="text-gray-500">{t('Loading…')}</p>}
+        {state === 'forbidden' && <p className="text-lg text-gray-900">{t('This page is for the people who hold a job at Spine.')}</p>}
+        {state === 'failed' && (jobs?.waitsForSecondFactor
+          ? <p className="max-w-xl text-gray-800">{t('Your jobs here wait for two-step sign-in. Turn it on in your account, then come back.')} <Link to="/account" className="text-brand-700 underline">{t('Your account')}</Link></p>
+          : <p className="text-red-700">{t('Could not load this page.')}</p>)}
+        {state === 'ok' && jobs && (
           <Routes>
-            <Route index element={<AdminDashboardView data={data} />} />
-            <Route path="subscriptions" element={<><AdminSubscriptions /><div className="mt-14"><AdminWithdrawals /></div></>} />
-            <Route path="products" element={<AdminCatalog />} />
-            <Route path="invoices" element={<><AdminInvoices /><div className="mt-14"><AdminInvoiceExport /></div><div className="mt-14"><AdminSeller /></div><div className="mt-14"><AdminVat /></div><div className="mt-14"><AdminEfactura /></div></>} />
-            <Route path="accounts" element={<AdminAccounts />} />
-            <Route path="settings" element={<><AdminSettings onChanged={() => void reload()} /><div className="mt-14"><AdminFairUse /></div></>} />
+            <Route index element={<Wide><Today jobs={jobs} data={today} /></Wide>} />
+            <Route path="notices" element={<Wide><Notices /></Wide>} />
+            {jobs.support && <>
+              <Route path="support" element={<Navigate to="/admin/support/requests" replace />} />
+              <Route path="support/requests" element={<Desk jobs={jobs} email={email} />} />
+              <Route path="support/requests/:userId" element={<Desk jobs={jobs} email={email} />} />
+            </>}
+            {(jobs.support || jobs.billing !== 'off') && <>
+              <Route path="support/accounts" element={<Wide><AccountsPage canApprove={jobs.support} /></Wide>} />
+              <Route path="support/accounts/:id" element={<Wide><AccountsPage canApprove={jobs.support} /></Wide>} />
+            </>}
+            {jobs.billing !== 'off' && <>
+              <Route path="billing" element={<Navigate to="/admin/billing/subscriptions" replace />} />
+              <Route path="billing/subscriptions" element={<Wide><AdminSubscriptions /></Wide>} />
+              <Route path="billing/withdrawals" element={<Wide><AdminWithdrawals /></Wide>} />
+              <Route path="billing/invoices" element={<Wide><AdminInvoices /><div className="mt-14"><AdminInvoiceExport /></div></Wide>} />
+              <Route path="billing/products" element={<Wide><AdminCatalog /></Wide>} />
+              <Route path="billing/company" element={<Wide><AdminSeller /><div className="mt-14"><AdminVat /></div><div className="mt-14"><AdminEfactura /></div></Wide>} />
+            </>}
+            {jobs.marketing !== 'off' && <>
+              <Route path="marketing" element={<Navigate to="/admin/marketing/numbers" replace />} />
+              <Route path="marketing/numbers" element={<Wide>{today?.numbers ? <AdminDashboardView data={today.numbers} /> : <p className="text-gray-500">{t('Loading…')}</p>}</Wide>} />
+              <Route path="marketing/targets" element={<Wide><AdminSettings onChanged={() => undefined} prefixes={['target.']} title={t('Targets')} /></Wide>} />
+              <Route path="marketing/codes" element={<Wide><AdminCodes /></Wide>} />
+              <Route path="marketing/mail" element={<Wide><AdminSettings onChanged={() => undefined} prefixes={['mail.']} title={t('Mail to people')} /></Wide>} />
+            </>}
+            {jobs.admin && <>
+              <Route path="service" element={<Navigate to="/admin/service/setup" replace />} />
+              <Route path="service/setup" element={<Wide>{today?.checklist ? <SetupSteps list={today.checklist} /> : null}</Wide>} />
+              <Route path="service/ai" element={<Wide><AdminAi /><div className="mt-14"><AdminSettings onChanged={() => undefined} prefixes={['ai.']} title={t('The AI budget')} /></div></Wide>} />
+              <Route path="service/limits" element={<Wide><AdminFairUse /></Wide>} />
+              <Route path="service/people" element={<Wide><People email={email} /></Wide>} />
+            </>}
+            {MOVED.map(([from, to]) => <Route key={from} path={from} element={<Moved to={to} />} />)}
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>
         )}
       </main>
     </div>
   );
+}
+
+const Wide = ({ children }: { children: ReactNode }) => <div className="mx-auto max-w-6xl">{children}</div>;
+
+/** An address of the page before the jobs: the same page under its job, with what the address carried (ANAF's answer comes back to the invoices). */
+function Moved({ to }: { to: string }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const target = to === '/admin/billing/invoices' && location.search.includes('efactura=') ? '/admin/billing/company' : to;
+  useEffect(() => { navigate(`${target}${location.search}`, { replace: true }); }, [navigate, target, location.search]);
+  return null;
+}
+
+function SetupSteps({ list }: { list: Parameters<typeof ChecklistPanel>[0]['list'] }) {
+  const { t } = useI18n();
+  return list.steps.every(s => s.done)
+    ? <p className="text-sm text-gray-600">{t('Every step before selling is done.')}</p>
+    : <ChecklistPanel list={list} issues={false} canOpen={() => true} />;
 }

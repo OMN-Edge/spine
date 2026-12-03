@@ -95,7 +95,7 @@ export function csvText(value: string): string {
 }
 
 const HEADER = ['Tip', 'Număr', 'Data', 'Client', 'Țară', 'CUI/CNP', 'Valută', 'Valoare fără TVA', 'Cota TVA', 'TVA', 'Total', 'Curs BNR', 'Total în lei', 'Anulează factura', 'Referință plată', 'Stare ANAF'];
-const KIND = { invoice: 'Factură', credit: 'Notă de credit' } as const;
+const KIND = { invoice: 'Factură', credit: 'Factură storno' } as const;
 const STATE: Record<string, string> = { ok: 'acceptată', sent: 'trimisă', nok: 'refuzată', abroad: 'cumpărător în afara României' };
 
 /**
@@ -182,7 +182,7 @@ export function renderJournalPdf(journal: Journal, options: { brand?: DocumentBr
   pdf.font('r').fontSize(10).fillColor(MUTED).text(`${/-Q/.test(journal.period) ? 'Perioada' : 'Luna'} ${periodName(journal.period)}`, X, 56, { lineBreak: false });
   pdf.font('b').fontSize(10).fillColor(color).text(s.name, X, 34, { width: W, align: 'right', lineBreak: false });
   pdf.font('r').fontSize(8).fillColor(MUTED).text([s.vatId ?? `CIF ${s.cif}`, s.registerNo, `${s.street}, ${s.postalCode} ${s.city}`].filter(Boolean).join(' · '), X, 50, { width: W, align: 'right', lineBreak: false });
-  pdf.font('r').fontSize(7.5).fillColor(MUTED).text('Întocmit potrivit OMFP 2634/2015, anexa 1, pct. 10 și 20: listează documentele justificative (facturi și note de credit) ale lunii; nu le înlocuiește.', X, 74, { width: W, lineBreak: false });
+  pdf.font('r').fontSize(7.5).fillColor(MUTED).text('Întocmit potrivit OMFP 2634/2015, anexa 1, pct. 10 și 20: listează documentele justificative (facturi și facturi storno) ale lunii; nu le înlocuiește.', X, 74, { width: W, lineBreak: false });
 
   let y = header(94);
   const rowsLimit = PAGE.h - 60;
@@ -197,7 +197,7 @@ export function renderJournalPdf(journal: Journal, options: { brand?: DocumentBr
     pdf.moveTo(X, y + 13).lineTo(X + W, y + 13).lineWidth(0.4).strokeColor(RULE).stroke();
     y += 16;
   });
-  if (journal.rows.length === 0) { pdf.font('r').fontSize(9).fillColor(MUTED).text('Nicio factură sau notă de credit în această lună.', X + 4, y, { lineBreak: false }); y += 20; }
+  if (journal.rows.length === 0) { pdf.font('r').fontSize(9).fillColor(MUTED).text('Nicio factură și nicio factură storno în această lună.', X + 4, y, { lineBreak: false }); y += 20; }
 
   // The totals, for each currency, and the place to sign.
   if (y > PAGE.h - 130) { pdf.addPage({ size: [PAGE.w, PAGE.h], margin: 0 }); y = 36; }
@@ -205,7 +205,7 @@ export function renderJournalPdf(journal: Journal, options: { brand?: DocumentBr
   pdf.font('b').fontSize(8.5).fillColor(INK).text('Totaluri', X, y, { lineBreak: false });
   y += 16;
   for (const t of journalTotals(journal.rows)) {
-    pdf.font('r').fontSize(8).fillColor(INK).text(`${t.currency}: ${t.invoices} facturi, ${t.credits} note de credit · fără TVA ${spaced(t.netMinor)} · TVA ${spaced(t.vatMinor)} · total ${spaced(t.grossMinor)}${t.ronMinor === null ? '' : ` · în lei ${spaced(t.ronMinor)}`}`, X, y, { lineBreak: false });
+    pdf.font('r').fontSize(8).fillColor(INK).text(`${t.currency}: ${t.invoices} facturi, ${t.credits} facturi storno · fără TVA ${spaced(t.netMinor)} · TVA ${spaced(t.vatMinor)} · total ${spaced(t.grossMinor)}${t.ronMinor === null ? '' : ` · în lei ${spaced(t.ronMinor)}`}`, X, y, { lineBreak: false });
     y += 13;
   }
   const countries = journalByCountry(journal.rows).filter(c => c.vatMinor !== 0 || c.vatPercent > 0);

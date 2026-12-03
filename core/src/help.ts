@@ -6,12 +6,16 @@
  *
  * Keep each answer true of what the code does: a change to sharing, reading or the keys that makes one false changes it here.
  */
+import { PLANS, TRIAL_MONTHS } from './billing/plans.js';
+
 export interface HelpTopic {
   id: string;
   /** The question as the person would ask it, for a button. */
   question: string;
-  /** The answer, a paragraph each. */
+  /** The answer, a paragraph each. `{trialMonths}` and `{familyPeople}` are the plans' own numbers (`HELP_VALUES`), filled where it is shown. */
   paragraphs: string[];
+  /** The answer on an instance that sells no plans (`SPINE_BILLING` off, every self-hosted one), where `paragraphs` would speak of plans that are not there. */
+  withoutPlans?: string[];
 }
 
 export const HELP_TOPICS: HelpTopic[] = [
@@ -21,7 +25,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     paragraphs: [
       'Add a PDF on the Upload page, or a photo of a paper document: the photo is straightened and cleaned first, and you choose how each page looks. You can also attach a file in this chat.',
       'Spine first reads the text of the pages and works out which pages belong together, so a file holding several documents becomes several. You check that grouping, and only then is each document read: its title, date, doctors, fields and results.',
-      'The file you added is kept as it is, so you can always go back to the original.',
+      'The file you added is kept, so you can always go back to the original. A Word or text file is kept as the PDF made from it, and an iPhone photo (HEIC) as a JPEG.',
     ],
   },
   {
@@ -47,32 +51,32 @@ export const HELP_TOPICS: HelpTopic[] = [
     paragraphs: [
       'On the Share links page, make a link to all your records, to a tag, to a period, to an episode of care or to the documents you pick. Send the link to the doctor; they open it in a browser, with no account.',
       'A link ends by itself (after 7 days unless you choose otherwise), and you can end it at any time. You choose whether it shows the scanned pages, whether the doctor may ask questions about what you shared, and whether each new browser must wait for your approval.',
-      'The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it.',
+      'The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it. A link that waits for your approval has no key in its address: your device seals the key to each browser you approve.',
     ],
   },
   {
     id: 'privacy',
     question: 'How is my data kept private?',
     paragraphs: [
-      'Your records are locked on this device with a key made from your master password. The server keeps them only in that locked form and cannot open them.',
+      'Your records are locked on this device with a key made from your password. The server keeps them only in that locked form and cannot open them.',
       'Some things need an AI model: reading a document, translating it, finding the documents connected to it, and answering questions here. For those, the text goes to the AI model this server uses (and, when this server reads scans with AI, the picture of a scanned page), through a relay that does not store or log it.',
       'You can export everything, or delete your account and all your records, from the Account page.',
     ],
   },
   {
     id: 'password',
-    question: 'Why does it ask for my master password again?',
+    question: 'Why does it ask for my password again?',
     paragraphs: [
-      'The key that opens your records is made from your master password and is kept only while the page is open. It is never saved, not even on this device, so after a reload or a restart the records are locked again.',
+      'The key that opens your records is made from your password and is kept only while the page is open. It is never saved, not even on this device, so after a reload or a restart the records are locked again.',
       'Staying signed in and opening the records are two different things: you may still be signed in and only be asked to open them. A passkey (Face ID, a fingerprint, a security key) set up on the Account page can open them instead of the password.',
-      'If you forget the master password, your recovery kit is the only way back in: nobody else can open your records for you.',
+      'If you forget the password, your recovery kit is the only way back in: nobody else can open your records for you.',
     ],
   },
   {
     id: 'assistant',
     question: 'What can the assistant do?',
     paragraphs: [
-      'It answers questions from your own documents, with links to where each answer came from: when a test was done, how a value changed, what a letter says.',
+      'On every plan it helps you use Spine: how to add, find, check or share something, and which button to press. From Essential it also answers questions from your own documents, with links to where each answer came from: when a test was done, how a value changed, what a letter says.',
       'It can also prepare changes for you, such as a share link, a note, a correction, tags or a better grouping. Each one is shown as a card and nothing happens until you confirm it.',
       'It does not say what a result means for your health: that is a question for your doctor. Its answers are written by an AI model and can be wrong, so check what matters against the original.',
     ],
@@ -109,7 +113,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     question: 'What is an episode?',
     paragraphs: [
       'An episode groups the documents of one stretch of care, such as a visit, the tests before it and the letter after it, so you can see them together and share them with one link.',
-      'Spine suggests episodes from the documents alone: ones connected to each other, or from the same clinic within two weeks. A suggestion is named by its clinic and dates, and says nothing about your health. Nothing counts until you confirm it on the Episodes page, and you can make one yourself.',
+      'Spine suggests episodes from the documents alone: ones connected to each other and close in time (or, where connections are not looked for, ones from the same clinic within two weeks). A suggestion is named by its clinic and dates, and says nothing about your health. Nothing counts until you confirm it on the Episodes page, and you can make one yourself.',
     ],
   },
   {
@@ -121,6 +125,62 @@ export const HELP_TOPICS: HelpTopic[] = [
       'A share link made for a tag follows it when it is renamed, and shares nothing once the tag is removed.',
     ],
   },
+  {
+    id: 'people',
+    question: 'How do I keep someone else’s records, like my wife’s or a child’s?',
+    paragraphs: [
+      'On the People page, add a person: each person has their own records, kept apart from yours. Choose whose records you see with the name at the top of the screen.',
+      'The free plan, Essential and Premium keep one person; the trial and the Family plan keep up to {familyPeople}. You can also let someone into a person’s records, to read them or to look after them with you, with “Let someone in” on that person’s page.',
+    ],
+    withoutPlans: [
+      'On the People page, add a person: each person has their own records, kept apart from yours. Choose whose records you see with the name at the top of the screen.',
+      'You can also let someone into a person’s records, to read them or to look after them with you, with “Let someone in” on that person’s page.',
+    ],
+  },
+  {
+    id: 'card',
+    question: 'What is the emergency card?',
+    paragraphs: [
+      'The emergency card is a short page with what someone should know about you in an emergency: your blood type, allergies, medicines, conditions and whom to call. You choose what is on it, on the Emergency card page.',
+      'Once it is on, it has a link and a code to print or keep on your phone, and anyone who has them can open it without an account. You get an email when it is opened, and you can turn it off at any time.',
+    ],
+  },
+  {
+    id: 'reminders',
+    question: 'How do reminders work?',
+    paragraphs: [
+      'When a document says to come back (a check-up in six months, tests to repeat), Spine proposes a reminder on the Reminders page. Nothing is set until you confirm its date and words.',
+      'On the day, you get an email that says only that a reminder is due, never what it is about. A date that has already passed is listed too, and you can still set a reminder for it on a day you choose.',
+    ],
+  },
+  {
+    id: 'plans',
+    question: 'Do I have to pay?',
+    paragraphs: [
+      'A new account starts with a trial of everything, for {trialMonths} months, up to the totals the Plans page shows. After it you keep the free plan, which costs nothing: your records, the timeline, search, export, the emergency card and one share link.',
+      'The free plan reads a few new pages a month and keeps one person. The assistant helps you use Spine on every plan; its answers from your documents need Essential, translation needs Premium, and more people need the Family plan. The Plans page shows what each includes and what it costs.',
+    ],
+    withoutPlans: [
+      'This Spine sells no plans: nothing is paid, and what it offers is there for every account.',
+    ],
+  },
+  {
+    id: 'forgot',
+    question: 'I forgot my password. What do I do?',
+    paragraphs: [
+      'On the sign-in page, press “Forgot your password?”: a link to choose a new one comes to your email.',
+      'Have your recovery kit at hand: with it, your records stay as they are. Without it, the reset can only start your account over, empty, because nobody else can open your records, not even the people who run Spine.',
+      'If you turned off recovery by email on the Account page, no link is sent: your password and your recovery kit are the only way back in.',
+    ],
+  },
+  {
+    id: 'contact',
+    question: 'Who can I talk to?',
+    paragraphs: [
+      'Press “Write to a person” under the assistant’s field: a person at Spine reads it and answers there, and a mail tells you. What you write is sealed on your device, and what page you were on goes with it, never your records. Signed out, write to the address at the end of every email Spine sends.',
+      'For anything about your health or your results, talk to your doctor: the doctors named in your documents are yours, not Spine’s.',
+    ],
+  },
 ];
 
 /** The topics the chat's welcome offers: the first steps. The rest are for a tip's "Tell me more" and for the assistant. */
@@ -128,5 +188,20 @@ export const START_TOPICS = ['adding', 'grouping', 'checking', 'sharing', 'priva
 
 export const helpTopic =(id: string): HelpTopic | undefined => HELP_TOPICS.find(t => t.id === id);
 
-/** A topic as one text, for the assistant and for the stored message the model reads back. */
-export const helpText = (topic: HelpTopic): string => `${topic.question}\n\n${topic.paragraphs.join('\n\n')}`;
+/**
+ * The buttons and pages the texts name in English ("Forgot your password?", the People page), found in the texts themselves: the app sends their
+ * words in the person's language with a question, so the assistant names a button on another page as that person's screens show it.
+ */
+export const helpNames = (): string[] => {
+  const all = HELP_TOPICS.flatMap(t => [...t.paragraphs, ...(t.withoutPlans ?? [])]).join('\n');
+  const quoted = [...all.matchAll(/“([^”]+)”/g)].map(m => m[1]);
+  const pages = [...all.matchAll(/\bthe ([A-Z][\w ]+?) page\b/g)].map(m => m[1]);
+  return [...new Set([...quoted, ...pages])];
+};
+
+/** The numbers the texts name, from the plans themselves, so a text follows a plan that changes. */
+export const HELP_VALUES = { trialMonths: TRIAL_MONTHS, familyPeople: PLANS.family.profiles } as const;
+export const fillHelp = (text: string): string => text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in HELP_VALUES ? String(HELP_VALUES[name as keyof typeof HELP_VALUES]) : whole));
+
+/** A topic as one text, for the assistant and for the stored message the model reads back: the paragraphs for an instance with plans or without. */
+export const helpText = (topic: HelpTopic, plans = true): string => `${topic.question}\n\n${(plans ? topic.paragraphs : topic.withoutPlans ?? topic.paragraphs).map(fillHelp).join('\n\n')}`;

@@ -8,6 +8,7 @@ import { extname } from 'path';
 import { getStore, type DocumentPatch, type MeasurementChange, type NewMeasurement } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { readDocumentsOrWait, rereadDocument } from '../ingestion/document-reading.js';
+import { repairPageSizes } from '../ingestion/page-size-repair.js';
 import { getReadingJob, readLater } from '../ingestion/read-upload.js';
 import { getJobStatus } from '../ingestion/jobs.js';
 import { chooseModel } from '../llm/index.js';
@@ -73,7 +74,9 @@ export function checkDetails(patch: DocumentPatch): string | null {
     if (value !== undefined && value !== null && text(value, max) === null) return `${name} must be text of at most ${max} characters`;
   }
   if (patch.doc_date !== undefined && patch.doc_date !== null && patch.doc_date !== '') {
-    const iso = /^\d{4}-\d{2}-\d{2}$/.test(String(patch.doc_date)) && !Number.isNaN(Date.parse(String(patch.doc_date)));
+    // A day that exists: `Date.parse` takes 31 February and moves it into March, so the day is read back and compared.
+    const day = String(patch.doc_date);
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day;
     if (!iso) return 'date must be a real day as YYYY-MM-DD';
   }
   if (patch.doc_type !== undefined && !(DOC_TYPES as readonly string[]).includes(String(patch.doc_type))) {
@@ -275,6 +278,8 @@ export async function documentRoutes(app: HttpApp) {
       provider?: string;
       specialty?: string;
       episode?: string;
+      /** The language of the screens, whose translations a search looks in as well. */
+      lang?: string;
       date_from?: string;
       date_to?: string;
       reviewed?: string;
@@ -282,10 +287,11 @@ export async function documentRoutes(app: HttpApp) {
       offset?: string;
     };
   }>('/api/documents', async (req, reply) => {
-    const { q, tag, doc_type, provider, specialty, episode, date_from, date_to, reviewed, limit = '50', offset = '0' } = req.query;
+    const { q, lang, tag, doc_type, provider, specialty, episode, date_from, date_to, reviewed, limit = '50', offset = '0' } = req.query;
 
     const documents = await getStore().documents.listFor(req.userId, {
       q,
+      qLanguage: isSupportedLanguage(lang) ? lang : undefined,
       tag,
       docType: doc_type,
       provider,
@@ -310,10 +316,12 @@ export async function documentRoutes(app: HttpApp) {
     const doc = await store.documents.findFor(req.userId, id);
     if (!doc) return reply.status(404).send({ error: 'not found' });
 
-    const [fields, tags, pages, measurements, doctors] = await Promise.all([
+    // First, since the marks drawn on a page are fractions of its size: a page stored with a size that is not its picture's is measured
+    // again, once, and what was placed by the wrong size is placed again with it (`ingestion/page-size-repair.ts`).
+    const pages = await repairPageSizes(req.userId, await store.pages.listForDocument(req.userId, id));
+    const [fields, tags, measurements, doctors] = await Promise.all([
       store.fields.listForDocument(req.userId, id),
       store.tags.namesForDocument(req.userId, id),
-      store.pages.listForDocument(req.userId, id),
       store.measurements.listForDocument(req.userId, id),
       store.doctors.forDocument(req.userId, id),
     ]);
@@ -326,7 +334,7 @@ export async function documentRoutes(app: HttpApp) {
       reading: isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing',
       // Not read yet because the model could not be asked: it is read by itself at `retry_at`.
       waiting: doc.needs_reading ? (getReadingJob(doc.source_file_id)?.waiting ?? getJobStatus(doc.source_file_id)?.waiting ?? null) : null,
-      episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider } : null,
+      episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider, kinds: episode.kinds, papers: episode.papers } : null,
     });
   });
 
@@ -398,6 +406,20 @@ export async function documentRoutes(app: HttpApp) {
       if (next === undefined) continue;
       if (next === null || next === '') edited.delete(column);
       else if (next !== (doc as unknown as Record<string, unknown>)[column]) edited.add(column);
+    }
+    // The tags too: a set the owner changed by hand is theirs, and taking every tag off hands them back to the reading.
+    if (tags !== undefined) {
+      const had = await store.tags.namesForDocument(req.userId, id);
+      if (tags.length === 0) edited.delete('tags');
+      else if (tags.length !== had.length || tags.some(tag => !had.includes(tag))) edited.add('tags');
+    }
+    // And its doctors, by the same rule.
+    if (doctorEdits) {
+      const who = (d: { name: string; role: string | null }) => `${doctorKey(d.name)}|${d.role ?? ''}`;
+      const had = new Set((await store.doctors.forDocument(req.userId, id)).map(who));
+      const now = new Set(doctorEdits.map(who));
+      if (now.size === 0) edited.delete('doctors');
+      else if (now.size !== had.size || [...now].some(d => !had.has(d))) edited.add('doctors');
     }
     const headlineChange = edited.size === before.length && before.every(c => edited.has(c)) ? null : [...edited];
 
@@ -486,6 +508,11 @@ export async function documentRoutes(app: HttpApp) {
 
     const doc = await store.documents.findFor(req.userId, id);
     if (!doc) return reply.status(404).send({ error: 'not found' });
+    // As a page move: nothing is regrouped while the upload is being read, or the reading would file what it read under a grouping that is gone.
+    const upload = await store.sourceFiles.findFor(req.userId, doc.source_file_id);
+    if (isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing') {
+      return reply.status(409).send({ error: 'this file is still being processed' });
+    }
 
     // Regrouping changes what a document holds, so the documents it touches go back to review and are read
     // again (text only, as at upload; the pages' own text is never read again), now or, with `defer`, later. The new grouping is saved
@@ -510,6 +537,9 @@ export async function documentRoutes(app: HttpApp) {
           docType: doc.doc_type,
           provider: doc.provider,
           docDate: doc.doc_date,
+          // Confirming the grouping reads the documents marked: both parts. Once confirmed, an untitled document waiting to be read is shown nowhere, so the new
+          // part is not marked then: it stays in the lists if its reading fails.
+          needsReading: upload?.grouping_confirmed === false,
         });
         await tx.fields.reassignFromPage(req.userId, id, newId, at_page);
         await tx.measurements.reassignFromPage(req.userId, id, newId, at_page);

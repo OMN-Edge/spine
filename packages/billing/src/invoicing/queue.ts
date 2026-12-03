@@ -1,5 +1,5 @@
 import { alert as alertOperator, log as logger, store as billingStore } from '../host.js';
-import type { Sale } from '../provider.js';
+import type { Sale, SaleReason } from '../provider.js';
 import type { InvoiceState, QueuedInvoice } from '../store.js';
 import { euMinorOf } from './threshold.js';
 import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice } from './issuer.js';
@@ -10,7 +10,7 @@ import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice
  * reading the sale from the provider again whenever it is tried: at once after the event, and every hour by the job until it is done. So a failure of the service, or
  * of this server between the payment and the invoice, delays an invoice and loses none, and nothing of the buyer is kept here.
  */
-/** What the queue needs of the application's invoicing settings: the VAT the operator charges in an invoice's lines, whether the issuer mails the buyer, and whether the invoice is then sent to e-Factura. */
+/** What the queue needs of the application's invoicing settings: the VAT the operator charges in an invoice's lines, whether the application tells the buyer (its own mail, never the issuer's), and whether the invoice is then sent to e-Factura. */
 export interface InvoicingSettings { vatPercent: number; mail: boolean; efactura: boolean }
 
 /** The VAT an invoice to a buyer in a country, dated a day, carries: percent and the class of a line with none (`spine-anaf`, `vat.ts`). */
@@ -18,12 +18,20 @@ export type VatFor = (country: string, onDate: string) => Promise<{ percent: num
 
 /** After this many tries an invoice is left for the operator. With the waits below that is about a day. */
 export const MAX_ATTEMPTS = 10;
-/** What a storno says it is for. */
+/** What a storno says it is for: a refund of the whole payment, or of part of it. */
 const STORNO_REASON = 'Rambursare';
+const PART_REASON = 'Rambursare parțială';
 const isStorno = (ref: string): boolean => ref.startsWith('storno:');
-/** How often ANAF is asked whether it has decided, and how many times (a day). */
-const POLL_MS = 5 * 60_000;
-const POLLS = 288;
+/** The payment a storno's key reverses: `storno:<payment>` for the whole, `storno:<payment>:<refund>` for a part (the payment's reference holds no colon). */
+const reversedRef = (ref: string): string => ref.slice('storno:'.length).split(':')[0]!;
+/** The refund a storno of part of a payment is for (its key's last part). */
+const refundOf = (ref: string): string => ref.slice('storno:'.length).split(':').slice(1).join(':');
+
+/** What the provider says of a refund beyond the payment it names: what was paid, and each refund made of it so far. */
+export interface RefundParts { paidMinor: number; refunds: Array<{ id: string; minor: number }> }
+/** How often ANAF is asked whether it has decided, and how many times (a day): the queue is passed by the hourly work, so once an hour, twenty-four times. */
+const POLL_MS = 60 * 60_000;
+const POLLS = 24;
 const waitMs = (attempts: number): number => Math.min(2 ** attempts * 60_000, 6 * 3_600_000);
 
 export interface InvoicingContext {
@@ -33,8 +41,8 @@ export interface InvoicingContext {
   readSale: (ref: string) => Promise<Sale>;
   /** Where the invoice's VAT is the buyer's own (the buyer's country and the company's registration), the percent to put on each line, by the day the invoice is dated (the day of the payment, never after today); absent, `config.vatPercent` stands. Spine's own e-Factura link decides it itself, when it makes the invoice. */
   vat?: VatFor;
-  /** Told once when a document is made (an invoice, or a credit note for a refund), where the issuer sends the buyer nothing itself; a failure is the host's to log, never the invoice's. */
-  made?: (document: { ref: string; userId: string | null; number: string; credit: boolean }) => Promise<void>;
+  /** Told once when a document is made (an invoice, or a credit note for a refund), where the settings say the application tells the buyer; a failure is the host's to log, never the invoice's. */
+  made?: (document: { ref: string; issuerRef: string; userId: string | null; number: string; credit: boolean; reason: SaleReason | null; subscriptionId: string | null }) => Promise<void>;
   /** Told once when a document is made, with what it was made from (`draft`, for an invoice) or whose it reverses (`reverses`, the payment's reference, for a credit note) and the number the issuer gave it, so the host can keep the document as a person reads it. A failure is the host's to log, never the invoice's. */
   keep?: (document: { ref: string; credit: boolean; draft: InvoiceDraft | null; reverses: string | null; issued: IssuedInvoice }) => Promise<void>;
   now?: () => Date;
@@ -43,8 +51,8 @@ export interface InvoicingContext {
 /** An invoice's lines: what was paid for, with the VAT the operator charges in it. */
 export function draftOf(ref: string, sale: Sale, config: InvoicingSettings): InvoiceDraft {
   return {
-    id: ref, paidAt: sale.paidAt, currency: sale.currency, buyer: sale.buyer, sendEmail: config.mail,
-    lines: sale.lines.map(l => ({ name: l.name, amountMinor: l.amountMinor, quantity: l.quantity, vatPercent: config.vatPercent })),
+    id: ref, paidAt: sale.paidAt, currency: sale.currency, buyer: sale.buyer, sendEmail: false,
+    lines: sale.lines.map(l => ({ ...l, vatPercent: config.vatPercent })),
   };
 }
 
@@ -84,7 +92,8 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
       if (isStorno(ref)) {
         // A storno of an invoice that is made: its own refs are the original's until it is made, and the service's word that it was reversed already is the end of it.
         if (!current.issuer_ref) throw new InvoiceError('there is no invoice to reverse', false);
-        issued = await ctx.issuer.reverse({ id: current.issuer_ref, series: current.series ?? '', number: current.number ?? '' }, STORNO_REASON, current.created_at);
+        const part = current.refund_minor === null || current.refund_minor === undefined ? undefined : { key: refundOf(ref), grossMinor: current.refund_minor };
+        issued = await ctx.issuer.reverse({ id: current.issuer_ref, series: current.series ?? '', number: current.number ?? '' }, part ? PART_REASON : STORNO_REASON, current.created_at, ...(part ? [part] as const : []));
         if (!issued) {
           await store.billing.updateInvoice(ref, { state: 'done', last_error: 'the service had reversed it already' }, now().toISOString());
           return 'done';
@@ -112,8 +121,8 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     const eu = sale ? await euMinorOf(sale) : undefined;
     await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, next_attempt_at: now().toISOString(), ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
     await store.metrics.bump('invoice_issued', now().toISOString().slice(0, 10));
-    if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? ref.slice('storno:'.length) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: err instanceof Error ? err.message : String(err) }));
-    if (!ctx.config.mail && ctx.made) await ctx.made({ ref, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref) }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
+    if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? reversedRef(ref) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: err instanceof Error ? err.message : String(err) }));
+    if (ctx.config.mail && ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
     if (next === 'done') return 'done';
     current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number };
   }
@@ -123,7 +132,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     const sent = await ctx.issuer.sendToAnaf({ id: current.issuer_ref ?? '', series: current.series ?? '', number: current.number ?? '' });
     // Code 2 is the service's word that ANAF refused it; the operator mends the invoice or the company's data there, and sends it again from the service.
     if (sent.code === 2) return stop(current, 'failed', `e-Factura refused it: ${sent.text}`);
-    // Code 0: ANAF has it and has not decided (it can take hours). It stays queued and is asked again in a few minutes, up to a day, and then left for the operator.
+    // Code 0: ANAF has it and has not decided (it can take hours). It stays queued and is asked again once an hour (the hourly work passes the queue), for a day, and then left for the operator.
     if (sent.code === 0) {
       if (current.attempts + 1 >= POLLS) return stop(current, 'check', 'ANAF was still deciding after a day: look at the invoice in the service');
       await store.billing.updateInvoice(ref, { attempts: current.attempts + 1, last_error: null, next_attempt_at: new Date(now().getTime() + POLL_MS).toISOString() }, now().toISOString());
@@ -140,10 +149,12 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
 /**
  * A payment was refunded at the provider: the invoice made for it is reversed. The refund names the references the payment may be queued under; the first that holds an
  * invoice that is made is reversed with a storno, queued and tried like an invoice (`storno:` and the payment's reference), which also takes the refs of the invoice to
- * reverse. A refund of part of a payment cannot be reversed this way (a storno is the whole invoice), and a refund of a payment whose invoice is not made cannot either:
- * both are left to the operator (`check`) with the reason. A payment that was never queued (invoices were not issued then) is left alone. Never throws.
+ * reverse. A refund of part of a payment (a withdrawal paid back less the days used) is reversed by itself, once for each refund the provider lists (`parts`), for that much
+ * of the invoice (`storno:` the payment's reference and the refund's), where the issuer can (`reversesPart`); where it cannot, or the provider did not list them, it is left to
+ * the operator (`check`) with the reason, as is a refund of a payment whose invoice is not made. A refund of the whole payment at once reverses the whole invoice. A payment
+ * that was never queued (invoices were not issued then) is left alone. Never throws.
  */
-export async function reverseRefunded(refs: string[], full: boolean, refundId: string, ctx: InvoicingContext | null): Promise<void> {
+export async function reverseRefunded(refs: string[], full: boolean, refundId: string, ctx: InvoicingContext | null, parts?: RefundParts): Promise<void> {
   try {
     if (!ctx) return;
     const store = billingStore();
@@ -151,10 +162,25 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
     for (const ref of refs) {
       const original = await store.billing.invoice(ref);
       if (!original) continue;
-      if (!full || !original.issuer_ref || (original.state !== 'done' && original.state !== 'issued')) {
+      const made = !!original.issuer_ref && (original.state === 'done' || original.state === 'issued');
+      // Refunded in parts (or in one part, of less than was paid): a storno for each part, of that part.
+      const inParts = !!parts && parts.refunds.length > 0 && (!full || parts.refunds.length > 1);
+      if (made && inParts && ctx.issuer.reversesPart) {
+        for (const r of parts!.refunds) {
+          const key = `storno:${ref}:${r.id}`;
+          if (await store.billing.queueInvoice(key, original.user_id, at)) {
+            // What it takes off the EU consumer threshold: the original's share, by what was paid back.
+            const eu = original.eu_minor === null || parts!.paidMinor <= 0 ? null : -Math.round((original.eu_minor * Math.min(r.minor, parts!.paidMinor)) / parts!.paidMinor);
+            await store.billing.updateInvoice(key, { issuer_ref: original.issuer_ref, series: original.series, number: original.number, refund_minor: r.minor, ...(eu === null ? {} : { eu_minor: eu }) }, at);
+          }
+          await processInvoice(key, ctx);
+        }
+        return;
+      }
+      if (!full || !made) {
         const key = `storno:${ref}:${refundId}`;
         if (await store.billing.queueInvoice(key, original.user_id, at)) {
-          const reason = !full ? 'part of the payment was refunded: a storno reverses the whole invoice, so make a credit note by hand' : 'the payment was refunded before its invoice was made: cancel it, or reverse it once made';
+          const reason = !made ? 'the payment was refunded before its invoice was made: cancel it, or reverse it once made' : 'part of the payment was refunded and this invoicing service reverses only whole invoices: make a credit note by hand';
           await store.billing.updateInvoice(key, { state: 'check', last_error: reason }, at);
           await store.metrics.bump('invoice_check', at.slice(0, 10));
           logger.error('a refund needs the operator', { ref, state: 'check', reason });

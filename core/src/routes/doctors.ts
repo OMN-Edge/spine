@@ -76,10 +76,11 @@ export async function doctorRoutes(app: HttpApp) {
     return reply.send({ ok: true });
   });
 
-  app.delete<{ Params: { id: string } }>('/api/doctors/:id', async (req, reply) => {
+  // `?named=1` is "Not a doctor": the entry leaves the documents that name it and is deleted.
+  app.delete<{ Params: { id: string }; Querystring: { named?: string } }>('/api/doctors/:id', async (req, reply) => {
     const store = getStore();
     if (!(await store.doctors.find(req.userId, req.params.id))) return reply.status(404).send({ error: 'not found' });
-    if (!(await store.doctors.remove(req.userId, req.params.id))) {
+    if (!(await store.doctors.remove(req.userId, req.params.id, { evenIfNamed: req.query.named === '1' }))) {
       return reply.status(409).send({ error: 'documents still name this doctor; merge them into another entry instead' });
     }
     return reply.status(204).send();

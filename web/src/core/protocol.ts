@@ -1,3 +1,4 @@
+import type { Gone } from './person-gone';
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 /** What the page and the core's worker say to one another. */
@@ -45,7 +46,7 @@ export type FromWorker =
   /** The state of saving changed. */
   | { id: 0; save: SaveState }
   /** The people changed elsewhere; `gone` names the one that was open if it is no longer this account's (another is open in its place). */
-  | { id: 0; people: { gone: string | null } }
+  | { id: 0; people: { gone: Gone | null } }
 
   | { id: number; ok: true; status?: number; headers?: Record<string, string>; body?: ArrayBuffer; stream?: boolean }
   /** A piece of a streamed reply, in the order written, and its end. */

@@ -8,11 +8,10 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { TEST_PASSWORD } from './helpers/seed.js';
 
-/** Withdrawing from a purchase (the fourteen days), the buyer's invoice history, and the operator's decision: pay back and end the plan, or decline. */
+/** Withdrawing from a purchase (the fourteen days), the buyer's invoice history, and the operator paying it back: a withdrawal within the fourteen days is carried out, never declined. */
 const ADMIN = 'admin-withdraw@spine.test';
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_withdraw', STRIPE_WEBHOOK_SECRET: 'whsec_withdraw',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_withdraw', STRIPE_WEBHOOK_SECRET: 'whsec_withdraw',
   SPINE_INVOICING_PROVIDER: 'billyou', SPINE_INVOICING_VAT_PERCENT: '0', SPINE_INVOICING_ZERO_VAT: 'O', BILLYOU_API_KEY: 'bk_withdraw_not_real', BILLYOU_SERIES_ID: 'series_1',
 };
 const NOW = () => new Date().toISOString();
@@ -29,7 +28,7 @@ describe('withdrawing from a purchase', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
   });
   afterAll(async () => {
@@ -43,7 +42,7 @@ describe('withdrawing from a purchase', () => {
   /** A buyer with a Stripe subscription whose first payment was `days` ago, and its invoice. */
   async function buyer(name: string, days: number) {
     const user = await createTestUser(`${name}@spine.test`);
-    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: NOW() });
+    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: NOW(), started_at: ago(days) });
     await store().billing.queueInvoice(`cs_${name}`, user.id, ago(days));
     await store().billing.updateInvoice(`cs_${name}`, { state: 'done', issuer_ref: `inv_${name}`, series: 'SPN', number: '00001' }, ago(days));
     return { ...user, cookie: await loginAs(app, user.email, TEST_PASSWORD) };
@@ -70,6 +69,23 @@ describe('withdrawing from a purchase', () => {
     expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: late.cookie }, payload: {} })).statusCode).toBe(409);
   });
 
+  it('counts the fourteen days from the day this plan was bought, not from the account’s first payment ever', async () => {
+    // A top-up bought forty days ago, then a plan bought three days ago: the plan has its own fourteen days.
+    const user = await createTestUser('wd-second@spine.test');
+    await store().billing.queueInvoice('cs_wd-second-topup', user.id, ago(40));
+    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: 'cus_wd-second', subscription_id: 'sub_wd-second-a', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(3) });
+    const cookie = await loginAs(app, user.email, TEST_PASSWORD);
+    const first = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } })).json().withdrawal;
+    expect(first).toMatchObject({ allowed: true });
+    expect(Math.abs(Date.parse(first.until) - Date.parse(ago(3)) - 14 * 86_400_000)).toBeLessThan(60_000);
+    // A renewal's message, weeks later in the row's own time, opens no new fourteen days.
+    await store().billing.put({ ...(await store().billing.get(user.id))!, updated_at: NOW() });
+    expect((await store().billing.get(user.id))!.started_at).toBe((first.until as string) && new Date(Date.parse(first.until) - 14 * 86_400_000).toISOString());
+    // Another subscription bought later is another purchase.
+    await store().billing.put({ ...(await store().billing.get(user.id))!, subscription_id: 'sub_wd-second-b', started_at: undefined, updated_at: NOW() });
+    expect(Date.parse((await store().billing.get(user.id))!.started_at!)).toBeGreaterThan(Date.now() - 60_000);
+  });
+
   it('sends the confirmation of the request to the buyer, in the buyer’s language, and keeps one request open', async () => {
     const b = await buyer('wd-ask', 2);
     await store().users.setLanguage(b.id, 'ro');
@@ -78,6 +94,9 @@ describe('withdrawing from a purchase', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.to).toBe(b.email);
     expect(sent[0]!.subject).toBe('Cererea ta de retragere');
+    // What follows is said, not asked: the plan ends and the money comes back less the days gone.
+    expect(sent[0]!.text).toContain('Planul tău se încheie, iar în 14 zile îți rambursăm ce ai plătit, mai puțin zilele care au trecut');
+    expect(sent[0]!.text).not.toContain('acceptată');
     expect(await store().billing.openWithdrawalOf(b.id)).toMatchObject({ state: 'requested' });
     const again = await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} });
     expect(again.statusCode).toBe(409);
@@ -90,15 +109,66 @@ describe('withdrawing from a purchase', () => {
     await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} });
     expect((await app.inject({ method: 'GET', url: '/api/admin/withdrawals', headers: { cookie: b.cookie } })).statusCode).toBe(403);
     const admin = await loginAs(app, ADMIN, TEST_PASSWORD);
-    // The last payment is read from Stripe to suggest what to pay back: nothing used since it, so the whole of it.
+    // The last payment is read from Stripe to suggest what to pay back: the days not yet run, whatever was used in them.
     stripe({ '/v1/invoices': { json: { data: [{ amount_paid: 1900, currency: 'eur' }] } } });
-    const list = (await app.inject({ method: 'GET', url: '/api/admin/withdrawals', headers: { cookie: admin } })).json().requests as Array<{ email: string; plan: string; suggested: unknown }>;
-    expect(list.find(r => r.email === b.email)).toMatchObject({ plan: 'premium', suggested: { refundMinor: 1900, keptMinor: 0, currency: 'EUR', basis: 'unused' } });
+    const list = (await app.inject({ method: 'GET', url: '/api/admin/withdrawals', headers: { cookie: admin } })).json().requests as Array<{ email: string; plan: string; suggested: { refundMinor: number; keptMinor: number; days: number } }>;
+    const row = list.find(r => r.email === b.email)!;
+    expect(row).toMatchObject({ plan: 'premium', suggested: { currency: 'EUR', days: expect.any(Number) } });
+    expect(row.suggested.keptMinor).toBeGreaterThan(0);
+    expect(row.suggested.refundMinor + row.suggested.keptMinor).toBe(1900);
+    expect(row.suggested).not.toHaveProperty('basis');
     vi.unstubAllGlobals();
     const id = (await store().billing.openWithdrawalOf(b.id))!.id;
-    expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: b.cookie }, payload: { id, action: 'decline' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: b.cookie }, payload: { id, action: 'refund' } })).statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund', amount: -3 } })).statusCode).toBe(400);
-    expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id: 'nope', action: 'decline' } })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id: 'nope', action: 'refund' } })).statusCode).toBe(409);
+    // A withdrawal within the fourteen days is carried out, not refused: there is no decline, and the request stays to be paid back.
+    expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'decline', note: 'Used.' } })).statusCode).toBe(400);
+    expect((await store().billing.withdrawal(id))!.state).toBe('requested');
+  });
+
+  it('suggests and pays back every payment since the purchase, a change of plan within the days included, newest first', async () => {
+    const b = await buyer('wd-two', 5);
+    await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} });
+    const admin = await loginAs(app, ADMIN, TEST_PASSWORD);
+    const unix = (days: number) => Math.floor((Date.now() - days * 86_400_000) / 1000);
+    // The upgrade two days ago and the purchase five days ago; a payment of a month before the purchase is not part of it.
+    const invoices = { data: [
+      { id: 'in_up', amount_paid: 5780, currency: 'eur', created: unix(2) },
+      { id: 'in_first', amount_paid: 3120, currency: 'eur', created: unix(5) },
+      { id: 'in_old', amount_paid: 1900, currency: 'eur', created: unix(40) },
+    ] };
+    stripe({ '/v1/invoices': { json: invoices } });
+    const list = (await app.inject({ method: 'GET', url: '/api/admin/withdrawals', headers: { cookie: admin } })).json().requests as Array<{ email: string; suggested: { refundMinor: number; keptMinor: number; payments: number } }>;
+    const row = list.find(r => r.email === b.email)!;
+    expect(row.suggested.payments).toBe(2);
+    expect(row.suggested.refundMinor + row.suggested.keptMinor).toBe(5780 + 3120);
+    vi.unstubAllGlobals();
+    const calls = stripe({
+      '/v1/invoices?': { json: invoices },
+      'invoice=in_up': { json: { data: [{ payment: { payment_intent: 'pi_up' } }] } },
+      'invoice=in_first': { json: { data: [{ payment: { payment_intent: 'pi_first' } }] } },
+      '/v1/subscriptions/sub_wd-two': { json: { id: 'sub_wd-two', status: 'canceled' } },
+      '/v1/refunds': { json: { id: 're_x', amount: 0, currency: 'eur' } },
+    });
+    // The amount comes back as Stripe says; here each refund answers what it was asked for.
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { method?: string; body?: string; headers?: Record<string, string> }) => {
+      const form = new URLSearchParams(init?.body ?? '');
+      calls.push({ method: init?.method ?? 'GET', url: String(url), form, headers: init?.headers ?? {} });
+      const u = String(url);
+      if (u.includes('/v1/refunds')) return new Response(JSON.stringify({ amount: Number(form.get('amount')), currency: 'eur' }));
+      if (u.includes('invoice=in_up')) return new Response(JSON.stringify({ data: [{ payment: { payment_intent: 'pi_up' } }] }));
+      if (u.includes('invoice=in_first')) return new Response(JSON.stringify({ data: [{ payment: { payment_intent: 'pi_first' } }] }));
+      if (u.includes('/v1/invoices')) return new Response(JSON.stringify(invoices));
+      return new Response(JSON.stringify({ id: 'sub_wd-two', status: 'canceled' }));
+    }));
+    const id = (await store().billing.openWithdrawalOf(b.id))!.id;
+    const res = await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund', amount: 70 } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ refunded: 70, currency: 'EUR' });
+    const refunds = calls.filter(c => c.url.includes('/v1/refunds'));
+    expect(refunds.map(c => [c.form.get('payment_intent'), c.form.get('amount')])).toEqual([['pi_up', '5780'], ['pi_first', '1220']]);
+    expect(refunds.map(c => c.headers['idempotency-key'])).toEqual([`withdrawal:${id}:refund`, `withdrawal:${id}:refund:2`]);
   });
 
   it('ends the plan and pays the last payment back, in full or in part, when the operator says so, tells the buyer, and has the refund reverse the invoice', async () => {
@@ -123,9 +193,9 @@ describe('withdrawing from a purchase', () => {
     expect(calls[3]!.form.get('payment_intent')).toBe('pi_1');
     expect(calls[3]!.form.has('amount')).toBe(false);
     expect(await store().billing.withdrawal(id)).toMatchObject({ state: 'refunded', refunded_minor: 499 });
-    const accepted = sent.find(m => m.subject === 'Your withdrawal was accepted');
+    const accepted = sent.find(m => m.subject === 'You have withdrawn from your purchase');
     expect(accepted?.to).toBe(b.email);
-    expect(accepted?.text).toContain('4.99 EUR');
+    expect(accepted?.text).toContain('€4.99');
     // Decided: a second decision is refused.
     expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund' } })).statusCode).toBe(409);
 
@@ -143,7 +213,7 @@ describe('withdrawing from a purchase', () => {
     expect(await store().billing.withdrawal(partId)).toMatchObject({ state: 'refunded', refunded_minor: 250 });
   });
 
-  it('leaves the request open and says so when the provider cannot do it, and declines with a reason the buyer is told', async () => {
+  it('leaves the request open and says so when the provider cannot do it', async () => {
     const b = await buyer('wd-fail', 2);
     await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} });
     stripe({ '/v1/invoices?': { status: 500, json: {} } });
@@ -152,17 +222,35 @@ describe('withdrawing from a purchase', () => {
     const failed = await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund' } });
     expect(failed.statusCode).toBe(502);
     expect((await store().billing.withdrawal(id))!.state).toBe('requested');
-    sent.length = 0;
-    const declined = await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'decline', note: 'The service was fully used.' } });
-    expect(declined.statusCode).toBe(200);
-    expect(await store().billing.withdrawal(id)).toMatchObject({ state: 'declined', note: 'The service was fully used.' });
-    expect(sent.find(m => m.subject === 'About your withdrawal request')?.text).toContain('The service was fully used.');
+  });
+
+  it('charges a failing payment again when the buyer asks, says the day the plan stops, and refuses when nothing is owed', async () => {
+    const b = await buyer('retry', 40);
+    expect((await app.inject({ method: 'POST', url: '/api/billing/retry', headers: { cookie: b.cookie }, payload: {} })).json()).toMatchObject({ code: 'nothing_owed' });
+    const sub = (await store().billing.get(b.id))!;
+    const end = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    await store().billing.put({ ...sub, status: 'past_due', current_period_end: end });
+    const view = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json();
+    expect(Date.parse(view.subscription.stops_at) - Date.parse(end)).toBe(7 * 86_400_000);
+    const calls = stripe({ '/v1/subscriptions/sub_retry': { json: { id: 'sub_retry', latest_invoice: { id: 'in_r', status: 'open' } } }, '/v1/invoices/in_r/pay': { json: { id: 'in_r', status: 'paid' } } });
+    const res = await app.inject({ method: 'POST', url: '/api/billing/retry', headers: { cookie: b.cookie }, payload: {} });
+    expect(res.json()).toEqual({ status: 'paid' });
+    expect(calls.map(c => c.method)).toEqual(['GET', 'POST']);
+    // Paused by Stripe after its last retry: the plan gives nothing, the view says it is paused, and the payment can still be made from here.
+    await store().billing.put({ ...sub, status: 'paused', current_period_end: end });
+    const paused = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json();
+    // Not the paid plan any more: the account falls back to what it has without one (here a new account's trial).
+    expect(paused).toMatchObject({ paused: true, subscription: null });
+    expect(paused.plan).not.toBe('premium');
+    expect((await app.inject({ method: 'POST', url: '/api/billing/retry', headers: { cookie: b.cookie }, payload: {} })).json()).toEqual({ status: 'paid' });
+    vi.unstubAllGlobals();
   });
 
   it('lists the account’s invoices, and gives the PDF of its own alone', async () => {
     const b = await buyer('wd-inv', 2);
     const list = (await app.inject({ method: 'GET', url: '/api/billing/invoices', headers: { cookie: b.cookie } })).json().invoices as Array<{ ref: string; number: string; credit_note: boolean }>;
-    expect(list).toEqual([{ ref: 'cs_wd-inv', number: 'SPN-00001', at: expect.any(String), credit_note: false }]);
+    // An invoice with no document kept for it (a service's, made before a seller was saved) is its number and day alone.
+    expect(list).toEqual([{ ref: 'cs_wd-inv', number: 'SPN-00001', at: expect.any(String), credit_note: false, what: null, total_minor: null, currency: null }]);
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).endsWith('/invoices/inv_wd-inv/pdf')
       ? new Response(JSON.stringify({ success: true, data: { downloadUrl: 'https://files.example/a.pdf?sig=1', expiresIn: 600 } }))
       : new Response('{}', { status: 404 }))));
@@ -172,5 +260,16 @@ describe('withdrawing from a purchase', () => {
     const other = await buyer('wd-inv2', 2);
     expect((await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: other.cookie }, payload: { ref: 'cs_wd-inv' } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: {} })).statusCode).toBe(400);
+  });
+
+  it('says what each invoice is for and its total, tax included, from the document kept for it; a credit note’s is below nought', async () => {
+    const b = await buyer('wd-sum', 2);
+    const doc = { kind: 'invoice', id: 'SPN-00001', issueDate: '2026-11-26', currency: 'EUR', seller: { name: 'Example SRL' }, buyer: { name: 'Eva Test', country: 'RO' }, lines: [{ name: 'Spine Premium', quantity: 1, netMinor: 2622, vatPercent: 19 }, { name: 'Another line', quantity: 1, netMinor: 100, vatPercent: 19 }], zeroVat: { category: 'O', reason: '' }, paid: true };
+    await store().billing.keepInvoiceDocument('cs_wd-sum', JSON.stringify(doc), NOW());
+    await store().billing.queueInvoice('storno:cs_wd-sum:re_1', b.id, NOW());
+    await store().billing.updateInvoice('storno:cs_wd-sum:re_1', { state: 'done', issuer_ref: 'inv_wd-sum-c', series: 'SPN', number: '00002' }, NOW());
+    await store().billing.keepInvoiceDocument('storno:cs_wd-sum:re_1', JSON.stringify({ ...doc, kind: 'credit', id: 'SPN-00002', reverses: 'SPN-00001' }), NOW());
+    const list = (await app.inject({ method: 'GET', url: '/api/billing/invoices', headers: { cookie: b.cookie } })).json().invoices as Array<{ number: string; what: string; total_minor: number; currency: string }>;
+    expect(list.map(i => [i.number, i.what, i.total_minor, i.currency]).sort()).toEqual([['SPN-00001', 'Spine Premium', 3239, 'EUR'], ['SPN-00002', 'Spine Premium', -3239, 'EUR']]);
   });
 });

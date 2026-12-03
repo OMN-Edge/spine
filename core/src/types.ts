@@ -44,6 +44,14 @@ export interface Page {
   reviewed: boolean;
 }
 
+/**
+ * Why a document could not be read, kept on it until it is read (`ingestion/document-reading.ts`): the model's answer ran away (`runaway`),
+ * could not be used twice over (`unreadable`), or the model refused the text (`refused`). A document's length is never a reason: a long
+ * one is read in parts. Never a failure to wait out either: a limit or an outage leaves the document waiting, with no reason.
+ */
+export const READ_FAILURES = ['runaway', 'unreadable', 'refused'] as const;
+export type ReadFailure = (typeof READ_FAILURES)[number];
+
 export interface Document {
   /** Only on search results: where the words matched, with each match between \u0001 and \u0002. */
   snippet?: string;
@@ -63,6 +71,8 @@ export interface Document {
   language: string | null;
   /** Not read yet: its upload's grouping waits for the owner, or its pages changed since it was read. */
   needs_reading: boolean;
+  /** Why it is still not read after the model was asked about it twice (`ReadFailure`); null while it waits to be read, and once it is. */
+  read_failure: ReadFailure | null;
   /** How many of its values were read with low confidence and not yet confirmed or edited by the owner. */
   to_check: number;
 }
@@ -112,6 +122,8 @@ export interface ShareLink {
   require_approval: boolean;
   /** The recipient may ask questions about what the link shares. Off unless the owner ticked it. */
   allow_chat: boolean;
+  /** The reader may download a document's pages as a PDF (only with scans; T-68). */
+  allow_download: boolean;
   /** What the owner tells the doctor about the link, as JSON (`share-overview.ts`); null where nothing. */
   overview: string | null;
 }
@@ -155,7 +167,7 @@ export interface ExtractionResult {
   /** Everyone named on the document in a clinical role, without titles. */
   doctors: Array<{ name: string; specialty: string | null; code?: string | null; role: DoctorRole }>;
   /** Explicit instructions to come back or repeat something, as the document says them (never inferred); a reminder is proposed from each. */
-  follow_ups?: Array<{ text: string; after_months?: number | null; on_date?: string | null; source_snippet?: string | null; page_number?: number | null }>;
+  follow_ups?: Array<{ text: string; after_months?: number | null; on_date?: string | null; page_number?: number | null }>;
   fields: Array<{
     label: string;
     value: string;
@@ -221,5 +233,5 @@ export interface JobStatus {
   step: string;
   error?: string;
   /** Pending because the model could not be asked: why, and when the upload is read again by itself (`ingestion/model-wait.ts`). */
-  waiting?: { reason: 'limit' | 'plan' | 'unavailable'; retry_at: string };
+  waiting?: { reason: 'limit' | 'plan' | 'fair_use' | 'unavailable'; retry_at: string };
 }

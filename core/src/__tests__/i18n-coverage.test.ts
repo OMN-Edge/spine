@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { INTERFACE_LANGUAGES, READER_LANGUAGES } from '../languages.js';
 
 /**
  * The web app's interface strings are English literals passed to t(), tn(), tx() or msg(). Each of the
@@ -26,10 +27,10 @@ function sources(dir: string): string[] {
   });
 }
 
-function used(): { singles: Set<string>; plurals: Set<string> } {
+function used(files = sources(WEB), withHelp = true): { singles: Set<string>; plurals: Set<string> } {
   const singles = new Set<string>(['Document', 'Unknown date']);
   const plurals = new Set<string>();
-  for (const file of sources(WEB)) {
+  for (const file of files) {
     const text = readFileSync(file, 'utf8');
     for (const m of text.matchAll(SINGLE)) singles.add(first(m[1], m[2], m[3]));
     for (const m of text.matchAll(PLURAL)) plurals.add(`${first(m[1], m[2], m[3])}|${first(m[4], m[5], m[6])}`);
@@ -39,6 +40,7 @@ function used(): { singles: Set<string>; plurals: Set<string> } {
   for (const block of titles.matchAll(/(?:FIELD_NAMES|DOC_TYPE_NAMES)[^=]*=\s*\{([\s\S]*?)\n\};/g)) {
     for (const m of block[1].matchAll(/:\s*'((?:[^'\\]|\\.)*)'/g)) singles.add(unescape(m[1]));
   }
+  if (!withHelp) return { singles, plurals };
   // The answers about Spine (core's help.ts) are shown with t() of each question and paragraph, so those are strings too; ids are not.
   const help = readFileSync(resolve(__dirname, '../help.ts'), 'utf8');
   const topics = /HELP_TOPICS[^=]*=\s*\[([\s\S]*?)\n\];/.exec(help)?.[1] ?? '';
@@ -48,6 +50,60 @@ function used(): { singles: Set<string>; plurals: Set<string> } {
 
 const placeholders = (s: string) => [...s.matchAll(/\{\w+\}/g)].map(m => m[0]).sort();
 const dictionary = (lang: string): Record<string, string> => JSON.parse(readFileSync(join(WEB, 'i18n', `${lang}.json`), 'utf8'));
+
+/**
+ * The pages a share's reader meets: the share and the emergency card at `/share/<id>`, and every file of the app they import. Their strings
+ * are written in the reader's languages too (Italian and Spanish beyond the four), in `it.json` and `es.json`, which hold those strings
+ * and nothing else (T-64).
+ */
+function readerFiles(): string[] {
+  const seen = new Set<string>();
+  const walk = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const m of readFileSync(file, 'utf8').matchAll(/(?:import|export)[^'"]*?from\s+['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+      const base = resolve(dirname(file), m[1] ?? m[2]!);
+      const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find(c => existsSync(c) && statSync(c).isFile());
+      if (found && !found.includes(join('src', 'i18n'))) walk(found);
+    }
+  };
+  walk(join(WEB, 'pages', 'ShareRouter.tsx'));
+  return [...seen];
+}
+
+describe('the reader\'s pages in the reader\'s languages', () => {
+  const files = readerFiles();
+  const { singles, plurals } = used(files, false);
+  const all = used();
+
+  it('follows the pages a reader meets', () => {
+    for (const page of ['PublicShareView.tsx', 'CardView.tsx', 'SharedChat.tsx', 'ShareOverview.tsx']) expect(files.some(f => f.endsWith(page))).toBe(true);
+    expect(files.some(f => f.endsWith('ShareLinks.tsx'))).toBe(false);
+  });
+
+  for (const lang of READER_LANGUAGES.filter(l => !(INTERFACE_LANGUAGES as readonly string[]).includes(l))) {
+    describe(lang, () => {
+      const dict = dictionary(lang);
+      it('has every string those pages use', () => {
+        expect([...singles, ...plurals].filter(k => !(k in dict) || dict[k]!.trim() === '')).toEqual([]);
+      });
+      it('has no other string', () => {
+        expect(Object.keys(dict).filter(k => !singles.has(k) && !plurals.has(k))).toEqual([]);
+      });
+      it('keeps the placeholders, and gives a plural its two forms', () => {
+        expect(Object.entries(dict).filter(([key, value]) => {
+          const english = plurals.has(key) ? key.split('|') : [key];
+          const forms = plurals.has(key) ? value.split('|') : [value];
+          const wanted = new Set(english.flatMap(placeholders));
+          return forms.some(f => placeholders(f).some(p => !wanted.has(p))) || (plurals.has(key) && forms.length !== 2);
+        }).map(([k]) => k)).toEqual([]);
+      });
+      it('is a part of what the four interface languages hold', () => {
+        expect([...singles, ...plurals].filter(k => !all.singles.has(k) && !all.plurals.has(k))).toEqual([]);
+      });
+    });
+  }
+});
 
 describe('web interface translations', () => {
   const { singles, plurals } = used();

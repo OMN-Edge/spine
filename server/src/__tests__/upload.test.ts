@@ -185,6 +185,11 @@ describe('POST /api/source-files/upload', () => {
     expect(await getStore().sourceFiles.findFor(OWNER_ID, result.id)).toMatchObject({ mime_type: 'application/pdf', original_filename: 'notes.txt' });
   });
 
+  it('refuses a file named as a PDF that is not one, rather than read it as text', async () => {
+    const res = await upload('scan-stricat.pdf', Buffer.from('this is not a pdf at all ' + Math.random()), 'application/pdf');
+    expect((res.json() as Array<{ skipped?: boolean; reason?: string }>)[0]).toMatchObject({ skipped: true, reason: 'not_pdf' });
+  });
+
   it('goes by what is in the file, not its name or the type the browser gave', async () => {
     const res = await upload('scan.jpg', Buffer.from('%PDF-1.7 content with a misleading name ' + Math.random()), 'image/jpeg');
     expect((res.json() as Array<{ status?: string }>)[0].status).toBe('processing');

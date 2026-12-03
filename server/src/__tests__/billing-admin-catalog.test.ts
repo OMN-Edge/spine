@@ -9,13 +9,12 @@ import { plansFor } from '../plans/mapping.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { setSale } from './helpers/catalog.js';
 
 /** The catalog on the admin page, end to end against a Stripe that keeps what it is sent: what is edited and sent is what the pricing page shows and a checkout charges. */
 const ADMIN = 'admin-catalog@spine.test';
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_catalog', STRIPE_WEBHOOK_SECRET: 'whsec_catalog',
-  SPINE_STRIPE_PRICE_YEAR: 'price_env_year', SPINE_STRIPE_PRICE_MONTH: 'price_env_month', SPINE_STRIPE_PRICE_FOUNDING: 'price_env_founding',
-  SPINE_STRIPE_PRICE_ESSENTIAL_YEAR: 'price_env_ess_year', SPINE_STRIPE_PRICE_ESSENTIAL_MONTH: 'price_env_ess_month', SPINE_DOMAIN: 'spine.test',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_catalog', STRIPE_WEBHOOK_SECRET: 'whsec_catalog', SPINE_DOMAIN: 'spine.test',
 };
 
 /** A Stripe with products and prices in memory, answering the calls the catalog and the pricing page make. */
@@ -68,8 +67,10 @@ describe('the catalog on the admin page', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
     await createTestUser(ADMIN);
+    // what the operator has on sale already, as versions the catalog has sent
+    await setSale({ 'premium:year': ['price_env_year', 2490], 'premium:month': ['price_env_month', 299], 'founding:year': ['price_env_founding', 1990], 'essential:year': ['price_env_ess_year', 1490], 'essential:month': ['price_env_ess_month', 199] });
     resetCatalog();
   });
   afterAll(async () => {
@@ -82,32 +83,28 @@ describe('the catalog on the admin page', () => {
   const get = async (url: string) => app.inject({ method: 'GET', url, headers: { cookie: await cookie() } });
   const send = async (method: 'PUT' | 'POST', url: string, payload?: unknown) => app.inject({ method, url, payload: payload as never, headers: { cookie: await cookie() } });
   const online = () => vi.stubGlobal('fetch', api.fetcher);
-  type Catalog = { provider: string; canPublish: boolean; adoptable: number; products: Array<{ id: string; on_sale: boolean; in_step: boolean; prices: Array<{ period: string; amount_minor: number; version: number; sent: boolean }> }> };
+  type Catalog = { provider: string; canPublish: boolean; products: Array<{ id: string; on_sale: boolean; in_step: boolean; prices: Array<{ period: string; amount_minor: number; version: number; sent: boolean }> }> };
 
-  it('is for an administrator, and lists the products the application declares with what is waiting to be taken in', async () => {
+  it('is for an administrator, and lists the products the application declares', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/admin/catalog' })).statusCode).toBe(401);
     const res = await get('/api/admin/catalog');
     expect(res.statusCode).toBe(200);
     const body = res.json() as Catalog;
-    expect(body).toMatchObject({ provider: 'stripe', canPublish: true, adoptable: 5 });
+    expect(body).toMatchObject({ provider: 'stripe', canPublish: true });
     expect(body.products.map(p => p.id)).toEqual(['premium', 'essential', 'family', 'founding', 'page_topup']);
   });
 
   it('is refused to an account that is not an administrator, for every call that reads or changes it', async () => {
     const other = await createTestUser('not-admin-catalog@spine.test');
     const headers = { cookie: await loginAs(app, other.email, TEST_PASSWORD) };
-    for (const [method, url] of [['GET', '/api/admin/catalog'], ['PUT', '/api/admin/catalog/premium'], ['PUT', '/api/admin/catalog/premium/price'], ['POST', '/api/admin/catalog/publish'], ['POST', '/api/admin/catalog/adopt'], ['POST', '/api/admin/catalog/check']] as const) {
+    for (const [method, url] of [['GET', '/api/admin/catalog'], ['PUT', '/api/admin/catalog/premium'], ['PUT', '/api/admin/catalog/premium/price'], ['POST', '/api/admin/catalog/publish'], ['POST', '/api/admin/catalog/check']] as const) {
       expect((await app.inject({ method, url, headers, payload: {} })).statusCode, `${method} ${url}`).toBe(403);
     }
     expect(api.prices.get('price_env_month')!.active).toBe(true);
   });
 
-  it('starts from the prices named in the environment, taking them as the first versions and making nothing at Stripe', async () => {
-    online();
-    const adopted = await send('POST', '/api/admin/catalog/adopt');
-    expect(adopted.json()).toEqual({ adopted: 5 });
-    expect((await send('POST', '/api/admin/catalog/adopt')).json()).toEqual({ adopted: 0 });
-    expect([...api.products.keys()]).toEqual([]);
+  it('has no way to take prices from the environment: what is sold is what the catalog holds, and the settings name none', async () => {
+    expect((await send('POST', '/api/admin/catalog/adopt')).statusCode).toBe(404);
     const premium = ((await get('/api/admin/catalog')).json() as Catalog).products.find(p => p.id === 'premium')!;
     expect(premium.prices).toEqual(expect.arrayContaining([expect.objectContaining({ period: 'year', amount_minor: 2490, version: 1, sent: true }), expect.objectContaining({ period: 'month', amount_minor: 299, version: 1, sent: true })]));
   });
@@ -151,7 +148,7 @@ describe('the catalog on the admin page', () => {
     expect((res.json() as { prices: { premium: { month: number } } }).prices.premium.month).toBe(3.49);
   });
 
-  it('stops selling a plan the catalog holds when it is taken off sale, whatever the environment still names, and sells it again when it is put back', async () => {
+  it('stops selling a plan the catalog holds when it is taken off sale, and sells it again when it is put back', async () => {
     online();
     resetCatalog();
     const sold = async () => (await app.inject({ method: 'GET', url: '/api/pricing' })).json() as { essential: boolean; prices: { essential?: { month: number } } };
@@ -185,7 +182,7 @@ describe('the catalog on the admin page', () => {
     expect((await send('PUT', '/api/admin/catalog/essential', { name: 5 })).statusCode).toBe(400);
   });
 
-  it('reports a product Stripe refused and still sends the others, and says when Stripe cannot be reached for an import', async () => {
+  it('reports a product Stripe refused and still sends the others', async () => {
     online();
     await send('PUT', '/api/admin/catalog/essential/price', { period: 'year', amount_minor: 1590 });
     await send('PUT', '/api/admin/catalog/page_topup/price', { period: 'once', amount_minor: 1999 });
@@ -197,8 +194,6 @@ describe('the catalog on the admin page', () => {
     const out = (await send('POST', '/api/admin/catalog/publish')).json() as { reports: Array<{ product: string; state: string; message: string | null }> };
     expect(out.reports.find(r => r.product === 'essential')?.state).toBe('published');
     expect(out.reports.find(r => r.product === 'page_topup')).toMatchObject({ state: 'failed' });
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-    expect((await send('POST', '/api/admin/catalog/adopt')).statusCode).toBe(502);
   });
 
   it('refuses an amount that is not a price, a product that is not Spine’s and a product with nothing to sell on sale', async () => {

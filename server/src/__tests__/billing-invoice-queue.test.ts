@@ -9,18 +9,18 @@ import type { Sale } from '../billing/provider.js';
 import { buildTestApp } from './helpers/app.js';
 
 /** The queue of invoices the operator owes (`billing/invoicing/queue.ts`): what is done with a payment, and what a failure of the service does and does not lose. */
-const SALE: Sale = { paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR' }, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1 }] };
+const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR' }, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1 }] };
 const CONFIG = { enabled: true as const, issuer: 'billyou' as const, vatPercent: 21, efactura: false, mail: true, billyou: { apiKey: 'k', seriesId: 's', zeroVat: null } };
 
-interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[] }
+interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[]; parts: Array<{ reason: string; part?: { key: string; grossMinor: number } }> }
 /** An issuer that answers from a script: each call to `issue` takes the next answer, an `Error` being thrown. */
-function fake(answers: Array<IssuedInvoice | Error>, over: { repeatSafe?: boolean; anaf?: Array<{ sent: boolean; code: number; text: string } | Error>; reverse?: Array<IssuedInvoice | null | Error> } = {}): Fake {
-  const out: Fake = { drafts: [], sent: 0, reversed: [], issuer: undefined as never };
+function fake(answers: Array<IssuedInvoice | Error>, over: { repeatSafe?: boolean; reversesPart?: boolean; anaf?: Array<{ sent: boolean; code: number; text: string } | Error>; reverse?: Array<IssuedInvoice | null | Error> } = {}): Fake {
+  const out: Fake = { drafts: [], sent: 0, reversed: [], parts: [], issuer: undefined as never };
   out.issuer = {
-    id: 'fake', repeatSafe: over.repeatSafe ?? true,
+    id: 'fake', repeatSafe: over.repeatSafe ?? true, ...(over.reversesPart ? { reversesPart: true } : {}),
     async issue(draft) { out.drafts.push(draft); const next = answers.shift(); if (!next) throw new Error('unexpected call'); if (next instanceof Error) throw next; return next; },
     async pdfUrl() { return 'https://pdf.example/x.pdf'; },
-    async reverse(invoice) { out.reversed.push(invoice.id); const next = over.reverse?.shift(); if (next === undefined) throw new Error('unexpected reverse'); if (next instanceof Error) throw next; return next; },
+    async reverse(invoice, reason, _on, part) { out.reversed.push(invoice.id); out.parts.push({ reason, ...(part ? { part } : {}) }); const next = over.reverse?.shift(); if (next === undefined) throw new Error('unexpected reverse'); if (next instanceof Error) throw next; return next; },
     async sendToAnaf() { out.sent++; const next = over.anaf?.shift() ?? { sent: true, code: 1, text: '' }; if (next instanceof Error) throw next; return next; },
   };
   return out;
@@ -51,7 +51,7 @@ describe('the queue of invoices', () => {
     const ref = await queued();
     expect(await processInvoice(ref, ctx(f, T0))).toBe('done');
     expect(f.drafts).toEqual([{ ...draftOf(ref, SALE, CONFIG), id: ref }]);
-    expect(f.drafts[0]).toMatchObject({ id: ref, currency: 'EUR', sendEmail: true, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1, vatPercent: 21 }] });
+    expect(f.drafts[0]).toMatchObject({ id: ref, currency: 'EUR', sendEmail: false, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1, vatPercent: 21 }] });
     expect(await row(ref)).toMatchObject({ state: 'done', issuer_ref: 'inv_1', series: 'SPN', number: '00001', last_error: null });
     expect(Object.keys((await row(ref))!).join()).not.toMatch(/name|email|address|amount/);
     // Done is done: asked again, nothing is issued.
@@ -71,23 +71,24 @@ describe('the queue of invoices', () => {
     expect(f.drafts.map(d => d.lines[0]!.vatPercent)).toEqual([21, 0]);
   });
 
-  it('tells the account once that the invoice is made, where the issuer sends the buyer nothing itself, and never fails the invoice if the telling fails', async () => {
+  it('tells the account once that the invoice is made, where Spine is to tell the buyer (the issuer never mails), and never fails the invoice if the telling fails', async () => {
     const f = fake([MADE]);
     const ref = await queued(T0, 'user-told');
-    const told: Array<{ ref: string; userId: string | null; number: string; credit: boolean }> = [];
-    expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }, { mail: false }))).toBe('done');
-    expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }, { mail: false }))).toBe('done');
-    expect(told).toEqual([{ ref, userId: 'user-told', number: 'SPN-00001', credit: false }]);
-    // An issuer that mails the buyer itself (the service's own mail) is not told of.
+    const told: unknown[] = [];
+    expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
+    expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
+    // With what the mail says of the payment: what it was (a plan bought), the subscription its next payment is asked by, and the issuer's reference its kept document is found by.
+    expect(told).toEqual([{ ref, issuerRef: MADE.id, userId: 'user-told', number: 'SPN-00001', credit: false, reason: 'purchase', subscriptionId: null }]);
+    // With the mail off nobody is told of, and no issuer is asked to mail either.
     const g = fake([MADE]);
     const other = await queued(T0, 'user-told');
     const none: unknown[] = [];
-    await processInvoice(other, ctx(g, T0, { made: async d => { none.push(d); } }, { mail: true }));
+    await processInvoice(other, ctx(g, T0, { made: async d => { none.push(d); } }, { mail: false }));
     expect(none).toEqual([]);
     // A mail that cannot be sent leaves the invoice made.
     const h = fake([MADE]);
     const broken = await queued(T0, 'user-told');
-    expect(await processInvoice(broken, ctx(h, T0, { made: async () => { throw new Error('mailer down'); } }, { mail: false }))).toBe('done');
+    expect(await processInvoice(broken, ctx(h, T0, { made: async () => { throw new Error('mailer down'); } }, { mail: true }))).toBe('done');
   });
 
   it('sends it to e-Factura when the operator asked, and says so when ANAF refuses it', async () => {
@@ -107,18 +108,18 @@ describe('the queue of invoices', () => {
     expect((await row(c))!.last_error).toContain('not required');
   });
 
-  it('keeps asking ANAF while it is deciding, every few minutes, without making the invoice again, and is done when it says yes', async () => {
+  it('keeps asking ANAF while it is deciding, once an hour (the hourly work passes the queue), without making the invoice again, and is done when it says yes', async () => {
     const f = fake([MADE], { anaf: [{ sent: true, code: 0, text: 'processing' }, { sent: true, code: 0, text: 'processing' }, { sent: true, code: 1, text: '' }] });
     const ref = await queued();
     const c = (at: string) => ctx(f, at, {}, { efactura: true });
     expect(await processInvoice(ref, c(T0))).toBe('issued');
     const first = (await row(ref))!;
-    expect(Date.parse(first.next_attempt_at) - Date.parse(T0)).toBe(5 * 60_000);
+    expect(Date.parse(first.next_attempt_at) - Date.parse(T0)).toBe(60 * 60_000);
     // Too early: ANAF is not asked.
     expect(await processInvoice(ref, c(plus(T0, 60_000)))).toBe('issued');
     expect(f.sent).toBe(1);
-    expect(await processInvoice(ref, c(plus(T0, 5 * 60_000)))).toBe('issued');
-    expect(await processInvoice(ref, c(plus(T0, 10 * 60_000)))).toBe('done');
+    expect(await processInvoice(ref, c(plus(T0, 60 * 60_000)))).toBe('issued');
+    expect(await processInvoice(ref, c(plus(T0, 120 * 60_000)))).toBe('done');
     expect(f.drafts).toHaveLength(1);
     expect(f.sent).toBe(3);
   });
@@ -128,8 +129,10 @@ describe('the queue of invoices', () => {
     const ref = await queued();
     let at = T0;
     let state: string | null = 'pending';
-    for (let i = 0; i < 300 && (state === 'pending' || state === 'issued'); i++) { state = await processInvoice(ref, ctx(f, at, {}, { efactura: true })); at = plus(at, 5 * 60_000); }
+    for (let i = 0; i < 300 && (state === 'pending' || state === 'issued'); i++) { state = await processInvoice(ref, ctx(f, at, {}, { efactura: true })); at = plus(at, 60 * 60_000); }
     expect(state).toBe('check');
+    // A day of hourly asks, not twelve.
+    expect(Date.parse(at) - Date.parse(T0)).toBeLessThanOrEqual(26 * 3_600_000);
     expect((await row(ref))!.last_error).toContain('still deciding');
   });
 
@@ -269,5 +272,36 @@ describe('the queue of invoices', () => {
     // Told again: the same row, not a second.
     await reverseRefunded([made], false, 're_part', ctx(fake([]), T0));
     expect((await store.billing.invoicesDue('2999-01-01T00:00:00Z', 1000)).filter(r => r.ref.startsWith(`storno:${made}`))).toHaveLength(0);
+  });
+
+  it('reverses a refund of part of a payment by itself where the issuer can: one storno for each refund, of what it paid back, its share of the EU sales, once each', async () => {
+    const store = getAccountsStore();
+    const paid = await queued(T0, 'user-withdrew');
+    await store.billing.updateInvoice(paid, { state: 'done', issuer_ref: 'inv_7', series: 'SPN', number: '00007', eu_minor: 8900 }, T0);
+    const g = fake([], { reversesPart: true, reverse: [{ id: 'storno_7a', series: 'SPN', number: '00008', link: null }, { id: 'storno_7b', series: 'SPN', number: '00009', link: null }] });
+    const kept: Array<{ ref: string; reverses: string | null }> = [];
+    const c = ctx(g, T0, { keep: async d => { kept.push({ ref: d.ref, reverses: d.reverses }); } });
+    // A withdrawal paid back less the day used: 88.76 of 89.00.
+    await reverseRefunded([paid], false, 'evt_1', c, { paidMinor: 8900, refunds: [{ id: 're_a', minor: 8876 }] });
+    expect(await row(`storno:${paid}:re_a`)).toMatchObject({ state: 'done', issuer_ref: 'storno_7a', refund_minor: 8876, eu_minor: -8876 });
+    expect(g.parts).toEqual([{ reason: 'Rambursare parțială', part: { key: 're_a', grossMinor: 8876 } }]);
+    expect(kept).toEqual([{ ref: `storno:${paid}:re_a`, reverses: paid }]);
+    // The rest paid back later: the provider lists both; the first is not reversed again, and the whole invoice is never reversed on top.
+    await reverseRefunded([paid], true, 'evt_2', c, { paidMinor: 8900, refunds: [{ id: 're_b', minor: 24 }, { id: 're_a', minor: 8876 }] });
+    expect(g.parts.map(p => p.part)).toEqual([{ key: 're_a', grossMinor: 8876 }, { key: 're_b', grossMinor: 24 }]);
+    expect(await row(`storno:${paid}:re_b`)).toMatchObject({ state: 'done', refund_minor: 24, eu_minor: -24 });
+    expect(await row(`storno:${paid}`)).toBeNull();
+    // A whole payment refunded at once is still the whole invoice, with no part.
+    const whole = await queued();
+    await store.billing.updateInvoice(whole, { state: 'done', issuer_ref: 'inv_8', series: 'SPN', number: '00010' }, T0);
+    const h = fake([], { reversesPart: true, reverse: [{ id: 'storno_8', series: 'SPN', number: '00011', link: null }] });
+    await reverseRefunded([whole], true, 'evt_3', ctx(h, T0), { paidMinor: 4900, refunds: [{ id: 're_c', minor: 4900 }] });
+    expect(h.parts).toEqual([{ reason: 'Rambursare' }]);
+    expect(await row(`storno:${whole}`)).toMatchObject({ state: 'done', refund_minor: null });
+    // An issuer that reverses only whole invoices (Billyou) leaves the part to the operator, as before.
+    const other = await queued();
+    await store.billing.updateInvoice(other, { state: 'done', issuer_ref: 'inv_9', series: 'SPN', number: '00012' }, T0);
+    await reverseRefunded([other], false, 'evt_4', ctx(fake([]), T0), { paidMinor: 4900, refunds: [{ id: 're_d', minor: 1000 }] });
+    expect(await row(`storno:${other}:evt_4`)).toMatchObject({ state: 'check', last_error: expect.stringContaining('reverses only whole invoices') });
   });
 });

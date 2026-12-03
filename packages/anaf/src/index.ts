@@ -67,12 +67,12 @@ export function makeEfactura(config: AnafConfig, store: AnafStore, extra: Efactu
 export { AnafLink } from './anaf.js';
 export type { AnafStatus, AnafSettings } from './anaf.js';
 export { AnafError } from './error.js';
-export { linkIsValid, signedLink, documentOfDraft } from './issuer.js';
+export { linkIsValid, signedLink, documentOfDraft, partLines } from './issuer.js';
 export { renderInvoicePdf } from './document.js';
-export { EU_VAT_RATES, EXEMPT_NOTE, NOT_REGISTERED, NOT_TAXABLE_NOTE, isEuCountry, vatTreatment, type VatSettings, type VatTreatment } from './vat.js';
+export { EU_VAT_RATES, EXEMPT_NOTE, EXEMPT_NOTE_EN, NOT_REGISTERED, NOT_TAXABLE_NOTE, NOT_TAXABLE_NOTE_EN, VAT_CEILING_LEI, exemptMention, isEuCountry, vatTreatment, type ExemptWording, type VatSettings, type VatTreatment } from './vat.js';
 export { journalByCountry, journalCsv, journalRowOf, journalTotals, monthName, periodName, renderJournalPdf, type Journal, type JournalRow } from './journal.js';
 export type { EfacturaIssuer } from './issuer.js';
-export type { InvoiceDraft, IssuedInvoice, Issuer } from './invoice.js';
+export type { InvoiceDraft, IssuedInvoice, Issuer, RefundPart } from './invoice.js';
 export type { AnafStore, AnafTokens, StoredDocument, DocumentPatch, DocumentKind } from './store.js';
 export type { UblSeller, UblDocument, ZeroVat } from './ubl.js';
 export type { DocumentBrand, DocumentLanguage } from './document.js';

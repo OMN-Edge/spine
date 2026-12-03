@@ -14,6 +14,6 @@ export interface ParserDeps {
   /** Local OCR of one page image: lines with boxes, and how confident it is. */
   ocrPage: (imagePath: string, pageNumber: number) => Promise<OcrReading>;
   /** Read one page image with the model. The only call that sends an image away. */
-  readPage: (imagePath: string) => Promise<PageReading | null>;
+  readPage: (imagePath: string, reads?: { upload: string; pages: number[] }) => Promise<PageReading | null>;
   logger: LlmLogger;
 }

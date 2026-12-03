@@ -4,6 +4,8 @@ import { getStore } from '../store/index.js';
 import { rasterizePdf } from '../ingestion/rasterize.js';
 import { getPageImageDimensions } from '../ingestion/image-size.js';
 import { normalisePhoto } from '../ingestion/photo.js';
+import { rotateImage } from '../ingestion/image-ops.js';
+import { fileSystem } from '../files.js';
 import { beginJob, runQueued } from '../ingestion/jobs.js';
 import { cleanLanguageCode } from '../languages.js';
 import { scheduleSync } from '../similarity/index.js';
@@ -63,6 +65,15 @@ async function restore(
       if (d.page_start > d.page_end || d.page_end > images.length) throw new Error('the export names pages its file does not have');
     }
 
+    // A page the owner turned is turned again, before its size is taken: what was read from it is placed on the turned picture.
+    for (const page of file.pages) {
+      if (page.rotation === 0) continue;
+      const { image_path } = images[page.source_page - 1];
+      const staged = `${image_path}.turning`;
+      await rotateImage(image_path, staged, page.rotation);
+      fileSystem().renameSync(staged, image_path);
+    }
+
     job.step = 'restoring';
     job.progress = 60;
     const documentIds: Array<string | null> = [];
@@ -77,7 +88,7 @@ async function restore(
         await tx.pages.create(userId, {
           id, sourceFileId, pageNumber: page.source_page, imagePath: image.image_path, imageWidth: width, imageHeight: height,
           rawText: page.raw_text, elements: page.elements as UnstructuredElement[], extractionSource: page.extraction_source,
-          isContinuation: null, continuationConfidence: null, continuationReasoning: null,
+          isContinuation: null, continuationConfidence: null, continuationReasoning: null, rotation: page.rotation,
         });
       }
       const idByNumber = new Map(file.pages.map(p => [p.number, idBySource.get(p.source_page)!]));

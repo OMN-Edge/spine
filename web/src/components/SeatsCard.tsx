@@ -2,15 +2,22 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type FamilyView } from '../api';
 import { planChanged } from '../billing';
 import { seatLink, pendingSeatInvite, forgetSeatInvite } from '../seat';
-import { useI18n } from '../i18n';
+import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { buttonClass, Notice, secondaryButtonClass } from './AuthCard';
+import { buttonClass, Notice, outlinedButtonClass, secondaryButtonClass } from './AuthCard';
+import InviteLink from './InviteLink';
 
 /**
  * The accounts that share one plan (SECURITY.md M-52): for the account that pays, who holds the seats and the way to invite another; for
  * one that holds a seat, whose plan it is and the way to give it up; and, for either, an invitation waiting to be taken. Shows nothing on an
  * instance with no plans or for an account with nothing to share and nothing offered.
  */
+/** The card's heading: for the account that pays, the seats are its family's to give; for anyone else it is a plan shared with them. */
+export const seatsTitle = (role: 'organizer' | 'member' | 'none'): string => (role === 'organizer' ? msg('Your family’s seats') : msg('Shared plan'));
+
+/** Someone the family plan names: their own name with their address, or the address alone where they have given no name. */
+export const who = (name: string | null | undefined, email: string): string => (name ? `${name} (${email})` : email);
+
 export default function SeatsCard() {
   const { t } = useI18n();
   const format = useFormat();
@@ -18,9 +25,8 @@ export default function SeatsCard() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState('');
-  const [copied, setCopied] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
-  const [offer, setOffer] = useState<{ organizer_email: string; cooldown_days: number } | null>(null);
+  const [offer, setOffer] = useState<{ organizer_email: string; organizer_name?: string | null; cooldown_days: number } | null>(null);
   const [offerError, setOfferError] = useState('');
   const [offered, setOffered] = useState(() => pendingSeatInvite());
 
@@ -31,14 +37,14 @@ export default function SeatsCard() {
     let live = true;
     api.family.preview(offered.id, offered.secret)
       .then(v => live && setOffer(v))
-      .catch(err => { if (live) { setOfferError(err instanceof Error ? err.message : t('This invitation is not valid')); forgetSeatInvite(); } });
+      .catch(err => { if (live) { setOfferError(err instanceof Error ? t(err.message) : t('This invitation is not valid')); forgetSeatInvite(); } });
     return () => { live = false; };
   }, [offered, t]);
 
   const run = async (work: () => Promise<unknown>) => {
     setError('');
     setBusy(true);
-    try { await work(); await load(); planChanged(); } catch (err) { setError(err instanceof Error ? err.message : t('That did not work')); } finally { setBusy(false); }
+    try { await work(); await load(); planChanged(); } catch (err) { setError(err instanceof Error ? t(err.message) : t('That did not work')); } finally { setBusy(false); }
   };
   const take = () => run(async () => {
     if (!offered) return;
@@ -53,26 +59,26 @@ export default function SeatsCard() {
   const day = (iso: string) => format.date(iso);
 
   return (
-    <section id="shared" className="bg-white border border-gray-200 rounded-xl p-5 mt-6 scroll-mt-6">
-      <h3 className="font-medium text-gray-900 mb-1">{t('Shared plan')}</h3>
+    <section id="shared" className="bg-white border border-gray-200 rounded-lg p-5 mt-6 scroll-mt-6">
+      <h3 className="font-medium text-gray-900 mb-1">{t(seatsTitle(view.role))}</h3>
       {error && <Notice kind="error">{error}</Notice>}
 
       {offerError && <Notice kind="error">{offerError}</Notice>}
       {offered && offer && (
         <div className="rounded-lg bg-brand-50 border border-brand-100 p-3 mb-3 text-sm text-brand-900 space-y-2">
-          <p>{t('{email} has offered you a seat in their plan.', { email: offer.organizer_email })}</p>
+          <p>{t('{email} has offered you a seat in their plan.', { email: who(offer.organizer_name, offer.organizer_email) })}</p>
           <p>{t('You would have the features of their plan and share its AI reading. They would see that you hold a seat and how many people the plan has, and nothing you keep.')}</p>
           <p>{t('If you give the seat up, or it is ended, you can take a seat in another plan only after {days} days.', { days: offer.cooldown_days })}</p>
           <div className="flex gap-3 items-center">
-            <button disabled={busy} onClick={() => void take()} className={buttonClass}>{t('Take the seat')}</button>
-            <button disabled={busy} onClick={decline} className="text-sm underline">{t('Not now')}</button>
+            <button disabled={busy} onClick={() => void take()} className={buttonClass.replace('w-full', 'flex-1')}>{t('Take the seat')}</button>
+            <button disabled={busy} onClick={decline} className={`${outlinedButtonClass} whitespace-nowrap text-sm`}>{t('Not now')}</button>
           </div>
         </div>
       )}
 
       {view.role === 'member' && (
         <>
-          <p className="text-sm text-gray-500 mb-3">{t('You hold a seat in the plan of {email}.', { email: view.organizer_email })}</p>
+          <p className="text-sm text-gray-500 mb-3">{t('You hold a seat in the plan of {email}.', { email: who(view.organizer_name, view.organizer_email) })}</p>
           <ul className="text-sm text-gray-700 space-y-1 mb-3">
             <li>{t('People in the plan: {used} of {limit}', { used: view.profiles.used, limit: view.profiles.limit })}</li>
           </ul>
@@ -100,15 +106,16 @@ export default function SeatsCard() {
               {view.members.map(m => (
                 <li key={m.id} className="p-2 text-sm">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate">{m.email} <span className="text-gray-400">· {day(m.joined_at)}</span></span>
+                    <span className="min-w-0">{m.name && <span className="block">{m.name}</span>}<span className={`block break-all ${m.name ? 'text-xs text-gray-500' : ''}`}>{m.email}</span><span className="block text-xs text-gray-500">{day(m.joined_at)}</span></span>
                     {asking !== m.id && <button onClick={() => setAsking(m.id)} className="shrink-0 text-xs text-brand-600 hover:underline">{t('Remove')}</button>}
                   </div>
+                  {/* The same shape as giving up a seat: ending someone's plan is a sentence and a full button, not a link beside a link (F-20). */}
                   {asking === m.id && (
-                    <p className="mt-2 text-xs text-gray-600">
-                      {t('Their records stay with them.')}{' '}
-                      <button disabled={busy} onClick={() => void run(async () => { await api.family.remove(m.id); setAsking(null); })} className="underline">{t('Yes, remove')}</button>{' '}
-                      <button onClick={() => setAsking(null)} className="underline">{t('No')}</button>
-                    </p>
+                    <div className="mt-2 space-y-2 text-sm">
+                      <p className="text-gray-700">{t('Their records stay with them.')}</p>
+                      <button disabled={busy} onClick={() => void run(async () => { await api.family.remove(m.id); setAsking(null); })} className={secondaryButtonClass}>{t('Yes, remove')}</button>
+                      <button onClick={() => setAsking(null)} className="ml-3 underline">{t('No')}</button>
+                    </div>
                   )}
                 </li>
               ))}
@@ -127,12 +134,12 @@ export default function SeatsCard() {
           {link && (
             <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 mb-3 text-sm space-y-2">
               <p>{t('Send this link to the person. It is shown only now, works once, and lasts {days} days: whoever opens it first, signed in, takes the seat.', { days: view.invite_days })}</p>
-              <input readOnly value={link} onFocus={e => e.currentTarget.select()} className="w-full text-xs font-mono border border-gray-200 rounded px-2 py-1 bg-white" />
-              <button onClick={() => { void navigator.clipboard?.writeText(link).then(() => setCopied(true)).catch(() => undefined); }} className="text-sm text-brand-600 hover:underline">{copied ? t('Copied') : t('Copy the link')}</button>
+              {/* Sent or copied with a button, as a person's invitation is, not read off a field that cuts it. */}
+              <InviteLink url={link} />
             </div>
           )}
           {view.seats.used < view.seats.limit
-            ? <button disabled={busy} onClick={() => void run(async () => { const made = await api.family.invite(); setLink(seatLink(window.location.origin, made.id, made.secret)); setCopied(false); })} className={secondaryButtonClass}>{t('Invite an account')}</button>
+            ? <button disabled={busy} onClick={() => void run(async () => { const made = await api.family.invite(); setLink(seatLink(window.location.origin, made.id, made.secret)); })} className={secondaryButtonClass}>{t('Invite a family member')}</button>
             : <p className="text-sm text-gray-500">{t('Every seat is taken.')}</p>}
         </>
       )}

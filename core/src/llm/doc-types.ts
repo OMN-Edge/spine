@@ -37,7 +37,7 @@ export const DOC_TYPE_GUIDES: Record<DocType, DocTypeGuide> = {
   },
   prescription: {
     label: 'Prescription',
-    about: 'a prescription or medication list ("reteta")',
+    about: 'a prescription or medication list ("reteta") a doctor wrote; a pharmacy\'s receipt for medicines bought is other',
     fields: ['diagnosis', 'valid_until'],
     grouped: ['drug', 'dose', 'frequency', 'duration', 'instructions'],
     doctors: 'the prescribing doctor (prescriber)',
@@ -82,7 +82,7 @@ export const DOC_TYPE_GUIDES: Record<DocType, DocTypeGuide> = {
   },
   other: {
     label: 'Other',
-    about: 'anything else',
+    about: 'anything else, including a pharmacy\'s receipt or an invoice ("bon fiscal", "factura"), even when it lists medicines',
     fields: ['diagnosis', 'diagnosis_code', 'summary', 'follow_up'],
     doctors: 'anyone named in a clinical role',
   },

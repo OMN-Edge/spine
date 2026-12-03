@@ -9,7 +9,7 @@ type View = Awaited<ReturnType<typeof api.admin.efactura>>;
 
 /**
  * Spine's own link to ANAF's e-Factura (docs/efactura.md), where the operator issues the invoices itself: whether it is authorised, until when, a button that goes to ANAF's sign-in (which asks
- * for the qualified certificate: the token plugged in, or its software running), and the newest documents with what ANAF decided. ANAF sends the browser back to `/admin/invoices?efactura=ok` or `=error`.
+ * for the qualified certificate: the token plugged in, or its software running), and the newest documents with what ANAF decided. ANAF sends the browser back to `/admin/billing/company?efactura=ok` or `=error`.
  * Nothing renders where the operator does not use it.
  */
 export default function AdminEfactura() {
@@ -45,33 +45,33 @@ export default function AdminEfactura() {
   };
   return (
     <section>
-      <h2 className="font-display text-[clamp(1.5rem,2.6vw,2rem)] font-normal leading-tight">{t('e-Factura')}</h2>
-      <div className="mt-5 rounded-2xl border border-ink/10 bg-surface p-5">
+      <h2 className="text-lg font-semibold text-gray-900">{t('e-Factura')}</h2>
+      <div className="mt-5 rounded-xl border border-gray-200 bg-surface p-5">
       {error && <Notice kind="error">{error}</Notice>}
       {back === 'ok' && <Notice kind="ok">{t('Authorised with ANAF.')}</Notice>}
       {back === 'error' && <Notice kind="error">{t('The authorisation with ANAF did not work. Try again.')}</Notice>}
       {view?.enabled && (
         <>
           {view.mode === 'test' && <p className="text-sm text-amber-700 mb-2">{t('ANAF’s test platform is in use: nothing sent is a real invoice.')}</p>}
-          <p className="text-sm text-ink/80 mb-3">
+          <p className="text-sm text-gray-800 mb-3">
             {view.authorised
               ? t('Authorised with ANAF. The access lasts until {access}, the authorisation until {refresh}.', { access: day(view.accessExpiresAt), refresh: day(view.refreshExpiresAt) })
               : t('Not authorised with ANAF yet. Plug in the certificate (or start its software) and sign in.')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void authorise()} className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-paper hover:bg-accent/90">{t('Sign in to ANAF with the certificate')}</button>
-            {view.authorised && <button type="button" disabled={testing} onClick={() => void test()} className="rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-50">{t('Test the connection')}</button>}
+            <button type="button" onClick={() => void authorise()} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Sign in to ANAF with the certificate')}</button>
+            {view.authorised && <button type="button" disabled={testing} onClick={() => void test()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50">{t('Test the connection')}</button>}
           </div>
           {tested && <Notice kind={tested.ok ? 'ok' : 'error'}>{tested.ok ? (tested.certificateSeen ? t('ANAF accepted the token and saw the certificate. Nothing was sent to e-Factura.') : t('ANAF accepted the token. Nothing was sent to e-Factura.')) : tested.message}</Notice>}
-          <p className="text-xs text-ink/60 mt-3">{view.seller ? t('Series {series}, seller {name} ({cif}).', { series: view.series, name: view.seller.name, cif: view.seller.cif }) : t('Series {series}. No seller is saved yet: invoices wait until one is saved above.', { series: view.series })}</p>
+          <p className="text-xs text-gray-600 mt-3">{view.seller ? t('Series {series}, seller {name} ({cif}).', { series: view.series, name: view.seller.name, cif: view.seller.cif }) : t('Series {series}. No seller is saved yet: invoices wait until one is saved above.', { series: view.series })}</p>
           {view.documents.length > 0 && (
             <>
-              <h3 className="text-sm font-medium text-ink mt-4 mb-1">{t('Newest invoices')}</h3>
-              <ul className="divide-y divide-ink/10">
+              <h3 className="text-sm font-medium text-gray-900 mt-4 mb-1">{t('Newest invoices')}</h3>
+              <ul className="divide-y divide-gray-200">
                 {view.documents.map(d => (
                   <li key={d.id} className="py-2">
-                    <div className="text-sm text-ink">{d.number}{d.kind === 'credit' ? ` · ${t('Credit note')}` : ''} · {d.date} · {word(d.state)}</div>
-                    {d.message && <div className="text-xs text-ink/65 break-words">{d.message}</div>}
+                    <div className="text-sm text-gray-900">{d.number}{d.kind === 'credit' ? ` · ${t('Credit note')}` : ''} · {d.date} · {word(d.state)}</div>
+                    {d.message && <div className="text-xs text-gray-700 break-words">{d.message}</div>}
                   </li>
                 ))}
               </ul>

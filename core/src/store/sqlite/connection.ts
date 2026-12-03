@@ -50,6 +50,7 @@ const columnsOf = (db: Database, table: string): string[] =>
  *    owner changed (kept through a re-reading) and whether an upload's grouping has been confirmed (every earlier upload counts as confirmed).
  *  - `source_files.photo_set`: an upload made of several photos bundled into one PDF, which a model reads. Earlier uploads are not.
  *  - `documents.needs_reading`: a document whose fields have not been read yet because its upload's grouping is not confirmed. Earlier documents were read.
+ *  - `documents.read_failure`: why a document could not be read. Null for every earlier document: one still unread is waiting.
  *  - `pages.hidden`: pages the owner has set aside. The search view and one trigger name the column,
  *    and `CREATE ... IF NOT EXISTS` would keep the old versions, so they are dropped here and
  *    the schema, which runs next, makes them again.
@@ -66,13 +67,26 @@ function addColumnsInPlace(db: Database): void {
   // Each side's key bound to the other through the invitation code (S-39, S-41): grants and invitations from before have none.
   const invites = columnsOf(db, 'profile_invites');
   if (invites.length > 0 && !invites.includes('owner_blob')) db.exec('ALTER TABLE profile_invites ADD COLUMN owner_blob TEXT');
+  if (invites.length > 0 && !invites.includes('note')) db.exec('ALTER TABLE profile_invites ADD COLUMN note TEXT');
+  // A storno of part of a payment says the part (a withdrawal's refund): queues from before have none.
+  const queue = columnsOf(db, 'invoice_queue');
+  if (queue.length > 0 && !queue.includes('refund_minor')) db.exec('ALTER TABLE invoice_queue ADD COLUMN refund_minor BIGINT');
+  // When an invited account bought (S-79): links from before have none.
+  const invitations = columnsOf(db, 'invitations');
+  if (invitations.length > 0 && !invitations.includes('bought_at')) db.exec('ALTER TABLE invitations ADD COLUMN bought_at TEXT');
   const grants = columnsOf(db, 'delegations');
-  for (const column of ['delegate_hello', 'owner_blob', 'delegate_pin', 'owner_pin']) {
+  for (const column of ['delegate_hello', 'owner_blob', 'delegate_pin', 'owner_pin', 'note']) {
     if (grants.length > 0 && !grants.includes(column)) db.exec(`ALTER TABLE delegations ADD COLUMN ${column} TEXT`);
   }
 
+  // Where a value was before two tests were joined, so a join can be taken back ("Separate"): values from before have none.
+  const measurementColumns = columnsOf(db, 'measurements');
+  if (measurementColumns.length > 0 && !measurementColumns.includes('merged_from')) db.exec('ALTER TABLE measurements ADD COLUMN merged_from TEXT');
+
   const shareLinks = columnsOf(db, 'share_links');
   if (shareLinks.length > 0 && !shareLinks.includes('overview')) db.exec('ALTER TABLE share_links ADD COLUMN overview TEXT');
+  // Whether a link's reader may download the pages (T-68): every earlier link may not.
+  if (shareLinks.length > 0 && !shareLinks.includes('allow_download')) db.exec('ALTER TABLE share_links ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 0');
 
   const pages = columnsOf(db, 'pages');
   if (pages.length > 0 && !pages.includes('hidden')) {
@@ -109,6 +123,12 @@ function addColumnsInPlace(db: Database): void {
   if (accounts.length > 0 && !accounts.includes('email_second_factor')) db.exec('ALTER TABLE users ADD COLUMN email_second_factor INTEGER NOT NULL DEFAULT 0');
   // The language the account's mail and screens start in: unset for every account from before.
   if (accounts.length > 0 && !accounts.includes('language')) db.exec('ALTER TABLE users ADD COLUMN language TEXT');
+  // The time zone a mail writes times in: unset for every account from before.
+  if (accounts.length > 0 && !accounts.includes('time_zone')) db.exec('ALTER TABLE users ADD COLUMN time_zone TEXT');
+  // The account holder's own name ("Me"): unset for every account from before, until the app sends it.
+  if (accounts.length > 0 && !accounts.includes('display_name')) db.exec('ALTER TABLE users ADD COLUMN display_name TEXT');
+  // When an account that waited was approved, so its trial is counted from that day: unset for every account from before.
+  if (accounts.length > 0 && !accounts.includes('approved_at')) db.exec('ALTER TABLE users ADD COLUMN approved_at TEXT');
 
   // The emergency card is a sealed bundle of its own kind; every earlier bundle is a share.
   const bundles = columnsOf(db, 'shared_bundles');
@@ -117,10 +137,13 @@ function addColumnsInPlace(db: Database): void {
   if (bundles.length > 0 && !bundles.includes('reviewed_at')) db.exec('ALTER TABLE shared_bundles ADD COLUMN reviewed_at TEXT');
   if (bundles.length > 0 && !bundles.includes('reminded_at')) db.exec('ALTER TABLE shared_bundles ADD COLUMN reminded_at TEXT');
   if (bundles.length > 0 && !bundles.includes('pass_check')) db.exec('ALTER TABLE shared_bundles ADD COLUMN pass_check TEXT');
+  if (bundles.length > 0 && !bundles.includes('profile_id')) db.exec('ALTER TABLE shared_bundles ADD COLUMN profile_id TEXT');
 
   // What a subscription is to (Premium, or the family plan). Every earlier one is Premium.
   const subscriptions = columnsOf(db, 'subscriptions');
   if (subscriptions.length > 0 && !subscriptions.includes('plan')) db.exec("ALTER TABLE subscriptions ADD COLUMN plan TEXT NOT NULL DEFAULT 'premium'");
+  // When a subscription was bought (the fourteen days to withdraw start there): rows from before have none.
+  if (subscriptions.length > 0 && !subscriptions.includes('started_at')) db.exec('ALTER TABLE subscriptions ADD COLUMN started_at TEXT');
 
   const links = columnsOf(db, 'share_links');
   if (links.length > 0 && !links.includes('include_scans')) {
@@ -142,6 +165,7 @@ function addColumnsInPlace(db: Database): void {
   if (documents.length > 0 && !documents.includes('owner_edited')) db.exec("ALTER TABLE documents ADD COLUMN owner_edited TEXT NOT NULL DEFAULT ''");
   // Reading a document waits for the grouping to be confirmed; every earlier document was read when it was made.
   if (documents.length > 0 && !documents.includes('needs_reading')) db.exec('ALTER TABLE documents ADD COLUMN needs_reading INTEGER NOT NULL DEFAULT 0');
+  if (documents.length > 0 && !documents.includes('read_failure')) db.exec('ALTER TABLE documents ADD COLUMN read_failure TEXT');
   for (const table of ['extracted_fields', 'measurements']) {
     const columns = columnsOf(db, table);
     if (columns.length > 0 && !columns.includes('owner_edited')) db.exec(`ALTER TABLE ${table} ADD COLUMN owner_edited INTEGER NOT NULL DEFAULT 0`);

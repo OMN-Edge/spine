@@ -7,7 +7,7 @@ import { useFormat } from '../format';
  * allergic to, in the owner's words with the day they wrote it. Never anything taken from the documents: a prescription from March does not say what is taken in November, and for a whole
  * history a list built from them is a long list of the past. The same view is what the owner previews before making the link.
  */
-export default function ShareOverview({ overview, createdAt, expiresAt, count, years }: { overview: Overview | null; createdAt?: string | null; expiresAt?: string | null; count: number; years?: [string, string] | null }) {
+export default function ShareOverview({ overview, createdAt, expiresAt, count, years, translated = false }: { overview: Overview | null; createdAt?: string | null; expiresAt?: string | null; count: number; years?: [string, string] | null; translated?: boolean }) {
   const { t, tn } = useI18n();
   const format = useFormat();
   const now = overview?.now ?? null;
@@ -18,9 +18,10 @@ export default function ShareOverview({ overview, createdAt, expiresAt, count, y
   ].filter((x): x is string => !!x);
   const range = years ? (years[0] === years[1] ? years[0] : `${years[0]}–${years[1]}`) : '';
   return (
-    <section aria-label={t('About this link')} className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
+    <section aria-label={t('About this link')} className="mb-6 rounded-lg border border-gray-200 bg-white p-4">
       {overview?.by && <h2 className="text-lg font-medium text-gray-900 break-words">{t('Records of {name}', { name: overview.by })}</h2>}
       {facts.length > 0 && <p className="text-sm text-gray-500 mt-0.5">{facts.join(' · ')}</p>}
+      {translated && <p className="mt-2 text-xs text-gray-500">{t('What the patient wrote is shown in a machine translation. “Show original” shows their own words.')}</p>}
       {overview?.note && (
         <div className="mt-3">
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{t('Why this was shared')}</p>

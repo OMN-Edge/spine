@@ -33,7 +33,7 @@ export async function seedYear() {
   });
   const labOld = await document({
     title: 'Blood tests, October 2025', type: 'lab_result', date: '2025-10-20', provider: 'Laborator Exemplu', tags: ['lab'],
-    summary: 'Blood count and lipids. Hemoglobin 12.4 g/dL, total cholesterol 6.3 mmol/L (high).',
+    summary: 'Blood count and lipids. Hemoglobin 12.4 g/dL, total cholesterol 6.3 mmol/L, over the limit of 5.2.',
   });
   await addResult(labOld.id, labOld.pageId, { name: 'Hemoglobin', canonical: 'hemoglobin', value: '12.4', unit: 'g/dL', low: 12, high: 16, on: '2025-10-20' });
   await addResult(labOld.id, labOld.pageId, { name: 'Total cholesterol', canonical: 'total cholesterol', value: '6.3', unit: 'mmol/L', high: 5.2, on: '2025-10-20', flag: 'high' });

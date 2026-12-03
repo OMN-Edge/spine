@@ -161,7 +161,7 @@ describe('the dates of reminders', () => {
       expect(to).toEqual(['guardian-dates@spine.test', 'owner@spine.test']);
       // The owner has two (one of each profile), the guardian one: of the profile they look after.
       expect(reminders.find(m => m.to === 'owner@spine.test')!.text).toMatch(/2 reminders/);
-      expect(reminders.find(m => m.to === 'guardian-dates@spine.test')!.text).toMatch(/A reminder you set/);
+      expect(reminders.find(m => m.to === 'guardian-dates@spine.test')!.text).toMatch(/^A reminder is due/);
       void guardianGrant; void guardianId; void viewerId;
     });
 

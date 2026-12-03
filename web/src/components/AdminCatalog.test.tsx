@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { I18nProvider } from '../i18n';
-import { CatalogActions, firstRun, ProductCard } from './AdminCatalog';
+import { CatalogActions, ProductCard } from './AdminCatalog';
 import type { CatalogProduct } from './catalog-view';
 
 /** The parts of the Products page, drawn: what each says, which buttons there are, and that no button is long. */
@@ -14,7 +14,7 @@ const product = (over: Partial<CatalogProduct> = {}): CatalogProduct => ({
 });
 const noop = async () => undefined;
 const card = (p: CatalogProduct, busy = false) => renderToStaticMarkup(<I18nProvider><ProductCard product={p} currency="EUR" busy={busy} period={x => (x === 'month' ? 'Monthly' : x === 'year' ? 'Yearly' : 'Once')} onRename={noop} onSale={noop} onSave={noop} /></I18nProvider>);
-const actions = (adoptable: number, busy = false) => renderToStaticMarkup(<I18nProvider><CatalogActions provider="Stripe" adoptable={adoptable} busy={busy} onPublish={() => undefined} onCheck={() => undefined} onImport={() => undefined} /></I18nProvider>);
+const actions = (busy = false) => renderToStaticMarkup(<I18nProvider><CatalogActions provider="Stripe" busy={busy} onPublish={() => undefined} onCheck={() => undefined} /></I18nProvider>);
 const buttonTexts = (html: string) => [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1]!.replace(/<[^>]+>/g, '').trim());
 
 describe('a product on the page', () => {
@@ -64,58 +64,30 @@ describe('a product on the page', () => {
 });
 
 describe('the actions on the whole catalog', () => {
-  it('are Publish and Check, and Import only when there is something to import, with the count', () => {
-    expect(buttonTexts(actions(0))).toEqual(['Publish', 'Check']);
-    expect(buttonTexts(actions(5))).toEqual(['Publish', 'Check', 'Import (5)']);
+  it('are Publish and Check', () => {
+    expect(buttonTexts(actions())).toEqual(['Publish', 'Check']);
   });
 
   it('say what they do in a line beside them, naming the provider, and not in the buttons', () => {
-    const html = actions(5);
+    const html = actions();
     expect(html).toContain('Publish sends the new prices to Stripe. Check compares them with what Stripe holds.');
-    expect(html).toContain('Import brings in the 5 prices already in use there.');
-    expect(actions(0)).not.toContain('Import brings in');
     expect(html).toContain('title="Send the new prices to Stripe"');
   });
 
   it('are disabled while something is being done', () => {
-    for (const text of buttonTexts(actions(5, true))) expect(text).toBeTruthy();
-    expect([...actions(5, true).matchAll(/disabled=""/g)]).toHaveLength(3);
-    expect([...actions(5, false).matchAll(/disabled=""/g)]).toHaveLength(0);
+    for (const text of buttonTexts(actions(true))) expect(text).toBeTruthy();
+    expect([...actions(true).matchAll(/disabled=""/g)]).toHaveLength(2);
+    expect([...actions(false).matchAll(/disabled=""/g)]).toHaveLength(0);
   });
 });
 
 describe('the buttons of the page', () => {
   it('are one or two words, however many products and prices there are (a button with a sentence in it is not allowed)', () => {
-    const all = [actions(12), card(product()), card(product({ periods: ['once'], prices: [] })), card(product({ on_sale: false }))].flatMap(buttonTexts);
-    expect(all.length).toBeGreaterThan(5);
+    const all = [actions(), card(product()), card(product({ periods: ['once'], prices: [] })), card(product({ on_sale: false }))].flatMap(buttonTexts);
+    expect(all.length).toBeGreaterThan(3);
     for (const text of all) {
       expect(text.split(/\s+/).length, text).toBeLessThanOrEqual(2);
       expect(text.length, text).toBeLessThanOrEqual(14);
     }
-  });
-});
-
-describe('the first time on the page', () => {
-  const html = (props: { adoptable: number; firstRun?: boolean; publishable?: boolean }) => renderToStaticMarkup(<I18nProvider><CatalogActions provider="Stripe" busy={false} onPublish={() => undefined} onCheck={() => undefined} onImport={() => undefined} {...props} /></I18nProvider>);
-
-  it('knows it when prices are on sale at the provider and the catalog holds none', () => {
-    expect(firstRun({ adoptable: 8, products: [{ prices: [] }, { prices: [] }] })).toBe(true);
-    expect(firstRun({ adoptable: 8, products: [{ prices: [{}] }, { prices: [] }] })).toBe(false);
-    expect(firstRun({ adoptable: 0, products: [{ prices: [] }] })).toBe(false);
-  });
-
-  it('says what to do: a banner, Import as the one primary button, and Publish disabled with nothing to publish', () => {
-    const page = html({ adoptable: 8, firstRun: true, publishable: false });
-    expect(page).toContain('8 prices are on sale at Stripe but not in the catalog yet. Import them to edit them here.');
-    expect(page.match(/bg-accent px-4/g)).toHaveLength(1);
-    expect(page).toMatch(/<button[^>]*bg-accent[^>]*>Import \(8\)<\/button>/);
-    expect(page).toMatch(/<button[^>]*disabled=""[^>]*>Publish<\/button>/);
-  });
-
-  it('is gone after the import: no banner, Publish primary again when something changed', () => {
-    const page = html({ adoptable: 0, firstRun: false, publishable: true });
-    expect(page).not.toContain('not in the catalog yet');
-    expect(page).toMatch(/<button[^>]*bg-accent[^>]*>Publish<\/button>/);
-    expect(page).not.toMatch(/<button[^>]*disabled=""[^>]*>Publish<\/button>/);
   });
 });

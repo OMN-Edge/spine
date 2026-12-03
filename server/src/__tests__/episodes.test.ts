@@ -48,6 +48,20 @@ describe('the documents of an episode', () => {
   });
 });
 
+describe('the order of the episodes', () => {
+  it('is the newest care first, whatever ids episodes made at one moment were given (a pass of proposals, the demo)', async () => {
+    const store = getStore();
+    const user = (await createTestUser(`order-${uuidv4().slice(0, 6)}@spine.test`)).id;
+    const cycle = async (from: string, to: string) => [(await seedDocument({ userId: user, docDate: from })).id, (await seedDocument({ userId: user, docDate: to })).id];
+    const cycles = { spring: await cycle('2025-05-26', '2025-06-09'), winter: await cycle('2025-02-10', '2025-02-24'), autumn: await cycle('2025-11-17', '2025-12-01'), undated: [(await seedDocument({ userId: user, docDate: null })).id, (await seedDocument({ userId: user, docDate: null })).id] };
+    const at = new Date().toISOString();
+    // Ids that sort the other way from the care, all made at one moment.
+    const ids = { winter: 'ffff-winter', spring: 'eeee-spring', autumn: '0000-autumn', undated: '0001-undated' };
+    for (const [name, documentIds] of Object.entries(cycles)) await store.episodes.create(user, { id: ids[name as keyof typeof ids], title: name, state: 'confirmed', source: 'owner', documentIds }, at);
+    expect((await store.episodes.list(user)).map(e => e.title)).toEqual(['autumn', 'spring', 'winter', 'undated']);
+  });
+});
+
 describe('an archive that already holds old suggestions', () => {
   it('replaces a suggested episode that spans a year with the care cycles in it, and leaves a confirmed one alone', async () => {
     const store = getStore();
@@ -66,12 +80,12 @@ describe('an archive that already holds old suggestions', () => {
     expect(confirmed.statusCode).toBe(201);
 
     await proposeEpisodes(OWNER);
-    const held = (await call('GET', '/api/episodes')).json() as Array<{ state: string; document_ids: string[]; first_date: string; last_date: string }>;
+    const held = (await call('GET', '/api/episodes')).json() as Array<{ id: string; state: string; document_ids: string[]; first_date: string; last_date: string }>;
     const proposed = held.filter(e => e.state === 'proposed' && e.document_ids.some(id => docs.some(d => d.id === id)));
     expect(proposed.every(e => e.document_ids.length < docs.length)).toBe(true);
     for (const e of proposed) expect((Date.parse(e.last_date) - Date.parse(e.first_date)) / 86_400_000).toBeLessThanOrEqual(120);
     expect(proposed.map(e => [...e.document_ids].sort().join('|')).sort()).toEqual([[docs[0]!.id, docs[1]!.id], [docs[2]!.id, docs[3]!.id], [docs[4]!.id, docs[5]!.id]].map(g => g.sort().join('|')).sort());
-    expect(held.find(e => e.state === 'confirmed')!.document_ids.sort()).toEqual([mine.id, mine2.id].sort());
+    expect(held.find(e => e.id === confirmed.json().id)!.document_ids.sort()).toEqual([mine.id, mine2.id].sort());
   });
 });
 
@@ -184,5 +198,32 @@ describe('sharing an episode', () => {
     }
     expect((await call('POST', '/api/share-links', { scope: 'episode', scope_value: [] })).statusCode).toBe(400);
     expect((await call('POST', '/api/share-links', { scope: 'episode' })).statusCode).toBe(400);
+  });
+});
+
+describe('what an untitled episode is named by', () => {
+  it('gives the kinds of document it holds in date order, once each, and a stay’s place rather than a later report’s', async () => {
+    const store = getStore();
+    const user = (await createTestUser(`kinds-${uuidv4().slice(0, 6)}@spine.test`)).id;
+    const referral = await seedDocument({ userId: user, docDate: '2022-01-10', provider: 'Cabinet Exemplu', docType: 'consultation_note' });
+    const stay = await seedDocument({ userId: user, docDate: '2022-01-16', provider: 'Spitalul Exemplu', docType: 'discharge_note' });
+    const lab = await seedDocument({ userId: user, docDate: '2022-01-20', provider: 'Laborator Exemplu', docType: 'lab_result' });
+    const lab2 = await seedDocument({ userId: user, docDate: '2022-01-21', provider: 'Laborator Exemplu', docType: 'lab_result' });
+    const id = uuidv4();
+    await store.episodes.create(user, { id, title: '', state: 'proposed', source: 'auto', documentIds: [lab.id, referral.id, stay.id, lab2.id] }, new Date().toISOString());
+    const ep = (await store.episodes.list(user)).find(e => e.id === id)!;
+    expect(ep.kinds).toEqual(['consultation_note', 'discharge_note', 'lab_result']);
+    expect(ep.provider).toBe('Spitalul Exemplu');
+  });
+
+  it('gives its papers’ titles, kinds and places, so every screen (the filter, a document, a share) names it by its subject alike', async () => {
+    const store = getStore();
+    const user = (await createTestUser(`papers-${uuidv4().slice(0, 6)}@spine.test`)).id;
+    const stay = await seedDocument({ userId: user, docDate: '2022-01-16', provider: 'Spitalul Exemplu', docType: 'discharge_note' });
+    await store.documents.update(user, stay.id, { title: 'Bilet de externare: colică renală' });
+    const id = uuidv4();
+    await store.episodes.create(user, { id, title: '', state: 'confirmed', source: 'owner', documentIds: [stay.id] }, new Date().toISOString());
+    const ep = (await store.episodes.list(user)).find(e => e.id === id)!;
+    expect(ep.papers).toEqual([{ id: stay.id, title: 'Bilet de externare: colică renală', doc_type: 'discharge_note', provider: 'Spitalul Exemplu' }]);
   });
 });

@@ -93,6 +93,9 @@ export interface Freshness { get(): Promise<number>; set(seq: number): Promise<v
 /** What the mark remembered and what the vault now shows, when the vault is the older. */
 export interface OlderState { remembered: number; found: number }
 
+/** Tables whose changes from elsewhere are taken in without saying the records changed: nothing the person reads is in them. */
+const QUIET = new Set(['guide_marks']);
+
 export const indexIdFor = (profileId: string): string => `ix-${profileId}`;
 
 export class Persistence {
@@ -131,6 +134,11 @@ export class Persistence {
     private readonly newId: () => Promise<string>,
     private readonly records: Records,
     private readonly freshness: Freshness | null = null,
+    /**
+     * Records this account was let in to read only (a `viewer` grant): the vault refuses its writes, so none is sent. What the core writes
+     * on its own while they are open (what it works out from them) stays on this device and is let go; what others write still comes in.
+     */
+    private readonly readOnly = false,
   ) {}
 
   private async hash(data: Uint8Array): Promise<string> {
@@ -263,6 +271,23 @@ export class Persistence {
   private fetching = new Map<string, Promise<void>>();
 
   /**
+   * How many files this device fetches at once. A screen of page pictures asks for all of them together, and the server lets an account have a few reads open (SECURITY.md S-58,
+   * eight unless the operator says more), refusing the rest: the device keeps its own asks fewer than that, so nothing is refused and the rest wait their turn.
+   */
+  private static readonly FETCHES_AT_ONCE = 6;
+  private fetchesOpen = 0;
+  private fetchQueue: Array<() => void> = [];
+  private async takeFetchSlot(): Promise<void> {
+    if (this.fetchesOpen < Persistence.FETCHES_AT_ONCE) { this.fetchesOpen++; return; }
+    await new Promise<void>(resolve => this.fetchQueue.push(resolve)); // the slot is handed over, not freed and taken again
+  }
+  private giveFetchSlot(): void {
+    const next = this.fetchQueue.shift();
+    if (next) next();
+    else this.fetchesOpen--;
+  }
+
+  /**
    * Brings a file in without stopping the core: fetched and opened the ordinary way, in parallel with others, and put where the file layer
    * will find it. A read does it synchronously if nobody asked first (`fill`), which holds up every other request until the file is here,
    * so what is known to be needed (a page image) is asked for before the request that reads it. Never throws: a file that cannot be brought
@@ -275,7 +300,9 @@ export class Persistence {
     let run = this.fetching.get(path);
     if (!run) {
       run = (async () => {
-        const { plaintext } = await this.store.get(part.objectId, 'blob');
+        await this.takeFetchSlot();
+        let plaintext: Uint8Array;
+        try { ({ plaintext } = await this.store.get(part.objectId, 'blob')); } finally { this.giveFetchSlot(); }
         if ((await this.hash(plaintext)) !== part.hash) throw new Error('a file is not what was saved');
         memory.supply(path, plaintext);
       })().catch(() => undefined).finally(() => { this.fetching.delete(path); });
@@ -302,6 +329,14 @@ export class Persistence {
   }
 
   private async saveNow(): Promise<void> {
+    if (this.readOnly) {
+      await this.records.changes.drain();
+      const { written, removed } = memory.changes();
+      memory.settle({ written, removed });
+      await this.pull();
+      await this.refreshRegistry();
+      return;
+    }
     const obsolete: Array<{ id: string; seq: number }> = [];
 
     const { written, removed } = memory.changes();
@@ -364,7 +399,8 @@ export class Persistence {
     if (incoming.length > 0) {
       // A change is applied outside any transaction; if a request is in the middle of one, the next save tries again.
       const n = await this.records.changes.apply(incoming);
-      if (n > 0) this.onChanged?.();
+      // What the guide marked (a tip shown, the first steps put away) changes nothing on screen: it is taken in without telling the person (T-95).
+      if (n > 0 && incoming.some(c => !QUIET.has(c.t))) this.onChanged?.();
     }
   }
 

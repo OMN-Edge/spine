@@ -13,6 +13,7 @@ const bundleOf = (r: Record<string, unknown>): SharedBundle => ({
   revokedAt: (r.revoked_at as string | null) ?? null,
   passCheck: (r.pass_check as string | null) ?? null,
   kind: r.kind === 'card' ? 'card' : 'share',
+  profileId: (r.profile_id as string | null) ?? null,
 });
 
 const requestOf = (r: Record<string, unknown>): SharedRequest => ({
@@ -33,12 +34,12 @@ export const MAX_PENDING_OPENS = 1000;
 /** Live emergency cards an account may have: one for each person it keeps records for. */
 export const MAX_CARDS = 10;
 
-const BUNDLE = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check';
+const BUNDLE = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check, profile_id';
 const REQUEST = 'id, bundle_id, visitor_key, status, wrapped_key, note, country, requested_at, decided_at';
 
 export function sharedRepository(db: Database): SharedRepository {
   const get = db.prepare(`SELECT ${BUNDLE} FROM shared_bundles WHERE id = ?`);
-  const insert = db.prepare('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const cards = db.prepare("SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = ? AND kind = 'card' AND revoked_at IS NULL");
   const replace = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ?, size = ?, blobs = ?, blob_bytes = ?, pass_check = COALESCE(?, pass_check) WHERE id = ? AND user_id = ?');
   const usage = db.prepare("SELECT COUNT(*) AS bundles, COALESCE(SUM(size + blob_bytes), 0) AS bytes FROM shared_bundles WHERE user_id = ? AND kind = 'share' AND revoked_at IS NULL AND expires_at > ?");
@@ -51,7 +52,7 @@ export function sharedRepository(db: Database): SharedRepository {
     if (!have) {
       // A card for each person the account keeps records for, and no more than a plan could have people.
       if (b.kind === 'card' && (cards.get(userId) as { n: number }).n >= MAX_CARDS) return 'too_many_cards' as const;
-      insert.run(b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null);
+      insert.run(b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null);
       return 'ok' as const;
     }
     if (have.user_id !== userId) return 'taken' as const;
@@ -122,6 +123,11 @@ export function sharedRepository(db: Database): SharedRepository {
     },
     async revoke(userId, id, now) {
       return revokeTx(userId, id, now);
+    },
+    async revokeOf(userId, profileId, now) {
+      const ids = (db.prepare("SELECT id FROM shared_bundles WHERE user_id = ? AND profile_id = ? AND kind = 'share' AND revoked_at IS NULL").all(userId, profileId) as Array<{ id: string }>).map(r => r.id);
+      for (const id of ids) revokeTx(userId, id, now);
+      return ids;
     },
     async usage(userId, now) {
       return usage.get(userId, now) as { bundles: number; bytes: number };

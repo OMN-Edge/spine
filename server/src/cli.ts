@@ -3,9 +3,12 @@ import { formatReport, usageReport } from './usage-report.js';
 import { pathToFileURL } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { RESET_TTL_MS, deleteAccount, describeAccount, issueUserToken, resetLink } from './identity/index.js';
+import { RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
+import { getMailer } from './mail/index.js';
+import { claimWelcome } from './lifecycle.js';
 import { useAccountsStore } from './store.js';
 import { useModelProviders } from './providers.js';
+import { newReceiptKey } from './relay/receipt-key.js';
 import {
   checkPasswordPolicy,
   generatePassword,
@@ -32,11 +35,13 @@ import {
  *   npm run cli -- list-users
  *   npm run cli -- invoices [retry|settle <reference>]   the invoices that stopped for the operator, the EU consumer sales so far, and what to do about one
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
+ *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
  *   npm run check-embeddings      (with relay.env too: the embedding provider's settings are the relay's)
  *
  * Without --password-stdin a password is generated and printed once. It is never
  * stored anywhere readable and cannot be shown again.
  */
+
 
 export interface CliIo {
   out(line: string): void;
@@ -60,6 +65,7 @@ const USAGE = `usage:
   list-users
   invoices [retry|settle <reference>]
   usage [--month=YYYY-MM] [--top=N]
+  receipt-key
   check-embeddings`;
 
 async function choosePassword(flags: string[], io: CliIo): Promise<{ password: string; generated: boolean }> {
@@ -74,6 +80,13 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
   const [command, ...rest] = args;
   const flags = rest.filter(arg => arg.startsWith('--'));
   const positional = rest.filter(arg => !arg.startsWith('--'));
+  if (command === 'receipt-key') {
+    // Printed once and kept nowhere: the seed goes in the relay's settings, the public half in the server's (beside an old one while it is still accepted).
+    const { seed, publicKey } = newReceiptKey();
+    io.out(`SPINE_RELAY_RECEIPT_KEY=${seed}`);
+    io.out(`SPINE_RECEIPT_KEYS=${publicKey}`);
+    return 0;
+  }
   const store = getAccountsStore();
 
   switch (command) {
@@ -105,7 +118,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       });
 
       io.out(`created ${email}`);
-      io.out('at its first sign-in the account agrees to the privacy notice and the terms (docs/legal/), then chooses its own master password and receives its recovery kit');
+      io.out('at its first sign-in the account agrees to the privacy notice and the terms (docs/legal/), then chooses its own password and receives its recovery kit');
       io.out('the password below only gets the person to that screen; it is replaced there and Spine keeps no copy of the new one');
       if (generated) io.out(`password (shown once): ${password}`);
       return 0;
@@ -203,8 +216,11 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
         return 1;
       }
 
+      const farewell = accountDeletedMail(user, new Date().toISOString());
       await deleteAccount(user.id);
       io.out(`deleted ${email}: ${held.objects} sealed object(s)`);
+      const mailer = getMailer();
+      if (mailer.enabled) io.out(await mailer.send(farewell).then(() => 'the address was told by mail', () => 'the mail to the address could not be sent'));
       io.out('database snapshots already taken still hold the rows until they are pruned');
       return 0;
     }
@@ -215,7 +231,11 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       const user = await store.users.findByEmail(email);
       if (!user) { io.err(`no account for ${email}`); return 1; }
       if (!(await store.users.approve(user.id, new Date().toISOString()))) { io.err(`${email} is not waiting for approval`); return 1; }
-      io.out(`approved ${email}; they can sign in now`);
+      // The page told them they would be written to when the account is ready, so the command writes, as approving in the app does. Waited for:
+      // this process ends with the command. A mail that cannot be sent does not undo the approval; the operator is told to say it themselves.
+      const mailer = getMailer();
+      const told = mailer.enabled && (await mailer.send(approvedMail(user, signInLink(), await claimWelcome(store, user.id))).then(() => true, () => false));
+      io.out(`approved ${email}; they can sign in now${told ? ', and a message says so' : mailer.enabled ? '. The message could not be sent: tell them yourself' : '. No mailer is set up: tell them yourself'}`);
       return 0;
     }
 

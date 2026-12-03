@@ -53,10 +53,14 @@ function fakeClients(responses: unknown[]): Recorder {
       pageThinking: clientFor('pageThinking'),
       stamps: clientFor('stamps'),
       translation: clientFor('translation'),
+      titles: clientFor('titles'),
       linking: clientFor('linking'),
       grouping: clientFor('grouping'),
+      summary: clientFor('summary'),
       chat: clientFor('chat'),
       agent: clientFor('agent'),
+      help: clientFor('help'),
+      desk: clientFor('desk'),
     },
   };
 }
@@ -173,6 +177,16 @@ describe('checkContinuation', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Invented Name/);
   });
 
+  it('does not ask again when the reply ended at its token cap: the same ask is cut off at the same place, and the minutes are spent again', async () => {
+    const warn = vi.fn();
+    const cutOff = Object.assign(new OutputParserException('the model answered, but not in a form that could be read'), { finish: 'MAX_TOKENS' });
+    const { clients, prompts } = fakeClients([cutOff, { is_continuation: true, confidence: 0.8, reasoning: 'never asked' }]);
+    resetChatLlm(buildChatLlm(clients, { ...config, logger: { info: () => {}, warn } }));
+    expect(await checkContinuation('a', 'b')).toEqual(CONTINUATION_FALLBACK);
+    expect(prompts).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith('llm response was not valid JSON', expect.objectContaining({ cutOff: true }));
+  });
+
   it('lets a transport error propagate — the pipeline records the job as failed', async () => {
     install([new Error('503 from provider')]);
     await expect(checkContinuation('a', 'b')).rejects.toThrow('503 from provider');
@@ -203,7 +217,8 @@ describe('extractFields', () => {
 
   it('reads the follow-ups a document asks for, and loses nothing else when they are not as asked', async () => {
     install([{ ...valid, follow_ups: [{ text: 'control peste 3 luni', after_months: 3, on_date: null, source_snippet: 'control peste 3 luni', page_number: 1 }] }]);
-    expect((await extractFields('x')).follow_ups).toEqual([{ text: 'control peste 3 luni', after_months: 3, on_date: null, source_snippet: 'control peste 3 luni', page_number: 1 }]);
+    // A snippet a model sends all the same is dropped: none is asked for (see the test of what a follow-up is asked).
+    expect((await extractFields('x')).follow_ups).toEqual([{ text: 'control peste 3 luni', after_months: 3, on_date: null, page_number: 1 }]);
     install([{ ...valid, follow_ups: [{ text: 'control', after_months: 'soon' }] }]);
     const lenient = await extractFields('x');
     expect(lenient.follow_ups).toEqual([]);
@@ -287,5 +302,41 @@ describe('extraction prompt and the owner’s notes', () => {
     expect(withNotes).toContain('never from the notes');
     expect(buildExtractionPrompt('page text')).not.toContain("owner's own notes");
     expect(buildExtractionPrompt('page text', [], [], '   ')).not.toContain("owner's own notes");
+  });
+});
+
+/**
+ * A follow-up's snippet was asked for and read by nothing. On a letter that ends with its follow-up ("Control peste 3 luni", then the signature and the
+ * page's foot) the model copied the page's last lines into it and never closed the string: the same 270 characters to the answer's cap, eight minutes,
+ * four times in five for such a letter, and never once it was not asked (measured on invented letters, 2026-11-25).
+ */
+describe('what a follow-up is asked', () => {
+  it('is its words, when and the page: no snippet, in the answer’s shape or in the prompt’s example', async () => {
+    const { extractionSchema } = await import('../llm/types.js');
+    const { buildExtractionPrompt } = await import('../llm/prompts.js');
+    const followUp = extractionSchema.shape.follow_ups.removeCatch().removeDefault().element;
+    expect(Object.keys(followUp.shape).sort()).toEqual(['after_months', 'on_date', 'page_number', 'text']);
+    const example = buildExtractionPrompt('page text').split('\n').find(line => line.includes('"follow_ups"'));
+    expect(example).toContain('"text"');
+    expect(example).not.toContain('source_snippet');
+  });
+});
+
+/**
+ * A hospital file has a sheet of results for each day of the stay, the same tests on every sheet. Asked about several such pages at once, the model
+ * gave the first sheet's rows and one or two of each sheet after it, with no error: 151 to 219 of 600 rows of a document of forty invented pages
+ * (2026-11-25, `long-document.it.ts`). The prompt says what a result is, and that a repeat is one.
+ */
+describe('what the reading is told about results', () => {
+  it('is that every printed one is a measurement, row by row, and that a test printed again is another', async () => {
+    const { buildExtractionPrompt } = await import('../llm/prompts.js');
+    const rules = buildExtractionPrompt('page text').split('\n').filter(line => line.startsWith('- '));
+    const every = rules.find(line => line.includes('every numeric result the text prints'));
+    expect(every).toMatch(/whatever the doc_type and however many/);
+    expect(every).toMatch(/row by row, each row one measurement, on every page that has one/);
+    expect(every).toMatch(/never a selection/);
+    const again = rules.find(line => line.startsWith('- A test printed again'));
+    expect(again).toMatch(/on another page or for another day, is another measurement with its own value and date/);
+    expect(again).toMatch(/every row of every sheet, not only the first sheet's/);
   });
 });

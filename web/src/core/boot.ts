@@ -3,6 +3,7 @@ import { LocalApp, type InjectRequest, type InjectResponse } from './local-app';
 import { openDeviceStore } from './device-store';
 import { browserTools } from './native';
 import { useNativeTools } from 'spine-core/native-tools';
+import { READ_ONLY_REFUSAL, readerMay } from './read-only';
 import { Persistence, indexIdFor, type Freshness, type ObjectStore } from './persist';
 import type { SaveState } from './protocol';
 export type { SaveState };
@@ -41,6 +42,7 @@ import { guideRoutes } from 'spine-core/routes/guide';
 import { emergencyRoutes } from 'spine-core/routes/emergency';
 import { reminderRoutes } from 'spine-core/routes/reminders';
 import { shareRoutes } from 'spine-core/routes/share';
+import { CLAIM_SECONDS, useSaveNow, useWorkClaims } from 'spine-core/work';
 
 /**
  * Starts the core: the server's store and route files, running in this page or worker, on SQLite in memory. One person is "signed in":
@@ -73,7 +75,7 @@ export interface Core {
   store: Store;
 }
 
-export async function startCore(vault?: { objects: ObjectStore; profileId: string; freshness?: Freshness | null }, hooks: { onConflict?: () => void; onChanged?: () => void; onSaveState?: (state: SaveState) => void; onPeople?: () => void } = {}, options: { shares?: boolean; /** Tells the server the dates of the confirmed reminders of these records, and nothing else (SECURITY.md M-53). */ reminders?: (items: Array<{ id: string; dueOn: string }>) => Promise<void> } = {}): Promise<Core> {
+export async function startCore(vault?: { objects: ObjectStore; profileId: string; freshness?: Freshness | null }, hooks: { onConflict?: () => void; onChanged?: () => void; onSaveState?: (state: SaveState) => void; onPeople?: () => void } = {}, options: { shares?: boolean; /** Records someone else keeps, opened through a grant: a new person's starter tags are their owner's to write, not this device's (T-95). */ theirs?: boolean; /** Records let in to read only: nothing is sent to the vault, and the routes that change records answer `read_only`. */ readOnly?: boolean; /** Tells the server the dates of the confirmed reminders of these records, and nothing else (SECURITY.md M-53). */ reminders?: (items: Array<{ id: string; dueOn: string }>) => Promise<void> } = {}): Promise<Core> {
   await hashingReady();
   useNativeTools(browserTools);
   useDigests(browserDigests);
@@ -92,16 +94,16 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
     });
   }
 
-  const persistence = vault && new Persistence(vault.objects, vault.profileId, indexIdFor(vault.profileId), newId, { changes: store.changes, files: store.files, userId: DEVICE_USER }, vault.freshness ?? null);
+  const persistence = vault && new Persistence(vault.objects, vault.profileId, indexIdFor(vault.profileId), newId, { changes: store.changes, files: store.files, userId: DEVICE_USER }, vault.freshness ?? null, options.readOnly === true);
   if (persistence) {
     persistence.onChanged = () => { hooks.onChanged?.(); followRecords(); };
     persistence.onPeople = () => hooks.onPeople?.();
     const { empty } = await persistence.load();
-    if (empty) await store.tags.ensure(DEVICE_USER, [...STARTER_TAGS]);
+    if (empty && !options.theirs) await store.tags.ensure(DEVICE_USER, [...STARTER_TAGS]);
   }
   // Links are sealed here and sent to the server (docs/crypto-design.md, stage 4). The demo has no account to send them for: with no host,
   // every owner share route answers 503.
-  useShareHost(options.shares === false ? null : createShareHost({ store: () => store, mail: relayMail }));
+  useShareHost(options.shares === false ? null : createShareHost({ store: () => store, mail: relayMail, profileId: vault?.profileId }));
   // The dates of the reminders go to the server, so it can mail the person on the day; the words never do. Tried at once and every half minute: it sends
   // only when what it holds changed (`reminders/index.ts`), so a reminder confirmed, moved, done or lost with its document reaches the server soon after.
   useReminderHost(options.reminders ? { replace: options.reminders } : null);
@@ -111,6 +113,10 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
 
   const local = new LocalApp();
   decorateAuth(local);
+  // In records someone else keeps, the guide's marks (a tip shown, the first steps put away) are this person's, not the records': they are
+  // not written into them, where the owner's device would take them for a change of the records (T-95).
+  if (options.theirs) local.addHook('onRequest', async (req, reply) => { if (req.method === 'POST' && /^\/api\/guide\//.test(req.url)) reply.send({ ok: true }); });
+  if (options.readOnly) local.addHook('onRequest', async (req, reply) => { if (!readerMay(req.method, req.url)) reply.status(403).send({ error: READ_ONLY_REFUSAL, code: 'read_only' }); });
   // One person, and the password was just typed to open the vault: nothing here asks for it again.
   useRequestAuth({ user: () => store.users.findById(DEVICE_USER), recent: () => true });
   // Each file as a plugin, so its hooks are its own, as on Fastify.
@@ -128,10 +134,11 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   let ticks = 0;
   // What the vault does not have yet: writes no drain has taken, changes a failed save took and kept, and files not sent. Asked of the change
   // log and the persistence layer, not of the engine, whose own counters also move when a save writes its bookkeeping.
-  const hasUnsent = async () => !!persistence && (await store.changes.pending() || persistence.waiting || memory.changes().written.length > 0 || memory.changes().removed.length > 0);
+  const hasUnsent = async () => !!persistence && !options.readOnly && (await store.changes.pending() || persistence.waiting || memory.changes().written.length > 0 || memory.changes().removed.length > 0);
   let saveError: string | null = null;
   let announced = '';
-  const saveState = async (): Promise<SaveState> => ({ unsaved: (await hasUnsent()) || saveError !== null, error: saveError, older: !!persistence?.older });
+  // Records let in to read only have nothing to save: a look for others' changes that fails (the access ended meanwhile) is not an unsaved change.
+  const saveState = async (): Promise<SaveState> => (options.readOnly ? { unsaved: false, error: null, older: !!persistence?.older } : { unsaved: (await hasUnsent()) || saveError !== null, error: saveError, older: !!persistence?.older });
   /** Tells the page when the state changes (not on every look). */
   const announce = async () => {
     const state = await saveState();
@@ -170,6 +177,18 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
       if (!locked) void inject({ method: 'POST', url: '/api/share-links/refresh' }).catch(() => undefined);
     }, FOLLOW_AFTER_MS);
   };
+  // A zip's files are kept, then saved to the vault, and only then read (`spine-core/work`): saving now is this flush. Reading a waiting upload is claimed
+  // at the server first, so with the account open on two devices one reads it (SECURITY.md M-55); the device's id is made for this start of the core.
+  if (persistence) {
+    useSaveNow(() => flush());
+    const device = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+    const ask = async (work: string, release: boolean): Promise<boolean> => {
+      const res = await fetch('/api/vault/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(release ? { work, device, release: true } : { work, device, seconds: CLAIM_SECONDS }) });
+      if (!res.ok) throw new Error(`the claim was not answered (${res.status})`);
+      return ((await res.json()) as { held: boolean }).held;
+    };
+    useWorkClaims({ claim: work => ask(work, false), release: async work => { await ask(work, true); } });
+  }
   // A page image is fetched before the route reads it, so several can arrive at once and nothing else waits for them (`Persistence.ensure`).
   const imageOf = /^\/api\/pages\/([^/?#]+)\/image(?:[?#]|$)/;
   const inject = async (request: InjectRequest) => {
@@ -182,6 +201,8 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   };
   // Saves what changed, and now and then looks for what other devices wrote.
   // A failed save is retried here every time round (the records stay marked as changed), and the page is told once, in `announce`.
+  // A link made in a language whose documents were still being translated when the app closed is prepared again, so its copy gets them.
+  if (persistence) void inject({ method: 'POST', url: '/api/share-links/prepare' }).catch(() => undefined);
   const timer: ReturnType<typeof setInterval> | null = persistence ? setInterval(() => { void (async () => { void announce(); if ((await hasUnsent()) || ++ticks % 4 === 0) await flush().catch(err => console.warn('a save did not reach the vault:', (err as Error)?.message)); })(); }, SAVE_EVERY_MS) : null;
 
   const lock = () => {
@@ -192,6 +213,8 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
     useReminderHost(null);
     if (remindTimer) clearInterval(remindTimer);
     useRequestAuth(null);
+    useSaveNow(null);
+    useWorkClaims(null);
     memory.useLoader(null);
     memory.clear();
     resetStore(null);

@@ -134,6 +134,36 @@ describe('pipeline — single page document', () => {
     expect(docs[0].reviewed).toBe(0);
   });
 
+  it('puts back a date the reading gave month first when the paper prints it day first', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+    const parsed = makeParseResult(1);
+    parsed.pages[0].elements[0].text = 'Buletin de analize. Data recoltării: 05.03.2024. Născută 12.03.1988';
+    mockRasterizePdf.mockResolvedValueOnce([makePageImage(1)]);
+    mockParseDocument.mockResolvedValueOnce(parsed);
+    mockExtractFields.mockResolvedValueOnce(makeExtraction({ doc_date: '2024-05-03', language: 'ro' }));
+
+    startIngestionJob(id, OWNER_ID);
+    expect((await waitForJob(id)).status).toBe('done');
+    expect((await documentsFor(id))[0].doc_date).toBe('2024-03-05');
+  });
+
+  it('keeps no specialty for a doctor whose specialty was read as only a title ("Medic"), and keeps a real one', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+    mockRasterizePdf.mockResolvedValueOnce([makePageImage(1)]);
+    mockParseDocument.mockResolvedValueOnce(makeParseResult(1));
+    mockExtractFields.mockResolvedValueOnce(makeExtraction({ doctors: [
+      { name: 'Dr. Ilinca Titlu', specialty: 'Medic primar', code: null, role: 'author', source_snippet: 'text for page 1', page_number: 1 },
+      { name: 'Dr. Sorin Real', specialty: 'Endocrinologie', code: null, role: 'referrer', source_snippet: 'text for page 1', page_number: 1 },
+    ] }));
+    startIngestionJob(id, OWNER_ID);
+    expect((await waitForJob(id)).status).toBe('done');
+    const directory = await getStore().doctors.listFor(OWNER_ID);
+    expect(directory.find(d => d.name === 'Ilinca Titlu')?.specialty).toBeNull();
+    expect(directory.find(d => d.name === 'Sorin Real')?.specialty).toBe('Endocrinologie');
+  });
+
   it('tells the owner, in their Activity conversation, when the upload has been read', async () => {
     const id = uuidv4();
     await insertSourceFile(id);
@@ -188,7 +218,32 @@ describe('pipeline — multi-page merged PDF', () => {
     expect(docs[0].page_end).toBe(3);
   });
 
-  it('splits at a non-continuation page boundary', async () => {
+  it('splits a file at a non-continuation page boundary, and a file this long waits for the owner to check the split', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+
+    mockRasterizePdf.mockResolvedValueOnce([1, 2, 3, 4, 5, 6].map(makePageImage));
+    mockParseDocument.mockResolvedValueOnce(makeParseResult(6));
+    mockCheckContinuation
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.9,  reasoning: 'continues' })
+      .mockResolvedValueOnce({ is_continuation: false, confidence: 0.97, reasoning: 'new doc' })
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.88, reasoning: 'continues' })
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.9,  reasoning: 'continues' })
+      .mockResolvedValueOnce({ is_continuation: true,  confidence: 0.9,  reasoning: 'continues' });
+
+    startIngestionJob(id, OWNER_ID);
+    const job = await waitForJob(id);
+
+    expect(job.status).toBe('done');
+    // Six pages cut into two: the split waits for the owner, and the documents stay out of the listings until then.
+    expect((await getStore().sourceFiles.findFor(OWNER_ID, id))!.grouping_confirmed).toBe(false);
+    expect(await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, limit: 10, offset: 0 })).toHaveLength(0);
+
+    const docs = await documentsFor(id);
+    expect(docs.map(d => `${d.page_start}-${d.page_end}`)).toEqual(['1-2', '3-6']);
+  });
+
+  it('reads a short file cut into several documents at once, each as its own document, with no check asked (SPINE_GROUPING_CHECK_FROM)', async () => {
     const id = uuidv4();
     await insertSourceFile(id);
 
@@ -203,19 +258,14 @@ describe('pipeline — multi-page merged PDF', () => {
       .mockResolvedValueOnce(makeExtraction({ doc_date: '2026-02-05' }));
 
     startIngestionJob(id, OWNER_ID);
-    const job = await waitForJob(id);
+    expect((await waitForJob(id)).status).toBe('done');
 
-    expect(job.status).toBe('done');
-    // Cut into two: the split waits for the owner, and the documents stay out of the listings until then.
-    expect((await getStore().sourceFiles.findFor(OWNER_ID, id))!.grouping_confirmed).toBe(false);
-    expect(await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, limit: 10, offset: 0 })).toHaveLength(0);
-
+    // Four pages, under the six from which a split is asked about: confirmed and read by itself, both documents in the listings.
+    expect(await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, limit: 10, offset: 0 })).toHaveLength(2);
+    expect((await getStore().sourceFiles.findFor(OWNER_ID, id))!.grouping_confirmed).toBe(true);
     const docs = await documentsFor(id);
-    expect(docs).toHaveLength(2);
-    expect(docs[0].page_start).toBe(1);
-    expect(docs[0].page_end).toBe(2);
-    expect(docs[1].page_start).toBe(3);
-    expect(docs[1].page_end).toBe(4);
+    expect(docs.map(d => `${d.page_start}-${d.page_end}`)).toEqual(['1-2', '3-4']);
+    expect(docs.map(d => d.doc_date)).toEqual(['2026-01-10', '2026-02-05']);
   });
 });
 
@@ -282,8 +332,9 @@ describe('pipeline — error handling', () => {
     const id = uuidv4();
     await insertSourceFile(id);
 
-    // Don't resolve so the job stays 'processing'
-    mockRasterizePdf.mockReturnValueOnce(new Promise(() => {}));
+    // Held until the end, so the job stays 'processing'; then let go, so it does not keep the one slot the next uploads wait for.
+    let release!: (err: Error) => void;
+    mockRasterizePdf.mockReturnValueOnce(new Promise((_, reject) => { release = reject; }));
 
     startIngestionJob(id, OWNER_ID);
     const firstJob = getJobStatus(id);
@@ -293,6 +344,8 @@ describe('pipeline — error handling', () => {
     const secondJob = getJobStatus(id);
 
     expect(firstJob).toBe(secondJob);
+    release(new Error('the test is over'));
+    await waitForJob(id).catch(() => undefined);
   });
 });
 

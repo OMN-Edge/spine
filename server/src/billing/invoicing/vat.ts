@@ -24,6 +24,11 @@ export function readVat(input: unknown): { ok: true; vat: VatSettings } | { ok: 
   return { ok: true, vat: { registered: true, from, oss: o.oss === true } };
 }
 
+/** Whether the administrator has said either way (the admin checklist's step): with none saved the company is taken as not registered, which may not be so. */
+export async function vatChosen(store: Pick<AccountsStore, 'settings'>): Promise<boolean> {
+  return (await store.settings.all()).some(r => r.key === KEY);
+}
+
 export async function vatOf(store: Pick<AccountsStore, 'settings'>): Promise<VatSettings> {
   const row = (await store.settings.all()).find(r => r.key === KEY);
   if (!row) return { ...NOT_REGISTERED };

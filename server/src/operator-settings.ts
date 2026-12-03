@@ -5,7 +5,8 @@ import { watchOf } from './plans/fair-use.js';
  * The settings the operator changes from the admin page, kept in the database (`operator_settings`) so they work on a host with no disk and change
  * without a release or a restart. Each has a default here, and the ones that had a variable keep it as the next fallback, so a deployment that set
  * one goes on as it was: **the admin page's value, else the variable, else the default**. Everything else stays in the environment: secrets, the
- * payment provider's prices, the model, the mailer, who may sign up and who is an administrator, which are not for a web page to change.
+ * payment provider's prices, the mailer, who may sign up and who is an administrator, which are not for a web page to change.
+ * (The model of each provider, and what each model costs, are kept in this table too, as text and as one JSON setting, and have a page of their own: `relay/ai-models.ts`, `plans/fair-use.ts`.)
  * A value is checked against its bounds before it is kept; a value that is not a setting, or out of bounds, is refused.
  */
 export interface SettingDef {
@@ -30,10 +31,14 @@ export const SETTINGS: readonly SettingDef[] = [
   { key: 'target.founding', label: 'Founding member places taken', help: 'How many of the 500 founding places you want taken by now.', unit: 'count', min: 0, max: 500, fallback: 25 },
   { key: 'ai.budget', label: 'Monthly AI budget', help: 'You are told at half, four fifths and all of it, once each, by mail to the alert address. Empty: not watched.', unit: 'euros', min: 1, max: 1_000_000, fallback: null, env: 'SPINE_AI_BUDGET_EUR' },
   { key: 'ai.account_alert', label: 'AI cost of one account that needs a look', help: 'An account whose estimated AI cost in a month reaches this is reported and counted on the dashboard.', unit: 'euros', min: 1, max: 100_000, fallback: 15, fallbackOf: () => watchOf().aiEurosPerMonth },
+  { key: 'ai.desk_person', label: 'Monthly AI cost of the support desk, per person who answers', help: 'Drafted replies and translations on the desk past this in a month are refused for that person until the next month.', unit: 'euros', min: 1, max: 10_000, fallback: 30 },
   { key: 'mail.nudge_days', label: 'Days between reminders to add documents', help: 'The mail “Had an appointment lately?”, at most once in this many days. Empty: none.', unit: 'days', min: 7, max: 365, fallback: null, env: 'SPINE_NUDGE_DAYS' },
 ];
 
 export type SettingKey = (typeof SETTINGS)[number]['key'];
+
+/** Whose job a setting is: the targets and the reminders are marketing's, the AI's are the service's (the administrator's). An unknown key is the service's. */
+export const SETTING_JOB = (key: string): 'marketing' | 'service' => (key.startsWith('target.') || key.startsWith('mail.') ? 'marketing' : 'service');
 export interface SettingView extends SettingDef { value: number | null; source: 'admin' | 'environment' | 'default'; updated_at: string | null }
 
 const CACHE_MS = 30_000;

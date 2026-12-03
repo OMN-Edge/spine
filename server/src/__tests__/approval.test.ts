@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { OWNER_EMAIL, createTestUser } from './helpers/seed.js';
+import { sendWelcome } from '../lifecycle.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { runCli } from '../cli.js';
@@ -99,6 +100,32 @@ describe('a waiting account', () => {
     expect(await runCli(['approve-user', 'wait@example.com'], io)).toBe(1);
   });
 
+  it('is written to when approved from the command line, once, as it is from the app', async () => {
+    mailerEnabled = true;
+    await register('wait@example.com');
+    await new Promise(r => setTimeout(r, 30));
+    sent.length = 0;
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: (l: string) => out.push(l), readPassword: async () => '' };
+    expect(await runCli(['approve-user', 'wait@example.com'], io)).toBe(0);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe('wait@example.com');
+    expect(sent[0].subject).toBe('Your account is ready');
+    expect(out.join('\n')).toContain('a message says so');
+  });
+
+  it('is told, on confirming its address, that it still waits, and an approved account is not', async () => {
+    mailerEnabled = true;
+    await register('wait@example.com');
+    await new Promise(r => setTimeout(r, 30));
+    const token = /\/verify#(?:token=)?([^\s"]+)/.exec(sent[0].text)![1];
+    const confirmed = await post('/api/auth/verify', { token });
+    expect(confirmed.statusCode).toBe(200);
+    expect(confirmed.json()).toEqual({ ok: true, waiting: true });
+    // Confirmed, and still no way in: the page that reads this answer must not offer one.
+    expect((await signIn('wait@example.com')).json()).toMatchObject({ code: 'awaiting_approval' });
+  });
+
   it('loses its session at once if it somehow had one and is not approved', async () => {
     const waiting = await createTestUser('waiting@example.com', { approved: false, password: PASSWORD });
     expect(waiting.id).toBeTruthy();
@@ -133,6 +160,21 @@ describe('the administrator in the app', () => {
     expect((await signIn('wait@example.com')).statusCode).toBe(200);
     // Not waiting any more.
     expect((await post(`/api/admin/accounts/${id}/approve`, {}, cookie)).statusCode).toBe(404);
+  });
+
+  it('makes the approval of an account that confirmed its address its welcome too: one mail with the first step, and no welcome after it', async () => {
+    await register('ready@example.com');
+    const cookie = await adminCookie();
+    const id = (await getAccountsStore().users.findByEmail('ready@example.com'))!.id;
+    await getAccountsStore().users.markVerified(id, new Date().toISOString());
+    mailerEnabled = true;
+    sent.length = 0;
+    expect((await post(`/api/admin/accounts/${id}/approve`, {}, cookie)).statusCode).toBe(200);
+    await new Promise(r => setTimeout(r, 30));
+    expect(sent.map(m => m.subject)).toEqual(['Your account is ready']);
+    expect(sent[0].text).toContain('The first step is to add the documents you already have.');
+    expect(sent[0].text).toContain('/upload');
+    expect(await sendWelcome(getAccountsStore(), id)).toBe(false);
   });
 
   it('refuses one, which removes it, and never touches an approved account', async () => {

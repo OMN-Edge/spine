@@ -1,6 +1,5 @@
-import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
-import { Actions, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, ExternalLink, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 
 /**
  * How Spine is kept secure as it changes: the named attacks it is built to resist (each with its CWE or OWASP reference and what stops
@@ -9,15 +8,12 @@ import { Actions, PageIntro, PublicPage, Section, TextLink, usePublicOptions } f
  * engineer; every line is a control SECURITY.md describes or a step those files run. /source and /security are nginx redirects to the
  * repository.
  */
-const External = ({ href, children }: { href: string; children: ReactNode }) => (
-  <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline decoration-accent/35 underline-offset-4 hover:decoration-accent">{children}</a>
-);
 
 type Attack = [name: string, reference: string, stops: string];
 
 function Group({ title, attacks }: { title: string; attacks: Attack[] }) {
   return (
-    <div className="rounded-2xl border border-ink/10 bg-surface p-6">
+    <div className="rounded-xl border border-ink/10 bg-surface p-6">
       <h3 className="text-lg font-medium">{title}</h3>
       <dl className="mt-4 space-y-4">
         {attacks.map(([name, reference, stops]) => (
@@ -36,7 +32,7 @@ function Group({ title, attacks }: { title: string; attacks: Attack[] }) {
 
 function Stage({ n, title, lead, items }: { n: number; title: string; lead: string; items: Array<[string, string]> }) {
   return (
-    <div className="rounded-2xl border border-ink/10 p-6">
+    <div className="rounded-xl border border-ink/10 p-6">
       <div className="flex items-baseline gap-3">
         <span className="font-display text-3xl leading-none text-accent">{n}</span>
         <h3 className="text-xl font-medium">{title}</h3>
@@ -56,7 +52,7 @@ export default function SecurityChecks() {
   const options = usePublicOptions();
 
   const everyChange: Array<[string, string]> = [
-    [t('Security tests'), t('A second user tries every route, and sign-in, sessions, sharing, the encryption and the assistant each have tests that fail if a protection is taken away.')],
+    [t('Security tests'), t('Every route is tried without a session, a second user tries to reach the first one’s records, and sign-in, sessions, sharing, the encryption and the assistant each have tests that fail if a protection is taken away.')],
     [t('Dependency audit'), t('A known serious vulnerability in any package stops the build.')],
     [t('Secret scanning'), t('The whole history of the code is searched for keys and passwords.')],
     [t('Static analysis'), t('The code is scanned for unsafe patterns.')],
@@ -90,11 +86,11 @@ export default function SecurityChecks() {
       [t('Account enumeration'), 'CWE-204', t('Sign-in, sign-up and password reset answer the same, in the same time, whether an address has an account or not.')],
       [t('Two-factor brute force and code replay'), 'CWE-307 · CWE-294', t('Five tries per account in ten minutes, and a code once used is never accepted again.')],
       [t('Session hijacking and session fixation'), 'CWE-613 · CWE-384', t('A cookie scripts cannot read, a new session at every sign-in, short lifetimes, and every signed-in browser listed for you to end.')],
-      [t('Password-reset takeover and reset poisoning'), 'CWE-640', t('Reset links are used once, built from the service’s own address, and cannot replace your keys without your second step and your recovery kit.')],
+      [t('Password-reset takeover and reset poisoning'), 'CWE-640', t('Reset links are used once, built from the service’s own address, and ask for your second step if you have one. Keeping your records through a reset needs your recovery kit; without it, a link can only start them over empty, and not even that if you turned recovery by email off.')],
       [t('Rate-limit evasion by IP spoofing'), 'CWE-348', t('The client’s address is taken only from the service’s own proxy, so a forged header cannot reset a limit.')],
     ]],
     [t('Between accounts and share links'), [
-      [t('Insecure direct object reference (IDOR)'), 'CWE-639', t('Every lookup is tied to the signed-in account by how the code is built, and a test tries every route as a second user.')],
+      [t('Insecure direct object reference (IDOR)'), 'CWE-639', t('Every lookup is tied to the signed-in account by how the code is built, and tests have a second user try to reach the first one’s records.')],
       [t('Share-link overreach'), 'CWE-285', t('A link opens a sealed copy of only what it covers; anything else does not exist for it.')],
       [t('Approval spoofing'), 'CWE-290', t('Before you approve a browser or let someone into your records, you compare a short code with them, so a request made up by someone else is told apart.')],
     ]],
@@ -114,7 +110,7 @@ export default function SecurityChecks() {
       [t('Data exfiltration through AI output'), 'OWASP LLM05', t('The page shows no image or link the AI makes up, and can talk only to Spine and its relay.')],
     ]],
     [t('Against abuse and the supply chain'), [
-      [t('Denial of service and denial of wallet'), 'CWE-400 · OWASP LLM10', t('Uploads, downloads, sign-ups and AI calls are all capped, per person and for the whole service.')],
+      [t('Denial of service and denial of wallet'), 'CWE-400 · OWASP LLM10', t('Uploads, sign-ups and AI calls are capped per person and for the whole service, and downloads per person and per address.')],
       [t('Email bombing'), 'CWE-770', t('Mail to any one address, and mail in total, is limited.')],
       [t('Algorithmic complexity attack'), 'CWE-407', t('Rate limiting stays fast however many addresses an attacker uses.')],
       [t('Compromised dependency'), 'CWE-1395', t('Every package is pinned, and a build stops on a serious advisory.')],
@@ -127,7 +123,7 @@ export default function SecurityChecks() {
 
   return (
     <PublicPage options={options}>
-      <PageIntro title={t('Checked on every change, reviewed before every release')}>
+      <PageIntro title={t('Security checks')}>
         {t('Security is not a check Spine passes once a year. It is part of how Spine is built and shipped, what the industry calls a secure development lifecycle: automated security checks on every change, a security review before every release, and a release anyone can verify.')}
       </PageIntro>
 
@@ -160,7 +156,7 @@ export default function SecurityChecks() {
           <p className="mt-3 text-lg text-band-fg/75">{t('A security claim is only as honest as its limits.')}</p>
           <ul className="mt-8 grid max-w-4xl gap-4 sm:grid-cols-2">
             <li>{t('Malware on your own computer or phone, which can read your records while they are open.')}</li>
-            <li>{t('A weak or reused master password: it is the key to everything.')}</li>
+            <li>{t('A weak or reused password: it is the key to everything.')}</li>
             <li>{t('An operator who serves a different app, unless someone checks the app against the published code.')}</li>
             <li>{t('What a recipient has already seen: ending a link stops new reads, not copies.')}</li>
             <li>{t('The AI provider, which sees the text of each call while it runs it. The relay keeps none of it, but it does see it.')}</li>
@@ -171,19 +167,14 @@ export default function SecurityChecks() {
 
       <Section title={t('See for yourself')}>
         <p className="flex flex-wrap gap-x-6 gap-y-2">
-          <External href="/security">{t('The full security record')}</External>
-          <External href="/source">{t('Open the code')}</External>
+          <ExternalLink href="/security">{t('The full security record')}</ExternalLink>
+          <ExternalLink href="/source">{t('Open the code')}</ExternalLink>
           <TextLink to="/protection">{t('How your records are protected')}</TextLink>
           <TextLink to="/trust">{t('How to check this app')}</TextLink>
         </p>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }

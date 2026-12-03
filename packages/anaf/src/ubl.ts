@@ -8,11 +8,21 @@
 export const CUSTOMIZATION_ID = 'urn:cen.eu:en16931:2017#compliant#urn:efactura.mfinante.ro:CIUS-RO:1.0.1';
 
 /** The classes of "no VAT" an invoice can carry (EN 16931): outside scope, zero-rated, exempt (with a reason code), reverse charge. */
-export type ZeroVat = { category: 'O' | 'Z' | 'E' | 'AE'; exemptionCode?: string; /** The mention an invoice with a line that has no VAT carries (BT-22), in the accountant's words ("Scutit de TVA"). */ note?: string };
+export type ZeroVat = {
+  category: 'O' | 'Z' | 'E' | 'AE'; exemptionCode?: string;
+  /** The mention an invoice with a line that has no VAT carries (BT-22), in the accountant's words ("Scutit de TVA"). */
+  note?: string;
+  /** The same mention in English, for the page of a buyer who is not written to in Romanian (Codul fiscal art. 319 alin. (20) lit. l) asks for a mention, in no one language). */
+  noteEn?: string;
+};
 
-/** What the document says in its line of text (BT-22 and the PDF): its own note, and the mention for no VAT where a line has none. */
-export function noteOf(doc: Pick<UblDocument, 'lines' | 'zeroVat' | 'note'>): string | undefined {
-  const parts = [doc.note, doc.lines.some(l => l.vatPercent === 0) ? doc.zeroVat.note : undefined].filter((p): p is string => !!p);
+/**
+ * What the document says in its line of text (BT-22 and the PDF): its own note, and the mention for no VAT where a line has none. The XML's is the Romanian (e-Factura is for a
+ * buyer in Romania); a page written for a buyer abroad asks for `english`, and has the English mention where the document carries one.
+ */
+export function noteOf(doc: Pick<UblDocument, 'lines' | 'zeroVat' | 'note'>, english = false): string | undefined {
+  const mention = english ? doc.zeroVat.noteEn ?? doc.zeroVat.note : doc.zeroVat.note;
+  const parts = [doc.note, doc.lines.some(l => l.vatPercent === 0) ? mention : undefined].filter((p): p is string => !!p);
   return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
@@ -62,10 +72,22 @@ export interface UblBuyer {
 export interface UblLine {
   name: string;
   quantity: number;
-  /** The net amount of the whole line, in minor units. */
+  /** The net amount of the whole line, in minor units: what was charged, any discount already taken off. */
   netMinor: number;
   vatPercent: number;
+  /**
+   * A discount the buyer was given on the line, shown apart from the price (Codul fiscal art. 319 alin. (20) lit. i): a reduction not included in the unit price is on the invoice):
+   * its amount without VAT, above nought, and what names it. The line's price is then the list price, `netMinor` plus this, and the VAT is of `netMinor` (art. 286 alin. (4) lit. a)).
+   */
+  discount?: { netMinor: number; code?: string; percent?: number };
+  /** The days the line pays for (YYYY-MM-DD), for a subscription's period (BG-26). */
+  period?: { from: string; to: string };
+  /** For a move to this plan charged now: the name of the plan it was moved from, whose unused time was taken off the amount. */
+  replaces?: string;
 }
+
+/** A line's amount before its discount, without VAT: what its unit price is counted from. */
+export const listNetOf = (line: Pick<UblLine, 'netMinor' | 'discount'>): number => line.netMinor + (line.discount?.netMinor ?? 0);
 
 export interface UblDocument {
   kind: 'invoice' | 'credit';
@@ -229,13 +251,19 @@ export function buildUbl(doc: UblDocument): string {
 
   const lines = doc.lines.map((line, i) => {
     const g = t.groups.find(x => (line.vatPercent > 0 ? x.category === 'S' && x.percent === line.vatPercent : x.percent === null))!;
-    const unit = line.netMinor / 100 / line.quantity;
+    // The price is the list price; a discount is the line's allowance (BG-27), so the line's net is quantity times price less the allowance, and no total changes.
+    const unit = listNetOf(line) / 100 / line.quantity;
+    const discount = line.discount && line.discount.netMinor > 0 ? line.discount : null;
+    const reason = discount ? ['Reducere', discount.code ? `cod ${discount.code}` : '', discount.percent ? `(${plain(discount.percent)}%)` : ''].filter(Boolean).join(' ') : '';
     return [
       credit ? '<cac:CreditNoteLine>' : '<cac:InvoiceLine>',
       `<cbc:ID>${i + 1}</cbc:ID>`,
       `<cbc:${credit ? 'CreditedQuantity' : 'InvoicedQuantity'} unitCode="C62">${plain(line.quantity)}</cbc:${credit ? 'CreditedQuantity' : 'InvoicedQuantity'}>`,
       el('LineExtensionAmount', line.netMinor),
-      `<cac:Item><cbc:Name>${esc(clip(line.name, 100))}</cbc:Name><cac:ClassifiedTaxCategory><cbc:ID>${g.category}</cbc:ID>${g.percent === null ? '' : `<cbc:Percent>${plain(g.percent)}</cbc:Percent>`}<cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:ClassifiedTaxCategory></cac:Item>`,
+      ...(line.period ? [`<cac:InvoicePeriod><cbc:StartDate>${esc(line.period.from)}</cbc:StartDate><cbc:EndDate>${esc(line.period.to)}</cbc:EndDate></cac:InvoicePeriod>`] : []),
+      // BR-41, BR-42: an allowance has an amount and a reason (at most 100 characters, BR-RO-L100).
+      ...(discount ? [`<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>${esc(clip(reason, 100))}</cbc:AllowanceChargeReason>${el('Amount', discount.netMinor)}</cac:AllowanceCharge>`] : []),
+      `<cac:Item>${line.replaces ? `<cbc:Description>${esc(clip(`Schimbare de la ${line.replaces}`, 200))}</cbc:Description>` : ''}<cbc:Name>${esc(clip(line.name, 100))}</cbc:Name><cac:ClassifiedTaxCategory><cbc:ID>${g.category}</cbc:ID>${g.percent === null ? '' : `<cbc:Percent>${plain(g.percent)}</cbc:Percent>`}<cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:ClassifiedTaxCategory></cac:Item>`,
       `<cac:Price><cbc:PriceAmount currencyID="${cur}">${plain(Math.round(unit * 1e6) / 1e6)}</cbc:PriceAmount></cac:Price>`,
       credit ? '</cac:CreditNoteLine>' : '</cac:InvoiceLine>',
     ].join('');

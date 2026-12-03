@@ -1,6 +1,6 @@
 /**
  * Long lists for the screenshots (`screens.mjs`): 60 made invoices for one account and 60 accounts with a subscription, so the paging of the account's invoices
- * and the operator's subscriptions (25 to a page) is seen and not only said, and the seller the invoices, the footer and the terms name. Writes to the accounts store as the CLI does (invented addresses, no payment), with the
+ * and the operator's subscriptions (25 to a page) is seen and not only said, the seller the invoices, the footer and the terms name, and three invitation rewards on their way to the account. Writes to the accounts store as the CLI does (invented addresses, no payment), with the
  * same environment as the server it is run beside.
  *
  *   node browser-check/seed-lists.mjs owner@example.com [count]
@@ -37,5 +37,14 @@ for (let n = 1; n <= Number(count); n++) {
     user_id: id, provider: 'stripe', customer_id: `cus_seed_${n}`, subscription_id: `sub_seed_${n}`, interval: n % 3 === 0 ? 'month' : 'year', plan: plans[n % 3], status: n % 7 === 0 ? 'past_due' : 'active',
     founding: false, current_period_end: day(n + 300), cancel_scheduled: n % 11 === 0, updated_at: day(n),
   });
+}
+// Three of them came by the owner's invitation link and chose a plan lately (two on one day), and one reward arrived before: the invitation card shows what is on its way.
+if (Number(count) >= 52) {
+  const ago = days => new Date(Date.now() - days * 86_400_000).toISOString();
+  for (const [n, days] of [[50, 9], [51, 3], [52, 3]]) {
+    await store.invitations.record(`seed-user-${n}`, owner.id, ago(days + 5));
+    await store.invitations.markBought(`seed-user-${n}`, ago(days), ago(90));
+  }
+  await store.usage.aiAdd(owner.id, 'bonus:rewarded', 1);
 }
 console.log(`seeded ${count} invoices for ${email} and ${count} subscriptions`);

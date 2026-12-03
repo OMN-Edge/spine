@@ -4,6 +4,7 @@ import './shims/globals';
 import { Buffer } from 'buffer';
 import { startCore, type Core } from './boot';
 import { openFreshness } from '../crypto/freshness';
+import { whyGone, type Gone } from './person-gone';
 import { startShareCore, type ShareCore } from './boot-share';
 import { applyRelayConfig, relayFetch, relayToken, useTokenUrl } from './native/relay-auth';
 import { useRelayHooks } from 'spine-core/llm/adapters/relay';
@@ -51,7 +52,7 @@ let knownProfiles: Person[] = [];
 /** The profiles other accounts let this one into, each read through its grant (id `grant:<grant>`; SECURITY.md M-49). */
 const grants = new Map<string, { session: VaultSession; profileId: string }>();
 
-interface Person { id: string; name: string; kind?: 'child'; born?: string; shared?: { owner: string; role: 'guardian' | 'viewer' | 'self' } }
+interface Person { id: string; name: string; kind?: 'child'; born?: string; shared?: { owner: string; ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
 
 // Who is open, as the profile says: the card and a share link start from it, so a name is written once (core/src/identity.ts). "Me" is what an account calls its first records, not a name.
 useIdentity(() => {
@@ -74,7 +75,7 @@ async function loadGrants(received: Awaited<ReturnType<VaultSession['delegations
       const view = kept?.session ?? VaultSession.delegated(session!, grant.id, grant.profile_id, profileKey);
       const record = await view.profileRecord(grant.profile_id);
       // "Me" is what an account calls its own first records; to anyone let into them it means nothing, so the owner's address stands in.
-      people.push({ id, ...record, ...(record.name === 'Me' ? { name: grant.owner_email } : {}), shared: { owner: grant.owner_email, role: grant.role } });
+      people.push({ id, ...record, ...(record.name === 'Me' ? { name: grant.owner_name || grant.owner_email } : {}), shared: { owner: grant.owner_email, ownerName: grant.owner_name ?? null, role: grant.role } });
       next.set(id, { session: view, profileId: grant.profile_id });
     } catch { /* paused or ended meanwhile, or the key no longer opens it: left out */ }
   }
@@ -100,7 +101,7 @@ async function start(opening: Uint8Array | { prf: Uint8Array; credentialId: stri
   const shared = await loadGrants(await received);
   knownProfiles = [...profiles, ...shared];
   // The person's own choice on this device, if it is still open to this account; else the first of this account's own.
-  const profileId = (preferred && knownProfiles.find(p => p.id === preferred)?.id) ?? profiles[0]?.id ?? (await session.createProfile('Me'));
+  const profileId = (preferred && knownProfiles.find(p => p.id === preferred)?.id) ?? profiles[0]?.id ?? (await session.createProfile('Me', { self: true }));
   trace((await relay) ? 'relay configured' : 'no relay');
   await openProfile(profileId, grants.has(profileId) ? await grants.get(profileId)!.session.list(0) : listed);
   trace('ready');
@@ -113,6 +114,10 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
   // The records are the profile's own; for one let in through a grant, its id at the owner's vault and the grant's session carry them.
   const records = view ? view.profileId : profileId;
   currentProfile = profileId;
+  // Let in to read only: the vault takes no write of theirs, so the core sends none and changes nothing (web/src/core/read-only.ts).
+  const reading = !!view && knownProfiles.find(p => p.id === profileId)?.shared?.role === 'viewer';
+  // What a guardian reads in a person's records is charged to the account that holds them (a viewer writes nothing, so asks with their own pass): the pass for the model service comes through the grant (server/src/routes/delegation.ts).
+  useTokenUrl(view && knownProfiles.find(p => p.id === profileId)?.shared?.role !== 'viewer' ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/relay-token` : '/api/relay/token');
   // What was fetched before is read from this device, so a reload brings in only what changed (SECURITY.md M-43). None where the browser has no storage.
   s.useCache(await openSealedCache(profileId), listed);
   trace('starting the core');
@@ -120,7 +125,9 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
   let first: typeof listed | null = listed;
   core = await startCore({
     profileId: records,
-    freshness: await openFreshness(records),
+    // The mark is kept for this way in to the records (the person's own id, or the grant), not for the person: a vault's sequence is the
+    // account's that holds them, so records taken over at eighteen count again from the new account's, which is no earlier state (S-43).
+    freshness: await openFreshness(profileId),
     objects: {
       put: (kind, id, data, seq) => s.put(records, kind, id, data, seq),
       get: (id, kind) => s.get(id, kind),
@@ -133,6 +140,8 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
     onSaveState: state => (self as unknown as Worker).postMessage({ id: 0, save: state } satisfies FromWorker),
     onPeople: () => void peopleChanged().catch(err => console.warn('the list of people could not be read again:', (err as Error)?.message)),
   }, {
+    readOnly: reading,
+    theirs: !!view,
     // The dates of this person's reminders go to the server for the day's mail: through the account's own route, or a guardian's through the grant (a viewer's do not).
     reminders: view && knownProfiles.find(p => p.id === profileId)?.shared?.role === 'viewer' ? undefined : async items => {
       const url = view ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/reminder-dates` : '/api/reminder-dates';
@@ -159,15 +168,16 @@ async function rereadPeople(): Promise<void> {
     const was = knownProfiles.find(p => p.id === currentProfile);
     const wasProfile = grants.get(currentProfile)?.profileId;
     const own = await session.loadProfiles();
-    knownProfiles = [...own, ...(await loadGrants((await session.delegations()).received))];
-    let gone: string | null = null;
+    const { received } = await session.delegations();
+    knownProfiles = [...own, ...(await loadGrants(received))];
+    let gone: Gone | null = null;
     if (currentProfile && !knownProfiles.some(p => p.id === currentProfile)) {
       // Records this account just took over are its own now: they open as such, and nobody is told they were lost.
       const taken = wasProfile && own.some(p => p.id === wasProfile) ? wasProfile : null;
-      gone = taken ? null : was?.name ?? '';
+      gone = taken ? null : whyGone(was ?? { id: currentProfile, name: '' }, received);
       await core?.close(true).catch(() => undefined);
       core = null;
-      const next = taken ?? own[0]?.id ?? (await session.createProfile('Me'));
+      const next = taken ?? own[0]?.id ?? (await session.createProfile('Me', { self: true }));
       if (!own[0]) knownProfiles = [...(await session.loadProfiles()), ...knownProfiles];
       await openProfile(next, await session.list(0));
     }
@@ -176,8 +186,8 @@ async function rereadPeople(): Promise<void> {
 }
 
 /**
- * The sample archive is made with the build (`scripts/demo-archive.mjs`) and fetched from this origin when the sample is asked for: by the demo with no account, and by an account's
- * own "Explore with sample records". Registered once for the worker, whichever way it is started.
+ * The sample archive is made with the build (`scripts/demo-archive.mjs`) and fetched from this origin when the sample is asked for: by the demo, which has no account (an account
+ * opens it in a tab of its own). Registered once for the worker, whichever way it is started.
  */
 const demoBase = `${import.meta.env?.BASE_URL ?? '/'}demo/clinic/`;
 useDemoSource({

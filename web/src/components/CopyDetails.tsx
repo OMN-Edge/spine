@@ -18,7 +18,7 @@ export default function CopyDetails({ report }: { report: string }) {
   };
   return (
     <div>
-      <button type="button" onClick={() => void copy()} className="w-full rounded-full border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50">
+      <button type="button" onClick={() => void copy()} className="w-full rounded border border-gray-300 px-4 py-2 text-gray-700 hover:bg-gray-50">
         {state === 'copied' ? t('Copied') : t('Copy details for support')}
       </button>
       <details className="mt-2 text-xs text-gray-500">

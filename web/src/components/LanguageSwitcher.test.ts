@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { listSide } from './LanguageSwitcher';
+import { INTERFACE_LANGUAGES, SUPPORTED_LANGUAGES } from 'spine-core/languages';
+import { languageRows, listSide, offersMore, opensOn } from './LanguageSwitcher';
+import { readerLanguage } from '../pages/NewShareLink';
 
 /**
  * The language list is wider than its button. Opened from the button's right edge, it runs off the screen where the button starts a row
@@ -20,6 +22,55 @@ describe('the language list', () => {
   });
 });
 
+/**
+ * A language is chosen from four, the ones the screens are written in, where there is nothing to translate. Where there are documents the
+ * short list ends in a row that opens every language, and where the reader is someone a link was sent to, every language is there at once.
+ */
+describe('the languages a place offers', () => {
+  it('are the four the screens are written in on the pages before an account and at sign-in, with no way to the rest', () => {
+    expect(languageRows('short').map(l => l.code)).toEqual([...INTERFACE_LANGUAGES]);
+    expect(opensOn('screens')).toBe('short');
+    expect(offersMore('screens', 'short')).toBe(false);
+    for (const file of ['./PublicPage.tsx', './AuthCard.tsx']) {
+      expect(source(file)).toContain('<LanguageSwitcher list="screens" />');
+      expect(source(file)).not.toMatch(/<LanguageSwitcher(?! list="screens")/);
+    }
+  });
+
+  it('are the four and a row that opens every language where there are documents to translate', () => {
+    expect(opensOn('more')).toBe('short');
+    expect(offersMore('more', 'short')).toBe(true);
+    expect(offersMore('more', 'long')).toBe(false);
+    expect(languageRows('long').map(l => l.code).sort()).toEqual([...SUPPORTED_LANGUAGES].sort());
+    for (const file of ['../App.tsx', './TopBarMenus.tsx']) expect(source(file)).toMatch(/<LanguageSwitcher \/>/);
+  });
+
+  it('are every language at once for someone a share link or a card was sent to', () => {
+    expect(opensOn('all')).toBe('long');
+    expect(offersMore('all', 'long')).toBe(false);
+    for (const file of ['../pages/PublicShareView.tsx', '../pages/CardView.tsx']) {
+      expect(source(file)).toContain('<LanguageSwitcher list="all" />');
+      expect(source(file)).not.toMatch(/<LanguageSwitcher(?! list="all")/);
+    }
+  });
+
+  it('are found by a language’s own name or its English one, without accents, and by the mark of one the screens are not written in', () => {
+    expect(languageRows('long', 'ital').map(l => l.code)).toEqual(['it']);
+    expect(languageRows('long', 'romana').map(l => l.code)).toEqual(['ro']);
+    expect(languageRows('long', 'german').map(l => l.code)).toEqual(['de']);
+    const marked = languageRows('long', 'documents only', 'documents only');
+    expect(marked.length).toBe(SUPPORTED_LANGUAGES.length - INTERFACE_LANGUAGES.length);
+    expect(marked.some(l => l.screens)).toBe(false);
+    expect(languageRows('long', 'zzzz')).toEqual([]);
+  });
+
+  it('is its own name and an arrow, not a field', () => {
+    const switcher = source('./LanguageSwitcher.tsx');
+    expect(switcher).toContain('aria-haspopup="listbox"');
+    expect(switcher).not.toMatch(/<button[^>]*className=\{?TOP_BAR_CONTROL/);
+  });
+});
+
 describe('the account\'s language', () => {
   it('is taken at load and on sign-in, and a choice is kept on the account except on a share link\'s page', () => {
     const app = source('../App.tsx');
@@ -29,7 +80,9 @@ describe('the account\'s language', () => {
   });
 
   it('is where a new share link starts, and what the sign-up sends', () => {
-    expect(source('../pages/ShareLinks.tsx')).toContain("language: accountLanguage ?? ''");
+    expect(readerLanguage(undefined, 'ro')).toBe('ro');
+    expect(readerLanguage({ language: 'it' }, 'ro')).toBe('it');
+    expect(readerLanguage({ language: null }, 'ro')).toBe('');
     expect(source('../pages/Register.tsx')).toContain("params.get('ref') ?? undefined, lang, params.get('by') ?? undefined)");
   });
 });

@@ -70,7 +70,7 @@ export const DOCS: DocSpec[] = [
   // ——— the thyroid, three cycles a year apart ———————————————————————————————————————————————
   { id: 'thy1-consult', cycle: 'thy1', provider: 'poli', doctor: 'anghel', date: '2025-02-10', label: 'Endocrinology consult (thyroid), asks for TSH/FT4/anti-TPO',
     body: consult('Fișă de consultație — Endocrinologie', '2025-02-10', 'Endocrinologie', 'Oboseală, creștere în greutate de 5 kg în 4 luni, frilozitate, constipație.', 'Tegumente uscate, puls 58/min, TA 118/76 mmHg, tiroidă mărită ușor, nedureroasă.', 'Suspiciune de hipotiroidism. Necesită confirmare de laborator.', 'Recomand: TSH, FT4 și anticorpi anti-TPO, recoltate dimineața, pe nemâncate. Revine la control cu rezultatele în 1–2 săptămâni.') },
-  { id: 'thy1-lab', cycle: 'thy1', provider: 'lab', doctor: 'marinescu', date: '2025-02-17', label: 'Thyroid panel: TSH high', body: thyroidLab('2025-02-17', '9.80', '0.71', 'H', 'L') },
+  { id: 'thy1-lab', cycle: 'thy1', provider: 'lab', doctor: 'marinescu', date: '2025-02-17', label: 'Thyroid panel: TSH, FT4, anti-TPO', body: thyroidLab('2025-02-17', '9.80', '0.71', 'H', 'L') },
   { id: 'thy1-control', cycle: 'thy1', provider: 'poli', doctor: 'anghel', date: '2025-02-24', label: 'Endocrinology control: starts levothyroxine',
     body: consult('Fișă de consultație — control endocrinologie', '2025-02-24', 'Endocrinologie', 'Control cu rezultatele analizelor recomandate la consultația din 10.02.2025.', 'Aceeași stare generală. TA 120/78 mmHg.', 'Hipotiroidism primar (TSH 9.80 µUI/mL). Se începe tratament substitutiv.', 'Levotiroxină 50 mcg dimineața pe nemâncate. Control peste 3 luni cu TSH și FT4.') },
   { id: 'thy1-rx', cycle: 'thy1', provider: 'poli', doctor: 'anghel', date: '2025-02-24', label: 'Prescription: levothyroxine 50',
@@ -87,7 +87,7 @@ export const DOCS: DocSpec[] = [
 
   { id: 'thy3-consult', cycle: 'thy3', provider: 'poli', doctor: 'anghel', date: '2025-11-17', label: 'Endocrinology control visit, asks repeat TSH',
     body: consult('Fișă de consultație — control endocrinologie', '2025-11-17', 'Endocrinologie', 'Control programat la 5 luni, sub levotiroxină 75 mcg.', 'Puls 68/min, TA 121/79 mmHg.', 'Hipotiroidism primar compensat clinic.', 'Continuă levotiroxină 75 mcg. Recomand TSH și FT4 la o săptămână înainte de reevaluare.') },
-  { id: 'thy3-lab', cycle: 'thy3', provider: 'lab', doctor: 'marinescu', date: '2025-11-24', label: 'Thyroid panel: normal', body: thyroidLab('2025-11-24', '2.30', '1.21') },
+  { id: 'thy3-lab', cycle: 'thy3', provider: 'lab', doctor: 'marinescu', date: '2025-11-24', label: 'Thyroid panel: TSH and FT4 at 8 months', body: thyroidLab('2025-11-24', '2.30', '1.21') },
   { id: 'thy3-control', cycle: 'thy3', provider: 'poli', doctor: 'anghel', date: '2025-12-01', label: 'Endocrinology control: stable',
     body: consult('Fișă de consultație — control endocrinologie', '2025-12-01', 'Endocrinologie', 'Reevaluare cu rezultatele recoltate la 24.11.2025.', 'Fără modificări.', 'Hipotiroidism primar compensat (TSH 2.30 µUI/mL).', 'Se continuă același tratament. Control peste 12 luni sau la apariția simptomelor.') },
 
@@ -102,7 +102,7 @@ export const DOCS: DocSpec[] = [
     body: consult('Fișă de consultație — Cardiologie', '2026-02-20', 'Cardiologie', 'Dureri toracice la efort, de aproximativ 10 minute, cedează în repaus. Fumător ocazional, tată cu infarct la 58 de ani.', 'TA 142/88 mmHg, AV 78/min, zgomote cardiace ritmice, fără sufluri. Abdomen suplu.', 'Durere toracică atipică. Dislipidemie suspectată. Risc cardiovascular de evaluat.', 'Recomand EKG de repaus și profil lipidic complet (colesterol total, LDL, HDL, trigliceride), glicemie. Control cu rezultatele în 3–4 săptămâni.') },
   { id: 'card1-ecg', cycle: 'card1', provider: 'poli', doctor: 'popescu', date: '2026-02-20', label: 'Resting ECG, same visit',
     body: { kind: 'ecg', title: 'Electrocardiogramă de repaus', fields: f(['Data', '20.02.2026'], ['Viteza', '25 mm/s'], ['Derivații', '12']), sections: [sec('Descriere', 'Ritm sinusal, frecvență 76/min, ax QRS normal, interval PR 160 ms, QRS 90 ms, QTc 410 ms. Fără modificări ST-T.'), sec('Concluzie', 'EKG normală în repaus.')] } },
-  { id: 'card1-lab', cycle: 'card1', provider: 'lab', doctor: 'marinescu', date: '2026-03-12', label: 'Lipid panel: LDL high',
+  { id: 'card1-lab', cycle: 'card1', provider: 'lab', doctor: 'marinescu', date: '2026-03-12', label: 'Lipid panel: cholesterol, LDL, glucose',
     body: { kind: 'lab', title: 'Buletin de analize medicale', fields: f(['Data recoltării', '12.03.2026'], ['Data rezultatului', '12.03.2026'], ['Medic trimițător', 'Dr. Popescu Ion, cardiologie']),
       groups: [{ heading: 'Profil lipidic', rows: [row('Colesterol total', '5.9', 'mmol/L', '< 5.2', 'H'), row('LDL colesterol', '3.8', 'mmol/L', '< 3.0', 'H'), row('HDL colesterol', '1.1', 'mmol/L', '> 1.0'), row('Trigliceride', '1.9', 'mmol/L', '< 1.7', 'H')] }, { heading: 'Biochimie', rows: [row('Glucoză', '5.1', 'mmol/L', '3.9 – 5.6'), row('Creatinină', '82', 'µmol/L', '60 – 110')] }] } },
   { id: 'card1-lab-dup', cycle: 'card1', provider: 'lab', doctor: 'marinescu', date: '2026-03-12', duplicateOf: 'card1-lab', label: 'The same lipid panel, scanned and sent again', body: { kind: 'letter', title: '', fields: [], sections: [] } },
@@ -112,7 +112,7 @@ export const DOCS: DocSpec[] = [
     body: { kind: 'rx', title: 'Rețetă medicală', fields: f(['Data', '26.03.2026'], ['Diagnostic', 'Dislipidemie mixtă']), items: [{ drug: 'Rosuvastatină 10 mg comprimate', dose: '1 comprimat seara', how: '90 de zile' }], note: 'Rețetă compensată 50%.' } },
   { id: 'card2-consult', cycle: 'card2', provider: 'poli', doctor: 'popescu', date: '2026-09-10', label: 'Cardiology control visit 6 months on, asks lipids',
     body: consult('Fișă de consultație — control cardiologie', '2026-09-10', 'Cardiologie', 'Control la 6 luni de la începerea rosuvastatinei. Nu mai are dureri toracice.', 'TA 128/80 mmHg, AV 70/min.', 'Dislipidemie sub tratament cu statină, evoluție favorabilă clinic.', 'Recomand profil lipidic și transaminaze înainte de reevaluare, în aproximativ o săptămână.') },
-  { id: 'card2-lab', cycle: 'card2', provider: 'lab', doctor: 'marinescu', date: '2026-09-15', label: 'Lipid panel on a statin: improved',
+  { id: 'card2-lab', cycle: 'card2', provider: 'lab', doctor: 'marinescu', date: '2026-09-15', label: 'Lipid panel on a statin: cholesterol, LDL, liver enzymes',
     body: { kind: 'lab', title: 'Buletin de analize medicale', fields: f(['Data recoltării', '15.09.2026'], ['Data rezultatului', '15.09.2026'], ['Medic trimițător', 'Dr. Popescu Ion, cardiologie']),
       groups: [{ heading: 'Profil lipidic', rows: [row('Colesterol total', '4.4', 'mmol/L', '< 5.2'), row('LDL colesterol', '2.4', 'mmol/L', '< 3.0'), row('HDL colesterol', '1.3', 'mmol/L', '> 1.0'), row('Trigliceride', '1.4', 'mmol/L', '< 1.7')] }, { heading: 'Biochimie', rows: [row('ALT (TGP)', '28', 'U/L', '< 41'), row('AST (TGO)', '24', 'U/L', '< 40')] }] } },
   { id: 'card2-control', cycle: 'card2', provider: 'poli', doctor: 'popescu', date: '2026-09-17', label: 'Cardiology control: continue the statin',

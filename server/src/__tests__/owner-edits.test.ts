@@ -59,6 +59,49 @@ describe('the headline', () => {
     expect((await getStore().documents.findFor(OWNER_ID, d.id))!.title).toBe('Third title');
   });
 
+  it('keeps the tags the owner set on the document through a new reading, and hands them back when all are taken off', async () => {
+    const d = await readDoc();
+    reading = { ...reading, suggested_tags: ['cardiology'] };
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await getStore().tags.namesForDocument(OWNER_ID, d.id)).toEqual(['cardiology']);
+
+    // Saved with the reading's own tags, nothing is the owner's yet.
+    expect((await patch(d.id, { tags: ['cardiology'] })).statusCode).toBe(200);
+    expect(await getStore().documents.editedColumns(OWNER_ID, d.id)).toEqual([]);
+
+    expect((await patch(d.id, { tags: ['cardiology', 'for-the-insurer'] })).statusCode).toBe(200);
+    reading = { ...reading, suggested_tags: ['lab'] };
+    await rereadDocument(OWNER_ID, d.id);
+    expect((await getStore().tags.namesForDocument(OWNER_ID, d.id)).sort()).toEqual(['cardiology', 'for-the-insurer']);
+
+    expect((await patch(d.id, { tags: [] })).statusCode).toBe(200);
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await getStore().tags.namesForDocument(OWNER_ID, d.id)).toEqual(['lab']);
+  });
+
+  it('keeps the doctors the owner set on the document through a new reading, and hands them back when all are taken off', async () => {
+    const d = await readDoc();
+    const read = (name: string) => ({ ...reading, doctors: [{ name, specialty: null, role: 'author', code: null }] } as unknown as ExtractionResult);
+    const named = async () => (await getStore().doctors.forDocument(OWNER_ID, d.id)).map(x => x.name).sort();
+    reading = read('Ioana Marin');
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await named()).toEqual(['Ioana Marin']);
+    const held = (await getStore().doctors.forDocument(OWNER_ID, d.id))[0];
+
+    // Saved as they were read, nothing is the owner's yet.
+    expect((await patch(d.id, { doctors: [{ id: held.id, name: 'Ioana Marin', specialty: null, role: 'author' }] })).statusCode).toBe(200);
+    expect(await getStore().documents.editedColumns(OWNER_ID, d.id)).toEqual([]);
+
+    expect((await patch(d.id, { doctors: [{ id: held.id, name: 'Ioana Marin', specialty: null, role: 'author' }, { name: 'Radu Ilie', specialty: null, role: 'other' }] })).statusCode).toBe(200);
+    reading = read('Someone Else');
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await named()).toEqual(['Ioana Marin', 'Radu Ilie']);
+
+    expect((await patch(d.id, { doctors: [] })).statusCode).toBe(200);
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await named()).toEqual(['Someone Else']);
+  });
+
   it('does not take a column over just because the form was saved with it unchanged', async () => {
     const d = await readDoc();
     await rereadDocument(OWNER_ID, d.id);

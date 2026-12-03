@@ -46,12 +46,16 @@ describe('screen text', () => {
   // trust anchors, which really are the server's. The records are on the device, so a new string that says the server does something with
   // them is the fault this list exists to stop. Add a string here only after checking it against where the code runs.
   const REVIEWED = new Set<string>([
+    // Stage 10: the account's page names what the accounts database holds, which is the server's; a request to support is sealed on the device and the server carries bytes.
+    "What the server holds about this account. Its documents are on its own devices: nobody here can see them.",
+    "Sealed for Spine’s support. The server cannot read it.",
+    "It reads what the server holds about this account, and this conversation. Never a document.",
   "Switched off on this server",
   "This server does not send page images to the model, so a scan with no text layer stays empty. The operator can turn that on (see the setup guide); until then the scan itself is the only record of the page.",
   "{name} was not added: a photo can only be read by sending it to the AI model, and that is switched off on this server. A scanning app that saves a PDF works without it.",
   "No linked documents. Looking for links is switched off on this server; you can still add one.",
   "Asking questions is switched off on this server.",
-  "Each question sends your words and the summaries and results of the matching documents (and the text of a few pages when you ask it to sort an upload) to the AI model this server uses. Your conversations are kept in your archive, in History, until you delete them.",
+  "Each question sends your words, the conversation so far, and the summaries, notes, results, details and doctors of the matching documents (and the text of a few pages when the assistant reads them) to the AI model this server uses. Your conversations are kept in your archive, in History, until you delete them.",
   "No email is set up on this server, so requests are not emailed. They wait on this page.",
   "A photo has to be read by the AI model, which is switched off on this server.",
   "Pages with no text and photos are not sent anywhere: they are not read, because sending images is switched off on this server.",
@@ -62,21 +66,20 @@ describe('screen text', () => {
   "No AI model is set up on this server, so nothing in your records is sent to one.",
   // The front page and the page on protection (web/src/pages/Landing.tsx, Protection.tsx): what the server holds of a record, which is sealed
   // pieces it cannot open (README.md, SECURITY.md P7 and the share row under "Principles", M-34, M-36).
-  "Your records are read, searched and kept in your browser. The keys that open them are made there, from your password. The server stores them only as sealed pieces it cannot open.",
   "A share link covers what you pick: everything, a tag, a few documents or a date range. It ends when you say, you can revoke it at any time, and the server never holds a key that opens it.",
   "The server",
   "On the server",
   // The page on protection (web/src/pages/Protection.tsx): the master password stays on the device and the server is given only a value derived
   // from it to sign in, which opens nothing (SECURITY.md M-34; ARCHITECTURE.md, "sign-in on a value the browser derives from the master password").
-  "Your master password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.",
+  "Once your records are set up, your password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.",
   // The page that says how to check the app (web/src/pages/Trust.tsx): the records are sealed on the device before the server keeps them (M-34),
   // and what the server can see is the privacy notice's section on hosting.
   "Spine runs in your browser, and your records are encrypted there before the server keeps anything. So the question that matters is whether the app your browser received is the published, open-source one. This page explains how anyone can check.",
   "What the server can and cannot see is in the {link}.",
   // Spine's own help (core/src/help.ts): the server holds sealed pieces only (M-34, M-36); the part of an address after # is not sent in a
   // request, which is where a share's key is (M-36); and what reaches a model goes through the relay, which stores and logs none of it (M-35).
-  "Your records are locked on this device with a key made from your master password. The server keeps them only in that locked form and cannot open them.",
-  "The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it.",
+  "Your records are locked on this device with a key made from your password. The server keeps them only in that locked form and cannot open them.",
+  "The key that opens a link is in the address itself, after the # sign, which a browser never sends to the server. So only someone who has the whole link can read it. A link that waits for your approval has no key in its address: your device seals the key to each browser you approve.",
   "Some things need an AI model: reading a document, translating it, finding the documents connected to it, and answering questions here. For those, the text goes to the AI model this server uses (and, when this server reads scans with AI, the picture of a scanned page), through a relay that does not store or log it.",
   // The page on security in every release (SecurityChecks.tsx): each checked against SECURITY.md M-34 to M-37, S-37, S-39, S-42, P8,
   // S-24, the CI workflow (check:app looks through the server's files for record text) and the release workflow.
@@ -108,9 +111,9 @@ describe('code', () => {
   // a function that must run at start and has no caller is exactly this (resumeStalledJobs was one for a long time). Each one below is
   // on purpose: a helper for tests, or an entry point for tests that wait for the work.
   const TEST_ONLY = new Set([
-    'resetEmbedder', 'resetAiReadings', 'resetChatLlm', 'resetParser', 'resetRegroupJobs', 'resetServerClock', 'resetMailer', 'resetFairUse', 'resetCatalog', 'resetWatch', // between tests
+    'resetEmbedder', 'resetAiReadings', 'resetChatLlm', 'resetParser', 'resetRegroupJobs', 'resetServerClock', 'resetMailer', 'resetFairUse', 'resetCatalog', 'resetWatch', 'resetRenewals', 'resetConfirmations', // between tests
     'settleLinking', 'settleSync', 'readUpload', // the same work as the started one, waiting for it
-    'createStore', 'hasStoreFactory', 'currentClockOffset', 'useNodeTools', 'asPlugin', 'SLICE_BUILT', 'SLICE_NEVER', 'isListed', // test setup and contract suites
+    'createStore', 'hasStoreFactory', 'currentClockOffset', 'useNodeTools', 'asPlugin', 'SLICE_BUILT', 'SLICE_NEVER', 'isListed', 'isBlank', // test setup and contract suites
     'base32Decode', 'newRecoveryKey', // pure helpers with their own tests
     'openSync', 'closeSync', 'readSync', // the in-memory filesystem's Node-shaped surface
     'NOTICE_TITLES', // marks strings for the translation dictionaries only
@@ -131,6 +134,24 @@ describe('code', () => {
       }
     }
     expect(loose).toEqual([]);
+  });
+
+  // docs/design.md: the lightest grey for words is gray-500 (4.5:1 on the page's ground in both themes). The next lighter one measured
+  // 2.7:1, below what a control's outline needs too, so none lighter is on a screen at all and the rule has no list of exceptions to keep:
+  // a control that cannot be used is the same colour at half strength, not a paler grey.
+  it('colours nothing on a screen with a grey lighter than the floor', () => {
+    const light = prod.filter(f => /^web\/src\/.*\.tsx$/.test(f) && /\btext-gray-[1-4]00\b/.test(read(f)));
+    expect(light).toEqual([]);
+  });
+
+  // docs/design.md: a screen names a colour of the palette (web/palette.js), never one of its own, so both themes come from one file. The
+  // files let through draw what is one colour in any theme: the frame over a photo (CornerEditor), a code's black on white and the ink on a
+  // highlighter (PublicDrawings).
+  it('writes no colour of its own on a screen', () => {
+    const allowed = ['web/src/scan/CornerEditor.tsx', 'web/src/components/PublicDrawings.tsx'];
+    const own = prod.filter(f => /^web\/src\/.*\.tsx$/.test(f) && !allowed.includes(f)
+      && /['"`]#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?['"`]|\b[a-z]+-\[(?:#|rgb)/.test(read(f)));
+    expect(own).toEqual([]);
   });
 
   it('declares no runtime dependency that nothing in its package names', () => {

@@ -1,36 +1,26 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { planRefusal } from '../billing';
-import { api, type Document, type Episode, type ShareLink, type ShareRequest } from '../api';
-import { episodeName } from '../components/episode';
+import { api, type Document, type ShareLink, type ShareRequest } from '../api';
 import { useOnDataChanged } from '../dataChanged';
-import ShareOverview from '../components/ShareOverview';
-import { useProfiles } from '../profiles';
-import { buildOverview, defaultShareName } from '../share-overview';
-import { summaryOf } from 'spine-core/share-overview';
-import { makeShareSheet, sheetFonts, sheetLanguage } from '../share-sheet';
-import ClaimExport from '../components/ClaimExport';
+import ShareLinkActions from '../components/ShareLinkActions';
 import ShareRequestCard from '../components/ShareRequestCard';
-import { LANGUAGES, languageChoice, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { useAuth } from '../auth';
 import { Combobox } from '../components/Combobox';
-import GuideTip from '../components/GuideTip';
 import { languageName } from '../i18n/useTranslation';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
-import { LIFETIMES } from '../lifetimes';
-import { documentByline, documentTitle } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { documentByline, documentTitle, tagName } from '../titles';
+import { useListTitles, useTerms } from '../useListTitles';
+import type { MadeLink } from './NewShareLink';
 
 const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const label = 'block text-xs font-medium text-gray-500 mb-1';
 
 /** What a link shares, in words: read from the stored scope, which is JSON for everything but `all`. */
-export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'], tn: ReturnType<typeof useI18n>['tn']): string {
+export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'], tn: ReturnType<typeof useI18n>['tn'], tag?: (text: string) => string): string {
   try {
     const value = link.scope_value ? JSON.parse(link.scope_value) : null;
     if (link.scope === 'all') return t('All history');
-    if (link.scope === 'tag') return t('Tag: {name}', { name: String(value) });
+    if (link.scope === 'tag') return t('Tag: {name}', { name: tagName(String(value), t, tag) });
     if (link.scope === 'document_ids') return tn(Array.isArray(value) ? value.length : 0, '{n} document', '{n} documents');
     if (link.scope === 'episode') return tn(Array.isArray(value) ? value.length : 0, '{n} episode', '{n} episodes');
     if (link.scope === 'date_range') return `${value?.from ?? ''} – ${value?.to ?? ''}`;
@@ -73,11 +63,11 @@ export function DocumentPicker({ docs, chosen, onChange }: { docs: Document[]; c
         <span>{t('{n} selected', { n: chosen.length })}</span>
         <span className="flex gap-3">
           <button type="button" className="text-brand-600 hover:underline" onClick={() => onChange([...new Set([...chosen, ...shown.map(d => d.id)])])}>{t('Select all shown')}</button>
-          <button type="button" className="text-brand-600 hover:underline disabled:text-gray-300 disabled:no-underline" disabled={chosen.length === 0} onClick={() => onChange([])}>{t('Clear')}</button>
+          <button type="button" className="text-brand-600 hover:underline disabled:opacity-50 disabled:no-underline" disabled={chosen.length === 0} onClick={() => onChange([])}>{t('Clear')}</button>
         </span>
       </div>
       <ul className="max-h-72 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100 bg-white">
-        {shown.length === 0 && <li className="p-3 text-sm text-gray-400">{t('No documents match.')}</li>}
+        {shown.length === 0 && <li className="p-3 text-sm text-gray-500">{t('No documents match.')}</li>}
         {shown.map(d => (
           <li key={d.id}>
             <label className="flex items-start gap-3 px-3 py-2 cursor-pointer hover:bg-gray-50">
@@ -94,370 +84,152 @@ export function DocumentPicker({ docs, chosen, onChange }: { docs: Document[]; c
   );
 }
 
-export default function ShareLinks() {
+/**
+ * Whether a link in a language is ready to send: being translated (so many of so many), ready, or ready except the documents that could not be
+ * translated, whose reader sees the original, with "Try again" (T-66). The link just made says it in full; the others only while it matters.
+ */
+export function LinkReadiness({ link, open, onRetry }: { link: Pick<ShareLink, 'language' | 'preparing' | 'untranslated'>; open: boolean; onRetry: () => void }) {
   const { t, tn, lang } = useI18n();
+  const size = open ? 'text-sm mt-2' : 'text-xs mt-1';
+  if (link.preparing) return <p role="status" className={`${size} text-amber-800`}>{t('Being translated into {language}, {done} of {n}. You can send it now: the rest appears as it is translated.', { language: languageName(link.language, lang), done: link.preparing.done, n: link.preparing.total })}</p>;
+  if (link.untranslated) return (
+    <p role="status" className={`${size} text-amber-800`}>
+      {tn(link.untranslated, 'Ready, except {n} document that could not be translated; its reader will see the original.', 'Ready, except {n} documents that could not be translated; their reader will see the originals.')}{' '}
+      <button type="button" onClick={onRetry} className="underline">{t('Try again')}</button>
+    </p>
+  );
+  return open ? <p role="status" className="text-sm text-gray-800 mt-2">{t('Ready to send.')}</p> : null;
+}
+
+/** Whether the open Share page asks again who is waiting: while a live link needs approval, someone may be asking right now (T-61). */
+export const asksAgain = (links: Array<Pick<ShareLink, 'require_approval' | 'revoked' | 'expires_at'>>, now = new Date()): boolean =>
+  links.some(l => l.require_approval && !l.revoked && new Date(l.expires_at) >= now);
+
+/** How often it asks, while the page is in front. */
+export const ASK_AGAIN_MS = 5000;
+
+/**
+ * The Share page: whoever is waiting to be let in, above everything; the one filled button, "New link" (three steps, `NewShareLink.tsx`);
+ * the links, each with its address at hand (`ShareLinkActions`), the one just made open at the top; the ended ones folded; and at the foot,
+ * the documents as files and the emergency card (DESIGN-6 section 1).
+ */
+export default function ShareLinks() {
+  const { t, tn } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
+  const made = useLocation().state as MadeLink | null;
   const [links, setLinks] = useState<ShareLink[]>([]);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  // Nothing is chosen at first: a link shares what the owner picked, never everything because nobody changed a default.
-  // Sent here from a doctor's page with the documents to share ("Share these"): they are chosen already, and the owner reviews them before anything is made.
-  const sentWith = (useLocation().state as { documentIds?: string[] } | null)?.documentIds;
-  const [scope, setScope] = useState<ShareLink['scope'] | ''>(sentWith?.length ? 'document_ids' : '');
-  const [tag, setTag] = useState('');
-  const [ids, setIds] = useState<string[]>(sentWith ?? []);
-  const [episodes, setEpisodes] = useState<Episode[]>([]);
-  const [episodeIds, setEpisodeIds] = useState<string[]>([]);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  // A new link starts in the account's language, if it has one; the owner can leave it unset for the reader to choose.
-  const { language: accountLanguage } = useAuth();
-  const [form, setForm] = useState({ label: '', expires_hours: 168, include_scans: false, language: accountLanguage ?? '', require_approval: false, allow_chat: false });
-  // What the doctor is told about the link, in the owner's own words: whose records, a note, and what the owner takes now from their emergency card. Nothing here is sent until Create.
-  const { people } = useProfiles(true);
-  const [card, setCard] = useState<import('spine-core/emergency').CardContent | null>(null);
-  const [about, setAbout] = useState({ showName: true, name: '', note: '', includeNow: false });
-  const [cardDay, setCardDay] = useState('');
-  const [preview, setPreview] = useState(false);
-  const [tags, setTags] = useState<Array<{ id: number; name: string }>>([]);
-  const [docs, setDocs] = useState<Document[] | null>(null);
-  const [tagged, setTagged] = useState<number | null>(null);
-  const [newUrl, setNewUrl] = useState('');
-  // A PDF sheet with the link and a code to scan, made on the device with the link when the owner ticks the box.
-  const [makeSheet, setMakeSheet] = useState(false);
-  const [sheetUrl, setSheetUrl] = useState('');
-  // Whether the owner is told of a request by mail; without a mailer it waits on this page.
-  const [mailNote, setMailNote] = useState<boolean | null>(null);
   const [requests, setRequests] = useState<ShareRequest[]>([]);
-  const [error, setError] = useState('');
+  const [ending, setEnding] = useState('');
+
+  // While a link made in a language is being prepared, the list is asked again, so "Being prepared" goes when it is ready.
+  const anyPreparing = links.some(l => l.preparing);
+  useEffect(() => {
+    if (!anyPreparing) return;
+    const timer = window.setInterval(() => { api.share.list().then(setLinks).catch(() => undefined); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [anyPreparing]);
 
   useEffect(() => {
     api.share.list().then(setLinks).finally(() => setLoading(false));
     api.share.requests().then(setRequests).catch(() => {});
-    api.tags.list().then(setTags).catch(() => {});
-    api.episodes.list('confirmed').then(setEpisodes).catch(() => {});
-    api.documents.listAll().then(setDocs).catch(() => setDocs([]));
-    api.emergency.get().then(v => { setCard(v.card); setCardDay((v.updated_at ?? '').slice(0, 10)); }).catch(() => undefined);
   }, []);
-
-  // The name starts as the card's (the profile's, unless written over), else the open person's, and the owner can change it or leave it out.
-  const personName = people?.profiles.find(p => p.id === people.current)?.name ?? '';
-  useEffect(() => { setAbout(a => (a.name ? a : { ...a, name: defaultShareName(card?.name, personName) })); }, [card, personName]);
-  const cardHasNow = summaryOf(card) !== null;
-  const overview = buildOverview(about, card, cardDay);
-
   // A link made or revoked from the chat.
   useOnDataChanged(() => { void api.share.list().then(setLinks).catch(() => undefined); });
 
-  // How many documents a tag holds, so the owner sees what the link would share before making it.
+  // Someone asking to open a link is shown the moment they ask: the page asks again while it is in front, and when it comes back to it.
+  const asking = asksAgain(links);
   useEffect(() => {
-    setTagged(null);
-    if (scope === 'tag' && tag) api.documents.listAll({ tag }).then(list => setTagged(list.length)).catch(() => {});
-  }, [scope, tag]);
-
-  const inRange = docs && from && to ? docs.filter(d => d.doc_date && d.doc_date >= from && d.doc_date <= to).length : null;
-  const inEpisodes = new Set(episodes.filter(e => episodeIds.includes(e.id)).flatMap(e => e.document_ids)).size;
-  const count = scope === '' ? null : scope === 'all' ? docs?.length ?? null : scope === 'tag' ? tagged : scope === 'document_ids' ? ids.length : scope === 'episode' ? inEpisodes : inRange;
-  const ready = scope === 'all' || (scope === 'tag' && !!tag) || (scope === 'document_ids' && ids.length > 0) || (scope === 'episode' && episodeIds.length > 0) || (scope === 'date_range' && !!from && !!to && from <= to);
-
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ready) return;
-    setCreating(true);
-    setError('');
-    try {
-      const scope_value = scope === 'tag' ? tag : scope === 'document_ids' ? ids : scope === 'episode' ? episodeIds : scope === 'date_range' ? { from, to } : undefined;
-      const result = await api.share.create({
-        label: form.label || undefined,
-        scope,
-        scope_value,
-        expires_hours: form.expires_hours,
-        include_scans: form.include_scans,
-        language: form.language || null,
-        require_approval: form.require_approval,
-        allow_chat: form.allow_chat,
-        overview,
-      });
-      setNewUrl(result.url);
-      setMailNote(result.approval_mail);
-      if (sheetUrl) URL.revokeObjectURL(sheetUrl);
-      setSheetUrl('');
-      if (makeSheet) {
-        try {
-          const pdf = await makeShareSheet({ url: result.url, language: sheetLanguage(form.language, lang), expiresAt: result.expires_at, by: overview?.by, note: overview?.note, needsApproval: form.require_approval }, await sheetFonts());
-          setSheetUrl(URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' })));
-        } catch { setError(t('The link was made, but its PDF could not be.')); }
-      }
-      setLinks(await api.share.list());
-    } catch (err) {
-      // The server rejects a scope it cannot fully resolve (P2), so the reason
-      // has to reach the owner — otherwise the form silently does nothing.
-      setNewUrl('');
-      const plan = planRefusal(err);
-      setError(plan ? t(plan) : err instanceof Error ? err.message : t('Could not create the link'));
-    } finally {
-      setCreating(false);
-    }
-  };
+    if (!asking) return;
+    const look = () => { if (document.visibilityState === 'visible') api.share.requests().then(setRequests).catch(() => undefined); };
+    const timer = window.setInterval(look, ASK_AGAIN_MS);
+    document.addEventListener('visibilitychange', look);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', look); };
+  }, [asking]);
 
   const revoke = async (id: string) => {
     await api.share.revoke(id);
+    setEnding('');
     setLinks(prev => prev.map(l => l.id === id ? { ...l, revoked: true } : l));
   };
 
+  const now = new Date();
+  const live = links.filter(l => !l.revoked && new Date(l.expires_at) >= now);
+  const ended = links.filter(l => l.revoked || new Date(l.expires_at) < now);
+  const waiting = requests.filter(r => r.status === 'pending');
+
   return (
     <div className="max-w-2xl mx-auto">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-2">{t('Share links')}</h1>
-      <p className="text-sm text-gray-500 mb-6"><Link to="/emergency" className="text-brand-600 hover:underline">{t('Write an emergency card')}</Link> {t('for someone who has to help you quickly, opened from a code.')}</p>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-5">{t('Share')}</h1>
 
-      {/* Existing links */}
-      {!loading && links.length > 0 && (
-        <div className="space-y-2 mb-6">
-          <h2 className="font-medium text-gray-900 mb-3">{t('Active links')}</h2>
-          {links.map(link => {
-            const expired = new Date(link.expires_at) < new Date();
-            return (
-              <div
-                key={link.id}
-                className={`bg-white border rounded-xl p-4 ${link.revoked || expired ? 'opacity-50 border-gray-200' : 'border-gray-200'}`}
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{link.label ?? describeScope(link, t, tn)}</p>
-                    {link.label && <p className="text-xs text-gray-500 mt-0.5">{describeScope(link, t, tn)}</p>}
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      {link.revoked ? t('Revoked') : expired ? t('Expired') : t('Expires {date}', { date: format.date(link.expires_at) })}
-                      {' · '}{tn(link.view_count, '{n} view', '{n} views')}
-                      {' · '}{link.include_scans ? t('scans included') : t('details only')}
-                      {link.language && <>{' · '}{languageName(link.language)}</>}
-                      {link.require_approval && <>{' · '}{t('needs your approval')}</>}
-                      {link.allow_chat && <>{' · '}{t('questions allowed')}</>}
-                      {link.pending_requests > 0 && <>{' · '}{t('{n} waiting', { n: link.pending_requests })}</>}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <Link to={`/share-links/${link.id}`} className="text-xs text-brand-600 hover:underline">{t('Manage')}</Link>
-                    {!link.revoked && !expired && (
-                      <button onClick={() => revoke(link.id)} className="text-xs text-red-500 hover:text-red-700">
-                        {t('Revoke')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      {/* Create form */}
-      <div className="bg-white border border-gray-200 rounded-xl p-5 mb-6">
-        <h2 className="font-medium text-gray-900 mb-4">{t('Create share link')}</h2>
-        <form onSubmit={create} className="space-y-4">
-          <div>
-            <label htmlFor="s-lang" className={label}>{t('Who is this for? A doctor who reads…')}</label>
-            <Combobox
-              id="s-lang" value={form.language} onChange={v => setForm(f => ({ ...f, language: v }))} className={input}
-              options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code) }))]}
-            />
-            <p className="text-xs text-gray-500 mt-1">{t('The reader can still switch language on the page. Extracted details and your notes are translated by the model provider.')}</p>
-          </div>
-
-
-          <fieldset className="space-y-3 rounded-lg border border-gray-200 p-3">
-            <legend className="px-1 text-xs font-medium text-gray-500">{t('What the doctor is told')}</legend>
-            <div>
-              <label htmlFor="s-note" className={label}>{t('A note for the doctor')}</label>
-              <textarea id="s-note" rows={2} maxLength={300} value={about.note} onChange={e => setAbout(a => ({ ...a, note: e.target.value }))} placeholder={t('e.g. Thyroid results, for a new endocrinologist')} className={input} />
-            </div>
-            <label className="flex items-start gap-2 text-sm text-gray-700">
-              <input type="checkbox" checked={about.showName} onChange={e => setAbout(a => ({ ...a, showName: e.target.checked }))} className="mt-0.5" />
-              <span className="min-w-0 flex-1">
-                {t('Show my name')}
-                <span className="block text-xs text-gray-500">{t('A doctor needs to know whose records these are. Leave it off for an anonymous second opinion.')}</span>
-              </span>
-            </label>
-            {about.showName && <input aria-label={t('Name shown to the doctor')} placeholder={t('Your name, as the doctor knows it')} value={about.name} maxLength={120} onChange={e => setAbout(a => ({ ...a, name: e.target.value }))} className={input} />}
-            {about.showName && !about.name.trim() && <p className="text-xs text-gray-500">{t('Your name is kept in your profile, once, and starts here.')}{' '}<Link to="/emergency" className="text-brand-600 hover:underline">{t('Add it to your profile')}</Link></p>}
-            <label className={`flex items-start gap-2 text-sm ${cardHasNow ? 'text-gray-700' : 'text-gray-400'}`}>
-              <input type="checkbox" disabled={!cardHasNow} checked={about.includeNow && cardHasNow} onChange={e => setAbout(a => ({ ...a, includeNow: e.target.checked }))} className="mt-0.5" />
-              <span className="min-w-0 flex-1">
-                {t('Include my health summary')}
-                <span className="block text-xs text-gray-500">
-                  {cardHasNow ? t('From your profile, in your own words. The link shows it as you last saved it, and follows your changes.') : <>{t('Nothing is written in your profile yet.')} <Link to="/emergency" className="text-brand-600 hover:underline">{t('Write it')}</Link></>}
-                </span>
-              </span>
-            </label>
-            <div>
-              <button type="button" onClick={() => setPreview(p => !p)} aria-expanded={preview} className="text-sm text-brand-600 hover:underline">{preview ? t('Hide the preview') : t('Preview what they will see')}</button>
-              {preview && (
-                <div className="mt-3">
-                  <ShareOverview overview={overview} createdAt={new Date().toISOString()} expiresAt={new Date(Date.now() + form.expires_hours * 3_600_000).toISOString()} count={count ?? 0} years={null} />
-                  <p className="text-xs text-gray-500">{t('This is only a preview: nothing has been made or sent.')}</p>
-                </div>
-              )}
-            </div>
-          </fieldset>
-
-          <div>
-            <label htmlFor="s-label" className={label}>{t('Label (for your reference)')}</label>
-            <input
-              id="s-label" type="text" value={form.label} onChange={e => setForm(f => ({ ...f, label: e.target.value }))}
-              placeholder={t('e.g. Dr. Popescu — cardiology, July 2026')} className={input}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="s-scope" className={label}>{t('What to share')}</label>
-            <Combobox
-              id="s-scope" ariaLabel={t('What to share')} value={scope} onChange={v => setScope(v as ShareLink['scope'])} className={input} placeholder={t('Choose what to share…')}
-              options={[{ value: 'document_ids', label: t('Documents I pick') }, { value: 'tag', label: t('Documents with a tag') }, ...(episodes.length > 0 ? [{ value: 'episode', label: t('Episodes') }] : []), { value: 'date_range', label: t('A date range') }, { value: 'all', label: t('All history') }]}
-            />
-          </div>
-
-          {scope === 'tag' && (
-            <div>
-              <label htmlFor="s-tag" className={label}>{t('Tag')}</label>
-              {tags.length === 0 ? (
-                <p className="text-sm text-gray-400">{t('No tags yet. They are added as documents are read.')}</p>
-              ) : (
-                <Combobox
-                  id="s-tag" value={tag} onChange={setTag} className={input} placeholder={t('Choose a tag…')}
-                  options={tags.map(x => ({ value: x.name, label: x.name }))}
-                />
-              )}
-            </div>
-          )}
-
-          {scope === 'document_ids' && (
-            docs === null ? <p className="text-sm text-gray-400">{t('Loading…')}</p>
-              : <DocumentPicker docs={docs} chosen={ids} onChange={setIds} />
-          )}
-
-          {scope === 'episode' && (
-            <div className="space-y-1">
-              {episodes.map(e => (
-                <label key={e.id} className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" checked={episodeIds.includes(e.id)} onChange={ev => setEpisodeIds(prev => (ev.target.checked ? [...prev, e.id] : prev.filter(x => x !== e.id)))} />
-                  <span className="truncate">{episodeName(e, t, format.date)}</span>
-                  <span className="text-xs text-gray-400 shrink-0">{tn(e.document_ids.length, '{n} document', '{n} documents')}</span>
-                </label>
-              ))}
-              <p className="text-xs text-gray-500">{t('The link shares what the episode holds when its copy is made, and your device makes the copy again while it is open, so a document added to the episode later is shared once that has happened.')}</p>
-            </div>
-          )}
-
-          {scope === 'date_range' && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="s-from" className={label}>{t('From')}</label>
-                <input id="s-from" type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={input} />
-              </div>
-              <div>
-                <label htmlFor="s-to" className={label}>{t('To')}</label>
-                <input id="s-to" type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={input} />
-              </div>
-            </div>
-          )}
-
-          {count !== null && <p className="text-xs text-gray-500" role="status">{tn(count, 'This shares {n} document.', 'This shares {n} documents.')}</p>}
-
-          <div>
-            <label htmlFor="s-hours" className={label}>{t('Expires in')}</label>
-            <Combobox
-              id="s-hours" value={String(form.expires_hours)} onChange={v => setForm(f => ({ ...f, expires_hours: parseInt(v) }))} wrapperClassName="relative w-48"
-              options={LIFETIMES.map(l => ({ value: String(l.hours), label: t(l.label) }))}
-            />
-          </div>
-
-          <p className="text-xs text-gray-500">{t('The notes you wrote on the shared documents go with the link.')}</p>
-
-          <label className="flex items-start gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={form.include_scans} onChange={e => setForm(f => ({ ...f, include_scans: e.target.checked }))} className="mt-0.5" />
-            <span>
-              {t('Include scans of the original pages')}
-              <span className="block text-xs text-gray-500">
-                {t("The recipient also sees the page images. A scan shows everything on the page, including the patient's ID number and phone, which the extracted details leave out. Off by default.")}
-              </span>
-            </span>
-          </label>
-
-          <label className="flex items-start gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={form.allow_chat} onChange={e => setForm(f => ({ ...f, allow_chat: e.target.checked }))} className="mt-0.5" />
-            <span>
-              {t('Let the recipient ask questions')}
-              <span className="block text-xs text-gray-500">
-                {t("The recipient can ask an AI assistant about the documents in this link, and only those. Each question sends their words, parts of those documents (including your notes on them) and this link's label to the model provider. Nothing they ask is kept. The copy they hold then also contains the text of every shared page as printed, with names and numbers, which the extracted details leave out. Off by default.")}
-              </span>
-            </span>
-          </label>
-
-          <label className="flex items-start gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={form.require_approval} onChange={e => setForm(f => ({ ...f, require_approval: e.target.checked }))} className="mt-0.5" />
-            <span>
-              {t('Ask me before anyone opens it')}
-              <span className="block text-xs text-gray-500">
-                {t('Whoever opens the link must ask, and you approve or deny from your account. You are emailed when someone asks. Only the browser you approve can read it: the link copied elsewhere shows nothing.')}
-              </span>
-            </span>
-          </label>
-
-          <label className="flex items-start gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={makeSheet} onChange={e => setMakeSheet(e.target.checked)} className="mt-0.5" />
-            <span>
-              {t('Also make a PDF with the link and a code to scan')}
-              <span className="block text-xs text-gray-500">{t('One page to print or send, in the language of the link. It holds the link itself, so keep it as private as the link. It is made on your device.')}</span>
-            </span>
-          </label>
-
-          <button
-            type="submit"
-            disabled={creating || !ready}
-            className="bg-brand-600 text-white rounded-full px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50"
-          >
-            {creating ? t('Creating…') : t('Create link')}
-          </button>
-        </form>
-
-        <div className="mt-4">
-          <ClaimExport scope={scope} scopeValue={scope === 'tag' ? tag : scope === 'document_ids' ? ids : scope === 'episode' ? episodeIds : scope === 'date_range' ? { from, to } : undefined} ready={ready} language={form.language} name={overview?.by} />
-        </div>
-
-        {error && (
-          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-            <p className="text-xs text-red-700">{error}</p>
-          </div>
-        )}
-
-        {newUrl && (
-          <div className="mt-4 p-3 bg-green-50 border border-green-200 rounded-lg">
-            <p className="text-xs text-green-700 font-medium mb-1">{t('Link created — copy and send to doctor:')}</p>
-            <div className="flex items-center gap-2">
-              <code className="text-sm text-green-800 break-all flex-1">{newUrl}</code>
-              <button onClick={() => navigator.clipboard.writeText(newUrl)} className="text-xs text-green-600 hover:text-green-800 shrink-0">
-                {t('Copy')}
-              </button>
-            </div>
-            {sheetUrl && <p className="mt-2 text-sm"><a href={sheetUrl} download="spine-share-link.pdf" className="text-brand-700 underline">{t('Download the PDF')}</a></p>}
-            {mailNote === false && <p className="text-xs text-amber-700 mt-2">{t('No email is set up on this server, so requests are not emailed. They wait on this page.')}</p>}
-          </div>
-        )}
-      </div>
-
-      {requests.some(r => r.status === 'pending') && (
+      {waiting.length > 0 && (
         <div className="mb-6 space-y-2" aria-live="polite">
-          <h2 className="font-medium text-gray-900 mb-3">{t('Waiting for your approval')}</h2>
-          {requests.filter(r => r.status === 'pending').map(r => (
+          {waiting.map(r => (
             <ShareRequestCard key={r.id} request={r} onDecided={d => { setRequests(prev => prev.map(x => x.id === d.id ? d : x)); api.share.list().then(setLinks).catch(() => {}); }} />
           ))}
         </div>
       )}
 
-      {!loading && links.length > 0 && (
-        <GuideTip tip="tip.share" topic="sharing">
-          {t('Send the link to your doctor: it opens in a browser, with no account. Whoever has the link can open it, unless you chose to approve each browser, so send it the way you would send something private. You can end a link here at any time, and it ends by itself when it expires.')}
-        </GuideTip>
+      <Link to="/share-links/new" className="inline-block bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700">{t('New link')}</Link>
+
+      {!loading && live.length > 0 && (
+        <section className="mt-8" aria-labelledby="links">
+          <h2 id="links" className="font-medium text-gray-900 mb-3">{t('Links')}</h2>
+          <ul className="space-y-2">
+            {live.map(link => {
+              const open = link.id === made?.made;
+              return (
+                <li key={link.id} className={`bg-white border rounded-lg p-4 ${open ? 'border-brand-500 border-l-4' : 'border-gray-200'}`}>
+                  <p className="text-sm font-medium text-gray-900">{link.label ?? describeScope(link, t, tn, terms.tag)}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {t('until {date}', { date: format.date(link.expires_at) })}
+                    {' · '}{link.view_count === 0 ? t('not opened yet') : tn(link.view_count, 'opened {n} time', 'opened {n} times')}
+                    {link.language && <>{' · '}{languageName(link.language)}</>}
+                    {link.require_approval && <>{' · '}{t('needs your approval')}</>}
+                    {link.pending_requests > 0 && <>{' · '}{t('{n} waiting', { n: link.pending_requests })}</>}
+                  </p>
+                  <LinkReadiness link={link} open={open} onRetry={() => void api.share.prepare(link.id).then(() => api.share.list()).then(setLinks).catch(() => undefined)} />
+                  <ShareLinkActions link={link} className="mt-3" />
+                  {open && <p className="text-xs text-gray-500 mt-3">{link.require_approval
+                    ? tn(made.count, 'Whoever has the address can ask to read this document until {date}, and reads it once you approve their browser.', 'Whoever has the address can ask to read these {n} documents until {date}, and reads them once you approve their browser.', { date: format.date(link.expires_at) })
+                    : tn(made.count, 'Whoever has the address can read this document until {date}.', 'Whoever has the address can read these {n} documents until {date}.', { date: format.date(link.expires_at) })}</p>}
+                  {open && made.mail === false && <p className="text-xs text-amber-700 mt-2">{t('No email is set up on this server, so requests are not emailed. They wait on this page.')}</p>}
+                  <div className="mt-3 flex items-center gap-4 text-xs">
+                    <Link to={`/share-links/${link.id}`} className="text-brand-600 hover:underline">{t('Manage')}</Link>
+                    {ending === link.id ? (
+                      <span className="flex items-center gap-3">
+                        <span className="text-gray-700">{t('End this link? Whoever has it can no longer open it.')}</span>
+                        <button type="button" onClick={() => void revoke(link.id)} className="text-red-600 hover:text-red-800 font-medium">{t('End it')}</button>
+                        <button type="button" onClick={() => setEnding('')} className="text-gray-600">{t('Keep it')}</button>
+                      </span>
+                    ) : <button type="button" onClick={() => setEnding(link.id)} className="text-red-500 hover:text-red-700">{t('End this link')}</button>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
+      {!loading && ended.length > 0 && (
+        <details className="mt-6">
+          <summary className="cursor-pointer text-sm text-gray-700">{t('Ended links ({n})', { n: ended.length })}</summary>
+          <ul className="mt-2 space-y-1">
+            {ended.map(link => (
+              <li key={link.id} className="text-sm text-gray-500">
+                <Link to={`/share-links/${link.id}`} className="hover:text-brand-700">{link.label ?? describeScope(link, t, tn, terms.tag)}</Link>
+                {' · '}{link.revoked ? t('Revoked') : t('Expired')}{' · '}{tn(link.view_count, 'opened {n} time', 'opened {n} times')}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <div className="mt-10 flex flex-col gap-2 text-sm">
+        <Link to="/share-links/new" state={{ files: true }} className="text-brand-600 hover:underline">{t('Download documents as files')}</Link>
+        <Link to="/emergency" className="text-brand-600 hover:underline">{t('Your emergency card')}</Link>
+      </div>
     </div>
   );
 }

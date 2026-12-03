@@ -313,7 +313,7 @@ describe('S8 — every process is started by a test', () => {
     const listed = (smoke.match(/ENTRYPOINTS = \[(.*?)\]/s)?.[1] ?? '').match(/'([^']+)'/g)?.map(s => s.slice(1, -1)).sort();
     // a file that listens for connections, starts the relay, or is run as a command, is an entry point
     // a file that exports a function to serve (relay/serve.ts) is started by the entry points that call it, which are the ones listed
-    const found = production('server').filter(f => { const text = fs.readFileSync(f, 'utf8'); return /\.listen\(|process\.argv\[1\]|^async function main\(|^serveRelay\(\)/m.test(text) && !/^export function serve/m.test(text); })
+    const found = production('server').filter(f => { const text = fs.readFileSync(f, 'utf8'); return /\.listen\(|process\.argv\[1\]|^async function main\(|^(await )?serveRelay\(\)/m.test(text) && !/^export (async )?function serve/m.test(text); })
       .map(f => `dist/${path.relative(path.join(repo, 'server/src'), f).replace(/\.ts$/, '.js')}`).sort();
     expect(found).toEqual(listed);
   });

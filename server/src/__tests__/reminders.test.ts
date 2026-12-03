@@ -61,12 +61,25 @@ describe('follow-up reminders', () => {
   describe('proposing', () => {
     it('proposes one for each instruction a document gives, with its words restated as the document has them, and none that is not asked', async () => {
       const id = await propose([
-        { text: ' control peste 3 luni ', after_months: 3, source_snippet: 'control peste 3 luni', page_number: 1 },
+        { text: ' control peste 3 luni ', after_months: 3, page_number: 1 },
         { text: 'a recommendation with no time', after_months: null },
       ]);
       const mine = (await getStore().reminders.list(OWNER_ID)).filter(r => r.document_id === id);
       expect(mine).toHaveLength(1);
       expect(mine[0]).toMatchObject({ text: 'control peste 3 luni', due_on: '2027-02-01', status: 'proposed', on_page: 1 });
+    });
+
+    it('keeps what an old letter asked for as passed, proposes no reminder for it, and tells the server nothing of it until one is set', async () => {
+      useReminderHost({ replace: async items => { told.push(items); } });
+      const id = await propose([{ text: 'control la medicul de familie in 10 zile', on_date: '2022-02-13' }, { text: 'revine peste 6 luni', after_months: 6 }], '2022-02-03');
+      const mine = (await getStore().reminders.list(OWNER_ID)).filter(r => r.document_id === id);
+      expect(mine.map(r => [r.text, r.status, r.due_on]).sort()).toEqual([['control la medicul de familie in 10 zile', 'passed', '2022-02-13'], ['revine peste 6 luni', 'passed', '2022-08-03']]);
+      await syncReminders(OWNER_ID, true);
+      expect(JSON.stringify(told.at(-1) ?? [])).not.toContain(mine[0]!.id);
+      // Set for a day the person picks, it is an ordinary reminder.
+      expect((await call('PUT', `/api/reminders/${mine[0]!.id}`, { status: 'confirmed', due_on: '2026-12-01' })).statusCode).toBe(200);
+      await syncReminders(OWNER_ID, true);
+      expect(told.at(-1)).toEqual(expect.arrayContaining([{ id: mine[0]!.id, dueOn: '2026-12-01' }]));
     });
 
     it('proposes nothing twice when a document is read again, and keeps what became of the first', async () => {

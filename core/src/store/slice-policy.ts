@@ -41,7 +41,7 @@ export const SLICE = {
   documents: {
     copy: ['id', 'user_id', 'source_file_id', 'page_start', 'page_end', 'title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'reviewed', 'language', 'owner_edited'],
     set: { needs_reading: 0 },
-    left: [],
+    left: ['read_failure'], // a document in a copy has been read
   },
   extracted_fields: {
     copy: ['id', 'user_id', 'document_id', 'page_id', 'label', 'value', 'group_no', 'owner_edited'],
@@ -54,7 +54,8 @@ export const SLICE = {
     copy: ['id', 'user_id', 'document_id', 'page_id', 'name', 'canonical', 'value_text', 'value_num', 'unit', 'ref_low', 'ref_high', 'flag', 'taken_on', 'owner_edited'],
     text: { source_snippet: null },
     scans: { bbox_x0: null, bbox_y0: null, bbox_x1: null, bbox_y1: null },
-    left: ['confidence'],
+    // Where a joined value came from is the owner's bookkeeping, for taking a join back: a reader sees the test as it is now.
+    left: ['confidence', 'merged_from'],
   },
   // The professional code too: it is printed on the documents that name the doctor.
   doctors: {

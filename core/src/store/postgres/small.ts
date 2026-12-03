@@ -54,6 +54,19 @@ export function usageRepository(q: Query): UsageRepository {
       return (await one(q, 'SELECT 1 AS yes FROM ai_seen WHERE user_id = $1 AND key = $2', [owner(userId), key])) !== null;
     },
 
+    async claimWork(userId, workId, device, until, now) {
+      const id = owner(userId);
+      await q(`INSERT INTO work_claims (user_id, work_id, device, until) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id, work_id) DO UPDATE SET device = excluded.device, until = excluded.until WHERE work_claims.until < $5 OR work_claims.device = excluded.device`, [id, workId, device, until, now]);
+      return (await one<{ device: string }>(q, 'SELECT device FROM work_claims WHERE user_id = $1 AND work_id = $2', [id, workId]))?.device === device;
+    },
+
+    async releaseWork(userId, workId, device, now) {
+      const id = owner(userId);
+      await q('DELETE FROM work_claims WHERE user_id = $1 AND work_id = $2 AND device = $3', [id, workId, device]);
+      await q('DELETE FROM work_claims WHERE user_id = $1 AND until < $2', [id, new Date(Date.parse(now) - 24 * 3600e3).toISOString()]);
+    },
+
     async see(userId, key, at) {
       const id = owner(userId);
       const fresh = (await changed(q, 'INSERT INTO ai_seen (user_id, key, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, key, at])) === 1;
@@ -121,9 +134,12 @@ export function invitationRepository(q: Query): InvitationRepository {
     async record(userId, inviterId, at) { return (await changed(q, 'INSERT INTO invitations (user_id, inviter_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [owner(userId), inviterId, at])) > 0; },
     async take(userId, notBefore) {
       // The row is deleted by the call that finds it: a second call, or a second payment, finds nothing.
-      const gone = await one<{ inviter_id: string; created_at: string }>(q, 'DELETE FROM invitations WHERE user_id = $1 RETURNING inviter_id, created_at', [owner(userId)]);
-      return gone && gone.created_at >= notBefore ? gone.inviter_id : null;
+      const gone = await one<{ inviter_id: string; created_at: string; bought_at: string | null }>(q, 'DELETE FROM invitations WHERE user_id = $1 RETURNING inviter_id, created_at, bought_at', [owner(userId)]);
+      return gone && (gone.created_at >= notBefore || gone.bought_at !== null) ? gone.inviter_id : null;
     },
-    async sweep(before) { return changed(q, 'DELETE FROM invitations WHERE created_at < $1', [before]); },
+    async markBought(userId, at, notBefore) { return (await changed(q, 'UPDATE invitations SET bought_at = $1 WHERE user_id = $2 AND bought_at IS NULL AND created_at >= $3', [at, owner(userId), notBefore])) > 0; },
+    async due(before) { return (await many<{ user_id: string }>(q, 'SELECT user_id FROM invitations WHERE bought_at IS NOT NULL AND bought_at <= $1 ORDER BY bought_at LIMIT 1000', [before])).map(r => r.user_id); },
+    async awaitedBy(userId) { return (await many<{ user_id: string; bought_at: string }>(q, 'SELECT user_id, bought_at FROM invitations WHERE inviter_id = $1 AND bought_at IS NOT NULL ORDER BY bought_at LIMIT 50', [owner(userId)])).map(r => ({ buyerId: r.user_id, boughtAt: r.bought_at })); },
+    async sweep(before) { return changed(q, 'DELETE FROM invitations WHERE created_at < $1 AND bought_at IS NULL', [before]); },
   };
 }

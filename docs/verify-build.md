@@ -47,7 +47,7 @@ What the attestation adds is a second party's signature on "this commit builds t
 
 ## Official images
 
-The same tag runs `.github/workflows/images.yml`, which builds the server's and the relay's images from that commit for `linux/amd64` and `linux/arm64`, pushes them to `ghcr.io/OMN-Edge/spine` and `ghcr.io/OMN-Edge/spine-relay` tagged with the version, and signs each with an attestation stored beside it in the registry. The building job can only read; the job that pushes and signs builds nothing and checks that it holds the files the building job listed (SECURITY.md **S-59**). To check an image before running it:
+The same tag runs `.github/workflows/images.yml`, which builds the server's and the relay's images from that commit for `linux/amd64` and `linux/arm64`, pushes them to `ghcr.io/omn-edge/spine` and `ghcr.io/omn-edge/spine-relay` tagged with the version, and signs each with an attestation stored beside it in the registry. The building job can only read; the job that pushes and signs builds nothing and checks that it holds the files the building job listed (SECURITY.md **S-59**). To check an image before running it:
 
 ```bash
 gh attestation verify oci://ghcr.io/omn-edge/spine:v1.0.0 --repo OMN-Edge/spine --signer-workflow OMN-Edge/spine/.github/workflows/images.yml

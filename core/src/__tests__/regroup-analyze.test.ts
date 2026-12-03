@@ -86,6 +86,30 @@ describe('validating with the model', () => {
     // Everything in one cluster, as a loose threshold would make it; the model says how it really divides.
     const { groups } = await groupPages(f, similarityMatrix(f), truthful(), { threshold: -0.9, maxGroup: 20 });
     expect(groups.map(g => g.pages.map(i => pages[i].id).sort().join('')).sort()).toEqual(['a1a2a3', 'd1d2', 'r1r2']);
+    // The model's reason says why the cluster was divided; under one of its parts it would say the pages are different documents.
+    expect(groups.map(g => g.reason)).not.toContain('different documents');
+  });
+
+  it('keeps the order the model reads a part in when its pages carry no "page k of n", and the pages\' own numbers when they do', async () => {
+    // Two letters with no page numbers on them, shuffled: L1 page 2 comes before page 1 in the upload.
+    const LETTER = (who: string, part: string) => text([`Clinica Exemplu Scrisoare medicala ${who}`, part]);
+    const mixed = [
+      { id: 'x2', raw_text: LETTER('cardiologie', 'Recomandari: continua tratamentul, control peste 6 luni.') },
+      { id: 'y1', raw_text: LETTER('urologie', 'Motivul prezentarii: colica renala dreapta.') },
+      { id: 'x1', raw_text: LETTER('cardiologie', 'Motivul prezentarii: control dupa externare.') },
+      { id: 'y2', raw_text: LETTER('urologie', 'Concluzii: litiaza renala, hidratare.') },
+    ].map((p, i) => ({ ...p, page_number: i + 1 }));
+    const f = mixed.map(featuresOf);
+    const label = (id: string) => `P${mixed.find(p => p.id === id)!.page_number}`;
+    // The model divides everything into the two letters, each in the order to read it.
+    const judge: Judge = async given => (given.length > 2
+      ? { coherent: false, confidence: 0.9, groups: [[label('x1'), label('x2')], [label('y1'), label('y2')]], order: [], title: null, reason: 'two letters' }
+      : { coherent: true, confidence: 0.9, groups: [], order: given.map(g => g.id), title: null, reason: 'one letter' });
+    const { groups } = await groupPages(f, similarityMatrix(f), judge, { threshold: -0.9, maxGroup: 20 });
+    expect(groups.map(g => g.pages.map(i => mixed[i].id))).toContainEqual(['x1', 'x2']);
+    // With "Pagina k din n" on every page, those numbers win over any order given.
+    const lab = [LAB(3), LAB(1), LAB(2)].map((raw_text, i) => featuresOf({ id: `l${i}`, page_number: i + 1, raw_text }));
+    expect(readingOrder([0, 1, 2], lab, [0, 1, 2])).toEqual([1, 2, 0]);
   });
 
   it('marks a group unchecked when the model gives no verdict or the budget is spent, and never invents one', async () => {
@@ -124,6 +148,21 @@ describe('the plan', () => {
     expect(plan.groups.find(g => g.page_ids.includes('a1'))!.page_numbers).toEqual([1, 4, 7]);
     expect(plan.model_calls).toBe(3);
     expect(plan.embeddings).toBe(false);
+  });
+
+  it('keeps a proposal that only breaks documents up unticked, however sure the model is, unless the pages print that they belong together', async () => {
+    // Three letters of three pages each, from one clinic, that read alike and print no reference or page count: grouped rightly.
+    const LETTER = (who: string, n: number) => text([`Clinica Teiului Exemplu Scrisoare medicala catre ${who}`, 'Control periodic, tensiune arteriala, analize uzuale', n === 1 ? 'Anamneza si examen clinic' : n === 2 ? 'Rezultate si interpretare' : 'Recomandari si semnatura']);
+    const letters = ['Ana', 'Bogdan', 'Carmen'].flatMap((who, l) => [1, 2, 3].map(n => ({ id: `${who}${n}`, raw_text: LETTER(who, n), page_number: l * 3 + n })));
+    const documents = ['Ana', 'Bogdan', 'Carmen'].map(who => doc(who, [1, 2, 3].map(n => `${who}${n}`)));
+    // A judge that calls any three pages one document, at 100%: the answer seen on the sixty pages of the review.
+    const sure: Judge = async given => ({ coherent: true, confidence: 1, groups: [], order: given.map(g => g.id), title: 'Scrisoare', reason: 'same clinic' });
+    const plan = await planRegrouping(letters, documents, sure, null);
+    expect(plan.groups.length).toBeGreaterThan(0);
+    expect(plan.groups.filter(g => g.status === 'validated')).toEqual([]);
+    // The mixed export above prints its report numbers on every page: the same proposal there stays ticked.
+    const mixed = await planRegrouping(pages, [doc('X', ['a1', 'd1', 'r1']), doc('Y', ['a2', 'r2', 'd2', 'a3'])], truthful(), null);
+    expect(mixed.groups.every(g => g.status === 'validated')).toBe(true);
   });
 
   it('leaves out a group the upload already has', async () => {

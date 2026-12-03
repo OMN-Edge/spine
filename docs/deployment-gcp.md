@@ -2,7 +2,9 @@
 
 Distilled from a research note dated **10 October 2026**. Read the [Confidence](#confidence-and-provenance) section before acting on any figure here.
 
-Target: run Spine's model calls on **Vertex AI through the EU multi-region endpoint**, from a single least-privilege service account, with Google sign-in kept on non-sensitive OAuth scopes.
+**What runs and what is a note.** Three sections describe what the code does today: [Why this matters for Spine](#why-this-matters-for-spine), [What this means in practice off Google Cloud](#what-this-means-in-practice-off-google-cloud-the-relay-on-a-pi-for-instance) (the relay's settings) and [Where the sealed bytes go](#where-the-sealed-bytes-go-cloud-run-and-other-hosts-with-no-disk). Residency, Models, IAM, the Setup checklist and the Open items are research notes about Google, to be confirmed in the console. [Google sign-in and Drive](#google-sign-in-and-drive-optional) is a plan only: Spine has no Google sign-in and no Drive upload, and the checklist's OAuth and Drive lines belong to that plan.
+
+Target: run Spine's model calls on **Vertex AI through the EU multi-region endpoint**, from a single least-privilege service account, and, if Google sign-in is ever added (it is not today), with it kept on non-sensitive OAuth scopes.
 
 Relevant to Spine because the archive holds EU medical data, so where inference is *processed* is a compliance property, not a performance one.
 
@@ -119,7 +121,7 @@ Relevant only if Spine adopts Google as an identity provider or Drive as an uplo
 
 The server keeps two kinds of thing: rows (accounts, the vault's index, sealed shares' metadata) in the database, and the sealed bytes themselves (the vault's objects and a share's copies) as objects. With `SPINE_STORE=postgres` the rows are in Postgres; with `SPINE_OBJECTS=gcs` the bytes are in a bucket. Both are ciphertext the server cannot open (SECURITY.md **M-34**, **M-36**, **M-46**).
 
-- Make the bucket in an **EU location** (residency is the bucket's location, as for the model endpoint: set when it is made, and checked in the console), with uniform bucket-level access, public access prevented, and **versioning or soft delete on**: that is the backup of the sealed bytes, since `backup.ts` mirrors only files. Add a lifecycle rule that deletes non-current versions after a few weeks, so a deleted account's ciphertext does not outlive the retention the privacy notice states.
+- Make the bucket in an **EU location** (residency is the bucket's location, as for the model endpoint: set when it is made, and checked in the console), with uniform bucket-level access, public access prevented, **soft delete on, at seven days, and versioning off**: soft delete is the backup of the sealed bytes, since `backup.ts` mirrors only files. Versioning keeps every old version with no end date, and the privacy notice says a deleted file is gone from the backups within seven days.
 - Give the server's service account `roles/storage.objectAdmin` on that bucket only. No key file: the server asks Google for the identity it runs as.
 - Set `SPINE_OBJECTS=gcs` and `SPINE_GCS_BUCKET`; a bad setting stops the process at start. Several instances may share a bucket with `SPINE_GCS_PREFIX`.
 
@@ -128,7 +130,7 @@ The server keeps two kinds of thing: rows (accounts, the vault's index, sealed s
 Ordered to avoid the known blockers: Claude cannot be called until an admin enables it, and the OAuth screen needs scopes in place before publishing.
 
 - [ ] Dedicated Google Cloud project with billing
-- [ ] Bucket for the sealed bytes: EU location, versioning or soft delete, lifecycle rule for old versions, `roles/storage.objectAdmin` for the server's account only
+- [ ] Bucket for the sealed bytes: EU location, soft delete at seven days, versioning off, `roles/storage.objectAdmin` for the server's account only
 - [ ] Enable Vertex AI API (and Drive API if used)
 - [ ] Create app service account, grant `roles/aiplatform.user`
 - [ ] As an admin, enable Claude Sonnet 5 in Model Garden (`roles/consumerprocurement.entitlementManager`)

@@ -50,7 +50,7 @@ const CONSENT = { consent_health_data: true, accept_terms: true };
 describe('GET /api/auth/options', () => {
   it('tells the sign-in page what is available', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/auth/options' })).json())
-      .toEqual({ registration: 'open', recovery: true, instance: 'public', billing: false, waitlist: false, operator: null });
+      .toEqual({ registration: 'open', recovery: true, instance: 'public', billing: false, waitlist: false, operator: null, contact: null });
 
     mailerEnabled = false;
     expect((await app.inject({ method: 'GET', url: '/api/auth/options' })).json())
@@ -163,8 +163,21 @@ describe('POST /api/auth/verify', () => {
     await mailArrives(1);
     const token = tokenIn(sent[0]);
 
-    expect((await post('/api/auth/verify', { token })).statusCode).toBe(200);
+    const first = await post('/api/auth/verify', { token });
+    expect(first.statusCode).toBe(200);
+    // Nothing waits under open registration: the page may offer the sign-in.
+    expect(first.json()).toEqual({ ok: true });
     expect((await post('/api/auth/verify', { token })).statusCode).toBe(400);
+  });
+
+  it('names each answer with a code, so the page says its own sentence and never the server\'s words', async () => {
+    const sentAnswer = await post('/api/auth/register', { email: 'coded@example.com', password: NEW_PASSWORD, ...CONSENT });
+    expect(sentAnswer.json()).toMatchObject({ ok: true, code: 'sent' });
+    expect((await post('/api/auth/verify', { token: 'x'.repeat(43) })).json()).toMatchObject({ code: 'invalid_link' });
+    expect((await post('/api/auth/reset/keys', { token: 'x'.repeat(43) })).json()).toMatchObject({ code: 'invalid_link' });
+    expect((await post('/api/auth/register', { email: 'not-an-email', password: NEW_PASSWORD, ...CONSENT })).json()).toMatchObject({ code: 'invalid_email' });
+    expect((await post('/api/auth/register', { email: 'b@example.com', password: NEW_PASSWORD })).json()).toMatchObject({ code: 'consent_needed' });
+    expect((await post('/api/auth/register', { email: 'b@example.com', password: 'short', ...CONSENT })).json()).toMatchObject({ code: 'password_policy' });
   });
 
   it('refuses garbage, nothing, and an empty token alike', async () => {

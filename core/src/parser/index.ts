@@ -46,7 +46,7 @@ function realDeps(config: ParserConfig, model?: string, thinking = false): Parse
     sidecar: parseDocument,
     imageSize: getPageImageDimensions,
     ocrPage: (imagePath, pageNumber) => ocrPage(imagePath, pageNumber, config.ocrLangs),
-    readPage: imagePath => getChatLlm(model).readPage(imagePath, { thinking }),
+    readPage: (imagePath, reads) => getChatLlm(model).readPage(imagePath, { thinking, reads }),
     logger,
   };
 }

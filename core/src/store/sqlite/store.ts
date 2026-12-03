@@ -34,6 +34,8 @@ import { userRepository } from './users.js';
 import { vaultRepository } from './vault.js';
 import { sharedRepository } from './shared.js';
 import { copySlice } from './slice.js';
+import { staffRepository } from './staff.js';
+import { supportRepository } from './support.js';
 import type { AccountsStore, RecordsStore, Store, StoreConfig } from '../types.js';
 
 /**
@@ -99,6 +101,8 @@ function accountsOver(db: Database, depth: number): AccountsStore {
     delegations: delegationRepository(db),
     family: familyRepository(db),
     reminderDates: reminderDateRepository(db),
+    staff: staffRepository(db),
+    support: supportRepository(db),
     transaction: fn => inTransaction(db, depth, () => accountsOver(db, depth + 1), fn),
     async close() {
       db.close();

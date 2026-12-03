@@ -4,12 +4,95 @@ Spine is versioned `0.x` until its first production release: anything may change
 
 ## Unreleased
 
-- A person's name and birth date are written once, in their profile. The emergency card page is the Profile page (About, Health now, Emergency card, one save), the card and a share link take the name from it, and the first step of Get started opens it. People are listed in the order they were made, so the first is the account's own records.
-- A share link includes the owner's health summary (allergies, conditions, medicines, blood type, notes) by reference: it follows the profile, with the day it was last saved, and the doctor's page shows it. A link made before keeps the lists it was written with.
-- The public pages carry their text in the HTML (drawn at build), with a canonical link, a preview image and schema.org data added by the server for its own address; `www` redirects to the plain address and the sitemap is dated. `scripts/deploy-cloud-run.mjs` deploys the Cloud Run services from the templates, the operator's ignored settings files and a diff against what runs.
-- On a phone the chat slides in and out and stays at the keyboard's edge, the menu is a panel of its own over a page held still, the language list opens towards the side with room, and the company line is under the public pages, the sign-in and the account page rather than every screen.
-- `SPINE_INVOICING` is now `SPINE_INVOICING_PROVIDER` (`none`, `billyou` or `efactura`), named like the other providers; a process that still has the old name does not start. A live Stripe key now needs a provider, billing details are asked for before any purchase, and the buyer's PDF is Spine's own whichever service issues the invoice (a Billyou invoice waits for a saved seller).
-- Links no longer open a page at the height of the one before, and a link to a section (`/account#shared`) scrolls to it; `/source`, `/docs` and `/security` redirect to the repository from the server where nginx is not in front, and signing in returns a person to the whole address they were sent from (`/account?buy`).
+### Breaking changes, for whoever runs an instance
+
+- **Settings renamed.** A server that still has an old name does not start, and its message gives the new one: `SPINE_INVOICING` is `SPINE_INVOICING_PROVIDER`, `SPINE_INVOICING_EFACTURA` is `SPINE_EFACTURA`, `SPINE_EFACTURA_SERIES` is `SPINE_INVOICING_SERIES`, and (with billing on) `SPINE_BILLING_PROVIDER` is `SPINE_PAYMENT_PROVIDER`.
+- **With `SPINE_BILLING=on` every payment is invoiced.** `SPINE_INVOICING_PROVIDER` says who numbers the invoices: `spine` (the default, which needs `SPINE_DOMAIN`) or `billyou`. `none` and `efactura` are refused, and so is the setting itself with billing off.
+- **A live Stripe key needs `SPINE_EFACTURA=on`,** or the server does not start. With `billyou`, leave `SPINE_INVOICING_SERIES` out: the service has its own series.
+- **The `SPINE_STRIPE_PRICE_*` settings are no longer read.** Prices are set on the admin page (Billing › Products and prices) and published to Stripe from there; until then nothing is on sale. The Import button is gone.
+- **SPINE_MARKETING_EMAILS is no longer read.** Give those people the marketing job on the admin page (The service › People). A job works only while the person has two-step sign-in on.
+- **Stripe needs more from you.** The restricted key needs more permissions (subscriptions, refunds, invoices, products and prices, coupons and promotion codes, all to write), the webhook needs `checkout.session.async_payment_succeeded`, and a failed payment should pause the subscription. [docs/billing.md](docs/billing.md) has the list, and which of Stripe's own mails to turn off.
+- **On Cloud Run,** give the server the relay's `SPINE_LLM_MODEL`, and with plans on give the hourly job Stripe's two secrets. The files in `deploy/cloud-run/` show both.
+- **Everyone is asked to agree again** at their next sign-in: the privacy notice and the terms changed (`HEALTH_CONSENT_VERSION` and `TERMS_VERSION` are 2026-12-03).
+- **A fair-use file** that sets messages, translatedPages or readingMultiple under `monthly` has them ignored, with a warning in the log. `baseEuros` and `euroPerPage` take their place (The service › Limits, on the admin page, sets them too).
+- The database needs nothing from you: new tables and columns are added to an existing one at the first start.
+
+### For people who use Spine
+
+**Adding documents**
+
+- Long documents are read to the end, in parts, including sheets of a hundred results or more. One that cannot be read says so and can be read again by hand, instead of waiting for good.
+- Reading a large upload no longer makes a phone's browser close the page and start over. Files are read one at a time, and all of a zip's files are saved first; a bar says when Spine can be closed. They are then read the next time Spine is open, on any device, and never by two devices at once.
+- An upload of fewer than six pages is read without asking you to check how its pages were grouped. For a longer one, the grouping page asks one question, and "Sort automatically" proposes a grouping for mixed pages.
+- A page counts once against your plan for each upload, however many times Spine has to try. Asking for it to be read again, or deleting a file and adding it again, counts.
+- A file you already have is named as skipped.
+- Tags and doctors you set on a document stay when it is read again.
+- Fixed: a document split before its grouping was confirmed lost its second half; highlights were in the wrong place on a page that had been turned; a signature could be filed on the wrong document after pages were moved; a restored export forgot which pages had been turned.
+
+**Finding and following**
+
+- Search finds a document by the words of its translation too, tries the start of a word, and offers documents close in meaning when no document has your words.
+- Lists show titles and summaries in your language on every plan but the free one.
+- Trends joins a test that was named two ways by itself when that is certain, and asks when it is not. A join can be undone with "Separate".
+- The assistant helps with using Spine on every plan, on every page, and "Show me" marks the button it names.
+- "Write to a person", under the assistant, sends a question to the people who run Spine. It is sealed on your device, and the answer comes back in the same place. If they need to see your records, you can allow it for 24 hours and stop it at any time.
+
+**Sharing and the emergency card**
+
+- A new link is made in three short questions. Its address, and a page to print with a code, stay with the link while it works.
+- A link can include your health summary (allergies, conditions, medicines, blood type, notes). It follows your profile; a link made before keeps the lists it had.
+- The pages a link's reader sees are in Italian and Spanish too. Your own words (notes, tags, the names of episodes) are translated with the documents.
+- You can let a reader download a document's pages, and download your own documents as PDF.
+- The emergency card's second language can be any of those documents are translated into, and you can make a picture of the card for your phone's lock screen. It takes your name and birth date from your profile, where they are written once.
+
+**People and family**
+
+- Each person has a page of their own under People: who can open their records, letting someone in, their name and birth date. A person other than yourself can be deleted there, with everything kept for them, after you type their name; the only person of an account cannot.
+- An invitation says whose records it is for and who sends it. Leaving records shared with you, and ending someone's access, ask first.
+- What someone you let in reads into a person's records counts against your plan, not theirs. A share link they make of those records can be ended by you, and ends with their access.
+
+**Plans and paying**
+
+- Essential reads 10 pages a month, not 5; what you do not use is kept, up to 30. The page top-up is 100 pages, not 250, and what is left of it when a plan ends can still be used on the free plan.
+- Buying is in the app: the plans, a checkout that shows the order, a discount code if you have one, and a page that confirms the payment. The card is still entered on Stripe's page.
+- You can move to a higher plan, or from monthly to yearly, at once, and pay only the difference for the rest of the period.
+- A failed payment says which day the plan stops, and can be tried again from the account page. Withdrawing from a purchase counts its fourteen days from the day that plan was bought.
+- The billing details no longer ask for a company's tax number: Spine is sold to people.
+- The reward for inviting someone arrives two weeks after they buy a plan, if they keep it.
+
+**The rest**
+
+- Spine has a new look, light and dark. The public pages are shorter, and the assistant and the menu work better on a phone.
+- The Romanian, French and German screens were read through and reworded where they sounded translated.
+- Mail is in the same look, gives dates and times on your clock, and greets you by name once you have given one. A mail about using Spine has a link that stops them.
+- Adding a passkey tells you whether it can also open your records. One kept by a password manager often cannot.
+- Start over erases your records and keeps your account as it is: the password, the recovery kit, the passkeys and the plan.
+- Sample records are no longer added to your account: the demo opens in a tab of its own. An account that has them can still remove them.
+
+### For whoever runs an instance
+
+- The admin page is arranged by job: support, billing, marketing and the service. You give a job to a person, and each sees only its pages. It opens on what is waiting for you, and "Before you sell" lists the setup steps that are left. The old addresses lead to the new ones.
+- There is a support desk for the requests people write. What they say is sealed to the people you give the support job and its key; the server cannot read it. A person can let the one who answers read their records for a day.
+- The AI model is chosen on the admin page, with no restart, and saved only after the relay has tried it. Providers' price pages are read once a day, and a changed price is proposed, never applied by itself. People no longer choose a model when they read a page again.
+- What an account's AI use costs is now counted from the provider's own count of tokens, calls that fail included. One hidden monthly ceiling in euros, which grows with the pages an account may read, replaces the separate ones by the month. With plans on, an account has no daily limit on calls; a share link and the demo keep theirs.
+- `SPINE_AI_CEILING_EUR` pauses new sign-ups when the month's AI cost reaches it (open registration, with plans on).
+- `SPINE_GROUPING_CHECK_FROM` sets from how many pages an upload waits for its grouping to be checked (6).
+- `SPINE_LLM_MAX_TOKENS_EXTRACTION` is now 65536 by default and `SPINE_LLM_MAX_TOKENS_PAGE` 32768. If you set lower ones, long sheets may be cut off.
+- `SPINE_RELAY_RECEIPT_KEY` (the relay) and `SPINE_RECEIPT_KEYS` (the server) let a translation made for a link's reader be kept. `install.sh -e` writes them for a new `relay.env`; for an existing one, `npm run cli -w spine-server -- receipt-key` makes the pair. Without them, such a translation is not kept.
+- Discount codes are made on the admin page and held at Stripe. An invoice is for what was paid, and a refund of part of a payment gets a credit note of that part (with Spine's own invoices).
+- Spine mails the buyer when an invoice is ready (`SPINE_INVOICING_MAIL=off` stops it). The PDF is Spine's own whichever service numbers the invoice, and it no longer prints the payment provider's id.
+- You are told when the year's turnover reaches 70%, 90% and 100% of the limit above which the company must charge VAT.
+- If a subscription message from Stripe does not arrive, the server asks for it. ANAF is asked about an undecided invoice every hour for a day, then you are told; before, you were told after about twelve days.
+- The public pages carry their text in the HTML, so a search engine can read them, and `www.` leads to the plain address. `/source`, `/docs` and `/security` work without nginx too.
+- `scripts/deploy-cloud-run.mjs` deploys to Cloud Run and first shows what would change.
+
+### Security and privacy
+
+- A share link is copied only if what it covers can still be worked out; a damaged one could have shared everything (S-81).
+- Reading the billing details is limited, so one account cannot use up the operator's requests to Stripe (S-78), and the sign-in codes sent by mail are limited across sign-ins.
+- If an emergency card cannot be taken down, the person it is for is not deleted until it can. A card that should move to a new account with the records is tried again until it has.
+- Used and lapsed invitations, and the ids that let a page or a question be counted once, are now deleted on time for every account. Files kept from the demo are deleted from the browser after a day.
+- Screens and legal texts were checked against the code and corrected where they promised too much. For one, a share's page no longer says the visitor's address is not kept: it is not shown to the owner or recorded with the link, but a server's log can hold it.
 
 ## 0.2.0
 
@@ -32,7 +115,7 @@ Spine is versioned `0.x` until its first production release: anything may change
 - Mail about using Spine, with no medical content: a welcome with the first step, a reminder now and then to add an appointment's documents (`SPINE_NUDGE_DAYS`) and, two weeks before a trial ends, what the account did and the plan that fits; the last two end with a link that stops them.
 - The invitation bonus: 10 pages for someone who makes an account with an account's link, once, and 50 for the account that invited them when that person first buys a plan, for at most five of them (a top-up alone, or a seat in someone else's plan, is not a purchase). The pages are a top-up's, and on the free plan they also raise the pages kept. Who invited whom is kept on the invitee's account until the purchase or ninety days, and deleted with either account; the privacy text says so and its version is raised.
 - A top-up of 250 pages bought once (for the plans that add by the month), by its own Stripe price, shown on the account page and applied once per payment.
-- No price is written in the code any more: the amounts on the pricing and account pages are read from the Stripe prices the operator names (`SPINE_STRIPE_PRICE_*`, `SPINE_STRIPE_PRICE_ESSENTIAL_YEAR`/`_MONTH`), in their currency; with no answer from Stripe no amount is shown and nothing is offered for sale.
+- No price is written in the code any more: the amounts on the pricing and account pages are read from Stripe's prices, in their currency; with no answer from Stripe no amount is shown and nothing is offered for sale.
 - The plans' pages are 30 a month on Premium and 60 for a household, with what a month does not use kept for up to three months; the plan card shows how many pages can be added and, as small tiles, what the account has done in all (pages read, questions answered, pages translated), three numbers that only grow and are its own. Share link and archive-import lines are off the account page.
 - Hidden fair-use ceilings, yearly as well as monthly (M-45): the burst guard stays monthly; a yearly ceiling on questions, translated pages and link traffic is counted over the billing year of an annual subscription or the last twelve months, and a household's over its pool. They are the operator's configuration (a file, read again every half minute, never shown, not in what a browser is sent); past one that one action is refused with a neutral message, and no cheaper model is ever swapped in. The operator is told by log and mail when an account passes about 15 euros of AI cost in a month or 80% of a ceiling, and `npm run cli -- usage` shows what each account really used. The pricing page says no monthly limit for normal use, and that abusive use may be slowed or paused.
 - Follow-up reminders, on every plan (M-53): a document that says in so many words to come back ("control peste 3 luni") is proposed as a reminder, with the date worked out from it; nothing is a reminder until the owner confirms its words and date on the new Reminders page. On the day the owner, and whoever looks after the person as a guardian or as the person themselves, is mailed a line that says a reminder is due and nothing of what it is about; the server is told only a date for each, and the words stay in the encrypted records. The privacy notice names it (same consent version, hash re-recorded).

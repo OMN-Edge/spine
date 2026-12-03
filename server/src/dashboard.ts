@@ -1,7 +1,8 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { FOUNDING_LIMIT, type PlanId } from 'spine-core/billing/plans.js';
 import { standingOf } from './plans/seat.js';
-import { costKey, type Family } from './plans/cost.js';
+import { ACCOUNT_FAMILIES, FAMILIES, costKey, type Family } from './plans/cost.js';
+import { monthKey } from './plans/totals.js';
 import { monthlyCost } from './plans/budget.js';
 import { operatorSettings } from './operator-settings.js';
 
@@ -21,14 +22,21 @@ export interface Dashboard {
   accounts: { total: number; by_plan: Record<string, number>; founding: { held: number; limit: number } };
   funnel: { signups: number; read: number; imported: number; asked: number; translated: number };
   cohorts: Array<{ week: string; signups: number; read: number; asked: number; translated: number }>;
-  costs: { month: string; euros: number; budget_euros: number | null; above_alert: number; by_plan: Record<string, number>; per_signup_trial: number | null };
+  costs: { month: string; euros: number; budget_euros: number | null; above_alert: number; by_plan: Record<string, number>; per_signup_trial: number | null; by_kind: KindCost[] };
   limits: Record<string, number>;
   guardrails: Guardrail[];
 }
 
+/**
+ * What one kind of work cost this month over every account, and how much of it was done where it is counted: pages read, questions asked, pages translated (none for
+ * sorting and help, which are not counted in units). `each` is the one divided by the other: what the hidden ceilings' base and each page's sum are checked against.
+ */
+export interface KindCost { kind: Family; euros: number; done: number | null; each: number | null }
+/** The count each kind of work is done in, where it has one. */
+const DONE_IN: Partial<Record<Family, 'pages' | 'messages' | 'translated'>> = { reading: 'pages', chat: 'messages', translation: 'translated' };
+
 /** An account counts as having imported once it has read this many pages: the server cannot see documents, so this stands for the plan's "5+ documents kept". */
 const IMPORTED_PAGES = 5;
-const FAMILIES: Family[] = ['reading', 'chat', 'translation'];
 const DAY = 24 * 3600e3;
 const day = (d: Date) => d.toISOString().slice(0, 10);
 /** The Monday of the week a day is in. */
@@ -69,6 +77,7 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
   const settings = Object.fromEntries((await operatorSettings(store)).map(s => [s.key, s.value]));
   const aiEurosPerMonth = settings['ai.account_alert'] ?? Infinity;
   const cutoff = new Date(now.getTime() - 8 * 7 * DAY);
+  const kinds = new Map(FAMILIES.map(f => [f, { euros: 0, done: 0 }]));
 
   for (const user of await store.users.list()) {
     const standing = await standingOf(store, user.id, now);
@@ -77,7 +86,13 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
     byPlan[plan] = (byPlan[plan] ?? 0) + 1;
     const used = (key: string) => store.usage.aiUsed(user.id, key);
     const [pages, asked, translated] = await Promise.all([used('total:pages'), used('total:messages'), used('total:translated')]);
-    const cost = (await store.usage.aiUsedMany(user.id, FAMILIES.map(f => costKey(f, month)))) / 1e6;
+    const cost = (await store.usage.aiUsedMany(user.id, ACCOUNT_FAMILIES.map(f => costKey(f, month)))) / 1e6;
+    for (const f of FAMILIES) {
+      const k = kinds.get(f)!;
+      k.euros += (await used(costKey(f, month))) / 1e6;
+      const count = DONE_IN[f];
+      if (count) k.done += await used(monthKey(count, month));
+    }
     euros += cost;
     euroByPlan[plan] = (euroByPlan[plan] ?? 0) + cost;
     if (cost >= aiEurosPerMonth) above++;
@@ -120,7 +135,8 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
     accounts: { total: funnel.signups, by_plan: byPlan, founding: { held, limit: FOUNDING_LIMIT } },
     funnel,
     cohorts: [...weeks.values()].sort((a, b) => (a.week < b.week ? -1 : 1)),
-    costs: { month, euros, budget_euros: budget, above_alert: above, by_plan: euroByPlan, per_signup_trial: trialSignups > 0 ? trialEuros / trialSignups : null },
+    costs: { month, euros, budget_euros: budget, above_alert: above, by_plan: euroByPlan, per_signup_trial: trialSignups > 0 ? trialEuros / trialSignups : null,
+      by_kind: FAMILIES.map(kind => { const k = kinds.get(kind)!; const done = DONE_IN[kind] ? k.done : null; return { kind, euros: k.euros, done, each: done ? k.euros / done : null }; }) },
     limits,
     guardrails,
   };

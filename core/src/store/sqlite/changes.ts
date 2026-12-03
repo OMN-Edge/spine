@@ -100,6 +100,8 @@ function sqliteRows(db: Database): Rows {
   function rebuildSearch(): void {
     db.exec('DELETE FROM documents_fts');
     db.exec('INSERT INTO documents_fts (rowid, title, doc_type, provider, ai_summary, user_notes, body) SELECT id, title, doc_type, provider, ai_summary, user_notes, body FROM document_search_source');
+    db.exec('DELETE FROM document_translations_fts');
+    db.exec('INSERT INTO document_translations_fts (rowid, title, summary, body) SELECT id, title, summary, body FROM translation_search_source');
   }
 
   const where = (columns: string[]) => columns.map(c => `${quote(c)} = ?`).join(' AND ');

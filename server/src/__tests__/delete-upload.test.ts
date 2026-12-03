@@ -117,6 +117,20 @@ describe('DELETE /api/source-files/:id', () => {
     expect((await del(pending)).statusCode).toBe(409);
   });
 
+  it('removes an upload that waits for the model to answer, and nothing is tried for it again', async () => {
+    const { waitForModel, retryWaitingNow } = await import('spine-core/ingestion/model-wait.js');
+    const { ModelUnreachableError } = await import('spine-core/llm/availability.js');
+    const waiting = await seedSourceFile({ status: 'pending' });
+    const again = vi.fn();
+    const plan = waitForModel(`upload:${waiting}`, new ModelUnreachableError(new TypeError('Load failed')), again);
+    mockGetJobStatus.mockReturnValue({ status: 'pending', waiting: plan });
+    expect((await del(waiting)).statusCode).toBe(200);
+    mockGetJobStatus.mockReturnValue(null);
+    expect(await getStore().sourceFiles.findFor(OWNER_ID, waiting)).toBeNull();
+    expect(retryWaitingNow()).toBe(0);
+    expect(again).not.toHaveBeenCalled();
+  });
+
   it('never removes a file outside the user’s originals, whatever the row says', async () => {
     const stray = path.join(root, 'elsewhere.pdf');
     writeFileSync(stray, 'keep me');

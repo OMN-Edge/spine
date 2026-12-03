@@ -22,6 +22,8 @@ export interface SubscriptionRecord {
   /** The subscription will end at `current_period_end` rather than renew. */
   cancel_scheduled: boolean;
   updated_at: string;
+  /** When this subscription was bought; the store keeps it through renewals. Absent on a row from before it was kept. */
+  started_at?: string | null;
 }
 
 export type InvoiceState = 'pending' | 'issued' | 'done' | 'failed' | 'check';
@@ -44,11 +46,13 @@ export interface QueuedInvoice {
   resume: 'pending' | 'issued' | null;
   /** What the invoice counts for in the EU consumer threshold, in minor units of EUR (negative for a storno); null where it counts for nothing. */
   eu_minor: number | null;
+  /** For a storno of part of a payment: what it reverses, in minor units of the payment's currency, tax included; null for a whole invoice. */
+  refund_minor: number | null;
   created_at: string;
   updated_at: string;
 }
 
-export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor'>>;
+export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor'>>;
 
 /** A thing the operator sells, as the application declared it (its `id`) and the operator named it. */
 export interface CatalogProduct { id: string; name: string; description: string | null; on_sale: number; updated_at: string }

@@ -4,7 +4,7 @@ import { getMailer } from '../mail/index.js';
 import { issueToken, MIN_SECRET_LENGTH } from '../relay/token.js';
 
 /** How long a pass to the relay lasts: long enough for a reading to finish, short enough that a stolen one is nearly useless. */
-const PASS_MS = 10 * 60 * 1000;
+export const PASS_MS = 10 * 60 * 1000;
 
 /**
  * Settings the device takes from the server: how the model calls are made, which features are on, and where the relay is. Only these
@@ -14,8 +14,10 @@ const SHARED = [
   'SPINE_LLM_MODEL', 'SPINE_LLM_MODELS', 'SPINE_LLM_CONTEXT_CHARS', 'SPINE_LLM_CONCURRENCY',
   'SPINE_LLM_MAX_RETRIES', 'SPINE_LLM_MAX_TOKENS_CONTINUATION', 'SPINE_LLM_MAX_TOKENS_EXTRACTION', 'SPINE_LLM_MAX_TOKENS_PAGE',
   'SPINE_TRANSLATION', 'SPINE_CHAT', 'SPINE_LINKING',
+  // The public half of the relay's receipt key, so a device or a reader can check a kept translation (SECURITY.md M-56).
+  'SPINE_RECEIPT_KEYS',
   'SPINE_PARSER', 'SPINE_MULTIMODAL_ENABLED', 'SPINE_OCR', 'SPINE_TEXT_LAYER_MIN_CHARS', 'SPINE_OCR_MIN_CONFIDENCE',
-  'SPINE_OCR_MAX_LOW_SHARE', 'SPINE_OCR_LANGS',
+  'SPINE_OCR_MAX_LOW_SHARE', 'SPINE_OCR_LANGS', 'SPINE_GROUPING_CHECK_FROM',
   'SPINE_EMBEDDING_MODEL', 'SPINE_EMBEDDING_DIMS',
 ] as const;
 

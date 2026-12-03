@@ -23,7 +23,7 @@ describe('the relay pass', () => {
     expect(verifyToken(SECRET, token, 1_000_000 + 30_000)).toEqual({ userId: 'user-1' });
     expect(verifyToken(SECRET, token, 1_000_000 + 61_000)).toBeNull();
     expect(verifyToken('another-secret-another-secret-another-secret', token, 1_000_000)).toBeNull();
-    const [h, , s] = token.split('.');
+    const [h, s] = token.split('.');
     const forged = `${h}.${Buffer.from(JSON.stringify({ sub: 'user-2', exp: 9_999_999_999 })).toString('base64url')}.${s}`;
     expect(verifyToken(SECRET, forged)).toBeNull();
     expect(verifyToken(SECRET, 'not.a.token')).toBeNull();
@@ -63,7 +63,7 @@ describe('the relay', () => {
       chat: { invoke: (_: unknown, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')))) } as never,
     };
     const handle = createRelay({
-      secret: SECRET, allowedOrigin: 'https://app.example', get dailyCalls() { return limit; }, get dailySharedCalls() { return sharedLimit; }, get dailyDemoCalls() { return demoLimit; }, get dailyDemoTotalCalls() { return demoTotal; }, maxBodyBytes: 2000, maxShareBodyBytes: 600, usage: usageRepository(openDatabase(':memory:', openNative, undefined, 'accounts')),
+      secret: SECRET, allowedOrigin: 'https://app.example', get dailyCalls() { return limit; }, get dailySharedCalls() { return sharedLimit; }, get dailyDemoCalls() { return demoLimit; }, get dailyDemoTotalCalls() { return demoTotal; }, maxBodyBytes: 2000, maxShareBodyBytes: 600, maxTitlesBodyBytes: 900, usage: usageRepository(openDatabase(':memory:', openNative, undefined, 'accounts')),
       clients: model => (model === undefined || model === MODEL ? clients : null),
       embedder: () => ({ enabled: true, id: 'test:3', dims: 3, embed: async texts => texts.map(() => Float32Array.from([1, 0, 0])) }),
       log: l => logs.push(l), now: () => clock,
@@ -106,6 +106,17 @@ describe('the relay', () => {
     expect(res.headers.get('content-type')).toContain('application/x-ndjson');
     const lines = (await res.text()).trim().split('\n').map(l => JSON.parse(l));
     expect(lines.map(l => l.chunk?.content).join('')).toBe('A sample answer.');
+  });
+
+  it('runs help and the desk as it runs the agent: prose, with the tools the device names, and not for a share’s pass', async () => {
+    const tool = { type: 'function', function: { name: 'explain_spine', description: 'help', parameters: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'] } } };
+    for (const task of ['help', 'desk']) {
+      const res = await post(`/v1/task/${task}`, { messages: messages('how do I add a photo?'), tools: [tool] });
+      expect(res.status).toBe(200);
+      const { message } = (await res.json()) as { message: { type: string; data: { tool_calls: Array<{ name: string }> } } };
+      expect(message.data.tool_calls[0]).toMatchObject({ name: 'explain_spine' });
+      expect((await post(`/v1/task/${task}`, { messages: messages('x') }, mint('share:s1'))).status).toBe(403);
+    }
   });
 
   it('says a refusal by the model as a refusal, without the provider’s words', async () => {
@@ -208,7 +219,7 @@ describe('the relay', () => {
   it('lets a share’s pass make only the calls a recipient makes: reading, translating, asking and searching', async () => {
     sharedLimit = 50;
     const pass = mint('share:s1');
-    for (const task of ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'linking', 'grouping']) {
+    for (const task of ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'linking', 'grouping', 'summary']) {
       const res = await post(`/v1/task/${task}`, { messages: messages('x') }, pass);
       expect(res.status, task).toBe(403);
       expect(await res.json(), task).toMatchObject({ code: 'task_not_for_share' });
@@ -233,7 +244,7 @@ describe('the relay', () => {
       expect(res.status, path).toBe(403);
       expect(await res.json(), path).toMatchObject({ code: 'task_not_for_demo' });
     }
-    for (const task of ['continuation', 'extraction', 'page', 'stamps', 'grouping']) expect((await post(`/v1/task/${task}`, { messages: messages('x') }, pass)).status, task).not.toBe(403);
+    for (const task of ['continuation', 'extraction', 'page', 'stamps', 'grouping', 'summary']) expect((await post(`/v1/task/${task}`, { messages: messages('x') }, pass)).status, task).not.toBe(403);
     expect(calls.map(c => c.task)).not.toContain('agent');
   });
 
@@ -247,6 +258,13 @@ describe('the relay', () => {
     expect((await post('/v1/task/agent', { messages: messages('x') }, mint('share:s1'))).status).toBe(429);
     // an account may send what the relay's own limit allows
     expect((await post(TASK, { messages: messages('x'.repeat(1200)) }, mint('user-1'))).status).toBe(200);
+  });
+
+  it('holds a list’s translation to what a list needs, and refuses it to a share’s pass', async () => {
+    expect((await post('/v1/task/titles', { messages: messages('x'.repeat(1200)) }, mint('user-1'))).status).toBe(413);
+    expect(calls).toHaveLength(0);
+    expect((await post('/v1/task/titles', { messages: messages('x') }, mint('user-1'))).status).not.toBe(413);
+    expect((await post('/v1/task/titles', { messages: messages('x') }, mint('share:s1'))).status).toBe(403);
   });
 
   it('counts each user’s calls apart, and starts again the next day', async () => {
@@ -282,7 +300,9 @@ describe('the relay', () => {
   it('stores nothing but a count: no files, no repository but `usage` (a number a day), no log of bodies', () => {
     const source = readFileSync(new URL('../relay/relay.ts', import.meta.url), 'utf8');
     const imports = [...source.matchAll(/from '([^']+)'/g)].map(m => m[1]);
-    expect(imports.sort()).toEqual(['../plans/gate.js', './token.js', '@langchain/core/language_models/chat_models', '@langchain/core/messages', 'node:http', 'spine-core/billing/plans.js', 'spine-core/embedding/types.js', 'spine-core/llm/tasks.js', 'spine-core/llm/types.js', 'spine-core/relay/protocol.js', 'spine-core/store/types.js']);
+    expect(imports.sort()).toEqual(['../llm/usage.js', '../plans/gate.js', './receipt-key.js', './token.js', '@langchain/core/language_models/chat_models', '@langchain/core/messages', '@langchain/core/output_parsers', 'node:http', 'spine-core/billing/plans.js', 'spine-core/embedding/types.js', 'spine-core/llm/tasks.js', 'spine-core/llm/types.js', 'spine-core/relay/protocol.js', 'spine-core/relay/receipt.js', 'spine-core/store/types.js']);
+    // The receipt's signer is given, never made here, and holds no state: it signs words (SECURITY.md M-56).
+    expect(source).toContain("import type { ReceiptSigner } from './receipt-key.js'");
     expect(source).toContain("import type { UsageRepository } from 'spine-core/store/types.js'"); // a type only: the relay is given the repository, it opens no store
     for (const given of ["import type { RelayGate } from '../plans/gate.js'", "import type { RelayTask } from 'spine-core/billing/plans.js'"]) expect(source).toContain(given); // the plan gate is given too, never opened here
   });

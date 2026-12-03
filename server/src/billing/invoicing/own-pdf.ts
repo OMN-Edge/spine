@@ -35,8 +35,9 @@ export function keepDocument(config: Active, now: () => Date = () => new Date())
       const taxed = draft.lines.some(l => l.vatPercent > 0);
       const rate = taxed && draft.currency.toUpperCase() !== 'RON' ? await bnrRate(draft.currency, fetch, Date.now(), date).catch(err => { logger.warn('the rate for an invoice could not be read', { reason: err instanceof Error ? err.message : String(err) }); return undefined; }) : undefined;
       // The mention for a line with no VAT is the buyer's own (exempt in Romania, not taxable outside the EU), as for Spine's own link.
-      const { zeroVat } = vatTreatment(draft.buyer.country, date, { ...(await vatOf(store)), oss: false }, { exemptNote: config.exemptNote });
-      const document = documentOfDraft({ draft, id: printed, issueDate: date, seller, zeroVat, rate, note: `Payment ${ref}` });
+      const { zeroVat } = vatTreatment(draft.buyer.country, date, { ...(await vatOf(store)), oss: false }, { exemptNote: config.exemptNote, exemptNoteEn: config.exemptNoteEn });
+      // No reference to the payment is printed: it is the payment provider's own id (a checkout session), of no use to the buyer; the journal reads it from the queue.
+      const document = documentOfDraft({ draft, id: printed, issueDate: date, seller, zeroVat, rate });
       await store.billing.keepInvoiceDocument(ref, JSON.stringify(document), now().toISOString());
       return;
     }

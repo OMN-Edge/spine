@@ -124,7 +124,7 @@ export function createHybridParser(deps: ParserDeps, config: ParserConfig): Pars
         };
 
         try {
-          const reading = await deps.readPage(image.image_path);
+          const reading = await deps.readPage(image.image_path, { upload: input.readKey ?? input.sourceFileId, pages: [n] });
           if (reading && reading.regions.length > 0) {
             return {
               page_number: n,

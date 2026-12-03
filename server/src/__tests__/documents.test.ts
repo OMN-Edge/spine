@@ -123,7 +123,8 @@ describe('POST /api/documents/:id/boundary — split', () => {
     const { split_into } = res.json() as any;
     expect(split_into).toHaveLength(2);
 
-    const docs = (await store.documents.listFor(OWNER_ID, { limit: 100, offset: 0 }))
+    // As the upload's own screen lists them: a piece nothing has been read from yet is blank, and the timeline does not show it until it is read.
+    const docs = (await store.documents.listFor(OWNER_ID, { limit: 100, offset: 0, includeUnconfirmed: true }))
       .filter(d => d.source_file_id === sfId)
       .sort((a, b) => a.page_start - b.page_start);
     expect(docs[0].page_end).toBe(2);

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
-import { Actions, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Closing, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 
 /**
  * The cryptography, for a reader who wants the specifics: the algorithms, how the keys fit together, what "sealed" means and what is
@@ -25,18 +25,18 @@ export default function Encryption() {
         <div className="mt-8"><SealedPiece /></div>
       </Section>
 
-      <Section title={t('Five levels of keys')} wide>
-        <div className="max-w-2xl">
+      <Section title={t('Five levels of keys')}>
+        <div>
           <P>{t('Your records are not encrypted with your password. They are sealed under keys that are themselves sealed, level by level, up to a key made from your password.')}</P>
         </div>
         <KeyLadder levels={[
-          { name: t('Master key'), from: t('Made from your master password'), text: t('Argon2id, with 64 MiB of memory, 3 passes and a random 16-byte salt, turns your password into a root key, which is split in two. One half is the master key, which never leaves your device. The other is the value you sign in with; it cannot be turned back into the master key or the password.') },
+          { name: t('Master key'), from: t('Made from your password'), text: t('Argon2id, with 64 MiB of memory, 3 passes and a random 16-byte salt, turns your password into a root key, which is split in two. One half is the master key, which never leaves your device. The other is the value you sign in with; it cannot be turned back into the master key or the password.') },
           { name: t('Account key'), from: t('Sealed under the master key, and under the recovery key'), text: t('256 random bits. It is sealed a second time under the recovery key, 256 random bits that exist only in the recovery kit you print.') },
           { name: t('Your key pair'), from: t('Sealed under the account key'), text: t('An X25519 key pair, for letting another account in. Its public half can be shown to anyone; its private half is sealed under the account key.') },
           { name: t('Profile key'), from: t('Sealed under the account key, one for each person'), text: t('256 random bits for each person you keep records for: you, a child, a parent.') },
           { name: t('Data key'), from: t('Sealed under the profile key, one for each piece'), text: t('256 random bits for each sealed piece: a set of changes, a part of the database, a file. Your records themselves are sealed under these.') },
         ]} />
-        <div className="mt-10 max-w-2xl">
+        <div className="mt-10">
           <P>{t('The levels are what make the rest possible. Changing your password seals one key again, not your records. Ending someone’s access seals the data keys under a new profile key, without touching the records themselves.')}</P>
           <P>{t('A passkey can open the account key too. The authenticator gives your device 32 bytes it never shows anyone else (the WebAuthn PRF extension), and the account key is sealed under a key made from them.')}</P>
         </div>
@@ -44,9 +44,10 @@ export default function Encryption() {
 
       <Section title={t('Keys for other people')}>
         <ul className="space-y-4">
-          <Item title={t('Someone you let in')}>{t('The person’s profile key is sealed to the other account’s public key, as a sealed box (X25519 with XSalsa20-Poly1305) that only that account’s private key opens.')}</Item>
+          <Item title={t('Someone you let in')}>{t('The person’s profile key is put in a box from your key pair to the other account’s public key (X25519 with XSalsa20-Poly1305, libsodium’s box): only your two accounts’ private keys open it, and the other account knows the key came from you.')}</Item>
           <Item title={t('A share link')}>{t('A copy of only what the link shares, sealed under a random 256-bit key of its own, which opens nothing else. The key is in the address after the # sign, which a browser never sends. A link that needs your approval leaves the key out: the visitor’s browser makes a key pair, and your device seals the share key to it.')}</Item>
           <Item title={t('The emergency card')}>{t('Sealed under its own random 256-bit key, which is in the card’s address and its code, after the # sign.')}</Item>
+          <Item title={t('Support')}>{t('A request for help and its answers are sealed under a random key of their own, which your account key and the support key open. Only the people who answer hold the support key’s private half. If you let them read your records, your device makes a share for them, as for a doctor, and seals its key to the one who asked.')}</Item>
           <Item title={t('Codes for an invitation or a new device')}>{t('80 random bits, typed or followed from a link, used once and only for a short while: a week for an invitation, ten minutes for a device.')}</Item>
         </ul>
       </Section>
@@ -65,7 +66,7 @@ export default function Encryption() {
               <Row what={t('From your password to a key')} alg="Argon2id" settings={t('64 MiB of memory, 3 passes, random 16-byte salt')} />
               <Row what={t('Splitting one key into several')} alg={t('BLAKE2b (libsodium’s key derivation)')} settings={t('256-bit keys')} />
               <Row what={t('Sealing records and keys')} alg="XChaCha20-Poly1305" settings={t('256-bit key, random 192-bit nonce, 128-bit tag')} />
-              <Row what={t('Sealing a key to another person')} alg={t('X25519 and XSalsa20-Poly1305 (sealed box)')} settings={t('256-bit keys')} />
+              <Row what={t('Sealing a key to another person')} alg={t('X25519 and XSalsa20-Poly1305 (a box between two accounts, a sealed box to a browser or to support)')} settings={t('256-bit keys')} />
               <Row what={t('The value you sign in with, where it is kept')} alg="Argon2id" settings={t('Hashed again before it is stored: 19 MiB, 2 passes, its own salt')} />
               <Row what={t('In transit')} alg="HTTPS" settings={t('Browsers told to use nothing else for a year (HSTS)')} />
               <Row what={t('The app itself')} alg={t('SHA-384 and SHA-256')} settings={t('Each script and style checked by the browser; a list of every file anyone can compare')} />
@@ -75,13 +76,13 @@ export default function Encryption() {
       </Section>
 
       <Section title={t('What is not encrypted')}>
-        <P>{t('To store your records and send them back, the service has to see some things about them: your email address, how many sealed pieces you have, their sizes, when they changed and a rough kind for each; and for a share, when it ends, and when and from which country it was opened.')}</P>
+        <P>{t('To store your records and send them back, the service has to see some things about them: your email address and your name, how many sealed pieces you have, their sizes, when they changed, a rough kind for each and the person it belongs to (by a random id); the days your reminders are due; and for a share, when it ends, and when, from which country and at which document it was opened.')}</P>
         <P>{t('Everything about a document is inside the seal: its pages, title, date, tags, doctors, extracted values, summaries, your notes, and what search uses to compare meaning.')}</P>
       </Section>
 
       <Section title={t('What encryption cannot do')}>
         <ul className="space-y-3">
-          <Item>{t('Anyone who has your master password can sign in and open your records, so choose one of at least 12 characters that you use nowhere else. Keep the recovery kit as carefully, away from your devices.')}</Item>
+          <Item>{t('Anyone who has your password can sign in and open your records, so choose one of at least 12 characters that you use nowhere else. Keep the recovery kit as carefully, away from your devices.')}</Item>
           <Item>{t('While your records are open on a device, whoever uses that device can read them.')}</Item>
           <Item>{t('For the AI features, the text of a request is decrypted on your device and sent, through the relay, to the AI model. The relay keeps none of it.')}</Item>
           <Item>{t('Your browser runs the app it is sent. You can check it is the published one:')} <TextLink to="/trust">{t('How to check this app')}</TextLink></Item>
@@ -89,12 +90,7 @@ export default function Encryption() {
         </ul>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }
@@ -166,7 +162,7 @@ function SealedPiece() {
   );
   return (
     <figure>
-      <div className="rounded-xl border border-dashed border-accent/60 p-4">
+      <div className="rounded-lg border border-dashed border-accent/60 p-4">
         <p className="mb-4 text-sm text-accent">{t('Bound in, not stored: which record, which kind')}</p>
         <div className="flex flex-col gap-4 sm:flex-row sm:gap-2" role="img" aria-label={t('A sealed piece: a random nonce, the encrypted content, and a tag that checks it, with what the piece is bound into the seal but not stored.')}>
           <Part name={t('Nonce')} size={t('24 random bytes')} bytes={hex(4)} />

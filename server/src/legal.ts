@@ -60,6 +60,14 @@ export function legalText(doc: LegalDoc, operator: OperatorInfo | null = null, e
   return {
     // The refund policy explains the terms' section on paid plans, so it carries the terms' version; the other two are the health consent's.
     version: doc === 'terms' || doc === 'refunds' ? TERMS_VERSION : HEALTH_CONSENT_VERSION,
-    markdown: raw.replaceAll('{{operator}}', name).replaceAll('{{contact}}', contact).replaceAll('{{privacy_contact}}', privacyContact).replaceAll('{{company}}', companyList(operator ? { ...operator, contact: env.SPINE_OPERATOR_CONTACT?.trim() || null } : null)),
+    // A filled-in name that opens a sentence starts it with a capital, as the text's own words do.
+    markdown: raw.replaceAll('{{operator}}', name).replaceAll('{{contact}}', contact).replaceAll('{{privacy_contact}}', privacyContact).replaceAll('{{company}}', companyList(operator ? { ...operator, contact: env.SPINE_OPERATOR_CONTACT?.trim() || null } : null))
+      .replace(/(^|\n|[.!?] )the operator of this instance/g, '$1The operator of this instance'),
   };
+}
+
+/** What the log tells an operator at start-up when the legal texts give no address to write to: they publish a notice nobody can act on. */
+export function contactWarning(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.SPINE_OPERATOR_CONTACT?.trim() || env.SPINE_OPERATOR_PRIVACY_CONTACT?.trim()) return null;
+  return 'SPINE_OPERATOR_CONTACT is not set: the privacy notice and the terms give no address to write to (they say "the operator of this instance"). Set it to an address people can reach (docs/configuration.md).';
 }

@@ -8,13 +8,13 @@ This page says how refunds work for the paid plans and the page top-up of this S
 
 ## The fourteen days
 
-You can withdraw from your account page: within the fourteen days press "Withdraw from this purchase". We confirm by email at once, and answer within fourteen days. If we accept, we end your plan and pay back to the way you paid; for a plan you have already used we pay back less the part of the service already given, as the law allows.
+For a digital service you have fourteen days to withdraw from a purchase, counted from the day you buy. You do not have to give a reason, and a withdrawal made within the fourteen days is not refused. On the order page you ask for the service to start at once and accept that you lose the right once the service has been fully provided, and that if you withdraw after it has started you pay for what has been provided until then.
 
-For a digital service you have fourteen days to withdraw from a purchase, counted from the day you buy. You do not have to give a reason. On the order page you ask for the service to start at once and accept that you lose the right once the service has been fully provided.
+**A plan.** Withdraw from your account page: within the fourteen days press "Withdraw from this purchase". We confirm by email at once. Your plan ends, and within fourteen days of your request we pay back what you paid less the days of the period that have passed until you asked (a day begun counts), to the way you paid. For example, a yearly plan bought for 39,00 € and withdrawn from on its second day is paid back 38,79 €. A plan is provided over the whole of the period you paid for, so using it for a few days does not end your right to withdraw, and what you used does not change the amount: only the days do. We never look at your records.
 
-**A top-up of pages** is fully provided when its pages have been used. Once they are, it cannot be withdrawn from or refunded; before that, we refund what you paid less the part already used.
+**A top-up of pages.** Write to us from the address of your account within the fourteen days. A top-up is fully provided when its pages have been used: before that we pay back what you paid less the pages already used, in proportion; once they are all used, it can no longer be withdrawn from.
 
-**A plan** is provided over the whole of the period you paid for, so using it for a few days does not end your right to withdraw. If you withdraw within the fourteen days, you pay an amount in proportion to what has been provided until you told us, worked out on the price you paid, and we refund the rest. The use made of the plan (pages read, questions asked, pages translated) is what we look at for this; we never look at your records.
+These rules are those of Directive 2011/83/EU on consumer rights (articles 9, 13, 14 and 16) and of the Romanian law that applies it, Government Emergency Ordinance 34/2014, as the Court of Justice of the EU read them in case C-641/19 (8 October 2020).
 
 ## After the fourteen days
 

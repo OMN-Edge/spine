@@ -1,7 +1,7 @@
 import { helpTopic } from 'spine-core/help';
 import { useI18n } from '../i18n';
-import { Actions, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
-import { SealingDrawing, WhoCanSee } from '../components/PublicDrawings';
+import { Closing, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { SealDiagram, WhoCanSee } from '../components/PublicDrawings';
 
 /**
  * How records are protected, said plainly for someone deciding whether to trust Spine with them, and with what it cannot do for them.
@@ -21,13 +21,21 @@ export default function Protection() {
       </PageIntro>
 
       <div className="mx-auto max-w-6xl px-4 pb-4 pt-6 sm:px-6">
-        <SealingDrawing />
+        <SealDiagram />
         <p className="mt-8 text-ink/70">{t('The algorithms, the levels of keys and what “sealed” means are explained on a page of their own:')} <TextLink to="/encryption">{t('Encryption, in detail')}</TextLink></p>
       </div>
 
+      <section id="who-can-see" data-rail={t('Who can see what')} className="scroll-mt-4 bg-band text-band-fg">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+          <h2 className="max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-[1.14] tracking-[-0.01em]">{t('Who can see what')}</h2>
+          <p className="mt-3 text-lg text-band-fg/75">{t('Plainly, with nothing left out.')}</p>
+          <div className="mt-10"><WhoCanSee /></div>
+        </div>
+      </section>
+
       <Section title={t('Locked on your device')}>
-        <P>{t('Your records are read, searched and kept in your browser. The keys that open them are made there, from your password. The server stores them only as sealed pieces it cannot open.')}</P>
-        <P>{t('Your master password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.')}</P>
+        <P>{t('Your records are read, searched and kept in your browser. The keys that open them are made there, from your password.')} {t('Spine cannot open your records: they are encrypted on your device with keys we never have.')}</P>
+        <P>{t('Once your records are set up, your password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.')}</P>
         <P>{t('Your browser may keep a copy of the sealed pieces, so your records open faster next time. That copy is as locked as the rest, and signing out removes it.')}</P>
       </Section>
 
@@ -60,30 +68,17 @@ export default function Protection() {
         {help('privacy', 2)}
       </Section>
 
-      <section className="mt-6 bg-band text-band-fg">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-3xl font-display text-[clamp(1.6rem,3vw,2.2rem)] font-normal leading-tight">{t('Who can see what')}</h2>
-          <p className="mt-3 text-lg text-band-fg/75">{t('Plainly, with nothing left out.')}</p>
-          <div className="mt-8"><WhoCanSee /></div>
-        </div>
-      </section>
-
       <Section title={t('Checking it yourself')}>
         <P>{t('Spine is open source. Each build lists a fingerprint of every file it serves, so anyone can check that the app their browser received is the published one.')}</P>
         <p className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
           <TextLink to="/encryption">{t('Encryption, in detail')}</TextLink>
-          <TextLink to="/security-checks">{t('Security in every release')}</TextLink>
+          <TextLink to="/security-checks">{t('Security checks')}</TextLink>
           <TextLink to="/trust">{t('How to check this app')}</TextLink>
           <TextLink to="/privacy">{t('Privacy notice')}</TextLink>
         </p>
       </Section>
 
-      <section className="border-t border-ink/10">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <h2 className="max-w-xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('See it with invented records first.')}</h2>
-          <Actions options={options} className="mt-6" />
-        </div>
-      </section>
+      <Closing options={options} title={t('See it with invented records first.')} />
     </PublicPage>
   );
 }

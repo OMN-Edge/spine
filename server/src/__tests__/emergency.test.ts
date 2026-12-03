@@ -9,6 +9,9 @@ import { resetMailer, type MailMessage } from '../mail/index.js';
 import { remindCardReviews } from '../routes/shared.js';
 import { resetChatLlm, type ChatLlm, type TranslationBundle } from 'spine-core/llm/index.js';
 
+/** A mail's own words, without the footer every mail ends with (why it was sent, that it never carries the records, how to reach the operator). */
+const bodyOf = (text: string) => text.split('\n--\n')[0];
+
 const records = holdsRecordsInThisRun();
 const CARD_ID = 'c0ffee00-0000-4000-8000-000000000001';
 const CARD_BODY = { name: 'Jane Example', allergies: ['penicillin'], contacts: [{ name: 'Sam', relation: 'partner', phone: '+40 700 000 000' }] };
@@ -62,12 +65,68 @@ describe.runIf(records)('the owner’s emergency card', () => {
       const res = await call('POST', '/api/emergency/translate', { language: 'de' });
       expect(res.statusCode).toBe(200);
       expect(res.json().second).toEqual({ language: 'de', allergies: ['DE[penicillin]'], conditions: ['DE[hipotiroidism]'], medications: ['DE[Levotiroxină 50 µg]'], notes: 'DE[Port stimulator]' });
+      expect(res.json().missing).toBe(0);
       expect(asked).toHaveLength(1);
       expect(asked[0]!.target).toBe('German');
       // Names and phone numbers are not sent to the model.
       expect(JSON.stringify(asked[0]!.bundle)).not.toContain('Jane Example');
       expect(JSON.stringify(asked[0]!.bundle)).not.toContain('+40 700');
       expect((await call('GET', '/api/emergency')).json().card.second).toBeNull();
+    });
+
+    it('can be Italian, a language the screens are not written in: translated, saved and read back (T-54)', async () => {
+      await call('PUT', '/api/emergency', CARD_BODY);
+      const res = await call('POST', '/api/emergency/translate', { language: 'it' });
+      expect(res.statusCode).toBe(200);
+      expect(asked[0]!.target).toBe('Italian');
+      const second = res.json().second;
+      expect((await call('PUT', '/api/emergency', { ...CARD_BODY, second })).statusCode).toBe(200);
+      expect((await call('GET', '/api/emergency')).json().card.second).toMatchObject({ language: 'it' });
+    });
+
+    it('is kept once made: asked again for the same words, it reads the same and the model is not asked again (T-70)', async () => {
+      await call('PUT', '/api/emergency', { ...CARD_BODY, conditions: ['hipotiroidism'], notes: 'Port stimulator' });
+      const first = (await call('POST', '/api/emergency/translate', { language: 'es' })).json();
+      const second = (await call('POST', '/api/emergency/translate', { language: 'es' })).json();
+      expect(second.second).toEqual(first.second);
+      expect(asked).toHaveLength(1);
+      // A changed line is the only one asked.
+      await call('PUT', '/api/emergency', { ...CARD_BODY, conditions: ['hipotiroidism', 'astm'], notes: 'Port stimulator' });
+      await call('POST', '/api/emergency/translate', { language: 'es' });
+      expect(asked).toHaveLength(2);
+      expect(JSON.stringify(asked[1]!.bundle)).toContain('astm');
+      expect(JSON.stringify(asked[1]!.bundle)).not.toContain('hipotiroidism');
+    });
+
+    // A model that leaves a line out is asked again for that line alone, and a line it never gives is counted, so the page can say so instead of showing an empty box.
+    const leavesOut = (give: (attempt: number, id: string) => boolean) => {
+      let attempt = 0;
+      resetChatLlm({ translate: async (bundle: TranslationBundle, target: string) => {
+        asked.push({ bundle, target });
+        const n = attempt++;
+        return { ...bundle, notes: null, measurements: bundle.measurements.filter(m => give(n, m.id)).map(m => ({ id: m.id, name: `DE[${m.name}]` })) };
+      } } as unknown as ChatLlm);
+    };
+
+    it('asks again for a line the model left out, and gives all of them', async () => {
+      await call('PUT', '/api/emergency', { ...CARD_BODY, allergies: ['penicillin'], conditions: ['hipotiroidism'] });
+      leavesOut((attempt, id) => attempt > 0 || id !== 'a0');
+      const res = await call('POST', '/api/emergency/translate', { language: 'fr' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().second).toMatchObject({ language: 'fr', allergies: ['DE[penicillin]'], conditions: ['DE[hipotiroidism]'] });
+      expect(res.json().missing).toBe(0);
+      expect(asked).toHaveLength(2);
+      expect(asked[1]!.bundle.measurements.map(m => m.id)).toEqual(['a0']);
+    });
+
+    it('says how many lines it could not translate, and keeps the ones it could', async () => {
+      await call('PUT', '/api/emergency', { ...CARD_BODY, allergies: ['penicillin'], conditions: ['hipotiroidism'] });
+      leavesOut((_attempt, id) => id !== 'a0');
+      const res = await call('POST', '/api/emergency/translate', { language: 'nl' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().second).toMatchObject({ allergies: [], conditions: ['DE[hipotiroidism]'] });
+      expect(res.json().missing).toBe(1);
+      expect(asked).toHaveLength(2);
     });
 
     it('is kept with the card once the owner saves it, and is in the code that works with no signal', async () => {
@@ -172,6 +231,11 @@ describe.runIf(records)('the owner’s emergency card', () => {
     const again = (await call('POST', '/api/emergency/reviewed')).json();
     expect(again.review_due).toBe(false);
     expect(reviewedIds).toEqual([again.published.id]); // the server's year starts over too
+    // The card that is on says the day it was checked, and is sent again with it (T-55).
+    const today = new Date().toISOString().slice(0, 10);
+    expect(again.checked_on).toBe(today);
+    expect(JSON.parse(sent.at(-1)!.content).checked_on).toBe(today);
+    expect(again.offline.text).toContain(`Checked: ${today}`);
     // An edit counts as a look.
     await getStore().emergency.markReviewed(OWNER_ID, new Date(Date.now() - 400 * 24 * 3600e3).toISOString());
     expect((await call('PUT', '/api/emergency', { ...CARD_BODY, notes: 'checked' })).json().review_due).toBe(false);
@@ -307,7 +371,7 @@ describe('the sealed card at the server', () => {
     expect((await open()).statusCode).toBe(204);
     await vi.waitFor(() => expect(mails).toHaveLength(1));
     expect(mails[0].to).toBe('owner@spine.test');
-    expect(`${mails[0].subject} ${mails[0].text}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
+    expect(`${mails[0].subject} ${bodyOf(mails[0].text)}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
     expect((await getAccountsStore().shared.pendingOpens(OWNER_ID, 10)).length).toBe(2);
     const totals = Object.fromEntries((await getAccountsStore().metrics.totals('2000-01-01')).map(t => [t.name, t.total]));
     expect(totals.card_opened).toBeGreaterThanOrEqual(2);
@@ -323,7 +387,7 @@ describe('the sealed card at the server', () => {
     expect(await remindCardReviews(new Date(created + year + 3600e3))).toBe(1);
     expect(mails).toHaveLength(1);
     expect(mails[0].to).toBe('owner@spine.test');
-    expect(`${mails[0].subject} ${mails[0].text}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
+    expect(`${mails[0].subject} ${bodyOf(mails[0].text)}`).not.toMatch(/medic|health|record|document|patient|clinic|doctor|allerg/i);
     expect(await remindCardReviews(new Date(created + year + 2 * 3600e3))).toBe(0); // once, not every hour
     expect(await remindCardReviews(new Date(created + 2 * year + 7200e3))).toBe(1); // and again the year after, if still nothing
 

@@ -4,6 +4,7 @@ import { KNOWN_FIELD_LABELS } from '../llm/doc-types.js';
 import { demoArchiveOf } from '../testing/clinic/restore.js';
 import { clinicDemoSource } from '../testing/clinic/source.js';
 import { DOCS, GROUND_TRUTH } from '../testing/clinic/specs.js';
+import { WORDS } from '../testing/clinic/words.js';
 import { DEMO_LANGUAGES } from '../demo/archive.js';
 
 /** The sample archive the demo loads: valid records, complete translations, links and episodes that hold together and match what is true of the archive. */
@@ -131,5 +132,13 @@ describe('the sample’s files', () => {
       expect(Buffer.compare(Buffer.from(bytes), Buffer.from(await clinicDemoSource().pdf(r.pdf))), `${r.key} is the same again`).toBe(0);
     }
     await expect(source.pdf('nothing.pdf')).rejects.toThrow(/no sample document/);
+  });
+});
+
+describe('the demo’s document titles', () => {
+  it('are written as reading writes a title: the kind of paper, a colon, what tells this one apart, in every language', () => {
+    for (const [id, words] of Object.entries(WORDS)) {
+      for (const title of words.title) expect(title, id).toMatch(/^[^:—]{2,80}: \S/);
+    }
   });
 });

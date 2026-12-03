@@ -51,7 +51,7 @@ spec:
             - { name: SPINE_GCS_BUCKET, value: BUCKET }
             # Four connections an instance: 40 instances are 160, with the relay's (3 each) and the job's about 280, which the Cloud SQL instance of the doc holds (the doc's arithmetic)
             - { name: SPINE_DATABASE_POOL, value: "4" }
-            # No proxy of ours in front: the headers are the server's, the client's address is the last-but-one of X-Forwarded-For (the load balancer adds one, Cloud Run another)
+            # No proxy of ours in front: the headers are the server's, with one hop the client's address is the last entry of X-Forwarded-For, the one Cloud Run's front end appends (a domain mapping or the run.app address), and what a client wrote before it is ignored; behind a load balancer it is 2 and needs SPINE_EDGE_SECRET (trust-proxy.ts, S-68)
             - { name: SPINE_SERVER_HEADERS, value: "on" }
             - { name: SPINE_TRUSTED_HOPS, value: "1" }
             # Every instance counts the limits in the same place; the hourly work is a job, not a timer in each instance
@@ -62,7 +62,20 @@ spec:
             # The models the relay offers, the same as on the relay: the server tells each device which one to ask for. Without them a device asks for the built-in default,
             # which the relay refuses ("that model is not offered") and every reading waits for "the reading service".
             - { name: SPINE_LLM_MODEL, value: gemini-3.5-flash }
-            - { name: SPINE_LLM_MODELS, value: "gemini-3.7-flash=Gemini 3.7 Flash,gemini-3.5-flash=Gemini 3.5 Flash" }
+            # Photos, the camera and scanned PDFs: a page with no text layer is sent to the model as an image, through the relay (SECURITY.md M-7), the same as deploy/gcp/env.example.
+            # Off unless all of this says so; the privacy notice says images are sent for a scan.
+            - { name: SPINE_PARSER, value: hybrid }
+            - { name: SPINE_OCR, value: "off" }
+            - { name: SPINE_MULTIMODAL_ENABLED, value: "true" }
+            # Spine issues an invoice for each payment and tells the buyer; Billyou numbers it (and, with SPINE_EFACTURA=on, sends it to ANAF: a live Stripe key needs that). Its key and series are in the operator's own settings (BILLYOU_API_KEY as a secret, BILLYOU_SERIES_ID). docs/billing.md, Invoices.
+            - { name: SPINE_INVOICING_PROVIDER, value: billyou }
+            # Reads of sealed objects one account may have open at once on one instance (SECURITY.md S-58): the device asks for six files at a time, so twelve leaves room for a second device, and one account cannot take
+            # much of an instance's forty requests. The code's default is 8, for a small host.
+            - { name: SPINE_MAX_CONCURRENT_READS, value: "12" }
+            # Caps on all sources together (SECURITY.md S-51). The code's 60 and 120 are for a small host; each sign-up sends a verification mail, so the mail cap is twice the sign-up cap. The mail provider's own plan limit is
+            # the real ceiling: docs/open-registration.md. SPINE_AI_CEILING_EUR is the month's AI ceiling for an open instance, left to the operator's own settings.
+            - { name: SPINE_SIGNUPS_MAX_PER_HOUR, value: "200" }
+            - { name: SPINE_MAIL_MAX_PER_HOUR, value: "400" }
             - { name: SPINE_OPERATOR_CONTACT, value: privacy@spinevault.eu }
             # Where vulnerability reports go (/.well-known/security.txt), when that is not the contact above.
             # - { name: SPINE_OPERATOR_SECURITY_CONTACT, value: CHANGE }
@@ -70,27 +83,20 @@ spec:
             # - { name: SPINE_OPERATOR_PRIVACY_CONTACT, value: CHANGE }
             - { name: SPINE_REPO_URL, value: "https://github.com/OMN-Edge/spine" }
             - { name: SPINE_MAILER, value: brevo }
-            - { name: SPINE_MAIL_SENDER, value: "Account Notices <notices@spinevault.eu>" }
+            - { name: SPINE_MAIL_SENDER, value: "Spine <notices@spinevault.eu>" }
             - { name: SPINE_REGISTRATION, value: open }
             - { name: SPINE_VAULT_MAX_MB, value: "25600" }
             # The operator's page, /admin: who may use it, and who may only read the numbers (docs/billing.md). Set the first before the first sign-in there.
             # - { name: SPINE_ADMIN_EMAILS, value: "you@example.com" }
-            # - { name: SPINE_MARKETING_EMAILS, value: "marketing@example.com" }
-            # Plans (docs/billing.md; the prices are Stripe's, and every amount is read from them). The relay and the hourly job need only SPINE_BILLING=on.
+            # Plans (docs/billing.md; what is sold and for how much is the catalog on the admin page, not a setting). The hourly job needs these three too; the relay needs only SPINE_BILLING=on.
             # - { name: SPINE_BILLING, value: "on" }
-            # - { name: SPINE_STRIPE_PRICE_YEAR, value: price_... }
-            # - { name: SPINE_STRIPE_PRICE_MONTH, value: price_... }
-            # - { name: SPINE_STRIPE_PRICE_FOUNDING, value: price_... }
-            # - { name: SPINE_STRIPE_PRICE_ESSENTIAL_YEAR, value: price_... }     # Essential, family and the top-up are sold only where named
-            # - { name: SPINE_STRIPE_PRICE_ESSENTIAL_MONTH, value: price_... }
-            # - { name: SPINE_STRIPE_PRICE_FAMILY_YEAR, value: price_... }
-            # - { name: SPINE_STRIPE_PRICE_FAMILY_MONTH, value: price_... }
-            # - { name: SPINE_STRIPE_PRICE_TOPUP_PAGES, value: price_... }
             # - { name: STRIPE_SECRET_KEY, valueFrom: { secretKeyRef: { name: spine-stripe-secret-key, key: latest } } }
             # - { name: STRIPE_WEBHOOK_SECRET, valueFrom: { secretKeyRef: { name: spine-stripe-webhook-secret, key: latest } } }
             - { name: SESSION_SECRET, valueFrom: { secretKeyRef: { name: spine-session-secret, key: latest } } }
             - { name: SPINE_DATABASE_URL, valueFrom: { secretKeyRef: { name: spine-database-url, key: latest } } }
             - { name: SPINE_RELAY_SECRET, valueFrom: { secretKeyRef: { name: spine-relay-secret, key: latest } } }
+            # The public half of the relay's receipt key (SECURITY.md M-56), with the relay's SPINE_RELAY_RECEIPT_KEY
+            # - { name: SPINE_RECEIPT_KEYS, value: "PUBLIC_HALF" }
             - { name: BREVO_API_KEY, valueFrom: { secretKeyRef: { name: spine-brevo-key, key: latest } } }
           volumeMounts:
             - { name: fair-use, mountPath: /secrets/fair-use }

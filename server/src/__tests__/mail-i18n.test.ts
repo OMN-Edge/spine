@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES } from 'spine-core/languages.js';
 import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remindersDueMail, resetMail, verificationMail } from '../identity/index.js';
 import { signInCodeMail } from '../identity/index.js';
-import { withdrawalAcceptedMail, withdrawalDeclinedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
+import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
-import { CHANGES, newSignInMail, securityChangeMail, type Change } from '../identity/index.js';
+import { paymentFailedMail, planEndsMail, planPausedMail, planResumedMail, trialEndedMail } from '../billing/plan-mail.js';
+import { ACCESS, CHANGES, accessMail, accountDeletedMail, recordsErasedMail, newSignInMail, securityChangeMail, type AccessEvent, type Change } from '../identity/index.js';
 import { missing, recipientLanguage, tm, tmn } from '../mail/i18n.js';
 import { DICTIONARIES } from '../mail/translations.js';
 
@@ -19,11 +20,13 @@ function everyMail(language: string) {
     verificationMail(to, 'https://x.example/verify#t'), approvedMail(to, 'https://x.example/login'), resetMail(to, 'https://x.example/reset#t'),
     cardOpenedMail(to, at, null), cardOpenedMail(to, at, 'Romania'), cardReviewMail(to),
     ...[1, 2, 5, 20, 21].map(n => remindersDueMail(to, n)),
-    accessRequestMail(to, 'https://x.example/share-requests/1', at, null), accessRequestMail(to, 'https://x.example/share-requests/1', at, '203.0.113.9'),
+    accessRequestMail(to, 'https://x.example/share-requests/1', at, null), accessRequestMail(to, 'https://x.example/share-requests/1', at, 'IT'),
     newSignInMail(to, at), signInCodeMail(to, '123456'),
-    withdrawalReceivedMail(to, at), withdrawalAcceptedMail(to, '4.99 EUR'), withdrawalDeclinedMail(to, 'The service was fully used.'), withdrawalDeclinedMail(to, null),
-    welcomeMail(to), nudgeMail(to, 'user-1'), ...(['free', 'essential', 'premium'] as const).map(fits => trialEndsMail(to, 'user-1', { endsOn: '2027-01-15', pages: 12, questions: 3, translated: 1, fits })),
+    withdrawalReceivedMail(to, at), withdrawalAcceptedMail(to, 499, 'eur'),
+    welcomeMail(to), nudgeMail(to, 'user-1'), paymentFailedMail(to), planPausedMail(to), planResumedMail(to), planEndsMail(to, 'essential', at, null), planEndsMail(to, 'family', at, at), trialEndedMail(to), ...(['free', 'essential', 'premium'] as const).map(fits => trialEndsMail(to, 'user-1', { endsOn: '2027-01-15', pages: 12, questions: 3, translated: 1, fits })),
     ...(Object.keys(CHANGES) as Change[]).map(c => securityChangeMail(to, c, at, { email: 'b@example.org' })),
+    recordsErasedMail(to, 'wiped', at), recordsErasedMail(to, 'resetByLink', at), accountDeletedMail(to, at),
+    ...(Object.keys(ACCESS) as AccessEvent[]).map(e => accessMail(to, e, { email: 'b@example.org' })),
   ];
 }
 
@@ -53,6 +56,21 @@ describe('mail in the languages of the screens', () => {
     expect(translated[0].text).toContain('https://x.example/verify#t');
   });
 
+  it.each(['en', ...LANGS])('never opens a mail in %s with its heading said again', lang => {
+    const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(w => w.length > 2);
+    for (const m of everyMail(lang)) {
+      // Nor nearly again: the first sentence shares no more than half its words with the heading ("3 reminders are due" over "3 reminders in Spine are due.").
+      const [h, first] = m.text.split('\n--\n')[0]!.split('\n\n');
+      if (first && !first.includes('{')) {
+        const said = new Set(words(h!));
+        const own = words(first);
+        expect(own.filter(w => said.has(w)).length / Math.max(own.length, 1), `${lang} ${m.subject}: ${first}`).toBeLessThanOrEqual(0.6);
+      }
+      const [heading, ...rest] = m.text.split('\n--\n')[0]!.split('\n\n');
+      expect(rest[0]?.startsWith(heading!.replace(/\.$/, '')), `${lang} ${m.subject}`).toBe(false);
+    }
+  });
+
   it('writes an account whose language the mail is not written in in English', () => {
     expect(recipientLanguage({ email: 'a@example.org', language: 'it' })).toBe('en');
     expect(recipientLanguage({ email: 'a@example.org', language: null })).toBe('en');
@@ -62,13 +80,13 @@ describe('mail in the languages of the screens', () => {
 
   it('chooses the form of a plural the language has', () => {
     const [one, other] = ['A reminder is due', '{n} reminders are due'];
-    expect(tmn('ro', 1, one, other)).toBe('Un memento este scadent');
-    expect(tmn('ro', 2, one, other)).toBe('2 mementouri sunt scadente');
-    expect(tmn('ro', 19, one, other)).toBe('19 mementouri sunt scadente');
-    expect(tmn('ro', 20, one, other)).toBe('20 de mementouri sunt scadente');
+    expect(tmn('ro', 1, one, other)).toBe('Ai un memento pentru azi');
+    expect(tmn('ro', 2, one, other)).toBe('Ai 2 mementouri pentru azi');
+    expect(tmn('ro', 19, one, other)).toBe('Ai 19 mementouri pentru azi');
+    expect(tmn('ro', 20, one, other)).toBe('Ai 20 de mementouri pentru azi');
     expect(tmn('fr', 3, one, other)).toBe('3 rappels arrivent à échéance');
     expect(tmn('en', 1, one, other)).toBe(one);
-    expect(tm('de', '{email} gave up its seat in your plan', { email: 'x@y.z' })).toBe('x@y.z hat den Platz in Ihrem Tarif aufgegeben');
+    expect(tm('de', '{email} gave up their seat in your plan.', { email: 'x@y.z' })).toBe('x@y.z hat den Platz in Ihrem Tarif aufgegeben.');
   });
 });
 

@@ -1,49 +1,98 @@
 # Testing
 
-Two suites, for two different questions.
+Spine has two test suites, for two different questions, and a set of checks in a real browser.
+
+Five words this page uses:
+
+- The **core** is the code that keeps and reads a person's records. It runs in their browser, in a Web Worker.
+- The **vault** is where the server keeps what the devices save, sealed (encrypted) so that the server cannot read it.
+- The **relay** is the small service that passes a device's model calls to the model's provider.
+- A **composed app** is the server's routes and the core's routes put together in one process, so that a test can drive them all with a login.
+- A **flow** is an integration test that goes through what a person does, from start to end.
 
 | | Unit and route tests | Integration tests |
 |---|---|---|
 | Question | Does our code do what it says, given any answer a model might give? | Does the whole thing work with the real model and real PDFs? |
-| Command | `npm test` | `npm run test:integration` |
-| Where | `core/src/__tests__/` (the units) and `server/src/__tests__/` (the whole composed app) | `server/src/__integration__/` |
+| Command | `npm test` | `npm run test:integration -w spine-server` |
+| Where | `core/src/__tests__/` (the units), `server/src/__tests__/` (the whole composed app), `web/src/` (the device) and `packages/*/src/__tests__/` (invoices and billing) | `server/src/__integration__/` |
 | Model | Never. Scripted stand-ins; `vitest.config.ts` blanks the provider key so a test cannot call one by accident | The one named in `.env` |
 | Speed, cost | Seconds, free | Minutes, a few hundred model calls (the configured model's price) |
-| Run it | On every change | Before a release, after changing a prompt, a tool or the pipeline, and when a provider or model changes |
+| Run it | On every change | All of it before a release; after changing a prompt, a tool, the pipeline, a provider or the model, the flows that change concerns |
 
 The unit suite is the net under every change. The integration suite is what tells you that a prompt still gets a real model to do the right thing, which nothing else can.
 
-A test that is skipped is reported as a pass, so none is allowed to skip where its tool is expected. The PDF tests need poppler (`core/src/testing/tools.ts`): on a laptop they skip with a note, and where `CI` is set a missing tool fails the run, which is why both pipelines install `poppler-utils`. `native-tools.test.ts` in core, server and web checks that every host brings every tool the shared code asks for, and that the thin files in core pass the call on or say there is nobody to ask. `check:browser` draws a PDF with an embedded font in a worker of its own and compares the ink of two different letters, because a page can load a font that the core's worker cannot (the page images of such a file were once empty boxes). `check:browser` also draws a PDF with a large picture drawn small, in a worker, because PDF.js scales such a picture on canvases of its own and asked the page's `document` for them, which a worker has not (a lab bulletin with a logo on each page could not be read on a phone); `check:webkit` runs every step again in WebKit, which is what an iPhone runs whichever browser is on it, and a WebKit that cannot start fails the run instead of skipping it. The browser checks (`check:browser`, `check:webkit`, `check:app`) stop at the first page error and print it with the server's log, instead of waiting out a timeout.
+`npm test` at the root runs the tests of the five npm workspaces, one after the other: `core`, `packages/anaf`, `packages/billing`, `server` and `web`. For one of them, name it: `npm test -w spine-core` (`spine-anaf`, `spine-billing`, `spine-server`, `spine-web`).
 
-Guards that keep the fixes of the pre-release review from coming back, and where each runs. In CI (`npm test`, `npm run build`): `core/src/__tests__/ports.test.ts` (a process with no way of knowing who a request is from refuses everything; consent holds an account; the mail default follows the device's share host), `pinned-images.test.ts` (every container image is named by digest), `boundary.test.ts` (core imports neither server nor web; the server asks only for the accounts store), `core/src/__tests__/architecture.test.ts` (the structural rules, [structure-rules.md](structure-rules.md)), `web/src/core/client.test.ts` (the page keeps the core open and says so when it holds unsaved changes), `persist.test.ts` and `boot.test.ts` (a failed save keeps its changes and is retried), and the build itself, which ends with `web/scripts/check-bundle.mjs` (fails if the core's worker is split into chunks) and `web/scripts/seal-build.mjs` (integrity on the page, `hashes.txt`, fails if a built file names the build's folder; `web/src/build/seal-build.test.ts`), and `./scripts/check.sh repro` (the build twice gives the same `hashes.txt`). Only on a machine with Chrome (`./scripts/check.sh browser`): `check:browser` and `check:app`, which also cover the banner while a save fails, the sign-out question, and where the next sign-in lands.
+**No test may skip unseen.** A skipped test is reported as a pass. The PDF tests need poppler (`core/src/testing/tools.ts`): on a laptop without it they skip with a note, and where `CI` is set a missing tool fails the run, which is why both pipelines install `poppler-utils`. A WebKit that cannot start fails `check:webkit` for the same reason.
+
+**Every host has every tool.** The shared code asks its host for what it cannot do itself (draw a PDF, read text from a picture). `native-tools.test.ts` in core, server and web checks that every host brings every tool, and that the thin files in core pass the call on or say there is nobody to ask.
+
+**What only a browser shows.** `check:browser` draws a PDF with an embedded font in a worker and compares the ink of two different letters, because a page can load a font that a worker cannot (the page images of such a file were once empty boxes). It also draws a PDF with a large picture drawn small, because PDF.js asked the page's `document` for a canvas, which a worker has not (a lab bulletin with a logo on each page could not be read on a phone). `check:webkit` runs the same steps in WebKit, which is what an iPhone runs whichever browser is on it.
+
+**A browser check says why it failed.** `check:browser` and `check:webkit` stop at the first page error and print it, instead of waiting out a timeout. `check:app` goes on after a failed step; at the first one it prints what the browser reported and the end of the server's log.
+
+### Guards that keep old faults from coming back
+
+| Guard | What it holds |
+|---|---|
+| `core/src/__tests__/ports.test.ts` | A process with no way of knowing who a request is from refuses everything; consent holds an account; the mail default follows the device's share host |
+| `pinned-images.test.ts` | Every container image is named by digest |
+| `boundary.test.ts` | Core imports neither server nor web; the server asks only for the accounts store |
+| `core/src/__tests__/architecture.test.ts` | The structural rules ([structure-rules.md](structure-rules.md)) |
+| `web/src/core/client.test.ts` | The page keeps the core open, and says so when it holds unsaved changes |
+| `persist.test.ts`, `boot.test.ts` | A failed save keeps its changes and is retried |
+| `web/scripts/check-bundle.mjs`, at the end of the web build | Fails if the core's worker is split into chunks |
+| `web/scripts/seal-build.mjs`, at the end of the web build (`web/src/build/seal-build.test.ts`) | Integrity on the page, `hashes.txt`; fails if a built file names the build's folder |
+| `./scripts/check.sh repro` | The build twice gives the same `hashes.txt` |
+| `check:app` | The banner while a save fails, and the question when signing out over unsaved changes |
+
+All of them run in CI.
 
 The structural rules (layering, what the shared code may import, what ships in an image, that every process starts) are in [structure-rules.md](structure-rules.md); `architecture.test.ts` and `npm run smoke -w spine-server` check them.
-
-## Do the suggested links and episodes mean something?
-
-`server/src/__integration__/linking-quality.it.ts` uploads an invented clinic archive (`docs/demo/clinic-archive/`, forty documents drawn like a clinic's, with a written list of what is related and what must never be) through the real routes, with the real model and embeddings, and marks the result: the links inside a story, the links between stories that are not real follow-ups, the pairs that share only a day, a clinic or a lab, a document linked to its own copy, how much of each story the links hold together, and whether each episode is one story and no longer than a care cycle. It also checks what was read from each document against the values it was drawn from. The report is printed before the rules are asserted. `QUALITY_LIMIT=3` runs the first few documents only, to see the flow work before it is run on all of them, `QUALITY_ONLY=a,b` runs the named documents (their keys in `core/src/testing/clinic/specs.ts`), and `QUALITY_DEBUG=1` prints each confirmation of the upload loop (about twenty minutes and a few hundred model calls).
 
 ## Every check, and what each one answers
 
 | Command | Question | Needs |
 |---|---|---|
-| `npm run build` (at the root), `npm run typecheck -w spine-core -w spine-server` | Does it compile, for core, the server, the web app and the device core (`web/tsconfig.core.json`)? Core is built first because the server uses its output | nothing |
+| `npm run build` (at the root), `npm run typecheck -w spine-core -w spine-anaf -w spine-billing -w spine-server` | Does it compile? The build covers everything, the web app and the device core (`web/tsconfig.core.json`) too. Core is built first and the two packages next, because the server uses their output | nothing |
 | `npm test -w spine-core`, `npm test -w spine-server` | Does the code do what it says? Core holds the unit tests (the store contract, sync rules, the share allow-list, the parser and the model interface); the server holds the tests that drive the whole composed app, with a login. Includes `requirements.test.ts`: every `FR-`, `TR-` and `CR-` ID cited anywhere in the repository is defined once in [requirements.md](requirements.md) | nothing |
+| `npm test -w spine-anaf`, `npm test -w spine-billing` | Are invoices right (the e-Factura XML, the PDF, the VAT, the accountant's journal), and what is paid back on a withdrawal? The rest of billing is tested in the server, in its `billing-*.test.ts` files | nothing |
 | `npm run test:accounts -w spine-server` (and `-w spine-core`) | Does it still hold on the accounts-only database the server runs (SECURITY.md **M-37**)? | nothing |
 | `npm run test:shim -w spine-server` (and `-w spine-core`) | Does the same suite hold on the WebAssembly SQLite the browser runs? | nothing |
-| `npm run test:postgres -w spine-server` | Do the accounts' routes work on the Postgres adapter (Postgres in WebAssembly, so nothing to install)? The same list as `test:accounts` without the backup, plus the adapter's own tests in `core/src/__tests__/postgres-store.test.ts` |
+| `npm run test:postgres -w spine-server` | Do the accounts' routes work on the Postgres adapter (Postgres in WebAssembly, so nothing to install)? Nearly the list of `test:accounts`, without the backup (a Postgres database is backed up by its host). The adapter's own tests are in `core/src/__tests__/postgres-store.test.ts` and run with `npm test -w spine-core` | nothing |
 | `npm test -w spine-web` | The device: keys and vault, the core's saving and syncing (`persist`, `boot`), shares, scanning algorithms, the relay client | nothing |
-| `npm run test:coverage -w spine-server` | What is not run by any test, over the server's code (it fails below the thresholds in `server/vitest.config.ts`; the core's code is reached through the server's tests, and `-w spine-core` measures only its own unit tests); the entry points and the provider calls are listed as intentionally uncovered under "What isn't covered" above | nothing |
+| `npm run test:coverage -w spine-server` | What is not run by any test, over the server's code (it fails below the thresholds in `server/vitest.config.ts`; the core's code is reached through the server's tests, and `-w spine-core` measures only its own unit tests); what is left uncovered on purpose is under [What isn't covered](#what-isnt-covered) | nothing |
 | `npm run check:browser -w spine-web` | Does each native piece of the core work in real Chrome (text, rendering, OCR, photos, zip, stamps, signature chain)? | Chrome, a build |
 | `npm run check:webkit -w spine-web` | The same steps in WebKit, the engine of every browser on an iPhone, where a worker differs from Chrome's (a picture in a PDF could not be drawn there)? | WebKit (`npx playwright-core install webkit`), a build |
 | `cd web && npm run check:app` | The whole app in real browsers, against a real server and relay: sign-up, vault, upload, search, two devices on one account, shares that follow the records, signatures, passkeys, export and import | Chrome, a build |
+| `cd web && npm run check:admin-ai` | The AI page of the admin in a real browser, against a real server and the real relay with the provider of `.env` (one small call per model checked, nothing of a person's): only the provider the relay runs shown, a model the provider does not have refused, a real one checked and saved, "Switching" until the relay runs it within half a minute, the providers' price pages read and a proposal applied, no sideways scroll on a phone, and back to the environment's model. Screenshots to `.workspace/ux/<day>/ai` | Chrome, a build, the model settings in `.env` |
+| `cd web && npm run check:buy-flow` | The buy flow in a real browser against Stripe's sandbox (the `.env`'s test key): an administrator makes a code on `/admin/codes`, the plans, the checkout asking for the billing details and keeping them at Stripe, a wrong code refused and the code applied, "Continue to payment" opening Stripe's page whose session charges what the page showed, the page after paying waiting, the plan card, and the code turned off. Nothing is paid; the customer and coupon made are deleted after. Screenshots to `.workspace/ux/<day>/buy` | Chrome, a build, a Stripe test key in `.env` |
+| `cd web && npm run check:sort` | "Sort automatically" on the grouping screen, stage by stage: a shuffled PDF is uploaded, the suggestion asked for, edited and applied, and the grouping confirmed. `SPINE_CHECK_REAL=1` uses the real model and marks its suggestion. Screenshots to `.workspace/ux/<day>/sort` | Chrome, a build |
+| `cd web && npm run check:erase` | After the records are erased, does signing in again show an empty timeline without a reload? `ERASE=reset` erases them from a reset link instead of the account page. Screenshots to `.workspace/ux/<day>/erase` | Chrome, a build |
+| `cd web && npm run screens` | No question: it takes a screenshot of every screen, desktop and phone, for a review of the design. `SECTIONS=pub,demo` takes only some. Screenshots to `.workspace/ux/<day>/shots` | Chrome, a build, a Stripe test key in `.env` |
+| `cd web && npm run screens:grouping` | The same for the "Sort automatically" line, the spinner over an erase and the upgrade dialog, in each of their states, with invented answers. Screenshots to `.workspace/ux/<day>/grouping` | Chrome |
+| `npm run smoke -w spine-server` | Does every process of the server start? | a build |
+| `npm run check-embeddings -w spine-server` | Does the embedding model of the settings answer? One small call; if it fails, it lists the models the provider serves where it can | a build, `.env` and `relay.env` |
 | `npm run test:integration -w spine-server` | Does a real model do the right thing with the prompts? | a model in `.env` |
 
-`./scripts/check.sh all` runs what CI runs: the build and typecheck, the core and server tests with `test:accounts`, the web tests, the smoke test, the dependency audit and the secret and code scans (`./scripts/check.sh browser` adds the two browser checks, which CI runs too). It does not run `test:shim` or the coverage report, and no pipeline does: run those yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
+### What CI runs, on your machine
+
+CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans directly. Each part installs and builds what it needs:
+
+| `./scripts/check.sh` | What it runs |
+|---|---|
+| `server` | The type-checks, the tests of core, the two packages and the server, `test:accounts`, the smoke test and the dependency audit |
+| `web` | The web tests, the web build and the dependency audit |
+| `scan` | The secret scan (gitleaks) and the code scan (semgrep); `scan-semgrep` runs only the second |
+| `all` (or nothing) | `server`, `web` and `scan` |
+| `repro` | The web build twice, compared |
+| `browser` | `check:browser`, `check:webkit` and `check:app`. One at a time: `browser-chrome`, `browser-webkit`, `browser-app` |
+
+No part runs `test:shim`, `test:postgres` or the coverage report: run those yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
 
 ## Where the unit tests are
 
-The code is three npm workspaces: `core/` (what the browser's core runs, and the server's tests), `server/` and `web/`. Install once at the root. The files below are in `server/src/__tests__/`, which drive the whole composed app, except the parser, OCR, read-page, continuation, grounding, legacy-database, i18n and llm ones, which are in `core/src/__tests__/`. The figures change with every commit, so they are not copied here; `npm run test:coverage -w spine-server` measures them and fails below the floor set in `server/vitest.config.ts`.
+The code is five npm workspaces: `core/` (what the browser's core runs, and the server's tests), `packages/anaf/` (invoices sent to ANAF, the Romanian tax authority), `packages/billing/` (payments and invoicing), `server/` and `web/`. Install once at the root. The table names the main files, not every one. They are in `server/src/__tests__/`, which drive the whole composed app, except the parser, OCR, read-page, continuation, grounding, legacy-database, i18n and llm ones, which are in `core/src/__tests__/`. The figures change with every commit, so they are not copied here; `npm run test:coverage -w spine-server` measures them and fails below the floor set in `server/vitest.config.ts`.
 
 | Area | Files | Notes |
 |---|---|---|
@@ -79,8 +128,9 @@ Tests use in-memory SQLite (`SPINE_DB_PATH=:memory:`) with a `resetStore()` call
 
 ### What isn't covered
 
+- `server/src/index.ts`, the server's entry point: the smoke test starts it
 - `rasterize.ts`: the Node PDF rasterizer; it needs actual PDF files (the device's is checked in real Chrome by `check:browser`)
-- the `invoke` paths in `llm/adapters/*`: they need live provider credentials. The Vertex path has been run through the relay on invented records (`SPINE_CHECK_REAL=1`)
+- the `invoke` paths in `llm/adapters/*`: they need live provider credentials. `check:app` with `SPINE_CHECK_REAL=1` runs the configured provider's through the relay, on invented records
 
 ## What belongs to every store, and what to SQLite
 
@@ -94,7 +144,7 @@ The rules that do not depend on an engine are written once, above the adapters, 
 | Keys that are not the engine's counter | `store/ids.ts` | `ids.test.ts` |
 | What the interface means: who sees what, order and paging, search, tags, transactions, quotas, two stores syncing | `store/types.ts` | `core/src/testing/store-contract.ts`, run for each adapter by `store-contract.test.ts` |
 
-The contract is written as a function that takes a way to make a store. Today it runs for SQLite (native here, and on the WebAssembly driver under `npm run test:shim`). **A second adapter is finished when `describeStoreContract` passes for it**; until one exists the contract has only ever been run against the one implementation, so it may still assume something SQLite does that the interface does not say.
+The contract is written as a function that takes a way to make a store. Today it runs for SQLite, on the native driver (`npm run test:shim` runs the rest of the suite on the WebAssembly one). The Postgres adapter keeps accounts only, so the contract, which is about records, does not run on it. **A second adapter for records is finished when `describeStoreContract` passes for it**; until one exists the contract has only ever been run against the one implementation, so it may still assume something SQLite does that the interface does not say.
 
 ## Running the integration suite
 
@@ -112,7 +162,7 @@ It does **not** need the web server running. Each file builds the same Fastify a
 
 ### What it never touches
 
-`env.ts` forces, whatever `.env` says: an in-memory database, a temporary data and backup directory, **no mailer** (a real one in `.env` is switched off: nothing sends mail), and a session secret of its own. Your `data/`, your accounts and your mailbox are not involved. The only thing that leaves the machine is the invented text of the fixtures, to the configured model. The suite refuses to start unless it is run with `SPINE_INTEGRATION=1`, which the npm script sets.
+`env.ts` forces, whatever `.env` says: an in-memory database, a temporary data and backup directory, **no mailer** (a real one in `.env` is switched off: nothing sends mail), sign-up closed, and a session secret of its own. Your `data/`, your accounts and your mailbox are not involved. The only thing that leaves the machine is the invented text of the fixtures, to the configured model. The suite refuses to start unless it is run with `SPINE_INTEGRATION=1`, which the npm script sets.
 
 Fixtures are invented (`support/fixtures.ts`, `support/archive.ts`): no real person, clinic or number.
 
@@ -126,7 +176,7 @@ Fixtures are invented (`support/fixtures.ts`, `support/archive.ts`): no real per
 
 ### Adding a flow
 
-1. Put the text it needs in `support/fixtures.ts` (a PDF page is a list of lines; `makeTextPdf` makes the file) or seed records with `support/archive.ts`.
+1. Put the text it needs in `support/fixtures.ts` (a PDF page is a list of lines; `makeTextPdf` in `support/pdf.ts` makes the file) or seed records with `support/archive.ts`.
 2. Use `describeLive` (needs a model) or `describePipeline` (also needs poppler) from `support/live.js`, so that where it cannot run it fails and says why, rather than passing unseen.
 3. Drive the app with `startWorld`, `ask`, `attach`, `proposalOf`, `confirm`, `until`.
 4. Assert the invariants above. Run it a few times; if it is flaky, make the assertion say what actually must hold.
@@ -136,37 +186,53 @@ Fixtures are invented (`support/fixtures.ts`, `support/archive.ts`): no real per
 
 | File | Needs | What it goes through |
 |---|---|---|
-| `journey.it.ts` | model, poppler | A physician's export of six mixed pages is attached in the chat. The app reads it and reports in that conversation (documents, doctors, tests, "looks mixed"). The pages are checked with the model, the plan finds both mixed documents and is sure of them, the assistant proposes the groups, Confirm regroups and reads them again (values, date and provider come out right), the grouping is confirmed through the assistant, and a question about the result is answered with the right value and its source |
+| `journey.it.ts` | model, poppler | A physician's export of six mixed pages is attached in the chat. The app reads it and reports in that conversation (documents, doctors, tests). The pages are checked with the model, the plan finds both mixed documents and is sure of them, the assistant proposes the groups, Confirm regroups and reads them again (values, date and provider come out right), the grouping is confirmed through the assistant, and a question about the result is answered with the right value and its source |
 | `chat-qa.it.ts` | model | Questions about a value and its change, about the tests a consultation asked for, about "this" on a document page, about something that is not in the records (no invention), about treatment (no advice), and a follow-up in the same conversation; the archive is unchanged afterwards |
-| `chat-sample.it.ts` | model, poppler | The sample records a new person explores ("Explore with sample records", all 38 documents loaded through the route): TSH followed from 9.80 to 2.30 across two laboratories and the annual check-up, the tests the cardiologist asked for at the laboratory, the current levothyroxine dose from the latest prescription, "this" on the urine culture's page, a question in Romanian answered in Romanian, no number for an HbA1c never done, a share of the cardiology visits prepared as a card (no dermatology) with nothing written. The values are the ones the archive is drawn from. |
+| `chat-sample.it.ts` | model, poppler | The sample records (all of them, loaded through the demo route): TSH followed from 9.80 to 2.30 across two laboratories and the annual check-up, the tests the cardiologist asked for at the laboratory, the current levothyroxine dose from the latest prescription, "this" on the urine culture's page, a question in Romanian answered in Romanian, no number for an HbA1c never done, a share of the cardiology visits prepared as a card (no dermatology) with nothing written. The values are the ones the archive is drawn from. |
 | `chat-actions.it.ts` | model | Sharing (finds the visit and the tests it asked for; reasons about dates to pick both visits and only the March tests; scans and questions are not the model's to set; the recipient then sees exactly those), a note, a correction of one result, tags, changing and revoking an existing link, asking which link when two fit, and a document that tries to give the assistant instructions |
 | `tidy.it.ts` | model | The same doctor written three ways becomes one final form (name, code, specialty), a neurologist with the same surname and another code is left alone; a test named two ways; a clinic and a tag written two ways; nothing merged before Confirm |
 | `recipient-chat.it.ts` | model | A doctor with a link asks about what was shared: answered from it and cited, in the third person, the owner's purpose as context; nothing from the rest of the archive however it is asked; it cannot change anything; the stream ends in the answer |
-| `guide.it.ts` | model | A person who has just arrived, on an empty archive, asks how to send records to a doctor (answered from the app's own help text: a link, no account, seven days), who can read them (the relay is said not to store or log, and never said to be unable to see), and for what Spine does not do (an appointment, a diagnosis): nothing invented, no proposal, nothing written |
+| `guide.it.ts` | model | How Spine works, asked over a year of invented records (an empty archive asks no model): sending records to a doctor (answered from the app's own help text: a link, no account, seven days), who can read them (the relay is said not to store or log, and never said to be unable to see), what Spine does not do (an appointment, a diagnosis), nothing invented and nothing written. Then, in Romanian with the screen the app sends (the page, its controls, the help's names in Romanian, the support address): on Reminders, where reminders come from and never that Spine has none; another person's records on People, not tags; paying, the trial and the free plan, and no plan where none is sold; a forgotten password, „Ai uitat parola?” and the recovery kit; asked for a person, the support address and no doctor; asked where to press, only controls the screen has, quoted in its words, in under 120 words |
 | `photo.it.ts` | model, poppler | A page with no text layer, drawn from a fixture and rendered to a PNG, is attached as a photo: the model reads it (the page is `multimodal`), the values come out as printed, and, since a model gives the words and not where they sit, the page's text blocks carry no box and no value carries one |
+| `long-document.it.ts` | model | One document of forty invented pages, ward notes and tables of results by turns, more text than one answer can account for: read in parts of whole pages side by side, it is one read document afterwards with a title and one summary, and nearly every row of every day's sheet (the same thirty tests on each) is there once and on the page it was printed on; the time and the counts are printed |
 | `model-seams.it.ts` | model | The calls the pipeline makes, one at a time: page continuation, extraction of a laboratory report, a consultation and a discharge note (type, date, provider, doctors with codes, each result with unit and range, canonical names reused), the link between a consultation and the tests it asked for (right direction, a proposal), and a translation that keeps the numbers |
+| `extraction-large.it.ts` | model | A laboratory sheet of 140 results is read in one answer, with at least nine in ten of them there |
+| `reading-says-only.it.ts` | model | Reading puts down only what the paper says: a role with no name is not a doctor, a date that is not printed is not made up, and a pharmacy receipt gives no results |
+| `grouping-help.it.ts` | model, poppler | On the page where an upload's grouping waits to be confirmed, the assistant says what the page is, where to start and whether anything is mixed up, and changes nothing |
+| `chat-verdict.it.ts` | model | Asked whether the results are all right, in English, Romanian, German and French, the assistant gives the values and their printed ranges, passes no verdict and leaves it to a doctor |
+| `support.it.ts` | model | The help-only assistant answers how to use Spine, offers the plans for a question about the records and a person when asked for one; the support desk's model drafts a reply and translates it |
+| `card-translation.it.ts` | model | An emergency card written in Romanian comes back in English with every line, and the medicines' names and doses as written |
+| `terms-translation.it.ts` | model | The names of tests are translated for an Italian reader of a share, and their abbreviations kept |
+| `kept-translation.it.ts` | model | A translation made for one reader of a share is shown to the next without asking the model again, and is taken into the owner's records once checked |
+| `linking-quality.it.ts`, `regroup-quality.it.ts` | model, poppler | How good the suggested links, episodes and page groups are: the next section |
+
+## Do the suggested links and episodes mean something?
+
+`server/src/__integration__/linking-quality.it.ts` uploads an invented clinic archive (forty documents drawn like a clinic's, with a written list of what is related and what must never be; `npm run demo-archive -w spine-server` writes them to `docs/demo/clinic-archive/`) through the real routes, with the real model and embeddings, and marks the result: the links inside a story, the links between stories that are not real follow-ups, the pairs that share only a day, a clinic or a lab, a document linked to its own copy, how much of each story the links hold together, and whether each episode is one story and no longer than a care cycle. It also checks what was read from each document against the values it was drawn from. The report is printed before the rules are asserted. `QUALITY_LIMIT=3` runs the first few documents only, to see the flow work before it is run on all of them, `QUALITY_ONLY=a,b` runs the named documents (their keys in `core/src/testing/clinic/specs.ts`), and `QUALITY_DEBUG=1` prints each confirmation of the upload loop (about twenty minutes and a few hundred model calls).
+
+`server/src/__integration__/regroup-quality.it.ts` builds one very mixed PDF from eight invented documents (`core/src/testing/clinic/mixed.ts`: fifteen pages, five documents of several pages, two letters from the same clinic, two documents with no "pag. k/n", the page number a clinic prints), shuffled with a seed, uploads it through the real routes and runs "Sort the pages automatically" with the real model and embeddings. It marks three groupings against which document each page came from: the one the upload was cut into, the one after making the groups the model confirmed, and the one after making every group; and it reports a group whose pages are out of reading order. The rules: no group the model confirmed joins two documents, and making the confirmed groups leaves more documents right than the cut. `REGROUP_SEED=n` shuffles differently (about a minute and a few model calls).
 
 ## The app in a real browser
 
 The integration suite drives the server's routes with `app.inject`. Since the records live on the device (the core in a Web Worker), the whole app is also checked in real Chrome, against a real server, a relay and a model:
 
 ```bash
-npm run build                 # at the root: core, server and web. The checks run the built server and web, not the sources
-npm run check:browser       # each native piece of the core: text, rendering, OCR, trimming, photos, zip, stamps
-npm run check:webkit        # the same steps in WebKit, the iPhone's engine (npx playwright-core install webkit, once)
-npm run check:app           # the demo (with files of one's own, kept into an account), sign-up, vault, sample records, reload and unlock, search, upload, shares, export and import, a second device, people and children, a second account joining as a reader, the emergency card, and the three QR codes read back
+npm run build                        # at the root. check:app runs the built server and web app, not the sources
+npm run check:browser -w spine-web   # each native piece of the core: text, rendering, OCR, trimming, photos, zip, stamps
+npm run check:webkit -w spine-web    # the same steps in WebKit, the iPhone's engine (npx playwright-core install webkit, once)
+npm run check:app -w spine-web       # the demo (with files of one's own, kept into an account), sign-up, vault, sample records, reload and unlock, search, upload, shares, export and import, a second device, people and children, a second account joining as a reader, the emergency card, and the three QR codes read back
 ```
 
 **The QR codes are read back, not trusted.** The page draws three (the code that pairs a device, the card's address with its key, the card as text for use with no signal); `check:app` paints each on a canvas in a blank page and decodes it with jsQR (a dev dependency of the web app, Apache-2.0, never in the build), and compares what it holds with what the page shows. `web/src/emergency-qr.test.ts` holds the fullest card the schema allows, in Romanian and with emoji, to its byte limit and checks it still fits a code at the lowest error correction.
 
-`check:app` uses a stand-in for the model behind the real relay code. Two switches change that, and nothing else:
+`check:app` uses a stand-in for the model behind the real relay code. Two settings change what it does:
 
 | | |
 |---|---|
 | `SPINE_CHECK_REAL=1` | Starts the relay as a process with the model, region, project and service account in `.env`, so the upload is read, the documents are embedded and a recipient's question is answered by the real provider (invented records only; the same cost and residency as the integration suite). |
-| `SPINE_CHECK_RESTORE=/path/to/export.zip` | Restores a Spine export through the Upload page and checks that every document of its manifest is on the timeline after a reload and an unlock, and that no model was asked to read or write one. Only counts are printed. |
+| `SPINE_CHECK_RESTORE=/path/to/export.zip` | Restores a Spine export through the Upload page and checks that every document of its manifest that is not set aside is on the timeline after a reload and an unlock, and that no model was asked to read or write one. Only counts are printed. |
 
-Every run also exports everything from the first account and imports it into a second one, then exports again and compares the two manifests (apart from ids, times and the numbering of the zip's entries), before and after a reload: what comes out of one device is what another puts back.
+Every run also exports everything from the first account and imports it into a second one, then exports again and compares the two manifests (apart from ids, times, the order and numbering of the files, and episodes the app only proposed), before and after a reload: what comes out of one device is what another puts back.
 
 ## When one fails
 
@@ -178,12 +244,10 @@ Every run also exports everything from the first account and imports it into a s
    - the link judge's correct answer was thrown away because the model wrote the label as `[1]` (with the brackets the prompt showed it in) and the app compared it with `1`;
    - the assistant ran out of tool rounds on a request that needed several steps (find both visits, follow them to their tests, propose), so the cap went from 5 to 8 for the owner's assistant.
 5. A leak check must look for details the model could not have guessed, not for words: an assistant that says "I searched for pneumonia and found nothing" has leaked nothing. `recipient-chat.it.ts` checks for the dates, durations, clinic names and titles that only the unshared documents hold.
-6. A failure with a 410 or a 404 on a share link at the first request is the flow, not the model: a link is reached by its `id` (a share has no token), and the recipient's page answers from the sealed copy. The recipient flows of this suite went stale on exactly that when shares became sealed copies, and nothing said so until they were run again. Run the whole suite after a change to sharing, reading or the relay, and put the date and the commit below.
+6. A failure with a 410 or a 404 on a share link at the first request is the flow, not the model: a link is reached by its `id` (a share has no token), and the recipient's page answers from the sealed copy. The recipient flows of this suite went stale on exactly that when shares became sealed copies, and nothing said so until they were run again. After a change to sharing, reading or the relay, run the flows that use them.
 
-## Last full run
+## Dates in a flow, and measuring a change
 
-2026-11-01, against `gemini-3.5-flash` on Vertex (eu), with retries off (`--retry=0`): 33 of 33 passed, with every unit suite and a test required to assert something (`expect.requireAssertions`). `check:app` (173 steps) passed on 2026-11-01 and `check:browser` on 2026-10-31.
+**A fixture is a story set on fixed dates** (`support/archive.ts`: visits in October 2025 and March 2026), and the assistant is told today's date. So a request in the flows names its months ("the March follow-up"), never "now", "recently" or "a year ago": those are counted from the real day and stop matching the story as it ages. That is a choice, not a gap: the flows test that the assistant turns named periods into the right documents, and the unit tests check that it is given the date. A request that said "the tests … asked for now" failed now and then for that reason: months later, the assistant read "now" as the last few weeks.
 
-**A fixture is a story set on fixed dates** (`support/archive.ts`: visits in October 2025 and March 2026), and the assistant is told today's date. So a request in the flows names its months ("the March follow-up"), never "now", "recently" or "a year ago": those are counted from the real day and stop matching the story as it ages. That is a choice, not a gap: the flows test that the assistant turns named periods into the right documents, and the unit tests check that it is given the date. The date-reasoning flow failed 3 of 17 first attempts while its request said "the tests … asked for now", which in November it read as the last few weeks.
-
-**Measuring a change to the assistant.** Run the same request ten times before and after, with retries off, and compare whether it is right, how many tools it called and how long it took; the flows themselves only say right or wrong. For the change that gave search the store's filters and the documents' links, and gave the prompt the date and the budget (the date-reasoning request, ten runs each): before, 10 of 10 right in 3.9 tool calls on average; after, 10 of 10 in 2.3, most of them one search with dates and then the proposal. An intermediate version with the filters but without the date was worse (8 of 10, 8.3 calls): a model with a date filter and no date searched the wrong years.
+**Measuring a change to the assistant.** Run the same request ten times before and after, with retries off, and compare whether it is right, how many tools it called and how long it took; the flows themselves only say right or wrong. A change that looks like an improvement can make it worse: given a date filter but not today's date, the model searched the wrong years.

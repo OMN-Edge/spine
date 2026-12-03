@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hashTarget, scrollFor } from './scroll-to-hash';
+import { hashTarget, reveal, scrollFor } from './scroll-to-hash';
 
 describe('a link to a section of a page', () => {
   it('names the section by the fragment, decoded', () => {
@@ -24,5 +24,24 @@ describe('where the screen is after a link', () => {
     expect(scrollFor('#shared', 'PUSH')).toEqual({ to: 'section', id: 'shared' });
     expect(scrollFor('#shared', 'POP')).toEqual({ to: 'section', id: 'shared' });
     expect(scrollFor('', 'POP')).toEqual({ to: 'stay' });
+  });
+});
+
+describe('a link to a part of a page that is folded', () => {
+  const part = (tagName: string) => {
+    const el = { tagName, open: false, shown: 0, scrollIntoView() { el.shown += 1; } };
+    return el;
+  };
+
+  it('opens the part, so the link shows what it names, and puts it on the screen', () => {
+    const fold = part('DETAILS');
+    reveal(fold);
+    expect(fold).toMatchObject({ open: true, shown: 1 });
+  });
+
+  it('only puts a section on the screen', () => {
+    const section = part('SECTION');
+    reveal(section);
+    expect(section).toMatchObject({ open: false, shown: 1 });
   });
 });

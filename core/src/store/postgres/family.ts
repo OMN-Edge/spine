@@ -12,7 +12,7 @@ export function familyRepository(q: Query, begin: Begin): FamilyRepository {
       return r ? { organizer_id: r.organizer_id as string, joined_at: r.joined_at as string } : null;
     },
     async members(organizerId) {
-      return many<{ id: string; email: string; joined_at: string }>(q, 'SELECT m.member_id AS id, u.email AS email, m.joined_at AS joined_at FROM family_members m JOIN users u ON u.id = m.member_id WHERE m.organizer_id = $1 ORDER BY m.joined_at, m.member_id', [owner(organizerId)]);
+      return many<{ id: string; email: string; name: string | null; joined_at: string }>(q, 'SELECT m.member_id AS id, u.email AS email, u.display_name AS name, m.joined_at AS joined_at FROM family_members m JOIN users u ON u.id = m.member_id WHERE m.organizer_id = $1 ORDER BY m.joined_at, m.member_id', [owner(organizerId)]);
     },
     async profilesHeld(organizerId) {
       const r = await one<{ n: number }>(q, `SELECT COUNT(*) AS n FROM vault_objects WHERE kind = 'profile' AND deleted = 0 AND (user_id = $1 OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = $1))`, [owner(organizerId)]);

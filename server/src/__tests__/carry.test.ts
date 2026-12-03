@@ -75,7 +75,7 @@ describe('the pages kept from month to month', () => {
   });
 
   it('tells the account page its own totals and no one else’s', async () => {
-    Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test', SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding' });
+    Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test' });
     const mine = await premium();
     const other = await premium();
     await store().usage.aiAdd(mine.id, 'total:pages', 412);
@@ -100,7 +100,7 @@ describe('the pages kept from month to month', () => {
   });
 
   it('shows the account page the import of a yearly plan and none for a monthly one', async () => {
-    Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test', SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding' });
+    Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test' });
     const monthly = await createTestUser(`carry-${++n}-view-monthly@spine.test`, { createdAt: LONG_AGO });
     await store().billing.put({ user_id: monthly.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
     const yearly = await premium();

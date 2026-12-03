@@ -55,7 +55,7 @@ describe('loadLlmConfig and loadParserConfig', () => {
     expect(llm.provider).toBe('anthropic');
     expect(llm.model).toBe('claude-haiku-4-5-20251001');
     // Extraction has room to list a lab panel's every value.
-    expect(llm.maxTokens).toEqual({ continuation: 1024, extraction: 16384, page: 16384 });
+    expect(llm.maxTokens).toEqual({ continuation: 1024, extraction: 65536, page: 32768 });
   });
 
   it('has one cap on request text, the context window, and takes it from the environment', () => {
@@ -134,9 +134,9 @@ describe('task specs', () => {
     const specs = buildTaskSpecs({ ...base, maxTokens: { continuation: 111, extraction: 222, page: 333 } });
     expect(specs.continuation.maxTokens).toBe(111);
     expect(specs.extraction.maxTokens).toBe(222);
-    // The simple tasks are told not to deliberate; extraction is left to the model.
+    // The simple tasks are told not to deliberate; extraction thinks a little, so a long answer keeps its room.
     expect(Object.fromEntries(Object.values(specs).map(s => [s.name, s.reasoning]))).toEqual({
-      continuation: 'none', extraction: 'default', page: 'none', pageThinking: 'default', stamps: 'none', translation: 'none', linking: 'none', grouping: 'none', chat: 'default', agent: 'default',
+      continuation: 'none', extraction: 'low', page: 'none', pageThinking: 'default', stamps: 'none', translation: 'none', titles: 'none', linking: 'none', grouping: 'none', summary: 'none', chat: 'default', agent: 'default', help: 'none', desk: 'none',
     });
   });
 

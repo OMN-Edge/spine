@@ -1,6 +1,7 @@
 import { loadBillingConfig } from '../billing/config.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from '../legal.js';
 import { currentOperator } from '../operator.js';
+import { operatorContact } from '../mail/layout.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -28,8 +29,9 @@ import { AUTH_VALUE, parseKdfParams, parseVaultKeys } from '../vault-keys.js';
 import { resetMessage, verifyResetProof } from '../reset-proof.js';
 import { removeAllObjects } from '../vault-files.js';
 import { checkSecondFactor, hasSecondFactor } from '../identity/index.js';
-import { mailAfter, securityChangeMail } from '../identity/index.js';
+import { mailAfter, recordsErasedMail, securityChangeMail } from '../identity/index.js';
 import { grantInvitation } from '../plans/invitations.js';
+import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { sendWelcome, stopLifecycleMail, userOfUnsubscribeToken } from '../lifecycle.js';
 
 /**
@@ -59,9 +61,14 @@ const DEFAULT_PER_ADDRESS: WindowLimit = { max: 3, windowMs: 60 * 60 * 1000 };
 const RESET_CODE_ATTEMPTS = 5;
 const RESET_CODE_WINDOW_MS = 10 * 60 * 1000;
 
-/** The answer for every request that names an address, whether or not it has an account. */
+/**
+ * The answer for every request that names an address, whether or not it has an account. Each answer here carries a `code` beside its English
+ * words: the page says its own sentence for a code, in the reader's language, and shows the server's words nowhere (the words are for the
+ * log, the command line and a client that is not the page).
+ */
 const GENERIC = {
   ok: true,
+  code: 'sent',
   message: 'If that address can receive mail, a link is on its way. Nothing after a few minutes? Request another.',
 };
 
@@ -69,10 +76,11 @@ const GENERIC = {
 const WAITING = {
   ok: true,
   pending: true,
+  code: 'waiting',
   message: 'Your account request is in. It can be used once the administrator has approved it.',
 };
 
-const INVALID_LINK = { error: 'this link is invalid or has expired' };
+const INVALID_LINK = { error: 'this link is invalid or has expired', code: 'invalid_link' };
 
 /** Where sign-ups come from that the loops and the channels of the marketing plan are meant to bring (a shared page, a card, an invitation, a post). A count a day, never a person: a link ends in `?ref=reddit`. */
 const SIGNUP_REFS = new Set(['share', 'card', 'invite', 'doctors', 'reddit', 'hn', 'producthunt', 'linkedin', 'diaspora', 'youtube', 'partner']);
@@ -85,6 +93,9 @@ async function countSignup(ref: unknown): Promise<void> {
     // a count is never worth a failed sign-up
   }
 }
+
+/** A stop link this server did not sign: cut short, or not one of ours. */
+const NOT_A_STOP_LINK = { error: 'this link is incomplete', code: 'invalid_link' } as const;
 
 export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOptions = {}) {
   const registration = opts.registration ?? loadRegistrationMode();
@@ -121,9 +132,17 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       });
   };
 
+  /** Whether this month's estimated AI cost, all accounts together, has reached `SPINE_AI_CEILING_EUR` (unset: never). One count is read, and only after the limits on sign-ups have passed. */
+  const aiCeilingReached = async (): Promise<boolean> => {
+    const limit = Number(process.env.SPINE_AI_CEILING_EUR);
+    if (!(limit > 0)) return false;
+    const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(new Date().toISOString().slice(0, 7)));
+    return spent / 1e6 >= limit;
+  };
+
   // What the sign-in page needs to know before anyone is signed in.
   app.get('/api/auth/options', async (_req, reply) => {
-    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator() });
+    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator(), contact: operatorContact() });
   });
 
   if (registration === 'open' || registration === 'approval') {
@@ -132,26 +151,28 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       { preHandler: [perSource, perAddress, mailCap, signupCap] },
       async (req, reply) => {
         const { email, password, consent_health_data: health, accept_terms: terms } = req.body ?? {};
+        // At the monthly ceiling on what the instance may spend on AI, new accounts wait: each comes with a trial, and a flood or a farm of sign-ups is what adds them (docs/open-registration.md).
+        if (registration === 'open' && (await aiCeilingReached())) return reply.status(503).send({ error: 'Spine is not taking new accounts just now. Please try again later.', code: 'signups_paused' });
         // With a vault the device sends the value it derived from the password, and the keys it made; the server never sees the password.
         const vault = req.body?.auth_value !== undefined || req.body?.keys !== undefined;
         const keys = vault ? parseVaultKeys(req.body?.keys) : null;
         if (vault && (!keys || typeof req.body?.auth_value !== 'string' || !AUTH_VALUE.test(req.body.auth_value))) {
-          return reply.status(400).send({ error: 'the keys are not in the expected form' });
+          return reply.status(400).send({ error: 'the keys are not in the expected form', code: 'invalid_keys' });
         }
         const address = typeof email === 'string' ? normaliseEmail(email) : '';
         if (!isPlausibleEmail(address)) {
-          return reply.status(400).send({ error: 'a valid email address is required' });
+          return reply.status(400).send({ error: 'a valid email address is required', code: 'invalid_email' });
         }
         // The language the page was in, so the first mail (the one that confirms the address) is written in it; anything else is left unset.
         const language = isSupportedLanguage(req.body?.language) ? req.body.language : null;
         // Two separate acts, each ticked by the person (GDPR Art. 9(2)(a) and Art. 7): consent to the use of health data is not
         // folded into accepting the terms, and an account is not made on a half answer.
         if (health !== true || terms !== true) {
-          return reply.status(400).send({ error: 'consent to the use of your health data and acceptance of the terms are both needed, and given separately' });
+          return reply.status(400).send({ error: 'consent to the use of your health data and acceptance of the terms are both needed, and given separately', code: 'consent_needed' });
         }
         // A vault's password is checked on the device, where it is typed; what arrives here is a derived value.
         const problem = vault ? null : checkPasswordPolicy(password, { email: address });
-        if (problem) return reply.status(400).send({ error: problem });
+        if (problem) return reply.status(400).send({ error: problem, code: 'password_policy' });
 
         const store = getAccountsStore();
         const waits = registration === 'approval';
@@ -213,21 +234,39 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       req.log.info({ userId }, 'email verified');
       // The welcome, with the first step; a mail that cannot be sent never fails the confirmation.
       await sendWelcome(store, userId).catch(err => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'the welcome could not be sent'));
-      return reply.send({ ok: true });
+      // Under `approval` the address is confirmed and the account still waits: the page must not say "sign in" to someone who cannot yet.
+      // Said only to whoever holds the link, which is the mailbox the account was asked for.
+      const waiting = (await store.users.findById(userId))?.approved === 0;
+      return reply.send(waiting ? { ok: true, waiting: true } : { ok: true });
     },
   );
 
   // The link in a reminder or a trial mail: stops those, and only those (account mail is not one of them). The token is the account and a signature only this
-  // server can make, so it works signed in or not, and the answer is the same for a stale one as for a good one.
+  // server can make, so it works signed in or not. One this server did not sign (a link cut short in a mail program) is refused, so the page never says the mails
+  // stopped when nothing was done; a signed one for an account that is gone is answered as a good one.
   app.post<{ Body: { token?: unknown } }>(
     '/api/mail/unsubscribe',
     { preHandler: [perSource] },
     async (req, reply) => {
       const userId = userOfUnsubscribeToken(req.body?.token);
-      if (userId) await stopLifecycleMail(getAccountsStore(), userId);
+      if (!userId) return reply.status(400).send(NOT_A_STOP_LINK);
+      await stopLifecycleMail(getAccountsStore(), userId);
       return reply.send({ ok: true });
     },
   );
+
+  // The same, from the mail program's own "unsubscribe" (RFC 8058: a POST of `List-Unsubscribe=One-Click`, which is all it sends). The token is in the path,
+  // so it reaches the request log; all it can do is stop these two mails for that account, which the account turns on again from its page. The body is not
+  // read: a form type is accepted here and nowhere else.
+  app.register(async scope => {
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 1024 }, (_req, _body, done) => done(null, {}));
+    scope.post<{ Params: { token: string } }>('/api/mail/unsubscribe/:token', { preHandler: [perSource] }, async (req, reply) => {
+      const userId = userOfUnsubscribeToken(req.params.token);
+      if (!userId) return reply.status(400).send(NOT_A_STOP_LINK);
+      await stopLifecycleMail(getAccountsStore(), userId);
+      return reply.send({ ok: true });
+    });
+  });
 
   app.post<{ Body: { email?: string } }>(
     '/api/auth/resend-verification',
@@ -250,7 +289,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
     async (req, reply) => {
       // Without a mailer there is nothing to send; the operator issues the link.
       if (!getMailer().enabled) {
-        return reply.status(404).send({ error: 'password recovery by email is not enabled' });
+        return reply.status(404).send({ error: 'password recovery by email is not enabled', code: 'recovery_off' });
       }
 
       const address = normaliseEmail(String(req.body?.email ?? ''));
@@ -309,16 +348,16 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       const vault = req.body?.auth_value !== undefined || req.body?.keys !== undefined;
       const keys = vault ? parseVaultKeys(req.body?.keys) : null;
       if (vault && (!keys || typeof req.body?.auth_value !== 'string' || !AUTH_VALUE.test(req.body.auth_value))) {
-        return reply.status(400).send({ error: 'the keys are not in the expected form' });
+        return reply.status(400).send({ error: 'the keys are not in the expected form', code: 'invalid_keys' });
       }
 
       // Checked before the token is spent, so a bad request does not use up the link.
       if (!vault) {
         const problem = checkPasswordPolicy(password);
-        if (problem) return reply.status(400).send({ error: problem });
+        if (problem) return reply.status(400).send({ error: problem, code: 'password_policy' });
         const owner = await store.users.peekToken(hashUserToken(token), 'reset', new Date().toISOString());
         // A password this server knows would sit beside keys it cannot open: an account with a vault is reset with a vault's keys.
-        if (owner && (await store.vault.getKeys(owner))) return reply.status(400).send({ error: 'this account has a vault: reset it from the page, with your recovery kit' });
+        if (owner && (await store.vault.getKeys(owner))) return reply.status(400).send({ error: 'this account has a vault: reset it from the page, with your recovery kit', code: 'recovery_proof_required' });
       }
 
       // Whose link it is, without spending it: what follows is checked first, so a refusal leaves it good for the owner.
@@ -380,8 +419,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       // Said to the address, so a reset the owner did not make is seen (S-38); what the reset did, never anything about the records.
       const owner = await store.users.findById(userId);
       if (owner) {
-        const what = keys && req.body?.erase === true ? 'resetByLinkErased' : 'resetByLink';
-        mailAfter(req, userId, securityChangeMail(owner, what, now), 'reset');
+        mailAfter(req, userId, keys && req.body?.erase === true ? recordsErasedMail(owner, 'resetByLink', now) : securityChangeMail(owner, 'resetByLink', now), 'reset');
       }
 
       req.log.info({ userId, erased: req.body?.erase === true }, 'password reset by link');

@@ -2,6 +2,7 @@ import type { FromWorker, Part, SaveState, ToWorker } from './protocol';
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 import { objectUrlCache } from './object-urls';
+import type { Gone } from './person-gone';
 
 /**
  * The page's side of the core: starts the worker, and answers `fetch`-shaped calls from it. `deviceFetch` is what the app's requests
@@ -224,11 +225,12 @@ export const PEOPLE_CHANGED = 'spine:people-changed';
 /** The person whose records were open is no longer this account's (taken over by them): the event's detail is their name. */
 export const PERSON_GONE = 'spine:person-gone';
 /** The name of the person last gone, until the notice is dismissed: the change of person remounts the page that shows it. */
-let gone: string | null = null;
+let gone: Gone | null = null;
 /** The last thing the core said it was doing while opening: where it stopped if it did not finish (`open-failure.ts`). */
 let lastStep = '';
 export const coreStep = (): string => lastStep;
-export const personGone = (): string | null => gone;
+export type { Gone };
+export const personGone = (): Gone | null => gone;
 export const dismissPersonGone = (): void => { gone = null; };
 
 /** Which person's records this browser opened last, per account (an opaque id, not a secret). Best effort: the first person is opened where there is none. */
@@ -246,7 +248,7 @@ export class UnsavedChangesError extends Error {
 }
 
 /** A person whose records the account may open: its own, a child's, or one another account let it into. */
-export interface Person { id: string; name: string; kind?: 'child'; born?: string; shared?: { owner: string; role: 'guardian' | 'viewer' | 'self' } }
+export interface Person { id: string; name: string; kind?: 'child'; born?: string; /** The account holder's own person ("Me"). */ self?: true; shared?: { owner: string; /** The keeper's name, where their account has one (the address otherwise names them). */ ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
 
 /** The owner's core: their vault, opened with the master key. */
 export const device = new CoreWorker();
@@ -260,7 +262,7 @@ export const deviceFetch = (url: string, init?: RequestInit) => device.fetch(url
  * ciphertext and metadata). What a recipient reads of a share (`/api/share/<id>/...`) is answered by the reader's core; every other
  * `/api` call is the owner's core.
  */
-const SERVER_SIDE = /^\/(api\/(auth|account|admin|legal|mail|vault|shared|enrol|delegations|delegated|relay|demo-relay)\/|api\/(billing|pricing|family|reminder-dates|waitlist|delegations|trust-anchors)(\/|\?|$)|share\/)/;
+const SERVER_SIDE = /^\/(api\/(auth|account|admin|legal|mail|vault|shared|enrol|delegations|delegated|relay|demo-relay|support|desk)\/|api\/(billing|pricing|family|reminder-dates|waitlist|delegations|trust-anchors)(\/|\?|$)|share\/)/;
 
 /** Whether a request goes to the server rather than to one of the cores. Every route the server registers must (`routing.test.ts`). */
 export const goesToServer = (url: string): boolean => SERVER_SIDE.test(url) || !url.startsWith('/api/');

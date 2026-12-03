@@ -32,8 +32,8 @@ export default function LegalText({ markdown }: { markdown: string }) {
         if (heading && lines.length === 1) {
           const level = heading[1].length;
           return level === 1
-            ? <h1 key={i} className="text-2xl font-semibold text-gray-900">{heading[2]}</h1>
-            : <h2 key={i} className="text-base font-semibold text-gray-900 pt-2">{heading[2]}</h2>;
+            ? <h1 key={i} className="font-display text-3xl font-normal leading-tight text-gray-900">{heading[2]}</h1>
+            : <h2 key={i} className="pt-3 font-display text-xl font-normal text-gray-900">{heading[2]}</h2>;
         }
         if (lines.every(l => l.startsWith('- '))) {
           return <ul key={i} className="list-disc pl-5 space-y-1">{lines.map((l, n) => <li key={n}>{inline(l.slice(2))}</li>)}</ul>;

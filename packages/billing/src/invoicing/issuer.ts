@@ -1,7 +1,7 @@
 /**
  * An invoice issuer, as far as Spine uses one: the
  * operator issues the invoice and sends it to ANAF (e-Factura) through a Romanian invoicing service. One issuer is active at a time, behind this interface, so
- * a service can be swapped without touching the billing code. **A prototype**: nothing calls it yet (docs/billing.md, "Invoices").
+ * a service can be swapped without touching the billing code. The application's invoicing queue calls it for each payment (docs/billing.md, "Invoices").
  *
  * What an invoice is made from is told in Spine's own terms: the amounts are in minor units (cents) as the payment provider reports them, and the buyer is
  * what the provider's checkout collected, since Spine itself keeps no name or address (the records are sealed on the device and the account has only an email).
@@ -23,22 +23,29 @@ export interface InvoiceDraft {
     /** Bucharest's sector (1 to 6), which an invoice to an address there needs. */
     sector?: string;
     address?: string;
+    postalCode?: string;
     /** The tax id a company gave at checkout, if any: its presence makes the buyer a company (B2B). */
     taxId?: string;
   };
   lines: InvoiceLine[];
-  /** Sent to the buyer by the issuer's own mail, with the invoice. */
+  /** Sent to the buyer by the issuer's own mail, with the invoice. Spine tells the buyer itself and sets this false; it stays for an issuer whose service mails. */
   sendEmail: boolean;
 }
 
 export interface InvoiceLine {
   /** What was sold, as the invoice says it ("Spine Premium, yearly"). */
   name: string;
-  /** What was charged for the whole line, in minor units, tax included as the provider charged it. */
+  /** What was charged for the whole line, in minor units, tax included as the provider charged it (a discount already taken off). */
   amountMinor: number;
   quantity: number;
   /** The rate of VAT in the amount, in percent: 0 where the operator does not charge it. */
   vatPercent: number;
+  /** A discount taken off the line, already out of `amountMinor`: its amount, tax included, and the code and percent that name it. The invoice shows the list price and the discount apart. */
+  discount?: { amountMinor: number; code?: string; percent?: number };
+  /** The time the line pays for (ISO), for a subscription's period. */
+  period?: { from: string; to: string };
+  /** For a move to this plan charged now: the name of the plan it was moved from. */
+  replaces?: string;
 }
 
 export interface IssuedInvoice {
@@ -68,7 +75,10 @@ export interface InvoiceIssuer {
   pdfUrl(invoice: Pick<IssuedInvoice, 'id'>): Promise<string>;
   /** Reverses an invoice with a storno (a new invoice that is its exact negative), once: null where the service says it was reversed already. */
   /** `on` is when the refund was made (ISO): where the issuer dates the storno itself, by that day and not the day it is made (an issuer whose service dates it has no say). */
-  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string): Promise<IssuedInvoice | null>;
+  /** `part`, only where `reversesPart`: a storno of that much of the invoice (a refund of part of the payment), once for its key. */
+  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: { key: string; grossMinor: number }): Promise<IssuedInvoice | null>;
+  /** Whether it can reverse part of an invoice (`reverse` with `part`); where it cannot, a refund of part of a payment is left to the operator. */
+  readonly reversesPart?: boolean;
   /** Sends an invoice already issued to ANAF's e-Factura, where `issue` did not (or the first try failed): the issuer's own word for how far it got: `code` 0 is the authority still deciding (asked again later), 1 accepted, 2 refused, -1 not applicable. */
   sendToAnaf(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>): Promise<{ sent: boolean; code: number; text: string }>;
 }

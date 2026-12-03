@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, type Episode } from '../api';
 import { useI18n } from '../i18n';
-import { useFormat } from '../format';
 import { Combobox } from './Combobox';
-import { episodeName } from './episode';
+import { useEpisodeName } from './episode';
 import { useTerms } from '../useListTitles';
 
 /**
@@ -17,11 +16,11 @@ export default function DocumentFilters({ value, onChange, className, wrapperCla
   wrapperClassName?: string;
 }) {
   const { t } = useI18n();
-  const format = useFormat();
   const names = useTerms();
   const [providers, setProviders] = useState<string[]>([]);
   const [specialties, setSpecialties] = useState<string[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
+  const nameOf = useEpisodeName(episodes);
 
   useEffect(() => {
     api.providers.list().then(list => setProviders(list.map(p => p.name))).catch(() => undefined);
@@ -44,7 +43,7 @@ export default function DocumentFilters({ value, onChange, className, wrapperCla
     <>
       {pick(t('Facility'), 'provider', t('Any facility'), providers.map(name => ({ value: name, label: name })))}
       {pick(t('Specialty'), 'specialty', t('Any specialty'), specialties.map(name => ({ value: name, label: names.specialty(name) })))}
-      {pick(t('Episode'), 'episode', t('Any episode'), episodes.map(e => ({ value: e.id, label: episodeName(e, t, format.date) })))}
+      {pick(t('Episode'), 'episode', t('Any episode'), episodes.map(e => ({ value: e.id, label: nameOf(e) })))}
     </>
   );
 }

@@ -1,9 +1,10 @@
 import { RunnableLambda } from '@langchain/core/runnables';
+import { capOf, sinkOf, takeStructured } from '../usage.js';
 import { AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import { ChatGenerationChunk } from '@langchain/core/outputs';
 import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
 import type { ChatVertexAI } from '@langchain/google-vertexai';
-import type { TaskClients, TaskSpecs } from 'spine-core/llm/tasks.js';
+import { isProseTask, type TaskClients, type TaskSpecs } from 'spine-core/llm/tasks.js';
 import { logger } from 'spine-core/logger.js';
 import { LlmBlockedError, type ChatLlmConfig } from 'spine-core/llm/types.js';
 
@@ -84,13 +85,16 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
   // guess from its name, so the budget goes first and a 400 is tried once more with the level; the one that
   // worked is used from then on, by that task only (a page is an image, the others text). Claude on Vertex has no such option.
   const gemini = /^gemini/i.test(config.model);
-  const thinkingVariants: Array<Record<string, unknown>> = [{ thinkingBudget: thinkingBudgetFor(config.model) }, { thinkingLevel: 'MINIMAL' }];
+  // `none` turns thinking off, `low` leaves a little: for a task that copies a long document into fields, where thinking at length used the cap before the answer was written.
+  const variantsOf = (reasoning: 'none' | 'low'): Array<Record<string, unknown>> => (reasoning === 'low'
+    ? [{ thinkingLevel: 'LOW' }, { thinkingBudget: 1024 }]
+    : [{ thinkingBudget: thinkingBudgetFor(config.model) }, { thinkingLevel: 'MINIMAL' }]);
 
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
     // The agent is the chat model as it is, with its thinking left to it: the graph binds the tools and reads the replies.
-    if (task.name === 'agent') {
-      clients.agent = new Agent({
+    if (isProseTask(task.name)) {
+      clients[task.name] = new Agent({
         model: config.model,
         location: config.region,
         endpoint,
@@ -107,21 +111,24 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
       endpoint,
       maxOutputTokens: task.maxTokens,
       ...(gemini ? { safetySettings: SAFETY_SETTINGS } : {}),
-      ...(task.reasoning === 'none' && gemini ? thinking : {}),
+      ...(task.reasoning !== 'default' && gemini ? thinking : {}),
       maxRetries: config.maxRetries,
       authOptions: { projectId: config.project },
-    }).withStructuredOutput(task.jsonSchema, { name: task.name });
+    }).withStructuredOutput(task.jsonSchema, { name: task.name, includeRaw: true });
+    const thinkingVariants = variantsOf(task.reasoning === 'low' ? 'low' : 'none');
     const structured = thinkingVariants.map(clientWith);
-    const canSwitch = task.reasoning === 'none' && gemini;
+    const canSwitch = task.reasoning !== 'default' && gemini;
     let variant = 0;
 
     type Input = Parameters<(typeof structured)[number]['invoke']>[0];
-    const call = async (input: Input) => {
+    // A call that asks for less than the task's cap is sent with it (a call option stands over the constructor's): a device may lower it, never raise it.
+    const send = async (input: Input, cap: number) => {
+      const lowered = cap < task.maxTokens ? ({ maxOutputTokens: cap } as Parameters<(typeof structured)[number]['invoke']>[1]) : undefined;
       // The one this call sent, not `variant` as it is when the answer comes: calls run side by side, and one that
       // switched while this one was out would otherwise send this one back with the setting that was just refused.
       const tried = variant;
       try {
-        return await structured[tried].invoke(input);
+        return await structured[tried].invoke(input, lowered);
       } catch (err) {
         // The library throws these as an error of a class it does not export, worded "Finish reason: RECITATION",
         // "Prompt blocked: SAFETY": the model refused these words. Said in the seam's terms.
@@ -129,7 +136,7 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
         if (!canSwitch || !(err instanceof Error) || !/status code 400/.test(err.message)) throw err;
         const other = 1 - tried;
         try {
-          const result = await structured[other].invoke(input);
+          const result = await structured[other].invoke(input, lowered);
           if (variant !== other) {
             variant = other;
             (config.logger ?? logger).info('the model took the other way of turning thinking off', { model: config.model, task: task.name, setting: Object.keys(thinkingVariants[other])[0] });
@@ -140,7 +147,8 @@ export function buildVertexTasks(config: ChatLlmConfig, tasks: TaskSpecs, endpoi
         }
       }
     };
-    clients[task.name] = RunnableLambda.from(call);
+    // The answer comes with the raw message beside it, so the tokens the provider counted reach the relay (`llm/usage.ts`).
+    clients[task.name] = RunnableLambda.from(async (input: Input, options?: { configurable?: Record<string, unknown> }) => takeStructured(await send(input, capOf(options, task.maxTokens)), sinkOf(options)));
   }
 
   return clients;

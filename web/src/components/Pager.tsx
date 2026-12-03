@@ -27,7 +27,7 @@ export default function Pager({ page, total, limit, onPage }: { page: number; to
   const pages = Math.ceil(total / limit);
   const from = (page - 1) * limit + 1;
   const to = Math.min(total, page * limit);
-  const button = 'rounded-full border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-40 disabled:hover:bg-transparent max-sm:flex-1';
+  const button = 'rounded border border-ink/20 px-4 py-1.5 text-sm text-ink/80 hover:bg-ink/5 disabled:opacity-40 disabled:hover:bg-transparent max-sm:flex-1';
   return (
     <nav aria-label={t('Pages')} className="mt-4 flex items-center justify-between gap-3 text-sm">
       <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className={button}>{t('Previous')}</button>

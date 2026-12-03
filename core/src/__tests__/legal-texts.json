@@ -1,20 +1,24 @@
 {
   "versions": {
-    "HEALTH": "2026-11-26",
-    "TERMS": "2026-11-25"
+    "HEALTH": "2026-12-03",
+    "TERMS": "2026-12-03"
   },
   "texts": {
     "privacy": {
       "consent": "HEALTH",
-      "sha256": "e46a03fd64c32680aeb1b0a8751eb87d75b83efb4b68e594eaab480f8a3800ca"
+      "sha256": "ce21986939b35ccfa6218627b156f09c5a84bf0a52f4f095554057ca347e90b1"
     },
     "purpose": {
       "consent": "HEALTH",
-      "sha256": "8f752dc1e1cc86dc9367676e7aea27632469175a291bdc2709117effa94e72c2"
+      "sha256": "f48e97157ecee674f318e533bbdd0b8d6738b5c55859302ad665f4d8f58ded3b"
     },
     "terms": {
       "consent": "TERMS",
-      "sha256": "d9ae73989f686a876d63d8aced2af437a5e9517793d4d6983fd518e1ac32da63"
+      "sha256": "ba5ecbcc7de91bce181c69d869cc7406dd5941301f73aa00f5ee5e76c283dbd5"
+    },
+    "refunds": {
+      "consent": "TERMS",
+      "sha256": "730a9f3e84b9fccc24068eff199c2bad586c12e0b25374fe076a88a2c429aea3"
     }
   }
 }

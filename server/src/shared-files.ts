@@ -45,3 +45,35 @@ export const removeShare = (id: string): Promise<void> => {
   if (!SHARE_ID.test(id)) throw new Error('invalid share id');
   return objects().removeAll(`shares/${id}/`);
 };
+
+/**
+ * The translations a share's readers caused, kept for the link (SECURITY.md M-56): `tr.<lookup>.<receipt>` holds one call, sealed by the reader's
+ * page with the link's key, beside the relay's receipt; `inbox.<lookup>.<receipt>` is an empty marker the owner's device collects once. The
+ * lookup is made from the link's key, the document and the language, so the server finds them again without learning which. Gone with the share.
+ */
+export const KEPT_LOOKUP = /^[A-Za-z0-9_-]{43}$/;
+export const KEPT_NAME = /^[A-Za-z0-9_-]{43}\.[0-9a-f]{32}$/;
+export const writeKept = async (id: string, name: string, bytes: Buffer): Promise<void> => {
+  if (!KEPT_NAME.test(name)) throw new Error('invalid kept name');
+  await objects().put(keyOf(id, `tr.${name}`), bytes);
+  await objects().put(keyOf(id, `inbox.${name}`), Buffer.alloc(0));
+};
+export const readKept = (id: string, name: string): Promise<Buffer | null> => {
+  if (!KEPT_NAME.test(name)) throw new Error('invalid kept name');
+  return objects().get(keyOf(id, `tr.${name}`));
+};
+/** The names of what is kept for a lookup, or for every lookup of the share. */
+export const keptNames = async (id: string, lookup?: string): Promise<string[]> => {
+  if (lookup !== undefined && !KEPT_LOOKUP.test(lookup)) throw new Error('invalid lookup');
+  const prefix = keyOf(id, lookup ? `tr.${lookup}.` : 'tr.');
+  return (await objects().list(prefix)).map(key => key.slice(keyOf(id, 'tr.').length)).filter(name => KEPT_NAME.test(name));
+};
+/** What the owner's device has not collected yet. */
+export const inboxNames = async (id: string): Promise<string[]> => {
+  const prefix = keyOf(id, 'inbox.');
+  return (await objects().list(prefix)).map(key => key.slice(prefix.length)).filter(name => KEPT_NAME.test(name));
+};
+export const removeInbox = (id: string, name: string): Promise<void> => {
+  if (!KEPT_NAME.test(name)) throw new Error('invalid kept name');
+  return objects().remove(keyOf(id, `inbox.${name}`));
+};

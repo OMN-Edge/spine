@@ -3,7 +3,7 @@ import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
 import { seal } from './seal';
 import {
-  fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openGrantKey, openInvite, openPin, readHello, sealGrantKey, sealPin,
+  fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openGrantKey, openInvite, openInviteNote, openPin, readHello, sealGrantKey, sealPin,
 } from './delegation';
 
 /**
@@ -36,6 +36,22 @@ describe('what an invitation carries', () => {
     const opened = await openInvite(invite, old);
     expect(eq(opened.profileKey, profileKey)).toBe(true);
     expect(opened.ownerPublicKey).toBeNull();
+  });
+});
+
+describe('the names an invitation carries', () => {
+  it('are opened with the code alone, and are not in what the server keeps', async () => {
+    const owner = await person();
+    const made = await makeInvite(await key(), owner.publicKey, owner.accountKey, { person: 'Matei Exemplu', owner: 'Ioana Exemplu', guest: 'Andrei' });
+    expect(await openInviteNote((await fromInviteCode(made.code)).key, made.note)).toEqual({ person: 'Matei Exemplu', owner: 'Ioana Exemplu', guest: 'Andrei' });
+    // The owner's devices open it too, with the key they keep for the invitation, and not the code.
+    expect((await openInviteNote((await inviteKeyFromBlob(owner.accountKey, made.ownerBlob))!, made.note))?.guest).toBe('Andrei');
+    const kept = JSON.stringify({ id: made.id, wrapped: made.wrapped, proofHash: made.proofHash, ownerBlob: made.ownerBlob, note: made.note });
+    for (const name of ['Matei', 'Ioana', 'Andrei']) expect(kept).not.toContain(name);
+    // Another code opens nothing, and an invitation from before has none.
+    const other = await makeInvite(await key(), owner.publicKey, owner.accountKey);
+    expect(await openInviteNote((await fromInviteCode(other.code)).key, made.note)).toBeNull();
+    expect(other.note).toBeUndefined();
   });
 });
 

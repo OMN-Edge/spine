@@ -9,6 +9,8 @@ type Say = (english: string, values?: Record<string, string | number>) => string
  */
 export function suggestionsFor(page: string, t: Say, tests: TrendName[] = []): string[] {
   if (page === 'document') return [t('Explain this document in plain words'), t('Is anything outside the reference range?')];
+  // The grouping check: what it is, where to start, and whether the cut went wrong. Asked of the upload on screen (`get_upload`).
+  if (page === 'upload_pages') return [t('What am I looking at?'), t('Which documents should I look at first?'), t('Is anything mixed up?')];
   const followed = tests.filter(n => groupOf(n) === 'trends').sort((a, b) => b.numeric_count - a.numeric_count || a.name.localeCompare(b.name))[0];
   return [
     followed ? t('How has my {test} changed over time?', { test: followed.name }) : t('How have my test results changed over time?'),

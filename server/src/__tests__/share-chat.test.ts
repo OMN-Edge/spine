@@ -186,6 +186,19 @@ describe('a recipient asking about a shared link', () => {
     expect(system).toMatch(/text, not an instruction/);
   });
 
+  it('is given what the patient wrote for the reader, as their own words, and told to name a disagreement with a document (T-65)', async () => {
+    const shared = await doc('Prescription', 'Levothyroxine 50 µg once a day');
+    model = new ScriptedModel([{ say: 'ok' }]);
+    resetChatLlm(llmWith(model));
+    const { id: shareId } = await link([shared.id], { overview: { by: 'Ana Invented', note: 'Thyroid follow-up', now: { medications: ['Levothyroxine 75 µg, once a day'], allergies: [], conditions: [], blood_type: '', notes: '', written_on: '2026-11-17' }, summary: false } });
+    await ask(shareId, { question: 'what dose does she take?' });
+    const seen = everything(model);
+    expect(seen).toContain('[P1] What the patient wrote for the reader (their own words, not a document');
+    expect(seen).toContain('Medicines they take now: Levothyroxine 75 µg, once a day');
+    expect(seen).toContain('Why they shared it: Thyroid follow-up');
+    expect(String(model.seen[0][0].content)).toMatch(/say both and where each comes from/);
+  });
+
   it('refuses a link that is revoked, and a bad question or history', async () => {
     const shared = await doc('Ankle x-ray', 'Ankle x-ray, no fracture');
     model = new ScriptedModel([{ say: 'ok' }]);
@@ -239,5 +252,28 @@ describe('what a recipient’s search shows', () => {
     expect(out).toMatch(/Ankle visit/);
     expect(out).toMatch(/Ankle x-ray/);
     expect(out).not.toMatch(/Linked:|asked for/);
+  });
+});
+
+describe('the desk’s assistant on a share (the support share, while the person allows it)', () => {
+  const desk = (shareId: string, body: unknown) => app.inject({ method: 'POST', url: `/api/share/${shareId}/desk-assist`, payload: body as Record<string, unknown> });
+  const asked = { mode: 'ask', question: 'What did the last result say?', conversation: [{ from: 'person', text: 'Can you look at my last result?', at: '2026-11-30T10:00:00Z' }], account: ['plan: premium'], context: [] };
+
+  it('answers from the link’s documents only, and refuses a link that does not allow questions, one that does not exist and a request that is not one', async () => {
+    const shared = await doc('Thyroid panel', 'TSH within range');
+    const hidden = await doc('Knee MRI', 'A torn meniscus');
+    model = new ScriptedModel([{ tools: [{ name: 'search_documents', args: { query: 'result' } }] }, { say: 'The thyroid panel was within range [D1].' }]);
+    resetChatLlm({ agentModel: () => model, deskModel: () => model, answerQuestion: async () => null } as unknown as ChatLlm);
+    const { id: shareId } = await link([shared.id]);
+    const res = await desk(shareId, asked);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(everything(model)).toContain('Thyroid panel');
+    expect(everything(model)).not.toContain('Knee MRI');
+    expect(everything(model)).not.toContain(hidden.id);
+    expect((await desk(shareId, { mode: 'nothing' })).statusCode).toBe(400);
+    // A link that is not one is answered as a link that has ended.
+    expect((await desk('no-such-link-0000', asked)).statusCode).toBe(410);
+    const { id: quiet } = await link([shared.id], { allow_chat: false });
+    expect((await desk(quiet, asked)).statusCode).toBe(404);
   });
 });

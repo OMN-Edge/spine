@@ -1,6 +1,23 @@
 import { getStore } from '../store/index.js';
 import type { ChatRecord } from '../llm/types.js';
-import type { Document, SourceFile } from '../types.js';
+import type { Document, MeasurementFlag, SourceFile } from '../types.js';
+
+/**
+ * Where a value stands, as the model is told it: a phrase it puts in the reader's language, not a bare "high" or "low" it would quote in
+ * English inside a Romanian answer. Said of the printed range only.
+ */
+export const flagWords = (flag: MeasurementFlag | null | undefined, ranged = true): string =>
+  ranged
+    ? flag === 'high' ? ' (above the printed range)' : flag === 'low' ? ' (below the printed range)' : flag === 'normal' ? ' (within the printed range)' : ''
+    // A paper can mark a value without printing a range for it (a temperature marked high): that is what is said, and no range is.
+    : flag === 'high' ? ' (marked above normal on the paper, which prints no range for it)' : flag === 'low' ? ' (marked below normal on the paper, which prints no range for it)' : flag === 'normal' ? ' (marked normal on the paper, which prints no range for it)' : '';
+
+/** A result's printed range and where the value stands, as the model is told them: both bounds, or the one printed ("< 5"), or none. */
+export function rangeWords(m: { ref_low: number | null; ref_high: number | null; flag: MeasurementFlag | null | undefined }): string {
+  const range = m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})`
+    : m.ref_high !== null ? ` (reference < ${m.ref_high})` : m.ref_low !== null ? ` (reference > ${m.ref_low})` : '';
+  return `${range}${flagWords(m.flag, range !== '')}`;
+}
 
 /**
  * What the person is looking at, so a question like "what does this mean?" has something to mean. The browser sends
@@ -11,7 +28,7 @@ import type { Document, SourceFile } from '../types.js';
  * The document on screen is given in sections (a summary, notes, doctors, results, fields, connections) so an answer can
  * point at one: [D1.results].
  */
-export const SCREEN_PAGES = ['timeline', 'upload', 'upload_pages', 'review', 'document', 'search', 'trends', 'doctors', 'doctor', 'library', 'share', 'account', 'other'] as const;
+export const SCREEN_PAGES = ['timeline', 'upload', 'upload_pages', 'review', 'document', 'search', 'trends', 'doctors', 'doctor', 'library', 'share', 'share_link', 'share_request', 'episodes', 'reminders', 'card', 'people', 'person', 'plans', 'invoices', 'scan', 'account', 'other'] as const;
 export type ScreenPage = (typeof SCREEN_PAGES)[number];
 
 /** The parts of a document page an answer can point to; the page has an element for each. */
@@ -34,6 +51,17 @@ export interface ScreenContext {
   /** The page of the file that is open on a document page (the file's numbering, as the page shows it). */
   pageNumber?: number;
   editing?: boolean;
+  /** The address to write to the people who run this Spine, which every mail's footer gives: what the assistant gives someone who asks for a person. */
+  support?: string;
+  /**
+   * The screen's headings and controls, top to bottom, one a line, in the screens' own words only (the app never sends a control's words that are not
+   * one of its strings: `web/src/screen-controls.ts`), so an answer can name what to press as the screen writes it.
+   */
+  controls?: string;
+  /** Whether this Spine sells plans (`SPINE_BILLING`): where it does not, the help texts say nothing of plans or prices. */
+  plans?: boolean;
+  /** The buttons and pages the help texts name, as the person's screens show them: "Forgot your password? = Ai uitat parola?; People = Persoane". */
+  names?: string;
 }
 
 const MAX_IDS = 30;
@@ -67,13 +95,19 @@ export function checkScreen(value: unknown): ScreenContext | string {
     out.filters = Object.fromEntries(entries as Array<[string, string]>);
   }
   if (s.editing !== undefined) { if (typeof s.editing !== 'boolean') return 'screen.editing must be true or false'; out.editing = s.editing; }
+  if (s.support !== undefined) { const a = text(s.support, 200); if (a === undefined) return 'screen.support is too long'; out.support = a; }
+  if (s.names !== undefined) { const n = text(s.names, 2000); if (n === undefined) return 'screen.names is too long'; out.names = n; }
+  if (s.plans !== undefined) { if (typeof s.plans !== 'boolean') return 'screen.plans must be true or false'; out.plans = s.plans; }
+  if (s.controls !== undefined) { const c = text(s.controls, 3000); if (c === undefined) return 'screen.controls is too long'; out.controls = c; }
   return out;
 }
 
 const PAGE_NAMES: Record<ScreenPage, string> = {
   timeline: 'the Timeline', upload: 'the Upload page', upload_pages: 'the Pages and grouping screen of one upload', review: 'the Review queue',
   document: 'a document page', search: 'the Search page', trends: 'the Trends page', doctors: 'the list of doctors', doctor: 'one doctor’s page',
-  library: 'the Library (tags, providers and tests)', share: 'the share links page', account: 'the account page', other: 'the app',
+  library: 'the Library (tags, providers and tests)', share: 'the share links page', share_link: 'one share link (making or changing it)', share_request: 'a request to open a share link, waiting for approval',
+  episodes: 'the Episodes page', reminders: 'the Reminders page', card: 'the emergency card page', people: 'the People page (the people whose records this account keeps)', person: 'one person’s page',
+  plans: 'the Plans page', invoices: 'the invoices page', scan: 'the page that scans a paper with the camera', account: 'the account page', other: 'the app',
 };
 
 export interface ResolvedScreen {
@@ -159,6 +193,10 @@ export function describeScreen(resolved: ResolvedScreen, labelOf: Map<string, st
   const filters = Object.entries(screen.filters ?? {}).filter(([, v]) => v);
   if (filters.length) lines.push(`Filters on: ${filters.map(([k, v]) => `${k} = ${v}`).join(', ')}.`);
   if (listed.length) lines.push(`Documents listed on screen, in order: ${listed.map(d => labelOf.get(d.id)).filter(Boolean).join(', ')}.`);
+  if (screen.controls) lines.push(`What is on the screen to press, top to bottom (the words in quotes are exactly what the screen shows):\n${screen.controls}`);
+  if (screen.names) lines.push(`The app's names for buttons and pages, as the person's screens show them (English = theirs): ${screen.names}. Name a button or a page in the person's words, never in English to someone reading another language.`);
+  // Whom a person can write to: the operator's address, or that there is none here. Never a doctor from the records.
+  lines.push(screen.support ? `To reach the people who run Spine, the person writes to ${screen.support}.` : 'This Spine names no address for the people who run it.');
   return [...lines, ...facts].join('\n');
 }
 
@@ -186,8 +224,7 @@ export async function sectionRecords(userId: string, doc: Document, label: strin
   add('notes', doc.user_notes?.trim() && clip(doc.user_notes.trim(), 2000));
   add('doctors', doctors.length > 0 && doctors.map(d => `${d.name}${d.specialty ? `, ${d.specialty}` : ''} (${d.role})`).join('\n'));
   add('results', results.length > 0 && results.slice(0, 80).map(m => {
-    const range = m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})` : '';
-    return `${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${range}${m.flag ? ` ${m.flag}` : ''}${m.taken_on ? `, ${m.taken_on}` : ''}`;
+    return `${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
   }).join('\n'));
   add('fields', fields.length > 0 && fields.slice(0, 80).map(f => `${f.label.replace(/_/g, ' ')}: ${clip(f.value.replace(/\s+/g, ' ').trim(), 400)} (page ${pageNumber.get(f.page_id) ?? '?'})`).join('\n'));
 

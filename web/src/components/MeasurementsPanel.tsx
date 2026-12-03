@@ -51,7 +51,7 @@ export function CheckBadge() {
 /** Reading mode: each result with its range and flag. A numeric one links to its trend. */
 export type MeasurementRow = Pick<Measurement, 'id' | 'name' | 'value_text' | 'unit' | 'ref_low' | 'ref_high' | 'flag'> & Partial<Pick<Measurement, 'canonical' | 'value_num' | 'needs_check'>>;
 
-export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, onSelect, plain = false, markCheck = false }: { items: T[]; selectedId?: string; onSelect?: (m: T) => void; plain?: boolean; markCheck?: boolean }) {
+export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, onSelect, plain = false, markCheck = false, below }: { items: T[]; selectedId?: string; onSelect?: (m: T) => void; plain?: boolean; below?: (m: T) => React.ReactNode; markCheck?: boolean }) {
   const { t } = useI18n();
   return (
     <div className="space-y-1">
@@ -61,8 +61,8 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
         const wordy = m.value_num == null && (m.value_text ?? '').trim().length > 20;
         const value = (m.value_text ?? '').trim();
         return (
+          <div key={m.id}>
           <div
-            key={m.id}
             role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} aria-pressed={onSelect ? selectedId === m.id : undefined}
             onClick={() => onSelect?.(m)}
             onKeyDown={e => { if (onSelect && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onSelect(m); } }}
@@ -75,7 +75,7 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
                 <span className="font-medium text-gray-700 break-words">{m.name}</span>
               )}
               {markCheck && !!m.needs_check && <CheckBadge />}
-              {range(m) && <span className="block text-gray-400">{t('ref')} {range(m)}{m.unit ? ` ${m.unit}` : ''}</span>}
+              {range(m) && <span className="block text-gray-500">{t('ref')} {range(m)}{m.unit ? ` ${m.unit}` : ''}</span>}
             </span>
             <span className={wordy ? 'min-w-0 text-gray-900 break-words leading-relaxed' : 'text-right shrink-0'}>
               {wordy ? (
@@ -83,13 +83,15 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
               ) : value ? (
                 <span className="text-gray-900">{value}</span>
               ) : (
-                <span className="text-gray-400" title={t('No value was read')}>—</span>
+                <span className="text-gray-500" title={t('No value was read')}>—</span>
               )}
-              {m.unit && <span className="text-gray-400"> {m.unit}</span>}
+              {m.unit && <span className="text-gray-500"> {m.unit}</span>}
               {m.flag && m.flag !== 'normal' && (
-                <span className={`ml-2 px-1.5 py-0.5 rounded-full font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag}</span>
+                <span className={`ml-2 px-1.5 py-0.5 rounded font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag === 'high' ? t('high') : m.flag === 'low' ? t('low') : m.flag}</span>
               )}
             </span>
+          </div>
+          {below?.(m)}
           </div>
         );
       })}
@@ -121,7 +123,7 @@ export function MeasurementsEditor({ rows, pages, currentPageId, onChange, onAdd
               // A renamed test is a different test: let the server derive its trend name from the new one.
               value={r.name} onChange={v => onChange(r.key, { name: v, canonical: '' })}
             />
-            <button type="button" aria-label={t('Remove measurement')} className="text-gray-400 hover:text-red-600 px-1" onClick={() => onChange(r.key, { removed: true })}>✕</button>
+            <button type="button" aria-label={t('Remove measurement')} className="text-gray-500 hover:text-red-600 px-1" onClick={() => onChange(r.key, { removed: true })}>✕</button>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <input aria-label={t('Value')} placeholder={t('Value')} className={cell} value={r.value} onChange={e => onChange(r.key, { value: e.target.value })} />
@@ -143,11 +145,11 @@ export function MeasurementsEditor({ rows, pages, currentPageId, onChange, onAdd
           </div>
         </div>
       ))}
-      {live.length === 0 && <p className="text-xs text-gray-400">{t('No measurements')}</p>}
+      {live.length === 0 && <p className="text-xs text-gray-500">{t('No measurements')}</p>}
       <div className="flex items-center gap-3">
-        <button type="button" onClick={onAdd} disabled={pages.length === 0 && !currentPageId} className="text-xs text-brand-600 hover:underline disabled:text-gray-300">+ {t('Add measurement')}</button>
+        <button type="button" onClick={onAdd} disabled={pages.length === 0 && !currentPageId} className="text-xs text-brand-600 hover:underline disabled:opacity-50 disabled:no-underline">+ {t('Add measurement')}</button>
         {rows.some(r => r.removed) && (
-          <span className="text-xs text-gray-400">
+          <span className="text-xs text-gray-500">
             {t('{n} removed.', { n: rows.filter(r => r.removed).length })}{' '}
             <button type="button" className="text-brand-600 hover:underline" onClick={() => rows.filter(r => r.removed).forEach(r => onChange(r.key, { removed: false }))}>{t('Undo')}</button>
           </span>

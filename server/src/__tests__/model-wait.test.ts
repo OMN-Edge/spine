@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
+import { afterAll, describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { v4 as uuidv4 } from 'uuid';
 
 process.env.SPINE_DB_PATH = ':memory:';
@@ -42,19 +42,24 @@ const extraction = (title: string) => ({
 const documentsOf = async (id: string) =>
   (await getStore().documents.listFor(OWNER_ID, { sourceFileId: id, includeUnconfirmed: true, limit: 50, offset: 0 })).sort((a, b) => a.page_start - b.page_start);
 
-/** Two pages, two documents, as the pipeline leaves them for the owner to confirm. */
-async function uploadOfTwo(): Promise<string> {
+/** As many pages, each a document, as the pipeline leaves them for the owner to confirm. */
+async function uploadOf(count: number): Promise<string> {
   const id = uuidv4();
   await seedSourceFile({ id });
-  mockRasterizePdf.mockResolvedValueOnce([page(1), page(2)]);
-  mockParseDocument.mockResolvedValueOnce(parsed(2));
-  mockCheckContinuation.mockResolvedValueOnce({ is_continuation: false, confidence: 0.9, reasoning: 'new document' });
+  mockRasterizePdf.mockResolvedValueOnce(Array.from({ length: count }, (_, i) => page(i + 1)));
+  mockParseDocument.mockResolvedValueOnce(parsed(count));
+  for (let i = 1; i < count; i++) mockCheckContinuation.mockResolvedValueOnce({ is_continuation: false, confidence: 0.9, reasoning: 'new document' });
   startIngestionJob(id, OWNER_ID);
   await vi.waitFor(() => expect(getJobStatus(id)?.status).toBe('done'));
   return id;
 }
+const uploadOfTwo = (): Promise<string> => uploadOf(2);
 
-beforeAll(async () => { await createTestUser(); });
+// These uploads of two documents are read by the tests themselves (`readUpload`), as after the owner's confirmation: they wait for it, as a
+// longer file would (a file shorter than SPINE_GROUPING_CHECK_FROM is read by itself).
+const checkFrom = process.env.SPINE_GROUPING_CHECK_FROM;
+beforeAll(async () => { process.env.SPINE_GROUPING_CHECK_FROM = '2'; await createTestUser(); });
+afterAll(() => { if (checkFrom === undefined) delete process.env.SPINE_GROUPING_CHECK_FROM; else process.env.SPINE_GROUPING_CHECK_FROM = checkFrom; });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe('an upload the model could not be asked about', () => {
@@ -140,6 +145,30 @@ describe('documents the model could not be asked about', () => {
     await resumeUnreadDocuments();
     await vi.waitFor(() => expect(getReadingJob(id)?.status).toBe('done'));
     expect((await documentsOf(id)).map(d => d.title)).toEqual(['Read at start', 'Read at start']);
+    mockExtractFields.mockReset();
+  });
+});
+
+describe('a document whose reading takes minutes', () => {
+  // On the invented pile (2026-11-25) one answer in seven ran to the cap, eight minutes: the count stood at "0 of 41" all that time and the three
+  // read beside it in seconds were not shown, because the documents were read in groups and each group waited for its slowest.
+  it('holds back none of the others: they are read, written and counted while it is still being read', async () => {
+    const id = await uploadOf(7);
+    let answerTheSlowOne!: () => void;
+    mockExtractFields.mockImplementation((text: string) =>
+      /text for page 1(?!\d)/.test(text)
+        ? new Promise(resolve => { answerTheSlowOne = () => resolve(extraction('The slow one')); })
+        : Promise.resolve(extraction('Read meanwhile')));
+
+    const reading = readUpload(OWNER_ID, id, true);
+    await vi.waitFor(() => expect(getReadingJob(id)?.read).toBe(6));
+    expect(getReadingJob(id)?.status).toBe('running');
+    expect((await documentsOf(id)).map(d => [d.title, !!d.needs_reading])).toEqual([[null, true], ...Array.from({ length: 6 }, () => ['Read meanwhile', false])]);
+
+    answerTheSlowOne();
+    const job = await reading;
+    expect([job.status, job.read, job.documents]).toEqual(['done', 7, 7]);
+    expect((await documentsOf(id))[0].title).toBe('The slow one');
     mockExtractFields.mockReset();
   });
 });

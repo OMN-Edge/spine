@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useLocation } from 'react-router-dom';
 import { api, ApiError, type AttachmentData, type ChatSource, type ChatStep, type ConversationSummary, type HelpData, type Proposal, type RegroupNotice, type UploadNotice } from '../api';
 import { useOnDataChanged } from '../dataChanged';
-import { msg, useI18n } from '../i18n';
+import { inScreens, msg, screenWords, useI18n } from '../i18n';
+import { helpNames } from 'spine-core/help';
+import { describeControls, readControls } from '../screen-controls';
 
 /**
  * The chat is one conversation for the whole app: it lives here, above the pages, so it follows the person from page to page
@@ -23,6 +25,10 @@ export interface ScreenInfo {
   editing?: boolean;
   /** The page of the file that is open on a document page. */
   pageNumber?: number;
+  support?: string;
+  controls?: string;
+  plans?: boolean;
+  names?: string;
 }
 
 export interface Turn {
@@ -40,8 +46,12 @@ export interface Turn {
   proposals?: Proposal[];
   /** Answered without tools, because the assistant could not use them just now: it could not prepare a change. Not kept. */
   limited?: boolean;
-  /** A reply with nothing to say: nothing matched, it was switched off, or it failed. */
-  note?: 'none' | 'failed' | 'off' | 'full' | 'stopped';
+  /** A reply with nothing to say: nothing matched, it was switched off, or it failed; `plans`: a question about the records on a plan without answers from them; `refused`: a limit said in its own words (T-165). */
+  note?: 'none' | 'failed' | 'off' | 'full' | 'stopped' | 'empty' | 'plans' | 'refused';
+  /** Which limit refused it: the relay's code (`help_rests`, `fair_use`, `allowance_used`, `plan_required`), the day's (`limit`) or the model's absence (`unavailable`). */
+  refusal?: string;
+  /** The assistant offered a person to write to: a button under the answer. */
+  offerPerson?: boolean;
 }
 
 /** An answer on its way: what the agent has looked at so far, and the text written so far. */
@@ -61,7 +71,16 @@ export function screenFromPath(pathname: string): ScreenInfo {
     case 'doctors': return part[1] ? { page: 'doctor', doctorId: part[1] } : { page: 'doctors' };
     case 'library': return { page: 'library' };
     case 'share': return { page: 'share' };
-    case 'account': return { page: 'account' };
+    case 'share-links': return { page: 'share_link' };
+    case 'share-requests': return { page: 'share_request' };
+    case 'episodes': return { page: 'episodes' };
+    case 'reminders': return { page: 'reminders' };
+    case 'emergency': return { page: 'card' };
+    case 'profiles': return { page: 'people' };
+    case 'people': return { page: 'person' };
+    case 'plans': return { page: 'plans' };
+    case 'scan': return { page: 'scan' };
+    case 'account': return part[1] === 'invoices' ? { page: 'invoices' } : { page: 'account' };
     default: return { page: 'other' };
   }
 }
@@ -73,18 +92,13 @@ export const NOTICE_TITLES = [msg('Upload finished'), msg('Documents read'), msg
 export const PAGE_NAMES: Record<string, string> = {
   timeline: msg('Timeline'), upload: msg('Upload'), upload_pages: msg('Pages and grouping'), review: msg('Review'),
   document: msg('A document'), search: msg('Search'), trends: msg('Trends'), doctors: msg('Doctors'), doctor: msg('Doctors'),
-  library: msg('Library'), share: msg('Share links'), account: msg('Account'), other: msg('Spine'),
+  library: msg('Library'), share: msg('Share links'), share_link: msg('Share links'), share_request: msg('Share links'), episodes: msg('Episodes'), reminders: msg('Reminders'),
+  card: msg('Emergency card'), people: msg('People'), person: msg('People'), plans: msg('Plans'), invoices: msg('Invoices'), scan: msg('Scan'), account: msg('Account'), other: msg('Spine'),
 };
 
-/** The pages the assistant knows only as "other", named for the "Looking at" line by their address. */
-const OTHER_PAGE_NAMES: Record<string, string> = {
-  episodes: msg('Episodes'), reminders: msg('Reminders'), emergency: msg('Emergency card'), profiles: msg('People'), scan: msg('Scan'), 'share-links': msg('Share links'), 'share-requests': msg('Share links'),
-};
-
-/** What the "Looking at" line calls the page: its screen name, or for one the assistant calls "other", the name its address gives. */
-export function pageName(page: string, pathname: string): string {
-  if (page !== 'other') return PAGE_NAMES[page] ?? PAGE_NAMES.other;
-  return OTHER_PAGE_NAMES[pathname.split('/').filter(Boolean)[0] ?? ''] ?? PAGE_NAMES.other;
+/** What the "Looking at" line calls the page: its screen's name, the app's own for a page the assistant knows only as "other". */
+export function pageName(page: string, _pathname?: string): string {
+  return PAGE_NAMES[page] ?? PAGE_NAMES.other;
 }
 
 interface ChatApi {
@@ -123,8 +137,17 @@ interface ChatApi {
   unread: number;
   /** What the current page is, for display. */
   page: string;
+  /** What the open page shows, in the reader's words, for the "Looking at" line only (a document's title and date); never sent with a question. */
+  pageLabel: string | null;
+  setPageLabel: (label: string | null) => void;
   register: (info: ScreenInfo | null) => void;
+  /** A page offers the assistant's help for something on it (an upload whose grouping waits): the note beside the button, once for that key. */
+  offer: string | null;
+  setOffer: (key: string | null) => void;
 }
+
+/** The refusals the panel says in their own words (T-165): the relay's codes, the day's count and a model that does not answer. */
+const REFUSALS = new Set(['help_rests', 'fair_use', 'allowance_used', 'plan_required', 'limit', 'unavailable']);
 
 const ChatContext = createContext<ChatApi | null>(null);
 export const useChat = (): ChatApi | null => useContext(ChatContext);
@@ -134,7 +157,7 @@ const REMEMBER = 'spine.chat.current';
 const remembered = (): string | null => { try { return localStorage.getItem(REMEMBER); } catch { return null; } };
 const remember = (id: string | null) => { try { if (id) localStorage.setItem(REMEMBER, id); else localStorage.removeItem(REMEMBER); } catch { /* it works without */ } };
 
-const toTurn = (m: { role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | null; kind?: 'upload' | 'regroup' | 'attachment' | 'help' | null; data?: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }): Turn =>
+const toTurn = (m: { role: 'user' | 'assistant'; content: string; sources: ChatSource[]; note: 'none' | 'failed' | 'off' | 'empty' | 'plans' | null; kind?: 'upload' | 'regroup' | 'attachment' | 'help' | null; data?: UploadNotice | RegroupNotice | AttachmentData | HelpData | null }): Turn =>
   ({ role: m.role, content: m.content, sources: m.sources, ...(m.note ? { note: m.note } : {}), ...(m.kind === 'upload' && m.data ? { notice: m.data as UploadNotice } : {}), ...(m.kind === 'regroup' && m.data ? { regroupNotice: m.data as RegroupNotice } : {}), ...(m.kind === 'attachment' && m.data ? { attachment: m.data as AttachmentData } : {}), ...(m.kind === 'help' && m.data ? { help: m.data as HelpData } : {}) });
 
 export function ChatProvider({ authenticated, children }: { authenticated: boolean; children: React.ReactNode }) {
@@ -217,12 +240,24 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
   useEffect(() => { if (unread > 0) void loadConversations(); }, [unread, loadConversations]);
 
   const register = useCallback((info: ScreenInfo | null) => { registered.current = info; }, []);
+  const [offer, setOffer] = useState<string | null>(null);
+  const [pageLabel, setPageLabel] = useState<string | null>(null);
+
+  // The address to write to the people who run Spine, which the assistant gives someone who asks for a person.
+  const support = useRef<string | null>(null);
+  // Whether this Spine sells plans: where it does not, the assistant's help says nothing of plans.
+  const plans = useRef<boolean | null>(null);
+  useEffect(() => { api.auth.options().then(o => { support.current = o.contact ?? null; plans.current = o.billing; }).catch(() => undefined); }, []);
 
   const send = useCallback(async (text: string, screenExtra?: ScreenInfo) => {
     const question = text.trim();
     if (!question) return;
     // The address says which page; a page that registered adds what only it knows.
-    const screen = { ...screenFromPath(path.current), ...(registered.current ?? {}), ...(screenExtra ?? {}) };
+    // What is on the screen to press, in the screens' own words only (screen-controls.ts), so an answer can say which button and "Show me" can find it.
+    const controls = describeControls(readControls(screenWords(languageRef.current)));
+    // The buttons and pages the help texts name in English, as this person's screens show them, so one on another page is named rightly.
+    const names = helpNames().map(n => [n, inScreens(languageRef.current, n)]).filter(([n, s]) => s !== n).map(([n, s]) => `${n} = ${s}`).join('; ');
+    const screen = { ...screenFromPath(path.current), ...(registered.current ?? {}), ...(screenExtra ?? {}), ...(support.current ? { support: support.current } : {}), ...(controls ? { controls } : {}), ...(plans.current !== null ? { plans: plans.current } : {}), ...(names ? { names } : {}) };
     setTurns(prev => [...prev, { role: 'user', content: question }]);
     setBusy(true);
     setDraft({ steps: [], text: '' });
@@ -237,16 +272,19 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
       setCurrentId(reply.conversation.id); setTitle(reply.conversation.title); remember(reply.conversation.id);
       if (reply.conversation.id !== currentId) setOrigin(null);
       setTurns(prev => [...prev, reply.answer === null
-        ? { role: 'assistant', content: '', note: 'none' }
-        : { role: 'assistant', content: reply.answer, sources: reply.sources, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}) }]);
+        ? { role: 'assistant', content: '', note: reply.empty ? 'empty' : reply.plans ? 'plans' : 'none' }
+        : { role: 'assistant', content: reply.answer, sources: reply.sources, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}), ...(reply.offerPerson ? { offerPerson: true } : {}) }]);
       void loadConversations();
     } catch (err) {
       // Dropped because the conversation was left (see `drop`): there is nothing to say in this one any more.
       if (controller.signal.aborted && asking.current !== controller) return;
       const message = err instanceof ApiError ? err.message : '';
+      // A limit is said in its own words, with a person to write to, never as "try again" when trying again cannot help (T-165).
+      const refusal = err instanceof ApiError && err.code && REFUSALS.has(err.code) ? err.code : null;
       setTurns(prev => [...prev, {
         role: 'assistant', content: '',
-        note: controller.signal.aborted ? 'stopped' : err instanceof ApiError && err.status === 409 ? (/full/.test(message) ? 'full' : 'off') : 'failed',
+        note: controller.signal.aborted ? 'stopped' : refusal ? 'refused' : err instanceof ApiError && err.status === 409 ? (/full/.test(message) ? 'full' : 'off') : 'failed',
+        ...(refusal ? { refusal } : {}),
       }]);
     } finally {
       // Unless a later question has taken over (this one was dropped), the page is free again.
@@ -312,13 +350,40 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
 
   const value = useMemo<ChatApi>(() => ({
     enabled, open, setOpen, turns, title, origin, currentId, conversations, busy, draft, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations,
-    removeConversation, removeAll, unread, page: screenFromPath(location.pathname).page ?? 'other', register,
-  }), [enabled, open, turns, title, origin, currentId, conversations, busy, draft, unread, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations, removeConversation, removeAll, location.pathname, register]);
+    removeConversation, removeAll, unread, page: screenFromPath(location.pathname).page ?? 'other', pageLabel, setPageLabel, register, offer, setOffer,
+  }), [enabled, open, turns, title, origin, currentId, conversations, busy, draft, unread, send, attach, help, reload, attachError, stop, startNew, openConversation, loadConversations, removeConversation, removeAll, location.pathname, pageLabel, register, offer]);
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
 
+/** A page offers the assistant's help while `key` is set (an upload's id while its grouping waits); cleared when the page goes. */
+export function useHelpOffer(key: string | null) {
+  const setOffer = useChat()?.setOffer;
+  useEffect(() => {
+    setOffer?.(key);
+    return () => setOffer?.(null);
+  }, [key, setOffer]);
+}
+
+const OFFERS_SEEN = 'spine:help-offers-seen';
+/** The offers put away or taken on this device: each is made once. Kept in the browser, a convenience, so a failure only shows it again. */
+export function offerSeen(key: string): boolean {
+  try { return (JSON.parse(localStorage.getItem(OFFERS_SEEN) ?? '[]') as string[]).includes(key); } catch { return false; }
+}
+export function markOfferSeen(key: string): void {
+  try { localStorage.setItem(OFFERS_SEEN, JSON.stringify([...(JSON.parse(localStorage.getItem(OFFERS_SEEN) ?? '[]') as string[]), key].slice(-50))); } catch { /* shown again next time */ }
+}
+
 /** A page tells the chat what it is showing beyond what the address says. Cleared when the page goes. */
+/** What the "Looking at" line calls the open page, in the reader's words (a document's shown title). Shown only, never sent with a question. */
+export function useScreenLabel(label: string | null) {
+  const set = useChat()?.setPageLabel;
+  useEffect(() => {
+    set?.(label);
+    return () => set?.(null);
+  }, [label, set]);
+}
+
 export function useScreen(info: ScreenInfo | null) {
   const chat = useChat();
   const register = chat?.register;

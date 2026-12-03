@@ -18,7 +18,7 @@ interface AiReadingValue {
   target: AiTarget | null;
   job: AiReadingJob | null;
   busy: boolean;
-  start: (pageIds: string[], model?: string, strategy?: 'model' | 'configured', thinking?: boolean) => Promise<void>;
+  start: (pageIds: string[], strategy?: 'model' | 'configured', thinking?: boolean) => Promise<void>;
   dismiss: () => void;
 }
 
@@ -66,8 +66,8 @@ export function AiReadingProvider({
     return () => window.clearTimeout(timer.current);
   }, [sourceFileId, follow]);
 
-  const start = useCallback(async (pageIds: string[], model?: string, strategy: 'model' | 'configured' = 'model', thinking = false) => {
-    setJob(await api.sourceFiles.startAiReading(sourceFileId, pageIds, model, strategy, thinking));
+  const start = useCallback(async (pageIds: string[], strategy: 'model' | 'configured' = 'model', thinking = false) => {
+    setJob(await api.sourceFiles.startAiReading(sourceFileId, pageIds, strategy, thinking));
     follow();
   }, [sourceFileId, follow]);
 

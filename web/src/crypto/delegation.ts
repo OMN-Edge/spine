@@ -15,7 +15,7 @@ export { newEnrolmentCode as newInviteCode, readEnrolmentCode as readInviteCode,
  *                          ├──▶ key     (the profile key is sealed under it; it opens the invitation and nothing else)
  *                          └──▶ proof   (shown to claim the invitation; the server kept its hash)
  *
- * Whoever claims it opens the profile key with the code and seals it to their own key pair (a sealed box), which is what the grant holds.
+ * Whoever claims it opens the profile key with the code and seals it to their own key pair (an authenticated box from that key pair, never an anonymous sealed one), which is what the grant holds.
  * A later rotation of the profile key seals the new one to each delegate's public key without them being there.
  */
 const CONTEXT = 'spine/v1/invite-code';
@@ -43,7 +43,7 @@ const inviteContext = (id: string) => `spine/v1/invite/${id}`;
  * invitation's key sealed under the owner's account key, kept at the server beside the invitation, so that any of the owner's devices can later
  * open the delegate's hello (`readHello`) without the code, which is not kept.
  */
-export async function makeInvite(profileKey: Uint8Array, ownerPublicKey: Uint8Array, accountKey: Uint8Array): Promise<{ code: string; id: string; wrapped: string; proofHash: string; ownerBlob: string }> {
+export async function makeInvite(profileKey: Uint8Array, ownerPublicKey: Uint8Array, accountKey: Uint8Array, names?: InviteNote): Promise<{ code: string; id: string; wrapped: string; proofHash: string; ownerBlob: string; note?: string }> {
   const s = await sodium();
   const code = await newEnrolmentCode();
   const invite = await fromInviteCode(code);
@@ -55,7 +55,8 @@ export async function makeInvite(profileKey: Uint8Array, ownerPublicKey: Uint8Ar
     const ownerBlob = toB64(s, await seal(accountKey, invite.key, OWNER_BLOB));
     // A hash of the proof is all the server keeps: it cannot show the proof, so a copy of its tables claims nothing.
     const proofHash = Array.from(s.crypto_hash_sha256(s.from_string(invite.proof))).map(b => b.toString(16).padStart(2, '0')).join('');
-    return { code, id: invite.id, wrapped, proofHash, ownerBlob };
+    const note = names ? toB64(s, await seal(invite.key, s.from_string(JSON.stringify(cleanNote(names))), NOTE)) : undefined;
+    return { code, id: invite.id, wrapped, proofHash, ownerBlob, ...(note ? { note } : {}) };
   } finally {
     s.memzero(invite.key);
   }
@@ -68,6 +69,26 @@ export async function openInvite(invite: Invite, wrapped: string): Promise<{ pro
   if (plain.length === 32) return { profileKey: plain, ownerPublicKey: null };
   if (plain.length !== 64) throw new Error('the invitation is not what it should be');
   return { profileKey: plain.slice(0, 32), ownerPublicKey: plain.slice(32) };
+}
+
+/**
+ * The names an invitation carries, so the one invited reads whose records and from whom before using it, signed in or not: the person's, the
+ * name the one who invites goes by (their own person's, or none), and the name they gave the one invited. Sealed under the invitation's key,
+ * which only the code makes: the server keeps it beside the invitation and hands it to whoever shows the proof, and cannot read it.
+ */
+export interface InviteNote { person: string; owner: string | null; guest: string | null }
+// The invitation's own key seals it, so the context needs no id: the owner's devices, which keep that key (`inviteKeyFromBlob`) but not the id, open it too.
+const NOTE = 'spine/v1/invite-note';
+const cleanNote = (n: InviteNote): InviteNote => ({ person: n.person.slice(0, 60), owner: n.owner?.slice(0, 60) || null, guest: n.guest?.slice(0, 60) || null });
+
+/** The names, opened with the invitation's key (from the code, or the owner's blob); null for one made before it carried them, or that does not open. */
+export async function openInviteNote(inviteKey: Uint8Array, note: string | null | undefined): Promise<InviteNote | null> {
+  if (!note) return null;
+  try {
+    const s = await sodium();
+    const read = JSON.parse(s.to_string(await open(inviteKey, fromB64(s, note), NOTE))) as Partial<InviteNote>;
+    return typeof read.person === 'string' ? cleanNote({ person: read.person, owner: typeof read.owner === 'string' ? read.owner : null, guest: typeof read.guest === 'string' ? read.guest : null }) : null;
+  } catch { return null; }
 }
 
 const OWNER_BLOB = 'spine/v1/invite-owner';

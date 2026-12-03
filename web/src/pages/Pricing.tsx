@@ -5,7 +5,7 @@ import { api, type Pricing as PricingData } from '../api';
 import { useAuth } from '../auth';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { Actions, PublicPage, usePublicOptions, type PublicOptions } from '../components/PublicPage';
+import { Closing, PublicPage, usePublicOptions, type PublicOptions } from '../components/PublicPage';
 import { FamilySpines } from '../components/PublicDrawings';
 import { TRIAL_TOTALS } from 'spine-core/billing/plans';
 import { FOUNDING_PLACES, foundingStage } from '../founding';
@@ -32,26 +32,28 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
   const [period, setPeriod] = useState<Period>(initialPeriod);
   const format = useFormat();
   const prices = pricing?.prices;
+  // The plans follow the headline only where there are prices to show; with none (no paid plans, or the provider not answering) the closing does.
+  const plans = Boolean(pricing?.enabled && prices);
   // A whole amount without its cents (€49, not €49.00); any other with them, written as the reader's language writes money.
   const money = (n: number) => format.amount(n, prices?.currency ?? 'EUR');
   // Every account starts on the trial: the way in is offered to a person who has no account, and not to one who has (the plans below have their own buttons).
   const cta = authenticated ? null : { to: '/register', label: t('Start with three months free') };
   // The trial is the one way in, and says so once, above the plans. A plan's own button says what it is: where it goes with the plan named, to be found on the account page.
-  const toPlan = (plan: 'free' | 'essential' | 'premium' | 'family', label: string) => ({ to: authenticated ? (plan === 'free' ? '/account' : '/account?buy') : `/register?plan=${plan}`, label });
+  // Signed in, a plan goes to the checkout for the period chosen here; signed out, to making an account, which says the plan chosen.
+  const toPlan = (plan: 'free' | 'essential' | 'premium' | 'family', label: string) => ({ to: authenticated ? (plan === 'free' ? '/account' : `/checkout?plan=${plan}&interval=${period}`) : `/register?plan=${plan}`, label });
 
   return (
     <PublicPage options={options}>
-      <section className="landing-grid border-b border-ink/10">
+      <section className={`landing-grid ${plans ? 'border-b border-ink/10' : ''}`}>
         <div className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 sm:pt-20">
-          <p className="text-sm font-medium uppercase tracking-[0.14em] text-accent">{t('Plans and prices')}</p>
-          <h1 className="mt-4 max-w-3xl font-display text-[clamp(2.3rem,5vw,3.6rem)] font-normal leading-[1.06] tracking-[-0.015em]">
+          <h1 className="max-w-3xl font-display text-[clamp(2.3rem,5vw,3.6rem)] font-normal leading-[1.06] tracking-[-0.015em]">
             {t('Pay for what you add. Everything you keep stays yours to use.')}
           </h1>
           <p className="mt-6 max-w-2xl text-lg leading-relaxed text-ink/75">
-            {t('What differs is how many pages you add. Asking about your records, translating them, sharing and exporting are not counted on the plans that include them.')}
+            {t('What differs is how many pages you add. Asking about your records, translating them, sharing and exporting are not counted on the paid plans that include them.')}
           </p>
           {pricing && !pricing.enabled && <p className="mt-6 max-w-2xl text-ink/80">{t('This Spine has no paid plans. Everything in it is available to the people who have an account.')}</p>}
-          {pricing?.enabled && !prices && <p className="mt-6 max-w-2xl text-ink/80">{t('The prices cannot be shown right now. Try again in a moment.')}</p>}
+          {pricing?.enabled && !prices && <p className="mt-6 max-w-2xl text-ink/80">{pricing.on_sale === false ? t('No plans are on sale on this Spine yet.') : t('The prices cannot be shown right now. Try again in a moment.')}</p>}
         </div>
       </section>
 
@@ -59,8 +61,6 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
         <>
           <p className="mx-auto max-w-6xl px-4 pt-6 text-sm text-ink/60 sm:px-6">{t('Prices include VAT where it applies.')}</p>
           <Trial cta={cta} />
-
-          {pricing.founding_left ? <Founding price={money(prices.founding.year)} regular={money(prices.premium.year)} left={pricing.founding_left} /> : null}
 
           <section className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
             <div className="flex flex-wrap items-end justify-between gap-6">
@@ -84,7 +84,8 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                   [true, t('About 3 pages of AI reading a month, kept for up to three months')],
                   [true, t('1 GB of storage')],
                   [true, t('One live share link, without translation')],
-                  [false, t('No questions and no translation')],
+                  [true, t('The assistant helps you use Spine')],
+                  [false, t('No questions about your records and no translation')],
                 ]}
               />
               {pricing.essential && prices.essential && (
@@ -94,11 +95,12 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                   bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: 150 }) : null}
                   features={[
                     [true, t('The emergency card')],
-                    [true, t('About 5 pages of AI reading a month, kept for up to three months')],
+                    [true, t('About 10 pages of AI reading a month, kept for up to three months')],
                     [true, t('2 GB of storage, and no limit on the pages you keep')],
                     [true, t('Questions about your records, connections between documents, and related documents')],
                     [true, t('Share links, and approving visitors before they see one: no monthly limit for normal use')],
-                    [false, t('No translation of documents: that is part of Premium')],
+                    [true, t('Your lists in your language: each document’s title and summary')],
+                    [false, t('A whole document translated, for you or a doctor: that is part of Premium')],
                   ]}
                 />
               )}
@@ -122,11 +124,14 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
             </p>
           </section>
 
+          {/* Under the plans, so the price it lowers has been seen first. */}
+          {pricing.founding_left ? <Founding price={money(prices.founding.year)} regular={money(prices.premium.year)} left={pricing.founding_left} /> : null}
+
           {pricing.family && prices.family && (
             <section id="family" className="mx-auto max-w-6xl scroll-mt-6 px-4 pt-14 sm:px-6">
-              <div className="grid items-center gap-10 rounded-3xl border border-ink/10 bg-honey/[0.09] p-6 sm:p-10 lg:grid-cols-[1.1fr_1fr]">
+              <div className="grid items-center gap-10 rounded-lg border border-ink/10 bg-honey/[0.09] p-6 sm:p-10 lg:grid-cols-[1.1fr_1fr]">
                 <div>
-                  <p className="text-sm font-medium uppercase tracking-[0.14em] text-accent">{t('Family')}</p>
+                  <p className="text-sm font-medium text-accent">{t('Family')}</p>
                   <h2 className="mt-3 font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('Premium for up to six people')}</h2>
                   <PriceLine {...amounts(prices.family, period, money, t)} />
                   <ul className="mt-6 space-y-3">
@@ -137,7 +142,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                     <Check ok>{t('Records for children, kept by their guardians, with other guardians let in')}</Check>
                     <Check ok>{t('A teenager from sixteen can have an account of their own, and at eighteen the records can become theirs')}</Check>
                   </ul>
-                  <Link to={toPlan('family', t('Choose Family')).to} className="mt-8 inline-block rounded-full bg-ink px-6 py-3 font-medium text-paper hover:bg-ink/85">{t('Choose Family')}</Link>
+                  <Link to={toPlan('family', t('Choose Family')).to} className="mt-8 inline-block rounded bg-ink px-6 py-3 font-medium text-paper hover:bg-ink/85">{t('Choose Family')}</Link>
                 </div>
                 <figure><FamilySpines /></figure>
               </div>
@@ -157,7 +162,7 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
             <h2 className="max-w-3xl font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">{t('How paying works')}</h2>
             <dl className="mt-8 grid gap-x-12 gap-y-8 border-t border-ink/10 pt-8 md:grid-cols-2">
               <Point title={t('Cancel whenever you like')}>{t('A subscription renews every month or every year until you cancel. You cancel from your account, on the payment provider’s page, and keep your plan until the end of what you paid for.')}</Point>
-              <Point title={t('Your money back')}>{t('In the first 14 days you can withdraw and have your money back. For a yearly plan we refund what you paid, minus the part of the year you already used.')}</Point>
+              <Point title={t('Your money back')}>{t('In the first 14 days you can withdraw and have your money back: we refund what you paid, minus the days you already used.')}</Point>
               <Point title={pricing?.seller_name ? t('Sold by {seller}', { seller: pricing.seller_name }) : t('Sold by the operator of this Spine')}>{t('Card payments are handled by Stripe. Spine never sees your card, only which plan you have. A price includes any VAT that is due on it.')}</Point>
               <Point title={t('Or run your own')}>{t('Spine is open-source software. Running your own copy is free, and has no plans.')}</Point>
             </dl>
@@ -165,12 +170,9 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
         </>
       )}
 
-      <section className="mt-16 border-t border-ink/10">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 px-4 py-16 sm:px-6 lg:flex-row lg:items-end">
-          <h2 className="max-w-xl font-display text-[clamp(2rem,4.2vw,3.2rem)] font-normal leading-[1.08]">{t('See it with invented records first.')}</h2>
-          <Actions options={options} />
-        </div>
-      </section>
+      <div className={plans ? 'mt-16' : ''}>
+        <Closing options={options} title={t('See it with invented records first.')} />
+      </div>
     </PublicPage>
   );
 }
@@ -196,11 +198,11 @@ function Trial({ cta }: { cta: { to: string; label: string } | null }) {
         <div>
           <h2 className="font-display text-[clamp(1.8rem,3.4vw,2.6rem)] font-normal leading-tight">{t('Every account starts with three months of everything, free.')}</h2>
           <p className="mt-4 max-w-md text-lg leading-relaxed text-band-fg/75">{t('No card. Every feature of Premium, up to these totals for the whole three months. After that you keep the free plan or choose one.')}</p>
-          {cta && <Link to={cta.to} className="mt-6 inline-block rounded-full bg-accent-light px-6 py-3 font-medium text-band hover:bg-accent-light/90">{cta.label}</Link>}
+          {cta && <Link to={cta.to} className="mt-6 inline-block rounded bg-accent-light px-6 py-3 font-medium text-band hover:bg-accent-light/90">{cta.label}</Link>}
         </div>
         <ul className="grid grid-cols-3 gap-3 sm:gap-5">
           {items.map(([n, label]) => (
-            <li key={label} className="rounded-2xl border border-band-fg/15 bg-band-fg/[0.04] p-4 sm:p-6">
+            <li key={label} className="rounded-xl border border-band-fg/15 bg-band-fg/[0.04] p-4 sm:p-6">
               <span className="block font-display text-[clamp(2.2rem,5vw,3.6rem)] leading-none text-accent-light">{n}</span>
               <span className="mt-3 block text-sm leading-snug text-band-fg/80">{label}</span>
             </li>
@@ -215,11 +217,12 @@ function PeriodSwitch({ period, onChange }: { period: Period; onChange: (p: Peri
   const { t } = useI18n();
   const button = (p: Period, label: ReactNode) => (
     <button type="button" role="radio" aria-checked={period === p} onClick={() => onChange(p)}
-      className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${period === p ? 'bg-ink text-paper' : 'text-ink/70 hover:text-ink'}`}>{label}</button>
+      className={`rounded px-4 py-2 text-sm font-medium transition-colors ${period === p ? 'bg-ink text-paper' : 'text-ink/70 hover:text-ink'}`}>{label}</button>
   );
   return (
-    <div role="radiogroup" aria-label={t('How often you pay')} className="inline-flex items-center gap-1 rounded-full border border-ink/15 bg-surface p-1">
-      {button('year', <>{t('Yearly')} <span className={`ml-1 rounded-full px-2 py-0.5 text-xs ${period === 'year' ? 'bg-honey text-band' : 'bg-honey/30 text-ink'}`}>{t('extra pages for your archive')}</span></>)}
+    <div role="radiogroup" aria-label={t('How often you pay')} className="inline-flex items-center gap-1 rounded border border-ink/15 bg-surface p-1">
+      {/* On a phone the note goes under the word, whole: in the pill beside it, it broke over two lines. */}
+      {button('year', <span className="inline-flex flex-col items-center gap-1 sm:flex-row sm:gap-0">{t('Yearly')} <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs sm:ml-1 ${period === 'year' ? 'bg-honey text-band' : 'bg-honey/30 text-ink'}`}>{t('extra pages for your archive')}</span></span>)}
       {button('month', t('Monthly'))}
     </div>
   );
@@ -230,16 +233,16 @@ function PlanCard({ name, tagline, price, per, sub, bonus, note, features, cta, 
   features: Array<[boolean, string]>; cta: { to: string; label: string }; featured?: boolean;
 }) {
   return (
-    <article className={`relative flex flex-col rounded-3xl p-6 sm:p-7 ${featured ? 'bg-band text-band-fg ring-1 ring-accent/40 shadow-[0_24px_60px_-28px_rgb(var(--band)/0.7)] lg:-my-3 lg:py-10' : 'border border-ink/12 bg-surface'}`}>
+    <article className={`relative flex flex-col rounded-lg p-6 sm:p-7 ${featured ? 'bg-band text-band-fg ring-1 ring-accent/40 shadow-[0_24px_60px_-28px_rgb(var(--band)/0.7)] lg:-my-3 lg:py-10' : 'border border-ink/12 bg-surface'}`}>
       <h3 className="font-display text-2xl">{name}</h3>
       <p className={`mt-1 text-sm ${featured ? 'text-band-fg/70' : 'text-ink/60'}`}>{tagline}</p>
       <PriceLine price={price} per={per} sub={sub} inverted={featured} />
-      {bonus && <p className={`mt-4 rounded-xl px-3 py-2 text-sm font-medium ${featured ? 'bg-accent-light/15 text-accent-light' : 'bg-honey/25 text-ink'}`}>{bonus}</p>}
+      {bonus && <p className={`mt-4 rounded-lg px-3 py-2 text-sm font-medium ${featured ? 'bg-accent-light/15 text-accent-light' : 'bg-honey/25 text-ink'}`}>{bonus}</p>}
       {note && <p className={`mt-2 text-sm ${featured ? 'text-band-fg/75' : 'text-ink/65'}`}>{note}</p>}
       <ul className="mt-6 flex-1 space-y-3">
         {features.map(([ok, text]) => <Check key={text} ok={ok} inverted={featured}>{text}</Check>)}
       </ul>
-      <Link to={cta.to} className={`mt-8 rounded-full px-6 py-3 text-center font-medium ${featured ? 'bg-accent-light text-band hover:bg-accent-light/90' : 'border border-ink/25 hover:bg-ink/5'}`}>{cta.label}</Link>
+      <Link to={cta.to} className={`mt-8 rounded px-6 py-3 text-center font-medium ${featured ? 'bg-accent-light text-band hover:bg-accent-light/90' : 'border border-ink/25 hover:bg-ink/5'}`}>{cta.label}</Link>
     </article>
   );
 }
@@ -273,24 +276,22 @@ function Founding({ price, regular, left }: { price: string; regular: string; le
   const stage = foundingStage(left);
   return (
     <section className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
-      <div className="grid gap-8 rounded-3xl border border-accent/30 bg-accent/5 p-6 sm:p-10 md:grid-cols-[1.3fr_1fr] md:items-center">
+      <div className={`grid gap-8 rounded-lg border border-accent/30 bg-accent/5 p-6 sm:p-10 ${stage === 'quiet' ? '' : 'md:grid-cols-[1.3fr_1fr]'} md:items-center`}>
         <div>
-          <p className="text-sm font-medium uppercase tracking-[0.14em] text-accent">{t('Founding members')}</p>
+          <p className="text-sm font-medium text-accent">{t('Founding members')}</p>
           <h2 className="mt-3 font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-tight">
             {t('Premium for {price} a year, for as long as you stay.', { price })}
           </h2>
           <p className="mt-4 max-w-xl leading-relaxed text-ink/75">{t('For the first 500 people only, instead of {regular}. The price stays yours for as long as your subscription runs, and you can take it during your free trial.', { regular })}</p>
         </div>
-        <div>
-          {stage === 'quiet' && <p className="text-sm font-medium text-ink/80">{t('Founding price for the first 500 members')}</p>}
+        {/* While few are taken the paragraph above says it is for the first 500, and nothing is said twice; once they are counted, the count stands beside it. */}
+        {stage !== 'quiet' && <div>
           {stage === 'count' && <p className="flex items-baseline justify-between text-sm text-ink/70"><span>{t('{taken} of 500 taken', { taken })}</span><span className="font-medium text-ink">{t('{left} left', { left })}</span></p>}
           {stage === 'scarce' && <p className="text-sm font-medium text-ink">{t('Only {left} founding places left', { left })}</p>}
-          {stage !== 'quiet' && (
-            <span className="mt-2 block h-3 overflow-hidden rounded-full bg-ink/10" role="presentation">
-              <span className="block h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, Math.round((taken / FOUNDING_PLACES) * 100))}%` }} />
-            </span>
-          )}
-        </div>
+          <span className="mt-2 block h-3 overflow-hidden rounded-full bg-ink/10" role="presentation">
+            <span className="block h-3 rounded-full bg-accent" style={{ width: `${Math.max(2, Math.round((taken / FOUNDING_PLACES) * 100))}%` }} />
+          </span>
+        </div>}
       </div>
     </section>
   );

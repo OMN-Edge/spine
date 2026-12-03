@@ -21,7 +21,14 @@ CREATE TABLE IF NOT EXISTS users (
   email_second_factor INTEGER NOT NULL DEFAULT 0,
   -- A language code from SUPPORTED_LANGUAGES (core/src/languages.ts); NULL until chosen. The account's mail is written in it and the screens start in it.
   language TEXT,
+  -- The IANA time zone the account's browser reports (Europe/Bucharest), so a mail says a time in it; NULL until a signed-in page has told it.
+  time_zone TEXT,
+  -- The account holder's name, the one person in the records marked as them ("Me"), sent by the app when that person's name is saved; NULL until then.
+  -- Never another person's: the rest of the records' names stay sealed.
+  display_name TEXT,
   created_at TEXT NOT NULL,
+  -- When an account that waited for the administrator was approved; NULL for one that never waited. The trial is counted from it.
+  approved_at TEXT,
   -- Consent to process health data (GDPR Art. 9(2)(a)) and acceptance of the terms: separate acts, each with the version of the
   -- text that was shown. NULL until given; an account without them is held at the consent screen (CR-GDPR-01).
   health_consent_at TEXT,
@@ -54,7 +61,7 @@ CREATE TABLE IF NOT EXISTS user_totp (
   last_step INTEGER NOT NULL DEFAULT 0 -- newest time step accepted; blocks replay
 );
 
--- sha256 of each recovery code. A code is spent by one atomic UPDATE.
+-- scrypt of each recovery code, salted with the account's id (S-42). A code is spent by one atomic UPDATE.
 -- A passkey (WebAuthn credential) the person signed up on a device with. The public key is all that is kept; the private key never
 -- leaves the device. \`id\` is the credential id (base64url), unique across accounts. A passkey with user verification (a fingerprint,
 -- a face, a device PIN) is a sign-in in itself and stands in for the password and the second factor together.
@@ -92,10 +99,12 @@ CREATE TABLE IF NOT EXISTS device_enrolments (
 CREATE INDEX IF NOT EXISTS idx_device_enrolments_user ON device_enrolments(user_id);
 
 -- Who invited an account, until it first buys a plan or ninety days pass (store/types.ts, InvitationRepository). The invitee's row; deleted with either account.
+-- bought_at: when it first bought a plan; the inviter is rewarded once the withdrawal window after it has passed (S-79).
 CREATE TABLE IF NOT EXISTS invitations (
   user_id TEXT PRIMARY KEY REFERENCES users(id),
   inviter_id TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  bought_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS user_recovery_codes (
@@ -166,7 +175,7 @@ CREATE TABLE IF NOT EXISTS vault_keys (
 );
 
 -- One sealed object: its ciphertext is a file beside the others (vault/<user>/<id>), and what is kept here is what a server needs to
--- move it around and nothing it could read. \`kind\` is coarse (bundle, blob, library, embedding); \`profile_id\` is an opaque id.
+-- move it around and nothing it could read. \`kind\` is coarse (profile, bundle, blob, library, embedding, log); \`profile_id\` is an opaque id.
 CREATE TABLE IF NOT EXISTS vault_objects (
   user_id TEXT NOT NULL REFERENCES users(id),
   id TEXT NOT NULL,
@@ -198,7 +207,8 @@ CREATE TABLE IF NOT EXISTS shared_bundles (
   kind TEXT NOT NULL DEFAULT 'share', -- 'share' | 'card' (an emergency card, with no end)
   reviewed_at TEXT, -- a card: when its owner last sent it or said it is still right
   reminded_at TEXT, -- a card: when the yearly reminder was last sent
-  pass_check TEXT -- a value only the share's key makes: what a recipient's browser shows to get the pass for its model calls (S-48); null for a copy made before it
+  pass_check TEXT, -- a value only the share's key makes: what a recipient's browser shows to get the pass for its model calls (S-48); null for a copy made before it
+  profile_id TEXT -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
 );
 
 CREATE TABLE IF NOT EXISTS shared_requests (
@@ -243,7 +253,9 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   founding INTEGER NOT NULL DEFAULT 0,
   current_period_end TEXT,
   cancel_scheduled INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- When this subscription was bought (kept through renewals; the fourteen days to withdraw start here). Null on a row from before it was kept.
+  started_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_subscription ON subscriptions(subscription_id) WHERE subscription_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_subscriptions_customer ON subscriptions(customer_id);
@@ -277,6 +289,8 @@ CREATE TABLE IF NOT EXISTS invoice_queue (
   -- The state to go back to when the operator retries one that stopped (where it had got to), and what the invoice counts for in the EU consumer threshold (minor units of EUR; negative for a storno).
   resume TEXT,
   eu_minor BIGINT,
+  -- For a storno of part of a payment: the part it reverses (minor units, tax included); null for a whole invoice.
+  refund_minor BIGINT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -338,6 +352,16 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawal_open ON withdrawal_requests(user_id) WHERE state = 'requested';
 
 -- AI processing an account has used in a period ('trial', or 'YYYY-MM'), in thousandths of a page. Only a number, never what was read.
+-- Which of an account's devices is reading a waiting upload, until when (SECURITY.md M-55): an upload's id and a device's random id, nothing of what is
+-- in it. A device claims one before reading it and lets it go after, so two devices open on one account do not both read it and pay twice.
+CREATE TABLE IF NOT EXISTS work_claims (
+  user_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  device TEXT NOT NULL,
+  until TEXT NOT NULL,
+  PRIMARY KEY (user_id, work_id)
+);
+
 CREATE TABLE IF NOT EXISTS ai_usage (
   user_id TEXT NOT NULL,
   period TEXT NOT NULL,
@@ -373,6 +397,89 @@ CREATE TABLE IF NOT EXISTS metrics (
   n INTEGER NOT NULL,
   PRIMARY KEY (name, day)
 );
+
+-- The operator's side by job (SECURITY.md M-57): who holds which job, set person by person on the People page (the administrator is named in the
+-- settings, not here), and each person's notice hours in their own zone. A job is not a key: it opens pages, never a record.
+CREATE TABLE IF NOT EXISTS staff_roles (
+  user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id),
+  support INTEGER NOT NULL DEFAULT 0,
+  billing TEXT NOT NULL DEFAULT 'off',
+  marketing TEXT NOT NULL DEFAULT 'off',
+  given_by TEXT,
+  given_at TEXT NOT NULL,
+  notice_days TEXT NOT NULL DEFAULT '1111111',
+  notice_from INTEGER NOT NULL DEFAULT 480,
+  notice_to INTEGER NOT NULL DEFAULT 1080,
+  notice_mode TEXT NOT NULL DEFAULT 'each',
+  read_languages TEXT NOT NULL DEFAULT '',
+  morning_on TEXT,
+  last_notice_at TEXT
+);
+
+-- The operator's log: who gave or took a job, who received the support key, that a person deleted a conversation with support. Times, ids and the
+-- names of jobs; never a word of a request. Kept a year.
+CREATE TABLE IF NOT EXISTS operator_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  actor_id TEXT,
+  subject_id TEXT,
+  kind TEXT NOT NULL,
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_operator_log_at ON operator_log(at);
+
+-- The desk's key pair (SECURITY.md M-58): its public half, which every signed-in device is given to seal a request to. The private half is with each
+-- person who answers, sealed under their own account key (support_holders). A retired key is kept for the requests sealed to it.
+CREATE TABLE IF NOT EXISTS support_keys (
+  id TEXT NOT NULL PRIMARY KEY,
+  public_key TEXT NOT NULL,
+  made_by TEXT NOT NULL,
+  made_at TEXT NOT NULL,
+  retired_at TEXT
+);
+CREATE TABLE IF NOT EXISTS support_holders (
+  key_id TEXT NOT NULL REFERENCES support_keys(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  sealed TEXT,
+  boxed TEXT,
+  given_by TEXT,
+  given_at TEXT NOT NULL,
+  PRIMARY KEY (key_id, user_id)
+);
+
+-- A person's requests for help (SECURITY.md M-58): who, which support key, the request's key wrapped twice, the times and the state. What was said and
+-- what came with it are sealed on the person's device; the server keeps bytes it cannot read. Erased a year after closing, by the person, or with the account.
+CREATE TABLE IF NOT EXISTS support_requests (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  key_id TEXT NOT NULL,
+  wrapped_user TEXT NOT NULL,
+  wrapped_support TEXT NOT NULL,
+  context TEXT NOT NULL,
+  state TEXT NOT NULL,
+  opened_at TEXT NOT NULL,
+  last_at TEXT NOT NULL,
+  last_from TEXT NOT NULL,
+  answered_by TEXT,
+  closed_at TEXT,
+  closed_by TEXT,
+  person_seen_at TEXT,
+  access TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_support_requests_user ON support_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_support_requests_state ON support_requests(state, last_at);
+CREATE TABLE IF NOT EXISTS support_messages (
+  request_id TEXT NOT NULL REFERENCES support_requests(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  seq INTEGER NOT NULL,
+  author TEXT NOT NULL,
+  author_id TEXT,
+  kind TEXT NOT NULL,
+  body TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (request_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_support_messages_user ON support_messages(user_id, at);
 
 -- The few settings the operator changes from the admin page, by name (server/src/operator-settings.ts lists them and checks each value): the
 -- dashboard's targets, the AI budget, the reminder interval. Not an account's data.
@@ -443,7 +550,8 @@ CREATE TABLE IF NOT EXISTS profile_invites (
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'offered',
-  owner_blob TEXT   -- the invitation's key sealed under the owner's account key, so the owner's devices can open the delegate's hello later (S-39)
+  owner_blob TEXT,  -- the invitation's key sealed under the owner's account key, so the owner's devices can open the delegate's hello later (S-39)
+  note TEXT         -- the names it carries (the person's, the one who invites, the one invited), sealed under a key only the code makes
 );
 CREATE INDEX IF NOT EXISTS idx_profile_invites_owner ON profile_invites(owner_user_id);
 
@@ -461,7 +569,8 @@ CREATE TABLE IF NOT EXISTS delegations (
   delegate_hello TEXT,
   owner_blob TEXT,
   delegate_pin TEXT,
-  owner_pin TEXT
+  owner_pin TEXT,
+  note TEXT        -- the names the invitation carried, sealed under its key (the owner's devices open it with owner_blob)
 );
 CREATE INDEX IF NOT EXISTS idx_delegations_owner ON delegations(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_delegations_delegate ON delegations(delegate_user_id);

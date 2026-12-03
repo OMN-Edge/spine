@@ -10,7 +10,7 @@ Object.assign(globalThis, {
   window: { matchMedia: () => ({ matches: false }), location: { search: '' } },
 });
 
-const { default: PublicShareView, matchesSearch } = await import('./PublicShareView');
+const { default: PublicShareView, FieldRow, matchesSearch, readerFailure } = await import('./PublicShareView');
 const { default: ShareOverview } = await import('../components/ShareOverview');
 const { ConnectionsView } = await import('../components/SharedConnections');
 const { tagName } = await import('../titles');
@@ -29,9 +29,36 @@ describe('a share link whose owner’s plan has used up the month', () => {
 
   it('is not what a link that has ended or a damaged address says', () => {
     access.state = 'gone';
-    expect(render()).toContain('This link is no longer active.');
+    expect(render()).toContain('This link has ended. Ask the person who sent it for a new one.');
+    access.state = 'unknown';
+    expect(render()).toContain('Link unavailable');
+    expect(render()).toContain('This link does not open.');
     access.state = 'broken';
     expect(render()).toContain('incomplete or damaged');
+  });
+
+  it('says whose page it is, and what to do, with the language to read it in, where a link no longer opens (F-31)', () => {
+    access.state = 'gone';
+    const page = render();
+    expect(page).toContain('Spine');
+    expect(page).toContain('Ask the person who sent it');
+  });
+
+  it('says in the reader’s words, not the server’s, why the list cannot be read (T-62)', () => {
+    const t = (x: string) => x;
+    expect(readerFailure({ status: 410, message: 'link is not usable' }, t)).toBe('There is nothing in this link to read. Ask the person who sent it.');
+    expect(readerFailure({ status: 410, message: 'link expired or revoked' }, t)).toContain('This link has ended.');
+    expect(readerFailure(new Error('Failed to fetch'), t)).toBe('This link is not available just now. Try again later.');
+  });
+
+  it('tells a reader who was not let in what to do, and offers to ask again (T-61)', () => {
+    access.state = 'denied';
+    const page = render();
+    expect(page).toContain('Not approved');
+    expect(page).toContain('Ask them for a new link, or to approve again.');
+    expect(page).toContain('Ask again');
+    access.state = 'pending';
+    expect(render()).toContain('You can leave this page open.');
   });
 });
 
@@ -100,5 +127,13 @@ describe('what the page says in the reader’s language', () => {
     expect(page).not.toContain('Similar documents');
     expect(page).not.toContain('Loosely alike');
     expect(draw(<ConnectionsView data={{ chain: null, related } as never} id="b" titleOf={() => null} />)).toBe('');
+  });
+});
+
+describe('a detail on the reader’s page', () => {
+  it('writes a date the reading stored as 2025-09-16 as the page writes dates, as the owner’s page does', () => {
+    const html = renderToStaticMarkup(<I18nProvider><FieldRow label="Sample date" stored="sample_date" value="2025-09-16" /></I18nProvider>);
+    expect(html).toContain('16 Sept 2025');
+    expect(html).not.toContain('2025-09-16');
   });
 });

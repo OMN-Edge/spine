@@ -52,10 +52,10 @@ let n = 0;
 const newId = async () => `id-${++n}-xxxxxxxx`;
 
 /** One device: a store of its own over its own database, and the layer that saves it. */
-async function device(store: ObjectStore, freshness: Freshness | null = null): Promise<{ db: Store; p: Persistence; changed: number[] }> {
+async function device(store: ObjectStore, freshness: Freshness | null = null, readOnly = false): Promise<{ db: Store; p: Persistence; changed: number[] }> {
   const db = openDeviceStore();
   await db.users.create({ id: USER, email: 'device@local', passwordHash: 'x', createdAt: 'now', verifiedAt: 'now', consent: undefined, starterTags: false });
-  const p = new Persistence(store, PROFILE, `ix-${PROFILE}`, newId, { changes: db.changes, files: db.files, userId: USER }, freshness);
+  const p = new Persistence(store, PROFILE, `ix-${PROFILE}`, newId, { changes: db.changes, files: db.files, userId: USER }, freshness, readOnly);
   const changed: number[] = [];
   p.onChanged = () => changed.push(1);
   return { db, p, changed };
@@ -112,6 +112,44 @@ describe('what the device keeps in the vault', () => {
     log.puts.length = 0;
     await d.p.save();
     expect(log.puts).toEqual([]);
+  });
+
+  it('does not say the records changed when another device only marked a tip as shown', async () => {
+    const { store } = fakeVault();
+    const one = await device(store);
+    const two = await device(store);
+    await one.p.load(); await two.p.load();
+    await two.db.guide.shown(USER, 'checklist', '2026-11-28T10:00:00Z');
+    await two.p.save();
+    await one.p.save();
+    expect(one.changed).toEqual([]);
+    await addDoc(two.db, 'd9', 'lipids');
+    await two.p.save();
+    await one.p.save();
+    expect(one.changed).toEqual([1]);
+  });
+
+  it('records opened to read only send nothing and keep nothing waiting, and still take in what others write', async () => {
+    const { store, log } = fakeVault();
+    const owner = await device(store);
+    await owner.p.load();
+    await addDoc(owner.db, 'd1', 'amlodipine');
+    await owner.p.save();
+
+    const reader = await device(store, null, true);
+    await reader.p.load();
+    log.puts.length = 0;
+    // What the core works out on its own while the records are open is written to the device's store, as for anyone.
+    await reader.db.tags.setForDocument(USER, 'd1', ['worked-out']);
+    await reader.p.save();
+    expect(log.puts).toEqual([]);
+    expect(await reader.db.changes.pending()).toBe(false);
+    expect(reader.p.waiting).toBe(false);
+
+    await addDoc(owner.db, 'd2', 'ferritin');
+    await owner.p.save();
+    await reader.p.save();
+    expect((await reader.db.documents.findFor(USER, 'd2'))?.ai_summary).toBe('ferritin');
   });
 
   it('a save that fails keeps the changes it had taken out of the log, and sends them with the next one', async () => {
@@ -352,6 +390,27 @@ describe('what the device keeps in the vault', () => {
     expect([...(fs.readFileSync('/data/pages/a.png') as Buffer)]).toEqual([9, 8, 7]);
     expect(log.syncs).toBe(0);
     await fresh.p.ensure('/data/pages/unknown.png'); // not a file of the vault: nothing happens
+  });
+
+  // A screen of page pictures asks for many files at once, and the server lets an account have a few reads open (SECURITY.md S-58): the device keeps its own asks to a few at a time,
+  // so a screen of forty large pictures is read in turn and none is refused.
+  it('fetches only a few files at once however many are asked for', async () => {
+    const { store } = fakeVault();
+    const first = await device(store);
+    await first.p.load();
+    fs.mkdirSync('/data/pages', { recursive: true });
+    const paths = Array.from({ length: 20 }, (_, i) => `/data/pages/p${i}.png`);
+    for (const [i, path] of paths.entries()) fs.writeFileSync(path, new Uint8Array([i, 1, 2]));
+    await first.p.save();
+    memory.clear();
+    let open = 0; let most = 0;
+    const slow: ObjectStore = { ...store, async get(id, kind) { open++; most = Math.max(most, open); try { await new Promise(r => setTimeout(r, 10)); return await store.get(id, kind); } finally { open--; } } };
+    const fresh = await device(slow);
+    await fresh.p.load();
+    await Promise.all(paths.map(path => fresh.p.ensure(path)));
+    expect(paths.every(path => memory.isResident(path))).toBe(true);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(6);
   });
 
   it('does not put a fetched file over one that was written meanwhile', async () => {

@@ -7,7 +7,7 @@ import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser, seedDocument } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 import { resetChatLlm, type ChatLlm } from 'spine-core/llm/index.js';
-import { TOOL_KINDS, splitCitations } from 'spine-core/chat/agent.js';
+import { NEEDS_PLAN, TOOL_KINDS, splitCitations, toKnownSections, withoutBareLabels } from 'spine-core/chat/agent.js';
 import { checkScreen } from 'spine-core/chat/screen.js';
 
 /**
@@ -88,6 +88,19 @@ describe('the agent decides what to look up', () => {
     expect([...model.bound].sort()).toEqual(Object.keys(TOOL_KINDS).sort());
   });
 
+  it('sends back every document it was given that the answer does not cite, marked as read, so the page can list it', async () => {
+    const a = await doc('Blood count', 'Complete blood count', OWNER_ID, '2026-01-10');
+    const b = await doc('Control', 'Control blood count', OWNER_ID, '2026-04-10');
+    model = new ScriptedModel([
+      { tools: [{ name: 'search_documents', args: { query: 'blood count' } }] },
+      { say: 'Your last blood count was in April [D2].' },
+    ]);
+    resetChatLlm(llmWith(model));
+    const sources = (await ask({ question: 'when was my last blood count?' })).json().sources as Array<{ id: string; read?: true }>;
+    expect(sources.filter(x => !x.read).map(x => x.id)).toEqual([b.id]);
+    expect(sources.filter(x => x.read).map(x => x.id)).toEqual([a.id]);
+  });
+
   it('keeps nothing of one question for the next, though the graph is built once', async () => {
     await doc('Alpha report', 'alpha findings');
     model = new ScriptedModel([
@@ -116,6 +129,38 @@ describe('the agent decides what to look up', () => {
     expect(sent).toMatch(/\[D1\.results\]\nHemoglobina: 13\.5/);
     expect(res.json().sources).toMatchObject([{ label: 'D1.summary', section: 'summary', id: d.id }]);
     expect(res.json().looked).toEqual([]);
+  });
+
+  it('tells the model where the person is and whom they can write to, the people who run Spine and never a doctor of theirs', async () => {
+    await doc('Blood count', 'Complete blood count');
+    model = new ScriptedModel([{ say: 'Write to them.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'who can I talk to?', screen: { page: 'reminders', support: 'support@example.org' } })).statusCode).toBe(200);
+    const sent = model.seen[0].map(m => String(m.content)).join('\n');
+    expect(sent).toContain('The person is looking at the Reminders page.');
+    expect(sent).toContain('To reach the people who run Spine, the person writes to support@example.org.');
+    model = new ScriptedModel([{ say: 'None.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'who can I talk to?', screen: { page: 'people' } })).statusCode).toBe(200);
+    expect(model.seen[0].map(m => String(m.content)).join('\n')).toContain('This Spine names no address for the people who run it.');
+    expect(checkScreen({ page: 'card', support: 'x'.repeat(201) })).toMatch(/support/);
+    // The screen's controls, in the screens' own words, reach the model as a list it names a button from.
+    model = new ScriptedModel([{ say: 'Press „Link nou”.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'where do I press?', screen: { page: 'share', controls: 'button "Link nou", the main button (filled) (first screen)' } })).statusCode).toBe(200);
+    expect(model.seen[0].map(m => String(m.content)).join('\n')).toContain('What is on the screen to press, top to bottom (the words in quotes are exactly what the screen shows):\nbutton "Link nou"');
+    expect(checkScreen({ page: 'share', controls: 'x'.repeat(3001) })).toMatch(/controls/);
+    // On a Spine that sells no plans, the help the model reads says nothing of plans.
+    model = new ScriptedModel([{ tools: [{ name: 'explain_spine', args: { topic: 'plans' } }] }, { say: 'Nothing is paid.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'do I have to pay?', screen: { page: 'account', plans: false } })).statusCode).toBe(200);
+    expect(toolOutputs(model).at(-1)).toContain('This Spine sells no plans');
+    expect(checkScreen({ page: 'account', plans: 'yes' })).toMatch(/plans/);
+    // The help's names in the reader's words reach the model, for a button on another page.
+    model = new ScriptedModel([{ say: 'Apasă „Ai uitat parola?”.' }]);
+    resetChatLlm(llmWith(model));
+    expect((await ask({ question: 'am uitat parola', screen: { page: 'account', names: 'Forgot your password? = Ai uitat parola?' } })).statusCode).toBe(200);
+    expect(model.seen[0].map(m => String(m.content)).join('\n')).toContain('(English = theirs): Forgot your password? = Ai uitat parola?.');
   });
 
   it('can reach only the signed-in person’s shown documents, and never by id', async () => {
@@ -276,11 +321,23 @@ describe('fallbacks and switches', () => {
     expect(reply.limited).toBe(true);
   });
 
-  it('asks the agent on an empty archive too, since the question may be about Spine itself', async () => {
-    model = new ScriptedModel([{ tools: [{ name: 'explain_spine', args: { topic: 'adding' } }] }, { say: 'Add a PDF on the Upload page.' }]);
+  it('answers on an empty archive with no model asked, so no question is spent on being told there is nothing (the panel offers the help topics)', async () => {
+    model = new ScriptedModel([{ say: 'should not be asked' }]);
     resetChatLlm(llmWith(model));
-    expect((await ask({ question: 'how do I start?' })).json()).toMatchObject({ answer: 'Add a PDF on the Upload page.', sources: [] });
-    expect(model.seen.length).toBeGreaterThan(0);
+    expect((await ask({ question: 'how do I start?' })).json()).toMatchObject({ answer: null, sources: [], empty: true });
+    expect(model.seen).toHaveLength(0);
+  });
+
+  it('answers a question about the records on an empty archive with the note that there is nothing yet, never with the plans (T-180)', async () => {
+    const helper = new ScriptedModel([{ say: NEEDS_PLAN }]);
+    resetChatLlm({ ...llmWith(null), helpModel: () => helper } as unknown as ChatLlm);
+    const reply = (await ask({ question: 'what did my last blood test say?' })).json();
+    expect(helper.seen.length).toBeGreaterThan(0);
+    expect(reply).toMatchObject({ answer: null, empty: true });
+    expect(reply.plans).toBeUndefined();
+    // A question about Spine itself is still answered by the help.
+    resetChatLlm({ ...llmWith(null), helpModel: () => new ScriptedModel([{ say: 'Press Add documents at the top.' }]) } as unknown as ChatLlm);
+    expect((await ask({ question: 'how do I add a file?' })).json().answer).toBe('Press Add documents at the top.');
   });
 });
 
@@ -289,8 +346,21 @@ describe('what is held to, in code', () => {
     for (const [name, kind] of Object.entries(TOOL_KINDS)) expect(name.startsWith('propose_')).toBe(kind === 'action');
   });
 
+  it('cites the document where the model made up a part of it', () => {
+    expect(toKnownSections('Fever [D9.read_page_53], values [D2.results].')).toBe('Fever [D9], values [D2.results].');
+  });
+
+  it('names a document by its title where the model wrote its working label as a name, and leaves citations as they are (T-67)', () => {
+    const nameOf = (label: string) => ({ D1: 'Blood count, 2025-03-12', D3: 'Ultrasound, 2025-06-01', D41: 'Discharge letter, 2026-04-06' } as Record<string, string>)[label] ?? null;
+    expect(withoutBareLabels('D1: anaemia. D41: discharged home. See [D1.results] and [D41].', nameOf)).toBe('Blood count, 2025-03-12: anaemia. Discharge letter, 2026-04-06: discharged home. See [D1.results] and [D41].');
+    // A label it was not given, a word with digits and a dose stay as written.
+    expect(withoutBareLabels('D99: unknown; vitamin D3 and 2D echo stay.', nameOf)).toBe('D99: unknown; vitamin D3 and 2D echo stay.');
+    expect(withoutBareLabels('The documents:\n- D3 shows a cyst\nD41 says discharged.', nameOf)).toBe('The documents:\n- Ultrasound, 2025-06-01 shows a cyst\nDischarge letter, 2026-04-06 says discharged.');
+  });
+
   it('turns grouped citations into one marker each', () => {
     expect(splitCitations('A [D1, d2.Results] and [see D3] and [D4].')).toBe('A [D1][D2.results] and [see D3] and [D4].');
+    expect(splitCitations('fever for three days [D1], [page 13]. Discharged [pagina 53–55].')).toBe('fever for three days [D1], (page 13). Discharged (pagina 53–55).');
   });
 
   it('checks what the screen says', () => {
@@ -374,6 +444,7 @@ describe('searching by what the store knows, before anything is ranked', () => {
 
 describe('the budget the model is told', () => {
   it('says how many rounds of tools it has, that calls made together are one round, and what day it is', async () => {
+    await seedDocument({ docType: 'lab_result', docDate: '2026-01-05', aiSummary: 'lipids' }); // an empty archive is answered without the model
     model = new ScriptedModel([{ say: 'ok' }]);
     resetChatLlm(llmWith(model));
     await ask({ question: 'hello' });
@@ -418,6 +489,7 @@ describe('a chain of connected documents reaches only documents that are shown',
   });
   it('is told the language the person reads in, so an answer follows it and not the records', async () => {
     const systemOf = (m: ScriptedModel) => String(m.seen[0]![0]!.content);
+    await seedDocument({ docType: 'lab_result', docDate: '2026-01-05', aiSummary: 'lipids' }); // an empty archive is answered without the model
     model = new ScriptedModel([{ say: 'ok' }]);
     resetChatLlm(llmWith(model));
     expect((await ask({ question: 'Explain this document in plain words', language: 'en' })).statusCode).toBe(200);

@@ -111,6 +111,25 @@ describe('the questions an upload leaves', () => {
     expect((await openQuestions(OWNER_ID, upload)).filter(q => q.kind === 'test')).toEqual([]);
   });
 
+  it('names each test by the name its row shows, and never asks about two that read the same', async () => {
+    const old = await seedDocument({ docDate: '2025-01-01' });
+    await result(old.id, old.pageId!, 'Tirotropină (TSH)', 'thyrotropin', 'μUI/mL');
+    const upload = await seedSourceFile({ status: 'done' });
+    const doc = await seedDocument({ sourceFileId: upload, docDate: '2026-02-01' });
+    // Its first value is printed as the archive's, but most of its values are "TSH": the row shows "TSH".
+    await result(doc.id, doc.pageId!, 'Tirotropină (TSH)', 'thyroid stimulating hormone', 'μUI/mL');
+    await result(doc.id, doc.pageId!, 'TSH', 'thyroid stimulating hormone', 'μUI/mL');
+    await result(doc.id, doc.pageId!, 'TSH', 'thyroid stimulating hormone', 'μUI/mL');
+    const [asked] = (await openQuestions(OWNER_ID, upload)).filter(q => q.kind === 'test');
+    expect([asked!.new.name, asked!.existing!.name]).toEqual(['TSH', 'Tirotropină (TSH)']);
+
+    // Shown under one name and one unit (micro written two ways), and kept as two: not a question.
+    const other = await seedSourceFile({ status: 'done' });
+    const next = await seedDocument({ sourceFileId: other, docDate: '2026-03-01' });
+    await result(next.id, next.pageId!, 'Tirotropină (TSH)', 'tsh', 'µUI/ml');
+    expect((await openQuestions(OWNER_ID, other)).filter(q => q.kind === 'test' && q.existing!.name === 'Tirotropină (TSH)')).toEqual([]);
+  });
+
   it('forgets a question once the owner has said they are different, and once the two have been merged', async () => {
     const { upload, oldDoctor, newDoctor } = await scene();
     const first = await openQuestions(OWNER_ID, upload);

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { runCli, type CliIo } from '../cli.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser } from './helpers/seed.js';
+import { createTestUser, giveJob } from './helpers/seed.js';
 
 /** The invoices that stopped, on the admin page and in the CLI: what is shown, who may mend one, and what mending does. */
 const ADMIN = 'admin-invoices@spine.test';
@@ -14,9 +14,11 @@ describe('the invoices on the admin page and in the CLI', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   const store = () => getAccountsStore();
   beforeAll(async () => {
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, MARKETING]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), secondStep: false } });
     await createTestUser(ADMIN);
     await createTestUser(MARKETING);
+    // Invoices are billing's: one who may look at them (an accountant) reads them; marketing does not.
+    await giveJob(MARKETING, { billing: 'look' }, false);
     // One refused, with the service's words and its numbers; one refund left for the operator.
     await store().billing.queueInvoice('cs_stopped_1', null, T0);
     await store().billing.updateInvoice('cs_stopped_1', { state: 'failed', attempts: 1, last_error: 'Billyou answered 400 REGISTRY_INVALID_TAX_ID', resume: 'pending' }, T0);
@@ -26,7 +28,7 @@ describe('the invoices on the admin page and in the CLI', () => {
   afterAll(async () => { await app.close(); });
   const as = async (email: string) => loginAs(app, email, (await import('./helpers/seed.js')).TEST_PASSWORD);
 
-  it('are read by the administrator and the marketing role, and by no one else, as references and the service’s words', async () => {
+  it('are read by the administrator and by billing, and by no one else, as references and the service’s words', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/admin/invoices' })).statusCode).toBe(401);
     const other = await createTestUser('other-invoices@spine.test');
     expect((await app.inject({ method: 'GET', url: '/api/admin/invoices', headers: { cookie: await loginAs(app, other.email, other.password) } })).statusCode).toBe(403);

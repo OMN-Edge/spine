@@ -46,12 +46,19 @@ export function dueDate(followUp: NonNullable<ExtractionResult['follow_ups']>[nu
   return due < isoDay(new Date(today.getTime() - DAY)) ? null : due;
 }
 
-/** Proposes a reminder for each follow-up a reading found, in the transaction that stores the reading. Answers how many were new. */
+/**
+ * Proposes a reminder for each follow-up a reading found, in the transaction that stores the reading. Answers how many were new. A follow-up whose date
+ * has passed is kept as `passed`, not proposed: an old letter's "see your family doctor in ten days" is listed for what it asked, and is never a reminder
+ * unless the person sets one, and its date is never told to the server.
+ */
 export async function proposeReminders(tx: Store, userId: string, documentId: string, extraction: ExtractionResult, now: Date = new Date()): Promise<number> {
   const items = (extraction.follow_ups ?? []).flatMap(f => {
     const text = f.text.trim().slice(0, 300);
     const dueOn = dueDate(f, extraction.doc_date, now);
-    return text && dueOn ? [{ id: uuidv4(), text, dueOn, sourcePage: f.page_number ?? null }] : [];
+    const passed = dueOn ? null : dueDate(f, extraction.doc_date, new Date(Date.UTC(2000, 0, 2)));
+    if (!text) return [];
+    if (dueOn) return [{ id: uuidv4(), text, dueOn, sourcePage: f.page_number ?? null }];
+    return passed ? [{ id: uuidv4(), text, dueOn: passed, sourcePage: f.page_number ?? null, status: 'passed' as const }] : [];
   });
   if (items.length === 0) return 0;
   return tx.reminders.propose(userId, documentId, items, now.toISOString());

@@ -14,6 +14,15 @@ import { CARD_LANGUAGES, CardError, EMPTY_CARD, cardIsEmpty, cardText, normalise
 /** A card not looked at for this long is asked about (and the owner is mailed once a year). */
 export const REVIEW_AFTER_MS = 365 * 24 * 60 * 60 * 1000;
 
+/** The day the owner last checked or changed the card, as the card that is sent and printed says it (T-55). */
+const checkedOn = (row: { updated_at: string; reviewed_at: string | null } | null): string => {
+  const days = [row?.updated_at, row?.reviewed_at].filter((d): d is string => !!d).sort();
+  return days.length > 0 ? days[days.length - 1]!.slice(0, 10) : '';
+};
+
+/** The card as others read it: the details turned on, the profile's name and birth date, and the day it was last checked. */
+const sent = (card: CardContent, row: Parameters<typeof checkedOn>[0]): CardContent => ({ ...publicCard(card, personIdentity()), checked_on: checkedOn(row) });
+
 export async function emergencyRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
 
@@ -30,7 +39,8 @@ export async function emergencyRoutes(app: HttpApp) {
       review_due: !!row?.card_id && Date.now() - Date.parse(row.reviewed_at ?? row.updated_at) > REVIEW_AFTER_MS,
       published: row?.card_id && row.card_key && host ? { id: row.card_id, address: host.addressOf(row.card_id, row.card_key), since: row.published_at } : null,
       // The card as others read it, as the plain text an offline code holds, and what did not fit: only the details turned on are in it.
-      offline: cardText(publicCard(content, personIdentity())),
+      offline: cardText(sent(content, row)),
+      checked_on: checkedOn(row),
       // What the name and the birth date are when the card leaves them empty: the person's profile, so the page can say where they come from.
       from_profile: personIdentity(),
       scans: await store.emergency.scans(userId, 50),
@@ -45,10 +55,11 @@ export async function emergencyRoutes(app: HttpApp) {
     if (typeof language !== 'string' || !(CARD_LANGUAGES as string[]).includes(language)) return reply.status(400).send({ error: `language must be one of ${CARD_LANGUAGES.join(', ')}` });
     const row = await getStore().emergency.get(req.userId);
     const card = row ? normaliseCard(JSON.parse(row.content || '{}')) : EMPTY_CARD;
-    const done = await translateCardWords({ allergies: card.allergies, conditions: card.conditions, medications: card.medications, notes: card.notes }, language as (typeof CARD_LANGUAGES)[number]);
+    const done = await translateCardWords(req.userId, { allergies: card.allergies, conditions: card.conditions, medications: card.medications, notes: card.notes }, language as (typeof CARD_LANGUAGES)[number]);
     if (done === 'off') return reply.status(409).send({ error: 'translation is switched off here', code: 'translation_off' });
     if (!done) return reply.status(502).send({ error: 'the card could not be translated right now' });
-    return reply.header('Cache-Control', 'no-store').send({ second: { language, ...done } });
+    const { missing, ...words } = done;
+    return reply.header('Cache-Control', 'no-store').send({ second: { language, ...words }, missing });
   });
 
   // Writes what is on the card. A card that is on is sent again, so the address already handed out shows the new words.
@@ -62,7 +73,7 @@ export async function emergencyRoutes(app: HttpApp) {
     const host = shareHost();
     if (row?.card_id && row.card_key && host) {
       try {
-        await host.publishCard({ id: row.card_id, key: row.card_key, content: JSON.stringify(publicCard(card, personIdentity())) });
+        await host.publishCard({ id: row.card_id, key: row.card_key, content: JSON.stringify(sent(card, row)) });
       } catch {
         return reply.status(502).send({ error: 'the card was saved here but could not be sent; it will be sent when you save again', code: 'not_sent' });
       }
@@ -79,7 +90,7 @@ export async function emergencyRoutes(app: HttpApp) {
     const card = row ? normaliseCard(JSON.parse(row.content || '{}')) : EMPTY_CARD;
     if (cardIsEmpty(publicCard(card))) return reply.status(400).send({ error: 'write something on the card first', code: 'empty' });
     try {
-      const made = await host.publishCard({ id: row?.card_id ?? null, key: row?.card_key ?? null, content: JSON.stringify(publicCard(card, personIdentity())) });
+      const made = await host.publishCard({ id: row?.card_id ?? null, key: row?.card_key ?? null, content: JSON.stringify(sent(card, row ?? null)) });
       await store.emergency.setPublished(req.userId, made, new Date().toISOString());
     } catch (err) {
       const code = (err as { code?: string }).code;
@@ -96,6 +107,9 @@ export async function emergencyRoutes(app: HttpApp) {
     await store.emergency.markReviewed(req.userId, new Date().toISOString());
     const host = shareHost();
     if (row.card_id && host) await host.reviewCard(row.card_id).catch(() => undefined); // the page still shows it as reviewed; the next save tells the server
+    // The card says the day it was checked, so the one that is on is sent again with it.
+    const checked = await store.emergency.get(req.userId);
+    if (checked?.card_id && checked.card_key && host) await host.publishCard({ id: checked.card_id, key: checked.card_key, content: JSON.stringify(sent(normaliseCard(JSON.parse(checked.content || '{}')), checked)) }).catch(() => undefined);
     return reply.send(await view(req.userId));
   });
 
@@ -121,7 +135,7 @@ export async function emergencyRoutes(app: HttpApp) {
     try { await host.revokeCard(row.card_id); } catch { return reply.status(502).send({ error: 'the old code could not be turned off; nothing was changed', code: 'not_sent' }); }
     await store.emergency.setPublished(req.userId, null, new Date().toISOString());
     try {
-      const made = await host.publishCard({ id: null, key: null, content: JSON.stringify(publicCard(card, personIdentity())) });
+      const made = await host.publishCard({ id: null, key: null, content: JSON.stringify(sent(card, row)) });
       await store.emergency.setPublished(req.userId, made, new Date().toISOString());
     } catch {
       // The old code is already dead and the card is off: the page says so, and the owner turns it on again.

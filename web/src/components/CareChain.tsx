@@ -90,12 +90,12 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
   const shown = showAllSuggested ? suggested : suggested.slice(0, SUGGESTED_SHOWN);
 
   return (
-    <div className="bg-white border border-gray-200 rounded-xl p-4">
+    <div className="bg-white border border-gray-200 rounded-lg p-4">
       <div className="flex items-center justify-between gap-3 mb-3">
         <h2 className="font-medium text-gray-900 text-sm">{t('Connected documents')}</h2>
         <div className="flex items-center gap-3 text-xs">
           {chain.enabled && (
-            <button type="button" onClick={search} disabled={chain.searching} className="text-brand-600 hover:text-brand-800 disabled:text-gray-400">
+            <button type="button" onClick={search} disabled={chain.searching} className="text-brand-600 hover:text-brand-800 disabled:text-gray-500">
               {chain.searching ? t('Looking for links…') : t('Look for links again')}
             </button>
           )}
@@ -117,12 +117,12 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
                   {here
                     ? <span className="text-sm font-medium text-gray-900 truncate">{name(n)}</span>
                     : <Link to={`/documents/${n.id}`} className="text-sm text-brand-700 hover:underline truncate">{name(n)}</Link>}
-                  <span className="text-xs text-gray-400 shrink-0">{n.doc_date ? format.date(n.doc_date) : ''}</span>
+                  <span className="text-xs text-gray-500 shrink-0">{n.doc_date ? format.date(n.doc_date) : ''}</span>
                 </div>
                 {incoming.map(e => (
                   <div key={`${e.from}|${e.kind}`} className="mt-1 text-xs text-gray-600">
                     <span>{phrase(e)}</span>
-                    <button type="button" onClick={() => decide(e, 'dismissed')} className="ml-2 text-gray-400 hover:text-gray-600 hover:underline">{t('Remove')}</button>
+                    <button type="button" onClick={() => decide(e, 'dismissed')} className="ml-2 text-gray-500 hover:text-gray-600 hover:underline">{t('Remove')}</button>
                   </div>
                 ))}
               </li>
@@ -130,7 +130,7 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
           })}
         </ol>
       ) : suggested.length === 0 && (
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-gray-500">
           {chain.searching ? t('Looking for links…') : chain.enabled ? t('No linked documents yet.') : t('No linked documents. Looking for links is switched off on this server; you can still add one.')}
         </p>
       )}
@@ -150,11 +150,11 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
                 <li key={`${e.from}|${e.to}|${e.kind}`} className="py-2 text-sm">
                   <p className="text-gray-900">
                     {side(e.from, from)}
-                    <span className="mx-1.5 text-gray-400" aria-label={e.kind === 'same_episode' ? t('same episode') : e.kind === 'follow_up' ? t('followed up by') : t('asked for')}>→</span>
+                    <span className="mx-1.5 text-gray-500" aria-label={e.kind === 'same_episode' ? t('same episode') : e.kind === 'follow_up' ? t('followed up by') : t('asked for')}>→</span>
                     {side(e.to, to)}
                   </p>
                   <p className="text-xs text-gray-500">{e.kind === 'requests' ? t('The first asked for the second.') : e.kind === 'follow_up' ? t('The second follows up the first.') : t('Part of the same episode.')}</p>
-                  {e.why && <div className="text-xs text-gray-400"><LinkWhyLine why={e.why} /></div>}
+                  {e.why && <div className="text-xs text-gray-500"><LinkWhyLine why={e.why} /></div>}
                   <div className="mt-1 flex gap-3 text-xs">
                     <button type="button" onClick={() => decide(e, 'confirmed')} className="text-green-700 hover:underline">{t('Confirm')}</button>
                     <button type="button" onClick={() => decide(e, 'dismissed')} className="text-gray-500 hover:underline">{t('Not related')}</button>
@@ -218,7 +218,7 @@ function AddLink({ documentId, onDone }: { documentId: string; onDone: () => voi
       />
       {picked ? (
         <div className="flex items-center justify-between gap-2 text-sm">
-          <span className="truncate">{documentTitle(picked, t)} <span className="text-xs text-gray-400">{picked.doc_date ? format.date(picked.doc_date) : ''}</span></span>
+          <span className="truncate">{documentTitle(picked, t)} <span className="text-xs text-gray-500">{picked.doc_date ? format.date(picked.doc_date) : ''}</span></span>
           <button type="button" onClick={() => setPicked(null)} className="text-xs text-gray-500 hover:underline shrink-0">{t('Change')}</button>
         </div>
       ) : (
@@ -230,7 +230,7 @@ function AddLink({ documentId, onDone }: { documentId: string; onDone: () => voi
                 <li key={d.id}>
                   <button type="button" onClick={() => setPicked(d)} className="w-full text-left px-2 py-1.5 text-sm hover:bg-gray-50 flex justify-between gap-3">
                     <span className="truncate">{documentTitle(d, t)}</span>
-                    <span className="text-xs text-gray-400 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
+                    <span className="text-xs text-gray-500 shrink-0">{d.doc_date ? format.date(d.doc_date) : ''}</span>
                   </button>
                 </li>
               ))}
@@ -239,7 +239,7 @@ function AddLink({ documentId, onDone }: { documentId: string; onDone: () => voi
         </>
       )}
       {error && <p className="text-xs text-red-600">{t('Something went wrong. Try again.')}</p>}
-      <button type="button" onClick={save} disabled={!picked} className="px-3 py-1.5 text-sm rounded-full bg-brand-600 text-white disabled:bg-gray-300">{t('Add link')}</button>
+      <button type="button" onClick={save} disabled={!picked} className="px-3 py-1.5 text-sm rounded bg-brand-600 text-white disabled:bg-gray-300">{t('Add link')}</button>
     </div>
   );
 }

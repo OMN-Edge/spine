@@ -55,6 +55,6 @@ def file_hits(f):
     keys = [f, '/'.join(parts[1:]) if len(parts) > 2 else f, '/'.join(parts[:-1]) + '/', '/'.join(parts[1:-1]) + '/' if len(parts) > 3 else '', parts[-1]]
     hits = {h for k in keys if k and (k == parts[-1] and len(k) > 8 or k != parts[-1]) for h in where(k)}
     # a page that names the folder and, beside it, the file by its short name (a layout listing) documents it too
-    hits |= {d for d in where(parts[-2] + '/') if parts[-1] in docs[d]}
+    if len(parts) > 1: hits |= {d for d in where(parts[-2] + '/') if parts[-1] in docs[d]}
     return sorted(hits)
 report('changed production files, by path or directory', [(f, file_hits(f)) for f in prod if not f.startswith('web/src/i18n/')])

@@ -5,7 +5,7 @@ import CornerEditor from '../scan/CornerEditor';
 import { defaultQuad, detectDocument } from '../scan/detect';
 import { firstLook, madeOnScreen } from '../scan/route';
 import type { Quad } from '../scan/image';
-import { loadRaster, processPage, type Loaded, type PageFilter } from '../scan/process';
+import { loadRaster, PageTooSmallError, processPage, type Loaded, type PageFilter } from '../scan/process';
 import { useChat } from '../components/ChatProvider';
 import { Combobox } from '../components/Combobox';
 import { useI18n } from '../i18n';
@@ -72,7 +72,7 @@ export default function Scan() {
       }
       setStill({ raw, url: URL.createObjectURL(raw), loaded, quad, replaces });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not open the picture.'));
+      setError(err instanceof PageTooSmallError ? t('The page came out too small. Move the corners so they cover the whole page.') : err instanceof Error ? err.message : t('Could not open the picture.'));
     } finally {
       setBusy('');
     }
@@ -129,7 +129,7 @@ export default function Scan() {
       URL.revokeObjectURL(still.url);
       setStill(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not straighten the page. Move the corners onto the page and try again.'));
+      setError(err instanceof PageTooSmallError ? t('The page came out too small. Move the corners so they cover the whole page.') : err instanceof Error ? err.message : t('Could not straighten the page. Move the corners onto the page and try again.'));
     } finally {
       setBusy('');
     }
@@ -182,7 +182,7 @@ export default function Scan() {
   if (canRead === false) {
     return (
       <div className="max-w-md mx-auto">
-        <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-2">{t('Scan')}</h1>
+        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-2">{t('Scan')}</h1>
         <p className="text-sm text-gray-600">{t('Reading photos is not available here yet. You can upload a PDF.')}</p>
         <Link to="/upload" className="text-sm text-brand-600 hover:underline mt-3 inline-block">{t('Back to upload')}</Link>
       </div>
@@ -192,9 +192,9 @@ export default function Scan() {
   return (
     <div className="max-w-3xl mx-auto">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900">{t('Scan')}</h1>
+        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Scan')}</h1>
         {pages.length > 0 && (
-          <button type="button" onClick={save} disabled={!!busy} className="rounded-full bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
+          <button type="button" onClick={save} disabled={!!busy} className="hidden sm:block rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
         )}
       </div>
       {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
@@ -209,7 +209,7 @@ export default function Scan() {
         <>
           <ol className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {pages.map((p, i) => (
-              <li key={p.id} className="bg-white border border-gray-200 rounded-xl p-2">
+              <li key={p.id} className="bg-white border border-gray-200 rounded-lg p-2">
                 <img src={p.previewUrl} alt={t('Page {n}', { n: i + 1 })} className="w-full h-auto rounded border border-gray-100" />
                 <p className="text-xs text-gray-500 text-center mt-1">{i + 1}</p>
                 <div className="flex justify-center gap-3 text-xs mt-1">
@@ -233,8 +233,10 @@ export default function Scan() {
                 </div>
               </li>
             ))}
-            <li className="flex min-h-40 flex-col justify-center rounded-xl border-2 border-dashed border-gray-300 bg-white p-2"><AddPage onTake={take} /></li>
+            <li className="flex min-h-40 flex-col justify-center rounded-lg border-2 border-dashed border-gray-300 bg-white p-2"><AddPage onTake={take} /></li>
           </ol>
+          {/* On a phone the button is where the thumb is after the last page, not beside the title. */}
+          <button type="button" onClick={save} disabled={!!busy} className="sm:hidden mt-4 w-full rounded bg-brand-600 px-4 py-3 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
           <p className="text-xs text-gray-500 mt-4">{t('The pages are straightened and cleaned up on this device. The photos as you took them are kept beside the document.')}</p>
         </>
       )}
@@ -245,7 +247,7 @@ export default function Scan() {
             <p className="text-sm text-gray-600 mb-2">{t('Drag each dot onto a corner of the page.')}</p>
             <CornerEditor src={still.url} width={still.loaded.width} height={still.loaded.height} quad={still.quad} onChange={quad => setStill(s => (s ? { ...s, quad } : s))} />
             <div className="flex flex-wrap items-center gap-3 mt-3 text-sm">
-              <button type="button" onClick={accept} disabled={!!busy} className="bg-brand-600 text-white rounded-full px-4 py-2 font-medium hover:bg-brand-700 disabled:opacity-50">{t('Use this page')}</button>
+              <button type="button" onClick={accept} disabled={!!busy} className="bg-brand-600 text-white rounded px-4 py-2 font-medium hover:bg-brand-700 disabled:opacity-50">{t('Use this page')}</button>
               <button type="button" onClick={() => setStill(s => (s ? { ...s, quad: defaultQuad(s.loaded.width, s.loaded.height, 0) } : s))} className="text-gray-600 hover:underline">{t('Use the whole photo')}</button>
               <button type="button" onClick={() => { URL.revokeObjectURL(still.url); setStill(null); }} className="text-gray-600 hover:underline">{still.replaces !== null ? t('Keep the page as it was') : t('Retake')}</button>
             </div>
@@ -263,7 +265,7 @@ function AddPage({ big, onTake }: { big?: boolean; onTake: (files: Blob[]) => vo
   const picked = (e: React.ChangeEvent<HTMLInputElement>) => { const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) onTake(files); };
   return (
     <div className="text-center">
-      <label className={`block cursor-pointer rounded-full bg-brand-600 text-center font-medium text-white hover:bg-brand-700 ${big ? 'px-5 py-3 text-base' : 'px-3 py-2 text-sm'}`}>
+      <label className={`block cursor-pointer rounded bg-brand-600 text-center font-medium text-white hover:bg-brand-700 ${big ? 'px-5 py-3 text-base' : 'px-3 py-2 text-sm'}`}>
         {big ? t('Take the picture') : t('Add a page')}
         <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={picked} />
       </label>

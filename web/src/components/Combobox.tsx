@@ -10,9 +10,16 @@ export interface ComboOption {
   short?: string;
 }
 
-const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+/** Text as it is searched: without case or accents. */
+export const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-const FIELD = 'w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50 disabled:text-gray-400';
+const FIELD = 'w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50 disabled:text-gray-500';
+
+/**
+ * What typed text stands for: the entry shown under those words, if there is one, else the text. A name typed as the list shows it is that
+ * entry and not a second one beside it (a tag the app shows as "Medicație" is stored under another name).
+ */
+export const typedValue = (options: ComboOption[], text: string): string => options.find(o => fold(o.label) === fold(text.trim()))?.value ?? text.trim();
 
 /** Above this many options, or where something new can be added, the list can be searched by typing; below, it is only chosen from. */
 const SEARCH_ABOVE = 8;
@@ -117,13 +124,13 @@ export function Combobox({ id, ariaLabel, options, value, onChange, placeholder,
           disabled={disabled} className={`${className} pr-7 text-left truncate`}
           onClick={() => setOpen(o => !o)} onKeyDown={onKey}
         >
-          {shown ? shown : <span className="text-gray-400">{placeholder ?? '\u00a0'}</span>}
+          {shown ? shown : <span className="text-gray-500">{placeholder ?? '\u00a0'}</span>}
         </button>
       )}
-      <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 text-xs">▾</span>
+      <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 text-xs">▾</span>
       {open && (
         <ul id={listId} role="listbox" className={`absolute z-50 ${listClassName} mt-1 max-h-60 overflow-auto bg-white border border-gray-200 rounded-lg shadow-lg py-1 text-sm`}>
-          {entries.length === 0 && <li className="px-3 py-1.5 text-gray-400">{t('No match')}</li>}
+          {entries.length === 0 && <li className="px-3 py-1.5 text-gray-500">{t('No match')}</li>}
           {entries.map((entry, i) => (
             <li
               key={entry.option ? `o-${entry.option.value}` : 'add'} role="option" aria-selected={entry.option ? entry.option.value === value : false}
@@ -133,7 +140,7 @@ export function Combobox({ id, ariaLabel, options, value, onChange, placeholder,
               {entry.option ? (
                 <>
                   <span className={`min-w-0 break-words ${entry.option.value === value ? 'font-medium' : ''}`}>{entry.option.label}</span>
-                  {entry.option.hint && <span className="text-xs text-gray-400 shrink-0">{entry.option.hint}</span>}
+                  {entry.option.hint && <span className="text-xs text-gray-500 shrink-0">{entry.option.hint}</span>}
                 </>
               ) : <span>{newLabel!(entry.add!)}</span>}
             </li>
@@ -158,21 +165,22 @@ export function ChipPicker({ id, ariaLabel, options, value, onChange, placeholde
 }) {
   const { t } = useI18n();
   const left = options.filter(o => !value.some(v => fold(v) === fold(o.value)));
+  const said = (v: string) => options.find(o => o.value === v)?.label ?? v;
   return (
     <div className="space-y-2">
       {value.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {value.map(v => (
             <span key={v} className="inline-flex items-center gap-1 rounded-full bg-gray-100 text-gray-700 text-xs pl-2.5 pr-1.5 py-0.5">
-              {v}
-              <button type="button" aria-label={t('Remove {name}', { name: v })} className="text-gray-400 hover:text-red-600" onClick={() => onChange(value.filter(x => x !== v))}>✕</button>
+              {said(v)}
+              <button type="button" aria-label={t('Remove {name}', { name: said(v) })} className="text-gray-500 hover:text-red-600" onClick={() => onChange(value.filter(x => x !== v))}>✕</button>
             </span>
           ))}
         </div>
       )}
       <Combobox
         id={id} ariaLabel={ariaLabel} options={left} value="" placeholder={placeholder} newLabel={newLabel}
-        onChange={(v, isNew) => { const name = v.trim(); if (name && !value.some(x => fold(x) === fold(name))) onChange([...value, name]); void isNew; }}
+        onChange={(v, isNew) => { const name = isNew ? typedValue(options, v) : v.trim(); if (name && !value.some(x => fold(x) === fold(name))) onChange([...value, name]); }}
       />
     </div>
   );

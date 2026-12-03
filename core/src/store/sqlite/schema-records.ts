@@ -81,7 +81,10 @@ CREATE TABLE IF NOT EXISTS documents (
   owner_edited TEXT NOT NULL DEFAULT '',
   -- 1: its fields, results and summary have not been read from its pages' text yet (or the pages changed since). Reading waits for
   -- the owner to confirm how the upload's pages are grouped (SECURITY.md M-29); every earlier document counts as read.
-  needs_reading INTEGER NOT NULL DEFAULT 0
+  needs_reading INTEGER NOT NULL DEFAULT 0,
+  -- Why it is still unread after the model was asked twice ('runaway', 'unreadable', 'refused'); NULL while it waits and once it is read.
+  -- Such a document is read again only when the owner asks: a start-up does not ask the model the same thing again.
+  read_failure TEXT
 );
 
 -- Numeric results (lab values, vitals): what trends over time are drawn from. A field is
@@ -106,7 +109,8 @@ CREATE TABLE IF NOT EXISTS measurements (
   bbox_x1 REAL,
   bbox_y1 REAL,
   confidence REAL,
-  owner_edited INTEGER NOT NULL DEFAULT 0 -- 1: the owner added or changed it; reading the document again keeps it
+  owner_edited INTEGER NOT NULL DEFAULT 0, -- 1: the owner added or changed it; reading the document again keeps it
+  merged_from TEXT           -- the test it was filed under before a join (or a remembered one) put it here: what "Separate" takes it back to
 );
 
 -- What the owner removed from a document's reading, so reading it again does not bring it back. \`key\` says which value
@@ -230,6 +234,7 @@ CREATE TABLE IF NOT EXISTS share_links (
   language TEXT, -- the language the recipient's page starts in, if the owner chose one
   require_approval INTEGER NOT NULL DEFAULT 0, -- 1: a visitor's browser must be approved by the owner before it reads anything
   allow_chat INTEGER NOT NULL DEFAULT 0, -- 1: the recipient may ask questions about what the link shares
+  allow_download INTEGER NOT NULL DEFAULT 0, -- 1: the recipient may download a document's pages as a PDF (only with scans; T-68)
   overview TEXT -- JSON: whose records, a note for the doctor and, if the owner ticked it, what they take now (share-overview.ts); in the copy the recipient reads
 );
 
@@ -290,7 +295,7 @@ CREATE TABLE IF NOT EXISTS document_translations (
 -- specialty is a different key, so nothing is stale and there is nothing to invalidate.
 CREATE TABLE IF NOT EXISTS term_translations (
   user_id TEXT NOT NULL REFERENCES users(id),
-  kind TEXT NOT NULL, -- 'specialty', 'test', 'tag' (a tag the owner or the model made) or 'episode' (an episode's title)
+  kind TEXT NOT NULL, -- 'specialty', 'test', 'tag' (a tag the owner or the model made), 'episode' (an episode's title), 'reminder' (a reminder's words), 'title' (a document's), 'overview' (what the patient wrote for a link's reader) or 'card' (a line of the emergency card in its second language)
   language TEXT NOT NULL,
   source_text TEXT NOT NULL,
   translated TEXT NOT NULL,
@@ -418,7 +423,7 @@ CREATE TABLE IF NOT EXISTS reminders (
   document_id TEXT NOT NULL REFERENCES documents(id),
   text TEXT NOT NULL,
   due_on TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'proposed', -- 'proposed' | 'confirmed' | 'dismissed' | 'done'
+  status TEXT NOT NULL DEFAULT 'proposed', -- 'proposed' | 'confirmed' | 'dismissed' | 'done' | 'passed' (its date was behind when it was read)
   on_page INTEGER, -- the page of the document that says it
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -461,6 +466,38 @@ CREATE TRIGGER IF NOT EXISTS documents_fts_update AFTER UPDATE ON documents BEGI
 END;
 CREATE TRIGGER IF NOT EXISTS documents_fts_delete AFTER DELETE ON documents BEGIN
   DELETE FROM documents_fts WHERE rowid = old.rowid;
+END;
+
+-- Search in the words a person reads on the screen: each kept translation of a document (its title, summary, notes, the values of its
+-- fields and the names of its results, in that language), so "cholesterol" finds a Romanian lab report the screens show in English.
+-- One row per translation, keyed by its rowid, kept in step by the triggers below and rebuilt with the other index after a merge
+-- (\`changes.ts\`). Results are filtered by joining back to the translation's user_id, as for \`documents_fts\` (M-2).
+CREATE VIRTUAL TABLE IF NOT EXISTS document_translations_fts USING fts5(
+  title, summary, body,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE VIEW IF NOT EXISTS translation_search_source AS
+SELECT t.rowid AS id,
+  CASE WHEN json_valid(t.content) THEN json_extract(t.content, '$.title') END AS title,
+  CASE WHEN json_valid(t.content) THEN json_extract(t.content, '$.summary') END AS summary,
+  CASE WHEN json_valid(t.content) THEN
+    COALESCE(json_extract(t.content, '$.notes'), '') || ' ' ||
+    COALESCE((SELECT group_concat(json_extract(f.value, '$.value'), ' ') FROM json_each(t.content, '$.fields') f), '') || ' ' ||
+    COALESCE((SELECT group_concat(json_extract(m.value, '$.name'), ' ') FROM json_each(t.content, '$.measurements') m), '')
+  END AS body
+FROM document_translations t;
+
+CREATE TRIGGER IF NOT EXISTS translations_fts_insert AFTER INSERT ON document_translations BEGIN
+  DELETE FROM document_translations_fts WHERE rowid = new.rowid;
+  INSERT INTO document_translations_fts(rowid, title, summary, body) SELECT id, title, summary, body FROM translation_search_source WHERE id = new.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS translations_fts_update AFTER UPDATE ON document_translations BEGIN
+  DELETE FROM document_translations_fts WHERE rowid = old.rowid;
+  INSERT INTO document_translations_fts(rowid, title, summary, body) SELECT id, title, summary, body FROM translation_search_source WHERE id = new.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS translations_fts_delete AFTER DELETE ON document_translations BEGIN
+  DELETE FROM document_translations_fts WHERE rowid = old.rowid;
 END;
 
 -- A page belongs to the documents of its upload whose page range holds it.

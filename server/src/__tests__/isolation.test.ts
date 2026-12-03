@@ -152,6 +152,9 @@ describe('P1 — deny by default', () => {
     'GET /api/shared/:id/access-request/:rid',
     'POST /api/shared/:id/opened',
     'POST /api/shared/:id/relay-token',
+    'POST /api/shared/:id/translations', 'GET /api/shared/:id/translations', // a reader's kept translations, sealed, with the relay's receipt (M-56)
+    // An invitation's role, end and sealed names, for whoever holds its code's proof before signing in (SECURITY.md M-49; delegation.test.ts).
+    'POST /api/delegations/invites/note',
     // Public on purpose, and off unless the operator turns the demo's uploads on: settings, and a pass counted by the relay per address and
     // for all of them (SECURITY.md M-39, demo-relay.test.ts).
     'GET /api/demo-relay/config',
@@ -182,9 +185,13 @@ describe('P1 — deny by default', () => {
     'GET /api/share/:link/documents/:id/connections',
     // Public on purpose, and scoped by the link: share-chat.test.ts.
     'POST /api/share/:link/chat',
+    // Public on purpose, and scoped by the link as the chat is (a link that allows questions; the support share does): the desk's assistant run by the one who holds the share's key, share-chat.test.ts.
+    'POST /api/share/:link/desk-assist',
     // Public on purpose (lifecycle.test.ts): the link in a reminder stops those mails for the account its signed token names, signed in or not; a token that is
     // not ours is answered the same and changes nothing.
     'POST /api/mail/unsubscribe',
+    // A mail program's one-click unsubscribe (RFC 8058): the token in the path is the authority, and it stops two mails, nothing else.
+    'POST /api/mail/unsubscribe/:token',
     // Public on purpose (billing.test.ts, growth.test.ts): the prices and the founding places left, read before an account exists; the payment
     // provider's signed messages, refused unless the signature is right; and asking to be told when Spine opens, an address and nothing else.
     'GET /api/pricing',

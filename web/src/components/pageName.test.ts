@@ -1,15 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { pageName } from './ChatProvider';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PAGE_NAMES, pageName, screenFromPath } from './ChatProvider';
 
 describe('pageName: what the chat says it is looking at', () => {
-  it('names a page the assistant knows by its screen', () => {
+  it('names a page by its screen', () => {
     expect(pageName('trends', '/trends')).toBe('Trends');
-  });
-
-  it('names the pages the assistant calls "other" by their address, not "Spine"', () => {
-    expect(pageName('other', '/emergency')).toBe('Emergency card');
-    expect(pageName('other', '/profiles')).toBe('People');
-    expect(pageName('other', '/episodes')).toBe('Episodes');
+    expect(pageName(screenFromPath('/emergency').page!)).toBe('Emergency card');
+    expect(pageName(screenFromPath('/profiles').page!)).toBe('People');
     expect(pageName('other', '/somewhere-else')).toBe('Spine');
+  });
+});
+
+describe('screenFromPath: the page the assistant is told', () => {
+  it('tells every page of the signed-in app by its own name, none as "the app"', () => {
+    const app = fs.readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
+    // The routes the signed-in app draws (inside PrivateRoute); public pages have no assistant.
+    const routes = [...app.matchAll(/<Route path="([^"]+)" element=\{<PrivateRoute/g)].map(m => m[1]);
+    expect(routes.length).toBeGreaterThan(20);
+    const told = routes.map(r => [r, screenFromPath(r.replace(/:\w+/g, 'x')).page] as const);
+    const named = told.filter(([, page]) => page !== 'other').map(([r]) => r);
+    // Pages a person passes through with nothing to ask about them yet (an invitation, the family offer, paying) may stay "the app".
+    const allowedOther = ['/invite', '/family', '/checkout', '/checkout/done', '/billing/returned'];
+    expect(told.filter(([r, page]) => page === 'other' && !allowedOther.includes(r))).toEqual([]);
+    // Every page told is one the chat can name, and so one the core knows (its list is the same: core's screen test).
+    for (const [, page] of told) expect(Object.keys(PAGE_NAMES)).toContain(page);
+    expect(named).toContain('/reminders');
   });
 });

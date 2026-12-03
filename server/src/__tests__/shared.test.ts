@@ -9,6 +9,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { verifyToken } from '../relay/token.js';
 import { sweepShares } from '../routes/shared.js';
 import { testSecret } from './helpers/secrets.js';
+import { resetMailer, type MailMessage } from '../mail/index.js';
 
 const SECRET = testSecret('shared');
 const id = () => randomBytes(16).toString('base64url');
@@ -188,6 +189,20 @@ describe('sealed shares on the server', () => {
       const open = id();
       await publish(open, randomBytes(10));
       expect((await post(`/api/shared/${open}/access-request`, { key: visitorKey() })).statusCode).toBe(409);
+    });
+
+    it('mails the owner that someone is waiting, with the code to compare and nothing of the note or the address', async () => {
+      const sent: MailMessage[] = [];
+      resetMailer({ enabled: true, async send(m) { sent.push(m); } });
+      try {
+        const share = id();
+        await publish(share, randomBytes(10), owner, { 'x-spine-approval': '1' });
+        expect((await post(`/api/shared/${share}/access-request`, { key: visitorKey(), note: 'Dr. Example' })).statusCode).toBe(202);
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0].subject).toBe('Someone opened your share link and is waiting');
+        expect(sent[0].text).toContain('ask them for the code on their screen');
+        expect(sent[0].text).not.toMatch(/Dr\. Example|127\.0\.0\.1|IP address/);
+      } finally { resetMailer(null); }
     });
   });
 

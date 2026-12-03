@@ -38,20 +38,15 @@ export const SEAT_INVITES_WAITING = 10;
  * so `messages` and `translated` are counted (the account page shows them) and have no allowance. Behind them are hidden fair-use ceilings, high
  * enough that no use of an archive meets them and low enough that an abuse of an account, or an app that does not tell the truth about what it
  * sends, cannot make a plan pay for more than a bounded amount; they are not here, and not in what a browser is sent: the server holds them in its
- * configuration (`server/src/plans/fair-use.ts`). The cost meters (`reading`, `chat`, `translation`, in thousandths of one page of reading, the unit
- * of `taskCost`) are what they are counted in.
+ * configuration (`server/src/plans/fair-use.ts`): one ceiling for each account in a month, in euros of what the model cost, as the provider counted it.
  */
 export type Count = 'pages' | 'messages' | 'translated' | 'import';
-export type Backstop = 'reading' | 'chat' | 'translation';
-export type Meter = Count | Backstop;
+export type Meter = Count;
 /** What a person sees counted, in this order. */
 export const COUNTS: readonly Count[] = ['pages', 'messages', 'translated', 'import'];
 export type Allowances = Record<Meter, number>;
 /** No allowance: the meter only counts. */
 export const UNLIMITED = Number.POSITIVE_INFINITY;
-/** What one page of reading, one message of chat and one translated page cost in the cost unit: how a ceiling in messages or pages is counted in cost. */
-export const CHAT_MESSAGE = 800;
-export const TRANSLATED_PAGE = 630;
 
 export interface Entitlements {
   plan: PlanId;
@@ -79,6 +74,8 @@ export interface Entitlements {
   keptPages: number | null;
   /** Translating documents, for the owner and for a share's recipient. */
   translation: boolean;
+  /** Translating the titles and summaries a list shows (a short call, not counted as translated pages): Essential has it without `translation`. */
+  titles: boolean;
   /** Asking questions of the records (the assistant), and a share's chat. */
   chat: boolean;
   /** Looking for connections between documents. */
@@ -113,13 +110,12 @@ export const CARRY_MONTHS = 3;
 /**
  * Allowances from what a plan limits: the pages and the import, and, on the trial only, the questions and the translated pages, which are visible totals for
  * the whole trial (`uses`: true is no allowance, a number is the total). Using what was added has no allowance on a paid plan that includes it (the free plan
- * does not include it), and the cost meters have none here: their ceilings are the server's to hold.
+ * does not include it).
  */
 const allowances = (c: { pages: number; import: number }, uses: boolean | { messages: number; translated: number }): Allowances => ({
   pages: c.pages, import: c.import,
   messages: uses === true ? UNLIMITED : uses === false ? 0 : uses.messages,
   translated: uses === true ? UNLIMITED : uses === false ? 0 : uses.translated,
-  reading: UNLIMITED, chat: UNLIMITED, translation: UNLIMITED,
 });
 /** The Premium plan's allowances: also what one account of a plan with seats may add of the plan's (use is the plan's, not the account's). */
 const PREMIUM_ALLOWANCE = allowances({ pages: 30, import: IMPORT_PAGES }, true);
@@ -134,16 +130,16 @@ export const TRIAL_TOTALS = { pages: 100, messages: 50, translated: 30 } as cons
  */
 export const PLANS: Record<PlanId, Omit<Entitlements, 'plan'>> = {
   // The trial has Premium's features, with visible totals for the whole trial: pages (the import is part of them), questions and translated pages.
-  trial: { allowance: allowances({ pages: TRIAL_TOTALS.pages, import: 0 }, { messages: TRIAL_TOTALS.messages, translated: TRIAL_TOTALS.translated }), memberCap: null, aiPeriod: 'trial', carryMonths: 1, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 1, delegation: true },
+  trial: { allowance: allowances({ pages: TRIAL_TOTALS.pages, import: 0 }, { messages: TRIAL_TOTALS.messages, translated: TRIAL_TOTALS.translated }), memberCap: null, aiPeriod: 'trial', carryMonths: 1, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, titles: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 1, delegation: true },
   // The free plan keeps and shows up to fifty pages, and reads three a month, which carry for three months (nine at most).
-  free: { allowance: allowances({ pages: 3, import: 0 }, false), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: GB, liveShares: 1, linkViews: 20, linkBytes: 250 * 1024 ** 2, translation: false, chat: false, linking: false, related: false, filesExport: false, approvalMode: false, profiles: 1, keptPages: 50, seats: 1, delegation: false },
-  // Essential is for a history that has outgrown fifty pages and for asking questions: five pages a month and an import of 150, no translation.
-  essential: { allowance: allowances({ pages: 5, import: ESSENTIAL_IMPORT_PAGES }, true), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 2 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: false, chat: true, linking: true, related: true, filesExport: false, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
-  premium: { allowance: PREMIUM_ALLOWANCE, memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
+  free: { allowance: allowances({ pages: 3, import: 0 }, false), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: GB, liveShares: 1, linkViews: 20, linkBytes: 250 * 1024 ** 2, translation: false, titles: false, chat: false, linking: false, related: false, filesExport: false, approvalMode: false, profiles: 1, keptPages: 50, seats: 1, delegation: false },
+  // Essential is for a history that has outgrown fifty pages and for asking questions: ten pages a month and an import of 150; its lists are shown in the reader’s language (`titles`), a whole document is not translated.
+  essential: { allowance: allowances({ pages: 10, import: ESSENTIAL_IMPORT_PAGES }, true), memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 2 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: false, titles: true, chat: true, linking: true, related: true, filesExport: false, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
+  premium: { allowance: PREMIUM_ALLOWANCE, memberCap: null, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 5 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, titles: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 1, keptPages: null, seats: 1, delegation: false },
   // Premium for up to six people, who may be children and may have accounts of their own: six accounts at most (the seats), six people in
   // all (each account's own included), and one pool for the lot (twice Premium's pages and 25 GB of storage, shared), with each account
   // held to Premium's pages. A larger plan would be another entry here.
-  family: { allowance: allowances({ pages: 60, import: 2 * IMPORT_PAGES }, true), memberCap: FAMILY_ACCOUNT, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 25 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 6, delegation: true },
+  family: { allowance: allowances({ pages: 60, import: 2 * IMPORT_PAGES }, true), memberCap: FAMILY_ACCOUNT, aiPeriod: 'month', carryMonths: CARRY_MONTHS, vaultBytes: 25 * GB, liveShares: null, linkViews: UNLIMITED, linkBytes: UNLIMITED, translation: true, titles: true, chat: true, linking: true, related: true, filesExport: true, approvalMode: true, profiles: 6, keptPages: null, seats: 6, delegation: true },
 };
 
 const addMonths = (iso: string, months: number): Date => {
@@ -152,7 +148,11 @@ const addMonths = (iso: string, months: number): Date => {
   return d;
 };
 
-export const trialEnd = (accountCreatedAt: string): string => addMonths(accountCreatedAt, TRIAL_MONTHS).toISOString();
+/** The day an account's trial is counted from: the day it was made, or the day it was approved where it had to wait for that (the wait is not the person's). */
+export const trialStart = (account: { created_at: string; approved_at?: string | null }): string =>
+  account.approved_at && account.approved_at > account.created_at ? account.approved_at : account.created_at;
+
+export const trialEnd = (account: { created_at: string; approved_at?: string | null }): string => addMonths(trialStart(account), TRIAL_MONTHS).toISOString();
 
 /** Whether a subscription gives the paid plan at `now`: running (an end set for a date ahead included), late within the grace, or paused but paid up to a date still ahead. Cancelled at once gives nothing. */
 export function subscriptionEntitles(sub: SubscriptionRecord | null, now: Date): boolean {
@@ -167,14 +167,59 @@ export function subscriptionEntitles(sub: SubscriptionRecord | null, now: Date):
   return end !== null && end > now.getTime();
 }
 
-export function planOf(account: { created_at: string }, sub: SubscriptionRecord | null, now: Date): PlanId {
+export function planOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): PlanId {
   if (sub && subscriptionEntitles(sub, now)) return sub.plan;
-  return now.getTime() < Date.parse(trialEnd(account.created_at)) ? 'trial' : 'free';
+  return now.getTime() < Date.parse(trialEnd(account)) ? 'trial' : 'free';
 }
 
-export function entitlementsOf(account: { created_at: string }, sub: SubscriptionRecord | null, now: Date): Entitlements {
+export function entitlementsOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): Entitlements {
   const plan = planOf(account, sub, now);
   return { plan, ...PLANS[plan] };
+}
+
+/** The paid plans from the least to the most: a change up this list, made now, is an upgrade. */
+export const PAID_ORDER: readonly PaidPlan[] = ['essential', 'premium', 'family'];
+const rank = (plan: PlanId): number => PAID_ORDER.indexOf(plan as PaidPlan);
+
+/**
+ * What a person asked for that their plan does not give, as the screens name it when they offer a plan that does: another person's records,
+ * another live share link, approving visitors, keeping more pages, translating, asking questions, exporting with the files, letting someone into
+ * a profile, more accounts on the plan, more reading.
+ */
+export type Need = 'people' | 'shares' | 'approval' | 'pages' | 'translation' | 'chat' | 'files_export' | 'delegation' | 'seats' | 'reading';
+
+const GIVES: Record<Need, (e: Omit<Entitlements, 'plan'>, current: Omit<Entitlements, 'plan'>) => boolean> = {
+  people: (e, c) => e.profiles > c.profiles,
+  shares: e => e.liveShares === null,
+  approval: e => e.approvalMode,
+  pages: e => e.keptPages === null,
+  translation: e => e.translation,
+  chat: e => e.chat,
+  files_export: e => e.filesExport,
+  delegation: e => e.delegation,
+  seats: (e, c) => e.seats > c.seats,
+  // A trial's pages are one total that does not start again; every paid plan gives pages each month, so any of them is more.
+  reading: (e, c) => c.aiPeriod === 'trial' || e.allowance.pages > c.allowance.pages,
+};
+
+/**
+ * The least plan above `current` that gives what was asked for, or null where none does (the top plan, or a need no plan meets). Worked out from `PLANS`,
+ * so the plan a screen offers is the one whose limits the server holds to.
+ */
+export function planFor(need: Need, current: PlanId): PaidPlan | null {
+  const now = PLANS[current];
+  return PAID_ORDER.find(p => rank(p) > rank(current) && GIVES[need](PLANS[p], now)) ?? null;
+}
+
+/**
+ * Whether a subscription to `from` every `fromInterval` may become `to` every `toInterval` now, paid for at once with what is left of the period
+ * counted: a higher plan on the same interval, or the yearly price of the same or a higher plan from the monthly. Moving down, or from yearly to
+ * monthly, is not this: it would pay back what was paid, and is done at renewal from the provider's page.
+ */
+export function isUpgrade(from: PaidPlan, fromInterval: 'month' | 'year', to: PaidPlan, toInterval: 'month' | 'year'): boolean {
+  if (rank(to) < rank(from)) return false;
+  if (fromInterval === 'year' && toInterval === 'month') return false;
+  return rank(to) > rank(from) || (fromInterval === 'month' && toInterval === 'year');
 }
 
 /** The key reading is counted under: the whole trial, or the calendar month. */
@@ -184,29 +229,23 @@ export const usagePeriod = (e: Pick<Entitlements, 'aiPeriod'>, now: Date): strin
 export const linkKey = (what: 'views' | 'egress', now: Date, pool = false): string => `${pool ? 'pool:' : ''}${now.toISOString().slice(0, 7)}:${what}`;
 
 /**
- * The key a meter is counted under (`ai_usage.period`): the hidden cost ceiling of reading keeps the plain period it has always had (the
- * trial's, or the month); every other meter is by the month with its name after it, except the pages, questions and translated pages of the trial, which are one total
- * each (`trial:pages`, `trial:messages`, `trial:translated`), and the import allowance, which is once (`once:import`, no month, so nothing forgets it). A plan's pool is the same key with
+ * The key a meter is counted under (`ai_usage.period`): the pages, questions and translated pages are by the plan's period (the month, or the trial as one total each:
+ * `trial:pages`, `trial:messages`, `trial:translated`), and the import allowance is once (`once:import`, no month, so nothing forgets it). A plan's pool is the same key with
  * `pool:` before it, under the account that pays.
  */
 export const meterKey = (meter: Meter, e: Pick<Entitlements, 'aiPeriod'>, now: Date, pool = false): string => {
-  const month = now.toISOString().slice(0, 7);
-  const key = meter === 'reading' ? usagePeriod(e, now) : meter === 'pages' ? `${usagePeriod(e, now)}:pages` : meter === 'import' ? 'once:import' : meter === 'messages' || meter === 'translated' ? `${usagePeriod(e, now)}:${meter}` : `${month}:${meter}`;
+  const key = meter === 'import' ? 'once:import' : `${usagePeriod(e, now)}:${meter}`;
   return pool ? `pool:${key}` : key;
 };
 
 /** The tasks a relay runs, and the plan feature each needs (none: it is AI processing, which the allowance bounds). */
-export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'linking' | 'grouping' | 'chat' | 'agent' | 'embed';
+export type RelayTask = 'continuation' | 'extraction' | 'page' | 'pageThinking' | 'stamps' | 'translation' | 'titles' | 'linking' | 'grouping' | 'summary' | 'chat' | 'agent' | 'help' | 'desk' | 'embed';
 
-export const TASK_FEATURE: Record<RelayTask, 'translation' | 'chat' | 'linking' | 'related' | null> = {
-  continuation: null, extraction: null, page: null, pageThinking: null, stamps: null, grouping: null,
-  translation: 'translation', chat: 'chat', agent: 'chat', linking: 'linking', embed: 'related',
-};
-
-/** The hidden cost ceiling a task is counted against (every call is, whatever else counts it). */
-export const TASK_METER: Record<RelayTask, Backstop> = {
-  continuation: 'reading', extraction: 'reading', page: 'reading', pageThinking: 'reading', stamps: 'reading', grouping: 'reading', linking: 'reading', embed: 'reading',
-  translation: 'translation', chat: 'chat', agent: 'chat',
+export const TASK_FEATURE: Record<RelayTask, 'translation' | 'titles' | 'chat' | 'linking' | 'related' | null> = {
+  continuation: null, extraction: null, page: null, pageThinking: null, stamps: null, grouping: null, summary: null,
+  translation: 'translation', titles: 'titles', chat: 'chat', agent: 'chat', linking: 'linking', embed: 'related',
+  // Help with using Spine is on every plan (D19), behind a hidden ceiling of its own; the desk's calls are for the people who hold the support key.
+  help: null, desk: null,
 };
 
 /**
@@ -214,27 +253,3 @@ export const TASK_METER: Record<RelayTask, Backstop> = {
  * has pages, said by the device and otherwise guessed from its size), translated pages for one that translates, and nothing for the rest.
  */
 export const BYTES_PER_PAGE = { extraction: 3000, translation: 2048 } as const;
-
-/**
- * What a call costs a meter, in thousandths of a page: a fixed part and a part for each kilobyte of the request (the relay sees the
- * request, so the size is not a claim the device makes). One unit is a thousandth of the cost of reading one page. **First guesses**, in
- * proportion to what the provider charges for what each task sends and returns; replace them with figures from the provider's usage logs.
- */
-const COST: Record<RelayTask, { base: number; perKb: number }> = {
-  extraction: { base: 100, perKb: 125 },
-  page: { base: 1000, perKb: 0 },
-  pageThinking: { base: 2000, perKb: 0 },
-  stamps: { base: 200, perKb: 0 },
-  continuation: { base: 150, perKb: 0 },
-  grouping: { base: 300, perKb: 0 },
-  linking: { base: 300, perKb: 0 },
-  translation: { base: 30, perKb: 150 },
-  chat: { base: 80, perKb: 22 },
-  agent: { base: 80, perKb: 22 },
-  embed: { base: 40, perKb: 0 },
-};
-
-export function taskCost(task: RelayTask, requestBytes: number): number {
-  const c = COST[task];
-  return Math.round(c.base + (c.perKb * requestBytes) / 1024);
-}

@@ -89,35 +89,67 @@ export interface NormalisedMeasurement {
   confidence: number;
 }
 
-/** A model's measurement as it will be stored. A row with no name or no value is dropped. */
+/**
+ * A unit that is an amount of a medicine or money, never a result of a test on the person: a tablet's strength ("Levotiroxină 50 µg"),
+ * a dose ("Vitamina D3 2000 UI"), a count of boxes or a price on a receipt. A result's unit is a concentration or a rate ("UI/mL",
+ * "mg/dL"), a vital's has its own (kg, mmHg, bpm, °C, %), and a volume (ml) can be a result (a day's urine), so none of those is here.
+ */
+const DOSE_UNIT = /^(µg|μg|mcg|ug|mg|g|ui|iu|u\.?i\.?|cp|cpr|tb|tab|tablets?|comprimate|caps|capsule|buc|bucăți|fiole?|plicuri|lei|ron|eur|€)\.?$/i;
+const isDose = (unit: string | null, low: number | null, high: number | null): boolean => !!unit && DOSE_UNIT.test(unit) && low === null && high === null;
+
+/** A blood pressure written as one value ("TA 118/72 mmHg"): two numbers, which a chart can draw only apart. */
+const PRESSURE_PAIR = /^(\d{2,3})\s*\/\s*(\d{2,3})$/;
+const PRESSURE_NAME = /(^|[^a-z])(ta|bp|rr|tensiun|blood pressure|tension|blutdruck|pression|pressure)/i;
+const PRESSURE_WORDS: Record<string, [string, string]> = { ro: ['sistolică', 'diastolică'], fr: ['systolique', 'diastolique'], de: ['systolisch', 'diastolisch'] };
+
+/** A model's measurement as it will be stored. A row with no name or no value is dropped, and so is a medicine's amount (`DOSE_UNIT`). */
 export function normaliseMeasurements(
   measurements: ExtractionResult['measurements'],
   documentDate: string | null,
+  language: string | null = null,
 ): NormalisedMeasurement[] {
   const out: NormalisedMeasurement[] = [];
-  for (const m of measurements) {
-    const name = m.name.trim();
-    const valueText = m.value.trim();
-    if (!name || !valueText) continue;
+  for (const read of measurements) {
+    const pair = PRESSURE_PAIR.exec(read.value.trim());
+    // Two rows, each a number, under the names the prompt gives them, so every paper's pressures make two lines.
+    const rows = pair && (/mm\s*hg/i.test(read.unit ?? '') || PRESSURE_NAME.test(`${read.name} ${read.canonical}`))
+      ? (() => {
+          const [systolic, diastolic] = PRESSURE_WORDS[(language ?? '').slice(0, 2).toLowerCase()] ?? ['systolic', 'diastolic'];
+          return [
+            { ...read, name: `${read.name.trim()} ${systolic}`, canonical: 'blood pressure systolic', value: pair[1], ref_low: null, ref_high: null, flag: null },
+            { ...read, name: `${read.name.trim()} ${diastolic}`, canonical: 'blood pressure diastolic', value: pair[2], ref_low: null, ref_high: null, flag: null },
+          ];
+        })()
+      : [read];
+    for (const m of rows) {
+      // The two halves of a pressure the model gave as two rows, both under the paper's "TA": each says which it is, or every list names them alike.
+      const half = /^blood pressure (systolic|diastolic)$/i.exec((m.canonical ?? '').trim());
+      const [systolic, diastolic] = PRESSURE_WORDS[(language ?? '').slice(0, 2).toLowerCase()] ?? ['systolic', 'diastolic'];
+      const name = half && !/s[iy]st|diast/i.test(m.name) ? `${m.name.trim()} ${half[1]!.toLowerCase() === 'systolic' ? systolic : diastolic}` : m.name.trim();
+      const valueText = m.value.trim();
+      if (!name || !valueText) continue;
 
-    const value = parseNumber(valueText);
-    const low = parseNumber(m.ref_low);
-    const high = parseNumber(m.ref_high);
-    out.push({
-      name,
-      canonical: canonicalName(m.canonical, name),
-      value_text: valueText,
-      value_num: value,
-      unit: m.unit?.trim() || null,
-      ref_low: low,
-      ref_high: high,
-      flag: flagFor(value, low, high, m.flag),
-      // The row's own date if it has a real one, otherwise the document's.
-      taken_on: validWhen(m.date) ?? documentDate,
-      source_snippet: m.source_snippet,
-      page_number: m.page_number,
-      confidence: m.confidence,
-    });
+      const value = parseNumber(valueText);
+      const low = parseNumber(m.ref_low);
+      const high = parseNumber(m.ref_high);
+      const unit = m.unit?.trim() || null;
+      if (isDose(unit, low, high)) continue;
+      out.push({
+        name,
+        canonical: canonicalName(m.canonical, name),
+        value_text: valueText,
+        value_num: value,
+        unit,
+        ref_low: low,
+        ref_high: high,
+        flag: flagFor(value, low, high, m.flag),
+        // The row's own date if it has a real one, otherwise the document's.
+        taken_on: validWhen(m.date) ?? documentDate,
+        source_snippet: m.source_snippet,
+        page_number: m.page_number,
+        confidence: m.confidence,
+      });
+    }
   }
   return out;
 }

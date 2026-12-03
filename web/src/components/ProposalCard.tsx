@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Combobox } from './Combobox';
+import { LANGUAGES, languageChoice } from '../i18n';
 import { api, type DetailChange, type DocRef, type DoctorEntry, type LibraryEntry, type Proposal, type TestEntry } from '../api';
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { documentTitle, pageRange } from '../titles';
-import { useListTitles } from '../useListTitles';
+import { documentTitle, pageRange, tagName } from '../titles';
+import { useListTitles, useTerms } from '../useListTitles';
 import { useChat } from './ChatProvider';
 import LinkWhyLine from './LinkWhy';
 import DeviceImg from './DeviceImg';
@@ -23,6 +26,7 @@ const field = 'w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs fo
 
 export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   const { t, tn } = useI18n();
+  const terms = useTerms();
   const format = useFormat();
   const currentId = useChat()?.currentId ?? null;
   const [state, setState] = useState<State>('waiting');
@@ -46,7 +50,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   };
 
   const shell = (heading: string, body: React.ReactNode, footer?: React.ReactNode, doneText?: string) => (
-    <section className="mt-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3 text-xs text-gray-700" aria-label={heading}>
+    <section className="mt-3 rounded-lg border border-brand-100 bg-brand-50/40 p-3 text-xs text-gray-700" aria-label={heading}>
       <p className="mb-2 text-[0.8rem] font-medium text-gray-900">{heading}</p>
       {body}
       {state === 'done' && <p className="mt-2 font-medium text-green-700" role="status">{doneText ?? t('Done')}</p>}
@@ -72,13 +76,13 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   const changeLine = (c: DetailChange, i: number) => {
     const empty = t('(empty)');
     switch (c.what) {
-      case 'field_update': return <li key={i}><span className="text-gray-500">{c.label}:</span> <del className="text-gray-400">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
+      case 'field_update': return <li key={i}><span className="text-gray-500">{c.label}:</span> <del className="text-gray-500">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
       case 'field_add': return <li key={i}>{t('Add')} <span className="text-gray-500">{c.label}:</span> <strong className="font-semibold">{c.to}</strong></li>;
-      case 'result_update': return <li key={i}><span className="text-gray-500">{c.name}:</span> <del className="text-gray-400">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
+      case 'result_update': return <li key={i}><span className="text-gray-500">{c.name}:</span> <del className="text-gray-500">{c.from}</del> → <strong className="font-semibold">{c.to}</strong></li>;
       case 'result_add': return <li key={i}>{t('Add')} <span className="text-gray-500">{c.name}:</span> <strong className="font-semibold">{c.to}</strong></li>;
-      case 'result_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.name}:</span> <del className="text-gray-400">{c.from}</del></li>;
-      case 'field_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.label}:</span> <del className="text-gray-400">{c.from}</del></li>;
-      default: return <li key={i}><span className="text-gray-500">{detailName(c.what)}:</span> <del className="text-gray-400">{c.from ?? empty}</del> → <strong className="font-semibold">{c.to ?? empty}</strong></li>;
+      case 'result_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.name}:</span> <del className="text-gray-500">{c.from}</del></li>;
+      case 'field_remove': return <li key={i}>{t('Remove')} <span className="text-gray-500">{c.label}:</span> <del className="text-gray-500">{c.from}</del></li>;
+      default: return <li key={i}><span className="text-gray-500">{detailName(c.what)}:</span> <del className="text-gray-500">{c.from ?? empty}</del> → <strong className="font-semibold">{c.to ?? empty}</strong></li>;
     }
   };
 
@@ -102,8 +106,8 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
           {proposal.items.map(item => (
             <li key={item.document.id} className="break-words">
               {title(item.document)}:{' '}
-              {item.add.map(tag => <span key={`+${tag}`} className="mr-1 rounded bg-green-100 px-1 text-green-800">+ {tag}</span>)}
-              {item.remove.map(tag => <span key={`-${tag}`} className="mr-1 rounded bg-red-100 px-1 text-red-800">− {tag}</span>)}
+              {item.add.map(tag => <span key={`+${tag}`} className="mr-1 rounded bg-green-100 px-1 text-green-800">+ {tagName(tag, t, terms.tag)}</span>)}
+              {item.remove.map(tag => <span key={`-${tag}`} className="mr-1 rounded bg-red-100 px-1 text-red-800">− {tagName(tag, t, terms.tag)}</span>)}
             </li>
           ))}
         </ul>,
@@ -150,7 +154,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
           <p>{proposal.to
             ? t('From “{from}” to “{to}”.', { from: title(proposal.from), to: title(proposal.to) })
             : t('From “{from}” into a document of its own.', { from: title(proposal.from) })}</p>
-          <p className="text-gray-500">{t('The documents involved go back to review. Press Done on the upload’s grouping screen to read them again.')}</p>
+          <p className="text-gray-500">{t('The documents involved go back to review. Press “Read them again” on the upload’s grouping screen.')}</p>
         </div>,
         confirmBar(proposal.calls));
 
@@ -158,7 +162,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
       return shell(t('Combine two documents of “{name}”', { name: proposal.upload.file_name ?? '' }),
         <div className="space-y-1">
           <p>{t('“{from}” (pages {pages}) is added to the end of “{into}”, and the two become one.', { from: title(proposal.from), pages: proposal.page_numbers.join(', '), into: title(proposal.into) })}</p>
-          <p className="text-gray-500">{t('The combined document is then read again once; what you edited is kept.')}</p>
+          <p className="text-gray-500">{t('The combined document is then read again once: what you edited on “{into}” is kept; the title and notes of “{from}” are not.', { from: title(proposal.from), into: title(proposal.into) })}</p>
         </div>,
         confirmBar(proposal.calls));
 
@@ -211,8 +215,8 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
     case 'update_share': {
       return shell(t('Change the link “{name}”', { name: proposal.link.label ?? t('A share link') }),
         <ul className="space-y-1 break-words">
-          {proposal.label && <li><span className="text-gray-500">{t('Name')}:</span> <del className="text-gray-400">{proposal.label.from ?? t('(empty)')}</del> → <strong className="font-semibold">{proposal.label.to ?? t('(empty)')}</strong></li>}
-          {proposal.expires && <li><span className="text-gray-500">{t('Works until')}:</span> <del className="text-gray-400">{format.date(proposal.link.expires_at)}</del> → <strong className="font-semibold">{format.date(new Date(Date.now() + proposal.expires.to_days * 86_400_000).toISOString())}</strong> <span className="text-gray-400">({tn(proposal.expires.to_days, '{n} day from now', '{n} days from now')})</span></li>}
+          {proposal.label && <li><span className="text-gray-500">{t('Name')}:</span> <del className="text-gray-500">{proposal.label.from ?? t('(empty)')}</del> → <strong className="font-semibold">{proposal.label.to ?? t('(empty)')}</strong></li>}
+          {proposal.expires && <li><span className="text-gray-500">{t('Works until')}:</span> <del className="text-gray-500">{format.date(proposal.link.expires_at)}</del> → <strong className="font-semibold">{format.date(new Date(Date.now() + proposal.expires.to_days * 86_400_000).toISOString())}</strong> <span className="text-gray-500">({tn(proposal.expires.to_days, '{n} day from now', '{n} days from now')})</span></li>}
           {proposal.added.map(d => <li key={`+${d.id}`}><span className="rounded bg-green-100 px-1 text-green-800">+</span> {title(d)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</li>)}
           {proposal.removed.map(d => <li key={`-${d.id}`}><span className="rounded bg-red-100 px-1 text-red-800">−</span> {title(d)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</li>)}
           {proposal.total_after !== null && <li className="text-gray-500">{tn(proposal.total_after, 'It will share {n} document.', 'It will share {n} documents.')}</li>}
@@ -238,11 +242,14 @@ function ShareCard({ proposal, state, setState, shell }: {
   setState: (s: 'waiting' | 'working' | 'done' | 'cancelled') => void;
   shell: (heading: string, body: React.ReactNode, footer?: React.ReactNode) => React.ReactElement;
 }) {
-  const { t, tn } = useI18n();
+  const { t, tn, lang } = useI18n();
   const format = useFormat();
   const chat = useChat();
-  const [docs, setDocs] = useState(proposal.documents);
+  const navigate = useNavigate();
+  // In date order, the newest first, as the lists show them; one with no date last (T-70).
+  const [docs, setDocs] = useState(() => [...proposal.documents].sort((a, b) => (b.doc_date ?? '').localeCompare(a.doc_date ?? '')));
   const { titleOf } = useListTitles(docs.map(d => d.id), false);
+  const [language, setLanguage] = useState(proposal.language ?? '');
   const [label, setLabel] = useState(proposal.label ?? '');
   const [days, setDays] = useState(proposal.expires_days);
   const [scans, setScans] = useState(proposal.include_scans);
@@ -257,7 +264,7 @@ function ShareCard({ proposal, state, setState, shell }: {
     try {
       const result = await api.share.create({
         label: label.trim() || undefined, scope: 'document_ids', scope_value: docs.map(d => d.id), expires_days: days,
-        include_scans: scans, require_approval: approval, allow_chat: ask, language: proposal.language,
+        include_scans: scans, require_approval: approval, allow_chat: ask, language: language || null,
       });
       setMade({ url: result.url, expires: format.date(result.expires_at) });
       setState('done');
@@ -288,20 +295,29 @@ function ShareCard({ proposal, state, setState, shell }: {
           <li key={d.id} className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate">{documentTitle({ ...d, title: titleOf(d) }, t)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</span>
             {docs.length > 1 && state === 'waiting' && (
-              <button type="button" onClick={() => setDocs(prev => prev.filter(x => x.id !== d.id))} aria-label={t('Remove from this link')} title={t('Remove from this link')} className="shrink-0 rounded px-1.5 text-gray-400 hover:bg-white hover:text-red-600">×</button>
+              <button type="button" onClick={() => setDocs(prev => prev.filter(x => x.id !== d.id))} aria-label={t('Remove from this link')} title={t('Remove from this link')} className="shrink-0 rounded px-1.5 text-gray-500 hover:bg-white hover:text-red-600">×</button>
             )}
           </li>
         ))}
       </ul>
-      <div className="grid grid-cols-[1fr_auto] gap-2">
-        <input value={label} onChange={e => setLabel(e.target.value)} maxLength={80} aria-label={t('Label (for your reference)')} placeholder={t('Label (for your reference)')} className={field} />
+      <input value={label} onChange={e => setLabel(e.target.value)} maxLength={80} aria-label={t('Label (for your reference)')} placeholder={t('Label (for your reference)')} className={field} />
+      {/* The box says what it counts, as the owner's own form does ("It ends in 7 days"). */}
+      <label className="flex items-center gap-2">
+        <span>{t('It ends in')}</span>
         <input type="number" min={1} max={30} value={days} onChange={e => setDays(Math.min(30, Math.max(1, parseInt(e.target.value) || 1)))} aria-label={t('Expires in (days, max 30)')} title={t('Expires in (days, max 30)')} className={`${field} w-16`} />
-      </div>
+        <span>{tn(days, 'day', 'days')}</span>
+      </label>
       <label className="flex items-start gap-2"><input type="checkbox" checked={approval} onChange={e => setApproval(e.target.checked)} className="mt-0.5" /><span>{t('Ask me before anyone opens it')}</span></label>
       {approval && !proposal.approval_mail && <p className="text-amber-700">{t('No email is set up on this server, so requests are not emailed. They wait on this page.')}</p>}
-      <label className="flex items-start gap-2"><input type="checkbox" checked={scans} onChange={e => setScans(e.target.checked)} className="mt-0.5" /><span>{t('Include scans of the original pages')}</span></label>
+      <label className="flex items-start gap-2"><input type="checkbox" checked={scans} onChange={e => setScans(e.target.checked)} className="mt-0.5" /><span>{t('With the scans of the pages')}</span></label>
       {scans && <p className="text-amber-700">{t("A scan shows everything on the page, including the patient's ID number and phone, which the extracted details leave out.")}</p>}
-      {chat?.enabled && <label className="flex items-start gap-2"><input type="checkbox" checked={ask} onChange={e => setAsk(e.target.checked)} className="mt-0.5" /><span>{t('Let the recipient ask questions')}</span></label>}
+      {chat?.enabled && <label className="flex items-start gap-2"><input type="checkbox" checked={ask} onChange={e => setAsk(e.target.checked)} className="mt-0.5" /><span>{t('They can ask questions about it')}</span></label>}
+      <Combobox
+        ariaLabel={t('They read in')} value={language} onChange={setLanguage} className={field}
+        options={[{ value: '', label: t('Not set: the reader chooses') }, ...LANGUAGES.map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]}
+      />
+      {/* A note for the reader, their name, what they take now, the pages kept: the whole form, with these documents chosen. */}
+      <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: docs.map(d => d.id), language, label: label.trim() || undefined } })} className="text-brand-600 hover:underline">{t('More choices')}</button>
     </div>
   );
 

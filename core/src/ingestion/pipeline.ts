@@ -12,12 +12,13 @@ import { announceUploadLater } from '../chat/notices.js';
 import { startReadingUpload } from './read-upload.js';
 import { aiReadingAllowed, getModelParser, getParser } from '../parser/index.js';
 import { checkContinuation } from './continuation.js';
-import { llmConcurrency } from '../config.js';
+import { groupingCheckFrom, llmConcurrency } from '../config.js';
 import { mapLimit } from '../concurrency.js';
 import { beginJob, getJobStatus, runQueued } from './jobs.js';
 import type { JobStatus, UnstructuredElement } from '../types.js';
 import { describeError } from '../failure.js';
 import { modelAnswered, waitForModel } from './model-wait.js';
+import { CLAIM_SECONDS, holdWork } from '../work.js';
 
 export { getJobStatus };
 
@@ -63,6 +64,16 @@ async function runPipeline(
 
   const sourceFile = await store.sourceFiles.findFor(userId, sourceFileId);
   if (!sourceFile) throw new Error(`source_file ${sourceFileId} not found`);
+
+  // Another device of the account is reading it (or holds it for a while after a page closed): this one leaves it waiting, and looks again when the
+  // claim would have run out, so one device reads it and pays for it.
+  const held = await holdWork(sourceFileId);
+  if (!held) {
+    job.status = 'pending';
+    job.step = 'being read on another device';
+    setTimeout(() => startIngestionJob(sourceFileId, userId, options), (CLAIM_SECONDS / 2) * 1000);
+    return;
+  }
 
   try {
     await store.sourceFiles.setStatus(userId, sourceFileId, 'processing');
@@ -186,8 +197,9 @@ async function runPipeline(
     job.progress = 100;
     job.step = 'complete';
     // The model found one document: there is no split to check, so it is read and shown at once (the report says so when that is over).
-    // Only an upload it cut into several waits for the owner; checking every multi-page letter was a step that almost never changed anything.
-    if (documentRanges.length === 1) startReadingUpload(userId, sourceFileId, true);
+    // A short upload is read at once too, each part as its own document: its few pages are quick to look through afterwards, and asking
+    // first was a page of controls for three pages. Only a longer upload cut into several waits for the owner (`SPINE_GROUPING_CHECK_FROM`).
+    if (documentRanges.length === 1 || allPages.length < groupingCheckFrom()) startReadingUpload(userId, sourceFileId, true);
     else announceUploadLater(userId, sourceFileId);
   } catch (err) {
     const msg = describeError(err);
@@ -210,5 +222,7 @@ async function runPipeline(
     job.step = 'failed';
     job.error = msg;
     announceUploadLater(userId, sourceFileId);
+  } finally {
+    held.release();
   }
 }

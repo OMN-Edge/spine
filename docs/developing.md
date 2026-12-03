@@ -4,16 +4,18 @@ From a clone to a change that passes the checks. To run an instance for real, se
 
 ## Set up
 
-You need Node.js 22 or later and `git`. A browser with Chrome is only needed for the two real-browser checks.
+You need Node.js 22 or later and `git`. Two more tools are for the checks only: poppler, without which the tests that read a PDF are skipped, and Google Chrome, for the checks in a real browser.
+
+The code is five npm workspaces (packages that share one install): `core`, `packages/anaf`, `packages/billing`, `server` and `web`. [Where things are](#where-things-are) says what each holds.
 
 ```bash
 git clone <your repository URL> spine && cd spine
-npm ci                  # one install at the root for the three workspaces: core, server, web
+npm ci                  # one install at the root for all five workspaces
 SPINE_DOMAIN=localhost ./install.sh -e   # writes .env with generated secrets; an existing file is left alone
-npm run build           # core first (the server and the web app use its output), then the server and the web app
+npm run build           # core first (the others use its output), then the two packages, the server and the web app
 ```
 
-`-e` needs a domain name and takes `localhost` for local work. The model settings (`SPINE_RELAY_URL`, `SPINE_RELAY_SECRET`, and the provider key on the relay) are only needed to read a document with a model; everything else works without them. See [relay.md](relay.md) for a relay on your own machine.
+`-e` needs a domain name and takes `localhost` for local work. The relay is the small service that passes the app's model calls to a provider. Its settings (`SPINE_RELAY_URL`, `SPINE_RELAY_SECRET`, and the provider key on the relay) are only needed for what a model does, such as reading a document or answering a question; everything else works without them. See [relay.md](relay.md) for a relay on your own machine.
 
 ## Run it
 
@@ -24,15 +26,15 @@ cd server && npm run dev    # Fastify on port 3000, restarted when a file change
 cd web && npm run dev       # Vite; sends /api and /share to port 3000
 ```
 
-Open the address Vite prints. Create an account first (`cd server && npm run cli -- create-user you@example.com`, which prints a password once), or use the demo on the front page, which needs no account. Records are made and kept in the browser's core, so changes to `core/` show after a reload of the page; changes to `server/` restart the server.
+Open the address Vite prints. Create an account first (`cd server && npm run cli -- create-user you@example.com`, which prints a password once), or use the demo on the front page, which needs no account. Records are made and kept by the core, which runs in the browser, so changes to `core/` show there after a reload of the page. The server uses the core's build: run `npm run build:core` at the root for it to see them. Changes to `server/` restart the server.
 
 ## Check a change
 
 | Command | When |
 |---|---|
-| `npm test -w spine-core`, `npm test -w spine-server`, `npm test -w spine-web` | Every change. Seconds, no model is ever called |
-| `npm run typecheck -w spine-core -w spine-server` | Every change |
-| `./scripts/check.sh all` | Before you send it. This is what CI runs: tests, typecheck, dependency audit, gitleaks, semgrep (`brew install gitleaks semgrep` for the scans) |
+| `npm test -w spine-core`, `-w spine-anaf`, `-w spine-billing`, `-w spine-server`, `-w spine-web` | Every change, for the workspaces it touched; `npm test` at the root runs all five. No model is ever called |
+| `npm run typecheck -w spine-core -w spine-anaf -w spine-billing -w spine-server` | Every change. The web app is type-checked by its build |
+| `./scripts/check.sh all` | Before you send it: tests, typecheck, builds, dependency audit, gitleaks (secrets) and semgrep (faults in the code); `brew install gitleaks semgrep` for the last two. CI runs these, the browser checks (`./scripts/check.sh browser`) and a check that the web app builds to the same files twice (`./scripts/check.sh repro`) |
 | `cd web && npm run check:browser && npm run check:webkit && npm run check:app` | A change to the device, the vault, sync, sharing or anything structural; needs `npm run build` first, Chrome, and for `check:webkit` WebKit (`npx playwright-core install webkit`, once) |
 | `npm run test:integration -w spine-server` | After changing a prompt, a tool, the pipeline or the model; it calls the real model in `.env` |
 
@@ -48,8 +50,8 @@ Open the address Vite prints. Create an account first (`cd server && npm run cli
 
 ## Where things are
 
-`core/` is everything the device's core runs, and the server's tests too; `server/` is only what the server runs; `web/` is the React app and the device's host for the core. The directory-by-directory layout is in [CLAUDE.md](../CLAUDE.md#repo-layout).
+`core/` is everything the device's core runs, and the server's tests too; `server/` is only what the server runs; `web/` is the React app and the device's host for the core. `packages/anaf/` sends invoices to ANAF, the Romanian tax authority, and `packages/billing/` holds payments and invoicing; the server uses both. The directory-by-directory layout is in [CLAUDE.md](../CLAUDE.md#repo-layout).
 
 ## Habits that keep the documents true
 
-[CONTRIBUTING.md](../CONTRIBUTING.md) lists them. The short form: a sentence is a claim, so change the sentence in the same commit as the behaviour; a screen string needs its three translations; a changed legal text needs a raised version; a fix comes with a test that fails without it.
+[CONTRIBUTING.md](../CONTRIBUTING.md) lists them. The short form: a sentence is a claim, so change the sentence in the same commit as the behaviour; a screen string needs its three translations (five where the reader of a share meets it); a changed legal text needs a raised version; a fix comes with a test that fails without it.

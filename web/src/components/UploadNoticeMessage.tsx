@@ -5,6 +5,7 @@ import { announceChange } from '../dataChanged';
 import type { RegroupNotice, UploadNotice } from '../api';
 import { msg, useI18n } from '../i18n';
 import { documentTitle, pageRange } from '../titles';
+import { useListTitles } from '../useListTitles';
 
 /**
  * What the app said when an upload had been read, drawn here in the person's language from the facts it stored. The buttons are
@@ -12,6 +13,8 @@ import { documentTitle, pageRange } from '../titles';
  */
 export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { notice: UploadNotice; busy: boolean; onAsk: (question: string) => void; onLeave: () => void }) {
   const { t, tn } = useI18n();
+  // The documents read are named in the screen's language, as the lists name them; pages still to be read keep the words they were grouped under.
+  const titles = useListTitles(notice.reading_pending ? [] : notice.documents.map(d => d.id));
   const name = notice.file_name ?? t('The upload');
   const chip = 'rounded-full border border-gray-200 px-3 py-1.5 text-left text-xs text-gray-600 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50';
 
@@ -25,9 +28,13 @@ export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { 
   }
 
   const count = notice.documents.length + notice.more_documents;
+  // Documents the model gave nothing for: not in the list, and read again from the Upload page.
+  const unread = notice.unread_documents ?? 0;
   return (
     <div className="text-sm text-gray-900">
-      <p>{notice.reading_pending
+      <p>{count === 0 && unread > 0
+        ? t('“{name}” was added, but its details could not be read.', { name })
+        : notice.reading_pending
         ? t('The pages of “{name}” have been read and grouped: {documents} from {pages}. Nothing is read from the documents until you confirm the grouping.', { name, documents: tn(count, '{n} document', '{n} documents'), pages: tn(notice.pages, '{n} page', '{n} pages') })
         : t('“{name}” has been read: {documents} from {pages}.', { name, documents: tn(count, '{n} document', '{n} documents'), pages: tn(notice.pages, '{n} page', '{n} pages') })}</p>
       {notice.documents.length > 0 && (
@@ -35,7 +42,7 @@ export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { 
           {notice.documents.map(d => (
             <li key={d.id} className="truncate">· {notice.reading_pending
               ? <span className="text-gray-500">{notice.reading_pending && d.page_start != null ? `${d.title ? `${d.title} · ` : ''}${pageRange(d.page_start, d.page_end!, t)}` : documentTitle(d, t)}</span>
-              : <Link to={`/documents/${d.id}`} onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) onLeave(); }} className="hover:text-brand-700 hover:underline">{notice.reading_pending && d.page_start != null ? `${d.title ? `${d.title} · ` : ''}${pageRange(d.page_start, d.page_end!, t)}` : documentTitle(d, t)}</Link>}</li>
+              : <Link to={`/documents/${d.id}`} onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) onLeave(); }} className="hover:text-brand-700 hover:underline">{documentTitle({ ...d, title: titles.titleOf(d) }, t)}</Link>}</li>
           ))}
           {notice.more_documents > 0 && <li>· {tn(notice.more_documents, 'and {n} more', 'and {n} more')}</li>}
         </ul>
@@ -48,9 +55,15 @@ export default function UploadNoticeMessage({ notice, busy, onAsk, onLeave }: { 
       )}
       {(notice.matches_open ?? 0) > 0 && <MatchQuestions uploadId={notice.upload_id} />}
       {notice.tests_new.length > 0 && <p className="mt-1 text-xs text-gray-600">{t('New tests, in no other document:')} {notice.tests_new.slice(0, 8).join(', ')}{notice.tests_new.length > 8 ? '…' : ''}</p>}
-      {notice.looks_mixed && <CheckPages uploadId={notice.upload_id} />}
+      {(notice.tests_joined?.length ?? 0) > 0 && <p className="mt-1 text-xs text-gray-600">{t('Shown as one test, as they have one name and unit:')} {notice.tests_joined!.slice(0, 8).join(', ')}. {t('You can separate them on the test’s page in Trends.')}</p>}
       {notice.grouping_pending && <ConfirmGrouping uploadId={notice.upload_id} onLeave={onLeave} />}
       {notice.unread_pages > 0 && <p className="mt-1 text-xs text-amber-700">{tn(notice.unread_pages, '{n} page has no text that could be read.', '{n} pages have no text that could be read.')}</p>}
+      {unread > 0 && (
+        <p className="mt-1 text-xs text-amber-700">
+          {tn(unread, '{n} document could not be read.', '{n} documents could not be read.')}{' '}
+          <Link to="/upload" onClick={onLeave} className="underline hover:text-amber-900">{t('Read again from the Upload page')}</Link>
+        </p>
+      )}
       {notice.undated_documents > 0 && <p className="mt-1 text-xs text-amber-700">{tn(notice.undated_documents, '{n} document has no date.', '{n} documents have no date.')}</p>}
       <p className="mt-3 text-xs text-gray-500">{t('Ask me anything about it, or tell me what to fix.')}</p>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -77,8 +90,8 @@ function ConfirmGrouping({ uploadId, onLeave }: { uploadId: string; onLeave: () 
     <div className="mt-2 text-xs text-gray-600">
       <p>{t('The grouping is waiting for you to confirm it. Until then these documents are out of the timeline and search.')}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <Link to={`/uploads/${uploadId}`} onClick={onLeave} className="rounded-full border border-gray-200 px-3 py-1.5 text-gray-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">{t('Check the grouping')}</Link>
-        <button type="button" disabled={state === 'working'} onClick={() => void confirm()} className="rounded-full bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'working' ? t('Confirming the grouping') : t('Grouping is right')}</button>
+        <Link to={`/uploads/${uploadId}`} onClick={onLeave} className="rounded border border-gray-200 px-3 py-1.5 text-gray-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">{t('Check the grouping')}</Link>
+        <button type="button" disabled={state === 'working'} onClick={() => void confirm()} className="rounded bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'working' ? t('Confirming the grouping') : t('Grouping is right')}</button>
       </div>
       {state === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('Could not confirm the grouping')}</p>}
     </div>
@@ -107,32 +120,6 @@ export function RegroupNoticeMessage({ notice, busy, onAsk }: { notice: RegroupN
   );
 }
 
-/**
- * The pages' own text suggests some belong with pages of other documents. One press asks for the analysis (the press is the
- * confirmation, so what it does is said beside it): the pages are compared here, the model checks each group, and the result is
- * reported in this conversation. Nothing is changed by it.
- */
-function CheckPages({ uploadId }: { uploadId: string }) {
-  const { t } = useI18n();
-  const [state, setState] = useState<'idle' | 'starting' | 'started' | 'failed'>('idle');
-  const start = async () => {
-    setState('starting');
-    try { await api.chat.run({ method: 'POST', path: `/api/source-files/${uploadId}/regroup/analyze` }); setState('started'); } catch { setState('failed'); }
-  };
-  return (
-    <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 text-xs text-gray-700">
-      <p>{t('By their text, some pages look as if they belong with pages of other documents.')}</p>
-      {state === 'started' ? <p className="mt-1.5 text-gray-600" role="status">{t('Checking. I will tell you here when the suggestions are ready; nothing is changed until you confirm.')}</p> : (
-        <>
-          <button type="button" disabled={state === 'starting'} onClick={() => void start()} className="mt-1.5 rounded-full bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'starting' ? t('Starting…') : t('Check the pages with AI')}</button>
-          <p className="mt-1.5 text-gray-500">{t('The pages are compared on this device, then the AI model checks each group. The text of the pages goes to the model provider, as it did when they were read.')}</p>
-          {state === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('Could not start the check.')}</p>}
-        </>
-      )}
-    </div>
-  );
-}
-
 const REASONS: Record<string, string> = {
   initial: msg('The same surname and an initial.'),
   fuller_name: msg('One name is a longer form of the other.'),
@@ -140,6 +127,7 @@ const REASONS: Record<string, string> = {
   legal_suffix: msg('They differ only in a company suffix (SRL, SA…).'),
   contained: msg('One name is inside the other; it may be the same place or a branch.'),
   spelling: msg('They are spelled almost the same.'),
+  synonym: msg('These are two names of one common test; a unit or a sample can still make them two.'),
   prefix: msg('One begins with the other.'),
 };
 

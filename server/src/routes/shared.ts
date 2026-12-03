@@ -5,10 +5,13 @@ import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { sharedLimits } from '../config.js';
 import { accountEntitlements, liveSharesFor } from '../plans/entitlements.js';
-import { BLOB_NAME, SHARE_ID, blobNames, readBlob, removeBlob, removeBlobs, removeShare, streamBlob, streamBundle, writeBlob, writeBundle } from '../shared-files.js';
+import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, readBlob, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
+import { createHash } from 'crypto';
+import { RECEIPT_TASKS, receiptKeys, receiptMessage, receiptSchema, signedBy } from 'spine-core/relay/receipt.js';
 import { readSlots } from '../read-slots.js';
 import { readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
+import { OBJECT_ID } from '../vault-files.js';
 
 /** The most page images one share may hold. */
 const MAX_BLOBS = 10_000;
@@ -71,6 +74,30 @@ const CARD_MAIL_EVERY_MS = 15 * 60 * 1000;
 const cardMailed = new Map<string, number>();
 
 export const SHARE_PASS_MS = 2 * 60 * 1000;
+
+/**
+ * A reader's kept translations (SECURITY.md M-56): one call sealed is at most this big; a link keeps at most so many (twice a day's calls of a
+ * share at the relay's default), and a receipt older than an hour is not taken, so what is kept is what the relay answered for this link lately.
+ */
+const KEPT_MAX_BYTES = 256 * 1024;
+const KEPT_PER_LINK = 400;
+const KEPT_FRESH_MS = 60 * 60 * 1000;
+const SEALED = /^[A-Za-z0-9_-]{24,}$/;
+
+/**
+ * Whether a receipt is the relay's, for a translation made with this link's pass, lately: what the server can check without the text, which
+ * it never sees (the page that uses one checks the rest against its own text, `checkReceipt`). The keys are `SPINE_RECEIPT_KEYS`; the server
+ * holds no key that signs.
+ */
+export async function relaySigned(raw: unknown, linkId: string, now = Date.now()): Promise<boolean> {
+  const parsed = receiptSchema.safeParse(raw);
+  if (!parsed.success) return false;
+  const { sig, ...signed } = parsed.data;
+  const key = (await receiptKeys(process.env.SPINE_RECEIPT_KEYS)).get(signed.key);
+  if (!key || signed.subject !== `share:${linkId}` || !(RECEIPT_TASKS as readonly string[]).includes(signed.task)) return false;
+  if (signed.at < now - KEPT_FRESH_MS || signed.at > now + 5 * 60_000) return false;
+  return signedBy(key, receiptMessage(signed), sig);
+}
 
 /**
  * The yearly reminder about an emergency card (FR-EMG-08): the owner of a card not sent or reviewed for a year is mailed once, neutrally, and
@@ -197,7 +224,10 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!(await spaceFor(req.body.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
     const passCheck = req.headers['x-spine-pass-check'];
     if (typeof passCheck !== 'string' || !PASS_CHECK.test(passCheck)) return reply.status(400).send({ error: 'the pass check is needed, in the expected form' });
-    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck }, new Date().toISOString());
+    // Which person's records the copy is of, as the device that made it says: their owner may end it, and it ends with its maker's access (T-101).
+    const profile = req.headers['x-spine-profile'];
+    if (profile !== undefined && (typeof profile !== 'string' || !OBJECT_ID.test(profile))) return reply.status(400).send({ error: 'the person is not named in the expected form' });
+    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck, profileId: (profile as string | undefined) ?? null }, new Date().toISOString());
     if (put !== 'ok') return reply.status(put === 'taken' ? 404 : 409).send({ error: put === 'taken' ? 'not found' : 'this share was revoked' });
     if (!keep) await removeBlobs(id);
     await writeBundle(id, req.body);
@@ -279,8 +309,16 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     return reply.send({ ok: true });
   });
 
+  // Ended by the account that made it, or by the owner of the person whose records it is of: a link someone let in made of them is the owner's
+  // to end too (T-101). The owner is the account that let the link's maker into that person's records: a grant of theirs names both. An object in the
+  // requester's own vault proves nothing, since any account may write any id there (SECURITY.md S-75).
   app.delete<{ Params: { id: string } }>('/api/shared/:id', { preHandler: requireAuth }, async (req, reply) => {
-    if (!SHARE_ID.test(req.params.id) || !(await getAccountsStore().shared.revoke(req.userId, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
+    const store = getAccountsStore();
+    if (!SHARE_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
+    const found = await store.shared.get(req.params.id);
+    const keeper = found?.profileId && found.userId !== req.userId && (await store.delegations.ownedBy(req.userId)).some(g => g.delegate_user_id === found.userId && g.profile_id === found.profileId);
+    const by = keeper ? found!.userId : req.userId;
+    if (!(await store.shared.revoke(by, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     await removeShare(req.params.id);
     return reply.send({ ok: true });
   });
@@ -299,6 +337,36 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     }
     await getAccountsStore().shared.ackRequests(req.userId, requests as string[]);
     await getAccountsStore().shared.ackOpens(req.userId, opens as number[]);
+    return reply.send({ ok: true });
+  });
+
+  // What readers of the owner's links had translated, for the owner's device to take into the records (M-56): the links it names that are its own,
+  // each call sealed with the link's key, collected once. The device checks each against its own text before it keeps anything.
+  app.get<{ Querystring: { links?: string } }>('/api/shared/translations/inbox', { preHandler: requireAuth }, async (req, reply) => {
+    const ids = (req.query.links ?? '').split(',').filter(id => SHARE_ID.test(id)).slice(0, 100);
+    const calls: Array<{ link: string; name: string; kept: unknown }> = [];
+    for (const id of ids) {
+      const bundle = await getAccountsStore().shared.get(id);
+      if (!bundle || bundle.userId !== req.userId || bundle.kind !== 'share') continue;
+      for (const name of await inboxNames(id)) {
+        if (calls.length >= 200) break;
+        const bytes = await readKept(id, name);
+        if (!bytes) { await removeInbox(id, name); continue; }
+        try { calls.push({ link: id, name, kept: JSON.parse(bytes.toString('utf8')) }); } catch { await removeInbox(id, name); }
+      }
+    }
+    return reply.header('Cache-Control', 'no-store').send({ calls });
+  });
+
+  app.post<{ Body: { taken?: unknown } }>('/api/shared/translations/inbox/ack', { preHandler: requireAuth }, async (req, reply) => {
+    const taken = req.body?.taken;
+    if (!Array.isArray(taken) || taken.length > 500 || !taken.every(t => t && typeof t === 'object' && SHARE_ID.test(String((t as { link?: unknown }).link)) && KEPT_NAME.test(String((t as { name?: unknown }).name)))) {
+      return reply.status(400).send({ error: 'the links and names of what was taken are needed' });
+    }
+    for (const { link, name } of taken as Array<{ link: string; name: string }>) {
+      const bundle = await getAccountsStore().shared.get(link);
+      if (bundle?.userId === req.userId) await removeInbox(link, name);
+    }
     return reply.send({ ok: true });
   });
 
@@ -373,7 +441,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
       const mailer = getMailer();
       if (mailer.enabled) {
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, null)).catch(later('mailing the owner about a request to open a share'));
+        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country)).catch(later('mailing the owner about a request to open a share'));
       }
       return reply.status(202).header('Cache-Control', 'no-store').send({ request_id: id, status: 'pending' });
     },
@@ -440,6 +508,45 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const { token, expiresAt } = issueToken(settings.secret, `share:${bundle.id}`, Math.min(SHARE_PASS_MS, left));
     return reply.header('Cache-Control', 'no-store').send({ token, expires_at: expiresAt });
   });
+
+  // A reader's page keeps a translation it caused (SECURITY.md M-56): one call, sealed with the link's key (the server cannot open it), beside the
+  // relay's receipt, under a lookup made from the key. Only with the value only the key makes, for a live link that is not a card, with a receipt
+  // the relay signed for this link's pass lately, once a receipt, within the link's count and the free-space reserve (S-56). Gone with the link.
+  app.post<{ Params: { id: string }; Body: { check?: unknown; lookup?: unknown; receipt?: unknown; sealed?: unknown } }>('/api/shared/:id/translations', { config: { rateLimit: opts.readPerSource ?? { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const bundle = await live(req.params.id);
+    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
+    if (bundle.kind === 'card') return reply.status(404).send({ error: 'not found' });
+    const { check, lookup, receipt, sealed } = req.body ?? {};
+    if (!showsKey(bundle, check)) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+    if (typeof lookup !== 'string' || !KEPT_LOOKUP.test(lookup) || typeof sealed !== 'string' || !SEALED.test(sealed) || sealed.length > Math.ceil(KEPT_MAX_BYTES * 4 / 3)) {
+      return reply.status(400).send({ error: 'a lookup and a sealed call of at most 256 KB are needed' });
+    }
+    if (!(await relaySigned(receipt, bundle.id))) return reply.status(422).send({ error: 'not a receipt of the relay for this link', code: 'receipt_refused' });
+    const name = `${lookup}.${createHash('sha256').update(String((receipt as { sig: string }).sig)).digest('hex').slice(0, 32)}`;
+    const held = await keptNames(bundle.id);
+    if (held.includes(name)) return reply.send({ ok: true });
+    if (held.length >= KEPT_PER_LINK) return reply.status(429).send({ error: 'this link keeps no more translations', code: 'kept_full' });
+    const bytes = Buffer.from(JSON.stringify({ receipt, sealed }));
+    if (!(await spaceFor(bytes.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
+    await writeKept(bundle.id, name, bytes);
+    return reply.status(201).send({ ok: true });
+  });
+
+  // What is kept for a lookup, for the next reader's page to check against its own text before it asks the model (M-56).
+  app.get<{ Params: { id: string }; Querystring: { lookup?: string } }>('/api/shared/:id/translations', read, async (req, reply) => {
+    const bundle = await live(req.params.id);
+    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
+    if (bundle.kind === 'card') return reply.status(404).send({ error: 'not found' });
+    if (!showsKey(bundle, req.headers['x-spine-check'])) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+    const lookup = req.query.lookup;
+    if (typeof lookup !== 'string' || !KEPT_LOOKUP.test(lookup)) return reply.status(400).send({ error: 'a lookup is needed' });
+    const calls: unknown[] = [];
+    for (const name of (await keptNames(bundle.id, lookup)).slice(0, 100)) {
+      const bytes = await readKept(bundle.id, name);
+      if (bytes) try { calls.push(JSON.parse(bytes.toString('utf8'))); } catch { /* not one of ours */ }
+    }
+    return reply.header('Cache-Control', 'no-store').send({ calls });
+  });
 }
 
 const ENDED_PAGE =
@@ -448,19 +555,17 @@ const ENDED_PAGE =
   '<p>This link is no longer active.</p></body></html>';
 
 /**
- * `GET /share/:id`, the address a recipient is given: the app shell for a share that exists (the page opens the sealed copy itself and
- * says if it ended), a plain page for one that never did. It reads no record and keeps no log; the visit is noted when the page opens
+ * `GET /share/:id`, the address a recipient is given: the app shell, which opens the sealed copy itself and says if it ended. For an address
+ * that is no share, the same shell with status 410: its page tells the reader so in their language (a plain English line did before). It reads no record and keeps no log; the visit is noted when the page opens
  * the copy. Registered by the server only.
  */
 export async function shareShellRoutes(app: FastifyInstance, opts: { appShellPath: string }) {
   app.get<{ Params: { id: string } }>('/share/:id', async (req, reply) => {
-    if (!SHARE_ID.test(req.params.id) || !(await getAccountsStore().shared.get(req.params.id))) {
-      return reply.status(410).type('text/html').send(ENDED_PAGE);
-    }
+    const known = SHARE_ID.test(req.params.id) && !!(await getAccountsStore().shared.get(req.params.id));
     if (!existsSync(opts.appShellPath)) {
       req.log.error({ appShellPath: opts.appShellPath }, 'share view requested but the web build is missing');
       return reply.status(500).type('text/html').send(ENDED_PAGE);
     }
-    return reply.type('text/html').send(readFileSync(opts.appShellPath, 'utf8'));
+    return reply.status(known ? 200 : 410).type('text/html').send(readFileSync(opts.appShellPath, 'utf8'));
   });
 }

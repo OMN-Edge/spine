@@ -25,6 +25,17 @@ export function doctorKey(name: string): string {
   return tokens.sort().join(' ');
 }
 
+/**
+ * A specialty as it is kept: none where what was read is only a title ("Medic", "Doctor", "Medic primar", "Physician"). The reading prompt
+ * says so and the model still returned it for two doctors of four (the review's sixty pages, 2026-11-26).
+ */
+export function cleanSpecialty(specialty: string | null | undefined): string | null {
+  const text = specialty?.trim();
+  if (!text) return null;
+  const words = stripAccents(text).toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  return words.length > 0 && words.every(w => TITLES.has(w) || w === 'physician' || w === 'medical') ? null : text;
+}
+
 /** The name as it will be shown: as printed, without leading titles and stray punctuation. */
 export function doctorDisplayName(name: string): string {
   // "Dr.DUMITRESCU": a title with a full stop and no space after it.

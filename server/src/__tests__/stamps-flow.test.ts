@@ -112,6 +112,19 @@ describe('doctors from stamps, in the pipeline', () => {
     expect((await store.doctors.forDocument(OWNER_ID, second.id)).map(d => d.name)).toEqual(['Sorin Lazar']);
   });
 
+  it('asks for the page’s place in the file, not in the grouping, after the pages were put in another order', async () => {
+    const sf = await seedSourceFile({ status: 'done' });
+    const pages: string[] = [];
+    for (let n = 1; n <= 3; n++) pages.push(await seedPage(sf, { pageNumber: n, rawText: `page ${n}` }));
+    await getStore().pages.renumber(OWNER_ID, sf, [pages[0], pages[2], pages[1]]); // the file's last page is now second
+    const doc = uuidv4();
+    await getStore().documents.create(OWNER_ID, { id: doc, sourceFileId: sf, pageStart: 1, pageEnd: 2, needsReading: true });
+    mockReadSignatures.mockResolvedValue(new Map([[3, [stamp]]]));
+    await readUpload(OWNER_ID, sf, false);
+    expect(mockReadSignatures.mock.calls[0][1]).toEqual([3]);
+    expect((await getStore().doctors.forDocument(OWNER_ID, doc)).map(d => d.name)).toEqual(['Elena Marinescu']);
+  });
+
   it('keeps one directory entry for a doctor who signs several documents, and gives them the code once', async () => {
     mockReadSignatures.mockResolvedValue(new Map([[1, [stamp]], [2, [{ ...stamp, specialty: null, code: null }]]]));
     const { id } = await run(2, [false]);

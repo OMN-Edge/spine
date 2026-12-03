@@ -104,12 +104,13 @@ async function documentEntry(
   };
 }
 
-async function pageEntry(store: Store, userId: string, page: { id: string; hidden: boolean; raw_text: string | null; extraction_source: ManifestPage['extraction_source'] }, number: number, sourcePage: number): Promise<ManifestPage> {
+async function pageEntry(store: Store, userId: string, page: { id: string; hidden: boolean; rotation: number; raw_text: string | null; extraction_source: ManifestPage['extraction_source'] }, number: number, sourcePage: number): Promise<ManifestPage> {
   const context = await store.pages.findGroundingContext(userId, page.id);
   return {
     number,
     source_page: sourcePage,
     hidden: !!page.hidden,
+    rotation: page.rotation as ManifestPage['rotation'],
     extraction_source: page.extraction_source,
     raw_text: page.raw_text,
     elements: context?.elements ?? [],

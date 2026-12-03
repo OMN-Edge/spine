@@ -80,6 +80,8 @@ describe('letting a device in', () => {
 
     expect((await call('POST', '/api/enrol/offer', fresh, { id: b64(32), wrapped: b64(100) })).json()).toMatchObject({ code: 'reauth_required' });
     expect((await call('POST', '/api/enrol/decision', fresh, { approve: true })).json()).toMatchObject({ code: 'reauth_required' });
+    // Refusing gives nothing away and asks for nothing first: it is answered as a decision, not with the password's question (F-18).
+    expect((await call('POST', '/api/enrol/decision', fresh, { approve: false })).json()).not.toMatchObject({ code: 'reauth_required' });
     expect((await call('POST', '/api/auth/reauth', fresh, { password: TEST_PASSWORD })).statusCode).toBe(200);
     expect((await call('POST', '/api/enrol/offer', fresh, { id: b64(32), wrapped: b64(100) })).statusCode).toBe(200);
   });

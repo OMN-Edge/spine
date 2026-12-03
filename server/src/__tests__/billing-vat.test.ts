@@ -8,7 +8,7 @@ import { efacturaIssuer } from 'spine-anaf/issuer.js';
 import { vatTreatment, type UblDocument } from 'spine-anaf/index.js';
 import type { InvoiceDraft } from 'spine-anaf/invoice.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { changeVat, readVat, vatOf } from '../billing/invoicing/vat.js';
 
@@ -17,9 +17,8 @@ const ADMIN = 'admin-vat@spine.test';
 const KEY = Buffer.alloc(32, 7);
 const SELLER = { name: 'Omni Edge SRL', cif: '12345678', registerNo: 'J40/1234/2020', street: 'Str. Exemplului 1', city: 'Sector 1', county: 'B', sector: '1', postalCode: '010101' };
 const ENV = {
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_vat', STRIPE_WEBHOOK_SECRET: 'whsec_vat',
-  SPINE_STRIPE_PRICE_YEAR: 'pri_year', SPINE_STRIPE_PRICE_MONTH: 'pri_month', SPINE_STRIPE_PRICE_FOUNDING: 'pri_founding',
-  SPINE_INVOICING_PROVIDER: 'efactura', SPINE_DOMAIN: 'spine.test', ANAF_CLIENT_ID: 'client-id', ANAF_CLIENT_SECRET: 'client-secret',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_test_vat', STRIPE_WEBHOOK_SECRET: 'whsec_vat',
+  SPINE_INVOICING_PROVIDER: 'spine', SPINE_EFACTURA: 'on', SPINE_DOMAIN: 'spine.test', ANAF_CLIENT_ID: 'client-id', ANAF_CLIENT_SECRET: 'client-secret',
   SPINE_EFACTURA_REDIRECT_URI: 'https://spine.test/api/admin/efactura/callback', SPINE_EFACTURA_KEY: KEY.toString('base64'),
 };
 const T0 = new Date('2026-12-05T10:00:00.000Z');
@@ -33,9 +32,10 @@ describe('the company’s VAT', () => {
     process.env.DATA_DIR = dir;
     for (const k of Object.keys(ENV)) saved[k] = process.env[k];
     Object.assign(process.env, ENV);
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, 'reader-vat@spine.test']) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), secondStep: false } });
     await createTestUser(ADMIN);
     await createTestUser('reader-vat@spine.test');
+    await giveJob('reader-vat@spine.test', { billing: 'look' }, false);
   });
   afterAll(async () => {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -62,11 +62,11 @@ describe('the company’s VAT', () => {
       expect(await vatOf(store())).toEqual({ registered: false, from: null, oss: false });
     });
 
-    it('are read and changed on the page: by an administrator who has just typed the password, read by the marketing role, not by anyone signed out', async () => {
+    it('are read and changed on the page: by an administrator who has just typed the password, read by billing, not by anyone signed out', async () => {
       expect((await app.inject({ method: 'GET', url: '/api/admin/vat' })).statusCode).toBe(401);
       const read = await app.inject({ method: 'GET', url: '/api/admin/vat', headers: { cookie: await as('reader-vat@spine.test') } });
       expect(read.statusCode).toBe(200);
-      expect(read.json()).toMatchObject({ vat: { registered: false }, issuer: 'efactura', seller_has_vat_id: true, romania_rate: 21, can_edit: false });
+      expect(read.json()).toMatchObject({ vat: { registered: false }, issuer: 'spine', seller_has_vat_id: true, romania_rate: 21, can_edit: false });
       const put = (cookie: string, body: unknown) => app.inject({ method: 'PUT', url: '/api/admin/vat', headers: { cookie }, payload: body as object });
       expect((await put(await as('reader-vat@spine.test'), { registered: true, from: '2026-12-01' })).statusCode).toBe(403);
       const admin = await as(ADMIN);

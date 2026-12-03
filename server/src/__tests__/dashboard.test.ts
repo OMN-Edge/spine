@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { createRelayGate } from '../plans/gate.js';
 import { watchBudget } from '../plans/budget.js';
 import { dashboardOf, stateOf } from '../dashboard.js';
@@ -20,7 +20,7 @@ describe('the dashboard', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let sent: MailMessage[];
   const fakeMailer: Mailer = { get enabled() { return true; }, async send(m) { sent.push(m); } };
-  beforeAll(async () => { app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), readers: () => new Set([ADMIN, MARKETING]) } }); });
+  beforeAll(async () => { app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]), secondStep: false } }); });
   beforeEach(() => { sent = []; resetMailer(fakeMailer); });
   afterEach(() => { process.env = { ...saved }; resetMailer(null); });
   const store = () => getAccountsStore();
@@ -40,6 +40,7 @@ describe('the dashboard', () => {
 
   it('is read by the marketing role too, which can change nothing', async () => {
     const marketing = await createTestUser(MARKETING);
+    await giveJob(MARKETING, { marketing: 'look' }, false);
     const cookie = await loginAs(app, marketing.email, marketing.password);
     expect((await app.inject({ method: 'GET', url: '/api/admin/dashboard', headers: { cookie } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'GET', url: '/api/admin/accounts', headers: { cookie } })).statusCode).toBe(403);
@@ -48,7 +49,7 @@ describe('the dashboard', () => {
 
   it('lets an administrator change the targets, the budget and the reminders, the marketing role only read them, and keeps each within bounds', async () => {
     if (!(await store().users.findByEmail(ADMIN))) await createTestUser(ADMIN);
-    if (!(await store().users.findByEmail(MARKETING))) await createTestUser(MARKETING);
+    if (!(await store().users.findByEmail(MARKETING))) { await createTestUser(MARKETING); await giveJob(MARKETING, { marketing: 'look' }, false); }
     const asAdmin = await loginAs(app, ADMIN, TEST_PASSWORD);
     const asMarketing = await loginAs(app, MARKETING, TEST_PASSWORD);
     const put = (cookie: string, key: string, value: unknown) => app.inject({ method: 'PUT', url: '/api/admin/settings', headers: { cookie }, payload: { key, value } });
@@ -80,7 +81,7 @@ describe('the dashboard', () => {
 
   it('lets an administrator, and no one else, change the hidden ceilings, which then bind the relay without a file and without a restart', async () => {
     if (!(await store().users.findByEmail(ADMIN))) await createTestUser(ADMIN);
-    if (!(await store().users.findByEmail(MARKETING))) await createTestUser(MARKETING);
+    if (!(await store().users.findByEmail(MARKETING))) { await createTestUser(MARKETING); await giveJob(MARKETING, { marketing: 'look' }, false); }
     const asAdmin = await loginAs(app, ADMIN, TEST_PASSWORD);
     const asMarketing = await loginAs(app, MARKETING, TEST_PASSWORD);
     const get = (cookie?: string) => app.inject({ method: 'GET', url: '/api/admin/fair-use', headers: cookie ? { cookie } : {} });
@@ -88,11 +89,23 @@ describe('the dashboard', () => {
     // Never shown to the marketing role or to anyone not signed in.
     expect((await get()).statusCode).toBe(401);
     expect((await get(asMarketing)).statusCode).toBe(403);
-    expect((await put(asMarketing, 'premium.monthly.messages', 5)).statusCode).toBe(403);
+    expect((await put(asMarketing, 'premium.monthly.baseEuros', 5)).statusCode).toBe(403);
     const row = (res: { json: () => { sections: Array<{ rows: Array<{ path: string; value: number; source: string }> }> } }, path: string) => res.json().sections.flatMap(s => s.rows).find(r => r.path === path)!;
-    expect(row(await get(asAdmin), 'premium.monthly.messages')).toMatchObject({ value: 600, source: 'file or default' });
+    expect(row(await get(asAdmin), 'premium.monthly.baseEuros')).toMatchObject({ value: 12, source: 'file or default' });
+    // A value that is no ceiling is said so, beside the plan's own limit: the free plan's links (0, and 20 opens a month), the trial's questions (a billion, and 50 in all).
+    // The free plan has no questions and no translation, so no ceiling on them is shown.
+    const rows = (await get(asAdmin)).json().sections.flatMap((s: { rows: Array<{ path: string }> }) => s.rows) as Array<{ path: string; value: number; none?: boolean; plan?: { n: number; per: string } }>;
+    expect(rows.find(r => r.path === 'free.monthly.linkViews')).toMatchObject({ value: 0, none: true, plan: { n: 20, per: 'month' } });
+    expect(rows.find(r => r.path === 'free.yearly.linkBytes')).toMatchObject({ value: 0, none: true });
+    expect(rows.find(r => r.path === 'free.yearly.linkBytes')?.plan).toBeUndefined();
+    expect(rows.find(r => r.path === 'trial.yearly.messages')).toMatchObject({ none: true, plan: { n: 50, per: 'trial' } });
+    expect(rows.find(r => r.path === 'trial.yearly.translatedPages')).toMatchObject({ none: true, plan: { n: 30, per: 'trial' } });
+    expect(rows.find(r => r.path === 'premium.monthly.linkViews')).toMatchObject({ value: 5000 });
+    expect(rows.find(r => r.path === 'trial.monthly.linkBytes')?.none, 'fifty gigabytes is more than a billion bytes, and a ceiling').toBeUndefined();
+    expect(rows.find(r => r.path === 'premium.monthly.linkViews')?.none).toBeUndefined();
+    expect(rows.filter(r => r.path === 'free.yearly.messages' || r.path === 'free.yearly.translatedPages')).toEqual([]);
     // Bounds: a value that exists, a number, inside its range.
-    for (const [path, value] of [['premium.monthly.nothing', 5], ['nobody.monthly.messages', 5], ['premium.monthly.messages', -1], ['premium.monthly.messages', 'many'], ['watch.fractionOfCeiling', 2], ['premium.monthly.readingMultiple', 1000], ['__proto__.x', 1], [42, 1]] as Array<[unknown, unknown]>) {
+    for (const [path, value] of [['premium.monthly.nothing', 5], ['nobody.monthly.euros', 5], ['premium.monthly.baseEuros', -1], ['premium.monthly.baseEuros', 'many'], ['watch.fractionOfCeiling', 2], ['premium.monthly.baseEuros', 1_000_000], ['__proto__.x', 1], [42, 1]] as Array<[unknown, unknown]>) {
       expect((await put(asAdmin, path, value)).statusCode, String(path)).toBe(400);
     }
     // A change binds the relay at once on this instance, with no file.
@@ -117,13 +130,13 @@ describe('the dashboard', () => {
     const change = (url: string, payload: object, headers: Record<string, string> = {}) => app.inject({ method: 'PUT', url, headers: { cookie: asAdmin, ...headers }, payload });
     // From another site, with the cookie: refused before anything is looked at.
     expect((await change('/api/admin/settings', { key: 'target.accounts', value: 10 }, { 'sec-fetch-site': 'cross-site' })).statusCode).toBe(403);
-    expect((await change('/api/admin/fair-use', { path: 'premium.monthly.messages', value: 1 }, { origin: 'https://evil.example', host: 'spine.example' })).statusCode).toBe(403);
+    expect((await change('/api/admin/fair-use', { path: 'premium.monthly.baseEuros', value: 1 }, { origin: 'https://evil.example', host: 'spine.example' })).statusCode).toBe(403);
     // A session whose password was typed more than ten minutes ago is asked for it again.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 11 * 60_000);
     try {
       await store().sessions.touch((await store().users.findByEmail(ADMIN))!.id, (await store().sessions.list((await store().users.findByEmail(ADMIN))!.id))[0]!.id, new Date().toISOString());
-      for (const [url, payload] of [['/api/admin/settings', { key: 'target.accounts', value: 10 }], ['/api/admin/fair-use', { path: 'premium.monthly.messages', value: 1 }]] as const) {
+      for (const [url, payload] of [['/api/admin/settings', { key: 'target.accounts', value: 10 }], ['/api/admin/fair-use', { path: 'premium.monthly.baseEuros', value: 1 }]] as const) {
         const res = await change(url, payload);
         expect(res.statusCode, url).toBe(403);
         expect(res.json(), url).toMatchObject({ code: 'reauth_required' });
@@ -159,6 +172,25 @@ describe('the dashboard', () => {
     expect(d.funnel.translated - before.funnel.translated).toBe(1);
     expect(d.cohorts.at(-1)).toMatchObject({ signups: expect.any(Number) });
     expect(d.guardrails.find(g => g.key.startsWith('Imported'))).toMatchObject({ target: 40, unit: 'percent' });
+  });
+
+  it('says what each kind of work cost this month, how much was done and what one cost: reading by the page, a question, a translated page, and sorting apart from reading', async () => {
+    const kind = (d: Awaited<ReturnType<typeof dashboardOf>>, k: string) => d.costs.by_kind.find(r => r.kind === k)!;
+    const before = await dashboardOf(store());
+    const user = await createTestUser('dash-kinds@spine.test');
+    // Two pages read, one question asked, and the documents grouped: each at its provider's count of tokens.
+    for (const upload of ['upload-k1', 'upload-k2']) await gate().settle(user.id, 'page', 1000, { reads: { upload, pages: [1] }, usage: { inputTokens: 10_000, outputTokens: 0 } });
+    await gate().settle(user.id, 'agent', 1000, { work: 'question-kind-0001', usage: { inputTokens: 20_000, outputTokens: 0 } });
+    await gate().settle(user.id, 'grouping', 1000, { usage: { inputTokens: 30_000, outputTokens: 0 } });
+    const d = await dashboardOf(store());
+    const grew = (k: string, field: 'euros' | 'done') => (kind(d, k)[field] ?? 0) - (kind(before, k)[field] ?? 0);
+    expect(d.costs.by_kind.map(r => r.kind)).toEqual(['reading', 'sorting', 'chat', 'translation', 'help', 'desk']);
+    expect(grew('reading', 'done')).toBe(2);
+    expect(grew('chat', 'done')).toBe(1);
+    expect(grew('sorting', 'euros')).toBeCloseTo(3 * grew('chat', 'euros') / 2, 6);
+    expect(grew('reading', 'euros')).toBeCloseTo(grew('chat', 'euros'), 6);
+    expect(kind(d, 'sorting').done).toBeNull();
+    expect(kind(d, 'reading').each).toBeCloseTo(kind(d, 'reading').euros / kind(d, 'reading').done!, 9);
   });
 
   it('counts where an account meets a limit and a ceiling, by kind and by day', async () => {

@@ -9,7 +9,13 @@ const messages = (d: object) => { const r = ok(d); return r.success ? [] : r.err
 describe('the billing details', () => {
   it('are complete for a buyer abroad with a name, a country, a city and a street', () => {
     expect(ok(person).success).toBe(true);
-    expect(ok({ ...person, postalCode: '69001', taxId: 'FR123456789' }).success).toBe(true);
+    expect(ok({ ...person, postalCode: '69001' }).success).toBe(true);
+  });
+
+  it('are a person’s: a company’s tax id sent with them is dropped, so no invoice is made out to a company', () => {
+    const parsed = ok({ ...person, taxId: 'RO98765432' });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).not.toHaveProperty('taxId');
   });
 
   it('need a county in Romania, one that exists, and a sector as well in Bucharest', () => {

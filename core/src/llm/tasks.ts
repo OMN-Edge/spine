@@ -7,6 +7,7 @@ import {
   chatAnswerSchema,
   linkingSchema,
   groupingSchema,
+  summarySchema,
   pageReadingSchema,
   stampReadingSchema,
   translationSchema,
@@ -23,8 +24,14 @@ import {
  * provider is constrained with and the zod schema the interface validates against
  * cannot drift apart.
  */
-export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'linking', 'grouping', 'chat', 'agent'] as const;
+export const LLM_TASKS = ['continuation', 'extraction', 'page', 'pageThinking', 'stamps', 'translation', 'titles', 'linking', 'grouping', 'summary', 'chat', 'agent', 'help', 'desk'] as const;
 export type LlmTask = (typeof LLM_TASKS)[number];
+/**
+ * The tasks whose client is the chat model itself, answering in prose with the tools a graph binds to it (`chat/agent.ts`): the agent, the help-only
+ * assistant and the desk's. Every adapter and the relay treat these alike; every other task is bound to its schema.
+ */
+export const PROSE_TASKS: readonly LlmTask[] = ['agent', 'help', 'desk'];
+export const isProseTask = (task: string): boolean => (PROSE_TASKS as readonly string[]).includes(task);
 
 export interface TaskSpec {
   name: LlmTask;
@@ -33,9 +40,11 @@ export interface TaskSpec {
   /**
    * `none` for a task that is classifying or copying, where deliberation adds only cost. A model
    * that thinks before it answers spends its output budget on that first, so a long think can leave
-   * no room for the answer. `default` leaves it to the model. Providers that do not think ignore it.
+   * no room for the answer. `low` is for copying a document into fields: a little thought for the odd
+   * layout, and the budget left for the long answer a panel of a hundred values needs. `default` leaves
+   * it to the model. Providers that do not think ignore it.
    */
-  reasoning: 'none' | 'default';
+  reasoning: 'none' | 'low' | 'default';
   jsonSchema: Record<string, unknown>;
 }
 
@@ -63,11 +72,16 @@ export const TASK_SCHEMAS = {
   pageThinking: pageReadingSchema,
   stamps: stampReadingSchema,
   translation: translationSchema,
+  titles: translationSchema,
   linking: linkingSchema,
   grouping: groupingSchema,
+  summary: summarySchema,
   chat: chatAnswerSchema,
   // The agent has no answer schema: it is the chat model itself, given tools, and it replies in prose. This only keeps the table whole.
   agent: z.object({}),
+  // The help-only assistant (every plan) and the desk's model (the drafted reply and the answerer's assistant): the chat model itself, in prose, as the agent.
+  help: z.object({}),
+  desk: z.object({}),
 } satisfies Record<LlmTask, z.ZodType>;
 
 export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
@@ -81,7 +95,7 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
     extraction: {
       name: 'extraction',
       maxTokens: config.maxTokens.extraction,
-      reasoning: 'default',
+      reasoning: 'low',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.extraction) as Record<string, unknown>,
     },
     page: {
@@ -113,6 +127,13 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
       reasoning: 'none',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.translation) as Record<string, unknown>,
     },
+    // A card's title and summary for a list, in the reader's language: a few lines, and not one of the plan's translated pages.
+    titles: {
+      name: 'titles',
+      maxTokens: config.maxTokens.continuation,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.translation) as Record<string, unknown>,
+    },
     // A few short judgements about a handful of cards: no deliberation, and the extraction ceiling is far more than it needs.
     linking: {
       name: 'linking',
@@ -126,6 +147,13 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
       maxTokens: config.maxTokens.continuation,
       reasoning: 'none',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.grouping) as Record<string, unknown>,
+    },
+    // Two or three sentences from the summaries of a long document's parts: short, and nothing to think over.
+    summary: {
+      name: 'summary',
+      maxTokens: config.maxTokens.continuation,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.summary) as Record<string, unknown>,
     },
     // An answer is a few paragraphs at most; the extraction ceiling is only a ceiling. The model may think first: reading
     // a series of results against a question is where it earns it.
@@ -142,6 +170,21 @@ export function buildTaskSpecs(config: ChatLlmConfig): TaskSpecs {
       maxTokens: config.maxTokens.extraction,
       reasoning: 'default',
       jsonSchema: z.toJSONSchema(TASK_SCHEMAS.agent) as Record<string, unknown>,
+    },
+    // How to use Spine, from the help texts alone (`chat/agent.ts`, `askHelp`): a step is a few sentences, so a short budget and no long thinking.
+    help: {
+      name: 'help',
+      maxTokens: config.maxTokens.continuation,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.help) as Record<string, unknown>,
+    },
+    // A reply for the person who answers support to read and send, or an answer to their question about the account (`chat/desk.ts`).
+    desk: {
+      name: 'desk',
+      // A whole reply, or a whole message translated: the reading tasks' short budget cut a translation mid-sentence.
+      maxTokens: config.maxTokens.extraction,
+      reasoning: 'none',
+      jsonSchema: z.toJSONSchema(TASK_SCHEMAS.desk) as Record<string, unknown>,
     },
   };
 }

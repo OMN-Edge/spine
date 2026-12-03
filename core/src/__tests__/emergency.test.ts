@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { CardError, EMPTY_CARD, OFFLINE_BYTES, cardIsEmpty, cardText, detailLabel, normaliseCard, publicCard, withIdentity } from '../emergency.js';
+import { CARD_LABELS, CardError, EMPTY_CARD, OFFLINE_BYTES, cardDirection, cardIsEmpty, cardText, detailLabel, normaliseCard, publicCard, withIdentity } from '../emergency.js';
+import { SUPPORTED_LANGUAGES } from '../languages.js';
 import { NOBODY, personIdentity, useIdentity } from '../identity.js';
 
 const card = (over: Record<string, unknown> = {}) => normaliseCard({ ...EMPTY_CARD, name: 'Jane Example', ...over });
@@ -94,6 +95,15 @@ describe('the card in a second language', () => {
 
   it('refuses a language the headings are not written in', () => {
     expect(() => normaliseCard({ name: 'x', second: { language: 'xx', allergies: [] } })).toThrow(CardError);
+  });
+
+  it('can be any language documents are translated into, with its own four headings, and runs right to left where that language does (T-54)', () => {
+    expect(card({ second: { language: 'it', allergies: ['Penicillina'], medications: [], conditions: [], notes: '' } }).second?.language).toBe('it');
+    expect(cardText(card({ second: { language: 'it', allergies: ['Penicillina'], medications: [], conditions: [], notes: '' } })).text).toContain('Allergie: Penicillina');
+    for (const code of SUPPORTED_LANGUAGES) expect(Object.values(CARD_LABELS[code]).every(word => word.trim().length > 0)).toBe(true);
+    expect(cardDirection('ar')).toBe('rtl');
+    expect(cardDirection('it')).toBe('ltr');
+    expect(CARD_LABELS.ro.notes).toBe('Notițe'); // the screens' word (T-53)
   });
 
   it('puts the second language after everything urgent of the first, with its own headings, in the offline code', () => {

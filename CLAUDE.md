@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Personal medical document archive running on a Raspberry Pi. Uploads PDFs, uses AI to split, extract, and index content, and generates scoped share links for doctors.
+Personal medical document archive. Uploads PDFs, uses AI to split, extract, and index content, and generates scoped share links for doctors.
 
 ## Conventions
 
@@ -8,6 +8,7 @@ Personal medical document archive running on a Raspberry Pi. Uploads PDFs, uses 
 - **Commit when a unit of work is complete**, not per exchange. Leave in-progress work in the working tree and say what is pending instead of sealing a draft.
 - **Do not hard-wrap prose** in docs or Markdown. A paragraph or list item is one line; the editor wraps it, and a diff shows the sentence that changed.
 - **Structure is checked, not judged.** `docs/structure-rules.md` defines what "clean" means here (rules S1-S16, two known exceptions, E1 and E2); `core/src/__tests__/architecture.test.ts` and `server/scripts/smoke-entrypoints.mjs` enforce it. A change that needs an exception edits the test and that page in the same commit. "Done" for a structural change means those, `check:browser` and `check:app` pass, not only the unit tests.
+- **A check fits the change.** Every commit: the unit tests of what it touched and the type-checks. `check:browser` and `check:app`: when a flow or the structure changed, and before a deploy. The real-model flows: see Tests.
 
 ## Repo layout
 
@@ -33,21 +34,24 @@ spine/
 │       ├── files.ts, digest.ts  # ports: the files (originals, page images, scratch) and the hashing the shared code uses, registered with useFiles / useDigests by the device and by the tests' setup (Node's); settings (the environment) are a port too, `useSettings` in config.ts
 │       ├── native-tools.ts # NativeTools: what the shared code asks the machine for (render a PDF, OCR, pictures, zips ...), registered by the device and by the server's tests
 │       ├── relay/protocol.ts  # the neutral wire format of a device's model calls (the relay service itself is in server/)
-│       ├── translation.ts  # translateDocument(): on-demand, cached by digest; languages.ts lists the languages documents are translated into and the four the screens are written in
+│       ├── translation.ts  # translateDocument(): on-demand, cached by digest; languages.ts lists the languages documents are translated into, the four the screens are written in, and the six a share's reader's pages are written in (Italian and Spanish too)
 │       ├── embedding/      # embedder interface: types.ts, index.ts (registry), adapters/{none,relay}.ts (`vertex` is the relay service's)
 │       ├── similarity/     # card.ts (what a document is embedded as), index.ts (sync, related, hybrid search)
 │       ├── chat/           # agent.ts (the LangGraph agent and its read-only tools), screen.ts (what is on screen, resolved), index.ts (askQuestion; the fixed-pipeline fallback), retrieval.ts (keywords, fused search)
 │       ├── episodes/       # index.ts: proposing episodes from the data (no model), scheduleEpisodes(); cluster.ts: joining documents by links, nearest first, within a care cycle
 │       ├── linking/        # index.ts: candidates (no model), the judge, links as proposals, the chain; copies.ts: a document held twice
 │       ├── billing/billing-details.ts # what an invoice needs of a buyer (the name, the country, and a county in Romania), shared by the app's form and the server
-│       ├── billing/plans.ts # the plans, what each includes (seats and people among it), entitlementsOf() and taskCost(): the one place a limit is written (the server enforces, the account page shows)
+│       ├── billing/plans.ts # the plans, what each includes (seats and people among it), entitlementsOf() and planFor(): the one place a limit is written (the server enforces, the account page shows)
 │       ├── reminders/index.ts, reminder-host.ts # follow-up reminders: proposing them from what a document says, their dates, and the port the device tells them to the server through (the words never go); routes/reminders.ts confirms them
-│       ├── plan-limits.ts  # what a plan limits that only the app can count (documents), told to the core by the page
+│       ├── plan-limits.ts  # what a plan limits that only the app can count (pages), told to the core by the page
 │       ├── emergency.ts    # the emergency card: what is on it (zod), cardText() for the offline code; routes/emergency.ts edits and publishes it through the share host
+│       ├── matching/       # whether two names are one test, doctor, clinic or tag: similar.ts, same-tests.ts, test-synonyms.ts
+│       ├── regroup/        # sorting an upload's pages into documents automatically
+│       ├── help.ts         # what Spine says of itself: the help topics, read by the screens and the assistant
 │       ├── tags.ts         # STARTER_TAGS and cleanTag(): what a tag is and a new account starts with
 │       ├── share-scope.ts  # the only place a share-link scope is validated or resolved
 │       ├── share-code.ts   # the eight characters made from a visitor's key that the owner and the visitor compare before an approval (S-40)
-│       ├── llm/            # LLM interface: types.ts, prompts.ts, chat-llm.ts, budget.ts (daily call allowance), index.ts (registry), adapters/
+│       ├── llm/            # LLM interface: types.ts, prompts.ts, chat-llm.ts, index.ts (registry), adapters/
 │       ├── store/          # store interface: types.ts (interfaces), index.ts (registry), sync.ts (the rules for syncing devices, any store), slice-policy.ts (what a share copy holds), visibility.ts (which documents are shown), ids.ts, owner.ts, sqlite/ (records and accounts; browser.ts is the one file the device imports), postgres/ (the server's accounts only, over a pool the host registers with `usePool`: `pool.ts` is the port, `query.ts` the helpers and transaction type, `store.ts` the assembly and `schema-accounts.ts` the tables, with one file for each group of repositories: `users.ts`, `small.ts` (sessions, usage, enrolments), `vault.ts`, `shared.ts`, `billing.ts`, `delegations.ts`, `family.ts`, `maintenance.ts`)
 │       ├── archive/        # export.ts (a document or the whole archive as a zip), import.ts (Spine export or plain zip), import-file.ts (restore one file, no model), manifest.ts (zod schema, fingerprint), zip-read.ts, pdf-pages.ts
 │       ├── ingestion/      # accept-upload.ts, jobs.ts, pipeline.ts, extraction.ts, continuation.ts, grounding.ts, rasterize.ts, pdf-text.ts (the PDF text layer, PDF.js)
@@ -68,7 +72,7 @@ spine/
 │       ├── native/         # the Node versions of the tools the shared code asks for (poppler, Tesseract, sharp, pdfkit, yauzl, yazl, maxmind): for the tests that run the whole app on Node; none is used in production
 │       ├── objects/        # the object store the sealed bytes go to: types.ts (the port), filesystem.ts and gcs.ts (the adapters), index.ts (SPINE_OBJECTS; `useObjects` is called by `useAccountsStore`); vault-files.ts and shared-files.ts build the keys
 │       ├── plans/          # what Spine's plans are made of, kept out of billing/ (S16): the meters and what they allow (gate.ts, budget.ts, cost.ts, fair-use.ts, fair-use-admin.ts, carry.ts, window.ts, watch.ts, totals.ts, links.ts), the seats (seat.ts), the limits routes ask (entitlements.ts), the top-up and invitation bonus (addons.ts, invitations.ts) mapping.ts (what Spine's prices are for, as the billing code's `PlanMapping`) and products.ts (the products Spine declares to the catalog, and the catalog's prices in place of the environment's)
-│       ├── billing/        # Spine's side of billing, what is not in `packages/billing/` (S16): config.ts (SPINE_BILLING, SPINE_BILLING_PROVIDER and the provider's settings), provider.ts (the package's provider with Spine's checkout words, return address and billing details rules), host.ts (gives the package the store, the log and the operator's alert), catalog.ts (the prices the pricing page shows, read from the provider: no amount is written in the code), withdrawal-mail.ts, invoicing/ (config.ts the settings, alert.ts the operator's mail, queue.ts the issuer the settings name and the entry points the payment route and the hourly job call, journal.ts the month's or quarter's invoices and credit notes for the accountant (the CSV and the PDF), vat.ts whether the company is registered for VAT (what each invoice carries follows from it), seller.ts the seller the administrator saves on the admin page, the one company on the invoices (a service's or Spine's own e-Factura), the footer and the terms (operator.ts, where billing is on), own-pdf.ts the copy kept of such an invoice and Spine's own PDF made from it)
+│       ├── billing/        # Spine's side of billing, what is not in `packages/billing/` (S16): config.ts (SPINE_BILLING, SPINE_PAYMENT_PROVIDER and the provider's settings), provider.ts (the package's provider with Spine's checkout words, return address and billing details rules), host.ts (gives the package the store, the log and the operator's alert), catalog.ts (the prices the pricing page shows, read from the provider: no amount is written in the code), withdrawal-mail.ts, invoicing/ (config.ts the settings, alert.ts the operator's mail, queue.ts the issuer the settings name and the entry points the payment route and the hourly job call, journal.ts the month's or quarter's invoices and credit notes for the accountant (the CSV and the PDF), vat.ts whether the company is registered for VAT (what each invoice carries follows from it), seller.ts the seller the administrator saves on the admin page, the one company on the invoices (a service's or Spine's own e-Factura), the footer and the terms (operator.ts, where billing is on), own-pdf.ts the copy kept of such an invoice and Spine's own PDF made from it)
 │       ├── geo.ts          # the country a share was opened from (maxmind, reading data/geoip/country.mmdb or SPINE_GEOIP_DB, or the newest geoip/country-*.mmdb of the bucket where there is no disk; looked at again every minute, or ten: the one native library the production server uses
 │       ├── geoip-update.ts # downloads that file (ip-location-db "user-country", public domain) and checks it before it replaces the one in use; best effort, always ends well; run by install.sh -s and daily before the backup
 │       ├── providers.ts    # registers the model providers the relay service runs; llm/adapters/ (anthropic, vertex) and embedding/adapters/ (vertex) hold them
@@ -77,6 +81,7 @@ spine/
 │       ├── cli.ts          # operator commands: create-user, set-password, reset-link, disable-2fa, delete-user, list-users
 │       ├── trust-proxy.ts  # the only addresses whose X-Forwarded-For is believed (loopback, SPINE_TRUSTED_PROXIES), or the platform's hops (SPINE_TRUSTED_HOPS, Cloud Run) (one hop on Cloud Run itself, or two behind a load balancer whose SPINE_EDGE_SECRET the request carries); limiters key on req.ip
 │       ├── headers.ts, limits.ts, jobs.ts, local-files.ts  # for a host with no proxy of ours and no disk (docs/deploy-cloud-run.md): the security headers the server sets (SPINE_SERVER_HEADERS), limits counted in the database for every instance (SPINE_LIMITS), the hourly work as `node dist/jobs.js` (SPINE_JOBS), and whether the process keeps a file at all
+│       ├── staff/          # the jobs on the operator's side (support, billing, marketing): who holds one, at look or change, their notices and hours
 │       ├── seo.ts          # robots.txt and sitemap.xml from SPINE_DOMAIN, from the pages the web build lists (web/seo-pages.json, web/scripts/seo-pages.mjs); noindex and a canonical link on any other host
 │       ├── disk-space.ts, permissions.ts  # the free-space reserve a sealed write must leave (`SPINE_MIN_FREE_MB`, S-56); the modes data and backups are made with and the start-up check that the data directory is closed (S-61)
 │       ├── read-budget.ts, read-slots.ts  # bytes of a share one source may read an hour, and reads of sealed objects one account may have open at once (S-57, S-58)
@@ -86,9 +91,9 @@ spine/
 │       ├── routes/         # auth.ts (login + second step), accounts.ts, totp.ts, passkeys.ts, enrolment.ts (a device let in by one that is signed in), sessions.ts, own-account.ts, vault.ts, shared.ts, family.ts (accounts that share one plan, each holding a seat), reminders.ts (the dates of follow-up reminders, and the mail on the day), relay.ts, trust-anchors.ts
 │       ├── testing/        # stand-in.ts (a model for tests) and stand-in-relay.ts (the relay's entry point with it, for check:app): in no build
 │       └── __tests__/      # Vitest tests that drive the composed app, plus helpers/app.ts (buildTestApp) and helpers/seed.ts
-├── web/                    # React + Vite + Tailwind; pages/Admin.tsx is `/admin`, the operator's page outside the app, and pages/Pricing.tsx the public plans
+├── web/                    # React + Vite + Tailwind; pages/Admin.tsx is `/admin`, the operator's page outside the app (components/operator/), pages/Pricing.tsx the public plans, crypto/ the keys and the vault, components/support/ the conversation with a person, browser-check/ the checks in real browsers
 ├── deploy/                 # gcp/ (one VM, docs/deploy-gcp.md) and cloud-run/ (services, job and build, docs/deploy-cloud-run.md): settings with no secret in them
-├── nginx/                  # Site config template (spine.conf), security.txt template, /source /docs /security redirects
+├── nginx/                  # Site config template (spine.conf), the relay's site (spine-relay.conf), /source /docs /security redirects; security.txt is the server's answer
 └── systemd/                # spine-web.service, spine-backup.{service,timer}
 ```
 
@@ -141,7 +146,7 @@ npm run test:postgres -w spine-server   # the accounts' tests on the Postgres ad
 npm run test:coverage -w spine-server
 
 # The checks CI runs (tests, typecheck, dependency audit, gitleaks, semgrep): needs `brew install gitleaks semgrep` for `scan`
-./scripts/check.sh [server|web|scan|all]
+./scripts/check.sh [server|web|repro|scan|browser|all]
 
 # What a running host looks like (modes, ports, units, space, a restore drill; reads only): on the host, or `outside <domain>` for TLS and headers
 ./scripts/host-report.sh [inside | outside <host>...]
@@ -151,7 +156,7 @@ npm run test:coverage -w spine-server
 
 What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/requirements.md](docs/requirements.md). Target architecture, trust boundaries, interfaces/adapters and the migration path: [ARCHITECTURE.md](ARCHITECTURE.md). Security principles, current controls and known gaps: [SECURITY.md](SECURITY.md) — read it before touching routing, auth, share links, storage, providers or static serving.
 
-**The sections below describe what runs today:** multi-user with local accounts (CLI or open signup with email verification), a store interface (SQLite only), an LLM interface with Anthropic and Vertex adapters, a mailer interface (`none`, `brevo`). Hosting stays on a Pi; GCP is inference only.
+**The sections below describe what runs today:** multi-user with local accounts (CLI or open signup with email verification), a store interface (SQLite; Postgres too for the server's accounts), an LLM interface with Anthropic and Vertex adapters, a mailer interface (`none`, `brevo`). It runs on one small machine (a Raspberry Pi is enough), on one VM or on Cloud Run (`deploy/`); the public service is on Cloud Run.
 
 **Request flow:** records: page → core (Web Worker) → `LocalApp` → route → store → SQLite in WebAssembly, on the device. Accounts, the vault, shares and the relay's pass: browser → nginx (TLS) → Fastify (port 3000) → the accounts database and `data/vault/`. Model calls: core → relay → provider.
 
@@ -159,13 +164,14 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 
 **PDF text layer** (`ingestion/pdf-text.ts`): PDF.js, in the device's core, returns per-page paragraph elements with bounding boxes in PDF points. There is no sidecar any more; what the retired Python/Unstructured one offered is in `docs/sidecar.md`.
 
-**AI model:** configuration, not code. `SPINE_LLM_PROVIDER` (`anthropic` | `vertex`) and `SPINE_LLM_MODEL`, defaulting to `claude-haiku-4-5-20251001` for both continuation detection and field extraction. Everything provider-specific is behind the LLM interface in `core/src/llm/`, which knows one provider, `relay` (a device's); `anthropic` and `vertex` are the relay service's, in `server/src/llm/adapters/`, registered by `server/src/providers.ts`. **No vendor package may be imported outside `server/src/llm/adapters/`, and `core` imports no native library at all** (`boundary.test.ts`).
+**AI model:** configuration, not code. `SPINE_LLM_PROVIDER` (`anthropic` | `vertex`) and `SPINE_LLM_MODEL`, defaulting to `claude-haiku-4-5-20251001` for both continuation detection and field extraction. Everything provider-specific is behind the LLM interface in `core/src/llm/`, which knows one provider, `relay` (a device's); `anthropic` and `vertex` are the relay service's, in `server/src/llm/adapters/`, registered by `server/src/providers.ts`. **No model vendor's package may be imported outside the adapters (`server/src/llm/adapters/`, `server/src/embedding/adapters/`), and `core` imports no native library at all** (`boundary.test.ts`).
 
 ## Where the details are
 
 | To change | Read |
 |---|---|
 | A screen or a flow: who it is for and why | [docs/user-stories.md](docs/user-stories.md) (profiles and stories), then [docs/scenarios.md](docs/scenarios.md) |
+| How a screen looks and reads: colours, type, shapes, drawings, words | [docs/design.md](docs/design.md) |
 | Anything: where the code runs, trust boundaries | [ARCHITECTURE.md](ARCHITECTURE.md) and its detail pages in [docs/architecture/](docs/architecture/README.md) |
 | Routing, auth, share links, storage, providers, static serving | [SECURITY.md](SECURITY.md): the principles and the checklist at its end |
 | The store, SQL, schema, sync | [docs/design-decisions.md](docs/design-decisions.md#records-and-the-store) |
@@ -177,26 +183,27 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 | Profiles, family, the emergency card | [docs/design-decisions.md](docs/design-decisions.md#people-family-and-the-emergency-card) |
 | The device core, the vault, native tools | [docs/design-decisions.md](docs/design-decisions.md#the-device-and-the-vault) and [docs/crypto-design.md](docs/crypto-design.md) |
 | A setting | [docs/configuration.md](docs/configuration.md) |
+| Opening sign-up to anyone: limits, floods, what is missing | [docs/open-registration.md](docs/open-registration.md) |
 | Where a file belongs | [docs/structure-rules.md](docs/structure-rules.md) |
 
-## Rules that fail a test when broken
+## Rules the code depends on
 
-Each is explained in [docs/design-decisions.md](docs/design-decisions.md); the test that holds it is named there.
+Each is explained in [docs/design-decisions.md](docs/design-decisions.md). A test fails when most of them are broken, but not all: follow every one, whether or not a test would notice.
 
-- All data access goes through `getStore()`; no SQL and no `better-sqlite3` outside `core/src/store/sqlite/`. Every repository method takes the acting user's id first.
+- All data access goes through `getStore()`; no SQL and no `better-sqlite3` outside `core/src/store/` (its `sqlite/` and `postgres/`). Every repository method takes the acting user's id first.
 - A new table carries `user_id`, a new query lists explicit columns (never `SELECT *`), and a new table of records is added to `REPLICATED` in `store/sync.ts`.
 - Every new query over the owner's documents uses `VISIBLE` (`store/sqlite/visibility.ts`).
 - A schema change other than a new defaulted column needs an empty database; there is no migration runner.
-- No vendor package outside `server/src/llm/adapters/`, and `core` imports no native library.
+- No model vendor's package outside `server/src/llm/adapters/` and `server/src/embedding/adapters/`, and `core` imports no native library.
 - A new path to a model goes through the relay, which counts it; a new agent tool is `read` (or returns a proposal) and respects the share `Scope`.
 - A new share-copy column or table is named in `store/slice-policy.ts`; a scope is validated only in `share-scope.ts`.
-- A new screen string needs an entry in `ro.json`, `fr.json` and `de.json`; a changed legal text raises its version.
+- A new screen string needs an entry in `ro.json`, `fr.json` and `de.json`, and one a share's reader meets (a file `ShareRouter.tsx` imports) in `it.json` and `es.json` too; a changed legal text raises its version.
 - `startSession` is called only by the sign-in steps (`second-factor.test.ts`).
 - A fix comes with a test that fails without it; structure follows `docs/structure-rules.md`.
 
 ## Tests
 
-`npm test` runs the suite; `npm run test:coverage -w spine-server` reports coverage of the server's code and the core's through its tests, and fails below the thresholds in `server/vitest.config.ts`. **`npm run test:integration`** (server/) runs the flows against the real model in `.env` and poppler (`src/__integration__/`, `*.it.ts`, `docs/testing.md`): it is never part of `npm test` (which blanks the provider key so a unit test cannot call a model), forces an in-memory database, a temporary data directory and no mailer, and asserts what must hold whatever the model says. Run it after changing a prompt, a tool, the pipeline or the model; when it fails and the unit tests pass, add a unit test for the real state first. A new user-facing flow needs a scenario in `docs/scenarios.md` and, if it depends on what a model returns, an integration flow.
+`npm test` runs the suite; `npm run test:coverage -w spine-server` reports coverage of the server's code and the core's through its tests, and fails below the thresholds in `server/vitest.config.ts`. **`npm run test:integration`** (server/) runs the flows against the real model in `.env` and poppler (`src/__integration__/`, `*.it.ts`, `docs/testing.md`): it is never part of `npm test` (which blanks the provider key so a unit test cannot call a model), forces an in-memory database, a temporary data directory and no mailer, and asserts what must hold whatever the model says. After changing a prompt, a tool, the pipeline or the model, run the flows the change concerns (`npm run test:integration -- src/__integration__/<flow>.it.ts`); the whole suite takes some twenty minutes of real model calls and is run once before a deploy, not for each commit. When a flow fails and the unit tests pass, add a unit test for the real state first. A new user-facing flow needs a scenario in `docs/scenarios.md` and, if it depends on what a model returns, an integration flow.
 
 Intentionally uncovered (integration tests would need real PDFs or live provider credentials):
 - `rasterize.ts` — PDF rasterizer

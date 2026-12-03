@@ -2,15 +2,19 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, type EmergencyView } from '../api';
 import { DETAIL_LABELS } from '../detailLabels';
-import { CARD_LANGUAGES, cardText, DETAIL_KINDS, EMPTY_CARD, publicCard, type CardContent, type CardDetail } from 'spine-core/emergency';
+import { cardText, DETAIL_KINDS, EMPTY_CARD, publicCard, type CardContent, type CardDetail, type CardLanguage } from 'spine-core/emergency';
 import { BLOOD_TYPES, proposalsFrom, type Proposals } from '../emergency-fill';
-import PrintCard, { printCard } from '../components/PrintCard';
+import PrintCard, { CardFitNotice, printCard } from '../components/PrintCard';
+import type { LeftOut } from '../card-fit';
+import LockScreen from '../components/LockScreen';
 import CardQr from '../components/CardQr';
 import { buttonClass, inputClass, Notice } from '../components/AuthCard';
 import { Combobox } from '../components/Combobox';
-import { DateInput } from '../components/DateInput';
-import { languageChoice, useI18n } from '../i18n';
+import { LANGUAGES, languageChoice, useI18n } from '../i18n';
+import { languageName } from '../i18n/useTranslation';
+import { copyLink } from '../share-link';
 import { changeProfile, useProfiles } from '../profiles';
+import { cardStillToTake } from '../card-takeover';
 import { useFormat } from '../format';
 
 /** One item to a line; the card keeps them as a list. */
@@ -21,14 +25,24 @@ const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boole
  * nothing else. Turned on, it is a sealed copy that anyone with its address (the QR code) can read without asking; an offline code holds the
  * card itself as plain text. Both say, before they are made, that whoever sees the code reads the card.
  */
+/**
+ * A box as tall as its lines, so the last of a list is never cut (the second language's boxes hid "Arachidi"): a line per entry, and one more for
+ * an entry that wraps, at least three.
+ */
+export function rowsFor(text: string | null | undefined): number {
+  const lines = (text ?? '').split('\n');
+  return Math.max(3, Math.min(14, lines.reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 38)), 0)));
+}
+
 export default function Emergency() {
-  const { t, tn } = useI18n();
+  const { t, tn, lang } = useI18n();
   const format = useFormat();
   const [view, setView] = useState<EmergencyView | null>(null);
   const [card, setCard] = useState<CardContent>(EMPTY_CARD);
-  // Who the person is: the profile's own name and birth date, written here and kept there (a card written before this took them as its own words, which are offered once).
+  // Who the person is: the profile's own name and birth date, shown here and changed on the person's page (a card written before this took them as its own words, which fill an empty profile once, on the next save).
   const [identity, setIdentity] = useState({ name: '', born: '' });
   const { people } = useProfiles(true);
+  const person = people?.profiles.find(p => p.id === people.current);
   const [text, setText] = useState({ allergies: '', conditions: '', medications: '' });
   // The second language's words, one to a line like the first's; kept with the card when saved.
   const [second, setSecond] = useState<{ language: string; allergies: string; conditions: string; medications: string; notes: string } | null>(null);
@@ -38,6 +52,8 @@ export default function Emergency() {
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  // What the printed card leaves out, as its layout found it, said beside the print buttons.
+  const [left, setLeft] = useState<LeftOut[]>([]);
 
   const show = (v: EmergencyView) => {
     setView(v);
@@ -47,10 +63,28 @@ export default function Emergency() {
     setSecond(v.card.second ? { language: v.card.second.language, allergies: v.card.second.allergies.join('\n'), conditions: v.card.second.conditions.join('\n'), medications: v.card.second.medications.join('\n'), notes: v.card.second.notes } : null);
   };
   useEffect(() => { api.emergency.get().then(show).catch(() => setError(t('Could not load the card'))); }, [t]);
+  // A card of records this account took over that could not be moved here then: asked again, and said while it is still the other account's.
+  const [notMoved, setNotMoved] = useState(false);
+  useEffect(() => {
+    if (!person) return;
+    let live = true;
+    void cardStillToTake(person.id, { takeOver: () => api.emergency.takeOver() }).then(state => {
+      if (!live) return;
+      setNotMoved(state === 'waiting');
+      if (state === 'moved') void api.emergency.get().then(show).catch(() => undefined);
+    });
+    return () => { live = false; };
+  }, [person?.id]);
+  // When the page is looked at again, the openings are asked again, so one the mail announced is here; what is being written is left as it is (T-57).
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === 'visible') void api.emergency.get().then(v => setView(cur => (cur ? { ...cur, scans: v.scans } : cur))).catch(() => undefined); };
+    document.addEventListener('visibilitychange', look);
+    return () => document.removeEventListener('visibilitychange', look);
+  }, []);
 
   const current = (): CardContent => ({
     ...card, allergies: lines(text.allergies), conditions: lines(text.conditions), medications: lines(text.medications),
-    second: second && second.language ? { language: second.language as CardContent['language'] & ('en' | 'ro' | 'fr' | 'de'), allergies: lines(second.allergies), conditions: lines(second.conditions), medications: lines(second.medications), notes: second.notes } : null,
+    second: second && second.language ? { language: second.language as CardLanguage, allergies: lines(second.allergies), conditions: lines(second.conditions), medications: lines(second.medications), notes: second.notes } : null,
   });
   const run = async (what: () => Promise<EmergencyView>, failed: string) => {
     setError(''); setSaved(false); setBusy(true);
@@ -70,6 +104,8 @@ export default function Emergency() {
       const done = await api.emergency.translate(second.language);
       setSecond({ language: done.second.language, allergies: done.second.allergies.join('\n'), conditions: done.second.conditions.join('\n'), medications: done.second.medications.join('\n'), notes: done.second.notes });
       setSaved(false);
+      // A line the model could not do is for the owner to write: said, and not left as an empty box.
+      if (done.missing > 0) setError(t('Some lines could not be translated: write them yourself, or press Translate again.'));
     } catch (err) {
       setError(err instanceof ApiError && err.code === 'translation_off' ? t('Translation is switched off here: write the second language yourself.') : t('The card could not be translated right now. You can write the second language yourself.'));
     } finally { setTranslating(false); }
@@ -93,23 +129,27 @@ export default function Emergency() {
 
   return (
     <div className="max-w-xl mx-auto">
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mb-1">{t('Profile')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Profile')}</h1>
       <p className="text-sm text-gray-500 mb-6">{t('Who you are, and what you want a doctor or a helper to know. You write it yourself; nothing is taken from your documents.')}</p>
 
       {view.review_due && (
-        <div role="status" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+        <div role="status" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p className="font-medium">{t('It has been over a year since this card was checked.')}</p>
           <p className="mt-1">{t('Medicines, allergies and phone numbers change. Look it over, change what is out of date, then say it is still right.')}</p>
           <button disabled={busy} className="mt-2 underline" onClick={() => void run(() => api.emergency.reviewed(), t('Could not save this change'))}>{t('It is still right')}</button>
         </div>
       )}
-      <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 space-y-3">
         <h2 className="font-medium text-gray-900">{t('About')}</h2>
-        <label className="block text-sm text-gray-700">{t('Name')}
-          <input className={inputClass} value={identity.name} maxLength={60} placeholder={t('Your name')} autoComplete="name" onChange={e => { setSaved(false); setIdentity(x => ({ ...x, name: e.target.value })); }} />
-        </label>
+        {/* The name and birth date are the person's, changed in one place: their page under People (T-105). */}
+        <div className="flex items-start justify-between gap-3 text-sm">
+          <div>
+            <p className="font-medium text-gray-900">{identity.name && identity.name !== 'Me' ? identity.name : t('No name yet')}</p>
+            <p className="mt-0.5 text-gray-600">{identity.born ? t('Born {date}', { date: identity.born }) : t('No birth date')}</p>
+          </div>
+          {person && !person.shared && <Link to={`/people/${person.id}`} className="shrink-0 text-brand-600 hover:underline">{t('Change')}</Link>}
+        </div>
         <div className="grid grid-cols-2 gap-3">
-          <label className="block text-sm text-gray-700">{t('Born (year or date)')}<DateInput className={inputClass} value={identity.born} onChange={born => { setSaved(false); setIdentity(x => ({ ...x, born })); }} max={new Date().toISOString().slice(0, 10)} /></label>
           <label className="block text-sm text-gray-700">{t('Blood type')}
             <Combobox ariaLabel={t('Blood type')} value={card.blood_type} onChange={v => set('blood_type', v)} className={inputClass}
               options={[{ value: '', label: t('Not known') }, ...BLOOD_TYPES.map(b => ({ value: b, label: b })), ...(card.blood_type && !(BLOOD_TYPES as readonly string[]).includes(card.blood_type) ? [{ value: card.blood_type, label: card.blood_type }] : [])]} />
@@ -117,7 +157,7 @@ export default function Emergency() {
         </div>
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6 space-y-3">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6 space-y-3">
         <div>
           <h2 className="font-medium text-gray-900">{t('Health now')}</h2>
           <p className="text-sm text-gray-500">{t('What someone treating you needs to know. You write it yourself; nothing is taken from your documents. Share links can include it, and the emergency card shows it.')}</p>
@@ -125,13 +165,14 @@ export default function Emergency() {
         <FillFromRecords already={{ medications: lines(text.medications), conditions: lines(text.conditions) }} onAdd={added => { setSaved(false); setText(x => ({ ...x, medications: [...lines(x.medications), ...added.medications].join('\n'), conditions: [...lines(x.conditions), ...added.conditions].join('\n') })); }} />
         {([['allergies', 'Allergies'], ['medications', 'Medications'], ['conditions', 'Conditions']] as const).map(([key, label]) => (
           <label key={key} className="block text-sm text-gray-700">{t(label)}
-            <textarea className={`${inputClass} h-20`} placeholder={t('One to a line')} value={text[key]} onChange={e => { setSaved(false); setText(x => ({ ...x, [key]: e.target.value })); }} />
+            <textarea className={inputClass} rows={rowsFor(text[key])} placeholder={t('One to a line')} value={text[key]} onChange={e => { setSaved(false); setText(x => ({ ...x, [key]: e.target.value })); }} />
           </label>
         ))}
-        <label className="block text-sm text-gray-700">{t('Notes')}<textarea className={`${inputClass} h-20`} maxLength={500} value={card.notes} onChange={e => set('notes', e.target.value)} /></label>
+        {/* What other cards give rows of their own goes here, said once (T-56: the owner chose a hint, not rows, for the space on the paper). */}
+        <label className="block text-sm text-gray-700">{t('Notes')}<span className="block text-xs text-gray-500">{t('For example a pacemaker, a pregnancy, where your living will is, your doctor.')}</span><textarea className={inputClass} rows={rowsFor(card.notes)} maxLength={500} value={card.notes} onChange={e => set('notes', e.target.value)} /></label>
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6 space-y-3">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6 space-y-3">
         <div>
           <h2 className="font-medium text-gray-900">{t('Emergency card')}</h2>
           <p className="text-sm text-gray-500">{t('What only makes sense on a card: who to call and the numbers a helper may need. These are not part of your share links.')}</p>
@@ -172,37 +213,39 @@ export default function Emergency() {
           <p className="text-xs text-gray-500">{t('So a paramedic who does not read your language can read the card. Your allergies, conditions, medicines and notes are translated once by the model when you ask, shown here for you to correct, and kept as your words. Names and phone numbers are not translated.')}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Combobox ariaLabel={t('Second language')} wrapperClassName="relative w-48" value={second?.language ?? ''} onChange={v => { setSaved(false); setSecond(v ? { language: v, allergies: second?.allergies ?? '', conditions: second?.conditions ?? '', medications: second?.medications ?? '', notes: second?.notes ?? '' } : null); }}
-              options={[{ value: '', label: t('None') }, ...CARD_LANGUAGES.filter(l => l !== card.language).map(l => ({ value: l, label: languageChoice(l) }))]} />
-            {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{translating ? t('Translating…') : t('Translate the card')}</button>}
+              options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== card.language).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
+            {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{translating ? t('Translating…') : t('Translate the card')}</button>}
           </div>
           {second?.language && (['allergies', 'medications', 'conditions'] as const).map(key => (
-            <label key={key} className="block text-sm text-gray-700">{t(key === 'allergies' ? 'Allergies' : key === 'medications' ? 'Medications' : 'Conditions')} ({languageChoice(second.language as 'en')})
-              <textarea className={`${inputClass} h-16`} placeholder={t('One to a line')} value={second[key]} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, [key]: e.target.value } : x)); }} />
+            <label key={key} className="block text-sm text-gray-700">{t('{what}, in {language}', { what: t(key === 'allergies' ? 'Allergies' : key === 'medications' ? 'Medications' : 'Conditions'), language: languageName(second.language, lang) })}
+              <textarea className={inputClass} rows={rowsFor(second[key])} placeholder={t('One to a line')} value={second[key]} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, [key]: e.target.value } : x)); }} />
             </label>
           ))}
-          {second?.language && <label className="block text-sm text-gray-700">{t('Notes')} ({languageChoice(second.language as 'en')})<textarea className={`${inputClass} h-16`} maxLength={500} value={second.notes} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, notes: e.target.value } : x)); }} /></label>}
+          {second?.language && <label className="block text-sm text-gray-700">{t('{what}, in {language}', { what: t('Notes'), language: languageName(second.language, lang) })}<textarea className={inputClass} rows={rowsFor(second.notes)} maxLength={500} value={second.notes} onChange={e => { setSaved(false); setSecond(x => (x ? { ...x, notes: e.target.value } : x)); }} /></label>}
         </fieldset>
       </section>
 
       <div className="mt-6 space-y-3">
         {error && <Notice kind="error">{error}</Notice>}
+        {notMoved && <Notice kind="error">{t('This card could not be moved to your account yet: the account that kept these records before can still change it or turn it off. Open this page again later to try once more.')}</Notice>}
         {saved && <Notice kind="ok">{t('Saved')}</Notice>}
         <button disabled={busy} onClick={() => void save()} className={buttonClass}>{t('Save the profile')}</button>
       </div>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-1">{on ? t('The card is on') : t('Turn the card on')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('When it is on, anyone who has the address or scans the code can read the card, without asking you and without signing in. You are told when it is opened. Turn it off and the address stops working; a card already seen may have been copied.')}</p>
         {on && view.published ? (
           <div className="space-y-3">
             <CardQr text={view.published.address} label={t('Code that opens the card')} />
-            <p className="text-xs text-gray-500 break-all">{view.published.address}</p>
+            <p className="text-xs text-gray-500 break-all">{view.published.address} <button type="button" className="ml-1 text-brand-600 hover:underline" onClick={() => void copyLink(view.published!.address)}>{t('Copy')}</button></p>
             {view.reviewed_at && <p className="text-xs text-gray-500">{t('Last checked {when}', { when: format.date(view.reviewed_at) })}</p>}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('home')}>{t('Print at home (A4)')}</button>
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('shop')}>{t('Print for a print shop')}</button>
+              <button className="text-brand-600 hover:underline" onClick={() => printCard('home', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print at home (A4)')}</button>
+              <button className="text-brand-600 hover:underline" onClick={() => printCard('shop', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print for a print shop')}</button>
               <button disabled={busy} className="text-red-600 hover:underline" onClick={() => void run(() => api.emergency.unpublish(), t('Could not turn the card off'))}>{t('Turn the card off')}</button>
             </div>
+            <CardFitNotice left={left} card={view.card} online />
             <p className="text-xs text-gray-500">{t('At home: one page with the steps and the card to cut out and fold. For a print shop: each side on its own page at the size of a bank card, with no lines, to save as a PDF and send to a shop that makes plastic cards.')}</p>
             <div className="border-t border-gray-100 pt-3 text-sm">
               <p className="font-medium text-gray-800">{t('Lost the card?')}</p>
@@ -220,7 +263,7 @@ export default function Emergency() {
         )}
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-1">{t('Code that works with no signal')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('This code holds the card itself, as plain text, so any phone can read it with no signal. Anyone who sees the code reads what is on it, and it cannot be turned off or counted. Print it only if you accept that.')}</p>
         {!offline ? <button className="text-sm text-brand-600 hover:underline" onClick={() => setOffline(true)}>{t('Show the code')}</button> : (
@@ -229,15 +272,18 @@ export default function Emergency() {
             {view.offline.omitted > 0 && <Notice kind="error">{tn(view.offline.omitted, '{n} item did not fit in the code and was left out.', '{n} items did not fit in the code and were left out.')}</Notice>}
             <p className="text-xs text-gray-500">{t('It shows what was last saved.')}</p>
             {!on && <span className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('home')}>{t('Print at home (A4)')}</button>
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('shop')}>{t('Print for a print shop')}</button>
+              <button className="text-brand-600 hover:underline" onClick={() => printCard('home', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print at home (A4)')}</button>
+              <button className="text-brand-600 hover:underline" onClick={() => printCard('shop', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print for a print shop')}</button>
             </span>}
+            {!on && <CardFitNotice left={left} card={view.card} online={false} />}
             {!on && <p className="text-xs text-gray-500">{t('At home: one page with the steps and the card to cut out and fold. For a print shop: each side on its own page at the size of a bank card, with no lines, to save as a PDF and send to a shop that makes plastic cards.')}</p>}
           </div>
         )}
       </section>
 
-      <section className="bg-white border border-gray-200 rounded-xl p-5 mt-6">
+      <LockScreen card={publicCard(view.card, view.from_profile)} text={view.offline.text} code={view.published?.address ?? null} />
+
+      <section className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
         <h2 className="font-medium text-gray-900 mb-2">{t('When the card was opened')}</h2>
         {view.scans.length === 0 ? <p className="text-sm text-gray-500">{t('It has not been opened yet.')}</p> : (
           <ul className="text-sm text-gray-700 divide-y divide-gray-100">
@@ -245,7 +291,7 @@ export default function Emergency() {
           </ul>
         )}
       </section>
-      <PrintCard card={publicCard(view.card, view.from_profile)} qr={view.published ? { text: view.published.address, online: true } : { text: view.offline.text, online: false }} />
+      <PrintCard onFit={next => setLeft(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))} card={{ ...publicCard(view.card, view.from_profile), checked_on: view.checked_on }} qr={view.published ? { text: view.published.address, online: true } : { text: view.offline.text, online: false }} />
       <p className="mt-6 text-sm"><Link to="/share" className="text-brand-600 hover:underline">{t('Share links')}</Link></p>
     </div>
   );
@@ -298,7 +344,8 @@ function FillFromRecords({ already, onAdd }: { already: { medications: string[];
       <button type="button" disabled={busy} onClick={() => void look()} className="text-sm text-brand-600 hover:underline disabled:opacity-50">{t('Fill from my records')}</button>
       <p className="text-xs text-gray-500 mt-1">{t('Shows the medicines on your prescriptions of the last year and the episodes you named. Nothing is added until you tick it.')}</p>
       {failed && <p className="text-xs text-red-600 mt-2" role="alert">{t('Could not look through your records.')}</p>}
-      {none && <p className="text-xs text-gray-600 mt-2" role="status">{t('Nothing to offer from your records.')}</p>}
+      {/* What was looked for, so "nothing" is not a mystery (T-70). */}
+      {none && <p className="text-xs text-gray-600 mt-2" role="status">{t('No prescription from the last twelve months, and no episode you named, that is not on the card already.')}</p>}
       {found && !none && (
         <div className="mt-3 space-y-3">
           {([[t('Medications'), found.medications], [t('Conditions'), found.conditions]] as const).filter(([, list]) => list.length > 0).map(([name, list]) => (
@@ -312,7 +359,7 @@ function FillFromRecords({ already, onAdd }: { already: { medications: string[];
               ))}
             </fieldset>
           ))}
-          <button type="button" disabled={ticked.size === 0} onClick={add} className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{t('Add the ticked ones')}</button>
+          <button type="button" disabled={ticked.size === 0} onClick={add} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{t('Add the ticked ones')}</button>
         </div>
       )}
     </div>

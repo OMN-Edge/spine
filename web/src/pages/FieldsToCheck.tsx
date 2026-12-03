@@ -47,18 +47,18 @@ export default function FieldsToCheck() {
   const skip = () => setQueue(q => (q && q.length > 1 ? [...q.slice(1), q[0]!] : q));
 
   if (error && !queue) return <p className="text-sm text-red-700">{error}</p>;
-  if (!queue) return <p className="text-gray-400 text-sm">{t('Loading…')}</p>;
+  if (!queue) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
   const done = total - queue.length;
   return (
     <div className="max-w-3xl">
       <Link to="/review" className="text-sm text-brand-600 hover:underline">{t('Back to review')}</Link>
-      <h1 className="text-[1.75rem] leading-tight font-light tracking-tight text-gray-900 mt-3 mb-1">{t('Values to check')}</h1>
+      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mt-3 mb-1">{t('Values to check')}</h1>
       {total > 0 && <p className="text-sm text-gray-500 mb-4" role="status">{t('{done} of {total} checked', { done, total })}</p>}
       {!current ? (
         <p className="text-gray-500 py-10" role="status">{total === 0 ? t('Nothing to check. No value was read with low confidence.') : t('All checked. Each value you kept or corrected is yours now and is not flagged again.')}</p>
       ) : (
         <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
-          <div className="rounded-xl border border-gray-200 bg-white p-4">
+          <div className="rounded-lg border border-gray-200 bg-white p-4">
             <p className="text-xs text-gray-500">{t('{n} left', { n: queue.length })} · <Link to={`/documents/${current.documentId}`} className="text-brand-600 hover:underline">{documentTitle({ title: current.documentTitle, doc_type: null, provider: null }, t)}</Link></p>
             <label htmlFor="check-value" className="mt-3 block text-xs font-medium text-gray-500">{fieldName(current.field.label, t)}</label>
             <textarea id="check-value" rows={3} className={`${inputClass} mt-1`} value={value} onChange={e => setValue(e.target.value)} />
@@ -66,12 +66,12 @@ export default function FieldsToCheck() {
             {error && <p className="text-xs text-red-700 mb-2" role="alert">{error}</p>}
             <div className="flex flex-wrap gap-2">
               {value.trim() === current.field.value.trim()
-                ? <button type="button" disabled={busy} onClick={() => void settle(current, current.field.value)} className="rounded-full bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Keep')}</button>
-                : <button type="button" disabled={busy || !value.trim()} onClick={() => void settle(current, value.trim())} className="rounded-full bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Save the correction')}</button>}
-              <button type="button" disabled={busy || queue.length < 2} onClick={skip} className="rounded-full border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Skip')}</button>
+                ? <button type="button" disabled={busy} onClick={() => void settle(current, current.field.value)} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Keep')}</button>
+                : <button type="button" disabled={busy || !value.trim()} onClick={() => void settle(current, value.trim())} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Save the correction')}</button>}
+              <button type="button" disabled={busy || queue.length < 2} onClick={skip} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Skip')}</button>
             </div>
           </div>
-          <div className="rounded-xl border border-gray-200 bg-white p-2">
+          <div className="rounded-lg border border-gray-200 bg-white p-2">
             {current.page
               ? <PageImageOverlay key={current.page.id} page={current.page} number={current.page.page_number} highlightField={{ id: current.field.id, page_id: current.field.page_id, bbox_x0: current.field.bbox_x0, bbox_y0: current.field.bbox_y0, bbox_x1: current.field.bbox_x1, bbox_y1: current.field.bbox_y1 }} />
               : <p className="p-4 text-sm text-gray-500">{t('The page this was read from is not available.')}</p>}

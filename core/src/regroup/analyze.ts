@@ -103,14 +103,15 @@ export async function groupPages(features: PageFeatures[], sim: number[][], judg
     if (verdict.coherent) {
       const order = toIndices(verdict.order);
       settled.push({
-        pages: order.length === cluster.length ? order : readingOrder(cluster, features),
+        pages: readingOrder(cluster, features, order),
         status: verdict.confidence >= CONFIDENT ? 'validated' : 'uncertain', confidence: verdict.confidence, title: verdict.title, reason: verdict.reason,
       });
       continue;
     }
     // The model divided them: its division replaces the clustering's. Each part with several pages is its own group.
     for (const part of verdict.groups.map(toIndices)) {
-      if (part.length >= 2) settled.push({ pages: readingOrder(part, features), status: 'validated', confidence: verdict.confidence, title: null, reason: verdict.reason });
+      // The verdict's reason says why the cluster was divided, not why this part holds together: shown under the part it would contradict it.
+      if (part.length >= 2) settled.push({ pages: readingOrder(part, features, part), status: 'validated', confidence: verdict.confidence, title: null, reason: '' });
       else for (const i of part) alone.add(i);
     }
   }
@@ -126,7 +127,7 @@ export async function groupPages(features: PageFeatures[], sim: number[][], judg
     const verdict = await ask([...target.pages, page]);
     if (verdict?.coherent && verdict.confidence >= CONFIDENT) {
       const order = toIndices(verdict.order);
-      target.pages = order.length === target.pages.length + 1 ? order : readingOrder([...target.pages, page], features);
+      target.pages = readingOrder([...target.pages, page], features, order);
       target.confidence = Math.min(target.confidence, verdict.confidence);
       alone.delete(page);
     }
@@ -174,27 +175,21 @@ export async function planRegrouping(
       return docReadable.length === ids.length && docReadable.every(id => ids.includes(id));
     })();
     if (same) { unchanged++; continue; }
-    changed.push({ page_ids: ids, page_numbers: g.pages.map(i => features[i].number), status: g.status, confidence: Math.round(g.confidence * 100) / 100, title: g.title, reason: g.reason, from_documents: from });
+    // A group that takes some pages of a document and leaves the rest undoes the page-to-page step's cut of pages that sat together in the
+    // file. The model's word is not enough for that: pages of one laboratory read alike across visits, and the judge called three such letters'
+    // pages one document at 100%. It stays a proposal, unticked, unless the pages themselves say they belong together.
+    const breaksUp = from.some(id => documents.find(d => d.id === id)!.page_ids.some(p => readableIds.has(p) && !ids.includes(p)));
+    const status = g.status === 'validated' && breaksUp && !printedTogether(g.pages.map(i => features[i])) ? 'uncertain' : g.status;
+    changed.push({ page_ids: ids, page_numbers: g.pages.map(i => features[i].number), status, confidence: Math.round(g.confidence * 100) / 100, title: g.title, reason: g.reason, from_documents: from });
   }
   changed.sort((a, b) => Math.min(...a.page_numbers) - Math.min(...b.page_numbers));
   return { ...empty, groups: changed, unchanged_groups: unchanged, model_calls: calls, embeddings: vectors !== null };
 }
 
 /**
- * A quick look, with no model and nothing sent anywhere, at whether an upload's documents seem to have been cut from mixed pages:
- * pages that read alike (a candidate group by the signals alone) but sit in different documents. It decides nothing; it only lets the app
- * say "this may be worth checking" without anyone having to ask, and the real answer is the model-validated analysis.
+ * The pages say themselves that they are one document: one reference number (a report's, an admission's) printed on every one of them.
+ * "Page k of n" is not enough: in the review's sixty pages every report of two pages printed "1/2" and "2/2", so the halves of two reports agree.
  */
-export function looksMixed(
-  pages: Array<{ id: string; page_number: number; raw_text: string | null; hidden?: boolean | number }>,
-  documents: CurrentDocument[],
-): { mixed: boolean; spanning_groups: number } {
-  const readable = pages.filter(p => !p.hidden && (p.raw_text ?? '').trim().length >= MIN_TEXT);
-  if (readable.length < 3 || documents.length < 2) return { mixed: false, spanning_groups: 0 };
-  const features = readable.map(featuresOf);
-  const clusters = clusterPages(similarityMatrix(features), CLUSTER_THRESHOLD, MAX_GROUP);
-  const docOf = new Map<string, string>();
-  for (const d of documents) for (const id of d.page_ids) docOf.set(id, d.id);
-  const spanning = clusters.filter(c => c.length >= 2 && new Set(c.map(i => docOf.get(features[i].id))).size > 1).length;
-  return { mixed: spanning > 0, spanning_groups: spanning };
+function printedTogether(pages: PageFeatures[]): boolean {
+  return [...pages[0].refs].some(r => pages.every(p => p.refs.has(r)));
 }

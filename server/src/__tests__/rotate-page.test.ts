@@ -34,7 +34,8 @@ async function pageWithReading() {
   const box = { x0: 0.1, y0: 0.2, x1: 0.3, y1: 0.4 };
   await store.pages.create(OWNER, {
     id: pageId, sourceFileId, pageNumber: 1, imagePath, imageWidth: 40, imageHeight: 20, rawText: 'Hemoglobina 13,5',
-    elements: [{ type: 'NarrativeText', text: 'Hemoglobina 13,5', page_number: 1, bbox: box, source: 'native_text' }],
+    // An element's box is in the picture's pixels (40 by 20), a field's a fraction of the page.
+    elements: [{ type: 'NarrativeText', text: 'Hemoglobina 13,5', page_number: 1, bbox: { x0: 4, y0: 4, x1: 12, y1: 8 }, source: 'native_text' }],
     extractionSource: 'native_text', isContinuation: null, continuationConfidence: null, continuationReasoning: null,
   });
   const { id: documentId } = await seedDocument({ sourceFileId, withPage: false });
@@ -78,7 +79,13 @@ describe('POST /api/pages/:id/rotate', () => {
     expect(page).toMatchObject({ rotation: 90, image_width: 20, image_height: 40 });
     const grounding = await store.pages.findGroundingContext(OWNER, pageId);
     const want = rotateBox(box, 90);
-    expect(grounding!.elements[0].bbox).toEqual(want);
+    // In the turned picture's pixels, which is 20 by 40.
+    const pixels = { x0: want.x0 * 20, y0: want.y0 * 40, x1: want.x1 * 20, y1: want.y1 * 40 };
+    for (const k of ['x0', 'y0', 'x1', 'y1'] as const) expect(grounding!.elements[0].bbox![k]).toBeCloseTo(pixels[k]);
+    // A new reading of the PDF's own text layer comes unturned, scaled to the turned picture: its box lands in the same place.
+    await store.pages.updateReading(OWNER, pageId, { rawText: 'Hemoglobina 13,5', extractionSource: 'native_text', elements: [{ type: 'NarrativeText', text: 'Hemoglobina 13,5', page_number: 1, bbox: { x0: box.x0 * 20, y0: box.y0 * 40, x1: box.x1 * 20, y1: box.y1 * 40 }, source: 'native_text' }] });
+    const again = await store.pages.findGroundingContext(OWNER, pageId);
+    for (const k of ['x0', 'y0', 'x1', 'y1'] as const) expect(again!.elements[0].bbox![k]).toBeCloseTo(pixels[k]);
     const [field] = await store.fields.listForDocument(OWNER, documentId);
     expect([field.bbox_x0, field.bbox_y0, field.bbox_x1, field.bbox_y1]).toEqual([want.x0, want.y0, want.x1, want.y1]);
 
@@ -114,7 +121,8 @@ describe('reading a page again after it was turned', () => {
   it('puts the PDF text layer’s boxes where the turned image has them, and leaves OCR’s alone', async () => {
     const { pageId } = await pageWithReading();
     await rotate(pageId, 90);
-    const box = { x0: 0.1, y0: 0.2, x1: 0.3, y1: 0.4 };
+    // In the turned picture's pixels, 20 by 40.
+    const box = { x0: 2, y0: 8, x1: 6, y1: 16 };
     await getStore().pages.updateReading(OWNER, pageId, {
       rawText: 'a b', extractionSource: 'mixed',
       elements: [
@@ -123,7 +131,8 @@ describe('reading a page again after it was turned', () => {
       ],
     });
     const { elements } = (await getStore().pages.findGroundingContext(OWNER, pageId))!;
-    expect(elements.find(e => e.text === 'a')!.bbox).toEqual(rotateBox(box, 90));
+    const want = rotateBox({ x0: 0.1, y0: 0.2, x1: 0.3, y1: 0.4 }, 90);
+    for (const [k, side] of [['x0', 20], ['x1', 20], ['y0', 40], ['y1', 40]] as const) expect(elements.find(e => e.text === 'a')!.bbox![k]).toBeCloseTo(want[k] * side);
     expect(elements.find(e => e.text === 'b')!.bbox).toEqual(box);
   });
 });

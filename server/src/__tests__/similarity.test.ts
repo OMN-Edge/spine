@@ -239,7 +239,8 @@ describe('finding by meaning and related documents', () => {
     const similar = await similarTo(OWNER_ID, anemia.id, 5);
     expect(similar[0].id).toBe(anemia2.id);
     expect(similar.map(s => s.id)).not.toContain(cardio.id);
-    const found = await searchByMeaning(OWNER_ID, 'hemoglobina scazuta anemie', 5);
+    expect(await searchByMeaning(OWNER_ID, 'zzqqx', 5)).toEqual([]);
+    const found = await searchByMeaning(OWNER_ID, 'anemie feripriva hemoglobina scazuta fier', 5);
     expect(found[0].id === anemia.id || found[0].id === anemia2.id).toBe(true);
     expect(found.some(f => f.id === cardio.id)).toBe(false);
     expect((await getStore().documents.listFor(otherId, { limit: 50, offset: 0 })).length).toBeGreaterThan(0);
@@ -297,6 +298,19 @@ describe('search by words and meaning together', () => {
     expect(viaRoute[0].id).toBe(both.id);
     expect(JSON.stringify(viaRoute)).not.toContain('user_id');
     expect(JSON.stringify(viaRoute)).not.toContain('vector'); // the numbers never leave the server
+  });
+
+  it('puts every document that has the words before those found only by meaning', async () => {
+    await doc('Bilet de trimitere', 'Colesterol ldl lipide; trimitere cardiologie, ecografie, ekg, holter, tensiune, palpitatii, dispnee');
+    const diluted = await doc('Fisa de internare', 'Colesterol ldl lipide; fractura radius, gips, ortopedie, radiografie, kinetoterapie, control, pansament, sutura, analgezic');
+    const meaningOnly = await doc('Profil lipidic', 'ldl lipide trigliceride lipide ldl');
+    await settleSync(OWNER_ID);
+    const hits = await hybridSearch(OWNER_ID, 'colesterol ldl lipide', 10);
+    const ids = hits.map(h => h.doc.id);
+    expect(ids).toContain(meaningOnly.id);
+    expect(ids.indexOf(diluted.id)).toBeLessThan(ids.indexOf(meaningOnly.id));
+    const firstMeaningOnly = hits.findIndex(h => !h.via.includes('words'));
+    expect(hits.slice(firstMeaningOnly).every(h => !h.via.includes('words'))).toBe(true);
   });
 
   it('is plain word search when embeddings are off, and refuses an empty question', async () => {

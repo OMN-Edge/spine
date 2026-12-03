@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { getAccountsStore } from 'spine-core/store/index.js';
 import { createHash } from 'node:crypto';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -49,6 +50,10 @@ describe('binding each side’s key through the invitation code', () => {
     expect(owned).toMatchObject({ state: 'paused', delegate_hello: K('h', 110), owner_blob: K('o', 120), delegate_pin: null });
     const received = (await call('GET', '/api/delegations', 'guardian')).json().received.find((g: { id: string }) => g.id === grant);
     expect(received).toMatchObject({ owner_pin: K('p', 110), delegate_pinned: false });
+    // Who keeps the records, by the name their account has as well as the address, as the code screen named them (F-13); none where it has no name.
+    expect(received).toMatchObject({ owner_email: 'bind-owner@spine.test', owner_name: null });
+    await getAccountsStore().users.setDisplayName(people.owner.id, 'Ioana Exemplu');
+    expect((await call('GET', '/api/delegations', 'guardian')).json().received.find((g: { id: string }) => g.id === grant)).toMatchObject({ owner_name: 'Ioana Exemplu' });
 
     // the owner's device pins the key it verified; only the owner can
     expect((await call('PUT', `/api/delegations/${grant}/pin`, 'owner', { pin: K('n', 110) })).statusCode).toBe(200);

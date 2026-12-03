@@ -1,7 +1,7 @@
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { OWNER_EMAIL, OWNER_ID, TEST_PASSWORD, createTestUser } from './helpers/seed.js';
+import { OWNER_EMAIL, OWNER_ID, TEST_PASSWORD, createTestUser, seedDocument } from './helpers/seed.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
@@ -159,6 +159,7 @@ describe('asking for the password again', () => {
 
   it.skipIf(!records)('asks before a share link shows page images, creating or changing, and not otherwise', async () => {
     const cookie = await loginAs(app);
+    await seedDocument({}); // a link over nothing is not made
     const create = (include_scans: boolean) => send('POST', '/api/share-links', cookie, { scope: 'all', include_scans });
 
     const plain = await create(false);
@@ -179,6 +180,7 @@ describe('asking for the password again', () => {
   // SECURITY.md S-47: letting the recipient ask puts the text of every shared page in the copy, which a scan's warning is about too.
   it.skipIf(!records)('asks before a share link lets the recipient ask questions, creating or changing, and not otherwise', async () => {
     const cookie = await loginAs(app);
+    await seedDocument({}); // a link over nothing is not made
     const create = (allow_chat: boolean) => send('POST', '/api/share-links', cookie, { scope: 'all', allow_chat });
 
     const plain = await create(false);
@@ -236,10 +238,11 @@ describe('telling the owner', () => {
     sent.length = 0;
     expect((await send('POST', '/api/vault/keys/rewrap', cookie, { auth_value: fakeAuthValue(), keys: fakeVaultKeys() })).statusCode).toBe(200);
     await flush();
-    expect(sent.map(m => m.subject)).toEqual(['A security setting on your account changed']);
+    expect(sent.map(m => m.subject)).toEqual(['Your password was changed']);
     expect(sent[0].text).toMatch(/password was changed/i);
     for (const m of sent) {
-      expect(`${m.subject} ${m.text}`).not.toMatch(/document|record|diagnos|result|medical|health|doctor|scan/i);
+      // The mail's own words; the footer every mail ends with says that no record is ever in one.
+      expect(`${m.subject} ${m.text.split('\n--\n')[0]}`).not.toMatch(/document|record|diagnos|result|medical|health|doctor|scan/i);
     }
   });
 

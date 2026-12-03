@@ -4,7 +4,7 @@ Until October 2026 the server read a PDF's text layer through a second process: 
 
 ## Why it was replaced
 
-- **One process, no Python.** The sidecar needed Python 3.11 to 3.13, a virtualenv, about thirty pinned packages (OpenCV, NumPy, SciPy, pandas, ONNX, spaCy) and a systemd unit or a second container. It was the heaviest part of an install, for a job that uses none of that.
+- **One process, no Python.** The sidecar needed Python 3.11 to 3.13, a virtualenv, seventeen pinned packages (OpenCV, SciPy, pandas and ONNX among them) with what those bring (NumPy, spaCy) and a systemd unit or a second container. It was the heaviest part of an install, for a job that uses none of that.
 - **It crashed on Apple M4 under Docker or Colima.** The VM reports the SME instruction set and OpenCV, OpenSSL, BLIS and NumPy die with "illegal instruction". PDF.js is JavaScript.
 - **It used almost nothing of Unstructured.** The `fast` strategy reads the text layer and nothing else; no OCR, no layout model.
 - **The browser can run it.** The encryption redesign ([crypto-design.md](crypto-design.md)) moves reading onto the device, where a Python service cannot go. PDF.js runs in both places.
@@ -34,7 +34,7 @@ Nothing below was read by the application; it is here because it is what would b
 | **Metadata** | `page_number`, `coordinates` (points, with the system size), `filename`, `filetype`, `languages` (detected), `parent_id` (a title and what sits under it), `text_as_html` and `table` structure for `Table` in the layout strategies, `link_urls`/`link_texts`, `emphasized_text_contents`, `detection_class_prob` | Only page number and coordinates were read. |
 | **`hi_res` strategy** | A layout-detection model (YOLOX or similar) and table-structure recognition, with OCR on image regions | Needs torch and the detection model, about 1.7 GB; never installed (`unstructured_inference` was installed with `--no-deps` for the `fast` path). |
 | **`ocr_only` strategy** | Tesseract over every page | Local OCR is run page by page by `parser/ocr.ts` instead, so a text page is never OCR'd. |
-| **Chunking** | `chunk_by_title`, `chunk_by_character`, by-similarity | Not used. Documents are chunked by `SPINE_LLM_CONTEXT_CHARS`. |
+| **Chunking** | `chunk_by_title`, `chunk_by_character`, by-similarity | Not used. Long documents are read in parts of whole pages (`ingestion/document-reading.ts`). |
 | **Other formats** | DOCX, HTML, email, images, XLSX, PPTX and more through other `partition_*` functions | Not used. DOCX, TXT and HEIC are converted on arrival by `ingestion/convert.ts`. |
 | **Table cells** | `Table` elements with rows and columns | Only in `hi_res`. Lab results are read from text by the model into `measurements`. |
 

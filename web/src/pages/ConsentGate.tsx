@@ -22,20 +22,21 @@ export default function ConsentGate({ need, done }: { need: { health: boolean; t
   const agree = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    try { await api.account.consent(need.health ? health : true, need.terms ? terms : true); done(); } catch (err) { setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
+    try { await api.account.consent(need.health ? health : true, need.terms ? terms : true); done(); } catch { setError(t('Something went wrong. Try again.')); }
   };
   const leave = async () => {
     setError('');
     try {
       await api.account.remove(confirm);
       setAuthenticated(false);
-    } catch (err) { setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
+    } catch { setError(t('Something went wrong. Try again.')); }
   };
   const signOut = async () => { await api.auth.logout(); setAuthenticated(false); };
 
   return (
     <AuthCard title={t('Before you start')} footer={<button type="button" onClick={signOut} className="text-brand-600">{t('Sign out')}</button>}>
-      <p className="text-sm text-gray-600 mb-4">{t('Spine keeps health records. Two things need your agreement, separately, before you use it.')}</p>
+      <p className="text-sm text-gray-600 mb-2">{t('Spine keeps medical records. Two things need your agreement, separately, before you use it.')}</p>
+      <p className="text-sm text-gray-500 mb-4">{t('The privacy notice and the terms are in English only.')}</p>
       <form onSubmit={agree} className="space-y-3">
         {need.health && (
           <label className="flex items-start gap-2 text-sm text-gray-700">
@@ -46,11 +47,11 @@ export default function ConsentGate({ need, done }: { need: { health: boolean; t
         {need.terms && (
           <label className="flex items-start gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} className="mt-1" />
-            <span>{t('I accept the terms of use.')} <Link to="/terms" target="_blank" className="text-brand-600 hover:underline">{t('Terms of use')}</Link> · <Link to="/purpose" target="_blank" className="text-brand-600 hover:underline">{t('What Spine is for')}</Link></span>
+            <span>{t('I accept the terms of use.')} <Link to="/terms" target="_blank" className="text-brand-600 hover:underline">{t('Terms of use')}</Link>, <Link to="/purpose" target="_blank" className="text-brand-600 hover:underline">{t('What Spine is for')}</Link></span>
           </label>
         )}
         {error && <Notice kind="error">{error}</Notice>}
-        <button type="submit" disabled={!health || !terms} className={`${buttonClass} disabled:opacity-50`}>{t('Agree and continue')}</button>
+        <button type="submit" disabled={!health || !terms} className={buttonClass}>{t('Agree and continue')}</button>
       </form>
 
       <div className="mt-6 border-t border-gray-100 pt-4 text-sm">
@@ -58,7 +59,7 @@ export default function ConsentGate({ need, done }: { need: { health: boolean; t
           <button type="button" onClick={() => setLeaving(true)} className="text-gray-500 hover:underline">{t('I do not agree: delete my account')}</button>
         ) : (
           <div className="space-y-2">
-            <p className="text-gray-600">{t('This deletes the account {email} and everything in it, at once. Type the address to confirm.', { email })}</p>
+            <p className="text-gray-600">{t('This deletes the account {email}, its records and its files at once; their copies in the backups are gone within seven days. Database backups made earlier keep the account’s row, its wrapped keys and a list of its sealed objects, for a few days. Type your address to confirm.', { email })}</p>
             <input value={confirm} onChange={e => setConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />
             <button type="button" onClick={leave} disabled={confirm.trim().toLowerCase() !== email.toLowerCase()} className="text-red-700 hover:underline disabled:opacity-50">{t('Delete my account')}</button>
           </div>

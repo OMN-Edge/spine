@@ -5,7 +5,8 @@ import { visitorCode } from 'spine-core/share-code';
 
 /** Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. */
 /** `limit`: the owner's plan has used up the month's views or bytes of its links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time. */
-export type ShareAccess = 'checking' | 'gone' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'limit' | 'paused';
+/** `gone`: the link has ended (revoked or past its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). */
+export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'limit' | 'paused';
 
 
 const keyName = (id: string) => `spine-share-key:${id}`;
@@ -43,7 +44,7 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     } catch (err) {
       remember(keyName(id), null);
       const status = (err as { status?: number }).status;
-      if (live.current) setState(status === 410 || status === 404 ? 'gone' : status === 429 ? ((err as { code?: string }).code === 'fair_use' ? 'paused' : 'limit') : 'broken');
+      if (live.current) setState(status === 410 ? 'gone' : status === 404 ? 'unknown' : status === 429 ? ((err as { code?: string }).code === 'fair_use' ? 'paused' : 'limit') : 'broken');
     }
   }, []);
 
@@ -56,7 +57,7 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     for (;;) {
       if (!live.current) return;
       const res = await fetch(`/api/shared/${encodeURIComponent(id)}/access-request/${encodeURIComponent(request.rid)}`);
-      if (res.status === 410 || res.status === 404) { setState('gone'); return; }
+      if (res.status === 410 || res.status === 404) { setState(res.status === 410 ? 'gone' : 'unknown'); return; }
       if (res.ok) {
         const answer = (await res.json()) as { status: 'pending' | 'approved' | 'denied'; wrapped_key: string | null };
         if (answer.status === 'denied') { setState('denied'); return; }
@@ -79,7 +80,7 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     void (async () => {
       const meta = await fetch(`/api/shared/${encodeURIComponent(id)}/meta`).catch(() => null);
       if (!live.current) return;
-      if (!meta || meta.status === 404 || meta.status === 410) { setState('gone'); return; }
+      if (!meta || meta.status === 404 || meta.status === 410) { setState(meta?.status === 410 ? 'gone' : 'unknown'); return; }
       if (!meta.ok) { setState('broken'); return; }
       const needsApproval = ((await meta.json()) as { approval: boolean }).approval;
       const key = takeKeyFromAddress() ?? recall(keyName(id));

@@ -1,4 +1,4 @@
-import { api, type ModelChoice } from '../api';
+import { api } from '../api';
 
 export interface AiTarget { provider: string; endpoint: string | null }
 
@@ -18,11 +18,6 @@ export function loadAiTarget(): Promise<AiTarget | null> {
 /** How an upload is read on this server, for saying what "Read whole document" will do. */
 export function loadReading() {
   return capabilities().then(c => c.reading).catch(() => null);
-}
-
-/** The models a reading can be run with; the default first. One entry means there is nothing to pick. */
-export function loadModels(): Promise<ModelChoice[]> {
-  return capabilities().then(c => c.models ?? []).catch(() => []);
 }
 
 export const whereTo = (target: AiTarget) => (target.endpoint ? `${target.provider} (${target.endpoint})` : target.provider);

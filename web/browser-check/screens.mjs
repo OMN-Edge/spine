@@ -4,8 +4,8 @@
 // (1440) and phone (390@2x) widths, in English and Romanian (the share link in German too).
 // `npm run screens -- <outdir>` in web/ (needs `npm run build`, Google Chrome, and a Stripe test key in .env: billing runs as the branch does,
 // Stripe in test mode with Spine's own e-Factura invoicing on ANAF's test platform; the key is refused unless it is a test one). The default
-// <outdir> is .workspace/ux/<today>/shots, which git does not track. SECTIONS=pub,demo,onb,acc runs only some; INVOICING=billyou runs the operator's pages in Billyou mode; CHROME and CHROME_FLAGS as for check:app.
-// The Stripe prices are the sandbox's own; SPINE_STRIPE_PRICE_* in .env or the environment replace them. No record here is a real person's.
+// <outdir> is .workspace/ux/<today>/shots, which git does not track. SECTIONS=pub,demo,onb,acc runs only some; THEME=light or dark sets the theme; INVOICING=billyou runs the operator's pages in Billyou mode; CHROME and CHROME_FLAGS as for check:app.
+// What is on sale is the catalog's, which this run starts with empty (the pricing screens show no amounts). No record here is a real person's.
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -38,14 +38,11 @@ const env = {
   SPINE_TRUST_ANCHORS_DIR: anchors, PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, SESSION_SECRET: 'ux-review-secret-ux-review-secret-1234', PORT: String(port), SPINE_PARSER: 'hybrid', SPINE_MULTIMODAL_ENABLED: 'true', SPINE_OCR: 'off',
   SPINE_EMBEDDINGS: 'vertex', SPINE_EMBEDDING_ENDPOINT: 'aiplatform.eu.example', SPINE_EMBEDDING_REGION: 'eu', SPINE_EMBEDDING_PROJECT: 'proj-1', SPINE_LLM_PROVIDER: 'vertex', SPINE_LLM_ENDPOINT: 'aiplatform.eu.example', SPINE_LLM_REGION: 'eu', SPINE_LLM_PROJECT: 'proj-1', SPINE_LLM_MODEL: 'gemini-test',
   SPINE_RELAY_URL: relayUrl, SPINE_RELAY_SECRET: RELAY_SECRET, SPINE_DOMAIN: `localhost:${front}`, SPINE_DEMO_UPLOADS: 'on',
-  // Billing as the branch runs it: Stripe (test mode, the sandbox's prices) through spine-billing, invoices by Spine's own e-Factura module on ANAF's test platform.
+  // Billing as the branch runs it: Stripe (test mode) through spine-billing, invoices by Spine's own e-Factura module on ANAF's test platform.
   // The ANAF application is invented (the seller is saved by seed-lists.mjs); nothing is signed in to ANAF and nothing is bought.
-  SPINE_BILLING: 'on', SPINE_BILLING_PROVIDER: 'stripe', STRIPE_WEBHOOK_SECRET: ['whsec', 'ux', 'review'].join('_'),
-  SPINE_STRIPE_PRICE_YEAR: 'price_1Uc8gEFMVsdHvrD5AjN1GbjV', SPINE_STRIPE_PRICE_MONTH: 'price_1Uc8gFFMVsdHvrD5bIDdTjJi', SPINE_STRIPE_PRICE_FOUNDING: 'price_1Uc8gGFMVsdHvrD5qBOUHZtJ',
-  SPINE_STRIPE_PRICE_ESSENTIAL_YEAR: 'price_1Uc8gHFMVsdHvrD5nw1UUExc', SPINE_STRIPE_PRICE_ESSENTIAL_MONTH: 'price_1Uc8gIFMVsdHvrD517DjA5lm',
-  SPINE_STRIPE_PRICE_FAMILY_YEAR: 'price_1Uc8gIFMVsdHvrD5zfMT5vZm', SPINE_STRIPE_PRICE_FAMILY_MONTH: 'price_1Uc8gJFMVsdHvrD5mS4mJLkV', SPINE_STRIPE_PRICE_TOPUP_PAGES: 'price_1Uc8gNFMVsdHvrD5aCq547Tq',
-  SPINE_INVOICING_PROVIDER: 'efactura', SPINE_EFACTURA_MODE: 'test', ANAF_CLIENT_ID: 'ux-review-client', ANAF_CLIENT_SECRET: ['ux', 'review', 'anaf'].join('-'),
-  SPINE_EFACTURA_REDIRECT_URI: 'https://spine.example/api/admin/efactura/callback', SPINE_EFACTURA_KEY: Buffer.alloc(32, 7).toString('base64'), SPINE_EFACTURA_SERIES: 'TST',
+  SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_WEBHOOK_SECRET: ['whsec', 'ux', 'review'].join('_'),
+  SPINE_INVOICING_PROVIDER: 'spine', SPINE_EFACTURA: 'on', SPINE_EFACTURA_MODE: 'test', ANAF_CLIENT_ID: 'ux-review-client', ANAF_CLIENT_SECRET: ['ux', 'review', 'anaf'].join('-'),
+  SPINE_EFACTURA_REDIRECT_URI: 'https://spine.example/api/admin/efactura/callback', SPINE_EFACTURA_KEY: Buffer.alloc(32, 7).toString('base64'), SPINE_INVOICING_SERIES: 'TST',
   SPINE_OPERATOR_CONTACT: 'contact@example.com',
   SPINE_REGISTRATION: 'approval', SPINE_ADMIN_EMAILS: 'owner@example.com',
 };
@@ -53,12 +50,11 @@ const env = {
   const dotenv = Object.fromEntries(fs.readFileSync(path.join(root, '.env'), 'utf8').split('\n').map(l => l.match(/^([A-Z0-9_]+)=(.*)$/)).filter(Boolean).map(m => [m[1], m[2].replace(/^"(.*)"$/, '$1')]));
   // The Stripe sandbox key only (rk_test_/sk_test_): never a live one.
   if (/^(rk|sk)_test_/.test(dotenv.STRIPE_SECRET_KEY ?? '')) env.STRIPE_SECRET_KEY = dotenv.STRIPE_SECRET_KEY; else throw new Error('no Stripe test key in .env');
-  for (const [k, v] of Object.entries({ ...dotenv, ...process.env })) if (k.startsWith('SPINE_STRIPE_PRICE_') && v) env[k] = v;
-}
-// INVOICING=billyou shows the operator's pages with a service issuing the invoices instead of Spine's own e-Factura link. Nothing calls the service (the pages only list what was made), so the key and the series are invented.
+  }
+// INVOICING=billyou shows the operator's pages with a service issuing the invoices instead of Spine's own numbering. Nothing calls the service (the pages only list what was made), so the key and the series are invented.
 if (process.env.INVOICING === 'billyou') {
-  for (const k of ['SPINE_EFACTURA_MODE', 'ANAF_CLIENT_ID', 'ANAF_CLIENT_SECRET', 'SPINE_EFACTURA_REDIRECT_URI', 'SPINE_EFACTURA_KEY', 'SPINE_EFACTURA_SERIES']) delete env[k];
-  Object.assign(env, { SPINE_INVOICING_PROVIDER: 'billyou', BILLYOU_API_KEY: ['bk', 'ux', 'review'].join('_'), BILLYOU_SERIES_ID: '1', SPINE_INVOICING_EFACTURA: 'on', SPINE_INVOICING_MAIL: 'off' });
+  for (const k of ['SPINE_EFACTURA_MODE', 'ANAF_CLIENT_ID', 'ANAF_CLIENT_SECRET', 'SPINE_EFACTURA_REDIRECT_URI', 'SPINE_EFACTURA_KEY', 'SPINE_INVOICING_SERIES']) delete env[k];
+  Object.assign(env, { SPINE_INVOICING_PROVIDER: 'billyou', BILLYOU_API_KEY: ['bk', 'ux', 'review'].join('_'), BILLYOU_SERIES_ID: '1', SPINE_EFACTURA: 'on', SPINE_INVOICING_MAIL: 'off' });
 }
 const cli = (...args) => execFileSync('node', ['dist/cli.js', ...args], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
 const password = cli('create-user', 'owner@example.com').match(/password \(shown once\): (\S+)/)[1];
@@ -73,7 +69,8 @@ http.createServer((req, res) => {
   req.pipe(up);
 }).listen(front);
 const server = spawn('node', ['dist/index.js'], { cwd: path.join(root, 'server'), env, stdio: ['ignore', fs.openSync(path.join(out, 'server.log'), 'w'), fs.openSync(path.join(out, 'server.log'), 'a')] });
-await new Promise(r => setTimeout(r, 3000));
+// The server looks at the seeded subscriptions whose period has ended before it listens (some thirty calls to the provider): wait for it to answer, not for a fixed time.
+for (let w = 0; ; w += 250) { if (w > 90000) throw new Error('the server did not start'); try { await fetch(`http://127.0.0.1:${port}/api/config`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 const base = `http://localhost:${front}`;
 
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: (process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean), defaultViewport: null });
@@ -102,6 +99,7 @@ function helpers(p) {
 async function newPage(ctx, vp, lang = 'en') {
   const p = await ctx.newPage();
   await p.setViewport(vp);
+  if (process.env.THEME) await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: process.env.THEME }]); // light or dark; without it, the machine's own
   p.on('pageerror', e => errors.push(`${p.url()} pageerror: ${e.message}`));
   p.on('console', m => { if (m.type() === 'error' && !/favicon/.test(m.text())) errors.push(`${p.url()} console: ${m.text().slice(0, 200)}`); });
   p.on('dialog', d => void d.accept());
@@ -145,6 +143,7 @@ try {
     await wait(3500);
     await h.shot(`demo-${tag}-document`);
     for (const r of ['/review', '/episodes', '/trends', '/doctors', '/library', '/search', '/upload']) { await h.go(r); await wait(1500); await h.shot(`demo-${tag}-${r.slice(1)}`); }
+    await h.go('/trends'); await wait(1000); await p.evaluate(() => [...document.querySelectorAll('a,button')].find(a => /^TSH/.test(a.innerText.trim()))?.click()); await wait(2500); await h.shot(`demo-${tag}-trend`);
     await h.go('/doctors'); await p.evaluate(() => [...document.querySelectorAll('a')].find(a => a.getAttribute('href')?.startsWith('/doctors/'))?.click()); await wait(2000); await h.shot(`demo-${tag}-doctor`);
     await h.go('/search'); await p.type('input', 'tiroid'); await p.keyboard.press('Enter'); await wait(3000); await h.shot(`demo-${tag}-search-results`);
     await h.go('/'); await wait(1000);
@@ -155,7 +154,7 @@ try {
     await ctx.close();
   }
 
-  // 3. A fresh account: consent, master password, recovery kit, empty timeline
+  // 3. A fresh account: consent, password, recovery kit, empty timeline
   if (SECTIONS.has('onb')) {
     const ctx = await browser.createBrowserContext();
     const p = await newPage(ctx, DESKTOP);
@@ -182,6 +181,14 @@ try {
   const actx = SECTIONS.has('acc') ? await browser.createBrowserContext() : null;
   const p = actx ? await newPage(actx, DESKTOP, 'en') : null;
   const h = p ? helpers(p) : null;
+  /** /admin at desktop and phone width; with ADMIN_ONLY=1 the only shots after the owner's sign-in. */
+  const adminShots = async () => {
+    for (const r of ['/admin', '/admin/subscriptions', '/admin/products', '/admin/invoices', '/admin/accounts', '/admin/ai', '/admin/settings']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7)}`); }
+    // The VAT switch ticked: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
+    await h.go('/admin/invoices'); await wait(2000);
+    await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('The company is registered for VAT'))?.querySelector('input')?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
+    await p.setViewport(PHONE); for (const r of ['/admin', '/admin/accounts']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7)}`); } await p.setViewport(DESKTOP);
+  };
   if (SECTIONS.has('acc')) for (const [tag, vp, lang] of [['d', DESKTOP, 'en'], ['m', PHONE, 'en'], ['ro', DESKTOP, 'ro']]) {
     if (tag === 'd') {
       await p.goto(base + '/login', { waitUntil: 'networkidle0' });
@@ -193,9 +200,9 @@ try {
       await h.waitFor('Protect your records');
       const pw = await p.$$('input[type=password]'); await pw[0].type(MASTER); await pw[1].type(MASTER); await h.press('Continue');
       await h.waitFor('recovery kit'); await (await p.$('input[type=checkbox]')).click(); await h.press('Continue');
-      await h.waitFor('Explore with sample records', 30000);
-      await h.press('Explore with sample records');
-      await h.waitFor('Cardiology', 180000); await wait(5000);
+      // An account no longer takes the sample records in (b50da31): its screens are shot empty.
+      await h.waitFor('Timeline', 30000); await wait(3000);
+      if (process.env.ADMIN_ONLY) { await adminShots(); break; }
     } else {
       await p.setViewport(vp);
       await p.evaluate(l => localStorage.setItem('spine.lang', l), lang);
@@ -222,27 +229,38 @@ try {
       // The profile page, empty and then written: the name and birth date are the person's own, the health lists feed the card and a share link.
       await h.go('/emergency'); await wait(2500);
       await h.shot('acc-d-profile-empty');
-      await p.type('input[autocomplete="name"]', 'Ana Exemplu');
-      await p.type('input[inputmode="numeric"]', '1990-04-02');
-      const areas = await p.$$('textarea');
-      await areas[0].type('Penicillin'); await areas[1].type('Levothyroxine 50 µg'); await areas[2].type('Hypothyroidism');
-      await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save the profile')?.click()); await wait(3500);
-      await h.shot('acc-d-profile-saved');
+      // The form has changed since this was written: a field that is not found is said and the run goes on to the other screens.
+      try {
+        await p.type('input[autocomplete="name"]', 'Ana Exemplu');
+        await p.type('input[inputmode="numeric"]', '1990-04-02');
+        const areas = await p.$$('textarea');
+        await areas[0].type('Penicillin'); await areas[1].type('Levothyroxine 50 µg'); await areas[2].type('Hypothyroidism');
+        await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save the profile')?.click()); await wait(3500);
+        await h.shot('acc-d-profile-saved');
+      } catch (e) { log('the profile was not written:', e.message); errors.push(`profile form: ${e.message}`); }
     }
     for (const r of routes) { await h.go(r); await wait(2500); await h.shot(`acc-${tag}-${r.slice(1).replace(/\//g, '-')}`); }
     if (tag === 'd') {
       // a share link made
       await h.go('/share'); await wait(1500);
-      await p.evaluate(() => [...document.querySelectorAll('[role=combobox]')][0]?.click()); await wait(500); await h.shot('acc-d-share-scope-open', '', false); await p.keyboard.press('Escape');
+      await h.go('/share-links/new'); await wait(1500); await h.shot('acc-d-share-step-what', '', false);
       try {
-        await p.type('input[placeholder^="e.g."]', 'Dr. Example — thyroid, for a new endocrinologist');
-        await (await p.waitForFunction(() => [...document.querySelectorAll('[role=combobox]')].find(i => i.getAttribute('aria-label') === 'What to share' && i.offsetParent))).asElement().evaluate(e => { if (e.getAttribute('aria-expanded') !== 'true') e.click(); }); await wait(500);
-        await h.shot('acc-d-share-scope-options', '', false);
-        await (await p.waitForFunction(() => [...document.querySelectorAll('[role=listbox] [role=option]')].find(e => e.innerText.trim() === 'All history'))).asElement().evaluate(e => e.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))); await wait(400);
-        await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('Include my health summary'))?.querySelector('input')?.click()); await wait(400);
+        await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.innerText.trim().startsWith('Everything'))?.querySelector('input')?.click()); await wait(400);
+        await h.shot('acc-d-share-step-what-chosen', '', false);
+        await h.press('Next: who reads it'); await wait(500);
+        await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('Add what I take and have now'))?.querySelector('input')?.click()); await wait(400);
+        await h.shot('acc-d-share-step-who');
+        await h.press('Next: how careful'); await wait(500);
         await h.shot('acc-d-share-filled');
-        await h.press('Create link'); await h.waitFor('Link created', 40000); await wait(1500); await h.shot('acc-d-share-created');
-        const link = await p.evaluate(() => [...document.querySelectorAll('input,a,code')].map(e => e.value ?? e.getAttribute('href') ?? e.innerText).find(v => /\/share\/[^/]+#/.test(v ?? '')));
+        await h.press('Create link'); await h.waitFor('Copy the address', 40000); await wait(1500); await h.shot('acc-d-share-created');
+        // The address is copied from the new link's row, as a person copies it; the clipboard is caught on the page.
+        const link = await p.evaluate(async () => {
+          let copied = '';
+          Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { copied = t; } } });
+          [...document.querySelectorAll('.border-l-4 button')].find(b => b.innerText.trim() === 'Copy the address')?.click();
+          for (let i = 0; i < 20 && !copied; i++) await new Promise(r => setTimeout(r, 100));
+          return copied;
+        });
         log('share link', link ? 'found' : 'not found');
         if (link) {
           const url = link.startsWith('http') ? link : base + link;
@@ -264,14 +282,10 @@ try {
         await h.go('/share'); await wait(2000); await h.shot('acc-d-share-list');
       } catch (e) { log('share flow failed', e.message); }
       await h.go('/review'); await p.evaluate(() => [...document.querySelectorAll('a')].find(a => a.getAttribute('href')?.startsWith('/documents/') || a.getAttribute('href')?.startsWith('/uploads/'))?.click()); await wait(2500); await h.shot('acc-d-review-item');
-      for (const r of ['/admin', '/admin/subscriptions', '/admin/products', '/admin/invoices', '/admin/accounts', '/admin/settings']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7)}`); }
-      // The VAT switch ticked: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
-      await h.go('/admin/invoices'); await wait(2000);
-      await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('The company is registered for VAT'))?.querySelector('input')?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
-      await p.setViewport(PHONE); for (const r of ['/admin', '/admin/accounts']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7)}`); } await p.setViewport(DESKTOP);
+      await adminShots();
       await h.go('/episodes'); await p.evaluate(() => [...document.querySelectorAll('a,button')].find(a => /episode/i.test(a.getAttribute('href') ?? ''))?.click()); await wait(1500);
       await h.go('/'); await wait(1000);
-      // A touch viewport reloads the page (Puppeteer), which locks the records again: open them with the master password before asking.
+      // A touch viewport reloads the page (Puppeteer), which locks the records again: open them with the password before asking.
       if (await p.$('input[type=password]')) { await p.type('input[type=password]', MASTER); await p.evaluate(() => document.querySelector('form button[type=submit]')?.click()); await wait(8000); }
       await p.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? '').startsWith('Ask your records')); b?.click(); }); await wait(1500); await h.shot('acc-d-chat', '', false);
       // The greeting stands while the person has no upload of their own; a help topic puts it away, and a new conversation then offers the questions drawn from the records.

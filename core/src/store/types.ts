@@ -8,6 +8,7 @@ import type {
   Measurement,
   MeasurementFlag,
   Page,
+  ReadFailure,
   ShareLink,
   SourceFile,
   UnstructuredElement,
@@ -36,7 +37,7 @@ import type {
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Nine exceptions to the user-scoping rule, each named here so that a tenth
+ * Ten exceptions to the user-scoping rule, each named here so that an eleventh
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from
@@ -59,6 +60,9 @@ import type {
  *     all accounts. Nothing here answers more than a plan.
  *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
+ * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `close`, `reopen`, `counts`, `prune`) — the operator's side
+ *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
+ *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -83,6 +87,8 @@ export interface AccountsStore {
   delegations: DelegationRepository;
   family: FamilyRepository;
   reminderDates: ReminderDateRepository;
+  staff: StaffRepository;
+  support: SupportRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial
@@ -109,8 +115,12 @@ export interface SliceOptions {
   includeText: boolean;
   includeScans: boolean;
   link: { id: string; label: string | null; createdAt: string; expiresAt: string; language: string | null; allowChat: boolean;
+    /** The reader may download a document's pages as a PDF (T-68). */
+    allowDownload?: boolean;
     /** What the owner tells the doctor (`share-overview.ts`): required, so a copy made without it cannot be written by mistake (the doctor would see no name and no note). */
-    overview: string | null };
+    overview: string | null;
+    /** The patient's own texts in it (`overviewTexts`), whose kept translations the copy carries (T-65). */
+    overviewTexts?: string[] };
   /** Where a page's image is in the share's own file system (when scans are included). */
   imagePathOf: (pageId: string, from: string) => string;
   /**
@@ -175,7 +185,14 @@ export interface UserRecord {
   email_second_factor: number;
   /** The language the account's mail and screens start in (one of `SUPPORTED_LANGUAGES`), or null until one is chosen or taken from the browser at sign-up. */
   language: string | null;
+  /** The IANA time zone the account's browser reports, so a mail can say a time in it; null until a signed-in page has told it. */
+  time_zone?: string | null;
+  /** The account holder's own name: the one person in the records marked as them ("Me"), sent by the app when it is saved; null until then. Shown to those the account
+   *  invites and shares a plan with, in its mail and to the operator, in place of an address. Never another person's name. */
+  display_name?: string | null;
   created_at: string;
+  /** When the administrator approved an account that had to wait (`SPINE_REGISTRATION=approval`); null for every other account. The trial is counted from it. */
+  approved_at?: string | null;
   health_consent_at: string | null;
   health_consent_version: string | null;
   terms_accepted_at: string | null;
@@ -254,6 +271,10 @@ export interface UserRepository {
   setEmailSecondFactor(id: string, on: boolean): Promise<void>;
   /** The account's language (the caller has checked it is a supported one); null clears it. */
   setLanguage(id: string, language: string | null): Promise<void>;
+  /** The time zone a mail writes times in (an IANA name, checked by the route), or null. */
+  setTimeZone(id: string, timeZone: string | null): Promise<void>;
+  /** The account holder's own name, the person in the records marked as them, as the app sends it (checked by the route), or null. */
+  setDisplayName(id: string, name: string | null): Promise<void>;
   createToken(token: NewUserToken): Promise<void>;
   /**
    * Spends a token and returns whose it was, or null if it is unknown, the wrong
@@ -399,6 +420,13 @@ export interface PageRepository {
    * with it, and it remembers how far it has turned. False if it is not the user's.
    */
   rotate(userId: string, pageId: string, turn: Turn, size: { width: number; height: number }): Promise<boolean>;
+  /**
+   * A page whose stored size was not its picture's gets the true one (`ingestion/page-size-repair.ts`; the caller's transaction), and
+   * what was placed by the wrong one is placed again: the text layer's boxes, which were scaled to it, are scaled to the true one, and a
+   * box of a field or a result that was placed against it from OCR's boxes (the picture's own pixels) is the fraction of the true one.
+   * False if it is not the user's.
+   */
+  remeasure(userId: string, pageId: string, size: { width: number; height: number }): Promise<boolean>;
   /** A page read again: its text, where it is, and how it was read. False if it is not the user's. */
   updateReading(
     userId: string,
@@ -420,11 +448,13 @@ export interface NewPage {
   isContinuation: boolean | null;
   continuationConfidence: number | null;
   continuationReasoning: string | null;
+  /** How far its picture is turned already (a page restored from an export); 0 unless said. */
+  rotation?: number;
 }
 
 export type PageSummary = Pick<
   Page,
-  'id' | 'page_number' | 'source_page' | 'raw_text' | 'is_continuation' | 'image_width' | 'image_height' | 'extraction_source' | 'hidden' | 'rotation'
+  'id' | 'page_number' | 'source_page' | 'raw_text' | 'is_continuation' | 'continuation_confidence' | 'image_width' | 'image_height' | 'extraction_source' | 'hidden' | 'rotation'
 >;
 export type PageWithoutPath = Omit<Page, 'image_path'>;
 
@@ -437,6 +467,8 @@ export interface GroundingContext {
 export interface DocumentFilter {
   /** Full-text query. Must stay owner-aware when FTS does (M-2). */
   q?: string;
+  /** With `q`: the language the screens are in, whose kept translations are searched beside the paper's own words; none, only the paper's. */
+  qLanguage?: string;
   tag?: string;
   docType?: string;
   /** The facility (the document's provider), a part of its name. */
@@ -488,7 +520,7 @@ export interface DocumentRepository {
    * and provider. Documents set aside are left out. For "related documents"; meaning is added by `similarity/`.
    */
   relatedSignals(userId: string, documentId: string): Promise<RelatedSignal[]>;
-  /** The headline columns (title, doc_date, provider, doc_type, ai_summary) the owner has set: a new reading leaves them alone. */
+  /** The headline columns (title, doc_date, provider, doc_type, ai_summary) the owner has set, and `tags` or `doctors` where the owner changed the document's tags or doctors: a new reading leaves them alone. */
   editedColumns(userId: string, id: string): Promise<string[]>;
   setEditedColumns(userId: string, id: string, columns: string[]): Promise<void>;
   /** Each provider name used on the user's documents, with how many documents. */
@@ -527,7 +559,10 @@ export interface DocumentPatch {
   user_notes?: string | null;
   reviewed?: boolean;
   language?: string | null;
+  /** Setting it (a document whose pages changed, or that is to be read again) clears `read_failure` unless the patch names that too. */
   needs_reading?: boolean;
+  /** Why it could not be read; null once it is read, or is to be read again. */
+  read_failure?: ReadFailure | null;
 }
 
 export interface ExtractedFieldRepository {
@@ -591,6 +626,8 @@ export interface NewMeasurement {
   confidence: number | null;
   /** Added or changed by the owner: reading the document again keeps it. */
   ownerEdited?: boolean;
+  /** The test it was read as, when a remembered join filed it under another (`resolveCanonical`): what "Separate" takes it back to. */
+  mergedFrom?: string | null;
 }
 
 /** What the owner can correct on a measurement. */
@@ -676,7 +713,11 @@ export interface MeasurementRepository {
   renameTest(userId: string, from: string, to: string): Promise<'ok' | 'merged' | 'same' | 'not_found' | 'invalid'>;
   /** Removes every value of a test and what remembers its old names. How many values went. */
   removeTest(userId: string, canonical: string): Promise<number>;
-  /** Every test this user has a value for. */
+  /** The tests joined into this one, each with how many of its values came from it and the name they carry most: what "Separate" offers. */
+  joinedInto(userId: string, canonical: string): Promise<Array<{ canonical: string; name: string; count: number }>>;
+  /** Takes a join back: the values that came from `part` are filed under it again, and later documents that use it are no longer filed here. */
+  separate(userId: string, canonical: string, part: string): Promise<number>;
+  /** Every test this user has a value for, named by the name most of its values carry. */
   names(userId: string): Promise<MeasurementName[]>;
   /** Every value of one test, oldest first. */
   series(userId: string, canonical: string): Promise<MeasurementPoint[]>;
@@ -741,8 +782,11 @@ export interface DoctorRepository {
   update(userId: string, id: string, change: { name?: string; specialty?: string | null; clinic?: string | null; licenseCode?: string | null }): Promise<'ok' | 'not_found' | 'code_taken'>;
   /** Two entries for one person become one. False if either is not the user's, or they are the same. */
   merge(userId: string, fromId: string, intoId: string): Promise<boolean>;
-  /** Only a doctor no document names. */
-  remove(userId: string, id: string): Promise<boolean>;
+  /**
+   * Only a doctor no document names, unless `evenIfNamed`: then the entry is taken off every document that names it and deleted, in one
+   * transaction (a role read as a name, "de familie", is not a doctor). False if it is not the user's.
+   */
+  remove(userId: string, id: string, options?: { evenIfNamed?: boolean }): Promise<boolean>;
 }
 
 /** What the owner answered when asked whether two entries are the same. Kept so the question is not asked again. */
@@ -767,14 +811,23 @@ export interface SessionRecord {
 /** An offer to let a new device in, as the signed-in side sees it. Never the sealed key. */
 /**
  * Who invited an account, kept only until the account first buys a plan (the inviter is then rewarded, `server/src/plans/invitations.ts`) or the link is too old.
- * The row is the invitee's (`user_id`); the inviter has no list of the people they invited, and is told nothing of who bought. Deleting either account deletes the row.
+ * The row is the invitee's (`user_id`); the inviter has no list of the people they invited, and is told nothing of who bought, only the day a reward of theirs arrives (`awaitedBy`). Deleting either account deletes the row.
  */
 export interface InvitationRepository {
   /** Notes that `inviterId` invited the account, once: false where the account already has a row. */
   record(userId: string, inviterId: string, at: string): Promise<boolean>;
-  /** The account's inviter, if it has one made at `notBefore` or later, and forgets it: only one call gets the answer. */
+  /** The account's inviter, if it has one made at `notBefore` or later (or one it has bought by), and forgets it: only one call gets the answer. */
   take(userId: string, notBefore: string): Promise<string | null>;
-  /** Forgets every link made before `before`; answers how many. */
+  /** Notes when the account first bought a plan, if its link was made at `notBefore` or later and no purchase is noted yet: the reward waits for the withdrawal window. */
+  markBought(userId: string, at: string, notBefore: string): Promise<boolean>;
+  /** The accounts whose purchase was noted at `before` or earlier: their inviters' rewards are due (the whole instance, for the hourly work). */
+  due(before: string): Promise<string[]>;
+  /**
+   * The accounts the acting account invited whose reward still waits, with when each first bought a plan, oldest first: what lets the server tell it that pages
+   * are on their way and when. The server tells the inviter the days, never who.
+   */
+  awaitedBy(userId: string): Promise<Array<{ buyerId: string; boughtAt: string }>>;
+  /** Forgets every link made before `before` that nobody bought by; answers how many. */
   sweep(before: string): Promise<number>;
 }
 
@@ -904,6 +957,11 @@ export interface SubscriptionRecord {
   /** The subscription will end at `current_period_end` rather than renew. */
   cancel_scheduled: boolean;
   updated_at: string;
+  /**
+   * When this subscription was bought: the store writes it when the provider's subscription id first appears or changes, and keeps it through renewals and changes of plan.
+   * The fourteen days to withdraw are counted from it. Null on a row made before it was kept. What `put` is given is used only when the id is new (else the time of the row), and never replaces the day of a subscription already held.
+   */
+  started_at?: string | null;
 }
 
 /**
@@ -912,7 +970,7 @@ export interface SubscriptionRecord {
  * profiles they hold (the number, which it already sees as the kind of each sealed object), and an organizer is told nothing of what a
  * member keeps. Every method names the acting account first: the organizer for what is the plan's, the member for what is their own.
  */
-export interface FamilyMember { id: string; email: string; joined_at: string }
+export interface FamilyMember { id: string; email: string; /** The member's own name (`users.display_name`), where they have one. */ name: string | null; joined_at: string }
 export interface FamilyInvite { id: string; created_at: string; expires_at: string }
 /** Why an invitation could not be accepted. `invalid` covers a wrong, spent or expired code and an invitation from oneself. */
 export type SeatRefusal = 'invalid' | 'already_member' | 'is_organizer' | 'cooldown' | 'full';
@@ -954,6 +1012,143 @@ export interface ReminderDateRepository {
    */
   replace(userId: string, profileId: string, items: Array<{ id: string; dueOn: string }>, max: number): Promise<'ok' | 'too_many'>;
   count(userId: string): Promise<number>;
+}
+
+/** How far a person may go in a job: not at all, read, or read and change. */
+export type JobLevel = 'off' | 'look' | 'change';
+export type NoticeMode = 'each' | 'hourly' | 'morning';
+
+/** One person's jobs on the operator's side, and their notice hours (`server/src/staff/`). The administrator is named in the settings, not here. */
+export interface StaffRecord {
+  user_id: string;
+  support: boolean;
+  billing: JobLevel;
+  marketing: JobLevel;
+  given_by: string | null;
+  given_at: string;
+  /** Seven characters, Monday first, `1` for a day the person answers. */
+  notice_days: string;
+  /** Minutes after midnight in the person's own time zone. */
+  notice_from: number;
+  notice_to: number;
+  notice_mode: NoticeMode;
+  /** The languages this person reads, besides the one their screens are in, comma separated: a support message in one of them is not translated for them. */
+  read_languages: string;
+  /** The person's local day the morning mail was claimed for, and when the last daytime mail was. */
+  morning_on: string | null;
+  last_notice_at: string | null;
+}
+
+/** A line of the operator's log: who did what to whom, when. Never what a request said. */
+export interface OperatorLogRecord {
+  id: number;
+  at: string;
+  /** Who did it (an administrator, or the person themselves); null for the service. */
+  actor_id: string | null;
+  subject_id: string | null;
+  kind: string;
+  /** A small JSON object of times and names of jobs; never a word of a request. */
+  detail: string | null;
+}
+
+/** The desk's key pair: the public half, and who made it. Its private half is with each holder, sealed. */
+export interface SupportKeyRecord { id: string; public_key: string; made_by: string; made_at: string; retired_at: string | null }
+/**
+ * A person who answers and the support key, as they hold it: `sealed` under their own account key once they have opened it, or `boxed` from the one who
+ * gave it until then (an authenticated box from the giver's key pair to theirs).
+ */
+export interface SupportHolderRecord { key_id: string; user_id: string; sealed: string | null; boxed: string | null; given_by: string | null; given_at: string }
+
+export interface StaffRepository {
+  get(userId: string): Promise<StaffRecord | null>;
+  list(): Promise<StaffRecord[]>;
+  /** Gives or changes a person's jobs, keeping their notice hours. */
+  put(userId: string, jobs: { support: boolean; billing: JobLevel; marketing: JobLevel }, by: string, at: string): Promise<void>;
+  remove(userId: string): Promise<void>;
+  /** A person's notice hours; makes a row with no job for one who has none (the administrator). */
+  setNotices(userId: string, n: { days: string; from: number; to: number; mode: NoticeMode; languages?: string }, at: string): Promise<void>;
+  /** True once for a person and a local day: the morning mail is theirs to send. */
+  claimMorning(userId: string, day: string): Promise<boolean>;
+  /** True if no daytime mail was sent to the person since `notBefore`, and then `at` is the last one. */
+  claimNotice(userId: string, at: string, notBefore: string): Promise<boolean>;
+  log(entry: Omit<OperatorLogRecord, 'id'>): Promise<void>;
+  logPage(limit: number, offset?: number): Promise<OperatorLogRecord[]>;
+  logCount(): Promise<number>;
+  pruneLog(before: string): Promise<number>;
+  /** The support key new requests are sealed to, if one has been made. */
+  supportKey(): Promise<SupportKeyRecord | null>;
+  supportKeys(): Promise<SupportKeyRecord[]>;
+  /** Makes the first key, or a new one in place of the current, which is retired (still held, for the requests sealed to it). False if `replacing` is not the current one. */
+  makeSupportKey(key: Omit<SupportKeyRecord, 'retired_at'>, replacing: string | null): Promise<boolean>;
+  holders(keyId: string): Promise<SupportHolderRecord[]>;
+  heldBy(userId: string): Promise<SupportHolderRecord[]>;
+  putHolder(h: SupportHolderRecord): Promise<void>;
+  removeHolder(userId: string): Promise<void>;
+}
+
+export type SupportState = 'waiting' | 'answered' | 'closed';
+export type SupportAuthor = 'person' | 'support';
+export type SupportKind = 'text' | 'records_ask' | 'records_grant' | 'records_stop' | 'records_open';
+
+/** One request for help, as the server keeps it: who, which key, the times and its state; everything said in it is sealed (`web/src/crypto/support.ts`). */
+export interface SupportRequestRecord {
+  id: string;
+  user_id: string;
+  key_id: string;
+  /** The request's key sealed under the person's account key, and wrapped to the support key. */
+  wrapped_user: string;
+  wrapped_support: string;
+  /** What came with it (the page, the device, the help texts shown), sealed under the request's key. */
+  context: string;
+  state: SupportState;
+  opened_at: string;
+  last_at: string;
+  last_from: SupportAuthor;
+  answered_by: string | null;
+  closed_at: string | null;
+  closed_by: string | null;
+  person_seen_at: string | null;
+  /** Records opened to the one who asked (T-174): a small JSON of who, the share's id and until when; null when there is none. */
+  access: string | null;
+}
+
+export interface SupportMessageRecord {
+  request_id: string;
+  user_id: string;
+  seq: number;
+  author: SupportAuthor;
+  /** Who of the people who answer wrote it; null for the person. */
+  author_id: string | null;
+  kind: SupportKind;
+  body: string;
+  at: string;
+}
+
+export interface SupportRepository {
+  /** Opens a request with its first message; refused while the account has one that is not closed. */
+  open(userId: string, request: Omit<SupportRequestRecord, 'user_id' | 'state' | 'last_at' | 'last_from' | 'answered_by' | 'closed_at' | 'closed_by' | 'person_seen_at' | 'access'>, body: string): Promise<'ok' | 'open_exists'>;
+  ofUser(userId: string): Promise<SupportRequestRecord[]>;
+  get(userId: string, id: string): Promise<SupportRequestRecord | null>;
+  messages(userId: string, id: string): Promise<SupportMessageRecord[]>;
+  /** The person writes: the request waits for an answer again, a closed one opens. Null if there is no such request. */
+  addFromPerson(userId: string, id: string, kind: SupportKind, body: string, at: string): Promise<number | null>;
+  seen(userId: string, id: string, at: string): Promise<void>;
+  /** Removes a request, its messages and its keys; what it was, or null. */
+  remove(userId: string, id: string): Promise<SupportRequestRecord | null>;
+  setAccess(userId: string, id: string, access: string | null): Promise<void>;
+  /** The desk: one request, any account's. */
+  request(id: string): Promise<SupportRequestRecord | null>;
+  /** The desk: requests by state, the oldest waiting first, the latest answered first. */
+  deskList(state: SupportState, limit: number, offset?: number): Promise<SupportRequestRecord[]>;
+  /** The desk: every request of one account, oldest first, with its messages. */
+  deskOf(userId: string): Promise<Array<SupportRequestRecord & { messages: SupportMessageRecord[] }>>;
+  /** Someone who answers writes; the request is answered (or stays as it is for a message of another kind). */
+  addFromSupport(id: string, authorId: string, kind: SupportKind, body: string, at: string): Promise<number | null>;
+  close(id: string, by: string, at: string): Promise<boolean>;
+  reopen(id: string, at: string): Promise<boolean>;
+  counts(): Promise<{ waiting: number; answered: number; oldest_waiting_at: string | null }>;
+  /** Removes the requests closed before `before`; how many. */
+  prune(before: string): Promise<number>;
 }
 
 export interface BillingRepository {
@@ -1094,6 +1289,8 @@ export interface QueuedInvoice {
   resume: 'pending' | 'issued' | null;
   /** What the invoice counts for in the EU consumer threshold, in minor units of EUR (negative for a storno); null where it counts for nothing. */
   eu_minor: number | null;
+  /** For a storno of part of a payment: what it reverses, in minor units of the payment's currency, tax included; null for a whole invoice. */
+  refund_minor: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -1112,7 +1309,7 @@ export interface WithdrawalRecord {
   note: string | null;
 }
 
-export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor'>>;
+export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor'>>;
 
 /**
  * Letting another account see (and, for a guardian, write to) one profile of the owner's vault (FR-PRF-02, SECURITY.md **M-49**). The
@@ -1146,13 +1343,16 @@ export interface DelegationRecord {
   owner_blob: string | null;
   delegate_pin: string | null;
   owner_pin: string | null;
+  /** The names the invitation carried, sealed under its key (the owner's devices open it with `owner_blob`): who the owner let in, by the name they gave. */
+  note: string | null;
 }
 
-export interface DelegationInvite { id: string; profile_id: string; role: DelegationRole; expires_at: string }
+/** A waiting invitation, with what lets the owner's devices read the names it carries (`owner_blob` opens `note`). */
+export interface DelegationInvite { id: string; profile_id: string; role: DelegationRole; expires_at: string; owner_blob: string | null; note: string | null }
 
 export interface DelegationRepository {
   /** The owner's: leaves an invitation for a profile. `proofHash` is what the claimant must show the hash of. */
-  invite(ownerId: string, invite: { id: string; profileId: string; role: DelegationRole; wrapped: string; proofHash: string; ownerBlob?: string | null; now: string; expiresAt: string }): Promise<void>;
+  invite(ownerId: string, invite: { id: string; profileId: string; role: DelegationRole; wrapped: string; proofHash: string; ownerBlob?: string | null; note?: string | null; now: string; expiresAt: string }): Promise<void>;
   invites(ownerId: string, now: string): Promise<DelegationInvite[]>;
   cancelInvite(ownerId: string, id: string): Promise<boolean>;
   /**
@@ -1161,7 +1361,12 @@ export interface DelegationRepository {
    */
   claim(delegateId: string, id: string, proofHash: string, now: string, grantId: string): Promise<{ grant: DelegationRecord; wrapped: string } | null>;
   /** The delegate's, before claiming: who an invitation is from and what it lets them do, under the same conditions as `claim`; it changes nothing. */
-  peek(delegateId: string, id: string, proofHash: string, now: string): Promise<{ owner_user_id: string; role: DelegationRole; expires_at: string } | null>;
+  peek(delegateId: string, id: string, proofHash: string, now: string): Promise<{ owner_user_id: string; role: DelegationRole; expires_at: string; note: string | null } | null>;
+  /**
+   * Whoever holds the code, signed in or not, before anything else: what the invitation allows, until when, and its note (the names, sealed under
+   * a key only the code makes; the server cannot read it). Null if the code is wrong, used or ended. Changes nothing.
+   */
+  peekNote(id: string, proofHash: string, now: string): Promise<{ role: DelegationRole; expires_at: string; note: string | null } | null>;
   /**
    * The delegate completes a pending grant with the profile key sealed to their own key, and, from a device that binds keys through the code,
    * the hello and the pin of the owner's key; false if it is not theirs or not pending. A bound grant starts `paused`: the owner confirms the
@@ -1267,6 +1472,13 @@ export interface UsageRepository {
   aiUsedMany(userId: string, periods: string[]): Promise<number>;
   /** Whether the account has already been counted for this random id (a chat question), without counting it. */
   seen(userId: string, key: string): Promise<boolean>;
+  /**
+   * Claims a piece of the account's work (a waiting upload, by its id) for one of its devices until `until`: granted when nobody holds it, the holder's
+   * claim ran out (`until` before `now`), or the device already holds it (a renewal). Atomic. Answers whether `device` holds it now.
+   */
+  claimWork(userId: string, workId: string, device: string, until: string, now: string): Promise<boolean>;
+  /** Lets go of a claim the device holds; one another device holds is left alone. Claims that ran out a day ago are forgotten. */
+  releaseWork(userId: string, workId: string, device: string, now: string): Promise<void>;
   /** Notes the id at `at` and answers whether it is new (true) or was there already; ids older than two days are forgotten. Atomic. */
   see(userId: string, key: string, at: string): Promise<boolean>;
 }
@@ -1351,6 +1563,7 @@ export interface ShareLinkPatch {
   includeScans?: boolean;
   requireApproval?: boolean;
   allowChat?: boolean;
+  allowDownload?: boolean;
   language?: string | null;
   scope?: ShareLink['scope'];
   scopeValue?: string | null;
@@ -1421,6 +1634,8 @@ export interface NewShareLink {
   language: string | null;
   requireApproval: boolean;
   allowChat: boolean;
+  /** The reader may download a document's pages as a PDF (only with scans; T-68). */
+  allowDownload?: boolean;
   overview?: string | null;
 }
 
@@ -1437,6 +1652,8 @@ export interface ResolvedShareLink {
   language: string | null;
   requireApproval: boolean;
   allowChat: boolean;
+  /** The reader may download a document's pages as a PDF (T-68). */
+  allowDownload?: boolean;
   /** When the link was made, for the page the recipient opens. */
   createdAt?: string;
   /** What the owner tells the doctor (`share-overview.ts`), as stored. */
@@ -1445,7 +1662,9 @@ export interface ResolvedShareLink {
 
 /** A document's details in another language, kept until what was translated changes (see the schema files). */
 /** What a doctor's specialty or a test's name is called in a language, by the text it translates. */
-export type TermKind = 'specialty' | 'test' | 'tag' | 'episode';
+/** `title`: a document's title as printed, so two papers with the same heading have the same name in a language (never in a share's copy). */
+/** `overview`: what the patient wrote for a link's reader (its note, what they take and have now), translated when the link is prepared (T-65). */
+export type TermKind = 'specialty' | 'test' | 'tag' | 'episode' | 'reminder' | 'title' | 'overview' | 'card';
 export interface TermTranslationRepository {
   forLanguage(userId: string, language: string): Promise<Array<{ kind: TermKind; sourceText: string; translated: string }>>;
   /** Adds or replaces these (by kind, language and text). */
@@ -1518,8 +1737,11 @@ export interface ReminderRow {
   document_id: string;
   text: string;
   due_on: string;
-  /** `proposed` until the owner confirms its date and words; `dismissed` is never proposed again; `done` is kept for the record. */
-  status: 'proposed' | 'confirmed' | 'dismissed' | 'done';
+  /**
+   * `proposed` until the owner confirms its date and words; `dismissed` is never proposed again; `done` is kept for the record; `passed` is what a
+   * document asked for on a date already behind when it was read: listed, never sent, and a reminder only if the owner sets one.
+   */
+  status: 'proposed' | 'confirmed' | 'dismissed' | 'done' | 'passed';
   on_page: number | null;
   created_at: string;
   updated_at: string;
@@ -1529,7 +1751,7 @@ export interface ReminderRepository {
   list(userId: string): Promise<ReminderRow[]>;
   get(userId: string, id: string): Promise<ReminderRow | null>;
   /** Proposes reminders for a document. One with the same words is left as it is, whatever became of it, so a document read again proposes nothing twice. Answers how many were new. */
-  propose(userId: string, documentId: string, items: Array<{ id: string; text: string; dueOn: string; sourcePage: number | null }>, now: string): Promise<number>;
+  propose(userId: string, documentId: string, items: Array<{ id: string; text: string; dueOn: string; sourcePage: number | null; status?: 'proposed' | 'passed' }>, now: string): Promise<number>;
   /** Changes the words, the date or the state; answers the row, or null when there is none. */
   update(userId: string, id: string, changes: { text?: string; dueOn?: string; status?: ReminderRow['status'] }, now: string): Promise<ReminderRow | null>;
   remove(userId: string, id: string): Promise<boolean>;
@@ -1584,7 +1806,7 @@ export interface StoredMessage {
   /** The documents an answer cited, as it showed them. */
   sources: unknown[];
   /** Set on a reply with nothing to say (nothing matched). */
-  note: 'none' | 'failed' | 'off' | null;
+  note: 'none' | 'failed' | 'off' | 'empty' | 'plans' | null;
   created_at: string;
   /** Set for a message the page draws from `data` (`MessageKind`); `content` says the same in English for the model. */
   kind: MessageKind | null;
@@ -1658,14 +1880,18 @@ export interface Episode {
   created_at: string;
   /** Its documents that are shown (not set aside), oldest first. */
   document_ids: string[];
-  /** The earliest and latest dates among them, and the provider most of them share. */
+  /** The earliest and latest dates among them, and the provider most of them share (a stay's place where it holds one). */
   first_date: string | null;
   last_date: string | null;
   provider: string | null;
+  /** The kinds of document it holds, in date order, once each: what an untitled episode is named by ("Referral, lab result and discharge"). */
+  kinds: DocType[];
+  /** Its documents' titles, kinds and places, so every screen names an untitled episode by what its papers say it was about, alike. */
+  papers: Array<{ id: string; title: string | null; doc_type: DocType | null; provider: string | null }>;
 }
 
 export interface EpisodeRepository {
-  /** The user's episodes, in the states asked for (all by default), most recent first. */
+  /** The user's episodes, in the states asked for (all by default): the newest care first (by its last document's date, undated last), then the newest made. */
   list(userId: string, states?: EpisodeState[]): Promise<Episode[]>;
   find(userId: string, id: string): Promise<Episode | null>;
   /**
@@ -1726,7 +1952,7 @@ export interface MaintenanceRepository {
   stalledSourceFiles(): Promise<Array<{ id: string; user_id: string; file_path: string; from_export: boolean }>>;
   /** Startup: fails the stalled uploads except the ones named, which are being started again. */
   failStalledSourceFiles(keep?: string[]): Promise<number>;
-  /** Startup: the uploads, grouping confirmed and not set aside, that still hold a document never read (`needs_reading`): their reading goes on. */
+  /** Startup: the uploads, grouping confirmed and not set aside, that still hold a document never read (`needs_reading`) and not given up on (`read_failure`): their reading goes on. */
   uploadsWithUnreadDocuments(): Promise<Array<{ id: string; user_id: string }>>;
   /**
    * The reminders due on or before `today` and not mailed yet, marked mailed at `at` in the same step, as who to mail and how many each: the account, and
@@ -1745,6 +1971,10 @@ export interface MaintenanceRepository {
   hitWindow(name: string, subject: string, windowMs: number, now: number): Promise<number>;
   /** Removes the windows that have ended, so a limiter's rows do not outlast the hour they count; returns how many. */
   pruneWindows(now: number): Promise<number>;
+  /** Removes, for every account, the ids kept so a question, a translation or a page is counted once (`usage.see`) that were written before `before`: the two days the privacy notice gives them, also for an account that never asks again. Returns how many. */
+  pruneSeen(before: string): Promise<number>;
+  /** Removes, for every account, the invitations to a person's records that were used (the grant made from one holds what it carried) or whose week ended before `now`. Returns how many. */
+  pruneInvites(now: string): Promise<number>;
 }
 
 export interface StoreConfig {
@@ -1859,6 +2089,11 @@ export interface SharedBundle {
   passCheck: string | null;
   /** `share`: a copy of chosen records with an end time. `card`: an emergency card (one for each person the account keeps records for), with no end (its own switch is the owner's). */
   kind: 'share' | 'card';
+  /**
+   * Which person's records a share is of, by the profile's random id, sent by the device that made it (null for a card, or a share made before
+   * it was kept): the owner of that person may end it, and it ends with the access of whoever made it (T-101).
+   */
+  profileId: string | null;
 }
 
 /** A card the server will remind its owner about: the account and the card's id. Nothing of what is on it is known here. */
@@ -1889,7 +2124,7 @@ export interface SharedRepository {
   /** Public: by the id in the link. Revoked and expired ones are returned as they are; the caller decides. */
   get(id: string): Promise<SharedBundle | null>;
   /** The owner's: makes the row, or replaces its metadata when the same owner publishes again; 'taken' if the id is someone else's. */
-  put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
+  put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null; profileId?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
   /** The owner says the card is still right (or sends it again): the year for the yearly reminder starts over. False if it is not theirs, not a card, or off. */
   touchCard(userId: string, id: string, now: string): Promise<boolean>;
   /** Live cards last reviewed before one date and not reminded since another: whom to remind. */
@@ -1911,6 +2146,8 @@ export interface SharedRepository {
   update(userId: string, id: string, patch: { expiresAt?: string; requireApproval?: boolean }): Promise<boolean>;
   /** Ends it now and forgets every wrapped key; false if it is not this owner's or already revoked. */
   revoke(userId: string, id: string, now: string): Promise<boolean>;
+  /** Ends every live share this account made of one person's records, when its access to them ends; answers their ids, whose files go. */
+  revokeOf(userId: string, profileId: string, now: string): Promise<string[]>;
   /** Live shares (not the emergency card) and the bytes they hold, for the owner's limits. */
   usage(userId: string, now: string): Promise<{ bundles: number; bytes: number }>;
   /** Bundles that have ended (past their end, or revoked) and still have files: their wrapped keys are forgotten and their sizes zeroed, and the ids come back so the caller deletes the files. */

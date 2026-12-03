@@ -6,10 +6,12 @@ import { OutputParserException } from '@langchain/core/output_parsers';
 import { z } from 'zod';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { ContinuationResult, ExtractionResult } from '../types.js';
-import { buildContinuationPrompt, buildChatPrompt, buildExtractionPrompt, buildGroupingPrompt, buildLinkingPrompt, buildPageReadingPrompt, buildStampReadingPrompt, buildTranslationPrompt } from './prompts.js';
+import { buildContinuationPrompt, buildChatPrompt, buildExtractionPrompt, buildGroupingPrompt, buildLinkingPrompt, buildPageReadingPrompt, buildStampReadingPrompt, buildSummaryPrompt, buildTranslationPrompt } from './prompts.js';
 import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
 import { TASK_SCHEMAS, type LlmTask, type TaskClients } from './tasks.js';
+import { answerAllowance, ranAway } from './answer-room.js';
 import {
+  AnswerCutError,
   CONTINUATION_FALLBACK,
   EXTRACTION_FALLBACK,
   type CallMeta,
@@ -29,6 +31,19 @@ import {
  * vendor types, so swapping the library underneath touches only `adapters/`.
  */
 
+/** A translation's answer, as the schema read it, in the shape the app keeps: also how a kept answer is read again (`translation.ts`, SECURITY.md M-56). */
+export function translationOf(validated: z.infer<typeof TASK_SCHEMAS.translation>): TranslationBundle {
+  return {
+    title: validated.title ?? null,
+    summary: validated.summary ?? null,
+    notes: validated.notes ?? null,
+    fields: validated.fields.map(f => ({ id: f.id, label: f.label ?? null, value: f.value })),
+    measurements: validated.measurements,
+    doctors: validated.doctors.map(d => ({ id: d.id, specialty: d.specialty ?? null })),
+    source_language: validated.source_language ?? null,
+  };
+}
+
 /** One try and one more, for a reply that is not JSON. */
 const UNPARSEABLE_ATTEMPTS = 2;
 
@@ -40,6 +55,8 @@ async function invokeValidated<T>(
   prompt: BaseLanguageModelInput,
   schema: z.ZodType<T>,
   meta?: CallMeta,
+  /** What to throw for an answer cut at its token cap, given the length of its longest piece of text (null: not said). Without it a cut answer is no answer, as any unusable one. */
+  cutAs?: (longest: number | null) => Error,
 ): Promise<T | null> {
   let raw: unknown;
   for (let attempt = 1; ; attempt++) {
@@ -53,8 +70,12 @@ async function invokeValidated<T>(
       // degrade as for a schema failure. Anything else (auth, network, a 5xx) is a real failure and
       // propagates. The message is not logged: it quotes the reply, which can hold document text.
       if (!(err instanceof OutputParserException)) throw err;
-      logger.warn('llm response was not valid JSON', { task, provider: config.provider, model: config.model, attempt });
-      if (attempt === UNPARSEABLE_ATTEMPTS) return null;
+      // A reply that ended at its token cap is cut off, and the same ask is cut off at the same place: asking again would only spend the minutes again.
+      const cut = /max_?tokens|length/i.test(String((err as { finish?: unknown }).finish ?? ''));
+      const longest = (err as { longest?: unknown }).longest;
+      logger.warn('llm response was not valid JSON', { task, provider: config.provider, model: config.model, attempt, ...(cut ? { cutOff: true, ...(typeof longest === 'number' ? { longest } : {}), ...(meta?.maxTokens ? { maxTokens: meta.maxTokens } : {}) } : {}) });
+      if (cut && cutAs) throw cutAs(typeof longest === 'number' ? longest : null);
+      if (cut || attempt === UNPARSEABLE_ATTEMPTS) return null;
     }
   }
   const parsed = schema.safeParse(raw);
@@ -91,7 +112,7 @@ async function pageForModel(imagePath: string): Promise<{ mime: string; data: st
     return { mime: 'image/jpeg', data: jpeg.toString('base64') };
   } catch (err) {
     logger.warn('a page could not be shrunk for the model; sending it as stored', { error: err instanceof Error ? err.message : String(err) });
-    return { mime: 'image/png', data: (await fileSystem().readFile(imagePath)).toString('base64') };
+    return { mime: /\.jpe?g$/i.test(imagePath) ? 'image/jpeg' : 'image/png', data: (await fileSystem().readFile(imagePath)).toString('base64') };
   }
 }
 
@@ -112,7 +133,11 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       return validated ?? CONTINUATION_FALLBACK;
     },
 
-    async extractFields(documentText, knownTests = [], knownTags = [], ownerNotes = null, pages): Promise<ExtractionResult> {
+    async extractFields(documentText, knownTests = [], knownTags = [], ownerNotes = null, pages, reads, room): Promise<ExtractionResult> {
+      // Room in proportion to the text, so an answer that runs away is stopped in seconds and not at the task's cap (`answer-room.ts`).
+      const cap = config.maxTokens.extraction;
+      const allowance = room === 'whole' ? cap : answerAllowance(documentText.length, cap);
+      const lowered = allowance < cap;
       const validated = await invokeValidated(
         clients,
         config,
@@ -120,7 +145,9 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
         'extraction',
         buildExtractionPrompt(documentText, knownTests, knownTags, ownerNotes),
         TASK_SCHEMAS.extraction,
-        pages ? { pages } : undefined,
+        pages || reads || lowered ? { ...(pages ? { pages } : {}), ...(reads ? { reads } : {}), ...(lowered ? { maxTokens: allowance } : {}) } : undefined,
+        // A cut answer whose longest text nobody measured (a provider called with no relay between) is taken as long: the whole cap is tried once.
+        longest => new AnswerCutError(longest !== null && ranAway(longest, documentText.length) ? 'runaway' : 'long', lowered),
       );
 
       return validated ?? EXTRACTION_FALLBACK;
@@ -131,21 +158,12 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
         clients,
         config,
         log,
-        'translation',
+        meta?.forList ? 'titles' : 'translation',
         buildTranslationPrompt(bundle, target, source),
         TASK_SCHEMAS.translation,
         meta,
       );
-      if (!validated) return null;
-      return {
-        title: validated.title ?? null,
-        summary: validated.summary ?? null,
-        notes: validated.notes ?? null,
-        fields: validated.fields.map(f => ({ id: f.id, label: f.label ?? null, value: f.value })),
-        measurements: validated.measurements,
-        doctors: validated.doctors.map(d => ({ id: d.id, specialty: d.specialty ?? null })),
-        source_language: validated.source_language ?? null,
-      };
+      return validated ? translationOf(validated) : null;
     },
 
     async link(target, candidates): Promise<LinkJudgement[] | null> {
@@ -176,6 +194,12 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       return { coherent: validated.coherent, confidence: validated.confidence, groups: validated.coherent ? [] : groups, order: validated.coherent ? order : [], title: validated.title?.trim() || null, reason: validated.reason.trim() };
     },
 
+    async summariseParts(summaries): Promise<string | null> {
+      if (summaries.length === 0) return null;
+      const validated = await invokeValidated(clients, config, log, 'summary', buildSummaryPrompt(summaries), TASK_SCHEMAS.summary);
+      return validated?.ai_summary.trim() || null;
+    },
+
     async answerQuestion(question, records, history, language): Promise<ChatAnswer | null> {
       const validated = await invokeValidated(clients, config, log, 'chat', buildChatPrompt(question, records, history, language), TASK_SCHEMAS.chat);
       if (!validated?.answer.trim()) return null;
@@ -184,6 +208,16 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       // A label the model made up names no record we sent.
       const sources = [...new Set(validated.sources.map(s => s.trim().replace(/^\[|\]$/g, '')))].filter(s => labels.has(s));
       return { answer: validated.answer.trim(), sources };
+    },
+
+    helpModel(work) {
+      const base = clients.help as unknown as (BaseChatModel & { forWork?: (id: string) => BaseChatModel }) | undefined;
+      const model = work && typeof base?.forWork === 'function' ? base.forWork(work) : base;
+      return model && typeof (model as { bindTools?: unknown }).bindTools === 'function' ? model : null;
+    },
+
+    deskModel() {
+      return (clients.desk as unknown as BaseChatModel | undefined) ?? null;
     },
 
     agentModel(work) {
@@ -226,7 +260,7 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       });
 
       const validated = await invokeValidated(
-        clients, config, log, options?.thinking ? 'pageThinking' : 'page', [message], TASK_SCHEMAS.page,
+        clients, config, log, options?.thinking ? 'pageThinking' : 'page', [message], TASK_SCHEMAS.page, options?.reads ? { reads: options.reads } : undefined,
       );
       if (!validated) return null;
 

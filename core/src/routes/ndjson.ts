@@ -12,7 +12,7 @@ import { describeError } from '../failure.js';
  * `work` returns the final event (or null when the reader went away). The text shown while it is written is a draft: only `done` is
  * trusted. A reader who leaves aborts the model call and the loop.
  */
-export type StreamEnd = { type: 'done'; reply: unknown } | { type: 'error'; status: number; error: string };
+export type StreamEnd = { type: 'done'; reply: unknown } | { type: 'error'; status: number; error: string; code?: string };
 
 /** Lines written as they are made and read as they come: a small async queue, the body of a streamed reply. */
 class LineStream implements AsyncIterable<Uint8Array> {

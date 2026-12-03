@@ -1,7 +1,9 @@
+import { pairKey, sameTestQuestions, testsOnOnePaper } from '../matching/index.js';
 import type { HttpApp } from '../http.js';
 import { getStore, type MeasurementPoint } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { DOC_TYPE_GUIDES } from '../llm/doc-types.js';
+import { testName } from '../test-name.js';
 import { unitKey } from '../units.js';
 
 /**
@@ -17,6 +19,11 @@ export async function trendRoutes(app: HttpApp) {
     return reply.send(await getStore().measurements.names(req.userId));
   });
 
+  // Two rows that may be one test, asked about on the list where both rows are.
+  app.get('/api/measurements/questions', async (req, reply) => {
+    return reply.header('Cache-Control', 'no-store').send({ questions: await sameTestQuestions(req.userId), apart: await testsOnOnePaper(req.userId) });
+  });
+
   // One test's values, oldest first. The name is in the query because test names carry spaces and slashes.
   app.get<{ Querystring: { name?: string } }>('/api/measurements/series', async (req, reply) => {
     const canonical = typeof req.query.name === 'string' ? req.query.name.trim().toLowerCase() : '';
@@ -24,7 +31,21 @@ export async function trendRoutes(app: HttpApp) {
 
     const series = buildSeries(canonical, await getStore().measurements.series(req.userId, canonical));
     if (!series) return reply.status(404).send({ error: 'not found' });
-    return reply.send(series);
+    // The tests joined into this one, by hand or by itself: each can be taken back.
+    return reply.send({ ...series, joined: await getStore().measurements.joinedInto(req.userId, canonical) });
+  });
+
+  // A join taken back: the values that came from `part` are their own test again.
+  app.post<{ Body: { name?: unknown; part?: unknown } }>('/api/measurements/separate', async (req, reply) => {
+    const name = (value: unknown) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
+    const canonical = name(req.body?.name);
+    const part = name(req.body?.part);
+    if (!canonical || !part) return reply.status(400).send({ error: 'name and part are required' });
+    const moved = await getStore().measurements.separate(req.userId, canonical, part);
+    if (moved === 0) return reply.status(404).send({ error: 'not found' });
+    // Separated by the owner: never joined again by itself, nor asked about.
+    await getStore().matchDecisions.add(req.userId, 'test', pairKey(canonical, part), new Date().toISOString());
+    return reply.send({ moved, canonical: part });
   });
 
   // A test called something else everywhere. A name another test has makes the two one.
@@ -89,7 +110,7 @@ export function buildSeries(canonical: string, points: MeasurementPoint[]) {
   }
   return {
     canonical,
-    name: points[points.length - 1].name,
+    name: testName(points.map(p => p.name)),
     unit,
     points: points.map(p => {
       const isDrawable = drawable(p);

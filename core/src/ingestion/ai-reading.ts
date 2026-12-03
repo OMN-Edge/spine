@@ -110,7 +110,8 @@ async function run(userId: string, sourceFileId: string, pageIds: string[], job:
       // The parser counts pages of the file, and a page may have been moved since: ask for it by that.
       input.push({ page_number: page.source_page, image_path: imagePath });
     }
-    const result = await parser.parse({ sourceFileId, filePath: upload.file_path, pages: input });
+    // Asked for by the owner: a new key, so the pages are charged again (a page read by the pipeline is charged once).
+    const result = await parser.parse({ sourceFileId, readKey: `${sourceFileId}-r${Date.now().toString(36)}`, filePath: upload.file_path, pages: input });
 
     readings = [];
     for (const page of pages) {

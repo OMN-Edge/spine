@@ -8,6 +8,11 @@ const day = (now = new Date()) => now.toISOString().slice(0, 10);
 const PLACEHOLDER_MS = 3 * 24 * 3600e3;
 /** The placeholder is older than any message, so the subscription message that replaces it is never taken for a stale one. */
 const BEFORE_ANY_MESSAGE = '1970-01-01T00:00:00.000Z';
+/** Whether a row is still the one a completed purchase left: its end is the placeholder's, not a day the provider said, so no screen names it as the renewal. */
+export const awaitsProvider = (record: { updated_at: string }): boolean => record.updated_at === BEFORE_ANY_MESSAGE;
+/** When a row that still awaits the provider was written: its placeholder end, less the time it was given. Null for a row the provider has spoken of. */
+export const awaitedSince = (record: { updated_at: string; current_period_end: string | null }): number | null =>
+  awaitsProvider(record) && record.current_period_end ? Date.parse(record.current_period_end) - PLACEHOLDER_MS : null;
 
 export type Outcome = 'applied' | 'ignored' | 'unresolved';
 
@@ -29,6 +34,8 @@ export interface PlanMapping {
   entitles(subscription: SubscriptionRecord, now: Date): boolean;
   /** Told that an account has a subscription that gives its plan (each time a message says so: it must be safe to be told twice). Optional: the application's own consequences of a purchase. */
   bought?(userId: string): Promise<void>;
+  /** Told that a subscription message changed an account's row, with the row before and after (the application's own consequences: a mail when a payment failed, say). Optional, and never fails the message. */
+  changed?(userId: string, previous: SubscriptionRecord | null, next: SubscriptionRecord): Promise<void>;
 }
 
 /** The account's row after a subscription message. Fields the message lacks keep what was known. */
@@ -40,7 +47,7 @@ function afterSubscription(previous: SubscriptionRecord | null, userId: string, 
     subscription_id: event.subscriptionId ?? previous?.subscription_id ?? null,
     interval: event.interval ?? previous?.interval ?? null,
     // Which plan is what the prices on the subscription say; a message that lists none keeps what was known.
-    plan: event.priceIds.length > 0 ? plans.planOf(event.priceIds) : previous?.plan ?? 'premium',
+    plan: event.priceIds.length > 0 || !previous ? plans.planOf(event.priceIds) : previous.plan, // no plan is named here: with no price and nothing known, the mapping's answer for no price
     status: event.status ?? previous?.status ?? 'active',
     // The founding price is a price on the subscription: it ends when the subscription moves to another, or a new one is made at the usual price. A message that
     // names no price says nothing about it, and keeps what was known.
@@ -101,6 +108,7 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
     await store.billing.put(next);
     await takeFoundingPlace(store, userId, next);
     if (plans.entitles(next, new Date(at))) await plans.bought?.(userId);
+    await plans.changed?.(userId, previous, next).catch(err => logger.warn('the application could not act on a changed subscription', { reason: err instanceof Error ? err.message : String(err) }));
     return 'applied';
   }
   // A purchase completed: link the account to the provider's customer and subscription at once, with a short placeholder end that the
@@ -112,7 +120,7 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
     : {
         user_id: userId, provider, customer_id: event.customerId ?? null, subscription_id: subscriptionId, interval: previous?.interval ?? null, plan: plans.planOf(event.priceIds),
         status: 'active', founding: plans.capped(event.priceIds), current_period_end: new Date(Date.parse(at) + PLACEHOLDER_MS).toISOString(),
-        cancel_scheduled: false, updated_at: BEFORE_ANY_MESSAGE,
+        cancel_scheduled: false, updated_at: BEFORE_ANY_MESSAGE, started_at: at,
       };
   await noteSecondSubscription(store, previous, provider, subscriptionId, plans, at);
   await store.billing.put(next);

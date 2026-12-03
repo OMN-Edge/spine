@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import EmailAddress from './EmailAddress';
 import { Link, useNavigate } from 'react-router-dom';
 import { openPerson, personLabel, type People } from '../profiles';
 import { useI18n } from '../i18n';
@@ -45,20 +46,21 @@ export default function PersonMenu({ people }: { people: People }) {
           <circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" />
         </svg>
         <span className="truncate font-medium text-gray-900">{current ? personLabel(current.name, t) : t('People')}</span>
-        <span aria-hidden className="text-gray-400 text-xs">▾</span>
+        <span aria-hidden className="text-gray-500 text-xs">▾</span>
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 z-50 mt-1 w-64 rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg">
+        <div role="menu" className="absolute right-0 z-50 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg">
           {people.profiles.map(p => (
             <button
               key={p.id} role="menuitemradio" aria-checked={p.id === people.current} type="button" onClick={() => void choose(p.id)}
               className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-gray-900 hover:bg-brand-50"
             >
-              <span className="truncate">{personLabel(p.name, t)}{p.shared && <span className="block text-xs text-gray-500 truncate">{t('Shared by {owner}', { owner: p.shared.owner })}</span>}</span>
-              {p.id === people.current && <span className="text-xs text-green-700">{t('Open now')}</span>}
+              {/* Whose they are, the address on a line of its own and never cut: it is the one thing that says who keeps them. */}
+              <span className="min-w-0">{personLabel(p.name, t)}{p.shared && <span className="block text-xs text-gray-500">{t('Kept by')}<EmailAddress email={p.shared.owner} className="block" /></span>}</span>
+              {p.id === people.current && <span className="shrink-0 whitespace-nowrap text-xs text-green-700">{t('Open now')}</span>}
             </button>
           ))}
-          <Link role="menuitem" to="/profiles" onClick={() => setOpen(false)} className="block border-t border-gray-100 px-3 py-1.5 text-brand-700 hover:bg-brand-50">{t('Add or manage people')}</Link>
+          <Link role="menuitem" to="/profiles" onClick={() => setOpen(false)} className="block whitespace-nowrap border-t border-gray-100 px-3 py-1.5 text-brand-700 hover:bg-brand-50">{t('Add or manage people')}</Link>
         </div>
       )}
     </div>

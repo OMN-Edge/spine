@@ -16,11 +16,26 @@ export function usageRepository(db: Database): UsageRepository {
   const aiForget = db.prepare("DELETE FROM ai_usage WHERE user_id = ? AND period GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]*' AND substr(period, instr(period, '20'), 7) < ?");
 
   const seenRow = db.prepare('SELECT 1 AS yes FROM ai_seen WHERE user_id = ? AND key = ?');
+  const claim = db.prepare(`INSERT INTO work_claims (user_id, work_id, device, until) VALUES (?, ?, ?, ?)
+    ON CONFLICT (user_id, work_id) DO UPDATE SET device = excluded.device, until = excluded.until WHERE work_claims.until < ? OR work_claims.device = excluded.device`);
+  const holder = db.prepare('SELECT device FROM work_claims WHERE user_id = ? AND work_id = ?');
+  const release = db.prepare('DELETE FROM work_claims WHERE user_id = ? AND work_id = ? AND device = ?');
+  const forgetClaims = db.prepare('DELETE FROM work_claims WHERE user_id = ? AND until < ?');
   const see = db.prepare('INSERT OR IGNORE INTO ai_seen (user_id, key, at) VALUES (?, ?, ?)');
   const forgetSeen = db.prepare('DELETE FROM ai_seen WHERE user_id = ? AND at < ?');
 
   return {
     async seen(userId, key) { return seenRow.get(owner(userId), key) !== undefined; },
+    async claimWork(userId, workId, device, until, now) {
+      const id = owner(userId);
+      claim.run(id, workId, device, until, now);
+      return (holder.get(id, workId) as { device: string } | undefined)?.device === device;
+    },
+    async releaseWork(userId, workId, device, now) {
+      const id = owner(userId);
+      release.run(id, workId, device);
+      forgetClaims.run(id, new Date(Date.parse(now) - 24 * 3600e3).toISOString());
+    },
 
     async see(userId, key, at) {
       const id = owner(userId);

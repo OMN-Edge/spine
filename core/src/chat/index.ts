@@ -3,10 +3,10 @@ import { getChatLlm } from '../llm/index.js';
 import { llmContextChars } from '../config.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
-import { askAgent } from './agent.js';
+import { askAgent, askHelp, uncited } from './agent.js';
 import { cardOf } from '../similarity/card.js';
 import { documentsForQuestion } from './retrieval.js';
-import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { DOCUMENT_SECTIONS, describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import { chainOf } from '../linking/index.js';
 import type { ChatRecord, ChatTurn } from '../llm/types.js';
 import type { SupportedLanguage } from '../languages.js';
@@ -58,6 +58,8 @@ export interface ChatSource {
   label: string; id: string; title: string | null; doc_type: Document['doc_type']; doc_date: string | null;
   /** The part of the document page the answer came from, when the model cited one. */
   section?: DocumentSection;
+  /** Given to the model with the question but not cited: listed under the sources as "Also read", so every paper behind an answer can be checked. */
+  read?: true;
 }
 export interface ChatReply {
   /** Null when nothing in the records matched the question: the model was not asked. */
@@ -65,12 +67,20 @@ export interface ChatReply {
   sources: ChatSource[];
   /** How many documents were handed to the model. */
   documents: number;
+  /** The archive has nothing in it yet: answered by the app, with no model asked and nothing counted. */
+  empty?: true;
   /** What the agent looked at, in words, so the person can see how the answer was reached. Absent for the fixed pipeline. */
   looked?: string[];
   /** Changes the agent prepared for the owner to confirm. It has changed nothing. Absent when there are none. */
   proposals?: Proposal[];
   /** The agent could not be used (it failed), so this was answered without tools: it can read but cannot prepare a change. */
   limited?: boolean;
+  /** Answered from the help texts alone: the plan has no answers from the records, or the archive is empty (D13, D19). */
+  help?: true;
+  /** A question about the records on a plan that has no answers from them: the app offers the plans, and nothing was answered. */
+  plans?: true;
+  /** The assistant offered a person to write to: the panel puts the button under the answer (DESIGN-10 section 4). */
+  offerPerson?: true;
 }
 
 /** The conversation as the model gets it: only the last turns, text only, each cut. */
@@ -81,8 +91,7 @@ export function trimHistory(history: ChatTurn[]): ChatTurn[] {
 const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 function resultLine(m: Measurement): string {
-  const range = m.ref_low !== null && m.ref_high !== null ? ` (reference ${m.ref_low}–${m.ref_high})` : '';
-  return `${m.name}${m.canonical && m.canonical !== m.name.toLowerCase() ? ` [${m.canonical}]` : ''}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${range}${m.flag ? ` ${m.flag}` : ''}${m.taken_on ? `, ${m.taken_on}` : ''}`;
+  return `${m.name}${m.canonical && m.canonical !== m.name.toLowerCase() ? ` [${m.canonical}]` : ''}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
 }
 
 /** The headline alone, for a document that is there only because a result points at it or the budget ran out. */
@@ -93,13 +102,14 @@ export async function askQuestion(userId: string, question: string, history: Cha
   // The agent decides what to look up; the fixed pipeline below is the fallback for a model that cannot use tools and for an agent that fails.
   // Every call of this question carries one random id, so the plan counts it as one message however many calls the assistant makes.
   const model = getChatLlm().agentModel?.(crypto.randomUUID()) ?? null;
-  // It runs on an empty archive too: the question may be about Spine itself (explain_spine), which a new person asks first.
   if (model) {
     try {
       return await askAgent(model, userId, question, trimHistory(history), screen, progress, language);
     } catch (err) {
       // The person left: nothing to answer for.
       if (progress.signal?.aborted) throw err;
+      // The plan has no answers from the records (the free plan): the help-only assistant answers instead, which every plan has (D19).
+      if (planRefused(err)) { progress.reset?.(); return askHelpOnly(question, history, screen, progress, language); }
       progress.reset?.();
       logger.warn('the chat agent failed; answering without tools', { error: describeError(err) });
       const fallback = await askWithoutTools(userId, question, history, screen, language);
@@ -107,6 +117,18 @@ export async function askQuestion(userId: string, question: string, history: Cha
     }
   }
   return askWithoutTools(userId, question, history, screen, language);
+}
+
+/** The relay said the plan does not include answers from the records: a 402 with its code, before anything was run. */
+const planRefused = (err: unknown): boolean => (err as { status?: unknown; code?: unknown } | null)?.status === 402 && (err as { code?: unknown }).code === 'plan_required';
+
+/**
+ * A question answered from the help texts alone, with no record read (D13, D19): every plan's assistant, and anyone's on an empty archive. Null where
+ * there is no model for it; a relay refusal (help's own ceiling met) is thrown for the route to say in its own words.
+ */
+export async function askHelpOnly(question: string, history: ChatTurn[], screen: ScreenContext | null, progress: ChatProgress = {}, language?: SupportedLanguage): Promise<ChatReply | null> {
+  const model = getChatLlm().helpModel?.(crypto.randomUUID()) ?? null;
+  return model ? askHelp(model, question, trimHistory(history), screen, progress, language) : null;
 }
 
 /** The fixed pipeline: our code finds the documents, the model reads what it is handed. */
@@ -210,5 +232,5 @@ async function askWithoutTools(userId: string, question: string, history: ChatTu
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
   }
-  return { answer: answer.answer, sources, documents: docs.size };
+  return { answer: answer.answer, sources: [...sources, ...uncited([...docs.values()].map(d => [labelOf.get(d.id)!, d] as const), sources)], documents: docs.size };
 }

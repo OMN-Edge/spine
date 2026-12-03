@@ -3,7 +3,7 @@ import PDFDocument from 'pdfkit';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { parseDocument } from '../ingestion/pdf-text.js';
+import { parseDocument, printedText } from '../ingestion/pdf-text.js';
 
 /** An invented two-page file: a heading and a two-line paragraph, a table row far apart, then a blank page. */
 async function makePdf(): Promise<string> {
@@ -46,5 +46,21 @@ describe('the PDF text layer', () => {
     expect(heading.bbox!.y0).toBeGreaterThan(40);
     expect(heading.bbox!.y0).toBeLessThan(60);
     expect(heading.bbox!.y1).toBeGreaterThan(heading.bbox!.y0);
+  });
+
+  it('keeps a unit as the paper prints it: a raised digit and the micro sign stay, a ligature is undone', async () => {
+    expect(printedText('Leucocite 7,73 10³/µL, suprafață 1,8 m², ﬁbrinogen')).toBe('Leucocite 7,73 10³/µL, suprafață 1,8 m², fibrinogen');
+    const doc = new PDFDocument({ size: 'A4', margin: 50 });
+    const chunks: Buffer[] = [];
+    doc.on('data', c => chunks.push(c));
+    const done = new Promise<void>(r => doc.on('end', () => r()));
+    doc.fontSize(11).text('Platelets 251 10³/µL', 50, 50);
+    doc.end();
+    await done;
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'spine-pdf-')), 'u.pdf');
+    writeFileSync(file, Buffer.concat(chunks));
+    const { pages } = await parseDocument(file);
+    // The font names the micro sign's glyph "mu", so PDF.js gives the Greek letter; the raised three is what was lost.
+    expect(pages[0].elements.map(e => e.text)).toContainEqual(expect.stringMatching(/^Platelets 251 10³\/[µμ]L$/));
   });
 });

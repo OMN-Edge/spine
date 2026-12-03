@@ -69,6 +69,51 @@ describe('inspecting a link', () => {
   });
 });
 
+describe('letting the reader keep the pages (T-68)', () => {
+  it('is off unless the owner ticks it, only with the scans, and the reader’s page is told', async () => {
+    const plain = await make();
+    expect((await app.inject({ method: 'GET', url: `/api/share/${plain.id}/meta` })).json().download).toBe(false);
+    const without = await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: owner }, payload: { scope: 'document_ids', scope_value: [docA], allow_download: true } });
+    expect(without.statusCode).toBe(400);
+    const { id } = await make({ include_scans: true, allow_download: true });
+    expect((await detail(id)).json().link.allow_download).toBe(true);
+    expect((await app.inject({ method: 'GET', url: `/api/share/${id}/meta` })).json().download).toBe(true);
+    // Taking the scans away takes the download with them, and the history says it changed.
+    expect((await patch(id, { include_scans: false })).statusCode).toBe(200);
+    const after = (await detail(id)).json();
+    expect(after.link.allow_download).toBe(false);
+    expect(JSON.stringify(after.events)).toContain('allow_download');
+  });
+});
+
+describe('a link’s address, again', () => {
+  const address = (id: string, cookie = owner) => app.inject({ method: 'GET', url: `/api/share-links/${id}/address`, headers: { cookie } });
+
+  it('is the address given when it was made, with whose records and the note, for as long as the link lives', async () => {
+    const made = (await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: owner }, payload: { scope: 'document_ids', scope_value: [docA], overview: { by: 'Ana Invented', note: 'Thyroid results' } } })).json() as { id: string; url: string };
+    const res = await address(made.id);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ url: made.url, by: 'Ana Invented', note: 'Thyroid results' });
+    expect(res.headers['cache-control']).toBe('no-store');
+    // A link that asks first has no key in its address, as when it was made.
+    const asking = (await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: owner }, payload: { scope: 'document_ids', scope_value: [docA], require_approval: true } })).json() as { id: string; url: string };
+    expect((await address(asking.id)).json().url).toBe(asking.url);
+    expect(asking.url).not.toContain('#');
+  });
+
+  it('is the owner’s alone, and a revoked or ended link has none', async () => {
+    const { id } = await make();
+    await createTestUser('address-looker@spine.test');
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'address-looker@spine.test', password: TEST_PASSWORD } });
+    const other = login.cookies.map(c => `${c.name}=${c.value}`).join('; ');
+    expect((await address(id, other)).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `/api/share-links/${id}/address` })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'DELETE', url: `/api/share-links/${id}`, headers: { cookie: owner } })).statusCode).toBe(200);
+    expect((await address(id)).json()).toMatchObject({ code: 'ended' });
+    expect((await address(id)).statusCode).toBe(410);
+  });
+});
+
 describe('the documents a scope picks, for the file export', () => {
   const pick = (payload: unknown, cookie = owner) => app.inject({ method: 'POST', url: '/api/share-links/scope-documents', headers: { cookie }, payload: payload as object });
 

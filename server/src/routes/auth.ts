@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import {
   MAX_PASSWORD_LENGTH,
@@ -9,7 +9,7 @@ import {
 import { authenticate, maySignIn, type SessionData } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { startSession } from '../identity/index.js';
-import { mailAfter, newSignInMail } from '../identity/index.js';
+import { mailAfter, newSignInMail, signInFrom } from '../identity/index.js';
 import { checkSecondFactor, hasSecondFactor, secondFactorMethod } from '../identity/index.js';
 import { emailSecondFactorRequired } from '../identity/index.js';
 import { consentNeeded } from '../legal.js';
@@ -55,6 +55,8 @@ export const DEFAULT_GLOBAL_LOGIN_RATE_LIMIT: InstanceWideRateLimit = {
 export const SECOND_FACTOR_ATTEMPTS = 5;
 /** How long a correct password stays valid while the code is fetched from the phone. */
 export const PENDING_LOGIN_MS = 5 * 60 * 1000;
+/** Codes one pending login may be mailed after its first. */
+export const EMAIL_CODE_RESENDS = 3;
 
 export interface AuthRouteOptions {
   loginRateLimit?: PerSourceRateLimit;
@@ -63,8 +65,18 @@ export interface AuthRouteOptions {
   secondFactorAttempts?: number;
 }
 
+/** A request whose password was just accepted and whose code is about to be mailed: the account the code is counted for. */
+type CodeRequest = FastifyRequest & { codeFor?: string };
+
 export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = {}) {
   const perSource = { ...DEFAULT_LOGIN_RATE_LIMIT, ...opts.loginRateLimit };
+  // The codes mailed to one account in ten minutes, the first of each sign-in and every resend alike: no more than two sign-ins' worth of resends.
+  const codesMailed = windowLimiter(
+    { max: 2 * EMAIL_CODE_RESENDS, windowMs: TEN_MINUTES_MS },
+    req => (req as CodeRequest).codeFor ?? (req.session as SessionData).pending?.userId ?? null,
+    'too many codes asked for, try again later',
+    'sign-in code resends',
+  );
   const instanceWide = { ...DEFAULT_GLOBAL_LOGIN_RATE_LIMIT, ...opts.globalLoginRateLimit };
 
   // Per source first: an address that has spent its own budget then stops
@@ -141,6 +153,10 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
       // No authenticator, and the account chose a code to the mailbox or the operator requires one. An authenticator, when there is one, is what is
       // asked for above, so enrolling one takes the place of this. Sent before the answer, because without it there is no way in.
       if (method === 'email') {
+        // The first code of a sign-in counts with the resends: someone who knows the password cannot fill the mailbox by signing in again and again.
+        (req as CodeRequest).codeFor = user.id;
+        await codesMailed(req, reply);
+        if (reply.sent) return reply;
         const code = newEmailCode();
         try {
           await getMailer().send(signInCodeMail(user, code));
@@ -160,7 +176,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
       }
 
       const device = await startSession(req, reply, user.id, user.auth_version);
-      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString()), 'new sign-in');
+      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded');
       return reply.send({ ok: true, email: user.email });
@@ -222,10 +238,46 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       await req.session.regenerate();
       const device = await startSession(req, reply, user.id, user.auth_version);
-      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString()), 'new sign-in');
+      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded with second factor');
       return reply.send({ ok: true, email: user.email });
+    },
+  );
+
+  // Another code for a login that waits for the mailed one, for a message that did not come. The new code takes the old one's place (one hash is
+  // kept, so the old stops working) and its five minutes start again; the wrong tries so far stay counted. A login is mailed a few codes and
+  // no more, with a count of its own for each user beside that, so this is not a way to guess longer or to fill the owner's mailbox.
+  const resendLimiters = [app.rateLimit(perSource), codesMailed];
+  app.post(
+    '/api/auth/login/resend-code',
+    { preHandler: resendLimiters },
+    async (req, reply) => {
+      const session = req.session as SessionData;
+      const pending = session.pending;
+      const expired = { error: 'sign in again', code: 'login_expired' };
+      if (!pending || !pending.emailCode || pending.expiresAt < Date.now()) {
+        delete session.pending;
+        return reply.status(401).send(expired);
+      }
+      const user = await getAccountsStore().users.findById(pending.userId);
+      if (!user || !maySignIn(user) || user.auth_version !== pending.authVersion) {
+        delete session.pending;
+        return reply.status(401).send(expired);
+      }
+      const resends = (pending.resends ?? 0) + 1;
+      if (resends > EMAIL_CODE_RESENDS) return reply.status(429).send({ error: 'too many codes for this sign-in, sign in again', code: 'too_many_codes' });
+
+      const code = newEmailCode();
+      try {
+        await getMailer().send(signInCodeMail(user, code));
+      } catch (err) {
+        req.log.error({ userId: user.id, err: err instanceof Error ? err.message : String(err) }, 'could not send the sign-in code');
+        return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
+      }
+      session.pending = { ...pending, expiresAt: Date.now() + PENDING_LOGIN_MS, emailCode: hashEmailCode(user.id, code), resends };
+      req.log.info({ ip: req.ip, userId: user.id, resends }, 'another sign-in code sent by email');
+      return reply.send({ ok: true });
     },
   );
 

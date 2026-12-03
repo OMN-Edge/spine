@@ -3,12 +3,12 @@ import { changed, many, one, type Begin, type Query } from './query.js';
 
 /** The account tables a user owns, children before parents (foreign keys). */
 const OWNED_TABLES = [
-  'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'model_usage', 'ai_usage', 'ai_seen', 'reminder_dues', 'subscriptions', 'billing_customers', 'user_devices', 'user_tokens',
+  'support_messages', 'support_requests', 'support_holders', 'staff_roles', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'model_usage', 'ai_usage', 'ai_seen', 'reminder_dues', 'subscriptions', 'billing_customers', 'user_devices', 'user_tokens',
   'user_passkeys', 'device_enrolments', 'vault_objects', 'vault_keys', 'user_recovery_codes', 'user_totp', 'invitations',
 ];
 
-/** What a wipe removes: all of the above but the account, how it signs in, its plan and what it used (sqlite/users.ts says the same). */
-const WIPED_TABLES = ['reminder_dues', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'user_tokens', 'device_enrolments', 'vault_objects', 'vault_keys'];
+/** What a wipe removes: all of the above but the account, how it signs in, its vault's keys, its plan and what it used (sqlite/users.ts says the same). */
+const WIPED_TABLES = ['reminder_dues', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'user_tokens', 'device_enrolments', 'vault_objects'];
 
 const asPasskey = (r: Record<string, unknown>): PasskeyRecord => ({
   id: r.id as string, user_id: r.user_id as string, public_key: r.public_key as string, counter: Number(r.counter),
@@ -78,12 +78,18 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
       await q('UPDATE users SET email_second_factor = $1 WHERE id = $2', [on ? 1 : 0, id]);
     },
 
+    async setTimeZone(id, timeZone) {
+      await q('UPDATE users SET time_zone = $1 WHERE id = $2', [timeZone, id]);
+    },
+    async setDisplayName(id, name) {
+      await q('UPDATE users SET display_name = $1 WHERE id = $2', [name, id]);
+    },
     async setLanguage(id, language) {
       await q('UPDATE users SET language = $1 WHERE id = $2', [language, id]);
     },
 
     async approve(id, at) {
-      return (await changed(q, 'UPDATE users SET approved = 1, email_verified_at = COALESCE(email_verified_at, $1) WHERE id = $2 AND approved = 0', [at, id])) === 1;
+      return (await changed(q, 'UPDATE users SET approved = 1, approved_at = $1, email_verified_at = COALESCE(email_verified_at, $1) WHERE id = $2 AND approved = 0', [at, id])) === 1;
     },
 
     async recordConsent(id, consent, at) {
@@ -208,7 +214,6 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
         for (const table of WIPED_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
         await run('DELETE FROM delegations WHERE owner_user_id = $1 OR delegate_user_id = $1', [id]);
         await run('DELETE FROM profile_invites WHERE owner_user_id = $1', [id]);
-        await run('UPDATE user_passkeys SET wrapped_key = NULL WHERE user_id = $1', [id]);
       });
     },
   };

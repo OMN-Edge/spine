@@ -1,4 +1,5 @@
 import { couldBeSamePerson, doctorKey } from '../doctors.js';
+import { sameTestBySynonym } from './test-synonyms.js';
 
 /**
  * Could these two be the same thing written two ways? Judged from the names alone, with no model, so it is cheap to run on
@@ -6,7 +7,7 @@ import { couldBeSamePerson, doctorKey } from '../doctors.js';
  * of it. What is obvious (the same name once case, accents, titles and word order are ignored; the same professional code; a test
  * name remembered as an alias) was already merged when the upload was read; this is for what is not.
  */
-export type Reason = 'initial' | 'fuller_name' | 'punctuation' | 'legal_suffix' | 'contained' | 'spelling' | 'prefix';
+export type Reason = 'initial' | 'fuller_name' | 'punctuation' | 'legal_suffix' | 'contained' | 'spelling' | 'prefix' | 'synonym';
 export interface Suggestion { reason: Reason; strength: 'likely' | 'unsure' }
 
 const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -32,6 +33,8 @@ export function nameSuggestion(kind: 'test' | 'tag' | 'provider', a: string, b: 
   const [sa, sb] = [squash(a), squash(b)];
   if (!sa || !sb) return null;
   if (sa === sb) return { reason: 'punctuation', strength: 'likely' };
+  // Two names of one common test ("thyrotropin" and "tsh"): asked, since a unit or a specimen can still make them two.
+  if (kind === 'test' && sameTestBySynonym(a, b)) return { reason: 'synonym', strength: 'likely' };
 
   if (kind === 'provider') {
     const [wa, wb] = [withoutLegal(a), withoutLegal(b)];

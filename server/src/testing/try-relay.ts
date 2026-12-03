@@ -31,4 +31,4 @@ registerLlmProvider('stand-in', () => {
   });
   return clients;
 });
-serveRelay();
+await serveRelay();

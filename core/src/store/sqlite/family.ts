@@ -7,7 +7,7 @@ const DAY_MS = 24 * 3600e3;
 /** Every statement names the acting account, as the organizer or as the member (SECURITY.md P12). */
 export function familyRepository(db: Database): FamilyRepository {
   const membership = db.prepare('SELECT organizer_id, joined_at FROM family_members WHERE member_id = ?');
-  const members = db.prepare('SELECT m.member_id AS id, u.email AS email, m.joined_at AS joined_at FROM family_members m JOIN users u ON u.id = m.member_id WHERE m.organizer_id = ? ORDER BY m.joined_at, m.member_id');
+  const members = db.prepare('SELECT m.member_id AS id, u.email AS email, u.display_name AS name, m.joined_at AS joined_at FROM family_members m JOIN users u ON u.id = m.member_id WHERE m.organizer_id = ? ORDER BY m.joined_at, m.member_id');
   const held = db.prepare(`SELECT COUNT(*) AS n FROM vault_objects WHERE kind = 'profile' AND deleted = 0 AND (user_id = ? OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = ?))`);
   const poolBytes = db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM vault_objects WHERE deleted = 0 AND (user_id = ? OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = ?))');
   const poolLinks = db.prepare("SELECT COUNT(*) AS n FROM shared_bundles WHERE kind = 'share' AND revoked_at IS NULL AND expires_at > ? AND (user_id = ? OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = ?))");
@@ -55,7 +55,7 @@ export function familyRepository(db: Database): FamilyRepository {
 
   return {
     async membership(userId) { return (membership.get(owner(userId)) as { organizer_id: string; joined_at: string } | undefined) ?? null; },
-    async members(organizerId) { return members.all(owner(organizerId)) as Array<{ id: string; email: string; joined_at: string }>; },
+    async members(organizerId) { return members.all(owner(organizerId)) as Array<{ id: string; email: string; name: string | null; joined_at: string }>; },
     async profilesHeld(organizerId) { const id = owner(organizerId); return (held.get(id, id) as { n: number }).n; },
     async pool(organizerId, now) {
       const id = owner(organizerId);
