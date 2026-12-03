@@ -34,7 +34,7 @@ export default function Protection() {
       </section>
 
       <Section title={t('Locked on your device')}>
-        <P>{t('Your records are read, searched and kept in your browser. The keys that open them are made there, from your password. The server stores them only as sealed pieces it cannot open.')}</P>
+        <P>{t('Your records are read, searched and kept in your browser. The keys that open them are made there, from your password.')} {t('Spine cannot open your records: they are encrypted on your device with keys we never have.')}</P>
         <P>{t('Once your records are set up, your password never leaves your device. The key is made from it there, and to sign you in the server is given only something worked out from it, which does not open your records.')}</P>
         <P>{t('Your browser may keep a copy of the sealed pieces, so your records open faster next time. That copy is as locked as the rest, and signing out removes it.')}</P>
       </Section>

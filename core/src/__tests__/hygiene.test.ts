@@ -66,7 +66,6 @@ describe('screen text', () => {
   "No AI model is set up on this server, so nothing in your records is sent to one.",
   // The front page and the page on protection (web/src/pages/Landing.tsx, Protection.tsx): what the server holds of a record, which is sealed
   // pieces it cannot open (README.md, SECURITY.md P7 and the share row under "Principles", M-34, M-36).
-  "Your records are read, searched and kept in your browser. The keys that open them are made there, from your password. The server stores them only as sealed pieces it cannot open.",
   "A share link covers what you pick: everything, a tag, a few documents or a date range. It ends when you say, you can revoke it at any time, and the server never holds a key that opens it.",
   "The server",
   "On the server",

@@ -32,7 +32,7 @@ export default function AdminVat() {
     <section>
       <h2 className="text-lg font-semibold text-gray-900">{t('VAT on invoices')}</h2>
       <p className="mt-1 text-sm text-gray-600">{t('Whether the company is registered for VAT decides what each invoice carries. Not registered: no VAT, with the mention of art. 310 (and “not taxable in Romania” outside the EU). Registered: Romania’s VAT for people in Romania, and, once the company has joined the One Stop Shop, the VAT of their own country for people in other EU countries; none outside the EU.')}</p>
-      {!canEdit && <p className="mt-2 text-sm text-gray-600">{t('Only an administrator can change these.')}</p>}
+      {!canEdit && <p className="mt-2 text-sm text-gray-600">{t('You may read these. Changing them takes the Billing job, set to “may change”.')}</p>}
       <form className="mt-5 rounded-xl border border-gray-200 bg-surface p-5" onSubmit={e => { e.preventDefault(); if (canEdit) void save(); }}>
         <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" className={box} disabled={!canEdit} checked={form.registered} onChange={e => setForm(f => ({ ...f, registered: e.target.checked, oss: e.target.checked ? f.oss : false }))} />

@@ -46,7 +46,7 @@ export default function AdminSeller() {
       <p className="mt-1 text-sm text-gray-600">{t('Who the invoices are made out by. Spine’s own PDF of an invoice shows this, as it was when the invoice was made.')}</p>
       {loaded.issuer && <p className="mt-2 text-sm text-gray-700">{loaded.issuer === 'billyou' ? t('Invoice numbers are managed by Billyou: its series, not set here.') : t('Invoices are numbered in Spine’s own series {series}.', { series: loaded.series ?? '' })}</p>}
       {!loaded.seller && <p className="mt-2 text-sm text-amber-700">{loaded.issuer === 'billyou' ? t('No seller saved yet: until there is one, an invoice waits and is not made at the service.') : t('No seller saved yet: until there is one, an invoice is numbered and waits.')}</p>}
-      {!canEdit && <p className="mt-2 text-sm text-gray-600">{t('Only an administrator can change these.')}</p>}
+      {!canEdit && <p className="mt-2 text-sm text-gray-600">{t('You may read these. Changing them takes the Billing job, set to “may change”.')}</p>}
       <form className="mt-5 rounded-xl border border-gray-200 bg-surface p-5" onSubmit={e => { e.preventDefault(); if (canEdit) void save(); }}>
         <div className="grid gap-3 md:grid-cols-2">
           {field('name', t('Company name'), { wide: true })}
