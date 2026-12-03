@@ -395,6 +395,15 @@ CREATE TABLE IF NOT EXISTS ai_seen (
   PRIMARY KEY (user_id, key)
 );
 
+-- What the relay noticed of an account and cannot mail itself (plans/watch.ts): the server's hourly work mails it to the operator and deletes it. Numbers only.
+CREATE TABLE IF NOT EXISTS relay_alerts (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+
 -- Whether the loops in the marketing plan work: a sign-up that came from a shared page, a share opened. A number a day under a name, never who.
 CREATE TABLE IF NOT EXISTS metrics (
   name TEXT NOT NULL,

@@ -42,6 +42,7 @@ const OF_PERSON = '(? IS NULL OR bundle_id IN (SELECT id FROM shared_bundles WHE
 
 export function sharedRepository(db: Database): SharedRepository {
   const get = db.prepare(`SELECT ${BUNDLE} FROM shared_bundles WHERE id = ?`);
+  const ownerOf = db.prepare('SELECT user_id FROM shared_bundles WHERE id = ? AND revoked_at IS NULL');
   const insert = db.prepare('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const cards = db.prepare("SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = ? AND kind = 'card' AND revoked_at IS NULL");
   const replace = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ?, size = ?, blobs = ?, blob_bytes = ?, pass_check = COALESCE(?, pass_check), profile_id = COALESCE(?, profile_id) WHERE id = ? AND user_id = ?');
@@ -87,6 +88,8 @@ export function sharedRepository(db: Database): SharedRepository {
   });
 
   return {
+    async ownerOf(id) { return (ownerOf.get(id) as { user_id: string } | undefined)?.user_id ?? null; },
+
     async get(id) {
       const r = get.get(id) as Record<string, unknown> | undefined;
       return r ? bundleOf(r) : null;

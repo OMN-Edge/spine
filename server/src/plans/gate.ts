@@ -84,10 +84,7 @@ const yearKeys = (what: 'messages' | 'translated' | 'egress', standing: Standing
 
 export function createRelayGate(store: () => AccountsStore, now: () => Date = () => new Date()): RelayGate {
   // A share's recipient has no account; the plan that counts is its owner's, for the features and the readers' own ceiling.
-  const linkOwner = async (subject: string): Promise<string | null> => {
-    const bundle = await store().shared.get(subject.slice('share:'.length));
-    return bundle && !bundle.revokedAt ? bundle.userId : null;
-  };
+  const linkOwner = (subject: string): Promise<string | null> => store().shared.ownerOf(subject.slice('share:'.length));
   const ownerOf = async (subject: string, call: RelayCall): Promise<{ userId: string; share: boolean } | null> => {
     if (subject.startsWith('demo:')) return null;
     if (subject.startsWith('share:')) {

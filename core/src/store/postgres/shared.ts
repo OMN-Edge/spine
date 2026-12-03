@@ -44,6 +44,8 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
   const bundle = (run: Query, id: string, lock = false) => one(run, `SELECT ${BUNDLE} FROM shared_bundles WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
 
   return {
+    async ownerOf(id) { return (await one<{ user_id: string }>(q, 'SELECT user_id FROM shared_bundles WHERE id = $1 AND revoked_at IS NULL', [id]))?.user_id ?? null; },
+
     async get(id) {
       const r = await bundle(q, id);
       return r ? bundleOf(r) : null;

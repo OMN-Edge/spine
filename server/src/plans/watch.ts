@@ -22,17 +22,15 @@ const looked = new Map<string, number>();
 export const resetWatch = (): void => looked.clear();
 
 interface Alert { userId: string; lines: string[] }
-/** The settings an alert waits under when the process that noticed it cannot send mail. */
-const WAITING = 'watch.waiting:';
 const mail = (a: Alert) => alertJob('service', 'an account needs a look', a.lines, `/admin/support/accounts/${encodeURIComponent(a.userId)}`);
 
 /** The hourly work: sends what the relay noticed since. Each is forgotten once it was handed to the mailer. */
 export async function mailWaitingAlerts(store: AccountsStore): Promise<number> {
   if (!getMailer().enabled) return 0;
-  const waiting = (await store.settings.all()).filter(r => r.key.startsWith(WAITING));
+  const waiting = await store.usage.waitingAlerts();
   for (const row of waiting) {
     await mail(JSON.parse(row.value) as Alert);
-    await store.settings.clear(row.key);
+    await store.usage.forgetAlert(row.user_id, row.key);
   }
   return waiting.length;
 }
@@ -79,7 +77,7 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
     const alert: Alert = { userId, lines: [`Account ${userId} (plan ${e.plan}): ${kind}.`, ...Object.entries(detail).map(([k, v]) => `${k}: ${v}`)] };
     // The relay sees the calls and has no mailer: it leaves the mail to the server's hourly work (`mailWaitingAlerts`).
     if (getMailer().enabled) await mail(alert).catch(() => undefined);
-    else await store.settings.set(`${WAITING}${marker}:${userId}`, JSON.stringify(alert), now.toISOString());
+    else await store.usage.leaveAlert(userId, marker, JSON.stringify(alert), now.toISOString());
   };
   if (euros >= aiEurosPerMonth) await say('AI cost this month', month, { estimated_eur: euros.toFixed(2) });
   for (const r of readings) {

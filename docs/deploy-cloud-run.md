@@ -83,7 +83,7 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
    gcloud storage buckets update gs://$BUCKET --no-versioning --soft-delete-duration=7d
    ```
 
-5. **Two service accounts.** The app's may use the bucket, the database and its secrets; the relay's may call Vertex, the database and its secrets, and cannot touch the bucket. That is the separation **M-35** describes, which a machine with one identity cannot have (**S-65**). It does not reach the database: both connect with the same user, so a relay that was taken over could read and change every row of the accounts, though no record.
+5. **Two service accounts.** The app's may use the bucket, the database and its secrets; the relay's may call Vertex, the database and its secrets, and cannot touch the bucket. That is the separation **M-35** describes, which a machine with one identity cannot have (**S-65**). The database keeps them apart too: the relay signs in to it with a login of its own (the next step), which reads which plan an account has and counts what is used, and can read nothing of how people sign in and change no account (**S-143**).
 
    ```bash
    for sa in spine-app spine-relay; do gcloud iam service-accounts create $sa; done
@@ -102,16 +102,20 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
    mk spine-session-secret "$(openssl rand -base64 48)"
    mk spine-relay-secret "$(openssl rand -base64 48)"
    mk spine-database-url "postgres://spine:PASSWORD@/spine?host=/cloudsql/$PROJECT_ID:$REGION:$INSTANCE"
+   RELAY_DB=$(openssl rand -hex 24)
+   mk spine-relay-database-url "postgres://spine_relay:$RELAY_DB@/spine?host=/cloudsql/$PROJECT_ID:$REGION:$INSTANCE"
    mk spine-brevo-key "..."                       # the mail provider's API key
    gcloud secrets create spine-fair-use --data-file=fair-use.json   # the hidden ceilings (docs/billing.md); an empty {} to use the built-in ones. An administrator can change any of them later on the admin page (/admin), which needs no new version of this secret
    for s in spine-session-secret spine-database-url spine-brevo-key spine-fair-use; do
      gcloud secrets add-iam-policy-binding $s --member=serviceAccount:$APP --role=roles/secretmanager.secretAccessor
    done
-   for s in spine-relay-secret spine-database-url; do
+   for s in spine-relay-secret spine-relay-database-url; do
      gcloud secrets add-iam-policy-binding $s --member=serviceAccount:$RELAY --role=roles/secretmanager.secretAccessor
    done
    gcloud secrets add-iam-policy-binding spine-relay-secret --member=serviceAccount:$APP --role=roles/secretmanager.secretAccessor
    ```
+
+   The relay's login is made in the database once, with the password just put in its secret, from a checkout whose settings name the database through the Cloud SQL Auth Proxy (as for the operator's commands, at the end of step 10): `printf %s "$RELAY_DB" | npm run cli -w spine-server -- relay-login`. Do not make it with `gcloud sql users create`, which gives a login the rights to make others. What it may do is given again each time the server starts (`core/src/store/postgres/relay-role.ts`), so deploy the app before the relay. Running the command again with another password changes it.
 
    The relay's key for the receipts of translations (SECURITY.md **M-56**), so a translation a share's reader caused is kept: its private half is a secret of the relay's, its public half a plain setting of the app's. Make the pair with `npm run cli -w spine-server -- receipt-key` on any machine, then uncomment the two lines that name them in `relay.service.yaml` and `app.service.yaml`:
 

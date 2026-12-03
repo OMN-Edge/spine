@@ -39,6 +39,10 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
       return one<UserRecord>(q, 'SELECT * FROM users WHERE id = $1', [id]);
     },
 
+    async datesOf(id) {
+      return one<Pick<UserRecord, 'id' | 'created_at' | 'approved_at'>>(q, 'SELECT id, created_at, approved_at FROM users WHERE id = $1', [id]);
+    },
+
     async list() {
       return many<Pick<UserRecord, 'id' | 'email' | 'created_at' | 'email_verified_at' | 'approved'>>(q, 'SELECT id, email, created_at, email_verified_at, approved FROM users ORDER BY created_at');
     },

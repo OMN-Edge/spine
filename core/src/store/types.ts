@@ -258,6 +258,8 @@ export interface UserRepository {
   create(user: NewUser): Promise<void>;
   findByEmail(email: string): Promise<UserRecord | null>;
   findById(id: string): Promise<UserRecord | null>;
+  /** When an account began, which is what its trial is counted from, and nothing else of it: all the relay's login may read (SECURITY.md S-143). */
+  datesOf(id: string): Promise<Pick<UserRecord, 'id' | 'created_at' | 'approved_at'> | null>;
   /** Replaces the hash and bumps `auth_version`, ending the user's other sessions. */
   setPassword(id: string, passwordHash: string): Promise<number>;
   list(): Promise<Array<Pick<UserRecord, 'id' | 'email' | 'created_at' | 'email_verified_at' | 'approved'>>>;
@@ -1505,6 +1507,11 @@ export interface UsageRepository {
   claimWork(userId: string, workId: string, device: string, until: string, now: string): Promise<boolean>;
   /** Lets go of a claim the device holds; one another device holds is left alone. Claims that ran out a day ago are forgotten. */
   releaseWork(userId: string, workId: string, device: string, now: string): Promise<void>;
+  /** Keeps what the relay noticed of an account until the server mails it (`plans/watch.ts`); once for a key. */
+  leaveAlert(userId: string, key: string, value: string, at: string): Promise<void>;
+  /** Those waiting, of every account: the hourly work's. */
+  waitingAlerts(): Promise<Array<{ user_id: string; key: string; value: string }>>;
+  forgetAlert(userId: string, key: string): Promise<void>;
   /** Notes the id at `at` and answers whether it is new (true) or was there already; ids older than two days are forgotten. Atomic. */
   see(userId: string, key: string, at: string): Promise<boolean>;
 }
@@ -2154,6 +2161,8 @@ export interface SharedOpen {
 }
 
 export interface SharedRepository {
+  /** The account a link is of; null if there is none or it was ended. All the relay's login may read of a share (SECURITY.md S-143). */
+  ownerOf(id: string): Promise<string | null>;
   /** Public: by the id in the link. Revoked and expired ones are returned as they are; the caller decides. */
   get(id: string): Promise<SharedBundle | null>;
   /** The owner's: makes the row, or replaces its metadata when the same owner publishes again; 'taken' if the id is someone else's or is of the other kind (a share never becomes a card, which has no end), 'revoked' for one that ended, however long ago. */

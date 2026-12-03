@@ -30,6 +30,7 @@ export function userRepository(db: Database): UserRepository {
   const insertTag = tables.has('tags') ? db.prepare('INSERT OR IGNORE INTO tags (id, user_id, name) VALUES (?, ?, ?)') : null;
   const findByEmail = db.prepare('SELECT * FROM users WHERE email = ?');
   const findById = db.prepare('SELECT * FROM users WHERE id = ?');
+  const datesOf = db.prepare('SELECT id, created_at, approved_at FROM users WHERE id = ?');
   const setPassword = db.prepare(
     'UPDATE users SET password_hash = ?, auth_version = auth_version + 1 WHERE id = ?',
   );
@@ -231,6 +232,10 @@ export function userRepository(db: Database): UserRepository {
 
     async findById(id) {
       return (findById.get(id) as UserRecord | undefined) ?? null;
+    },
+
+    async datesOf(id) {
+      return (datesOf.get(id) as Pick<UserRecord, 'id' | 'created_at' | 'approved_at'> | undefined) ?? null;
     },
 
     async setPassword(id, passwordHash) {
