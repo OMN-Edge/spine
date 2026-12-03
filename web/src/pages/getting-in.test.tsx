@@ -60,7 +60,7 @@ describe('the page a confirmation link opens', () => {
   });
 
   it('says what is wrong with a link that failed, and where to go', () => {
-    const html = draw('failed', 'This link does not work any more: it was used, or it is more than 24 hours old. Sign in to get a new one.');
+    const html = draw('failed', 'This link does not work any more: it was used, or it is more than 24 hours old. If you cannot sign in, sign up again to get a new one.');
     expect(text(html)).toContain('Confirm your email');
     expect(text(html)).toContain('This link does not work any more');
     expect(html).toContain('href="/login"');

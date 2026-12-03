@@ -101,7 +101,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (!doc) return UNKNOWN(label);
     s.looked.push(`read the fields of ${s.registry.label(doc)}`);
     step(s, { kind: 'fields', detail: named(doc) });
-    const fields = (await getStore().fields.listForDocument(s.userId, doc.id)).slice(0, 80);
+    const fields = (await getStore().fields.listShown(s.userId, doc.id)).slice(0, 80);
     if (fields.length === 0) return 'That document has no extracted fields.';
     return s.budget.take(fields.map(f => {
       const ref = [...s.registry.fieldRefs.entries()].find(([, v]) => v.id === f.id)?.[0] ?? `F${s.registry.fieldRefs.size + 1}`;
@@ -242,7 +242,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (!doc) return UNKNOWN(label);
     s.looked.push(`read the results of ${s.registry.label(doc)}`);
     step(s, { kind: 'fields', detail: named(doc) });
-    const results = (await getStore().measurements.listForDocument(s.userId, doc.id)).slice(0, 80);
+    const results = (await getStore().measurements.listShown(s.userId, doc.id)).slice(0, 80);
     if (results.length === 0) return 'That document has no results.';
     return s.budget.take(results.map(m => {
       const ref = [...s.registry.resultRefs.entries()].find(([, v]) => v.id === m.id)?.[0] ?? `M${s.registry.resultRefs.size + 1}`;

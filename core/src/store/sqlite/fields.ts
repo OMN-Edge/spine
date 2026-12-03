@@ -4,16 +4,19 @@ import type { ExtractedField } from '../../types.js';
 import type { ExtractedFieldRepository, NewExtractedField } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
 import { fieldKey } from '../reading-keys.js';
+import { onShownPage } from './visibility.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function extractedFieldRepository(db: Database): ExtractedFieldRepository {
   // Explicit columns: user_id is not for clients (S-8).
-  const listForDocument = db.prepare(`
+  const list = (and = '') => db.prepare(`
     SELECT id, document_id, page_id, label, value, group_no, source_snippet,
            bbox_x0, bbox_y0, bbox_x1, bbox_y1, confidence,
            (confidence < ${LOW_CONFIDENCE} AND owner_edited = 0) AS needs_check
-    FROM extracted_fields WHERE document_id = ? AND user_id = ? ORDER BY rowid
+    FROM extracted_fields WHERE document_id = ? AND user_id = ? ${and} ORDER BY rowid
   `);
+  const listForDocument = list();
+  const listShown = list(`AND ${onShownPage('extracted_fields')}`);
 
   // Inserts only if both the document and the page are the user's, so a field
   // cannot be attached to someone else's record.
@@ -65,6 +68,10 @@ export function extractedFieldRepository(db: Database): ExtractedFieldRepository
   return {
     async listForDocument(userId, documentId) {
       return listForDocument.all(documentId, owner(userId)) as ExtractedField[];
+    },
+
+    async listShown(userId, documentId) {
+      return listShown.all(documentId, owner(userId)) as ExtractedField[];
     },
 
     async create(userId, field: NewExtractedField) {

@@ -10,7 +10,7 @@ import type {
 } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
 import { ftsQuery } from '../../search-query.js';
-import { NOT_SET_ASIDE, VISIBLE } from './visibility.js';
+import { NOT_SET_ASIDE, VISIBLE, onShownPage } from './visibility.js';
 
 /**
  * The only columns a client may write. The caller passes a patch object, never
@@ -78,7 +78,7 @@ export function documentRepository(db: Database): DocumentRepository {
     FROM measurements m1
     JOIN measurements m2 ON m2.canonical = m1.canonical AND m2.user_id = m1.user_id AND m2.document_id <> m1.document_id
     JOIN documents d ON d.id = m2.document_id AND d.user_id = m2.user_id
-    WHERE m1.document_id = ? AND m1.user_id = ? AND ${VISIBLE}) GROUP BY id
+    WHERE m1.document_id = ? AND m1.user_id = ? AND ${VISIBLE} AND ${onShownPage('m1')} AND ${onShownPage('m2')}) GROUP BY id
   `);
   const sharedDoctors = db.prepare(`
     SELECT id, GROUP_CONCAT(name, char(1)) AS names FROM (SELECT DISTINCT x2.document_id AS id, doc.name AS name

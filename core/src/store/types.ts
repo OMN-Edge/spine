@@ -574,6 +574,8 @@ export interface DocumentPatch {
 
 export interface ExtractedFieldRepository {
   listForDocument(userId: string, documentId: string): Promise<ExtractedField[]>;
+  /** The same without those of a page set aside: what may go to a model (SECURITY.md S-142). */
+  listShown(userId: string, documentId: string): Promise<ExtractedField[]>;
   create(userId: string, field: NewExtractedField): Promise<void>;
   /** Merging two documents moves the fields of one onto the other. */
   reassignDocument(userId: string, fromDocumentId: string, toDocumentId: string): Promise<void>;
@@ -681,6 +683,8 @@ export interface MeasurementPoint {
 
 export interface MeasurementRepository {
   listForDocument(userId: string, documentId: string): Promise<Measurement[]>;
+  /** The same without those of a page set aside: what may go to a model (SECURITY.md S-142). */
+  listShown(userId: string, documentId: string): Promise<Measurement[]>;
   create(userId: string, measurement: NewMeasurement): Promise<void>;
   /** The owner correcting a value. False if it is not this user's, or not on this document. */
   update(userId: string, documentId: string, id: string, change: MeasurementChange): Promise<boolean>;
@@ -724,9 +728,9 @@ export interface MeasurementRepository {
   joinedInto(userId: string, canonical: string): Promise<Array<{ canonical: string; name: string; count: number }>>;
   /** Takes a join back: the values that came from `part` are filed under it again, and later documents that use it are no longer filed here. */
   separate(userId: string, canonical: string, part: string): Promise<number>;
-  /** Every test this user has a value for, named by the name most of its values carry. */
+  /** Every test this user has a value for on a page that is shown, named by the name most of its values carry. */
   names(userId: string): Promise<MeasurementName[]>;
-  /** Every value of one test, oldest first. */
+  /** Every value of one test on a page that is shown, oldest first. */
   series(userId: string, canonical: string): Promise<MeasurementPoint[]>;
 }
 

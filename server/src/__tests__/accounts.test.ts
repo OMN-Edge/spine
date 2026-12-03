@@ -137,8 +137,10 @@ describe('an unverified account', () => {
     await register();
     const res = await post('/api/auth/login', { email: 'pending@example.com', password: NEW_PASSWORD, ...CONSENT });
 
-    expect(res.statusCode).toBe(403);
-    expect(res.json()).toMatchObject({ code: 'email_not_verified' });
+    // The same answer as a wrong password or an unknown address: signing up with an address and then signing in says nothing of whether it had an account (S-99).
+    const taken = await post('/api/auth/login', { email: OWNER_EMAIL, password: 'not-the-password-at-all' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual(taken.json());
 
     const cookie = res.cookies.map(c => `${c.name}=${c.value}`).join('; ');
     expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).statusCode).toBe(401);

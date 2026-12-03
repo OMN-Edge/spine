@@ -33,14 +33,15 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: vaultLimits().objectBytes }, (_req, body, done) => done(null, body));
 
   // What a device must know before it can sign in: the salt and the Argon2id cost its master key was made with. An address with no
-  // vault gets a salt made from the address and the server's secret, so the answer does not say which addresses have accounts.
+  // account, or one not confirmed yet (S-99), gets a salt made from the address and the server's secret, so the answer does not say which addresses have accounts.
   app.post<{ Body: { email?: string } }>(
     '/api/auth/kdf',
     { preHandler: [app.rateLimit({ max: 30, timeWindow: '10 minutes', ...opts.kdfPerSource })] },
     async (req, reply) => {
       const address = typeof req.body?.email === 'string' ? normaliseEmail(req.body.email) : '';
       if (!address || address.length > 254) return reply.status(400).send({ error: 'email required' });
-      const user = await getAccountsStore().users.findByEmail(address);
+      const found = await getAccountsStore().users.findByEmail(address);
+      const user = found?.email_verified_at ? found : null;
       const keys = user ? await getAccountsStore().vault.getKeys(user.id) : null;
       if (user && !keys) return reply.send({ vault: false });
       return reply.send({

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, type AuthOptions } from '../api';
 import { useAuth } from '../auth';
-import { notYet, refusalOf, requestError, signInError } from '../auth-errors';
+import { notYet, refusalOf, signInError } from '../auth-errors';
 import AuthCard, { buttonClass, Field, Notice, secondaryButtonClass } from '../components/AuthCard';
 import { useI18n } from '../i18n';
 import { vaultState } from '../crypto/vault-state';
@@ -45,7 +45,8 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [unverified, setUnverified] = useState(false);
+  // The sign-in was refused, for whichever reason: a person who never confirmed their address is shown the way to a new link.
+  const [refused, setRefused] = useState(false);
   // The password was right and the account is not approved yet: nothing is wrong, so it is said as a notice and not as an error.
   const [waiting, setWaiting] = useState(false);
   // The password was right and the account has a second factor: ask for the code.
@@ -53,7 +54,6 @@ export default function Login() {
   // Where the code comes from: the authenticator app (or a recovery code), or a message the server mailed after the password.
   const [codeByMail, setCodeByMail] = useState(false);
   const [code, setCode] = useState('');
-  const [resent, setResent] = useState(false);
   const [newCode, setNewCode] = useState(false);
   const [options, setOptions] = useState<AuthOptions>({ registration: 'operator', recovery: false, instance: 'public', billing: false, waitlist: false });
 
@@ -66,9 +66,8 @@ export default function Login() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setUnverified(false);
+    setRefused(false);
     setWaiting(false);
-    setResent(false);
     try {
       const result = await api.auth.login(email, password);
       if (result.second_factor_required) {
@@ -81,10 +80,9 @@ export default function Login() {
       navigate(home);
     } catch (err) {
       // The server does not say which half of a wrong login was wrong, and the sentence here does not either.
-      const step = notYet(err);
-      if (step === 'waiting') return setWaiting(true);
-      setUnverified(step === 'unverified');
-      if (!step) setError(signInError(t, err, 'password'));
+      if (notYet(err)) return setWaiting(true);
+      setRefused(refusalOf(err).status === 401);
+      setError(signInError(t, err, 'password'));
     }
   };
 
@@ -136,19 +134,8 @@ export default function Login() {
       navigate(home);
     } catch (err) {
       if (err instanceof Error && err.name === 'NotAllowedError') return;
-      if (refusalOf(err).code === 'awaiting_approval') return setWaiting(true);
+      if (notYet(err)) return setWaiting(true);
       setError(signInError(t, err, 'passkey'));
-    }
-  };
-
-  const resend = async () => {
-    setResent(false);
-    try {
-      await api.auth.resendVerification(email);
-      setResent(true);
-      setError('');
-    } catch (err) {
-      setError(requestError(t, err, t('Could not send the link')));
     }
   };
 
@@ -176,13 +163,10 @@ export default function Login() {
           </Notice>
         )}
         {error && <Notice kind="error">{error}</Notice>}
-        {unverified && (
-          <Notice kind="notice">
-            {t('Confirm your email address first: follow the link in the message we sent you.')}{' '}
-            <button type="button" onClick={resend} className="underline">{t('Send the confirmation link again')}</button>
-          </Notice>
+        {/* Signing up again, not "send it again": a link sent again would be that of whoever signed up with the address first (S-98). */}
+        {refused && options.recovery && options.registration !== 'operator' && (
+          <p className="mb-4 text-sm text-gray-500">{t('Lost the confirmation link?')} <Link to="/register" className="text-brand-600">{t('Sign up again to get a new one')}</Link></p>
         )}
-        {resent && <Notice kind="ok">{t('If that address can receive mail, a link is on its way. Nothing after a few minutes? Ask for another.')}</Notice>}
         <button type="submit" className={buttonClass}>{t('Sign in')}</button>
         {api.auth.passkeys.supported() && (
           <button type="button" onClick={withPasskey} className={`${secondaryButtonClass} mt-3`}>

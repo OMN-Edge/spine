@@ -144,6 +144,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
       return shell(proposal.hidden ? t('Set aside page {n} of “{name}”', { n: proposal.page.number, name: proposal.upload.file_name ?? '' }) : t('Bring back page {n} of “{name}”', { n: proposal.page.number, name: proposal.upload.file_name ?? '' }),
         <div className="space-y-1">
           {proposal.document && <p>{proposal.hidden ? t('It leaves “{doc}”, its search and its next reading. It is kept, not deleted.', { doc: title(proposal.document) }) : t('It returns to “{doc}”.', { doc: title(proposal.document) })}</p>}
+          {proposal.document && proposal.hidden && <p className="text-gray-500">{t('Its summary may still mention the page until the document is read again.')}</p>}
           <p className="text-gray-500">{t('The document goes back to review.')}</p>
         </div>,
         confirmBar(proposal.calls));

@@ -114,7 +114,7 @@ Only where the operator has opened registration (it needs a mail provider). A pe
 
 - Each field has its name above it, and what is wrong with it is said under it (an address that is not one, a password too short or too easy, two passwords that differ) or beside the two boxes, before anything is sent.
 - The third screen says that if the address can receive mail a link to confirm it is on its way, and then what happens in order: you open the link (it works for 24 hours), you sign in. Send the link again is there for a message that did not come.
-- The link's page says the address is confirmed and offers Sign in. A link that was used or is too old says so and sends to the sign-in, where a new one can be asked for.
+- The link's page says the address is confirmed and offers Sign in. A link that was used or is too old says so, and that signing up again sends a new one. Signing in before the address is confirmed is refused in the same words as a wrong password, with the way to sign up again under them, so nobody can find out whether an address has an account.
 - Under `SPINE_REGISTRATION=approval` (a self-hosted instance open to the public, or a sandbox) the same screens say Ask for an account, the third names the step in between (the request is approved and the person is written to), and the link's page says the request waits for approval and offers no sign-in. No screen says how long approval takes. With no mailer nothing is sent, and the third screen says only that the request is in and can be used once the administrator has approved it.
 
 - Until the link is used the account cannot sign in, and it gets no session.

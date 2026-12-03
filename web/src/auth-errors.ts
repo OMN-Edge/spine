@@ -27,18 +27,14 @@ function common(t: T, err: unknown): string | null {
 export const requestError = (t: T, err: unknown, fallback: string): string => common(t, err) ?? fallback;
 
 /**
- * A refusal at sign-in that is a step not yet taken, not a mistake: the address not confirmed, the account not approved. Said as a notice,
- * not in the red of an error, as the approval already was (T-14); null for a refusal that is an error.
+ * A refusal at sign-in that is a step not yet taken, not a mistake: the account not approved. Said as a notice, not in the red of an error (T-14).
+ * An address not confirmed yet is not told apart from a wrong password (SECURITY.md S-99).
  */
-export function notYet(err: unknown): 'unverified' | 'waiting' | null {
-  const { code } = refusalOf(err);
-  return code === 'email_not_verified' ? 'unverified' : code === 'awaiting_approval' ? 'waiting' : null;
-}
+export const notYet = (err: unknown): boolean => refusalOf(err).code === 'awaiting_approval';
 
 /** Signing in. `step` is where the person is: the server's 400 and 401 mean a different thing at each. */
 export function signInError(t: T, err: unknown, step: 'password' | 'code' | 'passkey'): string {
   const { status, code } = refusalOf(err);
-  if (code === 'email_not_verified') return t('Confirm your email address first: follow the link in the message we sent you.');
   if (code === 'login_expired') return t('That took too long. Sign in again.');
   if (code === 'code_not_sent') return t('The code could not be sent. Try again in a moment.');
   if (code === 'too_many_codes') return t('No more codes can be sent for this sign-in. Use the last one, or sign in again.');
@@ -47,13 +43,13 @@ export function signInError(t: T, err: unknown, step: 'password' | 'code' | 'pas
   if (step === 'code' && status === 400) return t('Type the code.');
   if (step === 'code' && status === 401) return t('That code is not right. Try again.');
   if (step === 'password' && status === 400) return t('Type your email address and your password.');
-  if (step === 'password' && status === 401) return t('The email address or the password is not right.');
+  if (step === 'password' && status === 401) return t('The email address or the password is not right, or the address is not confirmed yet.');
   return t('Could not sign in');
 }
 
 /** The link that confirms an address. */
 export function verifyError(t: T, err: unknown): string {
-  if (refusalOf(err).code === 'invalid_link') return t('This link does not work any more: it was used, or it is more than 24 hours old. Sign in to get a new one.');
+  if (refusalOf(err).code === 'invalid_link') return t('This link does not work any more: it was used, or it is more than 24 hours old. If you cannot sign in, sign up again to get a new one.');
   return common(t, err) ?? t('Your address could not be confirmed just now. Open the link again in a moment.');
 }
 

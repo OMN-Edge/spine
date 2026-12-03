@@ -66,12 +66,24 @@ describe('a share’s copy and the owner’s translations', () => {
     const id = await documentWithAHiddenPage();
     resetChatLlm(fakeLlm);
     await translateDocument(OWNER_ID, id, 'en');
-    expect((await owner.translations.get(OWNER_ID, id, 'en'))?.content).toContain('Pe pagina ascunsa'); // the owner's has it
+    expect((await owner.translations.get(OWNER_ID, id, 'en'))?.content).not.toContain('Pe pagina ascunsa'); // nothing of a hidden page is sent to be translated (S-142)
 
     const reader = await openAsReader(id, copy => carryTranslations(OWNER_ID, [id], copy));
     const kept = await reader.translations.get(OWNER_ID, id, 'en');
     expect(kept?.content).toContain('EN[Repaus]');
     expect(kept?.content).not.toMatch(/ascuns/);
+  });
+
+  it('carries no translation of a page hidden after it was translated', async () => {
+    const id = await documentWithAHiddenPage();
+    const page = (await owner.pages.listForSourceFile(OWNER_ID, (await owner.documents.findFor(OWNER_ID, id))!.source_file_id)).find(p => p.hidden)!;
+    await owner.pages.setHidden(OWNER_ID, page.id, false);
+    resetChatLlm(fakeLlm);
+    await translateDocument(OWNER_ID, id, 'en');
+    expect((await owner.translations.get(OWNER_ID, id, 'en'))?.content).toContain('Pe pagina ascunsa');
+    await owner.pages.setHidden(OWNER_ID, page.id, true);
+    const reader = await openAsReader(id, copy => carryTranslations(OWNER_ID, [id], copy));
+    expect((await reader.translations.get(OWNER_ID, id, 'en'))?.content ?? '').not.toMatch(/ascuns/);
   });
 
   it('carries nothing at all when not asked to, and of a translation that is stale only what is still good for the owner’s document', async () => {

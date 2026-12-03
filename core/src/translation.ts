@@ -109,8 +109,8 @@ function stillGood(kept: Kept, source: Source): TranslationBundle | null {
 
 const sourceOf = async (userId: string, document: Document, language: SupportedLanguage, store: Store = getStore()): Promise<Source> => {
   const [fields, measurements, doctors] = await Promise.all([
-    store.fields.listForDocument(userId, document.id),
-    store.measurements.listForDocument(userId, document.id),
+    store.fields.listShown(userId, document.id),
+    store.measurements.listShown(userId, document.id),
     store.doctors.forDocument(userId, document.id),
   ]);
   const blank = (text: string | null | undefined) => (text ?? '').trim() === '';

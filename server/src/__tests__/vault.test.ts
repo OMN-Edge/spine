@@ -6,7 +6,7 @@ import { OWNER_EMAIL, OWNER_ID, createTestUser } from './helpers/seed.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { issueUserToken } from '../identity/index.js';
-import { generateKeyPairSync, sign } from 'crypto';
+import { generateKeyPairSync, randomUUID, sign } from 'crypto';
 import { resetMessage } from '../reset-proof.js';
 import { objects } from '../objects/index.js';
 import { resolveDataDir } from 'spine-core/config.js';
@@ -97,6 +97,20 @@ describe('POST /api/auth/kdf', () => {
     const keys = fakeVaultKeys();
     expect((await call('PUT', '/api/vault/keys', { auth_value: fakeAuthValue(), keys })).statusCode).toBe(200);
     expect((await ask()).json()).toEqual({ vault: true, salt: keys.kdf_salt, params: keys.kdf_params });
+  });
+
+  it('answers the same before and after someone signs up with an address, until it is confirmed (S-99)', async () => {
+    const ask = async () => (await app.inject({ method: 'POST', url: '/api/auth/kdf', payload: { email: 'signed-up@example.com' } })).json();
+    const before = await ask();
+    const id = randomUUID();
+    const keys = fakeVaultKeys();
+    const at = new Date().toISOString();
+    await getAccountsStore().users.create({ id, email: 'signed-up@example.com', passwordHash: 'x', createdAt: at, verifiedAt: null });
+    expect(await ask()).toEqual(before);
+    await getAccountsStore().vault.putKeys(id, { ...keys, kdf_params: JSON.stringify(keys.kdf_params) }, at);
+    expect(await ask()).toEqual(before);
+    await getAccountsStore().users.markVerified(id, at);
+    expect((await ask()).salt).toBe(keys.kdf_salt);
   });
 
   it('needs an address', async () => {

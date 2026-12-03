@@ -10,6 +10,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { createTestUser, seedPage, seedSourceFile, OWNER_ID } from './helpers/seed.js';
 import { createStore, getStore } from 'spine-core/store/index.js';
+import { cardOf } from 'spine-core/similarity/card.js';
+import { sectionRecords } from 'spine-core/chat/screen.js';
 import { rereadDocument } from 'spine-core/ingestion/document-reading.js';
 
 /**
@@ -92,6 +94,29 @@ describe('PATCH /api/pages/:id', () => {
     const sent = String(mockExtractFields.mock.calls[0]?.[0]);
     expect(sent).toContain('visible text');
     expect(sent).not.toContain('secret hidden text');
+  });
+
+  it('gives a model nothing read from a hidden page, before the document is read again, and the trends leave it out (S-142)', async () => {
+    const { doc, pageIds } = await upload(['one', 'two']);
+    const store = getStore();
+    const [kept, gone] = [word(), word()];
+    for (const [i, said] of [kept, gone].entries()) {
+      await store.fields.create(OWNER_ID, { id: uuidv4(), documentId: doc, pageId: pageIds[i], label: 'diagnosis', value: said, sourceSnippet: null, bbox: null, confidence: null });
+      await store.measurements.create(OWNER_ID, { id: uuidv4(), documentId: doc, pageId: pageIds[i], name: `test ${said}`, canonical: said, valueText: '5', valueNum: 5, unit: null, refLow: null, refHigh: null, flag: null, takenOn: '2026-01-01', sourceSnippet: null, bbox: null, confidence: null });
+    }
+    const told = async () => {
+      const held = (await store.documents.findFor(OWNER_ID, doc))!;
+      const names = (await store.measurements.names(OWNER_ID)).map(n => n.canonical);
+      return [await cardOf(store, OWNER_ID, held), JSON.stringify(await sectionRecords(OWNER_ID, held, 'D1', new Map())), names.join(' ')];
+    };
+    for (const text of await told()) expect(text).toContain(gone);
+    await hide(pageIds[1], true);
+    for (const text of await told()) { expect(text).toContain(kept); expect(text).not.toContain(gone); }
+    expect(await store.measurements.series(OWNER_ID, gone)).toEqual([]);
+    // The owner's own page of the document keeps them until it is read again.
+    expect((await app.inject({ method: 'GET', url: `/api/documents/${doc}`, headers: { cookie } })).body).toContain(gone);
+    await hide(pageIds[1], false);
+    for (const text of await told()) expect(text).toContain(gone);
   });
 
   it('answers 404 for another user’s page, and changes nothing', async () => {
