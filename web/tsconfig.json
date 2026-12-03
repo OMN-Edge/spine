@@ -41,6 +41,8 @@
     "src/core/native",
     "src/core/boot-share.ts",
     "src/core/share/host.ts",
+    "src/core/share/host.test.ts",
+    "src/core/pdf-pages.test.ts",
     "src/core/core.worker.ts"
   ]
 }

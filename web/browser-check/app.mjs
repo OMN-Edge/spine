@@ -473,7 +473,8 @@ try {
   // What this device fetched or wrote is kept, sealed, in the browser (SECURITY.md M-43): the reload asks the server for the index and the
   // profile and nothing else, where it used to fetch every segment and part again.
   await wait(1500);
-  const refetched = vaultGets.slice(sealedBefore).filter(u => !u.includes('/ix-'));
+  // The profile is read once more after it opens, to see whether its key still has to be replaced (S-109): the same object counts once.
+  const refetched = [...new Set(vaultGets.slice(sealedBefore).filter(u => !u.includes('/ix-')))];
   check(refetched.length <= 1, `a reload reads no segment, part or file from the server again, only the profile (${refetched.length} single objects read)`);
   check((await p.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).includes('spine-sealed'), 'the sealed objects are kept in the browser');
   // Search runs on the device too: the words index and the vectors are in the database it holds.

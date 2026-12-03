@@ -148,8 +148,10 @@ export default function ShareLinks() {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', look); };
   }, [asking]);
 
+  const [failed, setFailed] = useState('');
   const revoke = async (id: string) => {
-    await api.share.revoke(id);
+    setFailed('');
+    try { await api.share.revoke(id); } catch { setFailed(id); return; }
     setEnding('');
     setLinks(prev => prev.map(l => l.id === id ? { ...l, revoked: true } : l));
   };
@@ -202,6 +204,7 @@ export default function ShareLinks() {
                         <span className="text-gray-700">{t('End this link? Whoever has it can no longer open it.')}</span>
                         <button type="button" onClick={() => void revoke(link.id)} className="text-red-600 hover:text-red-800 font-medium">{t('End it')}</button>
                         <button type="button" onClick={() => setEnding('')} className="text-gray-600">{t('Keep it')}</button>
+                        {failed === link.id && <span className="text-red-600" role="alert">{t('Could not save')}</span>}
                       </span>
                     ) : <button type="button" onClick={() => setEnding(link.id)} className="text-red-500 hover:text-red-700">{t('End this link')}</button>}
                   </div>

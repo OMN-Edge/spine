@@ -94,7 +94,7 @@ export interface StampDoctor {
 export interface DigitalSigner {
   name: string;
   signedAt: string | null;
-  /** The certificates in the file chain up to a trust anchor the operator named, in date at the signing time, and none was revoked by then. Undefined: not checked. */
+  /** The certificates in the file chain up to a trust anchor the operator named, in date at the signing time, none was revoked by then, and nothing was added to the file after it was signed. Undefined: not checked. */
   verified?: boolean;
   /**
    * What the revocation lists inside the signature say about the certificates in the chain, at the time of signing: `revoked` (one was

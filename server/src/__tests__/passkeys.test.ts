@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
 import { SoftAuthenticator } from 'spine-core/testing/authenticator.js';
-import { relyingParty } from '../identity/index.js';
+import { issueUserToken, relyingParty } from '../identity/index.js';
+import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 
 let app: Awaited<ReturnType<typeof buildTestApp>>;
@@ -248,6 +249,21 @@ describe('a passkey that opens the vault', () => {
     const { user, cookie, device } = await withPasskey('opens-removed@spine.test');
     await send('PUT', `/api/auth/passkeys/${idOf(device)}/vault-key`, cookie, { wrapped_key: sealedKey });
     expect((await send('DELETE', `/api/auth/passkeys/${idOf(device)}`, cookie)).statusCode).toBe(200);
+    expect(await getAccountsStore().users.listPasskeys(user.id)).toEqual([]);
+  });
+});
+
+describe('a reset by link (S-97)', () => {
+  it('removes every passkey and the keys they hold, so one somebody else added is no way back; a password change keeps them', async () => {
+    await app.close();
+    app = await buildTestApp(); // the limit on adding passkeys counts the whole file's
+    const { user, cookie, device } = await withPasskey('reset-passkey@spine.test');
+    expect((await send('PUT', '/api/vault/keys', cookie, { auth_value: fakeAuthValue(), keys: fakeVaultKeys() })).statusCode).toBe(200);
+    expect((await signIn(device)).res.statusCode).toBe(200);
+
+    const token = await issueUserToken(user.id, 'reset', 60_000);
+    expect((await send('POST', '/api/auth/reset', undefined, { token, erase: true, auth_value: fakeAuthValue(), keys: fakeVaultKeys() })).statusCode).toBe(200);
+    expect((await signIn(device)).res.statusCode).toBe(401);
     expect(await getAccountsStore().users.listPasskeys(user.id)).toEqual([]);
   });
 });

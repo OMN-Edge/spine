@@ -108,7 +108,10 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     await app.inject({ method: 'PUT', url: '/api/admin/seller', headers: { cookie: admin }, payload: { ...SELLER, name: 'Another Company SRL' } });
     const link = (await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'cs_own_a' } })).json().url as string;
     expect(link).toMatch(/^\/api\/billing\/invoice-pdf\/cs_own_a\?t=/);
-    const pdf = await app.inject({ method: 'GET', url: link });
+    // The link is in request logs: it opens for the account it was made for, signed in, and for nobody else (S-140).
+    expect((await app.inject({ method: 'GET', url: link })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: link, headers: { cookie: admin } })).statusCode).toBe(404);
+    const pdf = await app.inject({ method: 'GET', url: link, headers: { cookie: b.cookie } });
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     const text = await textOf(pdf.rawPayload);
@@ -116,8 +119,8 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     expect(text).not.toContain('Another Company');
     expect(text).not.toContain('cs_own_a'); // the payment provider's id is not printed for the buyer
     // A link that is not signed for this invoice gives nothing.
-    expect((await app.inject({ method: 'GET', url: '/api/billing/invoice-pdf/cs_own_a?t=1.nope' })).statusCode).toBe(404);
-    expect((await app.inject({ method: 'GET', url: link.replace('cs_own_a', 'cs_other') })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/api/billing/invoice-pdf/cs_own_a?t=1.nope', headers: { cookie: b.cookie } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: link.replace('cs_own_a', 'cs_other'), headers: { cookie: b.cookie } })).statusCode).toBe(404);
   });
 
   it('is the paper of what was paid: the buyer’s postal code, the plan at its list price with the days it is for, the discount apart by its code, and the mention in the page’s language', async () => {
@@ -134,7 +137,7 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     const kept = JSON.parse((await store().billing.invoiceDocument('cs_own_paper'))!);
     expect(kept).toMatchObject({ buyer: { postalCode: '20121', city: 'Milano', country: 'IT' }, lines: [{ name: 'Spine Premium', netMinor: 3120, discount: { netMinor: 780, code: 'SPRING20', percent: 20 }, period: { from: '2026-11-15', to: '2027-11-15' } }] });
     const link = (await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'cs_own_paper' } })).json().url as string;
-    const text = await textOf((await app.inject({ method: 'GET', url: link })).rawPayload);
+    const text = await textOf((await app.inject({ method: 'GET', url: link, headers: { cookie: b.cookie } })).rawPayload);
     for (const shown of ['20121 Milano, Italy', 'Spine Premium 1 39,00 39,00', '15.11.2026 – 15.11.2027', 'Discount, code SPRING20 (20%) -7,80', '31,20', 'Exempt from VAT under art. 310 of the Romanian Fiscal Code']) expect(text).toContain(shown);
     expect(text).not.toMatch(/Scutit|Codul fiscal|, IT /);
     // The list of invoices says what was paid, not the list price.
@@ -151,7 +154,7 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     const credit = JSON.parse((await store().billing.invoiceDocument('storno:cs_own_b'))!);
     expect(credit).toMatchObject({ kind: 'credit', id: 'TEST-00023', reverses: 'TEST-00022', issueDate: '2026-11-16' });
     const link = (await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers: { cookie: b.cookie }, payload: { ref: 'storno:cs_own_b' } })).json().url as string;
-    const text = await textOf((await app.inject({ method: 'GET', url: link })).rawPayload);
+    const text = await textOf((await app.inject({ method: 'GET', url: link, headers: { cookie: b.cookie } })).rawPayload);
     expect(text).toContain('Credit note');
     expect(text).toContain('TEST-00022');
     // The reason sent to e-Factura is Romanian, and is not printed on a page in another language.

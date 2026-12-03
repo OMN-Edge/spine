@@ -167,3 +167,22 @@ export async function openGrantKey(unlocked: UnlockedKeys, wrapped: string, send
   }
   return null;
 }
+
+/**
+ * Who is let in to a person, as the owner confirmed them: each grant's id and the public key it was confirmed with, and whether the person's key still has to be
+ * replaced (SECURITY.md S-109, S-113). Sealed under the owner's account key and for the profile key of the time, so neither the server nor someone let in can add
+ * to it, or bring back one from before a key was replaced. It is kept in the person's own record.
+ */
+export interface Access { keys: Record<string, string>; replace?: true }
+const accessContext = (profileId: string, mark: string) => `spine/v1/let-in/${profileId}/${mark}`;
+
+export async function sealAccess(accountKey: Uint8Array, profileId: string, mark: string, access: Access): Promise<string> {
+  const s = await sodium();
+  return toB64(s, await seal(accountKey, s.from_string(JSON.stringify(access)), accessContext(profileId, mark)));
+}
+
+export async function openAccess(accountKey: Uint8Array, profileId: string, mark: string, sealed: unknown): Promise<Access | null> {
+  if (typeof sealed !== 'string') return null;
+  const s = await sodium();
+  try { return JSON.parse(s.to_string(await open(accountKey, fromB64(s, sealed), accessContext(profileId, mark)))) as Access; } catch { return null; }
+}

@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS user_tokens (
   token_hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  used_at TEXT
+  used_at TEXT,
+  signup TEXT -- the sign-up a 'verify' link confirms, where the address had one waiting already (SECURITY.md S-98)
 );
 
 -- Second factor (SECURITY.md M-12). New tables rather than columns on users, because
@@ -211,6 +212,9 @@ CREATE TABLE IF NOT EXISTS shared_bundles (
   profile_id TEXT -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
 );
 
+-- The addresses of shares and cards that ended and whose rows are gone: random ids, of nobody, so that none is ever published under again (SECURITY.md S-90).
+CREATE TABLE IF NOT EXISTS ended_shares (id TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS shared_requests (
   id TEXT PRIMARY KEY,
   bundle_id TEXT NOT NULL REFERENCES shared_bundles(id),
@@ -347,7 +351,8 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
   requested_at TEXT NOT NULL,
   decided_at TEXT,
   refunded_minor BIGINT,
-  note TEXT
+  note TEXT,
+  subscription_id TEXT -- what it withdraws from: paid back though the account is deleted (SECURITY.md S-137)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawal_open ON withdrawal_requests(user_id) WHERE state = 'requested';
 

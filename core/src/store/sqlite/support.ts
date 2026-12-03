@@ -7,7 +7,7 @@ const MESSAGE_COLUMNS = 'request_id, user_id, seq, author, author_id, kind, body
 
 /**
  * A person's requests for help (SECURITY.md M-58). The person's side filters by `user_id` (P12); the desk's side (`request`, `deskList`, `deskOf`,
- * `addFromSupport`, `close`, `reopen`, `counts`, `prune`) is exception 10 of store/types.ts, reached only after the support job is checked.
+ * `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) is exception 10 of store/types.ts, reached only after the support job is checked.
  */
 export function supportRepository(db: Database): SupportRepository {
   const openOf = db.prepare("SELECT id FROM support_requests WHERE user_id = ? AND state <> 'closed' LIMIT 1");
@@ -26,6 +26,8 @@ export function supportRepository(db: Database): SupportRepository {
   const dropMessages = db.prepare('DELETE FROM support_messages WHERE user_id = ? AND request_id = ?');
   const drop = db.prepare('DELETE FROM support_requests WHERE user_id = ? AND id = ?');
   const setAccess = db.prepare('UPDATE support_requests SET access = ? WHERE user_id = ? AND id = ?');
+  const clearAccess = db.prepare('UPDATE support_requests SET access = NULL WHERE user_id = ? AND id = ? AND access = ?');
+  const withAccess = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE access IS NOT NULL`);
   const deskWaiting = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE state = 'waiting' ORDER BY last_at ASC LIMIT ? OFFSET ?`);
   const deskOther = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE state = ? ORDER BY last_at DESC LIMIT ? OFFSET ?`);
   const deskOf = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE user_id = ? ORDER BY opened_at ASC`);
@@ -50,7 +52,7 @@ export function supportRepository(db: Database): SupportRepository {
   });
   const addFromPerson = db.transaction((userId: string, id: string, kind: SupportKind, body: string, at: string): number | null => {
     const r = get.get(userId, id) as SupportRequestRecord | undefined;
-    if (!r) return null;
+    if (!r || (kind === 'records_grant' && r.state === 'closed')) return null;
     // A person's own text asks for an answer again; their yes or no to the records does not reopen a closed request.
     if (kind === 'text') {
       if (r.state === 'closed' && openOf.get(userId)) return null;
@@ -63,6 +65,12 @@ export function supportRepository(db: Database): SupportRepository {
     if (!r || r.state === 'closed') return null;
     if (kind === 'text') fromSupport.run(at, authorId, id);
     return add(id, r.user_id, 'support', authorId, kind, body, at);
+  });
+  const openAccess = db.transaction((userId: string, id: string, access: string): { before: string | null } | null => {
+    const r = get.get(userId, id) as SupportRequestRecord | undefined;
+    if (!r || r.state === 'closed') return null;
+    setAccess.run(access, userId, id);
+    return { before: r.access };
   });
   const remove = db.transaction((userId: string, id: string): SupportRequestRecord | null => {
     const r = get.get(userId, id) as SupportRequestRecord | undefined;
@@ -84,7 +92,9 @@ export function supportRepository(db: Database): SupportRepository {
     async addFromPerson(userId, id, kind, body, at) { return addFromPerson(owner(userId), id, kind, body, at); },
     async seen(userId, id, at) { seen.run(at, owner(userId), id); },
     async remove(userId, id) { return remove(owner(userId), id); },
-    async setAccess(userId, id, access) { setAccess.run(access, owner(userId), id); },
+    async openAccess(userId, id, access) { return openAccess(owner(userId), id, access); },
+    async clearAccess(userId, id, access) { clearAccess.run(owner(userId), id, access); },
+    async withAccess() { return withAccess.all() as SupportRequestRecord[]; },
     async request(id) { return (byId.get(id) as SupportRequestRecord | undefined) ?? null; },
     async deskList(state, limit, offset = 0) { return (state === 'waiting' ? deskWaiting.all(limit, offset) : deskOther.all(state, limit, offset)) as SupportRequestRecord[]; },
     async deskOf(userId) {

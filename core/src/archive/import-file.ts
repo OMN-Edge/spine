@@ -5,6 +5,9 @@ import { rasterizePdf } from '../ingestion/rasterize.js';
 import { getPageImageDimensions } from '../ingestion/image-size.js';
 import { normalisePhoto } from '../ingestion/photo.js';
 import { rotateImage } from '../ingestion/image-ops.js';
+import { startReadingUpload } from '../ingestion/read-upload.js';
+import { readDigitalSigners } from '../ingestion/signatures.js';
+import { doctorKey } from '../doctors.js';
 import { fileSystem } from '../files.js';
 import { beginJob, runQueued } from '../ingestion/jobs.js';
 import { cleanLanguageCode } from '../languages.js';
@@ -16,8 +19,8 @@ import type { DocType, UnstructuredElement } from '../types.js';
 
 /**
  * Restores one upload from an export: turns its file into page images again, then writes the pages, documents and
- * everything read from them as the manifest says. No model is called: that is what an export is for, and why a
- * restore costs nothing and sends nothing off the host. Every id is made here (nothing in the manifest becomes one),
+ * everything read from them as the manifest says. No model is called for what was read: that is what an export is for, and why a
+ * restore costs nothing and sends nothing off the host. A document that waited to be read when it was exported is read after, as it would have been. Every id is made here (nothing in the manifest becomes one),
  * and the whole write is one transaction, so a manifest that does not fit its file leaves nothing behind.
  */
 export function startRestore(
@@ -74,6 +77,10 @@ async function restore(
       fileSystem().renameSync(staged, image_path);
     }
 
+    // The export's word that a signature was verified is checked on the file, as when it was first read (SECURITY.md S-129).
+    const claimed = !isPhoto && file.documents.some(d => d.doctors.some(x => x.source === 'verified_signature'));
+    const signed = new Set(claimed ? (await readDigitalSigners(filePath)).filter(s => s.verified).map(s => doctorKey(s.name)) : []);
+
     job.step = 'restoring';
     job.progress = 60;
     const documentIds: Array<string | null> = [];
@@ -104,7 +111,7 @@ async function restore(
           title: d.title?.trim() || null, docDate: d.doc_date, provider: d.provider, docType: d.doc_type as DocType | null,
           aiSummary: d.ai_summary, language: cleanLanguageCode(d.language),
         });
-        await tx.documents.update(userId, docId, { user_notes: d.user_notes, reviewed: d.reviewed });
+        await tx.documents.update(userId, docId, { user_notes: d.user_notes, reviewed: d.reviewed, needs_reading: d.needs_reading });
         if (d.owner_edited.length > 0) await tx.documents.setEditedColumns(userId, docId, d.owner_edited);
         await tx.fields.rememberRemoved(userId, docId, d.removed_fields);
         await tx.measurements.rememberRemoved(userId, docId, d.removed_measurements);
@@ -125,7 +132,12 @@ async function restore(
           // A version 2 export says which person of its directory this is; a version 1 one is found by name and code.
           const id = (doctor.person !== null ? people[doctor.person] : null)
             ?? await tx.doctors.upsert(userId, { name: doctor.name, specialty: doctor.specialty, clinic: doctor.clinic, licenseCode: doctor.license_code, exactCode: true }, now);
-          if (id) await tx.doctors.link(userId, docId, id, doctor.role, doctor.source, doctor.printed_code);
+          if (id) await tx.doctors.link(userId, docId, id, doctor.role, doctor.source === 'verified_signature' ? 'signature' : doctor.source, doctor.printed_code);
+        }
+        // The name is the one it is filed under here, which the export may have given another person.
+        const filed = signed.size > 0 ? new Map((await tx.doctors.forDocument(userId, docId)).map(x => [x.id, doctorKey(x.name)])) : new Map<string, string>();
+        for (const l of await tx.doctors.linkInfo(userId, docId)) {
+          if (l.source === 'signature' && signed.has(filed.get(l.doctor_id) ?? '')) await tx.doctors.link(userId, docId, l.doctor_id, l.role, 'verified_signature');
         }
         // A document already in the archive is kept out of sight rather than twice in the timeline, search and trends.
         if (setAside.has(index)) await tx.pages.setHiddenForDocument(userId, docId, true);
@@ -138,6 +150,8 @@ async function restore(
     job.progress = 100;
     job.step = 'complete';
     finished(documentIds);
+    // With no title yet it is out of sight until it has been read: now, not at the next start.
+    if (file.documents.some((d, index) => d.needs_reading && !setAside.has(index))) startReadingUpload(userId, sourceFileId, false);
   } catch (err) {
     const message = describeError(err);
     logger.error('restoring an upload from an export failed', { sourceFileId, error: message });

@@ -341,7 +341,7 @@ describe('the hidden fair-use ceilings', () => {
   describe('what links send', () => {
     const BODY = { 'content-type': 'application/octet-stream', 'x-spine-pass-check': 'c'.repeat(43), 'x-spine-expires': new Date(Date.now() + 86400e3).toISOString() };
     const share = async (cookie: string, id: string) => expect((await app.inject({ method: 'PUT', url: `/api/shared/${id}`, payload: Buffer.from('sealed'), headers: { cookie, ...BODY } })).statusCode).toBe(201);
-    const open = (id: string) => app.inject({ method: 'GET', url: `/api/shared/${id}/bundle` });
+    const open = (id: string) => app.inject({ method: 'GET', url: `/api/shared/${id}/bundle`, headers: { 'x-spine-check': 'c'.repeat(43) } });
 
     it('are refused past the monthly traffic or opens, and past the yearly traffic, in words that name nothing', async () => {
       Object.assign(process.env, BILLING);

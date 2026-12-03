@@ -1,4 +1,4 @@
-import { log as logger, store as billingStore } from './host.js';
+import { alert as alertOperator, log as logger, store as billingStore } from './host.js';
 import type { BillingStore, SubscriptionRecord } from './store.js';
 import type { ProviderEvent, ProviderId } from './provider.js';
 
@@ -83,7 +83,7 @@ async function noteSecondSubscription(store: BillingStore, previous: Subscriptio
 /** Applies what a provider said to the account it is about: who it is for, whether it is news, and the row it leaves. */
 export async function applyProviderEvent(provider: ProviderId, event: ProviderEvent, plans: PlanMapping): Promise<Outcome> {
   // A refund changes no plan (the operator's invoices are reversed by the queue, `invoicing/queue.ts`).
-  if (event.kind === 'ignored' || event.kind === 'refund') return 'ignored';
+  if (event.kind === 'ignored' || event.kind === 'refund' || event.kind === 'dispute') return 'ignored';
   const isSubscription = event.kind === 'subscription';
 
   const store = billingStore();
@@ -92,7 +92,13 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
   if (!userId && event.subscriptionId) userId = (await store.billing.findBySubscription(event.subscriptionId))?.user_id ?? null;
   if (!userId && event.customerId) userId = (await store.billing.findByCustomer(event.customerId))?.user_id ?? null;
   if (!userId) return isSubscription ? 'unresolved' : 'ignored';
-  if (!(await store.users.findById(userId))) return 'ignored'; // the account is gone
+  if (!(await store.users.findById(userId))) {
+    // The account is gone. One that goes on charging has nobody left here who could cancel it.
+    if (isSubscription && !event.cancelScheduled && event.status !== 'canceled' && event.status !== 'paused') {
+      await alertOperator('a subscription of a deleted account goes on', [`Subscription ${event.subscriptionId} names the account ${userId}, which is gone, and it still renews.`, 'Cancel it at the payment provider, and pay back what was charged after the account was deleted.']);
+    }
+    return 'ignored';
+  }
 
   const previous = await store.billing.get(userId);
   const at = event.at ?? new Date().toISOString();
@@ -100,10 +106,11 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
   if (previous && previous.updated_at > at) return 'ignored';
 
   if (event.kind === 'subscription') {
-    // The end of an earlier subscription, told after the account has moved to another (the operator cancelled the one that was billing for nothing), says nothing
-    // about the one it has now, and must not take its plan away.
-    if (previous?.subscription_id && event.subscriptionId && previous.subscription_id !== event.subscriptionId && event.status === 'canceled') return 'ignored';
     const next = afterSubscription(previous, userId, provider, event, plans, at);
+    // An earlier subscription that ended or gives nothing (a paused one set to end), told after the account has moved to another, says nothing about the one it has
+    // now, and must not take its plan away.
+    if (previous?.subscription_id && event.subscriptionId && previous.subscription_id !== event.subscriptionId
+      && (event.status === 'canceled' || (plans.entitles(previous, new Date(at)) && !plans.entitles(next, new Date(at))))) return 'ignored';
     await noteSecondSubscription(store, previous, provider, event.subscriptionId, plans, at);
     await store.billing.put(next);
     await takeFoundingPlace(store, userId, next);

@@ -60,7 +60,7 @@ describe('the invitation bonus', () => {
     for (let i = 0; i < MAX_REWARDED + 2; i++) {
       const buyer = await createTestUser(`buyer-way-${i}@spine.test`);
       await store().invitations.record(buyer.id, inviter.id, day(20));
-      await store().billing.put({ user_id: buyer.id, provider: 'stripe', customer_id: `cus_way_${i}`, subscription_id: `sub_way_${i}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(now.getTime() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: now.toISOString() });
+      await store().billing.put({ user_id: buyer.id, provider: 'stripe', customer_id: `cus_way_${i}`, subscription_id: `sub_way_${i}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(now.getTime() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: now.toISOString(), started_at: day(i + 1) });
       expect(await store().invitations.markBought(buyer.id, day(i + 1), day(90))).toBe(true);
     }
     await store().usage.aiAdd(inviter.id, 'bonus:rewarded', 2);
@@ -75,6 +75,30 @@ describe('the invitation bonus', () => {
     expect(await rewardsOnTheWay(store(), idle.id, now)).toEqual([]);
     await store().usage.aiAdd(inviter.id, 'bonus:rewarded', 3);
     expect(await rewardsOnTheWay(store(), inviter.id, now)).toEqual([]);
+  });
+
+  it('does not reward a purchase while it is being withdrawn from, nor one withdrawn from and bought again until that one’s days have passed', async () => {
+    const inviter = await createTestUser('inviter-withdrawn@spine.test');
+    const buyer = await createTestUser('buyer-withdrawn@spine.test');
+    const start = Date.now();
+    const day = (n: number) => new Date(start + n * 86_400_000);
+    const holds = (id: string, from: number, status = 'active') => store().billing.put({ user_id: buyer.id, provider: 'stripe', customer_id: 'cus_w', subscription_id: id, interval: 'year', plan: 'premium', status, founding: false, current_period_end: day(from + 365).toISOString(), cancel_scheduled: false, updated_at: day(from).toISOString(), started_at: day(from).toISOString() });
+    await store().invitations.record(buyer.id, inviter.id, day(0).toISOString());
+    await holds('sub_first', 0);
+    await store().invitations.markBought(buyer.id, day(0).toISOString(), day(-90).toISOString());
+    // Asked on the thirteenth day; the operator has not paid back yet when the reward's day comes.
+    await store().billing.requestWithdrawal('w-invited', buyer.id, day(13).toISOString(), 'sub_first');
+    expect(await rewardsOnTheWay(store(), inviter.id, day(13))).toEqual([]);
+    await rewardDue(store(), day(15));
+    expect(await topupLeft(store(), inviter.id)).toBe(0);
+    // Paid back, and another plan bought before the hourly work: its own fourteen days are waited for.
+    await store().billing.decideWithdrawal('w-invited', { state: 'refunded', refundedMinor: 1, note: null }, day(16).toISOString());
+    await holds('sub_again', 16);
+    await rewardDue(store(), day(29));
+    expect(await topupLeft(store(), inviter.id)).toBe(0);
+    expect(await rewardsOnTheWay(store(), inviter.id, day(29))).toEqual([day(30).toISOString()]);
+    await rewardDue(store(), day(31));
+    expect(await topupLeft(store(), inviter.id)).toBe(REWARD_PAGES);
   });
 
   it('forgets who invited an account after ninety days, and rewards nobody then', async () => {

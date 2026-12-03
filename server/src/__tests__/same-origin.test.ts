@@ -27,6 +27,11 @@ describe('a request that changes something', () => {
     }
   });
 
+  it('is refused however the address is written: the router reads an encoded letter as the letter (S-101)', async () => {
+    expect((await post('/%61pi/auth/sessions/end-others', { 'sec-fetch-site': 'same-site' })).statusCode).toBe(403);
+    expect((await post('/%61pi/auth/sessions/end-others', { 'sec-fetch-site': 'same-origin' })).statusCode).toBe(200);
+  });
+
   it('is refused when the origin it names is not the app’s, for a browser that sends no fetch metadata', async () => {
     expect((await post('/api/auth/sessions/end-others', { origin: 'https://pay.example.com' })).statusCode).toBe(403);
     expect((await post('/api/auth/sessions/end-others', { origin: 'null' })).statusCode).toBe(403);

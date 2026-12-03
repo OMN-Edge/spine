@@ -6,6 +6,7 @@ import { sweepUnverified } from './identity/index.js';
 import { refreshCountryFile } from './geoip-update.js';
 import { noticeStaff } from './staff/notices.js';
 import { dropStaleHolders } from './staff/jobs.js';
+import { endAccessWithoutJob } from './staff/records-access.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
@@ -65,6 +66,8 @@ export const JOBS: Job[] = [
   { name: 'watching the AI budget', run: () => watchBudget(getAccountsStore()) },
   // A holding of the support key of someone who no longer has the support job (S-76).
   { name: 'ending support-key holdings without the job', run: () => dropStaleHolders() },
+  // Records a person opened to someone who answered and no longer has the support job (S-120).
+  { name: 'ending access to records without the job', run: () => endAccessWithoutJob() },
   // What waits for the people who answer, at the start of their own day, and each hour for those who chose it (staff/notices.ts).
   { name: 'telling the people who answer what waits', run: () => noticeStaff() },
   // Requests closed a year ago, and the operator's log's lines older than a year (D11, D21).

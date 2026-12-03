@@ -17,6 +17,7 @@ export function createSidecarParser(deps: ParserDeps): Parser {
 
     async parse(input: ParseInput): Promise<ParseResponse> {
       const parsed = await deps.sidecar(input.filePath);
+      input.opened?.();
       const byNumber = new Map(parsed.pages.map(page => [page.page_number, page]));
 
       return {

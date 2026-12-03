@@ -7,8 +7,8 @@ import { readRecoveryKey, writeRecoveryKey } from '../crypto/recovery-kit.js';
 import { ConflictError, VaultSession, fetchKeys, prepareSignIn } from '../crypto/vault-client.js';
 import { newInviteCode, openGrantKey, sealGrantKey } from '../crypto/delegation.js';
 import { toB64, fromB64, sodium } from '../crypto/sodium.js';
-import { openObject } from '../crypto/keys.js';
-import { OpenError } from '../crypto/seal.js';
+import { openObject, sealProfileRecord } from '../crypto/keys.js';
+import { OpenError, seal } from '../crypto/seal.js';
 import type { SealedCache, SealedObject } from '../crypto/sealed-cache.js';
 
 /**
@@ -335,7 +335,11 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     expect(new TextDecoder().decode((await owner.get('bundle-by-guest-1', 'bundle')).plaintext)).toBe('a note by the guardian');
 
     // Ending it replaces the key: the guest can reach nothing, what they held opens no stored object, and the owner still reads everything.
+    // The mark of the key is the same for both, and another once it is replaced: what a share link's key was made under tells (SECURITY.md S-88).
+    const mark = await owner.keyMark(profile);
+    expect(await view.keyMark(profile)).toBe(mark);
     await owner.revoke(grant.id);
+    expect(await owner.keyMark(profile)).not.toBe(mark);
     await expect(view.get('bundle-shared-001', 'bundle')).rejects.toMatchObject({ status: 404 });
     expect((await guest.delegations()).received).toEqual([]);
     const after = (await owner.list(0)).objects.filter(o => o.profile_id === profile && !o.deleted);
@@ -538,4 +542,188 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     for (const s of [parent, aSession, bSession]) await s.close();
   });
 
+  // Attacks found by the 2026-12 review, each by someone let in, or by a server that helps them.
+  describe('ending an access, against those who would keep it', () => {
+    let n = 0;
+    const account = async () => {
+      const email = `attack-${++n}@example.com`;
+      const password = `the master password of account ${n}`;
+      const made = await createAccountKeys(password, FAST);
+      const f = browser();
+      expect((await post(f, '/api/auth/register', { email, auth_value: made.authValue, keys: made.keys, consent_health_data: true, accept_terms: true })).status).toBe(200);
+      await store.getStore().users.markVerified((await store.getStore().users.findByEmail(email))!.id, new Date().toISOString());
+      expect((await post(f, '/api/auth/login', { email, password: made.authValue })).status).toBe(200);
+      return { f, email, s: VaultSession.adopt(made.unlocked, made.keys, f) };
+    };
+    type Account = Awaited<ReturnType<typeof account>>;
+    const letIn = async (owner: Account, guest: Account, profile: string, role: 'guardian' | 'viewer' | 'self' = 'guardian') => {
+      await guest.s.accept((await owner.s.invite(profile, role)).code);
+      await confirmAll(owner.s);
+      const e = (await guest.s.openReceived((await guest.s.delegations()).received)).find(x => x.grant.profile_id === profile)!;
+      return { ...e, held: e.profileKey.slice(), view: VaultSession.delegated(guest.s, e.grant.id, profile, e.profileKey.slice(), e.grant.wrapped_key) };
+    };
+    /** Whether a key opens what the owner has just written. */
+    const opensNew = async (owner: Account, profile: string, key: Uint8Array) => {
+      const id = `written-now-${++n}-0001`;
+      await owner.s.put(profile, 'bundle', id, new TextEncoder().encode('written now'));
+      const res = await owner.f(`/api/vault/objects/${id}`);
+      return openObject(key, 'bundle', id, new Uint8Array(await res.arrayBuffer()), res.headers.get('x-spine-wrapped-key')!).then(() => true, () => false);
+    };
+
+    it('replaces the key although they left an object no key opens (S-109)', async () => {
+      const [o, g] = [await account(), await account()];
+      const profile = await o.s.createProfile('Grandmother');
+      const a = await letIn(o, g, profile);
+      const junk = await g.f(`/api/delegated/${a.grant.id}/objects/junk-object-0001`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-spine-kind': 'embedding', 'x-spine-profile': profile, 'x-spine-wrapped-key': 'A'.repeat(100), 'x-spine-base-seq': '0' }, body: 'x' });
+      expect(junk.status).toBe(200);
+      expect(await opensNew(o, profile, a.held)).toBe(true);
+      await o.s.revoke(a.grant.id);
+      expect(await opensNew(o, profile, a.held)).toBe(false);
+    });
+
+    it('notices that someone left, and replaces the key the next time the records open (S-109)', async () => {
+      const [o, g] = [await account(), await account()];
+      const profile = await o.s.createProfile('Grandmother');
+      const a = await letIn(o, g, profile);
+      expect(await o.s.keysToReplace()).toEqual([]);
+      await g.s.leave(a.grant.id);
+      expect(await o.s.keysToReplace()).toEqual([profile]);
+      await o.s.rotateProfile(profile);
+      expect(await o.s.keysToReplace()).toEqual([]);
+      expect(await opensNew(o, profile, a.held)).toBe(false);
+    });
+
+    it('is not held up by someone whose code is not compared yet, who opens the records once it is (S-109)', async () => {
+      const [o, g, w] = [await account(), await account(), await account()];
+      const profile = await o.s.createProfile('Grandmother');
+      await o.s.put(profile, 'bundle', 'her-record-00001', new TextEncoder().encode('her record'));
+      const a = await letIn(o, g, profile);
+      await w.s.accept((await o.s.invite(profile, 'viewer')).code);
+      await o.s.revoke(a.grant.id);
+      expect(await opensNew(o, profile, a.held)).toBe(false);
+      await confirmAll(o.s);
+      const [e] = await w.s.openReceived((await w.s.delegations()).received);
+      expect(new TextDecoder().decode((await VaultSession.delegated(w.s, e.grant.id, profile, e.profileKey).get('her-record-00001', 'bundle')).plaintext)).toBe('her record');
+    });
+
+    it('remembers a key still to be replaced where ending someone who was not confirmed stopped half way (S-109)', async () => {
+      const [o, w] = [await account(), await account()];
+      const profile = await o.s.createProfile('Grandmother');
+      await w.s.accept((await o.s.invite(profile, 'viewer')).code);
+      const [g] = (await o.s.delegations()).owned;
+      const real = (o.s as unknown as { f: typeof fetch }).f;
+      (o.s as unknown as { f: typeof fetch }).f = (async (u: string, i?: RequestInit) => { if (u.endsWith('/rotate')) throw new TypeError('offline'); return real(u, i); }) as typeof fetch;
+      await expect(o.s.revoke(g.id)).rejects.toThrow('offline');
+      (o.s as unknown as { f: typeof fetch }).f = real;
+      expect((await o.s.delegations()).owned).toEqual([]);
+      expect(await o.s.keysToReplace()).toEqual([profile]);
+      await o.s.rotateProfile(profile);
+      expect(await o.s.keysToReplace()).toEqual([]);
+    });
+
+    it('does the same for records from before there was a list of who is let in (S-113)', async () => {
+      const [o, a, b] = [await account(), await account(), await account()];
+      // As they were made then: the key sealed under the first context, and a record that says nothing of who is let in.
+      const s = await sodium();
+      const key = s.randombytes_buf(32);
+      const profile = 'person-from-before-1';
+      const wrapped = toB64(s, await seal(o.s.unlocked.accountKey, key, `spine/v1/profile-key/${profile}`));
+      const body = await sealProfileRecord(key, profile, new TextEncoder().encode(JSON.stringify({ name: 'Grandmother' })));
+      expect((await o.f(`/api/vault/objects/${profile}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-spine-kind': 'profile', 'x-spine-profile': profile, 'x-spine-wrapped-key': wrapped, 'x-spine-base-seq': '0' }, body: body as BodyInit })).status).toBe(200);
+      expect(await o.s.loadProfiles()).toEqual([{ id: profile, name: 'Grandmother' }]);
+      expect(await o.s.neverLetIn(profile)).toBe(true);
+      const A = await letIn(o, a, profile);
+      const listed = new Uint8Array(await (await o.f(`/api/vault/objects/${profile}`)).arrayBuffer());
+      const B = await letIn(o, b, profile);
+      expect(await o.s.neverLetIn(profile)).toBe(false);
+      const putBack = async (record: Uint8Array) => {
+        const got = await o.f(`/api/vault/objects/${profile}`);
+        expect((await o.f(`/api/vault/objects/${profile}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-spine-kind': 'profile', 'x-spine-profile': profile, 'x-spine-wrapped-key': wrapped, 'x-spine-base-seq': got.headers.get('x-spine-seq')! }, body: record as BodyInit })).status).toBe(200);
+      };
+      // Let in before the list, too: their confirmed keys are only with the server.
+      await putBack(body);
+      expect(await o.s.keysToReplace()).toEqual([]); // written down
+      // Or one of them since, by a page from before, which writes no list.
+      await putBack(listed);
+      await a.s.leave(A.grant.id);
+      expect(await o.s.keysToReplace()).toEqual([profile]);
+      await o.s.rotateProfile(profile);
+      expect(await opensNew(o, profile, A.held)).toBe(false);
+      const [still] = await b.s.openReceived((await b.s.delegations()).received);
+      expect(still.grant.id).toBe(B.grant.id);
+      expect(await opensNew(o, profile, still.profileKey)).toBe(true);
+    });
+
+    it('keeps the old owner’s access after records are taken over at a server from before, which names it itself (S-113)', async () => {
+      const [parent, teen] = [await account(), await account()];
+      const child = await parent.s.createProfile('Alex', { kind: 'child', born: '2008-01-05' });
+      const e = await letIn(parent, teen, child, 'self');
+      const real = (teen.s as unknown as { f: typeof fetch }).f;
+      (teen.s as unknown as { f: typeof fetch }).f = (async (u: string, i?: RequestInit) => {
+        if (!u.endsWith('/promote')) return real(u, i);
+        const { former_grant_id: _unknown, ...known } = JSON.parse(String(i!.body)) as Record<string, unknown>;
+        return real(u, { ...i, body: JSON.stringify(known) });
+      }) as typeof fetch;
+      await teen.s.promote({ grant: e.grant, profileKey: e.held });
+      expect(await teen.s.keysToReplace()).toEqual([]);
+      await teen.s.rotateProfile(child);
+      expect((await teen.s.delegations()).owned.map(g => g.delegate_email)).toEqual([parent.email]);
+    });
+
+    it('has those who stay, and the owner’s other page, write under the new key at once (S-111)', async () => {
+      const [o, a, b] = [await account(), await account(), await account()];
+      const profile = await o.s.createProfile('Grandmother');
+      const A = await letIn(o, a, profile);
+      const B = await letIn(o, b, profile);
+      const worker = VaultSession.adopt(o.s.unlocked, o.s.keys, o.f);
+      await worker.loadProfiles();
+      await o.s.revoke(A.grant.id);
+      await B.view.put(profile, 'bundle', 'by-one-who-stays', new TextEncoder().encode('new words'));
+      await worker.put(profile, 'bundle', 'by-the-owners-app', new TextEncoder().encode('new words'));
+      for (const id of ['by-one-who-stays', 'by-the-owners-app']) {
+        expect(new TextDecoder().decode((await o.s.get(id, 'bundle')).plaintext)).toBe('new words');
+        const res = await o.f(`/api/vault/objects/${id}`);
+        await expect(openObject(A.held, 'bundle', id, new Uint8Array(await res.arrayBuffer()), res.headers.get('x-spine-wrapped-key')!)).rejects.toBeInstanceOf(OpenError);
+      }
+    });
+
+    it('does not write over the files of the one who takes records over (S-112)', async () => {
+      const [parent, teen] = [await account(), await account()];
+      const mine = await teen.s.createProfile('Me');
+      await teen.s.put(mine, 'bundle', 'the-teens-own-01', new TextEncoder().encode('the teenager’s own'));
+      const child = await parent.s.createProfile('Alex', { kind: 'child', born: '2008-01-05' });
+      await parent.s.put(child, 'bundle', 'the-teens-own-01', new TextEncoder().encode('planted'));
+      const e = await letIn(parent, teen, child, 'self');
+      await expect(teen.s.promote({ grant: e.grant, profileKey: e.held })).rejects.toThrow();
+      expect(new TextDecoder().decode((await teen.s.get('the-teens-own-01', 'bundle')).plaintext)).toBe('the teenager’s own');
+    });
+
+    it('seals the new key to no one the owner let out, whatever the server lists (S-113)', async () => {
+      const [o, v, d] = [await account(), await account(), await account()];
+      const profile = await o.s.createProfile('Grandmother');
+      const V = await letIn(o, v, profile);
+      const D = await letIn(o, d, profile);
+      const { openPin } = await import('../crypto/delegation.js');
+      const accounts = store.getAccountsStore();
+      const ownerId = (await accounts.users.findByEmail(o.email))!.id;
+      // The server puts the pin of the one let out on the row of the one who stays.
+      expect(await accounts.delegations.setPin(ownerId, D.grant.id, (await o.s.delegations()).owned.find(g => g.id === V.grant.id)!.delegate_pin!)).toBe(true);
+      // And says it ended the access, leaving it as it was, the first time it is asked.
+      const real = (o.s as unknown as { f: typeof fetch }).f;
+      let lied = false;
+      (o.s as unknown as { f: typeof fetch }).f = (async (u: string, i?: RequestInit) => {
+        if (!u.endsWith('/revoke') || lied) return real(u, i);
+        lied = true;
+        return new Response(JSON.stringify({ ok: true, profile_id: profile }), { status: 200 });
+      }) as typeof fetch;
+      await o.s.revoke(V.grant.id);
+      expect(lied).toBe(true);
+      const ownerKey = (await openPin(v.s.unlocked.accountKey, profile, V.grant.owner_pin!))!;
+      for (const g of await accounts.delegations.ownedBy(ownerId)) expect(await openGrantKey(v.s.unlocked, g.wrapped_key!, [ownerKey])).toBeNull();
+      // The one who stays was sealed the new key, by the key the owner confirmed for them.
+      const [still] = await d.s.openReceived((await d.s.delegations()).received);
+      expect(await opensNew(o, profile, still.profileKey)).toBe(true);
+      expect(await opensNew(o, profile, V.held)).toBe(false);
+    });
+  });
 });

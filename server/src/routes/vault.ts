@@ -94,7 +94,11 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
       if (!keys || (authValue !== undefined && (typeof authValue !== 'string' || !AUTH_VALUE.test(authValue)))) {
         return reply.status(400).send({ error: 'the keys are not in the expected form' });
       }
-      if (!(await getAccountsStore().vault.getKeys(req.userId))) return reply.status(404).send({ error: 'this account has no vault yet', code: 'no_vault' });
+      const held = await getAccountsStore().vault.getKeys(req.userId);
+      if (!held) return reply.status(404).send({ error: 'this account has no vault yet', code: 'no_vault' });
+      // A new password leaves the kit as it is, and a new kit the password: anything else is a device that last saw older keys, which would put them back (S-108).
+      const kept = authValue ? (['wrapped_by_recovery'] as const) : (['kdf_salt', 'kdf_params', 'wrapped_by_master'] as const);
+      if ([...kept, 'wrapped_private_key' as const].some(k => keys[k] !== held[k])) return reply.status(409).send({ error: 'the keys changed on another device; try again', code: 'conflict' });
       await changeCredential(req, req.userId, authValue ?? null, keys, true);
       const user = await getAccountsStore().users.findById(req.userId);
       if (user) mailAfter(req, user.id, securityChangeMail(user, authValue ? 'passwordChanged' : 'recoveryKitReplaced', new Date().toISOString()), 'vault change');
@@ -141,7 +145,17 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
  * and a delegate's pass the profile they were let into (`routes/delegation.ts`). One body for both, so a check cannot be in one and missing
  * from the other.
  */
-export interface ObjectScope { profileId: string; write: boolean }
+export interface ObjectScope { profileId: string; write: boolean; /** The profile key sealed to the one let in, as it is now. */ grantKey?: () => Promise<string | null> }
+
+/**
+ * Whether `ownerId` is the one who keeps a person, against another account that may have an object of the same id in its own vault: any account may write any
+ * id there, so the one who had it first is (S-75, S-114). A grant alone says only that the one who made it had such an object.
+ */
+export async function keepsPerson(ownerId: string, otherId: string, profileId: string): Promise<boolean> {
+  const [own, theirs] = await Promise.all([ownerId, otherId].map(id => getAccountsStore().vault.get(id, profileId)));
+  const live = (o: typeof own) => !!o && o.kind === 'profile' && !o.deleted;
+  return live(own) && (!live(theirs) || own!.created_at < theirs!.created_at);
+}
 /** The request the object handlers read: Fastify's generics differ by route, so the routes hand them over as this. */
 export type ObjectReq = FastifyRequest<{ Params: { id: string }; Querystring: { since?: string; base?: string }; Body: Buffer }>;
 
@@ -160,7 +174,8 @@ export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: st
   if (meta && only && meta.profile_id !== only.profileId) return reply.status(404).send({ error: 'not found' });
   if (!meta || meta.deleted) return reply.status(404).send({ error: 'not found' });
   // Streamed, and no more reads open at once than one account may have (S-58): the object is never held whole in memory.
-  const release = readSlots.take(`vault:${ownerId}`);
+  // Counted for whoever reads: someone let in does not use up the owner's (S-115).
+  const release = readSlots.take(`vault:${req.userId}`);
   if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
   let opened: Awaited<ReturnType<typeof streamObject>>;
   try { opened = await streamObject(ownerId, req.params.id); } catch (err) { release(); throw err; }
@@ -195,39 +210,55 @@ export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: st
     return reply.status(400).send({ error: 'an object needs an id, a kind, a profile, a wrapped key, the sequence you last saw and a body' });
   }
   const store = getAccountsStore();
+  const held = await store.vault.get(ownerId, id);
   if (only) {
     // A delegate writes into the one profile they were let into, never the profile record, and only as a guardian.
     if (!only.write) return reply.status(403).send({ error: 'this access is read-only', code: 'read_only' });
     if (profile !== only.profileId || kind === 'profile') return reply.status(403).send({ error: 'not part of this access', code: 'forbidden' });
-    const existing = await store.vault.get(ownerId, id);
-    if (existing && existing.profile_id !== only.profileId) return reply.status(404).send({ error: 'not found' });
+    if (held && held.profile_id !== only.profileId) return reply.status(404).send({ error: 'not found' });
+  }
+  // An object keeps its kind: a person's record written over as something else took their key with it, and something else made a person passed the plan's limit (S-110).
+  if (held && held.kind !== kind) return reply.status(400).send({ error: 'an object keeps its kind' });
+  // A device that has not heard that the key was replaced would seal under the one it had, which whoever was let out has too (S-111). It says which it has.
+  const under = header('x-spine-profile-key');
+  let profileWrapped: string | undefined;
+  if (under && kind !== 'profile') {
+    profileWrapped = (await store.vault.get(ownerId, profile))?.wrapped_key ?? '';
+    // The grant is read after the profile: both change in one step, so an old one of either is noticed here or as the object is stored.
+    if (under !== (only ? await only.grantKey?.() : profileWrapped)) return reply.status(409).send({ error: 'the key of these records was replaced; fetch it again', code: 'key_replaced' });
   }
   // Another person's records (a profile) is part of the plan: a new one is refused past what it allows (billing off: no limit but the instance's).
   // On a plan with seats the limit is the plan's, over every account that holds one (SECURITY.md M-52); the server counts objects of the kind.
-  if (kind === 'profile' && base === '0') {
+  if (kind === 'profile' && (!held || held.deleted)) {
     const standing = loadBillingConfig().enabled ? await standingOf(store, ownerId, new Date()) : null;
     if (standing) {
-      // Only a new one (base 0) is asked: a replaced profile is not another person.
+      // Only a new one is asked: a replaced profile is not another person.
       if ((await store.family.profilesHeld(standing.holder)) >= standing.entitlements.profiles) return reply.status(402).send({ error: standing.seat === 'none' ? 'another person is not part of the account’s plan' : 'the plan’s people are all taken', code: 'plan_required' });
     }
   }
   // The disk is the whole instance's: while writing this would leave less than the reserve, it waits (S-56).
   if (!(await spaceFor(body.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
   // The quota counts bytes, so a million one-byte objects would fit: the number of objects is bounded too (S-58). One that is already there may be written again.
-  const held = await store.vault.get(ownerId, id);
   if ((!held || held.deleted) && (await store.vault.usage(ownerId)).objects >= vaultLimits().objects) {
     return reply.status(413).send({ error: 'the vault holds as many objects as it may', code: 'full' });
   }
-  const result = await store.vault.put(ownerId, { id, profileId: profile, kind, size: body.length, wrappedKey, baseSeq: Number(base) }, new Date().toISOString(), await vaultBytesFor(ownerId));
+  // What a write over an object replaces (the index, a person's record: small ones), kept until the new bytes are stored.
+  const before = held && !held.deleted && held.seq === Number(base) ? await readObject(ownerId, id) : null;
+  const result = await store.vault.put(ownerId, { id, profileId: profile, kind, size: body.length, wrappedKey, baseSeq: Number(base), profileWrapped }, new Date().toISOString(), await vaultBytesFor(ownerId));
   if (result === 'no_vault') return reply.status(404).send({ error: 'this account has no vault yet', code: 'no_vault' });
+  if (result === 'key_replaced') return reply.status(409).send({ error: 'the key of these records was replaced; fetch it again', code: 'key_replaced' });
   if (result === 'conflict') return reply.status(409).send({ error: 'this object changed elsewhere; fetch it again', code: 'conflict' });
   if (result === 'quota') return reply.status(413).send({ error: 'the vault is full', code: 'quota' });
   try {
     await writeObject(ownerId, id, body);
   } catch (err) {
-    // The row says the object exists and its bytes are not there: take the row back, so the device refetches the list and tries again
-    // instead of finding an object that cannot be read.
-    await store.vault.remove(ownerId, id, result.seq, new Date().toISOString()).catch(() => undefined);
+    // The row says the object exists and its bytes are not there. An object that was there before is put back as it was, row and bytes (S-104); a new
+    // one is taken back. The device refetches the list and tries again instead of finding an object that cannot be read.
+    const now = new Date().toISOString();
+    if (held && before) {
+      // The row first: if another device has written since, the bytes there are its own.
+      try { if (await store.vault.restore(ownerId, held, result.seq, now)) await writeObject(ownerId, id, before); } catch (e) { req.log.error({ err: e }, 'the earlier object could not be put back'); }
+    } else await store.vault.remove(ownerId, id, result.seq, now).catch(() => undefined);
     req.log.error({ err }, 'a sealed object could not be stored');
     return reply.status(503).send({ error: 'the object could not be stored; try again', code: 'storage' });
   }

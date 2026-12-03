@@ -140,11 +140,119 @@ describe('share links made by a device', () => {
     expect((await call('DELETE', `/api/share-links/${id}`)).statusCode).toBe(200);
     expect(calls).toEqual(['revoke:true']);
 
+    // Not told: the link is not shown as ended, and ending it again tells the server again (SECURITY.md S-83).
     const other = (await create()).json<{ id: string }>();
     failWith = new Error('offline');
-    const res = await call('DELETE', `/api/share-links/${other.id}`);
-    expect(res.statusCode).toBe(502);
-    expect(res.json().revoked).toBe(true);
+    expect((await call('DELETE', `/api/share-links/${other.id}`)).statusCode).toBe(502);
+    expect((await getStore().shareLinks.findFor(OWNER_ID, other.id))!.revoked).toBe(false);
+    failWith = null; calls.length = 0;
+    expect((await call('DELETE', `/api/share-links/${other.id}`)).statusCode).toBe(200);
+    expect(calls).toEqual(['revoke:true']);
+    expect((await getStore().shareLinks.findFor(OWNER_ID, other.id))!.revoked).toBe(true);
+    // One shown as ended that the server was never told of, from before: ended there when the app opens.
+    calls.length = 0;
+    await call('POST', '/api/share-links/prepare');
+    expect(calls).toContain('revoke:true');
+  });
+
+  it('does not show approval as on until the server has taken it, and saving it again sends it under a new key (S-83)', async () => {
+    const { id } = (await create()).json<{ id: string }>();
+    failWith = new Error('offline');
+    expect((await call('PATCH', `/api/share-links/${id}`, { require_approval: true })).statusCode).toBe(502);
+    expect((await getStore().shareLinks.findFor(OWNER_ID, id))!.require_approval).toBe(false);
+    failWith = null; calls.length = 0;
+    expect((await call('PATCH', `/api/share-links/${id}`, { require_approval: true })).statusCode).toBe(200);
+    expect(calls).toEqual(['publish:new-key']);
+    expect(published.at(-1)!.link.require_approval).toBe(true);
+    expect((await getStore().shareLinks.findFor(OWNER_ID, id))!.require_approval).toBe(true);
+  });
+
+  it('sends one copy of a link at a time, so a refresh that began before approval was turned on does not end after it (S-96)', async () => {
+    const { id } = (await create()).json<{ id: string }>();
+    const sent: boolean[] = [];
+    let release = () => undefined as void;
+    let begun = () => undefined as void;
+    const started = new Promise<void>(r => { begun = r; });
+    useShareHost({ ...host, async publish(input) {
+      if (input.link.id === id && input.unlessUnchanged) { begun(); await new Promise<void>(r => { release = r; }); }
+      if (input.link.id === id) sent.push(input.link.require_approval);
+      return host.publish(input);
+    } });
+    try {
+      const refresh = call('POST', '/api/share-links/refresh');
+      await started;
+      const change = call('PATCH', `/api/share-links/${id}`, { require_approval: true });
+      await new Promise(r => setTimeout(r, 30));
+      release();
+      await Promise.all([refresh, change]);
+      expect(sent).toEqual([false, true]);
+    } finally { useShareHost(host); }
+  });
+
+  it('withdraws access with a new key, which the others let in are given and the one put out is not (S-92)', async () => {
+    const { id } = (await create({ require_approval: true })).json<{ id: string }>();
+    for (const v of ['out', 'stays']) {
+      await getStore().shareLinks.createRequest(id, { id: `req-${v}`, visitorHash: `key-of-${v}`, note: null, ipAddress: null, userAgent: null, requestedAt: new Date().toISOString() }, 5);
+      await call('POST', `/api/share-requests/req-${v}/decision`, { decision: 'approve' });
+    }
+    calls.length = 0;
+    expect((await call('POST', '/api/share-requests/req-out/decision', { decision: 'deny' })).statusCode).toBe(200);
+    expect(calls.filter(c => c !== 'pull')).toEqual(['publish:new-key', `answer:approve:key-of-stays:key-${keyCounter}`, 'answer:deny:key-of-out:null']);
+    expect(await getStore().shareLinks.keyFor(OWNER_ID, id)).toBe(`key-${keyCounter}`);
+  });
+
+  it('sends nothing new under a key someone whose access ended may hold, until the owner changes the link, which makes a new one (S-88)', async () => {
+    let mark = 'before';
+    useShareHost({ ...host, recordsMark: async () => mark });
+    try {
+      const { id } = (await create()).json<{ id: string }>();
+      const refreshed = async () => { published = []; await call('POST', '/api/share-links/refresh'); return published.some(p => p.link.id === id); };
+      expect(await refreshed()).toBe(true);
+      mark = 'after'; // access ended, so the records have a new key
+      expect(await refreshed()).toBe(false);
+      calls.length = 0;
+      const change = await call('PATCH', `/api/share-links/${id}`, { expires_days: 3 });
+      expect(calls).toEqual(['publish:new-key']);
+      expect(change.json().url).toContain(`#key-${keyCounter}`);
+      expect(await refreshed()).toBe(true);
+    } finally { useShareHost(host); }
+  });
+
+  it('goes on sending a link from before the marks were kept where nobody was ever let in, at the address it has (S-88)', async () => {
+    const { id } = (await create()).json<{ id: string }>(); // made with no mark
+    const key = await getStore().shareLinks.keyFor(OWNER_ID, id);
+    let never = false;
+    let mark = 'now';
+    useShareHost({ ...host, recordsMark: async () => mark, neverLetIn: async () => never });
+    try {
+      const refreshed = async () => { published = []; await call('POST', '/api/share-links/refresh'); return published.some(p => p.link.id === id); };
+      expect(await refreshed()).toBe(false); // someone was let in: they may have its key
+      never = true;
+      expect(await refreshed()).toBe(true);
+      calls.length = 0;
+      await call('PATCH', `/api/share-links/${id}`, { expires_days: 3 });
+      expect(calls).toEqual(['update:false']);
+      expect(await getStore().shareLinks.keyFor(OWNER_ID, id)).toBe(key);
+      mark = 'after'; // the mark it took counts from then on
+      expect(await refreshed()).toBe(false);
+    } finally { useShareHost(host); }
+  });
+
+  it('makes another key at the next change of a link whose new key was lost after the server took the copy, and only then (S-96)', async () => {
+    useShareHost({ ...host, recordsMark: async () => 'mark', neverLetIn: async () => true });
+    try {
+      const relabelled = async (arrived: boolean) => {
+        const { id } = (await create()).json<{ id: string }>();
+        failWith = Object.assign(new Error('lost'), { arrived });
+        expect((await call('PATCH', `/api/share-links/${id}`, { require_approval: true })).statusCode).toBe(502);
+        failWith = null;
+        calls.length = 0;
+        await call('PATCH', `/api/share-links/${id}`, { label: 'another name' });
+        return calls;
+      };
+      expect(await relabelled(true)).toEqual(['publish:new-key']);
+      expect(await relabelled(false)).toEqual(['publish']);
+    } finally { useShareHost(host); }
   });
 
   it('answers a visitor’s request through the device, with the share key only for an approval', async () => {
@@ -170,6 +278,8 @@ describe('share links made by a device', () => {
     const expected = await visitorCode('visitor-public-key-for-code');
     expect((await call('GET', '/api/share-requests/req-code')).json().code).toBe(expected);
     expect((await call('GET', '/api/share-requests')).json<Array<{ id: string; code: string }>>().find(r => r.id === 'req-code')?.code).toBe(expected);
+    // The link's own page approves too (S-82).
+    expect((await call('GET', `/api/share-links/${id}`)).json<{ requests: Array<{ code: string }> }>().requests[0]!.code).toBe(expected);
   });
 
   it('leaves a request unanswered here when the answer could not be sent', async () => {

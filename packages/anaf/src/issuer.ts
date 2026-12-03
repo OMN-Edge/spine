@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AnafError } from './error.js';
 import type { InvoiceDraft, Issuer, IssuedInvoice, RefundPart } from './invoice.js';
 import type { DocumentStore, StoredDocument } from './store.js';
-import { AnafLink, pdfOf } from './anaf.js';
+import { AnafLink, pdfOf, type UploadResult } from './anaf.js';
 import { renderInvoicePdf, type DocumentBrand } from './document.js';
 import type { VatTreatment } from './vat.js';
 import { buildUbl, routeOf, UblError, type UblBuyer, type UblDocument, type UblLine, type UblSeller, type ZeroVat } from './ubl.js';
@@ -32,6 +32,10 @@ export interface EfacturaSettings {
 }
 
 type Store = DocumentStore;
+
+/** What a document says while it is being uploaded: one that still says it on the next pass was left by a process that ended before ANAF's answer was kept. */
+const UPLOADING = 'being uploaded';
+const UNANSWERED = { sent: false, code: 3, text: 'the upload to ANAF had no answer, and ANAF may have the invoice: look for it in SPV; try again only if it is not there, else settle it' };
 
 export interface EfacturaIssuer extends Issuer {
   /** The PDF of a document, made from the stored document: no request to ANAF. */
@@ -220,6 +224,8 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
       }
 
       if (!current.anaf_index) {
+        const unmark = () => store.efacturaUpdateDocument(d.draft_id, { anaf_message: null }, stamp());
+        if (d.anaf_message === UPLOADING) { await unmark(); return UNANSWERED; }
         // ANAF's own check first: a file it says it would refuse is not sent, and says why here and not as a refusal after the upload.
         const checked = await link.validate(current.xml!, current.kind === 'credit' ? 'FCN' : 'FACT1');
         if (checked.result === 'refused') {
@@ -227,7 +233,16 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
           await store.efacturaUpdateDocument(d.draft_id, { anaf_state: 'nok', anaf_message: text.slice(0, 1000) }, stamp());
           return { sent: false, code: 2, text };
         }
-        const sent = await link.upload(current.xml!, input.seller.cif, current.kind === 'credit' ? 'CN' : 'UBL', route);
+        // Sent once: where no answer comes it is a person who looks, since a second upload of one ANAF has is a second, or is refused and hides the first (S-139).
+        await store.efacturaUpdateDocument(d.draft_id, { anaf_message: UPLOADING }, stamp());
+        let sent: UploadResult;
+        try {
+          sent = await link.upload(current.xml!, input.seller.cif, current.kind === 'credit' ? 'CN' : 'UBL', route);
+        } catch (err) {
+          await unmark();
+          if (err instanceof AnafError && !err.unanswered) throw err;
+          return UNANSWERED;
+        }
         if (!sent.ok) {
           await store.efacturaUpdateDocument(d.draft_id, { anaf_state: 'nok', anaf_message: sent.message.slice(0, 1000) }, stamp());
           return { sent: false, code: 2, text: sent.message };

@@ -40,7 +40,7 @@ export function newSignInMail(to: Recipient, at: string, from: { agent?: string 
       ...(from.country ? [[tm(lang, 'From'), mailCountry(lang, from.country)] as [string, string]] : []),
     ],
     action: { label: tm(lang, 'See your sign-ins'), url: publicUrl('/account') },
-    outro: [tm(lang, 'If that was you, there is nothing to do. If it was not, end the sign-ins you do not recognise and change your password.')],
+    outro: [tm(lang, 'If that was you, there is nothing to do. If it was not, change your password, and end the sign-ins and remove the passkeys you do not recognise.')],
   });
 }
 
@@ -62,14 +62,14 @@ export const CHANGES = {
   passkeyRemoved: { subject: 'A passkey was removed from your account', text: 'A passkey was removed from your account', advice: 'signedIn' },
   twoFactorOn: { subject: 'Two-factor sign-in was turned on', text: 'Two-factor sign-in was turned on', advice: 'signedIn' },
   twoFactorOff: { subject: 'Two-factor sign-in was turned off', text: 'Two-factor sign-in was turned off', advice: 'signedIn' },
-  resetByLink: { subject: 'Your password was reset by a link', text: 'Your password was reset with a link sent to this address', advice: 'mailbox' },
+  resetByLink: { subject: 'Your password was reset by a link', text: 'Your password was reset with a link sent to this address, and your passkeys were removed', advice: 'mailbox' },
 } as const;
 export type Change = keyof typeof CHANGES;
 
 /** The last paragraph of a security mail, by what the intruder would hold. A password change signs out every other browser, so it does not ask for that. */
 export const ADVICE = {
-  signedIn: 'If that was you, there is nothing to do. If it was not, someone can get into your account: sign in, change your password from your account page, and end the sign-ins you do not recognise.',
-  lockedOut: 'If that was you, there is nothing to do. If it was not, someone knows your password and changed it: reset it from the sign-in page with “Forgot your password?”, with your recovery kit at hand. A reset signs out every browser.',
+  signedIn: 'If that was you, there is nothing to do. If it was not, someone can get into your account: sign in, change your password from your account page, and end the sign-ins and remove the passkeys you do not recognise.',
+  lockedOut: 'If that was you, there is nothing to do. If it was not, someone knows your password and changed it: reset it from the sign-in page with “Forgot your password?”, with your recovery kit at hand. A reset signs out every browser and removes every passkey.',
   mailbox: 'If that was you, there is nothing to do. If it was not, someone can read the mail sent to this address: change the password of your mailbox first, then reset your Spine password from the sign-in page with “Forgot your password?”, with your recovery kit at hand.',
 } as const;
 
@@ -141,6 +141,7 @@ export const ACCESS = {
   paused: { subject: 'Your access to records was paused', text: '{email} paused your access to records they keep. They open again when you get access back.' },
   resumed: { subject: 'Your access to records is back', text: '{email} let you back into records they keep.', action: 'Open People', path: '/profiles' },
   ended: { subject: 'Your access to records ended', text: '{email} ended your access to records they keep. You can no longer open them.' },
+  left: { subject: 'Someone gave up access to records you keep', text: '{email} gave up their access to records you keep. They can no longer open them.' },
   promoted: { subject: 'Records you kept were taken over', text: '{email} took over their own records, which you looked after, and your access to them is paused until they let you back in.', action: 'Open People', path: '/profiles' },
   seatTaken: { subject: 'Someone took a seat in your plan', text: '{email} accepted your invitation and now holds a seat in your plan.', action: 'Open your account', path: '/account' },
   seatLeft: { subject: 'Someone left your plan', text: '{email} gave up their seat in your plan.' },

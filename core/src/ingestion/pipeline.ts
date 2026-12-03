@@ -18,7 +18,7 @@ import { beginJob, getJobStatus, runQueued } from './jobs.js';
 import type { JobStatus, UnstructuredElement } from '../types.js';
 import { describeError } from '../failure.js';
 import { modelAnswered, waitForModel } from './model-wait.js';
-import { CLAIM_SECONDS, holdWork } from '../work.js';
+import { CLAIM_SECONDS, fileStops, holdWork, MAX_STOPS } from '../work.js';
 
 export { getJobStatus };
 
@@ -28,11 +28,16 @@ export { getJobStatus };
  * Progress lives in the in-memory registry above, so a restart loses it, but the upload's row and its file are in the vault: an upload
  * the pipeline was reading is started again from its file, as "Try again" would. A restore is not (it has no model to ask and needs its
  * manifest, which only the request held), nor is an upload whose file did not reach the vault: those are failed, so they do not poll for
- * ever. Call it once at startup, after the core can run a job, and before any job is registered.
+ * ever. So is one whose file stopped the app twice (SECURITY.md S-128). Call it once at startup, after the core can run a job, and before any job is registered.
  */
 export async function resumeStalledJobs(): Promise<{ resumed: number; failed: number }> {
   const maintenance = getAccountsStore().maintenance;
-  const resume = (await maintenance.stalledSourceFiles()).filter(upload => !upload.from_export && fileSystem().existsSync(upload.file_path));
+  const resume = [];
+  for (const upload of await maintenance.stalledSourceFiles()) {
+    if (upload.from_export || !fileSystem().existsSync(upload.file_path)) continue;
+    if ((await fileStops.count(upload.id)) >= MAX_STOPS) await fileStops.ended(upload.id);
+    else resume.push(upload);
+  }
   const failed = await maintenance.failStalledSourceFiles(resume.map(upload => upload.id));
   for (const upload of resume) startIngestionJob(upload.id, upload.user_id, { retry: true });
   return { resumed: resume.length, failed };
@@ -89,6 +94,7 @@ async function runPipeline(
     // Step 1: Rasterize pages
     job.step = isPhoto ? 'preparing the photo' : 'rasterizing';
     job.progress = 5;
+    await fileStops.begun(sourceFileId);
     const pageImages = isPhoto
       ? await normalisePhoto(sourceFileId, sourceFile.file_path)
       : await rasterizePdf(sourceFileId, sourceFile.file_path);
@@ -114,6 +120,7 @@ async function runPipeline(
       sourceFileId,
       filePath: sourceFile.file_path,
       pages: pageImages,
+      opened: () => void fileStops.ended(sourceFileId),
     });
 
     // Step 3: Decide where documents begin, then store the pages. Each pair of neighbouring
@@ -223,6 +230,7 @@ async function runPipeline(
     job.error = msg;
     announceUploadLater(userId, sourceFileId);
   } finally {
+    await fileStops.ended(sourceFileId);
     held.release();
   }
 }

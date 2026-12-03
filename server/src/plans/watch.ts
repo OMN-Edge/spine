@@ -5,7 +5,7 @@ import { alertJob } from '../staff/notices.js';
 import { getMailer } from '../mail/index.js';
 import { fairUseOf, watchOf } from './fair-use.js';
 import { linkPosition } from './links.js';
-import { ACCOUNT_FAMILIES, costKey, poolCostKey } from './cost.js';
+import { ACCOUNT_FAMILIES, costKey, euroKey, poolCostKey, readersEuroKey } from './cost.js';
 import { euroCeiling } from './ceiling.js';
 import { windowMonths } from './window.js';
 import type { Standing } from './seat.js';
@@ -58,7 +58,8 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
   const links = await linkPosition(userId, now, standing);
   const ceiling = await euroCeiling(store, standing, userId, fair, now);
   const readings: Reading[] = [
-    { label: 'AI cost, this month', used: pooled ? await used(holder, poolCostKey(month)) : euros * 1e6, limit: pooled ? ceiling.pool! : ceiling.account, window: month },
+    { label: 'AI cost, this month', used: pooled ? await used(holder, poolCostKey(month)) : await used(userId, euroKey(month)), limit: pooled ? ceiling.pool! : ceiling.account, window: month },
+    { label: 'AI cost of the links’ readers, this month', used: await used(holder, readersEuroKey(month)), limit: fair.monthly.baseEuros * 1e6, window: month },
     { label: 'questions, this year', used: await yearly('messages'), limit: fair.yearly.messages, window: `year-${year[0]}` },
     { label: 'translated pages, this year', used: await yearly('translated'), limit: fair.yearly.translatedPages, window: `year-${year[0]}` },
     ...(links ? [

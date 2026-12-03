@@ -10,6 +10,7 @@ process.env.SPINE_DB_PATH = ':memory:';
 vi.mock('spine-core/ingestion/rasterize.js', () => ({ rasterizePdf: () => new Promise(() => {}) }));
 
 import { resumeStalledJobs, getJobStatus } from 'spine-core/ingestion/pipeline.js';
+import { useFileStops } from 'spine-core/work.js';
 import { getStore, resetStore } from 'spine-core/store/index.js';
 import { seedSourceFile, createTestUser, OWNER_ID } from './helpers/seed.js';
 
@@ -69,5 +70,21 @@ describe('resumeStalledJobs', () => {
   it('is idempotent once nothing is left stalled by a failure', async () => {
     const before = await resumeStalledJobs();
     expect(before.failed).toBe(0);
+  });
+
+  it('fails an upload whose file stopped the app twice, so it can be deleted or tried again, and forgets the stops (S-128)', async () => {
+    const stops = new Map<string, number>();
+    useFileStops({ begun: async id => void stops.set(id, (stops.get(id) ?? 0) + 1), ended: async id => void stops.delete(id), count: async id => stops.get(id) ?? 0 });
+    try {
+      const once = await insert('processing');
+      const twice = await insert('processing');
+      stops.set(once, 1).set(twice, 2);
+      await resumeStalledJobs();
+      expect((await statusOf(once)).status).not.toBe('error');
+      expect(getJobStatus(once)?.status).toBe('processing');
+      expect((await statusOf(twice)).status).toBe('error');
+      expect(getJobStatus(twice)).toBeNull();
+      expect(stops.has(twice)).toBe(false);
+    } finally { useFileStops(null); }
   });
 });

@@ -24,16 +24,36 @@ import { z } from 'zod';
 export const TASK_PATH = /^\/v1\/task\/([A-Za-z]+)$/;
 export const EMBED_PATH = '/v1/embed';
 
+/** A piece of a message that carries its own content: what Spine sends (text, a picture as a data URL) and what a model's earlier turn is sent back as. */
+const INLINE_BLOCKS: ReadonlySet<unknown> = new Set(['text', 'image_url', 'reasoning', 'thinking', 'redacted_thinking', 'tool_use', 'input_json_delta']);
+
+/**
+ * Whether a piece of a message is all in the request. One that names a file by its address (`gs://`, https) would be fetched by the provider with the
+ * relay's standing there, so it is refused (SECURITY.md S-126).
+ */
+function inline(block: Record<string, unknown>): boolean {
+  if (!INLINE_BLOCKS.has(block.type) || 'source_type' in block) return false;
+  if (block.type !== 'image_url') return true;
+  const url = typeof block.image_url === 'string' ? block.image_url : (block.image_url as { url?: unknown } | null | undefined)?.url;
+  return typeof url === 'string' && url.startsWith('data:image/');
+}
+
 const stored = z.object({
   type: z.enum(['human', 'ai', 'system', 'tool']),
-  data: z.object({ content: z.union([z.string(), z.array(z.record(z.string(), z.unknown()))]) }).passthrough(),
+  data: z.object({ content: z.union([z.string(), z.array(z.record(z.string(), z.unknown()).refine(inline, 'a message carries its own content'))]) }).passthrough(),
+});
+
+/** A function the device runs itself. A tool the provider runs (a web search, code) is none, and is refused: its price is not in the tokens and its words go elsewhere (S-126). */
+const toolDeclaration = z.object({
+  type: z.literal('function'),
+  function: z.object({ name: z.string().min(1).max(64), description: z.string().optional(), parameters: z.record(z.string(), z.unknown()).optional() }),
 });
 
 export const taskRequest = z.object({
   model: z.string().max(200).optional(),
   messages: z.array(stored).min(1).max(500),
   // Declarations only: the relay never runs a tool, it hands them to the model, which may ask the device to.
-  tools: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+  tools: z.array(toolDeclaration).max(64).optional(),
   stream: z.boolean().optional(),
   // The most tokens the answer may take, when the device asks for less than the task's cap. Never more: the relay takes the smaller.
   max_tokens: z.number().int().min(256).max(1_000_000).optional(),

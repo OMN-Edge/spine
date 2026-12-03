@@ -18,7 +18,10 @@ export class BrowserZipReader implements ZipReader {
     unzipSync(data, {
       filter: info => {
         if (entries.length >= maxEntries) throw new Error('the zip has too many entries');
-        if (!seen.has(info.name)) { seen.add(info.name); entries.push({ name: info.name, declaredSize: info.originalSize, isDirectory: info.name.endsWith('/') }); }
+        // Read by name, so two of one name would both be inflated, whatever the first says its size is (SECURITY.md S-132).
+        if (seen.has(info.name)) throw new Error('the zip has two entries of one name');
+        seen.add(info.name);
+        entries.push({ name: info.name, declaredSize: info.originalSize, isDirectory: info.name.endsWith('/') });
         return false;
       },
     });

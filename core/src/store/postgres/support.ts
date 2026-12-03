@@ -35,7 +35,7 @@ export function supportRepository(q: Query, begin: Begin): SupportRepository {
       return begin(async run => {
         await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [uid]);
         const r = await lockRequest(run, id);
-        if (!r || r.user_id !== uid) return null;
+        if (!r || r.user_id !== uid || (kind === 'records_grant' && r.state === 'closed')) return null;
         if (kind === 'text') {
           if (r.state === 'closed' && await one(run, "SELECT id FROM support_requests WHERE user_id = $1 AND state <> 'closed' LIMIT 1", [uid])) return null;
           await run("UPDATE support_requests SET state = 'waiting', last_at = $1, last_from = 'person', closed_at = NULL, closed_by = NULL, person_seen_at = $1 WHERE user_id = $2 AND id = $3", [at, uid, id]);
@@ -54,7 +54,17 @@ export function supportRepository(q: Query, begin: Begin): SupportRepository {
         return r;
       });
     },
-    async setAccess(userId, id, access) { await q('UPDATE support_requests SET access = $1 WHERE user_id = $2 AND id = $3', [access, owner(userId), id]); },
+    async openAccess(userId, id, access) {
+      const uid = owner(userId);
+      return begin(async run => {
+        const r = await lockRequest(run, id);
+        if (!r || r.user_id !== uid || r.state === 'closed') return null;
+        await run('UPDATE support_requests SET access = $1 WHERE user_id = $2 AND id = $3', [access, uid, id]);
+        return { before: r.access };
+      });
+    },
+    async clearAccess(userId, id, access) { await q('UPDATE support_requests SET access = NULL WHERE user_id = $1 AND id = $2 AND access = $3', [owner(userId), id, access]); },
+    async withAccess() { return many<SupportRequestRecord>(q, `SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE access IS NOT NULL`); },
     async request(id) { return one<SupportRequestRecord>(q, `SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE id = $1`, [id]); },
     async deskList(state, limit, offset = 0) {
       return state === 'waiting'

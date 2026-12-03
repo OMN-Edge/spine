@@ -139,6 +139,13 @@ export function observeServerClock(dateHeader: string | null, sentAt: number, re
 export const currentClockOffset = (): number => clockOffset;
 export function resetServerClock(): void { clockOffset = 0; readings = []; }
 
+/**
+ * Whether a stamp's time is at most a day ahead of now. One further ahead is a clock far wrong, or someone who means to win for ever: it still counts for its
+ * own row, whose next write goes past it (`after`), but it says nothing of the time.
+ */
+const AHEAD_MS = 24 * 60 * 60 * 1000;
+const hasCome = (h: string, at: number): boolean => Number(h.slice(0, 14)) <= at + clockOffset + AHEAD_MS;
+
 /** The clock. Sorts as text: the time in milliseconds, a counter for changes in the same millisecond, and the device that made it. */
 export class HybridClock {
   private wall = 0;
@@ -161,10 +168,10 @@ export class HybridClock {
     return `${String(this.wall).padStart(14, '0')}.${String(this.counter).padStart(5, '0')}.${this.device}`;
   }
 
-  /** A change from elsewhere moves this clock forward, so what is written here next is later than anything seen. */
-  observe(h: string): void {
+  /** A change from elsewhere moves this clock forward, so what is written here next is later than anything seen; not one from a time that has not come (S-106). */
+  observe(h: string, at: number = Date.now()): void {
     const m = h.match(/^(\d{14})\.(\d{5})\./);
-    if (!m) return;
+    if (!m || !hasCome(h, at)) return;
     const wall = Number(m[1]);
     const counter = Number(m[2]);
     if (wall > this.wall) { this.wall = wall; this.counter = counter; } else if (wall === this.wall && counter > this.counter) this.counter = counter;
@@ -172,6 +179,12 @@ export class HybridClock {
 }
 
 const norm = (k: Key) => JSON.stringify(k);
+
+/**
+ * A stamp for a write of a row last written at `held`. The clock's own, unless the row holds a later one whatever the clock says: then the held one with this
+ * device's name after it, which sorts after it as text. So no stamp, however far ahead, can be one the owner's next write or deletion does not beat (S-106).
+ */
+const after = (held: string | undefined, h: string): string => (held !== undefined && held >= h ? `${held}.${h.split('.')[2]}` : h);
 
 /** When `column` was last written, according to `stamp`. */
 const stampOf = (stamp: Stamp | undefined, column: string): string => stamp?.cols?.[column] ?? stamp?.b ?? stamp?.h ?? NEVER;
@@ -196,6 +209,12 @@ const same = (a: Cell | undefined, b: Cell | undefined) => (a ?? null) === (b ??
 /** The change log over any store that can supply `Rows`. One per store: it holds that device's clock. `now` is the device's own clock, which a write is never stamped after. */
 export function createChangeLog(rows: Rows, clock: HybridClock = new HybridClock(), now: () => number = Date.now): ChangeLog {
   const known = new Set(rows.tables());
+  let newest = '';
+  /** Every stamp this log sets goes through here, so the newest is known without reading them all. */
+  const setStamp = (table: string, key: string, stamp: Stamp): void => {
+    rows.setStamp(table, key, stamp);
+    if (stamp.h > newest && hasCome(stamp.h, now())) newest = stamp.h;
+  };
 
   /** The change as this device names things: a key that another device made for a tag or doctor this one already has is replaced by its own. */
   function translate(c: Change): Change {
@@ -246,6 +265,8 @@ export function createChangeLog(rows: Rows, clock: HybridClock = new HybridClock
       return rows.hasNotes();
     },
 
+    newest: () => newest,
+
     async drain() {
       if (rows.inTransaction()) throw new Error('the change log cannot be drained inside a transaction');
       const notes = rows.notes();
@@ -273,14 +294,14 @@ export function createChangeLog(rows: Rows, clock: HybridClock = new HybridClock
           if (columns && columns.size === 0 && held) continue;
           // Never later than now: a write cannot have happened after the moment it is stamped, so a write that seems to is on a clock that was set
           // back since, and a stamp ahead of the server's time would win conflicts it should lose.
-          const h = clock.stamp(Math.min(note.at, now()));
+          const h = after(held?.h, clock.stamp(Math.min(note.at, now())));
           if (columns && held) {
             const named = [...columns].sort();
             changes.push({ t: note.t, k: note.k, r: note.r, h, c: named });
-            rows.setStamp(note.t, key, written(held, named, h));
+            setStamp(note.t, key, written(held, named, h));
           } else {
             changes.push({ t: note.t, k: note.k, r: note.r, h });
-            rows.setStamp(note.t, key, { h });
+            setStamp(note.t, key, { h });
           }
         }
         rows.clearNotes();
@@ -297,7 +318,7 @@ export function createChangeLog(rows: Rows, clock: HybridClock = new HybridClock
       rows.merging(() => {
         const touched = new Set<string>();
         for (const incoming of ordered) {
-          clock.observe(incoming.h);
+          clock.observe(incoming.h, now());
           if (!known.has(incoming.t)) continue;
           const change = translate(incoming);
           const key = norm(change.k);
@@ -305,13 +326,13 @@ export function createChangeLog(rows: Rows, clock: HybridClock = new HybridClock
           if (change.r === null) {
             if (held && held.h >= change.h) continue;
             rows.remove(change.t, change.k);
-            rows.setStamp(change.t, key, { h: change.h });
+            setStamp(change.t, key, { h: change.h });
           } else if (!rows.exists(change.t, change.k)) {
             // A new row, or one deleted since (a deletion newer than this write stays): the whole row comes, the columns the write did not
             // change as old as the deletion, so an older write to them is still beaten.
             if (held && held.h >= change.h) continue;
             put(change);
-            rows.setStamp(change.t, key, change.c
+            setStamp(change.t, key, change.c
               ? written({ h: held?.h ?? NEVER }, change.c, change.h)
               : { h: change.h });
           } else {
@@ -320,7 +341,7 @@ export function createChangeLog(rows: Rows, clock: HybridClock = new HybridClock
             const won = columns.filter(c => change.h > stampOf(held, c));
             if (won.length === 0) continue;
             put({ ...change, r: { ...change.k, ...Object.fromEntries(won.map(c => [c, change.r![c]!])) } });
-            rows.setStamp(change.t, key, !change.c && won.length === columns.length ? { h: change.h } : written(held, won, change.h));
+            setStamp(change.t, key, !change.c && won.length === columns.length ? { h: change.h } : written(held, won, change.h));
           }
           applied++;
           touched.add(change.t);

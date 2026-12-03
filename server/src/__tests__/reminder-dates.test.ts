@@ -67,15 +67,17 @@ describe('the dates of reminders', () => {
     expect((await dates(theirs, [])).statusCode).toBe(404);
   });
 
-  it('bound what an account holds across its profiles', async () => {
+  it('leave room for another person’s when one person’s are full (S-116)', async () => {
     await dates(owner, [], PROFILE);
     await dates(owner, [], OTHER);
     const full = Array.from({ length: MAX_REMINDERS }, () => ({ id: rid(), due_on: '2027-01-01' }));
     expect((await dates(owner, full)).statusCode).toBe(200);
-    const over = await dates(owner, [{ id: rid(), due_on: '2027-01-01' }], OTHER);
-    expect(over.statusCode).toBe(409);
-    expect(over.json().code).toBe('too_many');
+    expect((await dates(owner, [{ id: rid(), due_on: '2027-01-01' }], OTHER)).statusCode).toBe(200);
+    // The account as a whole is bounded too.
+    const id = (await getAccountsStore().users.findByEmail('owner@spine.test'))!.id;
+    expect(await getAccountsStore().reminderDates.replace(id, OTHER, [{ id: rid(), dueOn: '2027-01-01' }], MAX_REMINDERS)).toBe('too_many');
     await dates(owner, [], PROFILE);
+    await dates(owner, [], OTHER);
   });
 
   describe('the mail on the day', () => {
@@ -91,6 +93,9 @@ describe('the dates of reminders', () => {
       expect(mails[0]!.text).not.toMatch(/control|doctor|document|results/i);
       // Mailed once: the next run has nothing to say, and a date moved is mailed again.
       expect(await remindDue(new Date('2027-01-15T10:00:00Z'))).toBe(0);
+      // Nor when another is told that day: one mail a day (S-116).
+      await dates(owner, [{ id: rid(), due_on: '2027-01-15' }]);
+      expect(await remindDue(new Date('2027-01-15T11:00:00Z'))).toBe(0);
     });
 
     it('mails again a date that was moved, and not one that was only told again', async () => {

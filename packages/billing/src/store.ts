@@ -76,6 +76,10 @@ export interface BillingStore {
     keepInvoiceDocument(ref: string, document: string, at: string): Promise<void>;
     invoiceDocument(ref: string): Promise<string | null>;
     updateInvoice(ref: string, patch: InvoicePatch, at: string): Promise<void>;
+    /** Takes an invoice for one pass until `until`, if it still waits as it was read (`seen`, its `next_attempt_at`): false where another pass has taken it. */
+    claimInvoice(ref: string, seen: string, until: string, at: string): Promise<boolean>;
+    /** What the stornos of parts of a payment reverse in all, in minor units of its currency. */
+    partsReversed(ref: string): Promise<number>;
     /** What the invoices made in a calendar year count for in the EU consumer threshold (minor units of EUR). */
     euSalesMinor(year: number): Promise<number>;
   };

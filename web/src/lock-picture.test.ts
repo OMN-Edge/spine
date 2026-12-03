@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOCK_DEFAULT, lockLines, lockStamp } from './lock-picture';
+import { LOCK_DEFAULT, lockLines, lockStamp, madeOf } from './lock-picture';
 
 /** The lock-screen picture's lines (T-58): each the owner's tick, the allergies and whom to call ticked to begin with. Invented card. */
 const card = { allergies: ['Penicillin', 'Peanuts'], medications: ['Levothyroxine 75 µg'], conditions: [], blood_type: 'A+', contacts: [{ name: 'Mihai Exemplu', relation: 'brother', phone: '+40 700 555 0142' }] };
@@ -21,5 +21,12 @@ describe('the lock-screen picture', () => {
     const before = lockStamp('Ana', lockLines(card, LOCK_DEFAULT, labels), 'https://x.example/share/a#k');
     expect(lockStamp('Ana', lockLines({ ...card, allergies: ['Penicillin'] }, LOCK_DEFAULT, labels), 'https://x.example/share/a#k')).not.toBe(before);
     expect(lockStamp('Ana', lockLines(card, LOCK_DEFAULT, labels), 'https://x.example/share/a#k')).toBe(before);
+  });
+
+  it('keeps none of the card in the browser: only a mark of four characters, also from what an earlier version kept (S-86)', () => {
+    expect(lockStamp('Ana', lockLines(card, LOCK_DEFAULT, labels), 'https://x.example/share/a#k')).toMatch(/^[0-9a-f]{4}$/);
+    const lines = lockLines(card, LOCK_DEFAULT, labels);
+    const inClear = ['Ana', ...lines.map(l => l.value), ''].join('\u0001');
+    expect(madeOf({ on: '2026-12-01', stamp: inClear })).toEqual({ on: '2026-12-01', stamp: lockStamp('Ana', lines, null) });
   });
 });

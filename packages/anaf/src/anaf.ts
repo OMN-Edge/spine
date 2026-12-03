@@ -37,6 +37,8 @@ const PENDING_MS = 10 * 60_000;
 /** A refresh is made when the access token has less than this left, so a week of failures is still a week of working. */
 const REFRESH_BEFORE_MS = 14 * 86_400_000;
 const DAY = 86_400_000;
+/** A request that failed with one of these never reached the other side. */
+const NOT_SENT = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT']);
 
 export interface AnafStatus {
   authorised: boolean;
@@ -171,13 +173,14 @@ export class AnafLink {
         ...(body === undefined ? {} : { body }),
       });
     } catch (err) {
-      throw new AnafError(`ANAF could not be reached: ${err instanceof Error ? err.message : String(err)}`, true);
+      const code = ((err as { cause?: { code?: unknown } } | null)?.cause?.code ?? '') as string;
+      throw new AnafError(`ANAF could not be reached: ${err instanceof Error ? err.message : String(err)}`, true, null, !NOT_SENT.has(code));
     }
     const buffer = Buffer.from(await res.arrayBuffer());
     const type = res.headers.get('content-type') ?? '';
     // 401 and 403: the token is not accepted (ended, or the certificate has no right to this company); the operator signs in again. 429 is the limit of 1000 a minute. The WAF's page answers with 200.
     if (res.status === 401 || res.status === 403) throw new AnafError(`ANAF did not accept the authorisation (${res.status}): the operator signs in with the certificate again, and the certificate must have the right to this company in SPV`, true, res.status);
-    if (res.status === 429 || res.status >= 500) throw new AnafError(`ANAF answered ${res.status}`, true, res.status);
+    if (res.status === 429 || res.status >= 500) throw new AnafError(`ANAF answered ${res.status}`, true, res.status, res.status === 504);
     if (/Request Rejected/.test(buffer.subarray(0, 300).toString('utf8'))) throw new AnafError('ANAF\'s firewall refused the request (Request Rejected): something in the file it does not take', false, 200);
     return { status: res.status, buffer, type };
   }

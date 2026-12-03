@@ -26,6 +26,7 @@ import { hashUserToken } from '../identity/index.js';
 import { windowLimiter, type WindowLimit } from '../rate-limit.js';
 import { loadInstanceKind, loadRegistrationMode, type InstanceKind, type RegistrationMode } from '../config.js';
 import { AUTH_VALUE, parseKdfParams, parseVaultKeys } from '../vault-keys.js';
+import type { VaultKeys } from 'spine-core/store/types.js';
 import { resetMessage, verifyResetProof } from '../reset-proof.js';
 import { removeAllObjects } from '../vault-files.js';
 import { checkSecondFactor, hasSecondFactor } from '../identity/index.js';
@@ -94,6 +95,18 @@ async function countSignup(ref: unknown): Promise<void> {
   }
 }
 
+/**
+ * A sign-up for an address that has one waiting to be confirmed (S-98): it changes nothing until its own link is used, and then the account is this one's. So
+ * someone who signed up first with an address that is not theirs does not choose the password of the person whose it is.
+ */
+interface WaitingSignup { passwordHash: string; keys: VaultKeys | null; language: string | null; at: string }
+
+/** The address in a request's body; nothing that is not text is one, or it would be read as an address and counted as none (S-100). */
+const emailIn = (req: FastifyRequest): string => {
+  const email = (req.body as { email?: unknown } | undefined)?.email;
+  return typeof email === 'string' ? normaliseEmail(email) : '';
+};
+
 /** A stop link this server did not sign: cut short, or not one of ours. */
 const NOT_A_STOP_LINK = { error: 'this link is incomplete', code: 'invalid_link' } as const;
 
@@ -103,10 +116,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
   const perSource = app.rateLimit({ ...DEFAULT_PER_SOURCE, ...opts.perSource });
   const perAddress = windowLimiter(
     { ...DEFAULT_PER_ADDRESS, ...opts.perAddress },
-    (req: FastifyRequest) => {
-      const email = (req.body as { email?: unknown } | undefined)?.email;
-      return typeof email === 'string' ? normaliseEmail(email) : null;
-    },
+    req => emailIn(req) || null,
     'too many requests for this address, try again later',
     'account address',
   );
@@ -180,7 +190,12 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
         // Hashed whether or not the address is taken, so both cost the same.
         const passwordHash = await hashPassword((vault ? req.body?.auth_value : password) as string);
 
-        if (!(await store.users.findByEmail(address))) {
+        const known = await store.users.findByEmail(address);
+        if (known && !known.email_verified_at && getMailer().enabled) {
+          const signup = JSON.stringify({ passwordHash, keys, language, at: new Date().toISOString() } satisfies WaitingSignup);
+          const token = await issueUserToken(known.id, 'verify', VERIFY_TTL_MS, signup);
+          sendLater(req, known.id, verificationMail({ email: address, language }, verificationLink(token)), 'verification');
+        } else if (!known) {
           const id = uuidv4();
           try {
             const createdAt = new Date().toISOString();
@@ -227,10 +242,25 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
 
       const store = getAccountsStore();
       const now = new Date().toISOString();
+      const waited = await store.users.signupOf(hashUserToken(token));
       const userId = await store.users.consumeToken(hashUserToken(token), 'verify', now);
       if (!userId) return reply.status(400).send(INVALID_LINK);
 
+      if (waited) {
+        // An account that is confirmed already is somebody's: a sign-up that waited does not change it.
+        if ((await store.users.findById(userId))?.email_verified_at) return reply.status(400).send(INVALID_LINK);
+        const signup = JSON.parse(waited) as WaitingSignup;
+        await store.transaction(async tx => {
+          await tx.users.setPassword(userId, signup.passwordHash);
+          await tx.vault.erase(userId);
+          if (signup.keys) await tx.vault.putKeys(userId, signup.keys, now);
+          await tx.users.recordConsent(userId, { healthVersion: HEALTH_CONSENT_VERSION, termsVersion: TERMS_VERSION }, signup.at);
+          await tx.users.setLanguage(userId, signup.language);
+          await tx.users.markVerified(userId, now);
+        });
+      }
       await store.users.markVerified(userId, now);
+      await store.users.invalidateTokens(userId, 'verify');
       req.log.info({ userId }, 'email verified');
       // The welcome, with the first step; a mail that cannot be sent never fails the confirmation.
       await sendWelcome(store, userId).catch(err => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'the welcome could not be sent'));
@@ -268,15 +298,18 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
     });
   });
 
-  app.post<{ Body: { email?: string } }>(
+  // `salt` is the one of the keys the page signed up with (the server's own name for a sign-up, no secret): the link sent again is that sign-up's.
+  app.post<{ Body: { email?: string; salt?: unknown } }>(
     '/api/auth/resend-verification',
     { preHandler: [perSource, perAddress, mailCap] },
     async (req, reply) => {
-      const address = normaliseEmail(String(req.body?.email ?? ''));
+      const address = emailIn(req);
       const user = isPlausibleEmail(address) ? await getAccountsStore().users.findByEmail(address) : null;
 
       if (user && !user.email_verified_at && getMailer().enabled) {
-        const token = await issueUserToken(user.id, 'verify', VERIFY_TTL_MS);
+        const salt = req.body?.salt;
+        const signup = typeof salt === 'string' ? (await getAccountsStore().users.signups(user.id)).find(s => (JSON.parse(s) as WaitingSignup).keys?.kdf_salt === salt) : undefined;
+        const token = await issueUserToken(user.id, 'verify', VERIFY_TTL_MS, signup ?? null);
         sendLater(req, user.id, verificationMail(user.email, verificationLink(token)), 'verification');
       }
       return reply.send(GENERIC);
@@ -292,7 +325,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
         return reply.status(404).send({ error: 'password recovery by email is not enabled', code: 'recovery_off' });
       }
 
-      const address = normaliseEmail(String(req.body?.email ?? ''));
+      const address = emailIn(req);
       const user = isPlausibleEmail(address) ? await getAccountsStore().users.findByEmail(address) : null;
 
       // An owner who turned off recovery by email gets no mail, and the same answer as anyone (S-38).
@@ -399,9 +432,14 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
 
       // setPassword bumps auth_version, which ends every session of this user.
       await store.users.setPassword(userId, await hashPassword((vault ? req.body?.auth_value : password) as string));
+      // A passkey is a way in of its own, and one somebody else added would outlive the reset that was to put them out (S-97).
+      await store.users.removePasskeys(userId);
+      // An account with no vault starts one by the same step, with nothing to erase.
+      let erased = false;
       if (keys) {
         const had = await store.vault.getKeys(userId);
         if (had && req.body?.erase === true) {
+          erased = true;
           await store.vault.erase(userId);
           await removeAllObjects(userId);
           await store.vault.putKeys(userId, keys, now);
@@ -414,15 +452,16 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       // Receiving the link proves the mailbox is theirs.
       await store.users.markVerified(userId, now);
       await store.users.invalidateTokens(userId, 'reset');
+      await store.users.invalidateTokens(userId, 'verify');
       await store.sessions.revokeExcept(userId, null);
 
       // Said to the address, so a reset the owner did not make is seen (S-38); what the reset did, never anything about the records.
       const owner = await store.users.findById(userId);
       if (owner) {
-        mailAfter(req, userId, keys && req.body?.erase === true ? recordsErasedMail(owner, 'resetByLink', now) : securityChangeMail(owner, 'resetByLink', now), 'reset');
+        mailAfter(req, userId, erased ? recordsErasedMail(owner, 'resetByLink', now) : securityChangeMail(owner, 'resetByLink', now), 'reset');
       }
 
-      req.log.info({ userId, erased: req.body?.erase === true }, 'password reset by link');
+      req.log.info({ userId, erased }, 'password reset by link');
       return reply.send({ ok: true });
     },
   );

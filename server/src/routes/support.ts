@@ -9,7 +9,8 @@ import { supportEvents } from '../staff/events.js';
 import { answerersHours, nextReader } from '../staff/hours.js';
 import { listenForRequests } from '../staff/notices.js';
 import { answerWaitsMail } from '../staff/mail.js';
-import { removeShare, SHARE_ID } from '../shared-files.js';
+import { SHARE_ID } from '../shared-files.js';
+import { endRecordsAccess, type RecordsAccess } from '../staff/records-access.js';
 import { mailAfter } from '../identity/index.js';
 
 /**
@@ -45,9 +46,11 @@ const firstNames = async (ids: Array<string | null>) => {
 };
 
 const messageOut = (m: SupportMessageRecord, names: Map<string, string | null>) => ({ seq: m.seq, author: m.author, kind: m.kind, body: m.body, at: m.at, name: m.author_id ? names.get(m.author_id) ?? null : null });
+/** The records opened to the one who answers, without the account they were opened to. */
+const accessOut = (access: string) => { const { link, until, by } = JSON.parse(access) as RecordsAccess; return { link, until, by }; };
 const requestOut = (r: SupportRequestRecord) => ({
   id: r.id, key_id: r.key_id, state: r.state, opened_at: r.opened_at, last_at: r.last_at, last_from: r.last_from, closed_at: r.closed_at, person_seen_at: r.person_seen_at,
-  access: r.access ? JSON.parse(r.access) as unknown : null,
+  access: r.access ? accessOut(r.access) : null,
 });
 
 let listeningForEnds = false;
@@ -65,18 +68,23 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
   });
 
   // Records opened to the one who answers (T-174): the person's device made a share of them, sealed to that person's
-  // key; this says which, and until when, so the desk shows it and the server ends it with the request. The share must be this account's own.
-  app.post<{ Params: { id: string }; Body: { link?: unknown; until?: unknown; by?: unknown } }>('/api/support/requests/:id/access', { preHandler: [requireAuth] }, async (req, reply) => {
-    const { link, until, by } = req.body ?? {};
+  // key; this says which, and until when, so the desk shows it and the server ends it with the request. The share must be this account's own. Said before the share's key is sent (S-119),
+  // and one at a time: a share recorded before it is ended. `ask` is the message that asked, whose author is the one it is opened to.
+  app.post<{ Params: { id: string }; Body: { link?: unknown; until?: unknown; by?: unknown; ask?: unknown } }>('/api/support/requests/:id/access', { preHandler: [requireAuth] }, async (req, reply) => {
+    const { link, until, by, ask } = req.body ?? {};
     if (typeof link !== 'string' || !SHARE_ID.test(link) || typeof until !== 'string' || Number.isNaN(Date.parse(until)) || (by !== null && typeof by !== 'string')) return reply.status(400).send({ error: 'the link, until when and who' });
     const s = store();
-    const [request, bundle] = await Promise.all([s.support.get(req.userId, req.params.id), s.shared.get(link)]);
-    if (!request || request.state === 'closed' || !bundle || bundle.userId !== req.userId) return reply.status(404).send({ error: 'no such request or link' });
-    await s.support.setAccess(req.userId, request.id, JSON.stringify({ link, until, by: typeof by === 'string' ? by.slice(0, 60) : null }));
+    const [bundle, messages] = await Promise.all([s.shared.get(link), s.support.messages(req.userId, req.params.id)]);
+    const asks = messages.filter(m => m.author === 'support' && m.kind === 'records_ask');
+    const to = (asks.find(m => m.seq === ask) ?? asks.at(-1))?.author_id ?? null;
+    const opened = bundle?.userId === req.userId ? await s.support.openAccess(req.userId, req.params.id, JSON.stringify({ link, until, by: typeof by === 'string' ? by.slice(0, 60) : null, to } satisfies RecordsAccess)) : null;
+    if (!opened) return reply.status(404).send({ error: 'no such request or link' });
+    if (opened.before && (JSON.parse(opened.before) as RecordsAccess).link !== link) await endRecordsAccess({ id: req.params.id, user_id: req.userId, access: opened.before });
     return reply.send({ ok: true });
   });
   app.delete<{ Params: { id: string } }>('/api/support/requests/:id/access', { preHandler: [requireAuth] }, async (req, reply) => {
-    await store().support.setAccess(req.userId, req.params.id, null);
+    const request = await store().support.get(req.userId, req.params.id);
+    if (request) await endRecordsAccess(request);
     return reply.send({ ok: true });
   });
 
@@ -185,9 +193,10 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
   });
 
   app.post<{ Params: { id: string } }>('/api/desk/requests/:id/close', { preHandler: [requireAuth, desk] }, async (req, reply) => {
+    await store().support.close(req.params.id, req.userId, new Date().toISOString());
+    // Read once it is closed, when no access can be recorded any more.
     const r = await store().support.request(req.params.id);
     if (!r) return reply.status(404).send({ error: 'no such request' });
-    await store().support.close(r.id, req.userId, new Date().toISOString());
     supportEvents.emit('closed', { userId: r.user_id, requestId: r.id, access: r.access });
     return reply.send({ ok: true });
   });
@@ -197,22 +206,18 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
 
   // ---- The support key ----
 
-  // What the desk needs to open its key: the key, what this person holds of it (sealed, or boxed with the giver's public key), the holders by name.
   // The records opened to support end with the request: closed on the desk, or deleted by the person (the sealed copy is removed here, at once).
-  const endAccess = async (userId: string, access: string | null) => {
-    const link = access ? (JSON.parse(access) as { link?: unknown }).link : null;
-    if (typeof link !== 'string' || !SHARE_ID.test(link)) return;
-    if (await store().shared.revoke(userId, link, new Date().toISOString())) await removeShare(link).catch(() => undefined);
-  };
   if (!listeningForEnds) {
     listeningForEnds = true;
-    supportEvents.on('closed', e => { void endAccess(e.userId, e.access).then(() => e.access ? store().support.setAccess(e.userId, e.requestId, null) : undefined).catch(() => undefined); });
-    supportEvents.on('deleted', e => { void endAccess(e.userId, e.access).catch(() => undefined); });
+    const end = (e: { userId: string; requestId: string; access: string | null }) => { void endRecordsAccess({ id: e.requestId, user_id: e.userId, access: e.access }).catch(() => undefined); };
+    supportEvents.on('closed', end);
+    supportEvents.on('deleted', end);
   }
 
+  // What the desk needs to open its key: the key, what this person holds of it (sealed, or boxed with the giver's public key), the holders by name.
   app.get('/api/desk/key', { preHandler: [requireAuth, desk] }, async (req, reply) => {
     const s = store();
-    const [keys, held, own] = await Promise.all([s.staff.supportKeys(), s.staff.heldBy(req.userId), s.vault.getKeys(req.userId)]);
+    const [keys, held] = await Promise.all([s.staff.supportKeys(), s.staff.heldBy(req.userId)]);
     const current = keys.find(k => !k.retired_at) ?? null;
     const mine = await Promise.all(held.map(async h => ({
       key_id: h.key_id, sealed: h.sealed, boxed: h.boxed,
@@ -221,7 +226,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
     const holders = current ? await Promise.all((await s.staff.holders(current.id)).map(async h => ({ user_id: h.user_id, email: (await s.users.findById(h.user_id))?.email ?? null, opened: !!h.sealed }))) : [];
     return reply.header('Cache-Control', 'no-store').send({
       keys: keys.map(k => ({ id: k.id, public_key: k.public_key, retired_at: k.retired_at })), current: current?.id ?? null, mine, holders,
-      own_public_key: own?.public_key ?? null, can_make: (await requestJobs(req, doors)).admin,
+      can_make: (await requestJobs(req, doors)).admin,
     });
   });
 

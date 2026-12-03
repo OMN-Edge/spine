@@ -158,6 +158,7 @@ export default function PlanCard() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>
             <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>
+            <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>
           </div>
         </div>
       )}

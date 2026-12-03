@@ -19,7 +19,7 @@ const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
 });
 
 const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor'];
-const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note';
+const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note, subscription_id';
 const EFACTURA_FIELDS = ['xml', 'input', 'anaf_index', 'anaf_state', 'anaf_message', 'signed'];
 const EFACTURA_COLUMNS = 'draft_id, kind, series, number, issue_date, reverses, xml, input, anaf_index, anaf_state, anaf_message, signed, created_at, updated_at';
 const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, created_at, updated_at';
@@ -47,7 +47,7 @@ export function billingRepository(db: Database): BillingRepository {
   const setCustomer = db.prepare('INSERT INTO billing_customers (user_id, customer_id, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET customer_id = excluded.customer_id, updated_at = excluded.updated_at');
   const queue = db.prepare(`INSERT OR IGNORE INTO invoice_queue (ref, user_id, state, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, 'pending', 0, ?, ?, ?)`);
   const due = db.prepare(`SELECT ${INVOICE_COLUMNS} FROM invoice_queue WHERE state IN ('pending', 'issued') AND next_attempt_at <= ? ORDER BY created_at LIMIT ?`);
-  const requestW = db.prepare(`INSERT OR IGNORE INTO withdrawal_requests (id, user_id, state, requested_at) VALUES (?, ?, 'requested', ?)`);
+  const requestW = db.prepare(`INSERT OR IGNORE INTO withdrawal_requests (id, user_id, state, requested_at, subscription_id) VALUES (?, ?, 'requested', ?, ?)`);
   const allW = db.prepare(`SELECT ${WITHDRAWAL_COLUMNS} FROM withdrawal_requests ORDER BY requested_at DESC, id LIMIT ? OFFSET ?`);
   const refundedW = db.prepare(`SELECT COUNT(*) AS n FROM withdrawal_requests WHERE user_id = ? AND state = 'refunded'`);
   const countW = db.prepare('SELECT COUNT(*) AS n FROM withdrawal_requests');
@@ -63,6 +63,8 @@ export function billingRepository(db: Database): BillingRepository {
   const stopped = db.prepare(`SELECT ${INVOICE_COLUMNS} FROM invoice_queue WHERE state IN ('failed', 'check') ORDER BY updated_at DESC, ref LIMIT ? OFFSET ?`);
   const countsByState = db.prepare('SELECT state, COUNT(*) AS n FROM invoice_queue GROUP BY state');
   const euSales = db.prepare('SELECT SUM(eu_minor) AS n FROM invoice_queue WHERE created_at >= ? AND created_at < ?');
+  const claim = db.prepare(`UPDATE invoice_queue SET next_attempt_at = ?, updated_at = ? WHERE ref = ? AND next_attempt_at = ? AND state IN ('pending', 'issued')`);
+  const parts = db.prepare('SELECT COALESCE(SUM(refund_minor), 0) AS n FROM invoice_queue WHERE substr(ref, 1, length(?)) = ?');
   const oneInvoice = db.prepare(`SELECT ${INVOICE_COLUMNS} FROM invoice_queue WHERE ref = ?`);
   const keepDocument = db.prepare('INSERT OR IGNORE INTO invoice_documents (ref, document, created_at) VALUES (?, ?, ?)');
   const oneInvoiceDocument = db.prepare('SELECT document FROM invoice_documents WHERE ref = ?');
@@ -113,7 +115,7 @@ export function billingRepository(db: Database): BillingRepository {
     async pruneEvents(before) { return prune.run(before).changes; },
     async customerOf(userId) { return ((customer.get(userId) as { customer_id: string } | undefined)?.customer_id) ?? null; },
     async setCustomer(userId, customerId, at) { setCustomer.run(userId, customerId, at); },
-    async requestWithdrawal(id, userId, at) { return requestW.run(id, userId, at).changes === 1; },
+    async requestWithdrawal(id, userId, at, subscriptionId = null) { return requestW.run(id, userId, at, subscriptionId).changes === 1; },
     async withdrawals(state, limit, offset = 0) { return (state === null ? allW.all(limit, offset) : byStateW.all(state, limit, offset)) as WithdrawalRecord[]; },
     async refundedWithdrawalsOf(userId) { return Number((refundedW.get(userId) as { n: number }).n); },
     async withdrawalCount(state) { return Number(((state === null ? countW.get() : countByStateW.get(state)) as { n: number }).n); },
@@ -142,6 +144,8 @@ export function billingRepository(db: Database): BillingRepository {
       if (known.length === 0) return;
       db.prepare(`UPDATE invoice_queue SET ${known.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE ref = ?`).run(...known.map(([, v]) => v as string | number | null), at, ref);
     },
+    async claimInvoice(ref, seen, until, at) { return claim.run(until, at, ref, seen).changes === 1; },
+    async partsReversed(ref) { const prefix = `storno:${ref}:`; return Number((parts.get(prefix, prefix) as { n: number }).n); },
     async efacturaTokens() { return (tokens.get() as EfacturaTokensRow | undefined) ?? null; },
     async efacturaSaveTokens(t) { saveTokens.run(t.sealed, t.access_expires_at, t.refresh_expires_at, t.authorised_at, t.updated_at); },
     async efacturaBeginAuthorisation(state, at) { beginAuth.run(state, at); },

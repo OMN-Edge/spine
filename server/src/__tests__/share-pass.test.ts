@@ -60,7 +60,8 @@ describe('the pass for a share’s model calls', () => {
     const first = check();
     await publish(share, { 'x-spine-pass-check': first });
     const second = check();
-    await publish(share, { 'x-spine-pass-check': second });
+    expect((await publish(share, { 'x-spine-pass-check': second })).statusCode).toBe(409); // a device that has not heard of the change (S-96)
+    await publish(share, { 'x-spine-pass-check': second, 'x-spine-new-key': '1' });
     expect((await ask(share, { check: first })).statusCode).toBe(403);
     expect((await ask(share, { check: second })).statusCode).toBe(200);
     // none at all is refused: a copy made before the check is made again, which sends one

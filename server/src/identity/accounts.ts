@@ -24,16 +24,17 @@ export const VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
 export const RESET_TTL_MS = 60 * 60 * 1000;
 
 /**
- * Issue a token, replacing any unspent one of the same kind, and return it. This
+ * Issue a token, replacing any unspent one of the same kind (and, for a confirmation link, of the same sign-up), and return it. This
  * is the only time the raw value exists on the server.
  */
 export async function issueUserToken(
   userId: string,
   kind: UserTokenKind,
   ttlMs: number,
+  signup: string | null = null,
 ): Promise<string> {
   const store = getAccountsStore();
-  await store.users.invalidateTokens(userId, kind);
+  await store.users.invalidateTokens(userId, kind, signup);
 
   const token = createUserToken();
   const now = Date.now();
@@ -44,6 +45,7 @@ export async function issueUserToken(
     tokenHash: hashUserToken(token),
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + ttlMs).toISOString(),
+    signup,
   });
   return token;
 }

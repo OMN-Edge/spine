@@ -96,6 +96,19 @@ describe('the Vertex embedder', () => {
     expect(Array.from((await embedder.embed(['x'], 'document'))[0])).toEqual([0, 0, 0, 1]);
   });
 
+  it('starts no other text once one fails, and says how much was run: that was billed (S-122)', async () => {
+    let asked = 0;
+    const embedder = createVertexEmbedder({
+      ...config, tokenProvider: async () => 'tok',
+      fetchImpl: (async (_url: string, init: RequestInit) => { asked++; return String(init.body).includes('broken') ? new Response('{}', { status: 400 }) : answer([3, 0, 4, 0])(); }) as typeof fetch,
+    });
+    const failed = await embedder.embed(['one', 'two', 'broken', ...Array.from({ length: 60 }, () => 'more')], 'document').catch((err: unknown) => err);
+    expect(failed).toMatchObject({ message: 'the embedding service answered 400' });
+    expect(asked).toBeLessThan(16);
+    const ran = (failed as { embeddedChars: number }).embeddedChars;
+    expect(ran).toBe(6 + (asked - 3) * 4);
+  });
+
   it('lists the embedding models its endpoint serves, and nothing else', async () => {
     const seen: string[] = [];
     const embedder = createVertexEmbedder({

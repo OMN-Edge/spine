@@ -587,6 +587,7 @@ CREATE TABLE IF NOT EXISTS share_link_keys (
   share_link_id TEXT PRIMARY KEY REFERENCES share_links(id),
   user_id TEXT NOT NULL REFERENCES users(id),
   key TEXT NOT NULL,
-  copy_digest TEXT -- a keyed hash of what the copy last sent held, so a copy that would be the same is not sent again
+  copy_digest TEXT, -- a keyed hash of what the copy last sent held, so a copy that would be the same is not sent again
+  made_under TEXT -- a mark of the key the records had when this one was made: whoever had access then has it (SECURITY.md S-88)
 );
 `;

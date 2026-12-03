@@ -52,6 +52,8 @@ export interface RelayConfig {
   maxTitlesBodyBytes?: number;
   /** The most calls one pass may have running at once in this process; `IN_FLIGHT` when not given (SECURITY.md S-73). */
   maxInFlight?: number;
+  /** The longest a provider may take over one call, its caller gone or not; `LONGEST_MS` when not given (S-122). */
+  longestMs?: number;
   /** The clients for a model id (the default when undefined), or null when that model is not offered. */
   clients: (model: string | undefined) => TaskClients | null;
   embedder: () => Embedder;
@@ -79,6 +81,8 @@ const DEMO_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['continuation', '
 export const TITLES_BYTES = 24 * 1024;
 /** Calls one pass may have running at once in a process (S-73): above the sixteen a device runs at most. */
 export const IN_FLIGHT = 24;
+/** How long one call may run: longer than any answer takes, so that a provider that never ends does not hold a place for ever (S-122). */
+export const LONGEST_MS = 10 * 60_000;
 const SHARE_TASKS: ReadonlySet<RelayTask> = new Set<RelayTask>(['translation', 'chat', 'agent', 'embed']);
 
 export function createRelay(config: RelayConfig) {
@@ -141,6 +145,7 @@ export function createRelay(config: RelayConfig) {
   const holdOpen = (res: ServerResponse): (() => boolean) => {
     let beats = 0;
     const timer = setInterval(() => {
+      if (res.destroyed) return;
       if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.write(' ');
       beats++;
@@ -153,8 +158,11 @@ export function createRelay(config: RelayConfig) {
   };
 
   /** What a call used, as the provider counted it, kept for the plan's cost (`plans/cost.ts`) and the log: numbers only. */
-  /** What a call used: the provider's count of tokens, and whether the caller closed the connection while the provider was working (it is billed all the same). */
-  interface Used { usage?: ModelUsage; closed?: boolean }
+  /**
+   * What a call used: the provider's count of tokens, and whether it was asked and no count may come (the caller closed the connection, or the call ran past its time):
+   * it is billed all the same. `sentBytes`: how much of the request was run, where that is less than all of it.
+   */
+  interface Used { usage?: ModelUsage; closed?: boolean; sentBytes?: number }
   const usageFields = (u?: ModelUsage) => (u ? { tokens_in: u.inputTokens, tokens_out: u.outputTokens, ...(u.finish ? { finish: u.finish } : {}) } : {});
 
   /** Each runner answers whether the call succeeded, which is when it is charged to the plan. */
@@ -180,15 +188,27 @@ export function createRelay(config: RelayConfig) {
     const clients = config.clients(model);
     if (!clients) { reply(res, 400, 'that model is not offered'); return false; }
     const label = { task, model: model ?? 'default' };
-    const abort = new AbortController();
-    res.on('close', () => abort.abort());
+    // A caller that leaves does not stop the provider, which bills the whole answer: the call runs to its end, keeps its place and is charged what it cost (S-122).
+    let left = false;
+    res.on('close', () => { left = !res.writableFinished; });
+    const signal = AbortSignal.timeout(config.longestMs ?? LONGEST_MS);
     let history: BaseMessage[];
-    try { history = mapStoredMessagesToChatMessages(messages as never); } catch { reply(res, 400, 'not a request this service understands'); return false; }
+    // A task with a schema is asked in words alone: nothing else of a message reaches the model, so a receipt is for all that did (M-56).
+    const given = isProseTask(task) ? messages : messages.map(m => ({ type: m.type, data: { content: m.data.content } }));
+    try { history = mapStoredMessagesToChatMessages(given as never); } catch { reply(res, 400, 'not a request this service understands'); return false; }
+
+    /** The answer came and nobody was there to take it. */
+    const gone = (): false => {
+      used.closed = true;
+      log({ ...label, status: CLOSED, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
+      return false;
+    };
 
     try {
       if (!isProseTask(task)) {
         const done = holdOpen(res);
-        const result = await clients[task].invoke(history, { signal: abort.signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; }, ...(max_tokens ? { maxTokens: max_tokens } : {}) } }).finally(done);
+        const result = await clients[task].invoke(history, { signal, configurable: { onUsage: (u: ModelUsage) => { used.usage = u; }, ...(max_tokens ? { maxTokens: max_tokens } : {}) } }).finally(done);
+        if (left) return gone();
         const receipt = await receiptFor(task, req, subject, model, messages, result);
         answer(res, receipt ? { result, receipt } : { result });
         log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
@@ -198,8 +218,9 @@ export function createRelay(config: RelayConfig) {
       const bound = tools && tools.length > 0 && agent.bindTools ? agent.bindTools(tools) : agent;
       if (!stream) {
         const done = holdOpen(res);
-        const message = (await bound.invoke(history, { signal: abort.signal }).finally(done)) as AIMessage;
+        const message = (await bound.invoke(history, { signal }).finally(done)) as AIMessage;
         used.usage = usageOf(message) ?? undefined;
+        if (left) return gone();
         answer(res, { message: mapChatMessagesToStoredMessages([message])[0] });
         log({ ...label, status: 200, ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
         return true;
@@ -209,25 +230,27 @@ export function createRelay(config: RelayConfig) {
       let status = 200;
       let fromProvider: number | null = null;
       try {
-        for await (const chunk of await bound.stream(history, { signal: abort.signal })) {
+        for await (const chunk of await bound.stream(history, { signal })) {
           const reported = usageOf(chunk);
           if (reported) used.usage = reported;
+          if (left) continue;
           const line: StreamLine = { chunk: { content: chunk.content, tool_call_chunks: (chunk as { tool_call_chunks?: unknown[] }).tool_call_chunks, additional_kwargs: chunk.additional_kwargs, response_metadata: chunk.response_metadata, usage_metadata: (chunk as { usage_metadata?: unknown }).usage_metadata, id: chunk.id } };
           res.write(`${JSON.stringify(line)}\n`);
         }
       } catch (err) {
         const f = failure(err);
-        status = abort.signal.aborted ? CLOSED : f.status;
-        used.closed = abort.signal.aborted;
+        status = left ? CLOSED : f.status;
+        used.closed = left || signal.aborted;
         fromProvider = f.provider_status;
-        if (!abort.signal.aborted) res.write(`${JSON.stringify({ error: f.error, code: f.code } satisfies StreamLine)}\n`);
+        if (!left) res.write(`${JSON.stringify({ error: f.error, code: f.code } satisfies StreamLine)}\n`);
       }
+      if (left && status === 200) return gone();
       res.end();
       log({ ...label, status, ...(fromProvider !== null ? { provider_status: fromProvider } : {}), ...usageFields(used.usage), bytes_in: payload.length, ms: now() - started });
       return status === 200;
     } catch (err) {
       const f = failure(err);
-      used.closed = abort.signal.aborted;
+      used.closed = left || signal.aborted;
       // Headers already sent: a kept-alive call (its failure goes in the body, with the status it would have had) or a stream (which says it in its last line).
       // For an answer that did not parse, why it ended (a reply cut at its token cap is not made whole by asking again: a device does not) and
       // how long its longest piece of text is: a number, from which the device tells an answer that ran away from one that was only long.
@@ -235,12 +258,12 @@ export function createRelay(config: RelayConfig) {
       if (!res.headersSent) reply(res, f.status, f.error, f.code, why);
       else if (res.getHeader('content-type') === 'application/json') res.end(JSON.stringify({ error: f.error, code: f.code, status: f.status, ...why }));
       else res.end();
-      log({ ...label, status: abort.signal.aborted ? CLOSED : f.status, ...(f.code === 'incomplete' ? { code: f.code, finish: f.finish ?? null, ...(f.longest !== undefined ? { longest: f.longest } : {}), ...(max_tokens ? { max_tokens } : {}) } : {}), ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
+      log({ ...label, status: left ? CLOSED : f.status, ...(f.code === 'incomplete' ? { code: f.code, finish: f.finish ?? null, ...(f.longest !== undefined ? { longest: f.longest } : {}), ...(max_tokens ? { max_tokens } : {}) } : {}), ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
       return false;
     }
   }
 
-  async function runEmbed(res: ServerResponse, payload: Buffer, started: number): Promise<boolean> {
+  async function runEmbed(res: ServerResponse, payload: Buffer, started: number, used: Used): Promise<boolean> {
     const parsed = embedRequest.safeParse(safeJson(payload));
     if (!parsed.success) { reply(res, 400, 'not a request this service understands'); return false; }
     try {
@@ -253,6 +276,9 @@ export function createRelay(config: RelayConfig) {
       return true;
     } catch (err) {
       const f = failure(err);
+      // The texts that were run before one failed were billed (`embedding/adapters/vertex.ts`).
+      const ran = (err as { embeddedChars?: unknown }).embeddedChars;
+      if (typeof ran === 'number' && ran > 0) { used.closed = true; used.sentBytes = ran; }
       reply(res, f.status, f.error, f.code);
       log({ task: 'embed', model: 'embedder', status: f.status, ...(f.provider_status !== null ? { provider_status: f.provider_status } : {}), bytes_in: payload.length, ms: now() - started });
       return false;
@@ -330,16 +356,21 @@ export function createRelay(config: RelayConfig) {
     // it covers. Shapes are checked; none is logged.
     const asked = String(req.headers['x-spine-work'] ?? '');
     const pagesSaid = Number(req.headers['x-spine-pages']);
+    // A link's calls are its owner's to pay for: whose they are is read once, so that ending the link while they run does not lose it (S-124).
+    const owner = who.userId.startsWith('share:') ? ((await config.gate?.ownerOf?.(who.userId)) ?? null) : null;
     const call = {
+      owner,
       work: /^[A-Za-z0-9_-]{8,64}$/.test(asked) ? asked : null,
       pages: Number.isInteger(pagesSaid) && pagesSaid >= 1 && pagesSaid <= 1000 ? pagesSaid : null,
       reads: readsOf(String(req.headers['x-spine-reads'] ?? '')),
     };
     // With no daily count for an account that has a plan, what bounds a burst is how many of its calls may run at once: more than a device
     // runs (SPINE_LLM_CONCURRENCY is at most 16), checked before the plan is asked, so several in flight cannot each pass its check (S-73).
-    const running = inFlight.get(who.userId) ?? 0;
+    // The links of one owner share their places, apart from the owner's own, or fifty links would be fifty bursts.
+    const place = owner ? `shares:${owner}` : who.userId;
+    const running = inFlight.get(place) ?? 0;
     if (running >= (config.maxInFlight ?? IN_FLIGHT)) return refuse(429, 'too many calls at once', 'too_many_at_once');
-    inFlight.set(who.userId, running + 1);
+    inFlight.set(place, running + 1);
     try {
       const refusal = await config.gate?.admit(who.userId, relayTask, call);
       if (refusal) return refuse(refusal.status, refusal.error, refusal.code);
@@ -349,13 +380,13 @@ export function createRelay(config: RelayConfig) {
       // What was written back, for the estimate of what the call cost (the relay keeps no content, so a count of bytes is what it has).
       const wrote = req.socket.bytesWritten;
       const used: Used = {};
-      const ok = isEmbed ? await runEmbed(res, payload, started) : await runTask(task as LlmTask, req, res, payload, started, used, who.userId);
+      const ok = isEmbed ? await runEmbed(res, payload, started, used) : await runTask(task as LlmTask, req, res, payload, started, used, who.userId);
       // A call that succeeded is charged to the plan. One that failed after the provider counted it (an answer cut off or not in the form asked for), or that the caller
       // closed while the provider worked, cost the same and is charged what it cost, and nothing else: no page, question or translation (S-73).
-      if (ok || used.usage || used.closed) await config.gate?.settle(who.userId, relayTask, payload.length, { ...call, ...(ok ? {} : { failed: true }), outBytes: req.socket.bytesWritten - wrote, model: (config.modelUsed ?? (m => m))(modelOf(payload)), usage: used.usage ? { inputTokens: used.usage.inputTokens, outputTokens: used.usage.outputTokens } : undefined }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
+      if (ok || used.usage || used.closed) await config.gate?.settle(who.userId, relayTask, used.sentBytes ?? payload.length, { ...call, ...(ok ? {} : { failed: true }), outBytes: req.socket.bytesWritten - wrote, model: (config.modelUsed ?? (m => m))(modelOf(payload)), usage: used.usage ? { inputTokens: used.usage.inputTokens, outputTokens: used.usage.outputTokens } : undefined }).catch(() => log({ task: relayTask, note: 'the call could not be charged to the plan' }));
     } finally {
-      const left = (inFlight.get(who.userId) ?? 1) - 1;
-      if (left > 0) inFlight.set(who.userId, left); else inFlight.delete(who.userId);
+      const left = (inFlight.get(place) ?? 1) - 1;
+      if (left > 0) inFlight.set(place, left); else inFlight.delete(place);
     }
   };
 }

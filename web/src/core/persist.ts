@@ -29,6 +29,9 @@ export interface ObjectStore {
   remove(id: string, baseSeq: number): Promise<unknown>;
   /** Every object of the account whose sequence is above `since`. */
   list(since: number): Promise<{ objects: ObjectMeta[] }>;
+  /** Whether the vault gave a key for these records that was replaced since: nothing is sealed under it until the person says an earlier state is expected (SECURITY.md S-107). */
+  oldKey?(): boolean;
+  acceptKey?(): Promise<void>;
 }
 
 /** The records as this layer needs them: the change log and the file registry, for the one person this core holds. */
@@ -88,10 +91,18 @@ function bytesByTable(changes: Change[]): Record<string, number> {
  * Sequence numbers only rise, so a vault whose highest is lower than the mark is an earlier state: a restore from a backup, or a server
  * serving old objects and hiding newer ones. Best effort: where the browser keeps nothing there is no mark and no check.
  */
-export interface Freshness { get(): Promise<number>; set(seq: number): Promise<void> }
+export interface Freshness {
+  get(): Promise<number>; set(seq: number): Promise<void>;
+  /** When the records were last written, from inside them (`ChangeLog.newest`): a server numbers the objects as it likes, and cannot write this. */
+  newest(): Promise<string>; setNewest(stamp: string): Promise<void>;
+}
 
 /** What the mark remembered and what the vault now shows, when the vault is the older. */
 export interface OlderState { remembered: number; found: number }
+
+/** What a person deletes to be rid of it. What was read from an upload goes with the upload; rows of these tables go at no other time. */
+const DELETED_FOR_GOOD = new Set(['source_files', 'chat_conversations']);
+const deletesForGood = (changes: Change[]): boolean => changes.some(c => c.r === null && DELETED_FOR_GOOD.has(c.t));
 
 /** Tables whose changes from elsewhere are taken in without saying the records changed: nothing the person reads is in them. */
 const QUIET = new Set(['guide_marks']);
@@ -104,6 +115,8 @@ export class Persistence {
   private seen = 0;
   /** The mark as last read or written, and whether the vault showed less than it (until the person says that is expected). */
   private mark = 0;
+  private newest = '';
+  private foundNewest = '';
   older: OlderState | null = null;
   private busy: Promise<void> = Promise.resolve();
   /** Segments this device has applied or written and that no snapshot has folded yet, with their sequence numbers. */
@@ -112,6 +125,10 @@ export class Persistence {
   private openChanges = new Map<string, Change[]>();
   /** Every segment this device has applied or written, folded or not: a partial part made of them is not read again. */
   private applied = new Set<string>();
+  /** Segments and partial parts that say something was deleted: what was deleted is still in them, or in ones before them, until a new snapshot replaces them all (SECURITY.md S-130). */
+  private deleting = new Set<string>();
+  /** A snapshot written to forget something did not go through: it is left for the next start, not tried again at every save. */
+  private forgetLater = false;
   /** A load found enough loose segments that the first save folds them. */
   private tidy = false;
   private registry = new Map<string, { objectId: string; hash: string; size: number; seq: number }>();
@@ -168,6 +185,7 @@ export class Persistence {
       this.open.set(part.id, part.seq);
       this.openChanges.set(part.id, group);
       this.applied.add(part.id);
+      if (deletesForGood(group)) this.deleting.add(part.id);
       this.unsent.splice(0, group.length);
     }
   }
@@ -178,9 +196,17 @@ export class Persistence {
       const { plaintext } = await this.store.get(part.id, 'bundle');
       this.loaded.bytes += plaintext.length; this.loaded.objects++;
       if ((await this.hash(plaintext)) !== part.hash) throw new Error('a part of the snapshot is not what was saved');
-      for (const change of (JSON.parse(text(plaintext)) as { changes: Change[] }).changes) out.push(change);
+      const { changes } = JSON.parse(text(plaintext)) as { changes: Change[] };
+      // A whole snapshot names what was deleted too, and holds nothing of it.
+      if (part.of && deletesForGood(changes)) this.deleting.add(part.id);
+      for (const change of changes) out.push(change);
     }
     return out;
+  }
+
+  /** Whether the vault still holds the text of something deleted: a segment or a partial part says so. */
+  private holdsDeleted(): boolean {
+    return [...this.open.keys()].some(id => this.deleting.has(id)) || this.index.snapshot.some(p => p.of && [p.id, ...p.of].some(id => this.deleting.has(id)));
   }
 
   /**
@@ -207,11 +233,11 @@ export class Persistence {
     const snapshot = { ...this.loaded, ms: Math.round(performance.now() - t0) };
     this.loaded = { bytes: 0, objects: 0 };
     const listed = await this.store.list(0);
-    await this.checkFreshness(listed.objects.reduce((high, o) => Math.max(high, o.seq), 0));
     for (const change of await this.pullSegments(listed.objects)) collected.push(change);
     const segments = { ...this.loaded, ms: Math.round(performance.now() - t0) - snapshot.ms };
     const t1 = performance.now();
     await this.records.changes.apply(collected);
+    await this.checkFreshness(listed.objects.reduce((high, o) => Math.max(high, o.seq), 0), this.records.changes.newest());
     await this.refreshRegistry();
     // Where the time goes on a reload, for whoever is finding out why it is slow: counts and sizes, never the records.
     console.debug('[core] vault loaded', {
@@ -225,20 +251,24 @@ export class Persistence {
     return { empty: !got && collected.length === 0 };
   }
 
-  /** Compares the vault's highest sequence with the mark: lower is an earlier state, said to the person; otherwise the mark rises to it. */
-  private async checkFreshness(high: number): Promise<void> {
-    if (!this.freshness || this.older) return;
-    if (this.mark === 0) this.mark = await this.freshness.get().catch(() => 0);
-    if (high < this.mark) { this.older = { remembered: this.mark, found: high }; return; }
-    if (high > this.mark) { this.mark = high; await this.freshness.set(high).catch(() => undefined); }
+  /** Compares the vault's highest sequence, and when its records were last written, with the marks: lower is an earlier state, said to the person; otherwise the marks rise. */
+  private async checkFreshness(high: number, newest: string): Promise<void> {
+    if (this.older) return;
+    if (this.freshness && this.mark === 0) { this.mark = await this.freshness.get().catch(() => 0); this.newest = await this.freshness.newest().catch(() => ''); }
+    if (high < this.mark || newest < this.newest || this.store.oldKey?.()) { this.older = { remembered: this.mark, found: high }; this.foundNewest = newest; return; }
+    if (high > this.mark) { this.mark = high; await this.freshness?.set(high).catch(() => undefined); }
+    if (newest > this.newest) { this.newest = newest; await this.freshness?.setNewest(newest).catch(() => undefined); }
   }
 
   /** The person said the earlier state is expected (a restore): it becomes the mark, and the check goes on from there. */
   async acceptOlder(): Promise<void> {
-    if (!this.older || !this.freshness) return;
+    if (!this.older) return;
+    await this.store.acceptKey?.();
     this.mark = this.older.found;
+    this.newest = this.foundNewest;
     this.older = null;
-    await this.freshness.set(this.mark).catch(() => undefined);
+    await this.freshness?.set(this.mark).catch(() => undefined);
+    await this.freshness?.setNewest(this.newest).catch(() => undefined);
   }
 
   /** Segments of this profile that are not folded into the snapshot and not already held; their changes, opened. */
@@ -254,6 +284,7 @@ export class Persistence {
       this.open.set(meta.id, seq);
       this.openChanges.set(meta.id, changes);
       this.applied.add(meta.id);
+      if (deletesForGood(changes)) this.deleting.add(meta.id);
       for (const change of changes) out.push(change);
     }
     return out;
@@ -337,6 +368,11 @@ export class Persistence {
       await this.refreshRegistry();
       return;
     }
+    // Looked at before anything is sealed; the vault session refuses the write too.
+    if (this.store.oldKey?.()) {
+      if (!this.older) { this.older = { remembered: this.mark, found: this.seen }; this.foundNewest = this.newest; }
+      throw new Error('the key of these records is one that was replaced');
+    }
     const obsolete: Array<{ id: string; seq: number }> = [];
 
     const { written, removed } = memory.changes();
@@ -356,6 +392,7 @@ export class Persistence {
       if (had) { obsolete.push({ id: had.objectId, seq: had.seq }); await this.records.files.remove(this.records.userId, path); }
     }
 
+    const deletions = this.deleting.size;
     await this.sendChanges();
 
     await this.pull();
@@ -366,9 +403,16 @@ export class Persistence {
     memory.settle({ written: [...unchanged, ...written.filter(path => SCRATCH.test(path))], removed });
 
     const threshold = this.tidy ? TIDY_AFTER : COMPACT_AFTER;
-    if (this.open.size >= threshold) {
+    // A new snapshot costs as much as the records are large, so it waits for a save that brings no deletion of its own: several in a row cost one.
+    const forget = !this.older && !this.forgetLater && this.deleting.size === deletions && this.holdsDeleted();
+    if (forget || this.open.size >= threshold) {
       this.tidy = false;
-      await this.compact(false, threshold).catch(err => { if ((err as Error)?.name !== 'ConflictError') throw err; });
+      await this.compact(forget, threshold).catch(err => {
+        if ((err as Error)?.name === 'ConflictError') return;
+        if (!forget) throw err;
+        this.forgetLater = true;
+        console.warn('what was deleted is still in the vault until the next start:', (err as Error)?.message);
+      });
     }
 
     // Only now is nothing pointing at the old objects. A failure here leaves garbage, not a broken vault.
@@ -395,13 +439,14 @@ export class Persistence {
       }
     }
     for (const change of await this.pullSegments(objects)) incoming.push(change);
-    await this.checkFreshness(this.seen);
     if (incoming.length > 0) {
       // A change is applied outside any transaction; if a request is in the middle of one, the next save tries again.
       const n = await this.records.changes.apply(incoming);
       // What the guide marked (a tip shown, the first steps put away) changes nothing on screen: it is taken in without telling the person (T-95).
       if (n > 0 && incoming.some(c => !QUIET.has(c.t))) this.onChanged?.();
     }
+    // What was written here is in the vault by now, so it counts; what a reader's device wrote stays on it and does not.
+    await this.checkFreshness(this.seen, this.readOnly ? this.newest : this.records.changes.newest());
   }
 
   /**

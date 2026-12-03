@@ -5,7 +5,7 @@ import type { DigitalSigner } from './signatures-parse.js';
  * a signature counts when the bytes it covers still match it. That alone is a check of integrity, not of who holds the
  * certificate, so a name is a label from the file (SECURITY.md S-23). Given trust anchors (certificates the operator
  * names), a signer is also marked `verified` when the certificates in the file chain up to one of them: every link
- * signed by the next, every certificate in date at the time of signing, every issuer a CA. Revocation is read only from the lists inside
+ * signed by the next, every certificate in date at the time of signing, every issuer a CA, and the signature covering the file to its end. Revocation is read only from the lists inside
  * the signature (a CRL it carries), never looked up (that would tell a third party whose certificate was used): a certificate a signed
  * list shows as revoked before the signing makes the signer not verified; with no usable list the answer is `unknown`. OCSP responses and
  * PAdES document security stores are not read. Pure: bytes in,
@@ -357,7 +357,9 @@ export async function readSigners(pdf: Uint8Array, trustAnchors: Uint8Array[] = 
       signed.set(pdf.subarray(a, a + b));
       signed.set(pdf.subarray(c, c + d), b);
       const signer = await check(cms.subarray(0, read(cms, 0).end), signed, dictionaryTime(latin, match.index ?? 0), anchors);
-      if (signer) out.push(signer);
+      // A later revision can give every page other words and leave what was signed as it was: the signature still holds, for another document than the one shown (SECURITY.md S-129).
+      const whole = !latin.slice(c + d).replace(/[\0\s]+/g, '');
+      if (signer) out.push(whole ? signer : { ...signer, verified: false });
     } catch { /* a signature this cannot read is not counted */ }
   }
   // The same person signing twice is one signer, verified if any of their signatures is.

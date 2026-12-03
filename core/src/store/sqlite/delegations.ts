@@ -50,6 +50,9 @@ export function delegationRepository(db: Database): DelegationRepository {
     const live = (db.prepare("SELECT id FROM vault_objects WHERE user_id = ? AND profile_id = ? AND deleted = 0 AND kind <> 'profile'").all(from, profileId) as Array<{ id: string }>).map(r => r.id).sort();
     const named = u.objects.map(o => o.id).sort();
     if (live.length !== named.length || live.some((id, i) => id !== named[i])) return null;
+    // A file of the same id in the taker's vault would be written over before the rows could refuse it (S-112).
+    const taken = new Set((db.prepare('SELECT id FROM vault_objects WHERE user_id = ?').all(delegateId) as Array<{ id: string }>).map(r => r.id));
+    if (taken.has(profileId) || live.some(id => taken.has(id))) return null;
     const others = (db.prepare("SELECT id FROM delegations WHERE owner_user_id = ? AND profile_id = ? AND id <> ? AND state IN ('active', 'paused')").all(from, profileId, grantId) as Array<{ id: string }>).map(r => r.id).sort();
     const given = u.grants.map(x => x.id).sort();
     if (others.length !== given.length || others.some((id, i) => id !== given[i])) return null;
@@ -109,6 +112,7 @@ export function delegationRepository(db: Database): DelegationRepository {
     async setPin(ownerId, id, pin) { return setPin.run(pin, new Date().toISOString(), owner(ownerId), id).changes === 1; },
     async getFor(actingUserId, id) { const r = grantFor.get(id, owner(actingUserId), owner(actingUserId)) as Record<string, unknown> | undefined; return r ? asGrant(r) : null; },
     async ownedBy(ownerId) { return (owned.all(owner(ownerId)) as Array<Record<string, unknown>>).map(r => ({ ...asGrant(r), delegate_email: r.delegate_email as string, delegate_public_key: (r.delegate_public_key as string | null) ?? null })); },
+    async everLetIn(ownerId) { return (db.prepare('SELECT DISTINCT profile_id FROM delegations WHERE owner_user_id = ?').all(owner(ownerId)) as Array<{ profile_id: string }>).map(r => r.profile_id); },
     async madeTo(delegateId) {
       return (madeTo.all(owner(delegateId)) as Array<Record<string, unknown>>).map(r => {
         const g = asGrant(r);

@@ -55,7 +55,7 @@ import type {
  *     here.
  *  7. `cookieSessions.*` — the cookie session's state, found by the digest of the cookie's random id before there is an acting
  *     user (it is what says who that is), and holding no record.
- *  8. `billing.findBySubscription`/`findByCustomer`/`recordEvent`/`pruneEvents`/`foundingHeld`/`subscriptions` (the operator's list of what accounts pay for) and the invoice queue (`queueInvoice`, `invoicesDue`, `invoice`, `updateInvoice`) — the payment provider's side (SECURITY.md **M-45**):
+ *  8. `billing.findBySubscription`/`findByCustomer`/`recordEvent`/`pruneEvents`/`foundingHeld`/`subscriptions` (the operator's list of what accounts pay for) and the invoice queue (`queueInvoice`, `invoicesDue`, `invoice`, `updateInvoice`, `claimInvoice`, `partsReversed`) — the payment provider's side (SECURITY.md **M-45**):
  *     a webhook names the provider's own ids, which the server recorded when it first heard of them, and the count of founding prices is of
  *     all accounts. Nothing here answers more than a plan.
  *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
@@ -249,6 +249,8 @@ export interface NewUserToken {
   tokenHash: string;
   createdAt: string;
   expiresAt: string;
+  /** The sign-up this link confirms (JSON, the server's own), where it is not the one the account was made with. */
+  signup?: string | null;
 }
 
 export interface UserRepository {
@@ -282,10 +284,13 @@ export interface UserRepository {
    * same token cannot both succeed.
    */
   consumeToken(tokenHash: string, kind: UserTokenKind, now: string): Promise<string | null>;
-  /** Spends every unspent token of a kind, so a newer one replaces older ones. */
   /** Who a token is for if it is still good, without spending it (a reset page fetches the recovery-wrapped key first). */
   peekToken(tokenHash: string, kind: UserTokenKind, now: string): Promise<string | null>;
-  invalidateTokens(userId: string, kind: UserTokenKind): Promise<void>;
+  /** Spends the unspent tokens of a kind, so a newer one replaces older ones: those of one sign-up (null: the account's own), or, with none named, all of them, and forgets the sign-ups that waited. */
+  invalidateTokens(userId: string, kind: UserTokenKind, signup?: string | null): Promise<void>;
+  /** The sign-up a link is for, and those that wait for an address to be confirmed. */
+  signupOf(tokenHash: string): Promise<string | null>;
+  signups(userId: string): Promise<string[]>;
   /** The user's passkeys, oldest first. The public keys are for the server; a client gets only the name and dates. */
   listPasskeys(userId: string): Promise<PasskeyRecord[]>;
   /** The passkey with this credential id, whoever's it is: sign-in finds the account from it, so it has no acting user. */
@@ -296,6 +301,8 @@ export interface UserRepository {
   touchPasskey(credentialId: string, counter: number, at: string): Promise<void>;
   renamePasskey(userId: string, id: string, name: string): Promise<boolean>;
   removePasskey(userId: string, id: string): Promise<boolean>;
+  /** Every passkey of the account, and the sealed account keys with them: a reset by link. */
+  removePasskeys(userId: string): Promise<void>;
   /** Stores (or with null removes) the sealed account key a passkey opens the vault with. False if the passkey is not this user's. */
   setPasskeyWrappedKey(userId: string, id: string, wrapped: string | null): Promise<boolean>;
   /** Records consent to process health data and acceptance of the terms, each with the version of the text shown. */
@@ -919,6 +926,8 @@ export interface ChangeLog {
   busy(): Promise<boolean>;
   /** Whether writes were made that no `drain` has taken yet: what a device that must not lose them (it holds the only copy) asks before it lets go. */
   pending(): Promise<boolean>;
+  /** The latest time any row held was written, deletions included ('' for none). Written inside the records, so only rises as long as nothing is taken away. */
+  newest(): string;
   /**
    * Brings other devices' changes in: a row changes only if the change is newer than what is held for it (a deletion is a change too).
    * Drain first: it refuses while unsent local changes wait. Returns how many rows it changed.
@@ -1130,12 +1139,17 @@ export interface SupportRepository {
   ofUser(userId: string): Promise<SupportRequestRecord[]>;
   get(userId: string, id: string): Promise<SupportRequestRecord | null>;
   messages(userId: string, id: string): Promise<SupportMessageRecord[]>;
-  /** The person writes: the request waits for an answer again, a closed one opens. Null if there is no such request. */
+  /** The person writes: the request waits for an answer again, a closed one opens. Null if there is no such request, or for letting someone read the records in a closed one. */
   addFromPerson(userId: string, id: string, kind: SupportKind, body: string, at: string): Promise<number | null>;
   seen(userId: string, id: string, at: string): Promise<void>;
   /** Removes a request, its messages and its keys; what it was, or null. */
   remove(userId: string, id: string): Promise<SupportRequestRecord | null>;
-  setAccess(userId: string, id: string, access: string | null): Promise<void>;
+  /** Records the share opened to the one who answers, in place of any before it (`before`, for the caller to end). Null if there is no such request or it is closed. */
+  openAccess(userId: string, id: string, access: string): Promise<{ before: string | null } | null>;
+  /** Forgets that share once it is ended, unless another took its place. */
+  clearAccess(userId: string, id: string, access: string): Promise<void>;
+  /** The operator's side: every request with records opened to someone who answers. */
+  withAccess(): Promise<SupportRequestRecord[]>;
   /** The desk: one request, any account's. */
   request(id: string): Promise<SupportRequestRecord | null>;
   /** The desk: requests by state, the oldest waiting first, the latest answered first. */
@@ -1181,7 +1195,7 @@ export interface BillingRepository {
   /** The kept documents made from `from` up to but not including `to` (ISO times), oldest first: for the month's summary, which keeps the ones whose own date is in the month. */
   invoiceDocumentsMadeBetween(from: string, to: string): Promise<Array<{ ref: string; document: string }>>;
   /** A buyer's request to withdraw from a purchase: one open at a time for an account (false if there is one). */
-  requestWithdrawal(id: string, userId: string, at: string): Promise<boolean>;
+  requestWithdrawal(id: string, userId: string, at: string, subscriptionId?: string | null): Promise<boolean>;
   /** The requests in a state (every state if null), newest first. */
   withdrawals(state: WithdrawalState | null, limit: number, offset?: number): Promise<WithdrawalRecord[]>;
   withdrawalCount(state: WithdrawalState | null): Promise<number>;
@@ -1203,6 +1217,10 @@ export interface BillingRepository {
   /** What the invoices made in a calendar year count for in the EU consumer threshold (minor units of EUR). */
   euSalesMinor(year: number): Promise<number>;
   updateInvoice(ref: string, patch: InvoicePatch, at: string): Promise<void>;
+  /** Takes an invoice for one pass until `until`, if it still waits as it was read (`seen`, its `next_attempt_at`): false where another pass has taken it. */
+  claimInvoice(ref: string, seen: string, until: string, at: string): Promise<boolean>;
+  /** What the stornos of parts of a payment reverse in all, in minor units of its currency. */
+  partsReversed(ref: string): Promise<number>;
 
   /**
    * What the operator's own e-Factura link keeps (`packages/anaf/`): the sealed authorisation ANAF gave (only the operator's, never an account's), the numbered
@@ -1307,6 +1325,8 @@ export interface WithdrawalRecord {
   refunded_minor: number | null;
   /** The operator's reason, for a request it declined. */
   note: string | null;
+  /** The subscription it withdraws from, so it is paid back though the account is deleted or has another since; null on a request from before this was kept. */
+  subscription_id: string | null;
 }
 
 export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor'>>;
@@ -1379,6 +1399,8 @@ export interface DelegationRepository {
   getFor(actingUserId: string, id: string): Promise<DelegationRecord | null>;
   /** Grants of the owner's profiles, with the delegate's address and public key (to seal a replaced profile key to them). */
   ownedBy(ownerId: string): Promise<Array<DelegationRecord & { delegate_email: string; delegate_public_key: string | null }>>;
+  /** The owner's profiles someone was ever let in to, whatever became of it. */
+  everLetIn(ownerId: string): Promise<string[]>;
   /**
    * Grants made to this account that are active or paused, with the owner's address; for the person themselves (`self`), also who else is let
    * in and the owner's public key, which a promotion seals the new key to (null otherwise).
@@ -1398,7 +1420,7 @@ export interface DelegationRepository {
    * and runs once the step is known to be possible and before anything changes (it copies the sealed files across), so its failure changes
    * nothing. Not subject to the plan's limits on people or size: nothing is refused because of what a plan holds. Null if it is not possible
    * (the grant is not the caller's, active and `self`; the objects named are not exactly the profile's live ones; the grants are not exactly the
-   * others held); `no_vault` if the new owner has none.
+   * others held; the new owner's vault has, or had, an object of one of the ids, whose file would be written over); `no_vault` if the new owner has none.
    */
   promote(
     delegateId: string, grantId: string,
@@ -1540,7 +1562,10 @@ export interface ShareLinkRepository {
   findFor(userId: string, id: string): Promise<ShareLinkSummary | null>;
   /** The key the link's sealed copy was made with (kept in the owner's own records), or null. */
   keyFor(userId: string, linkId: string): Promise<string | null>;
-  setKey(userId: string, linkId: string, key: string): Promise<void>;
+  /** `madeUnder`: the mark of the key the records have now (`ShareHost.recordsMark`). */
+  setKey(userId: string, linkId: string, key: string, madeUnder?: string | null): Promise<void>;
+  /** The mark the link's key was made under, or null where it is not known. */
+  keyMadeUnder(userId: string, linkId: string): Promise<string | null>;
   /** A keyed hash of the copy last sent for the link, or null if none was. */
   copyDigest(userId: string, linkId: string): Promise<string | null>;
   setCopyDigest(userId: string, linkId: string, digest: string): Promise<void>;
@@ -2045,9 +2070,11 @@ export interface NewVaultObject {
   wrappedKey: string;
   /** The `seq` the writer last saw for this object, 0 for a new one. A different current value is a conflict. */
   baseSeq: number;
+  /** The profile's sealed key as it was when the writer took its own from it: a different current one answers `key_replaced` (SECURITY.md S-111). */
+  profileWrapped?: string;
 }
 
-export type VaultPut = { seq: number } | 'conflict' | 'no_vault' | 'quota';
+export type VaultPut = { seq: number } | 'conflict' | 'no_vault' | 'quota' | 'key_replaced';
 
 export interface VaultRepository {
   getKeys(userId: string): Promise<VaultKeysRecord | null>;
@@ -2062,14 +2089,16 @@ export interface VaultRepository {
   put(userId: string, object: NewVaultObject, now: string, maxBytes: number): Promise<VaultPut>;
   /** A tombstone, so another device learns of the deletion; false if there is no such live object or `baseSeq` is stale. */
   remove(userId: string, id: string, baseSeq: number, now: string): Promise<{ seq: number } | false>;
+  /** Puts an object's row back as it was before the write numbered `seq`, whose bytes could not be stored, under a new number so devices look again. False if it changed since. */
+  restore(userId: string, before: VaultObjectMeta, seq: number, now: string): Promise<boolean>;
   usage(userId: string): Promise<{ objects: number; bytes: number }>;
   /**
    * The owner's: a profile's key was replaced. Every live object of the profile gets its data key sealed under the new profile key, and the
    * profile object its new wrapped key and size, in one step; the sequence advances for each, so other devices see them. `before` runs once the
    * objects named are known to be exactly the profile's live ones and before anything is changed (the new profile record is stored there), so a
-   * failure of it changes nothing. Null if an object is missing, not the profile's, or left out.
+   * failure of it changes nothing. `grants` are the people still let in, each with the new key sealed to them, in the same step. Null if an object is missing, not the profile's, or left out.
    */
-  rotateProfile(userId: string, profileId: string, update: { profileWrapped: string; profileSize: number; objects: Array<{ id: string; wrappedKey: string }> }, now: string, before: () => Promise<void>): Promise<{ seq: number } | null>;
+  rotateProfile(userId: string, profileId: string, update: { profileWrapped: string; profileSize: number; objects: Array<{ id: string; wrappedKey: string }>; grants: Array<{ id: string; wrappedKey: string }> }, now: string, before: () => Promise<void>): Promise<{ seq: number } | null>;
   /** Removes the vault and every object row; the ids, so the caller can delete the files. */
   erase(userId: string): Promise<string[]>;
 }
@@ -2123,7 +2152,7 @@ export interface SharedOpen {
 export interface SharedRepository {
   /** Public: by the id in the link. Revoked and expired ones are returned as they are; the caller decides. */
   get(id: string): Promise<SharedBundle | null>;
-  /** The owner's: makes the row, or replaces its metadata when the same owner publishes again; 'taken' if the id is someone else's. */
+  /** The owner's: makes the row, or replaces its metadata when the same owner publishes again; 'taken' if the id is someone else's or is of the other kind (a share never becomes a card, which has no end), 'revoked' for one that ended, however long ago. */
   put(userId: string, bundle: { id: string; expiresAt: string; requireApproval: boolean; size: number; blobs: number; blobBytes: number; kind?: 'share' | 'card'; passCheck?: string | null; profileId?: string | null }, now: string): Promise<'ok' | 'taken' | 'revoked' | 'too_many_cards'>;
   /** The owner says the card is still right (or sends it again): the year for the yearly reminder starts over. False if it is not theirs, not a card, or off. */
   touchCard(userId: string, id: string, now: string): Promise<boolean>;
@@ -2148,6 +2177,8 @@ export interface SharedRepository {
   revoke(userId: string, id: string, now: string): Promise<boolean>;
   /** Ends every live share this account made of one person's records, when its access to them ends; answers their ids, whose files go. */
   revokeOf(userId: string, profileId: string, now: string): Promise<string[]>;
+  /** When someone's access to a person ends, the emergency cards they published of that person become the owner's: the printed code goes on working, and is the owner's to replace or turn off (S-85). */
+  handBackCards(userId: string, profileId: string, ownerId: string): Promise<void>;
   /** Live shares (not the emergency card) and the bytes they hold, for the owner's limits. */
   usage(userId: string, now: string): Promise<{ bundles: number; bytes: number }>;
   /** Bundles that have ended (past their end, or revoked) and still have files: their wrapped keys are forgotten and their sizes zeroed, and the ids come back so the caller deletes the files. */
@@ -2160,12 +2191,13 @@ export interface SharedRepository {
   /** Public: a browser asks. Null when too many wait already, or the browser asked before (then `getRequest` has the answer). */
   createRequest(bundleId: string, request: { id: string; visitorKey: string; note: string | null; country: string | null; requestedAt: string }, maxWaiting: number): Promise<SharedRequest | 'waiting' | 'known'>;
   getRequest(bundleId: string, id: string): Promise<SharedRequest | null>;
-  /** The owner's: requests their device has not collected. */
-  pendingRequests(userId: string): Promise<SharedRequest[]>;
+  /** The owner's: requests their device has not collected; with `profileId`, those of that person's links (and of links that name no person). */
+  pendingRequests(userId: string, profileId?: string): Promise<SharedRequest[]>;
   ackRequests(userId: string, ids: string[]): Promise<void>;
+  /** Answers one that waits, or one approved before: again, with the key of a copy made under a new one, or to withdraw it. One denied stays so. */
   decide(userId: string, id: string, status: 'approved' | 'denied', wrappedKey: string | null, now: string): Promise<boolean>;
 
   logOpen(bundleId: string, at: string, country: string | null, documentId: string | null, countView: boolean): Promise<void>;
-  pendingOpens(userId: string, limit: number): Promise<SharedOpen[]>;
+  pendingOpens(userId: string, limit: number, profileId?: string): Promise<SharedOpen[]>;
   ackOpens(userId: string, ids: number[]): Promise<void>;
 }

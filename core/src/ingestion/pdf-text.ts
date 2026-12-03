@@ -20,6 +20,8 @@ const DESCENT = 0.2;
 const SAME_LINE_GAP = 1.5;
 /** A line closer than this many line heights below the last belongs to its paragraph. */
 const SAME_PARAGRAPH_GAP = 0.6;
+/** A run or a line is compared with the latest of those still within reach, at most twice this many: comparing it with all of them let a small file stop the app for hours (SECURITY.md S-128). */
+const WITHIN_REACH = 200;
 
 export async function parseDocument(filePath: string): Promise<ParseResponse> {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -55,6 +57,8 @@ export async function parseDocument(filePath: string): Promise<ParseResponse> {
         }),
       );
       page.cleanup();
+      // PDF.js runs in this same thread: what else is asked of the app is answered between pages.
+      await new Promise(resolve => setTimeout(resolve, 0));
       // Like the sidecar, leave a page with nothing on it out.
       if (elements.length) {
         pages.push({ page_number: n, elements, extraction_source: 'native_text', image_width: view.width, image_height: view.height });
@@ -85,32 +89,35 @@ export function printedText(s: string): string {
 function lines(runs: Run[]): Block[] {
   const sorted = [...runs].sort((a, b) => a.top - b.top || a.x0 - b.x0);
   const rows: Run[][] = [];
+  // Runs come from the top down, so a row this one is too far below is too far above every later one.
+  const ended = (r: Run[], run: Run) => { const last = r[r.length - 1]; return run.top - last.top >= (last.bottom - last.top) * 0.5; };
+  let open: Run[][] = [];
   for (const run of sorted) {
-    const row = rows.find(r => {
+    if (open.length > 2 * WITHIN_REACH) open = open.filter(r => !ended(r, run)).slice(-WITHIN_REACH);
+    const row = open.find(r => {
       const last = r[r.length - 1];
       const height = last.bottom - last.top;
       return Math.abs(run.top - last.top) < height * 0.5 && run.x0 - last.x1 < height * SAME_LINE_GAP && run.x0 >= last.x0;
     });
     if (row) row.push(run);
-    else rows.push([run]);
+    else { const started = [run]; rows.push(started); open.push(started); }
   }
   return rows.map(row => ({
-    text: printedText(row.reduce((s, r, i) => (i === 0 ? r.str : s + (r.x0 - row[i - 1].x1 > 1 && !/\s$/.test(s) && !/^\s/.test(r.str) ? ' ' : '') + r.str), '')),
-    box: {
-      x0: Math.min(...row.map(r => r.x0)),
-      y0: Math.min(...row.map(r => r.top)),
-      x1: Math.max(...row.map(r => r.x1)),
-      y1: Math.max(...row.map(r => r.bottom)),
-    },
+    text: printedText(row.reduce((s, r, i) => (i === 0 ? r.str : s + (r.x0 - row[i - 1].x1 > 1 && !/\s$/.test(row[i - 1].str.slice(-1)) && !/^\s/.test(r.str) ? ' ' : '') + r.str), '')),
+    box: row.reduce((b, r) => ({ x0: Math.min(b.x0, r.x0), y0: Math.min(b.y0, r.top), x1: Math.max(b.x1, r.x1), y1: Math.max(b.y1, r.bottom) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }),
   }));
 }
 
 function paragraphs(runs: Run[]): Block[] {
   const out: Block[] = [];
-  for (const line of lines(runs)) {
+  const all = lines(runs);
+  const reach = all.reduce((most, l) => Math.max(most, l.box.y1 - l.box.y0), 0) * SAME_PARAGRAPH_GAP;
+  let near: Block[] = [];
+  for (const line of all) {
     const height = line.box.y1 - line.box.y0;
+    if (near.length > 2 * WITHIN_REACH) near = near.filter(p => line.box.y0 - p.box.y1 < reach).slice(-WITHIN_REACH);
     // Columns interleave line by line, so look back for the paragraph this line continues.
-    const open = [...out].reverse().find(
+    const open = [...near].reverse().find(
       p =>
         line.box.y0 >= p.box.y0 &&
         line.box.y0 - p.box.y1 < height * SAME_PARAGRAPH_GAP &&
@@ -126,7 +133,9 @@ function paragraphs(runs: Run[]): Block[] {
         y1: Math.max(open.box.y1, line.box.y1),
       };
     } else {
-      out.push({ text: line.text, box: { ...line.box } });
+      const started = { text: line.text, box: { ...line.box } };
+      out.push(started);
+      near.push(started);
     }
   }
   return out;

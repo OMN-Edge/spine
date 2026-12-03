@@ -13,7 +13,7 @@ import type { UnlockedKeys } from './keys.js';
  *                   to another request or make a person's message look like support's
  *
  * The server holds sealed bytes, who wrote and when. What it can do and this cannot stop: give a person its own public key in place of the support
- * key (the key's code under the conversation and on /trust is what a person can compare), and make up a request as a person (the desk cannot tell
+ * key (the key's code under the conversation, and on the desk of whoever answers, is what they can compare), and make up a request as a person (the desk cannot tell
  * one a server wrote, since the support key's public half is public); it cannot read or change what was said.
  */
 export interface SupportKeyPair { id: string; publicKey: Uint8Array; privateKey: Uint8Array }
@@ -74,9 +74,12 @@ export async function receiveSupportKey(unlocked: UnlockedKeys, keyId: string, p
   } catch { return null; }
 }
 
+/** A public key this device holds, as text: what a code is made from and what is told to another device, never the server's copy of it (SECURITY.md S-117). */
+export const keyText = async (publicKey: Uint8Array): Promise<string> => toB64(await sodium(), publicKey);
+
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 /**
- * Eight characters made from a public key, read aloud or compared on two screens: the support key's (under every conversation and on /trust), and a
+ * Eight characters made from a public key, read aloud or compared on two screens: the support key's (under a conversation, and on the desk), and a
  * person's account key when the key is given to them (both screens show the code of the key the receiver holds). Like a share visitor's code (S-40).
  */
 export async function keyCode(publicKey: string, what: 'support' | 'person'): Promise<string> {

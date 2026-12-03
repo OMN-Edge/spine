@@ -38,7 +38,7 @@ import Family from './pages/Family';
 import { pendingInvite } from './invite';
 import { usePageLimit } from './billing';
 import { pendingSeatInvite } from './seat';
-import { markSelf, personLabel, readingOnly, selfQuestion, useProfiles, useWaitingGuest } from './profiles';
+import { markSelf, personLabel, readingOnly, selfQuestion, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
 import ForDoctors from './pages/ForDoctors';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
@@ -118,6 +118,7 @@ function Layout({ children }: { children: React.ReactNode }) {
   }, [demo, people]);
   // Someone let in waits for this account to compare codes: every page says so until it is done (T-94).
   const waitingGuest = useWaitingGuest(!demo && !!people);
+  useDueKeys(!demo && !!people);
   // Signed in from an invitation's link: the invitation is the first thing shown, not empty records of one's own (T-94).
   useEffect(() => {
     if (!demo && people && pendingInvite() && location.pathname === '/') navigate('/profiles#invitations', { replace: true });

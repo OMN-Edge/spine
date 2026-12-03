@@ -107,8 +107,14 @@ export const createVertexEmbedder: EmbedderFactory = (config: EmbedderConfig) =>
     async embed(texts, kind) {
       const out: Float32Array[] = new Array(texts.length);
       let next = 0;
-      const worker = async () => { for (let i = next++; i < texts.length; i = next++) out[i] = await one(texts[i], kind); };
-      await Promise.all(Array.from({ length: Math.min(PARALLEL, texts.length) }, worker));
+      let ran = 0;
+      // One text that fails ends the batch: no other is started, and the error says how much was run, which was billed (`relay/relay.ts`).
+      const worker = async () => {
+        try { for (let i = next++; i < texts.length; i = next++) { out[i] = await one(texts[i], kind); ran += texts[i].length; } } catch (err) { next = texts.length; throw err; }
+      };
+      const ended = await Promise.allSettled(Array.from({ length: Math.min(PARALLEL, texts.length) }, worker));
+      const failed = ended.find(e => e.status === 'rejected');
+      if (failed) throw Object.assign(failed.reason as Error, { embeddedChars: ran });
       return out;
     },
   };

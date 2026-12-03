@@ -65,6 +65,17 @@ export async function noteInviteePurchase(store: AccountsStore, buyerId: string,
 }
 
 /**
+ * The day an invited account's purchase is past the days it may be withdrawn in: those of the plan it has now, where it bought another since the first. Null while it has no
+ * plan, or has asked to withdraw and has not been paid back yet (SECURITY.md S-136).
+ */
+async function standsFrom(store: AccountsStore, buyerId: string, boughtAt: string, now: Date): Promise<Date | null> {
+  const [sub, withdrawing] = await Promise.all([store.billing.get(buyerId), store.billing.openWithdrawalOf(buyerId)]);
+  if (withdrawing || !subscriptionEntitles(sub, now)) return null;
+  const from = sub?.started_at && sub.started_at > boughtAt ? sub.started_at : boughtAt;
+  return new Date(Date.parse(from) + REWARD_AFTER_DAYS * 86_400_000);
+}
+
+/**
  * The hourly work: each invited account whose purchase is past the withdrawal window. Its inviter is rewarded if it still has the plan it bought (one withdrawn, or
  * ended, rewards nobody); either way the row is gone. A link nobody bought by in ninety days is forgotten here too, on the hour and not when the next invited account
  * happens to be made: the privacy notice says it is deleted then. Answers how many were rewarded.
@@ -73,8 +84,12 @@ export async function rewardDue(store: AccountsStore, now: Date = new Date()): P
   await store.invitations.sweep(daysBefore(now, LINK_DAYS));
   let rewarded = 0;
   for (const buyerId of await store.invitations.due(daysBefore(now, REWARD_AFTER_DAYS))) {
-    if (subscriptionEntitles(await store.billing.get(buyerId), now)) { if (await rewardInviter(store, buyerId, now)) rewarded++; }
-    else await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));
+    // Being withdrawn from: it waits for that to be done, and then has no plan.
+    if (await store.billing.openWithdrawalOf(buyerId)) continue;
+    // The purchase noted is past its days already; what is left to see is whether the plan it has now is.
+    const from = await standsFrom(store, buyerId, new Date(0).toISOString(), now);
+    if (!from) await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));
+    else if (from <= now && (await rewardInviter(store, buyerId, now))) rewarded++;
   }
   return rewarded;
 }
@@ -91,9 +106,10 @@ export async function rewardsOnTheWay(store: AccountsStore, inviterId: string, n
   const standing: string[] = [];
   for (const { buyerId, boughtAt } of waiting) {
     if (standing.length >= room) break;
-    if (subscriptionEntitles(await store.billing.get(buyerId), now)) standing.push(new Date(new Date(boughtAt).getTime() + REWARD_AFTER_DAYS * 86_400_000).toISOString());
+    const from = await standsFrom(store, buyerId, boughtAt, now);
+    if (from) standing.push(from.toISOString());
   }
-  return standing;
+  return standing.sort();
 }
 
 /** Rewards the account's inviter now, once, and forgets the link. Answers whether it rewarded. A fifth reward is the last. */

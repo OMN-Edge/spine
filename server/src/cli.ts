@@ -3,6 +3,7 @@ import { formatReport, usageReport } from './usage-report.js';
 import { pathToFileURL } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
+import { subscriptionOpen } from 'spine-core/billing/plans.js';
 import { RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
 import { claimWelcome } from './lifecycle.js';
@@ -213,6 +214,13 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
             'Deleting removes them, the keys that open them and its sealed share links, and cannot be undone. ' +
             'Run again with --yes to do it.',
         );
+        return 1;
+      }
+
+      // As for an owner deleting it: a subscription that renews would go on charging a person who has no account to cancel it from.
+      const sub = await store.billing.get(user.id);
+      if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
+        io.err(`${email} has a paid plan that renews (${sub.subscription_id}): cancel it at the payment provider first`);
         return 1;
       }
 

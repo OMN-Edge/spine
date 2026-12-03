@@ -29,7 +29,9 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
   await hashingReady();
   const id = encodeURIComponent(shareId);
 
-  const bundle = await fetch(`/api/shared/${id}/bundle`);
+  // What only the key makes: the server sends nothing of a link to a browser that has only its address (S-91).
+  const check = await sharePassCheck(key, shareId);
+  const bundle = await fetch(`/api/shared/${id}/bundle`, { headers: { 'x-spine-check': check } });
   if (!bundle.ok) {
     // A link past the plan's limit (the free plan's) says so; one past a fair-use ceiling is only said to be unavailable, with no reason and no time.
     const { code } = (await bundle.json().catch(() => ({}))) as { code?: string };
@@ -51,6 +53,7 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
     if (!name) throw Object.assign(new Error('not a file of this share'), { code: 'ENOENT' });
     const xhr = new XMLHttpRequest();
     xhr.open('GET', `/api/shared/${id}/blob/${name}`, false);
+    xhr.setRequestHeader('x-spine-check', check);
     xhr.responseType = 'arraybuffer';
     xhr.send();
     if (xhr.status !== 200) throw Object.assign(new Error(`could not read a page of the share (${xhr.status})`), { code: 'EIO' });
@@ -58,7 +61,6 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
   });
 
   // Model calls (translating, a question) go through the relay with a pass for this share alone.
-  const check = await sharePassCheck(key, shareId);
   useTokenUrl(`/api/shared/${id}/relay-token`, 'POST', { check });
   const config = (await (await fetch(`/api/shared/${id}/config`)).json().catch(() => ({ env: {} }))) as { env: Record<string, string> };
   Object.assign(deviceSettings, config.env);

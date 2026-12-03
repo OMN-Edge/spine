@@ -224,6 +224,22 @@ describe('withdrawing from a purchase', () => {
     expect((await store().billing.withdrawal(id))!.state).toBe('requested');
   });
 
+  it('is paid back, for the subscription it was asked for, though the account has been deleted since (S-137)', async () => {
+    const b = await buyer('wd-gone', 2);
+    expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} })).statusCode).toBe(200);
+    await store().billing.put({ ...(await store().billing.get(b.id))!, cancel_scheduled: true });
+    expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie: b.cookie }, payload: { confirm: b.email } })).statusCode).toBe(200);
+    const calls = stripe({
+      '/v1/invoices?': { json: { data: [{ id: 'in_g' }] } }, '/v1/invoice_payments': { json: { data: [{ payment: { payment_intent: 'pi_g' } }] } },
+      '/v1/subscriptions/sub_wd-gone': { json: { id: 'sub_wd-gone', status: 'canceled' } }, '/v1/refunds': { json: { id: 're_g', amount: 499, currency: 'eur' } },
+    });
+    const id = (await store().billing.openWithdrawalOf(b.id))!.id;
+    const admin = await loginAs(app, ADMIN, TEST_PASSWORD);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/withdrawals', headers: { cookie: admin }, payload: { id, action: 'refund' } })).json()).toMatchObject({ refunded: 4.99 });
+    expect(calls.some(c => c.method === 'DELETE' && c.url.includes('sub_wd-gone'))).toBe(true);
+    expect(await store().billing.withdrawal(id)).toMatchObject({ state: 'refunded', subscription_id: 'sub_wd-gone' });
+  });
+
   it('charges a failing payment again when the buyer asks, says the day the plan stops, and refuses when nothing is owed', async () => {
     const b = await buyer('retry', 40);
     expect((await app.inject({ method: 'POST', url: '/api/billing/retry', headers: { cookie: b.cookie }, payload: {} })).json()).toMatchObject({ code: 'nothing_owed' });
@@ -236,6 +252,10 @@ describe('withdrawing from a purchase', () => {
     const res = await app.inject({ method: 'POST', url: '/api/billing/retry', headers: { cookie: b.cookie }, payload: {} });
     expect(res.json()).toEqual({ status: 'paid' });
     expect(calls.map(c => c.method)).toEqual(['GET', 'POST']);
+    // Past the grace, with Stripe still trying: no plan, said as a paused one, and no second plan is sold beside the one that may yet be charged (S-133).
+    await store().billing.put({ ...sub, status: 'past_due', current_period_end: new Date(Date.now() - 8 * 86_400_000).toISOString() });
+    expect((await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json()).toMatchObject({ paused: true, subscription: null });
+    expect((await app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: b.cookie }, payload: { plan: 'premium', interval: 'year' } })).json().code).toBe('payment_owed');
     // Paused by Stripe after its last retry: the plan gives nothing, the view says it is paused, and the payment can still be made from here.
     await store().billing.put({ ...sub, status: 'paused', current_period_end: end });
     const paused = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json();

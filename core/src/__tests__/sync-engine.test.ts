@@ -52,6 +52,28 @@ describe('the clock', () => {
     expect(clock.stamp(5) > '00000000009999.00007.bbbbbbbb').toBe(true);
   });
 
+  it.each(['99999999999999.99999.ffffffff', '99999999999999.99999.zzzzzzzz.zzzz', 'zzzz'])('lets the owner correct and delete a row written at %s, which no time comes after (S-106)', async h => {
+    const [a, b] = [device('a'), device('b')];
+    a.rows.set('documents', { id: 'd1', title: 'right' });
+    await exchange(a, b);
+    const planted: Change = { t: 'documents', k: { id: 'd1' }, r: { id: 'd1', title: 'false' }, h };
+    await a.log.apply([planted]);
+    await b.log.apply([planted]);
+    tick += 1000;
+    a.rows.set('documents', { id: 'd1', title: 'corrected' });
+    const correction = await a.log.drain();
+    await b.log.apply(correction);
+    expect(b.rows.get('documents', { id: 'd1' })).toMatchObject({ title: 'corrected' });
+    a.rows.del('documents', { id: 'd1' });
+    const deletion = await a.log.drain();
+    const later = device('c'); // the next start: everything again, in any order
+    await later.log.apply([...deletion, planted, ...correction]);
+    expect(later.rows.get('documents', { id: 'd1' }) ?? null).toBeNull();
+    // and the clock did not go with it: what is written next is stamped at its own time
+    a.rows.set('documents', { id: 'd2', title: 'next' });
+    expect((await a.log.drain())[0]!.h.startsWith(String(tick).padStart(14, '0'))).toBe(true);
+  });
+
   it('ignores a stamp it cannot read', () => {
     const clock = new HybridClock('aaaaaaaa');
     clock.observe('garbage');

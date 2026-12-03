@@ -3,9 +3,9 @@ import { BYTES_PER_PAGE, linkKey, meterKey, TASK_FEATURE, type Count, type Entit
 import { standingOf, type Standing } from './seat.js';
 import { fairUseOf, syncFairUse, type FairUse } from './fair-use.js';
 import { windowMonths } from './window.js';
-import { FAMILY_OF, INSTANCE, costKey, euroKey, helpEuroKey, instanceCostKey, microEuros, poolCostKey, tokenKey } from './cost.js';
+import { FAMILY_OF, INSTANCE, costKey, euroKey, helpEuroKey, instanceCostKey, microEuros, poolCostKey, readersEuroKey, tokenKey } from './cost.js';
 import { watchAccount } from './watch.js';
-import { countersOf, type Counter } from './counters.js';
+import { countersOf, withinLimit, type Counter } from './counters.js';
 import { euroCeiling } from './ceiling.js';
 import { monthKey, totalKey } from './totals.js';
 import { topupLeft, useTopup } from './addons.js';
@@ -16,6 +16,8 @@ export const FAIR_USE_MESSAGE = 'This account has reached its fair-use limit, co
 export interface Refusal { status: number; error: string; code: 'plan_required' | 'allowance_used' | 'fair_use' | 'help_rests' | 'desk_rests' | 'not_support' }
 /** What is said when help's own hidden ceiling is met: it rests until the month turns; the device words it (never a number). */
 export const HELP_RESTS_MESSAGE = 'the assistant’s help rests until next month';
+
+const TRIAL_USED: Refusal = { status: 402, error: 'the trial’s total for this is used up', code: 'allowance_used' };
 
 export interface RelayCall {
   /** The random id the device gives every call of one piece of work (a chat question, a document's translation), so it is counted once. */
@@ -28,6 +30,8 @@ export interface RelayCall {
   model?: string | null;
   /** What the provider counted for the call, in tokens. */
   usage?: { inputTokens: number; outputTokens: number };
+  /** For a share's pass: the account whose link it is, read before the call ran (`ownerOf`). */
+  owner?: string | null;
   /** The call failed after the provider worked on it (an answer cut off, one not in the form asked for, a connection the caller closed): it is charged what it cost, and counts no page, question or translation. */
   failed?: boolean;
   /**
@@ -52,7 +56,8 @@ export interface RelayCall {
  *
  * On a plan with seats a call is counted twice, in the plan's pool (under the account that pays) and in the account's own meter, and refused when
  * either is used up: the pool is what the plan has, the account's own is the cap that keeps one account from adding all of it (SECURITY.md **M-52**).
- * A share's translation is the owner's translation; a share's other calls are bounded by the share's own daily count.
+ * What the readers of an account's links cost is held to a monthly ceiling of its own, the plan's base in euros, over all its links: a reader cannot use up what the owner
+ * reads with, and an owner's own links are no way around their ceiling (SECURITY.md **S-124**). Only the trial's total of translated pages counts a reader's, as it says.
  *
  * A call is checked before and charged after: one that succeeded adds to the plan's counts and its cost; one that failed after the provider worked on it adds only
  * its cost, to the ceiling in euros, since the provider billed it (S-73). Several in flight at once can each pass the check and overshoot an allowance by a few calls,
@@ -61,6 +66,8 @@ export interface RelayCall {
 export interface RelayGate {
   admit(subject: string, task: RelayTask, call?: RelayCall): Promise<Refusal | null>;
   settle(subject: string, task: RelayTask, requestBytes: number, call?: RelayCall): Promise<void>;
+  /** The account whose link a share's pass is for; null when there is no such link, or it was ended. */
+  ownerOf?(subject: string): Promise<string | null>;
 }
 
 /** What a call adds to the pages a person sees: pages read, said by the device or guessed from the size; a page of a scan is one. */
@@ -76,12 +83,16 @@ const yearKeys = (what: 'messages' | 'translated' | 'egress', standing: Standing
   windowMonths(standing.subscription, now).map(month => (what === 'egress' ? linkKey('egress', new Date(`${month}-15T00:00:00Z`), standing.seat !== 'none') : meterKey(what, standing.entitlements, new Date(`${month}-15T00:00:00Z`), !!standing.entitlements.memberCap)));
 
 export function createRelayGate(store: () => AccountsStore, now: () => Date = () => new Date()): RelayGate {
-  // A share's recipient has no account; the plan that counts is its owner's, for the features only (the share's own daily count bounds the cost).
-  const ownerOf = async (subject: string): Promise<{ userId: string; share: boolean } | null> => {
+  // A share's recipient has no account; the plan that counts is its owner's, for the features and the readers' own ceiling.
+  const linkOwner = async (subject: string): Promise<string | null> => {
+    const bundle = await store().shared.get(subject.slice('share:'.length));
+    return bundle && !bundle.revokedAt ? bundle.userId : null;
+  };
+  const ownerOf = async (subject: string, call: RelayCall): Promise<{ userId: string; share: boolean } | null> => {
     if (subject.startsWith('demo:')) return null;
     if (subject.startsWith('share:')) {
-      const bundle = await store().shared.get(subject.slice('share:'.length));
-      return bundle ? { userId: bundle.userId, share: true } : null;
+      const userId = call.owner ?? (await linkOwner(subject));
+      return userId ? { userId, share: true } : null;
     }
     return { userId: subject, share: false };
   };
@@ -89,8 +100,11 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
   /** The key a piece of work is remembered under: its id and the hour, so an id a dishonest device reuses is counted again each hour rather than never (the cost ceilings bound what is left). */
   const workKey = (work: string): string => `w:${work}:${now().toISOString().slice(0, 13)}`;
   const hasRoom = async (c: Counter): Promise<boolean> => (await store().usage.aiUsed(c.user, c.key)) < c.limit;
-  const add = async (e: Entitlements, meter: Meter, userId: string, holder: string, amount: number) => {
-    for (const c of await countersOf(store(), e, meter, userId, holder, now())) await store().usage.aiAdd(c.user, c.key, amount);
+  /** Adds to a meter's counts, and answers how much of it was within each one's limit (the account's first, the pool's second). */
+  const add = async (e: Entitlements, meter: Meter, userId: string, holder: string, amount: number): Promise<number[]> => {
+    const within: number[] = [];
+    for (const c of await countersOf(store(), e, meter, userId, holder, now())) within.push(withinLimit(c.limit, await store().usage.aiAdd(c.user, c.key, amount), amount));
+    return within;
   };
   const used = { status: 402, error: 'the plan’s AI processing is used up', code: 'allowance_used' } as const;
   const fairUseRefusal = { status: 402, error: FAIR_USE_MESSAGE, code: 'fair_use' } as const;
@@ -122,8 +136,9 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
   const countOf = (task: RelayTask): Count | null => (task === 'extraction' || task === 'page' ? 'pages' : task === 'translation' ? 'translated' : task === 'chat' || task === 'agent' ? 'messages' : null);
 
   const decide = async (subject: string, task: RelayTask, call: RelayCall = {}): Promise<Refusal | null> => {
-    const who = await ownerOf(subject);
-    if (!who) return null;
+    const who = await ownerOf(subject, call);
+    // A link that is gone runs nothing more, though its pass has a minute or two left.
+    if (!who) return subject.startsWith('share:') ? { status: 402, error: 'this link has no plan here', code: 'plan_required' } : null;
     const standing = await standingOf(store(), who.userId, now());
     // An account this store does not hold is refused, never admitted: a relay that reads a database of its own (compose.yaml's, before it is given the server's)
     // would otherwise run every call with no plan, allowance or ceiling (SECURITY.md S-64).
@@ -149,8 +164,14 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       return spent >= fair.monthly.helpEuros * 1e6 ? { status: 402, error: HELP_RESTS_MESSAGE, code: 'help_rests' } : null;
     }
     if (feature && !e[feature]) return { status: 402, error: 'this is not part of the account’s plan', code: 'plan_required' };
-    // A share's pass is the owner's translation, and nothing else of the owner's plan.
-    if (who.share && task !== 'translation') return null;
+    // A share's pass draws on the readers' ceiling, and of the owner's plan only on a trial's total of translated pages.
+    if (who.share) {
+      const spent = await store().usage.aiUsed(e.memberCap ? standing.holder : who.userId, readersEuroKey(now().toISOString().slice(0, 7)));
+      if (spent >= fair.monthly.baseEuros * 1e6) return fairUseRefusal;
+      const begun = !!call.work && (await store().usage.seen(who.userId, workKey(call.work)));
+      const total = task === 'translation' && !begun ? await roomIn(e, 'translated', who.userId, standing.holder) : null;
+      return total && e.plan === 'trial' ? TRIAL_USED : total;
+    }
     // The ceiling on what the account's AI use may cost this month: refused only past what no use of an archive reaches.
     const monthly = await euroRoom(standing, fair, who.userId);
     if (monthly) return monthly;
@@ -169,7 +190,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
         // Where the plan gives a total (the trial's questions and translated pages), it is a limit the person sees counted, and the one that stops first.
         const total = await roomIn(e, count, who.userId, standing.holder);
         // The trial's totals do not start again next month: the words say which total, and that a plan or a Founding place lifts it.
-        if (total) return e.plan === 'trial' ? { status: 402, error: 'the trial’s total for this is used up', code: 'allowance_used' } : total;
+        if (total) return e.plan === 'trial' ? TRIAL_USED : total;
         const pooled = !!e.memberCap;
         const holder = pooled ? standing.holder : who.userId;
         const sum = await store().usage.aiUsedMany(holder, yearKeys(count === 'messages' ? 'messages' : 'translated', standing, now()));
@@ -186,6 +207,8 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
   };
 
   return {
+    ownerOf: linkOwner,
+
     async admit(subject, task, call = {}) {
       const refusal = await decide(subject, task, call);
       if (refusal) await hit(refusal, task);
@@ -194,14 +217,13 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
 
 
     async settle(subject, task, requestBytes, call = {}) {
-      const who = await ownerOf(subject);
+      const who = await ownerOf(subject, call);
       if (!who) return;
-      if (who.share && task !== 'translation') return;
       const standing = await standingOf(store(), who.userId, now());
       if (!standing) return;
       const e = standing.entitlements;
       await syncFairUse(store());
-      const count = call.failed ? null : countOf(task);
+      const count = call.failed || (who.share && task !== 'translation') ? null : countOf(task);
       if (count === 'pages') {
         // The pages this call adds: those of its upload not charged before (a file started over, or a scan whose page was read as an image and is now read as text, adds none), else counted by size.
         let read = 0;
@@ -211,20 +233,22 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
           const monthUsed = !!(await roomIn(e, 'pages', who.userId, standing.holder));
           const imported = monthUsed && (await importRoom(e, who.userId, standing.holder));
           const topup = monthUsed && !imported && (await topupLeft(store(), who.userId)) > 0;
-          if (topup) await useTopup(store(), who.userId, read);
-          else await add(e, imported ? 'import' : 'pages', who.userId, standing.holder, read);
+          const within = topup ? [await useTopup(store(), who.userId, read)] : await add(e, imported ? 'import' : 'pages', who.userId, standing.holder, read);
           await store().usage.aiAdd(who.userId, totalKey('pages'), read);
-          // Whatever paid for them, the pages read this month are allowed this month: the ceiling in euros counts them (`plans/ceiling.ts`).
+          // Whatever paid for them, the pages read this month are allowed this month: the ceiling in euros counts them (`plans/ceiling.ts`). Only those that were there to
+          // read, whatever number the device names, or naming more would raise the ceiling (SECURITY.md S-123).
           const month = now().toISOString().slice(0, 7);
-          await store().usage.aiAdd(who.userId, monthKey('pages', month), read);
-          if (e.memberCap) await store().usage.aiAdd(standing.holder, monthKey('pages', month, true), read);
+          await store().usage.aiAdd(who.userId, monthKey('pages', month), within[0]!);
+          if (e.memberCap) await store().usage.aiAdd(standing.holder, monthKey('pages', month, true), within[1] ?? within[0]!);
         }
       } else if (count === 'translated' || count === 'messages') {
         // Counted once for a piece of work however many calls it takes: the first call of an id counts, the others do not; no id, every call.
         const first = !call.work || (await store().usage.see(who.userId, workKey(call.work), now().toISOString()));
         if (first) {
-          const n = count === 'messages' ? 1 : pagesOf(task, call, requestBytes);
-          await add(e, count, who.userId, standing.holder, n);
+          // A reader's browser is not the owner's: it can name fewer pages than its request could hold, never more.
+          const n = count === 'messages' ? 1 : who.share ? Math.min(pagesOf(task, call, requestBytes), pagesOf(task, {}, requestBytes)) : pagesOf(task, call, requestBytes);
+          // A reader's translation is in a trial's total, as the trial says, and not in the hidden yearly count of the owner's own.
+          if (!who.share || Number.isFinite(e.allowance[count])) await add(e, count, who.userId, standing.holder, n);
           await store().usage.aiAdd(who.userId, totalKey(count), n);
           await store().usage.aiAdd(who.userId, monthKey(count, now().toISOString().slice(0, 7)), n);
         }
@@ -242,10 +266,11 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
         return;
       }
       await store().usage.aiAdd(who.userId, costKey(family, month), micro);
-      await store().usage.aiAdd(who.userId, euroKey(month), micro);
       await store().usage.aiAdd(who.userId, tokenKey(family, month), tokens);
+      if (who.share) await store().usage.aiAdd(e.memberCap ? standing.holder : who.userId, readersEuroKey(month), micro);
+      else await store().usage.aiAdd(who.userId, euroKey(month), micro);
       // A plan with seats is held to what the household has cost, as it is to the pages.
-      if (e.memberCap) await store().usage.aiAdd(standing.holder, poolCostKey(month), micro);
+      if (e.memberCap && !who.share) await store().usage.aiAdd(standing.holder, poolCostKey(month), micro);
       // And in one count for the instance: what the monthly ceiling on sign-ups reads (`SPINE_AI_CEILING_EUR`, routes/accounts.ts), without adding up every account.
       await store().usage.aiAdd(INSTANCE, instanceCostKey(month), micro);
       void watchAccount(store(), who.userId, standing, now()).catch(() => undefined);

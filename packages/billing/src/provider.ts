@@ -66,10 +66,12 @@ export type ProviderEvent =
     }
   /** A payment was refunded: the references (`saleRef`s) it may be queued under, and whether the whole of it was. */
   | {
-    kind: 'refund'; id: string; at: string | null; saleRefs: string[]; full: boolean; refundedMinor: number; currency: string;
+    kind: 'refund'; id: string; at: string | null; /** The account the purchase named, where it was a checkout. */ userId?: string | null; saleRefs: string[]; full: boolean; refundedMinor: number; currency: string;
     /** What was paid, and each refund made of it so far (the provider's id and the amount), where the provider says: a refund of part of it is reversed by itself. */
     paidMinor?: number; refunds?: Array<{ id: string; minor: number }>;
   }
+  /** A buyer disputes a payment with their bank: the references the operator finds it by at the provider. It changes no plan. */
+  | { kind: 'dispute'; id: string; at: string | null; disputeId: string; chargeId: string | null }
   /** Anything else the provider tells of. It is acknowledged and recorded, and changes nothing. */
   | { kind: 'ignored'; id: string };
 

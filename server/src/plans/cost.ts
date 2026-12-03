@@ -51,5 +51,8 @@ export const instanceCostKey = (month: string): string => `${month}:cost:all`;
  */
 export const euroKey = (month: string): string => `${month}:eur`;
 
+/** What the readers of an account's share links cost in a month (the household's, under the account that pays, on a plan with seats): held to a ceiling of its own, never to the one the owner's reading draws on (S-124). */
+export const readersEuroKey = (month: string): string => `${month}:eur:readers`;
+
 /** The plan's pool of the month's cost, under the account that pays: what a plan with seats is held to for the household. */
 export const poolCostKey = (month: string): string => `pool:${month}:cost:all`;

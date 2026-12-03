@@ -11,6 +11,7 @@ import { getStore } from 'spine-core/store/index.js';
 import { ZipReader } from 'spine-core/archive/zip-read.js';
 import { documentFingerprint, manifestSchema, type Manifest } from 'spine-core/archive/manifest.js';
 import { getJobStatus } from 'spine-core/ingestion/jobs.js';
+import { getReadingJob } from 'spine-core/ingestion/read-upload.js';
 import { pairKey } from 'spine-core/matching/index.js';
 import { exportArchive } from 'spine-core/archive/export.js';
 
@@ -241,6 +242,55 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect(first.image_width).toBeGreaterThan(first.image_height); // an upright page, turned
     expect(second.rotation).toBe(0);
     expect(second.image_width).toBeLessThan(second.image_height);
+  });
+
+  it('checks on the file what an export says of a signature, and joins no test the person already has (S-129, S-131)', async () => {
+    const d = await archive(OWNER_ID, ' unsigned');
+    const { manifest, reader } = await unzip((await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload);
+    const entry = manifest.files[0].path; const data = await reader.readBuffer(entry, 50_000_000); reader.close();
+    manifest.files[0].documents[0].doctors[0].source = 'verified_signature';
+    manifest.test_aliases = [{ alias: 'potassium', canonical: 'sodium' }, { alias: 'hemoglobin', canonical: 'sodium' }];
+    const store = getStore();
+    const zipped = (kind: 'document' | 'archive', bytes = data) => zipOf([{ name: 'manifest.json', data: Buffer.from(JSON.stringify({ ...manifest, kind })) }, { name: entry, data: bytes }]);
+
+    const one = await createTestUser('given-a-document@spine.test');
+    const oneCookie = await loginAs(app, one.email, one.password);
+    const made = ((await upload(oneCookie, 'a.zip', await zipped('document'))).json() as Array<Record<string, any>>).find(r => r.restored)!;
+    await untilDone(one.id, made.id);
+    const [doc] = await store.documents.listFor(one.id, { limit: 10, offset: 0 });
+    expect((await store.doctors.forDocument(one.id, doc.id)).map(x => !!x.signature_verified)).toEqual([false]);
+    expect((await store.doctors.linkInfo(one.id, doc.id)).map(l => l.source)).toEqual(['signature']);
+    expect(await store.measurements.aliases(one.id)).toEqual([]); // a single document joins nothing
+
+    // The archive kind, given to someone who now has hemoglobin: only the join of two tests they do not have is taken.
+    await upload(oneCookie, 'b.zip', await zipped('archive'));
+    expect(await store.measurements.aliases(one.id)).toEqual([{ alias: 'potassium', canonical: 'sodium' }]);
+  });
+
+  it('carries that a document waits to be read again, and nothing of a page set aside in a document handed over (S-45)', async () => {
+    const d = await archive(OWNER_ID, ' aside');
+    const store = getStore();
+    await store.pages.setHidden(OWNER_ID, d.pageIds[1], true); // the page the diagnosis is on
+    await store.documents.update(OWNER_ID, d.a, { needs_reading: true });
+    const { manifest, reader } = await unzip((await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload);
+    reader.close();
+    const [handed] = manifest.files[0].documents;
+    expect(handed).toMatchObject({ title: null, ai_summary: null, tags: [], doctors: [], fields: [], needs_reading: true, user_notes: 'My note' });
+    expect(handed.measurements.map(m => m.canonical)).toEqual(['hemoglobin']);
+    expect(manifest.people).toEqual([]);
+
+    const made = await exportArchive(OWNER_ID);
+    if (made === 'empty') throw new Error('nothing to export');
+    const chunks: Buffer[] = [];
+    for await (const chunk of made.stream) chunks.push(chunk as Buffer);
+    const person = await createTestUser('set-aside@spine.test');
+    const results = (await upload(await loginAs(app, person.email, person.password), 'all.zip', Buffer.concat(chunks))).json() as Array<Record<string, any>>;
+    for (const r of results.filter(x => x.restored)) await untilDone(person.id, r.id);
+    const back = await store.documents.listFor(person.id, { limit: 1000, offset: 0, includeHidden: true });
+    expect(back.filter(x => x.needs_reading).map(x => x.ai_summary)).toEqual(['Blood tests']); // kept, and held out of shares until it is read again
+    // It is read after the restore, not at the next start: with no title it would be out of sight until then. Nothing else is read.
+    const waiting = back.find(x => x.needs_reading)!.source_file_id;
+    expect(results.filter(r => r.restored && getReadingJob(r.id)).map(r => r.id)).toEqual([waiting]);
   });
 
   it('recognises a document that is already there by its words, though its file is a new, smaller one', async () => {

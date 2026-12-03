@@ -322,6 +322,39 @@ describe('what the device keeps in the vault', () => {
     for (let i = 0; i < 5; i++) expect(await c.db.documents.findFor(USER, `d${i}`)).not.toBeNull();
   });
 
+  it('leaves nothing of a deleted upload in the vault, for one new snapshot however many were deleted (S-130)', async () => {
+    const { store, objects, log } = fakeVault();
+    const holding = (text: string) => [...objects.values()].filter(o => new TextDecoder().decode(o.data).includes(text)).length;
+    const d = await device(store);
+    await d.p.load();
+    for (const id of ['d1', 'd2', 'd3']) { await addDoc(d.db, id, `gone-${id}`); await d.p.save(); }
+    await addDoc(d.db, 'd4', 'kept'); await d.p.save();
+    log.puts.length = 0;
+    for (const id of ['d1', 'd2', 'd3']) { await d.db.sourceFiles.delete(USER, `s-${id}`); await d.p.save(); }
+    expect(log.puts).not.toContain('bundle'); // not one for each
+    await d.p.save();
+    expect(holding('gone-')).toBe(0);
+    expect(log.puts.filter(k => k === 'library')).toHaveLength(1);
+    log.puts.length = 0;
+    await d.p.save(); await addDoc(d.db, 'd5', 'later'); await d.p.save();
+    expect(log.puts).toEqual(['log']); // and no more after it
+    const other = await device(store);
+    await other.p.load();
+    expect((await other.db.documents.findFor(USER, 'd4'))?.ai_summary).toBe('kept');
+    expect(await other.db.documents.findFor(USER, 'd1')).toBeNull();
+  });
+
+  it('forgets what was deleted just before the page closed, at the next start (S-130)', async () => {
+    const { store, objects } = fakeVault();
+    const d = await device(store);
+    await d.p.load();
+    await addDoc(d.db, 'd1', 'gone-d1'); await d.p.save();
+    await d.db.sourceFiles.delete(USER, 's-d1'); await d.p.save();
+    const next = await device(store);
+    await next.p.load(); await next.p.save();
+    expect([...objects.values()].some(o => new TextDecoder().decode(o.data).includes('gone-d1'))).toBe(false);
+  });
+
   it('writes a new snapshot of everything once enough partial parts have gathered', async () => {
     const { store, objects } = fakeVault();
     const a = await device(store);
@@ -457,7 +490,7 @@ describe('what the device keeps in the vault', () => {
 /** SECURITY.md S-43: a device remembers how far the vault had got, so an earlier state is said, not shown as if it were the latest. */
 describe('noticing an earlier state of the vault', () => {
   beforeEach(() => { memory.clear(); n = 0; });
-  const mark = () => { let seq = 0; const port: Freshness & { value(): number } = { get: async () => seq, set: async v => { seq = v; }, value: () => seq }; return port; };
+  const mark = () => { let seq = 0; let at = ''; const port: Freshness & { value(): number } = { get: async () => seq, set: async v => { seq = v; }, newest: async () => at, setNewest: async v => { at = v; }, value: () => seq }; return port; };
 
   async function twoSaves(store: ObjectStore, freshness: Freshness) {
     const a = await device(store, freshness);
@@ -501,6 +534,51 @@ describe('noticing an earlier state of the vault', () => {
     const d = await device(store, kept);
     await d.p.load();
     expect(d.p.older).toBeNull();
+  });
+
+  it('says it too when the server gives the earlier state higher numbers (S-107)', async () => {
+    const { store, objects } = fakeVault();
+    const kept = mark();
+    await twoSaves(store, kept);
+    const newest = [...objects.entries()].sort((x, y) => y[1].seq - x[1].seq)[0]!;
+    objects.delete(newest[0]);
+    for (const o of objects.values()) o.seq += 1000;
+
+    const b = await device(store, kept);
+    await b.p.load();
+    expect(b.p.older).not.toBeNull();
+    await b.p.acceptOlder();
+    const c = await device(store, kept);
+    await c.p.load();
+    expect(c.p.older).toBeNull();
+  });
+
+  it('says nothing after the segments were folded and the records written again by another device', async () => {
+    const { store } = fakeVault();
+    const kept = mark();
+    const a = await device(store, kept);
+    await a.p.load();
+    for (let i = 0; i < 45; i++) { await addDoc(a.db, `d${i}`, `doc ${i}`); if (i % 7 === 3) await a.db.documents.delete(USER, `d${i}`); await a.p.save(); }
+    const other = await device(store);
+    await other.p.load();
+    await (other.p as unknown as { compact(force: boolean): Promise<void> }).compact(true);
+    const again = await device(store, kept);
+    await again.p.load();
+    expect(again.p.older).toBeNull();
+  });
+
+  it('seals nothing under a key that was replaced, says so, and goes on once the person says it is expected (S-107)', async () => {
+    const { store, objects } = fakeVault();
+    let old = true;
+    const a = await device({ ...store, oldKey: () => old, acceptKey: async () => { old = false; } });
+    await a.p.load();
+    expect(a.p.older).not.toBeNull();
+    await addDoc(a.db, 'd1', 'a new medicine');
+    await expect(a.p.save()).rejects.toThrow('replaced');
+    expect(objects.size).toBe(0);
+    await a.p.acceptOlder();
+    await a.p.save();
+    expect(objects.size).toBe(1);
   });
 
   it('says nothing where the browser keeps no mark', async () => {

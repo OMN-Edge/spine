@@ -30,6 +30,9 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
         const live = (await many<{ id: string }>(run, "SELECT id FROM vault_objects WHERE user_id = $1 AND profile_id = $2 AND deleted = 0 AND kind <> 'profile'", [from, profileId])).map(r => r.id).sort();
         const named = update.objects.map(o => o.id).sort();
         if (live.length !== named.length || live.some((x, i) => x !== named[i])) return null;
+        // A file of the same id in the taker's vault would be written over before the rows could refuse it (S-112).
+        const taken = new Set((await many<{ id: string }>(run, 'SELECT id FROM vault_objects WHERE user_id = $1', [id])).map(r => r.id));
+        if (taken.has(profileId) || live.some(x => taken.has(x))) return null;
         const others = (await many<{ id: string }>(run, "SELECT id FROM delegations WHERE owner_user_id = $1 AND profile_id = $2 AND id <> $3 AND state IN ('active', 'paused')", [from, profileId, grantId])).map(r => r.id).sort();
         const given = update.grants.map(x => x.id).sort();
         if (others.length !== given.length || others.some((x, i) => x !== given[i])) return null;
@@ -100,6 +103,9 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
     async ownedBy(ownerId) {
       return (await many(q, `SELECT ${prefixed('d')}, u.email AS delegate_email, k.public_key AS delegate_public_key FROM delegations d JOIN users u ON u.id = d.delegate_user_id LEFT JOIN vault_keys k ON k.user_id = d.delegate_user_id WHERE d.owner_user_id = $1 AND d.state NOT IN ('revoked', 'promoted') ORDER BY d.created_at`, [owner(ownerId)]))
         .map(r => ({ ...asGrant(r), delegate_email: r.delegate_email as string, delegate_public_key: (r.delegate_public_key as string | null) ?? null }));
+    },
+    async everLetIn(ownerId) {
+      return (await many<{ profile_id: string }>(q, 'SELECT DISTINCT profile_id FROM delegations WHERE owner_user_id = $1', [owner(ownerId)])).map(r => r.profile_id);
     },
     async madeTo(delegateId) {
       const rows = await many(q, `SELECT ${prefixed('d')}, u.email AS owner_email, k.public_key AS owner_public_key FROM delegations d JOIN users u ON u.id = d.owner_user_id LEFT JOIN vault_keys k ON k.user_id = d.owner_user_id WHERE d.delegate_user_id = $1 AND d.state IN ('active', 'paused') ORDER BY d.created_at`, [owner(delegateId)]);

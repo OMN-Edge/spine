@@ -64,6 +64,6 @@ export interface Issuer {
    * the refund's own key (one credit note each) and what it paid back, tax included; the credit note then reverses that much of the invoice's lines and no more.
    */
   reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: RefundPart): Promise<IssuedInvoice | null>;
-  /** `code` 0 is ANAF still deciding (asked again later), 1 accepted, 2 refused, -1 nothing to send. */
+  /** `code` 0 is ANAF still deciding (asked again later), 1 accepted, 2 refused, 3 sent with no answer (ANAF may have it: never sent again by itself), -1 nothing to send. */
   sendToAnaf(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>): Promise<{ sent: boolean; code: number; text: string }>;
 }

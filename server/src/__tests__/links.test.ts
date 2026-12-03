@@ -35,7 +35,7 @@ describe('the views and bytes of share links', () => {
     });
     expect(res.statusCode).toBe(201);
   };
-  const open = (id: string) => app.inject({ method: 'GET', url: `/api/shared/${id}/bundle` });
+  const open = (id: string) => app.inject({ method: 'GET', url: `/api/shared/${id}/bundle`, headers: { 'x-spine-check': 'c'.repeat(43) } });
 
   it('counts each opening of a link and what it sent, against the owner’s plan', async () => {
     on();
@@ -57,7 +57,7 @@ describe('the views and bytes of share links', () => {
     expect(refused.statusCode).toBe(429);
     expect(refused.json().code).toBe('link_limit');
     // A page image is refused too, and the link is still live: only its readers wait.
-    const image = await app.inject({ method: 'GET', url: '/api/shared/aaaaaaaaaaaaaaaaaaaaaaa2/blob/page1' });
+    const image = await app.inject({ method: 'GET', url: '/api/shared/aaaaaaaaaaaaaaaaaaaaaaa2/blob/page1', headers: { 'x-spine-check': 'c'.repeat(43) } });
     expect(image.statusCode).toBe(429);
     expect((await app.inject({ method: 'GET', url: '/api/shared/aaaaaaaaaaaaaaaaaaaaaaa2/meta' })).statusCode).toBe(200);
     // The count is the month's: a new month starts at nothing.

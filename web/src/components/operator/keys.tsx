@@ -46,25 +46,26 @@ export function PasswordPrompt({ unlock, text }: { unlock: (password: string) =>
   );
 }
 
-/**
- * Every support key this person holds, opened: the current one and the retired ones (older requests are sealed to those). A key given to them in a box is
- * opened with the giver's public key and kept sealed under their own account key from then on.
- */
+/** Every support key this person holds, opened: the current one and the retired ones (older requests are sealed to those). One in a box is not theirs yet (`offeredKey`). */
 export async function openDeskKeys(view: DeskKeyView, unlocked: UnlockedKeys): Promise<Map<string, SupportKeyPair>> {
   const out = new Map<string, SupportKeyPair>();
   for (const m of view.mine) {
     const key = view.keys.find(k => k.id === m.key_id);
-    if (!key) continue;
-    if (m.sealed) {
-      const pair = await openSupportKey(unlocked, key.id, key.public_key, m.sealed);
-      if (pair) out.set(key.id, pair);
-    } else if (m.boxed && m.giver_public_key) {
-      const pair = await receiveSupportKey(unlocked, key.id, key.public_key, m.boxed, m.giver_public_key);
-      if (pair) {
-        out.set(key.id, pair);
-        await api.desk.keep(key.id, await sealSupportKey(unlocked, pair)).catch(() => undefined);
-      }
-    }
+    const pair = key && m.sealed ? await openSupportKey(unlocked, key.id, key.public_key, m.sealed) : null;
+    if (pair) out.set(pair.id, pair);
   }
   return out;
 }
+
+/**
+ * The current support key, when it came to this person in a box. Who made the box is only the server's word, so the key is taken (`takeKey`) after its code was
+ * compared with the one the administrator's desk shows of the key it holds (SECURITY.md S-118).
+ */
+export async function offeredKey(view: DeskKeyView, unlocked: UnlockedKeys): Promise<SupportKeyPair | null> {
+  const key = view.keys.find(k => k.id === view.current);
+  const m = view.mine.find(h => h.key_id === view.current);
+  return key && m?.boxed && m.giver_public_key ? receiveSupportKey(unlocked, key.id, key.public_key, m.boxed, m.giver_public_key) : null;
+}
+
+/** Keeps a key that was offered, sealed under this person's own account key from then on. */
+export const takeKey = async (unlocked: UnlockedKeys, pair: SupportKeyPair) => api.desk.keep(pair.id, await sealSupportKey(unlocked, pair));

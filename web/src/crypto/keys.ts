@@ -49,6 +49,8 @@ const CTX = {
   byPasskey: (credentialId: string) => `spine/v1/account-key/passkey/${credentialId}`,
   privateKey: 'spine/v1/account-private-key',
   profileKey: (profileId: string) => `spine/v1/profile-key/${profileId}`,
+  // The same, of a person whose record lists who is let in (`openAccess`): only the account can say so, and a server has no other sealed copy of that key (S-113).
+  listedKey: (profileId: string) => `spine/v2/profile-key/${profileId}`,
   dataKey: (objectId: string) => `spine/v1/data-key/${objectId}`,
 };
 
@@ -221,12 +223,19 @@ export async function resetWithRecovery(
 export async function newProfileKey(unlocked: UnlockedKeys, profileId: string): Promise<{ profileKey: Uint8Array; wrapped: string }> {
   const s = await sodium();
   const profileKey = await randomKey();
-  return { profileKey, wrapped: toB64(s, await seal(unlocked.accountKey, profileKey, CTX.profileKey(profileId))) };
+  return { profileKey, wrapped: toB64(s, await seal(unlocked.accountKey, profileKey, CTX.listedKey(profileId))) };
 }
 
 export async function openProfileKey(unlocked: UnlockedKeys, profileId: string, wrapped: string): Promise<Uint8Array> {
   const s = await sodium();
-  return open(unlocked.accountKey, fromB64(s, wrapped), CTX.profileKey(profileId));
+  const bytes = fromB64(s, wrapped);
+  try { return await open(unlocked.accountKey, bytes, CTX.listedKey(profileId)); } catch { return open(unlocked.accountKey, bytes, CTX.profileKey(profileId)); }
+}
+
+/** Whether a profile's key was made since the record lists who is let in: without the list, nobody is. */
+export async function listsAccess(unlocked: UnlockedKeys, profileId: string, wrapped: string): Promise<boolean> {
+  const s = await sodium();
+  try { s.memzero(await open(unlocked.accountKey, fromB64(s, wrapped), CTX.listedKey(profileId))); return true; } catch { return false; }
 }
 
 /**

@@ -26,7 +26,7 @@ import { alertOperator } from '../billing/invoicing/alert.js';
 import { withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
 import { getMailer } from '../mail/index.js';
 import { randomUUID } from 'node:crypto';
-import { grantOnce, mayBuy, topupLeft, type Addon } from '../plans/addons.js';
+import { grantOnce, mayBuy, takeBack, topupLeft, type Addon } from '../plans/addons.js';
 import { currentOperator } from '../operator.js';
 import { recipientLanguage } from '../mail/i18n.js';
 import { pageInfo, pagingOf } from './paging.js';
@@ -163,11 +163,11 @@ export async function billingRoutes(app: FastifyInstance) {
       seat: standing.seat,
       trial_ends_at: e.plan === 'trial' ? trialEnd(user) : null,
       subscription: sub && subscriptionEntitles(sub, now)
-        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? sub.current_period_end : null, renews_at: sub.cancel_scheduled || awaitsProvider(sub) ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
+        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? stopsAt(sub) ?? sub.current_period_end : null, renews_at: sub.cancel_scheduled || sub.status === 'past_due' || awaitsProvider(sub) ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
         : null,
       can_manage: !!sub?.customer_id && sub.provider === config.provider,
-      // A plan paused by the payment provider after its payment failed at every retry: nothing is given until it is paid, and paying resumes it.
-      paused: !!sub && sub.status === 'paused' && sub.provider === config.provider && !!sub.subscription_id,
+      // A plan paused after its payment failed (by the payment provider after its last try, or here once the grace has passed): nothing is given until it is paid, and paying resumes it.
+      paused: !!sub && (sub.status === 'paused' || (sub.status === 'past_due' && !subscriptionEntitles(sub, now))) && sub.provider === config.provider && !!sub.subscription_id,
       // Whether a purchase asks for the billing details first (the operator issues the invoices).
       billing_details: needsDetails(config),
       // Whether to offer withdrawing from the purchase (the fourteen days), and until when.
@@ -255,7 +255,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const user = await store.users.findById(req.userId);
     if (!user) return reply.status(404).send({ error: 'not found' });
     const at = new Date().toISOString();
-    if (!(await store.billing.requestWithdrawal(randomUUID(), req.userId, at))) return reply.status(409).send({ error: 'a request is open already', code: 'withdrawal_open' });
+    if (!(await store.billing.requestWithdrawal(randomUUID(), req.userId, at, (await store.billing.get(req.userId))?.subscription_id ?? null))) return reply.status(409).send({ error: 'a request is open already', code: 'withdrawal_open' });
     await store.metrics.bump('withdrawal_requested', day());
     // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
     const mailer = getMailer();
@@ -300,12 +300,13 @@ export async function billingRoutes(app: FastifyInstance) {
     }
   });
 
-  // The PDF of an invoice Spine made itself (`SPINE_INVOICING_PROVIDER=spine`), or of the copy it kept of one a service issued, at a link that the account's own request for it signed and that ends in ten minutes: a link carries no cookie.
-  app.get<{ Params: { id: string }; Querystring: { t?: string } }>(`${PDF_PATH}/:id`, { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+  // The PDF of an invoice Spine made itself (`SPINE_INVOICING_PROVIDER=spine`), or of the copy it kept of one a service issued, at a link that the account's own request for it signed and that ends in ten minutes, to that account signed in: the address is in request logs (S-140).
+  app.get<{ Params: { id: string }; Querystring: { t?: string } }>(`${PDF_PATH}/:id`, { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const efactura = efacturaFromSettings();
     const { id } = req.params;
     const key = efactura?.pdfKey ?? pdfKeyOf(process.env.SESSION_SECRET ?? '');
     if (typeof req.query.t !== 'string' || !linkIsValid(key, id, req.query.t, new Date())) return reply.status(404).send({ error: 'not found' });
+    if (!(await getAccountsStore().billing.invoicesOf(req.userId)).some(r => r.ref === id || r.issuer_ref === id)) return reply.status(404).send({ error: 'not found' });
     try {
       const pdf = efactura ? await efactura.issuer.pdf(id) : await ownPdf(id);
       if (!pdf) return reply.status(404).send({ error: 'not found' });
@@ -342,6 +343,8 @@ export async function billingRoutes(app: FastifyInstance) {
     if (plan === 'family' && !config.family) return { ok: false, status: 400, body: { error: 'the family plan is not sold here', code: 'plan_not_offered' } } as const;
     if (plan === 'essential' && !config.essential) return { ok: false, status: 400, body: { error: 'the Essential plan is not sold here', code: 'plan_not_offered' } } as const;
     const sub = await store.billing.get(userId);
+    // A late payment may still be taken, though the plan has stopped or was cancelled: no second one is sold beside it, and it is not a plan to change (S-133).
+    if (sub?.status === 'past_due') return { ok: false, status: 409, body: { error: 'the last payment did not go through and may still be tried again', code: 'payment_owed' } } as const;
     if (subscriptionEntitles(sub, now)) return { ok: false, status: 409, body: { error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' } } as const;
     // The founding price goes to the first places on the yearly plan; it is locked for as long as the subscription runs.
     const founding = plan === 'premium' && interval === 'year' && (await store.billing.foundingHeld()) < FOUNDING_LIMIT;
@@ -421,6 +424,9 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!sub || !subscriptionEntitles(sub, now) || !sub.subscription_id || sub.provider !== config.provider || !sub.interval || sub.cancel_scheduled) {
       return { ok: false, error: 409, body: { error: 'this account has no running subscription to change', code: 'no_subscription' } } as const;
     }
+    // Moving up counts what is left of the period as paid, and a withdrawal pays back what was: neither is changed while money is owed, either way (SECURITY.md S-134).
+    if (sub.status !== 'active' && sub.status !== 'trialing') return { ok: false, error: 409, body: { error: 'the last payment did not go through: pay it first, then change the plan', code: 'payment_owed' } } as const;
+    if (await store.billing.openWithdrawalOf(userId)) return { ok: false, error: 409, body: { error: 'this purchase is being withdrawn from', code: 'withdrawal_open' } } as const;
     const from = sub.plan as PaidPlan;
     if (!isUpgrade(from, sub.interval, plan, interval)) return { ok: false, error: 409, body: { error: 'only a change to a higher plan, or to yearly, is made here', code: 'not_an_upgrade' } } as const;
     const price = plan === 'family' ? config.family?.[interval] : plan === 'essential' ? config.essential?.[interval] : interval === 'year' ? config.prices.year : config.prices.month;
@@ -429,6 +435,7 @@ export async function billingRoutes(app: FastifyInstance) {
   };
   /** The moment the change is counted from: the preview's, sent back with the change so it costs what was shown, if it is recent. */
   const CHANGE_WINDOW_S = 15 * 60;
+  const CHANGE_CLAIM = 'plan-change';
   const changeAt = (given: unknown, now = Math.floor(Date.now() / 1000)): number | null =>
     typeof given === 'number' && Number.isInteger(given) && given <= now + 5 && now - given <= CHANGE_WINDOW_S ? given : null;
 
@@ -450,12 +457,23 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Body: { plan?: unknown; interval?: unknown; at?: unknown } }>('/api/billing/change', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const change = await changeOf(req.userId, req.body?.plan, req.body?.interval);
-    if (!change.ok) return reply.status(change.error).send(change.body);
+    const asked = await changeOf(req.userId, req.body?.plan, req.body?.interval);
+    if (!asked.ok) return reply.status(asked.error).send(asked.body);
     const at = changeAt(req.body?.at);
     if (at === null) return reply.status(409).send({ error: 'the price shown is out of date; look at it again', code: 'preview_expired' });
-    const provider = billingProvider(change.config);
+    const provider = billingProvider(asked.config);
+    // One change at a time, each checked against the subscription as the provider holds it then: two at once, or one before the last one's message, could otherwise move down.
+    const { usage } = getAccountsStore();
+    const claim = randomUUID();
+    const started = Date.now();
+    if (!(await usage.claimWork(req.userId, CHANGE_CLAIM, claim, new Date(started + 2 * 60_000).toISOString(), new Date(started).toISOString()))) {
+      return reply.status(409).send({ error: 'the plan is being changed; try again in a moment', code: 'change_running' });
+    }
     try {
+      const held = await provider.readSubscription(asked.sub.subscription_id);
+      if (held) await applyProviderEvent(provider.id, held, await plansFor(asked.config));
+      const change = await changeOf(req.userId, req.body?.plan, req.body?.interval);
+      if (!change.ok) return reply.status(change.error).send(change.body);
       // One change for one preview: pressing twice, or a retry, is not charged twice.
       const outcome = await provider.changePlan(change.sub.subscription_id, change.price, at, `change:${req.userId}:${change.price}:${at}`);
       if (outcome.status === 'confirm') return reply.send({ changed: false, confirm_url: outcome.url });
@@ -466,6 +484,8 @@ export async function billingRoutes(app: FastifyInstance) {
     } catch (err) {
       logger.warn('a change of plan could not be made', { reason: err instanceof Error ? err.message : String(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; nothing was changed. Try again in a moment' });
+    } finally {
+      await usage.releaseWork(req.userId, CHANGE_CLAIM, claim, new Date().toISOString());
     }
   });
 
@@ -519,9 +539,19 @@ export async function billingRoutes(app: FastifyInstance) {
         const payer = event.userId ?? (event.subscriptionId ? (await store.billing.findBySubscription(event.subscriptionId))?.user_id ?? null : null);
         await invoiceNewPayment(event.saleRef, payer);
       }
-      // A refund reverses the invoice made for the payment; it changes no plan.
+      // A payment disputed with the buyer's bank is the operator's to answer, at the provider; told once.
+      if (event.kind === 'dispute') {
+        if (await store.billing.recordEvent(event.id, new Date().toISOString())) {
+          await alertOperator('a payment is disputed', [`A buyer disputes the payment ${event.chargeId ?? ''} with their bank (${event.disputeId}).`, 'Answer it at the payment provider before its deadline. What was bought goes on until you end it there.']);
+        }
+        return reply.send({ ok: true });
+      }
+      // A refund reverses the invoice made for the payment, and takes back the pages of a top-up; it changes no plan.
       if (event.kind === 'refund') {
-        await reverseRefunded(event.saleRefs, event.full, event.id, undefined, event.refunds && event.paidMinor !== undefined ? { paidMinor: event.paidMinor, refunds: event.refunds } : undefined);
+        await reverseRefunded(event.saleRefs, event.full, event.id, undefined, event.paidMinor !== undefined ? { paidMinor: event.paidMinor, refunds: event.refunds ?? [] } : undefined);
+        if (event.userId && event.paidMinor && (await store.users.findById(event.userId))) {
+          for (const ref of event.saleRefs) await takeBack(store, event.userId, ref, event.refundedMinor, event.paidMinor);
+        }
         await store.billing.recordEvent(event.id, new Date().toISOString());
         return reply.send({ ok: true });
       }

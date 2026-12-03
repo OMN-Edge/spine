@@ -9,7 +9,7 @@ import { createRelayGate } from '../plans/gate.js';
 import { fairUseOf } from '../plans/fair-use.js';
 import { euroCeiling } from '../plans/ceiling.js';
 import { standingOf } from '../plans/seat.js';
-import { INSTANCE, costKey, instanceCostKey, poolCostKey } from '../plans/cost.js';
+import { INSTANCE, costKey, instanceCostKey, poolCostKey, readersEuroKey } from '../plans/cost.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 
@@ -176,7 +176,7 @@ describe('seats in a shared plan', () => {
       expect(await store().usage.aiUsed(payer.id, 'once:import')).toBe(3);
     });
 
-    it('counts a share’s translation in the owner’s own meter and in the plan’s pool', async () => {
+    it('counts what a member’s share costs under the account that pays, in the readers’ own count and not in what the household reads with', async () => {
       on();
       const payer = await account('family');
       const member = await account();
@@ -187,7 +187,8 @@ describe('seats in a shared plan', () => {
       await gate.settle('share:share-seat-meter', 'translation', 2048);
       const cost = await store().usage.aiUsed(member.id, costKey('translation', month));
       expect(cost).toBeGreaterThan(0);
-      expect(await store().usage.aiUsed(payer.id, poolCostKey(month))).toBe(cost);
+      expect(await store().usage.aiUsed(payer.id, readersEuroKey(month))).toBe(cost);
+      expect(await store().usage.aiUsed(payer.id, poolCostKey(month))).toBe(0);
     });
 
     it('holds the household to the plan’s one ceiling in euros of what its AI cost, every account of it alike', async () => {
@@ -355,6 +356,9 @@ describe('seats in a shared plan', () => {
       // Replacing one that is there (it names the sequence it last saw) is not another person.
       const seq = ((await person(member, 'profile-bbbb-0002', 1)).json() as { seq?: number }).seq;
       expect(seq).toBeDefined();
+      // Nor is there a way round it through an object stored as something else first (S-110).
+      const as = (kind: string, base: number) => app.inject({ method: 'PUT', url: '/api/vault/objects/profile-iiii-0009', headers: { cookie: member.cookie, ...profileHeaders, 'x-spine-kind': kind, 'x-spine-base-seq': String(base) }, payload: Buffer.from('x') });
+      expect((await as('profile', (await as('bundle', 0)).json().seq)).statusCode).toBe(400);
     });
 
     it('free a place when one is deleted, for any account that shares the plan', async () => {
@@ -370,6 +374,9 @@ describe('seats in a shared plan', () => {
       expect((await person(payer, 'profile-gggg-0007')).statusCode).toBe(402);
       expect((await app.inject({ method: 'DELETE', url: `/api/vault/objects/profile-dddd-0004?base=${seqs[0]}`, headers: { cookie: member.cookie } })).statusCode).toBe(200);
       expect((await person(payer, 'profile-gggg-0007')).statusCode).toBe(200);
+      // The place is taken again: the one deleted does not come back past it (S-110).
+      const gone = (await store().vault.get(member.id, 'profile-dddd-0004'))!;
+      expect((await person(member, 'profile-dddd-0004', gone.seq)).statusCode).toBe(402);
     });
   });
 

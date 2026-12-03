@@ -17,7 +17,7 @@ export interface PublishInput {
 }
 
 export interface ShareHost {
-  /** Seals and sends the copy; gives the key (base64url) it was made with, and whether anything was sent. */
+  /** Seals and sends the copy; gives the key (base64url) it was made with, and whether anything was sent. A failure after which the server may have the copy says so (`arrived`). */
   publish(input: PublishInput): Promise<{ key: string; published: boolean; digest: string }>;
   /** A change of end time or approval that does not change what is in the copy. */
   update(link: { id: string; expiresAt: string; requireApproval: boolean }): Promise<void>;
@@ -37,6 +37,10 @@ export interface ShareHost {
   takeCard(id: string): Promise<void>;
   /** Turns the card off at the server: its sealed bytes are deleted and its address stops opening. */
   revokeCard(id: string): Promise<void>;
+  /** A mark of the key the open records are sealed with, which changes when someone's access to them is ended. None where the records have no such key. */
+  recordsMark?(): Promise<string>;
+  /** Whether nobody but their owner ever had access to the open records. None where it cannot be said. */
+  neverLetIn?(): Promise<boolean>;
   /** Whether the server tells the owner by mail when a browser asks to be let in. */
   mailsOwner(): boolean;
   /** The address to give the recipient: the link's id and, for a link that needs no approval, its key after the #. */

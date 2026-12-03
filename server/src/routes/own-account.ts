@@ -9,7 +9,7 @@ import { currentOperator } from '../operator.js';
 import { HEALTH_CONSENT_VERSION, LEGAL_DOCS, TERMS_VERSION, consentNeeded, legalText, type LegalDoc } from '../legal.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { logger } from 'spine-core/logger.js';
-import { subscriptionEntitles } from 'spine-core/billing/plans.js';
+import { subscriptionOpen } from 'spine-core/billing/plans.js';
 
 export async function ownAccountRoutes(app: FastifyInstance) {
   // The texts a person agrees to. Public: they are read before an account exists.
@@ -100,7 +100,7 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     }
     // Leaving does not stop a subscription at the payment provider, and a person who left would go on being charged: cancel it first.
     const sub = await getAccountsStore().billing.get(req.userId);
-    if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionEntitles(sub, new Date())) {
+    if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
       return reply.status(409).send({ error: 'cancel the subscription first (billing, manage), then delete the account', code: 'subscription_active' });
     }
     const farewell = accountDeletedMail(user, new Date().toISOString());

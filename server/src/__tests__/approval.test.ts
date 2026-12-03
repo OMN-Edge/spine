@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { OWNER_EMAIL, createTestUser } from './helpers/seed.js';
+import { OWNER_EMAIL, createTestUser, giveJob } from './helpers/seed.js';
 import { sendWelcome } from '../lifecycle.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
@@ -175,6 +175,35 @@ describe('the administrator in the app', () => {
     expect(sent[0].text).toContain('The first step is to add the documents you already have.');
     expect(sent[0].text).toContain('/upload');
     expect(await sendWelcome(getAccountsStore(), id)).toBe(false);
+  });
+
+  it('with a mailer, approves an account once its address is confirmed, whoever asked for it first (S-138, S-98)', async () => {
+    mailerEnabled = true;
+    const cookie = await adminCookie();
+    await post('/api/auth/register', { email: 'ana@example.com', password: 'somebody-elses-password', ...CONSENT });
+    await register('ana@example.com');
+    await new Promise(r => setTimeout(r, 30));
+    const id = (await getAccountsStore().users.findByEmail('ana@example.com'))!.id;
+    expect((await post(`/api/admin/accounts/${id}/approve`, {}, cookie)).json()).toMatchObject({ code: 'email_not_verified' });
+    expect((await signIn('ana@example.com')).statusCode).not.toBe(200);
+    // The person opens the link of the request they made.
+    const own = /\/verify#(?:token=)?([^\s"]+)/.exec(sent.filter(m => m.to === 'ana@example.com')[1]!.text)![1];
+    expect((await post('/api/auth/verify', { token: own })).json()).toEqual({ ok: true, waiting: true });
+    expect((await post(`/api/admin/accounts/${id}/approve`, {}, cookie)).statusCode).toBe(200);
+    expect((await signIn('ana@example.com')).statusCode).toBe(200);
+    expect((await post('/api/auth/login', { email: 'ana@example.com', password: 'somebody-elses-password' })).statusCode).toBe(401);
+  });
+
+  it('with no mailer, approves what asked, but an administrator’s address only for an administrator (S-138)', async () => {
+    const support = await createTestUser('support@example.com', { password: PASSWORD });
+    const cookie = await loginAs(app, support.email, PASSWORD);
+    await giveJob(support.email, { support: true });
+    await register('wait@example.com');
+    await register(ADMIN_EMAIL);
+    const idOf = async (email: string) => (await getAccountsStore().users.findByEmail(email))!.id;
+    expect((await post(`/api/admin/accounts/${await idOf('wait@example.com')}/approve`, {}, cookie)).statusCode).toBe(200);
+    expect((await post(`/api/admin/accounts/${await idOf(ADMIN_EMAIL)}/approve`, {}, cookie)).statusCode).toBe(403);
+    expect((await signIn(ADMIN_EMAIL)).json()).toMatchObject({ code: 'awaiting_approval' });
   });
 
   it('refuses one, which removes it, and never touches an approved account', async () => {

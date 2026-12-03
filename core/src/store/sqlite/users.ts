@@ -2,6 +2,7 @@ import { starterTagId } from '../ids.js';
 import type { Database } from './driver.js';
 import type { NewUser, PasskeyRecord, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
 
+import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
 import { STARTER_TAGS } from '../../tags.js';
 
 export function userRepository(db: Database): UserRepository {
@@ -48,8 +49,8 @@ export function userRepository(db: Database): UserRepository {
     'UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL',
   );
   const insertToken = db.prepare(`
-    INSERT INTO user_tokens (id, user_id, kind, token_hash, created_at, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO user_tokens (id, user_id, kind, token_hash, created_at, expires_at, signup)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   // Spending and checking are the same statement, which is what makes a token
   // single-use under concurrent requests.
@@ -59,9 +60,11 @@ export function userRepository(db: Database): UserRepository {
     RETURNING user_id
   `);
   const peekToken = db.prepare('SELECT user_id FROM user_tokens WHERE token_hash = ? AND kind = ? AND used_at IS NULL AND expires_at > ?');
-  const invalidateTokens = db.prepare(
-    'UPDATE user_tokens SET used_at = ? WHERE user_id = ? AND kind = ? AND used_at IS NULL',
-  );
+  const invalidateTokens = db.prepare('UPDATE user_tokens SET used_at = COALESCE(used_at, ?), signup = NULL WHERE user_id = ? AND kind = ?');
+  const invalidateSignup = db.prepare('UPDATE user_tokens SET used_at = ? WHERE user_id = ? AND kind = ? AND used_at IS NULL AND signup IS ?');
+  const signupOf = db.prepare('SELECT signup FROM user_tokens WHERE token_hash = ?');
+  const signups = db.prepare('SELECT DISTINCT signup FROM user_tokens WHERE user_id = ? AND signup IS NOT NULL');
+  const removePasskeys = db.prepare('DELETE FROM user_passkeys WHERE user_id = ?');
 
   const getTotp = db.prepare('SELECT secret_enc, confirmed_at, last_step FROM user_totp WHERE user_id = ?');
   // Replaces an unconfirmed enrolment; the WHERE leaves a confirmed one alone.
@@ -120,11 +123,8 @@ export function userRepository(db: Database): UserRepository {
 
   // Children before parents, because foreign keys are enforced. The FTS triggers
   // on documents keep the search index in step.
-  const OWNED_TABLES = [
+  const RECORD_TABLES = [
     'share_link_keys',
-    'shared_requests',
-    'shared_opens',
-    'shared_bundles',
     'match_decisions',
     'share_link_events',
     'share_link_access_log',
@@ -152,29 +152,9 @@ export function userRepository(db: Database): UserRepository {
     'regroup_plans',
     'source_files',
     'tags',
-    'user_sessions',
-    'cookie_sessions',
-    'model_usage',
-    'ai_usage',
-    'ai_seen',
-    'reminder_dues',
-    'support_messages',
-    'support_requests',
-    'support_holders',
-    'staff_roles',
-    'subscriptions',
-    'billing_customers',
-    'user_devices',
-    'user_tokens',
-    'user_passkeys',
-    'device_enrolments',
-    'vault_objects',
-    'vault_keys',
-    'user_recovery_codes',
-    'user_totp',
-    'invitations',
   ];
-  const deleteFrom = OWNED_TABLES.filter(table => tables.has(table)).map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`));
+  const emptying = (names: readonly string[]) => names.filter(table => tables.has(table)).map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`));
+  const deleteFrom = emptying([...RECORD_TABLES, ...ACCOUNT_TABLES]);
   // Grants and invitations name the account as the owner or as the delegate, not as `user_id`.
   const deleteGrants = db.prepare('DELETE FROM delegations WHERE owner_user_id = ? OR delegate_user_id = ?');
   const deleteInvites = db.prepare('DELETE FROM profile_invites WHERE owner_user_id = ?');
@@ -185,9 +165,7 @@ export function userRepository(db: Database): UserRepository {
   // An account that invited others: the links to them go with it.
   const deleteInviterLinks = tables.has('invitations') ? db.prepare('DELETE FROM invitations WHERE inviter_id = ?') : null;
   const deleteUser = db.prepare('DELETE FROM users WHERE id = ?');
-  // What a wipe keeps: the account and how it signs in, its vault's keys (the same password and recovery kit open the emptied vault), its plan, and what it used (the counts are the plan's and the instance's).
-  const KEPT_BY_WIPE = new Set(['model_usage', 'ai_usage', 'subscriptions', 'billing_customers', 'user_devices', 'user_passkeys', 'user_recovery_codes', 'user_totp', 'vault_keys']);
-  const wipeFrom = OWNED_TABLES.filter(table => tables.has(table) && !KEPT_BY_WIPE.has(table)).map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`));
+  const wipeFrom = emptying([...RECORD_TABLES, ...WIPED_ACCOUNT_TABLES]);
   const wipeEverything = db.transaction((id: string) => {
     for (const statement of wipeFrom) statement.run(id);
     // Records shared with this account point at profiles that are gone, so the grant goes, both ways.
@@ -302,7 +280,7 @@ export function userRepository(db: Database): UserRepository {
 
     async createToken(token) {
       insertToken.run(
-        token.id, token.userId, token.kind, token.tokenHash, token.createdAt, token.expiresAt,
+        token.id, token.userId, token.kind, token.tokenHash, token.createdAt, token.expiresAt, token.signup ?? null,
       );
     },
 
@@ -311,8 +289,22 @@ export function userRepository(db: Database): UserRepository {
       return row?.user_id ?? null;
     },
 
-    async invalidateTokens(userId, kind: UserTokenKind) {
-      invalidateTokens.run(new Date().toISOString(), userId, kind);
+    async invalidateTokens(userId, kind: UserTokenKind, signup) {
+      const now = new Date().toISOString();
+      if (signup === undefined) invalidateTokens.run(now, userId, kind);
+      else invalidateSignup.run(now, userId, kind, signup);
+    },
+
+    async signupOf(tokenHash) {
+      return (signupOf.get(tokenHash) as { signup: string | null } | undefined)?.signup ?? null;
+    },
+
+    async signups(userId) {
+      return (signups.all(userId) as Array<{ signup: string }>).map(r => r.signup);
+    },
+
+    async removePasskeys(userId) {
+      removePasskeys.run(userId);
     },
 
     async delete(id) {

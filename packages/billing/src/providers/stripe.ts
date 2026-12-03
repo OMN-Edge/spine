@@ -114,9 +114,12 @@ function statusOf(status: unknown): string | null {
   }
 }
 
-interface StripeItem { price?: { id?: unknown; recurring?: { interval?: unknown } | null }; current_period_end?: unknown }
+interface StripeItem { price?: { id?: unknown; recurring?: { interval?: unknown } | null }; current_period_start?: unknown; current_period_end?: unknown }
 
-/** The subscription messages mean a subscription changed; the end of what is paid for is on its items since the 2025-03-31 version, and on the subscription before. */
+/**
+ * The subscription messages mean a subscription changed; the end of what is paid for is on its items since the 2025-03-31 version, and on the subscription before. Stripe moves
+ * the period on when it makes the renewal's invoice, before anyone has paid it: while that payment is owed (`past_due`, `paused`) what is paid for ended where the period begins.
+ */
 function subscriptionEvent(event: StripeEvent): ProviderEvent {
   const s = event.data.object;
   const status = statusOf(s.status);
@@ -124,12 +127,13 @@ function subscriptionEvent(event: StripeEvent): ProviderEvent {
   const items = ((s.items as { data?: StripeItem[] } | undefined)?.data ?? []).filter(i => i && typeof i === 'object');
   const priceIds = items.map(i => str(i.price?.id)).filter((id): id is string => id !== null);
   const interval = items.map(i => i.price?.recurring?.interval).find(v => v === 'month' || v === 'year') as 'month' | 'year' | undefined;
-  const ends = items.map(i => isoOfUnix(i.current_period_end)).filter((v): v is string => v !== null).sort();
+  const edge = status === 'past_due' || status === 'paused' ? 'current_period_start' : 'current_period_end';
+  const ends = items.map(i => isoOfUnix(i[edge])).filter((v): v is string => v !== null).sort();
   const metadata = (s.metadata ?? {}) as Record<string, unknown>;
   return {
     kind: 'subscription', id: event.id, at: isoOfUnix(event.created), userId: userId(metadata.user_id),
     subscriptionId: str(s.id), customerId: idOf(s.customer), status, priceIds, interval: interval ?? null,
-    periodEnd: ends[0] ?? isoOfUnix(s.current_period_end),
+    periodEnd: ends[0] ?? isoOfUnix(s[edge]),
     cancelScheduled: s.cancel_at_period_end === true || typeof s.cancel_at === 'number' || status === 'canceled',
   };
 }
@@ -202,8 +206,9 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
     const currency = str(charge.currency)?.toUpperCase() ?? '';
     if (!intent || refunded <= 0) return { kind: 'ignored', id: event.id };
     const refs: string[] = [];
+    let buyer: string | null = null;
     const sessions = await call('GET', '/v1/checkout/sessions', { payment_intent: intent, limit: '1' });
-    for (const s of (sessions.data as Array<{ id?: unknown }> | undefined) ?? []) if (str(s.id)) refs.push(str(s.id)!);
+    for (const s of (sessions.data as Array<{ id?: unknown; client_reference_id?: unknown }> | undefined) ?? []) if (str(s.id)) { refs.push(str(s.id)!); buyer ??= userId(s.client_reference_id); }
     const payments = await call('GET', '/v1/invoice_payments', { 'payment[type]': 'payment_intent', 'payment[payment_intent]': intent, limit: '1' });
     const invoiceId = str(((payments.data as Array<{ invoice?: unknown }> | undefined) ?? [])[0]?.invoice);
     if (invoiceId) {
@@ -224,7 +229,7 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
     const refunds = ((listed?.data as Array<{ id?: unknown; amount?: unknown; status?: unknown }> | undefined) ?? [])
       .filter(r => str(r.id) && typeof r.amount === 'number' && r.amount > 0 && r.status !== 'failed' && r.status !== 'canceled')
       .map(r => ({ id: str(r.id)!, minor: r.amount as number }));
-    return { kind: 'refund', id: event.id, at: isoOfUnix(event.created), saleRefs: refs, full: charge.refunded === true || (amount > 0 && refunded >= amount), refundedMinor: refunded, currency, paidMinor: amount, ...(listed ? { refunds } : {}) };
+    return { kind: 'refund', id: event.id, at: isoOfUnix(event.created), userId: buyer, saleRefs: refs, full: charge.refunded === true || (amount > 0 && refunded >= amount), refundedMinor: refunded, currency, paidMinor: amount, ...(listed ? { refunds } : {}) };
   }
 
   /** What a completed Checkout Session bought: its payload does not carry the line items, so they are asked for, the prices on them being what counts (never what a message claims). */
@@ -247,6 +252,10 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       }
       if (event.type === 'invoice.paid') return { ok: true, event: renewalEvent(event) };
       if (event.type === 'charge.refunded') return { ok: true, event: await refundEvent(event) };
+      if (event.type === 'charge.dispute.created') {
+        const disputeId = str(event.data.object.id);
+        return { ok: true, event: disputeId ? { kind: 'dispute', id: event.id, at: isoOfUnix(event.created), disputeId, chargeId: idOf(event.data.object.charge) } : { kind: 'ignored', id: event.id } };
+      }
       // A session paid by a delayed method (a bank debit) completes without the money, and `async_payment_succeeded` brings it later: the same
       // session, applied by its id once, whichever of the two arrives paid.
       if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {

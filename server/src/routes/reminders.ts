@@ -12,6 +12,8 @@ import { remindersDueMail } from '../identity/index.js';
  * account, and whoever looks after the profile, a line that says a reminder is due and nothing of what it is about. Every plan has them.
  */
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** Each person's records hold up to `MAX_REMINDERS`, so one person's list, which someone let in may fill, leaves room for the others' (S-116). */
+const MAX_IN_ACCOUNT = 10 * MAX_REMINDERS;
 
 /** Makes the dates held for one profile of an account these, or says why not. Shared by the account's own route and a guardian's (`delegation.ts`). */
 export async function tellDates(userId: string, profileId: string, body: { items?: unknown } | undefined): Promise<{ status: number; body: object }> {
@@ -23,8 +25,8 @@ export async function tellDates(userId: string, profileId: string, body: { items
     clean.push({ id: i.id, dueOn: i.due_on });
   }
   if (new Set(clean.map(i => i.id)).size !== clean.length) return { status: 400, body: { error: 'an id is named twice' } };
-  const result = await getAccountsStore().reminderDates.replace(userId, profileId, clean, MAX_REMINDERS);
-  if (result === 'too_many') return { status: 409, body: { error: `an account keeps at most ${MAX_REMINDERS} reminders`, code: 'too_many' } };
+  const result = await getAccountsStore().reminderDates.replace(userId, profileId, clean, MAX_IN_ACCOUNT);
+  if (result === 'too_many') return { status: 409, body: { error: `an account keeps at most ${MAX_IN_ACCOUNT} reminders`, code: 'too_many' } };
   return { status: 200, body: { ok: true } };
 }
 
@@ -54,8 +56,10 @@ export async function remindDue(now = new Date()): Promise<number> {
   let failed = false;
   for (const c of claimed) {
     const user = await store.users.findById(c.recipient);
-    if (!user) continue;
-    await mailer.send(remindersDueMail(user, c.n)).then(() => { sent++; }, () => { failed = true; });
+    // One mail a day, whatever was told since: a device let in could name a new one every hour (S-116).
+    const today = `mail:reminders:${at.slice(0, 10)}`;
+    if (!user || (await store.usage.seen(user.id, today))) continue;
+    await mailer.send(remindersDueMail(user, c.n)).then(async () => { sent++; await store.usage.see(user.id, today, at); }, () => { failed = true; });
   }
   if (failed) await store.maintenance.releaseReminders(at);
   return sent;

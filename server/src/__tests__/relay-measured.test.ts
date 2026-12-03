@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { HumanMessage, mapChatMessagesToStoredMessages } from '@langchain/core/messages';
+import { RunnableLambda } from '@langchain/core/runnables';
 import { OutputParserException } from '@langchain/core/output_parsers';
 import { openDatabase } from 'spine-core/store/sqlite/connection.js';
 import { openNative } from 'spine-core/testing/driver-native.js';
@@ -29,7 +30,9 @@ describe('the relay with plans on', () => {
   let server: Server;
   let host = '';
   const settled: Array<{ subject: string; task: string; call: RelayCall }> = [];
-  const gate: RelayGate = { admit: async () => null, settle: async (subject, task, _bytes, call = {}) => { settled.push({ subject, task, call }); } };
+  let owners: string | null = null;
+  let running = 0, most = 0, asksOfStamps = 0;
+  const gate: RelayGate = { ownerOf: async () => owners, admit: async () => null, settle: async (subject, task, _bytes, call = {}) => { settled.push({ subject, task, call }); } };
   const logs: Array<Record<string, unknown>> = [];
   let mode: 'ok' | 'cut' = 'ok';
   const asked: Array<Record<string, unknown> | undefined> = [];
@@ -38,7 +41,16 @@ describe('the relay with plans on', () => {
     const stand = standInClients({ continuation: { is_continuation: true, confidence: 0.9, reasoning: 'same table' } });
     const clients: TaskClients = {
       ...stand.clients,
-      translation: { invoke: async () => ({ title: 'x' }) } as never,
+      translation: { invoke: async () => { if (owners) await new Promise(r => setTimeout(r, 60)); return { title: 'x' }; } } as never,
+      // As the providers' adapters are: a runnable that gives up at once when its signal does, over a provider that works on and bills.
+      stamps: RunnableLambda.from(async (_: unknown, options?: { configurable?: { onUsage?: (u: unknown) => void } }) => {
+        asksOfStamps++; most = Math.max(most, ++running);
+        await new Promise(r => setTimeout(r, 400));
+        running--;
+        options?.configurable?.onUsage?.({ inputTokens: 50, outputTokens: 60_000 });
+        return { doctors: [] };
+      }) as never,
+      linking: RunnableLambda.from(() => new Promise(() => undefined)) as never,
       extraction: { invoke: async (_input: unknown, options?: { configurable?: { onUsage?: (u: unknown) => void } }) => {
         asked.push(options?.configurable);
         options?.configurable?.onUsage?.({ inputTokens: 1500, outputTokens: 200, finish: mode === 'cut' ? 'MAX_TOKENS' : 'STOP' });
@@ -51,7 +63,7 @@ describe('the relay with plans on', () => {
     const handle = createRelay({
       secret: SECRET, allowedOrigin: 'https://app.example', dailyCalls: 1, dailySharedCalls: 1, dailyDemoCalls: 100, dailyDemoTotalCalls: 100, maxBodyBytes: 1_000_000,
       usage: usageRepository(openDatabase(':memory:', openNative, undefined, 'accounts')), clients: () => clients, embedder: () => ({ enabled: false, id: 'none', dims: 0, embed: async () => [] }),
-      gate, log: (entry: Record<string, unknown>) => { logs.push(entry); }, keepAliveMs: 30,
+      gate, log: (entry: Record<string, unknown>) => { logs.push(entry); }, keepAliveMs: 30, longestMs: 1000,
     } as never);
     server = createServer((req, res) => void handle(req, res));
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
@@ -60,8 +72,8 @@ describe('the relay with plans on', () => {
   });
   afterAll(async () => { useRelayHooks({}); await new Promise<void>(r => server.close(() => r())); });
 
-  const post = (task: string, subject: string, headers: Record<string, string> = {}, more: Record<string, unknown> = {}) => fetch(`http://${host}/v1/task/${task}`, {
-    method: 'POST', headers: { authorization: `Bearer ${issueToken(SECRET, subject, 600_000).token}`, 'content-type': 'application/json', ...headers }, body: JSON.stringify({ model: 'gemini-3.5-flash', messages, ...more }),
+  const post = (task: string, subject: string, headers: Record<string, string> = {}, more: Record<string, unknown> = {}, signal?: AbortSignal) => fetch(`http://${host}/v1/task/${task}`, {
+    method: 'POST', signal, headers: { authorization: `Bearer ${issueToken(SECRET, subject, 600_000).token}`, 'content-type': 'application/json', ...headers }, body: JSON.stringify({ model: 'gemini-3.5-flash', messages, ...more }),
   });
 
   it('does not hold an account that has a plan to a number of calls a day, and still holds a share link to its own', async () => {
@@ -111,6 +123,32 @@ describe('the relay with plans on', () => {
     const again = await post('extraction', 'user-burst');
     expect(again.status).toBe(200);
     await again.text();
+  });
+
+  it('lets a call whose caller left run to its end, keeps its place until then and charges what the provider counted, and no page (S-122)', async () => {
+    settled.length = 0;
+    running = 0; most = 0;
+    const leave = async () => { await post('stamps', 'user-left', {}, {}, AbortSignal.timeout(40)).catch(() => null); };
+    for (let round = 0; round < 3; round++) await Promise.all(Array.from({ length: 20 }, leave));
+    expect(most).toBe(IN_FLIGHT); // not one more at the provider than the cap, however fast they are closed
+    await expect.poll(() => running).toBe(0);
+    await expect.poll(() => settled.length).toBe(asksOfStamps);
+    for (const s of settled) expect(s.call).toMatchObject({ failed: true, usage: { inputTokens: 50, outputTokens: 60_000 } });
+  });
+
+  it('ends a call a provider never answers, so that it does not hold its place for ever (S-122)', async () => {
+    const res = await post('linking', 'user-stuck');
+    expect(((await res.json()) as { code: string }).code).toBe('unavailable');
+    expect(settled.at(-1)).toMatchObject({ subject: 'user-stuck', call: { failed: true } });
+  });
+
+  it('gives the links of one owner one set of places, apart from the owner’s own (S-124)', async () => {
+    owners = 'owner-1';
+    mode = 'ok';
+    const many = await Promise.all(Array.from({ length: IN_FLIGHT + 4 }, (_, i) => post('translation', `share:link-${i}`)));
+    expect(many.filter(r => r.status === 429)).toHaveLength(4);
+    expect(settled.filter(s => s.subject.startsWith('share:link-')).every(s => s.call.owner === 'owner-1')).toBe(true);
+    owners = null;
   });
 
   it('gives the provider the room a device asked for, and says of a cut answer how long its longest text was: a number, in the body and the log', async () => {

@@ -225,6 +225,20 @@ describe('starting over', () => {
     expect((await call('POST', '/api/auth/login', undefined, { email: u.email, password: TEST_PASSWORD })).statusCode).toBe(200);
   });
 
+  // This file runs on SQLite and on Postgres, which kept a list each (S-102).
+  it('keeps a job and the talk with support, which are not records, on either store', async () => {
+    const u = await withVault('wipe-kept@spine.test');
+    const store = getAccountsStore();
+    const now = new Date().toISOString();
+    await store.staff.put(u.id, { support: true, billing: 'off', marketing: 'off' }, u.id, now);
+    await store.support.open(u.id, { id: 'request-0001', key_id: 'key', wrapped_user: 'w', wrapped_support: 'w', context: 'c', opened_at: now }, 'sealed');
+    await store.users.wipe(u.id);
+    expect(await store.vault.list(u.id, 0)).toEqual([]);
+    expect(await store.staff.get(u.id)).not.toBeNull();
+    expect((await store.support.ofUser(u.id)).map(r => r.id)).toEqual(['request-0001']);
+    expect(await store.support.messages(u.id, 'request-0001')).toHaveLength(1);
+  });
+
   it('asks for the password typed lately and the address written out, and changes nothing otherwise', async () => {
     const u = await withVault('wipe-refused@spine.test');
     vi.useFakeTimers({ toFake: ['Date'] });

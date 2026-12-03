@@ -151,4 +151,12 @@ describe('with recovery by email on', () => {
     // Told in a mail of its own, not as a changed setting.
     await vi.waitFor(() => expect(sent.map(m => m.subject)).toContain('Your records in Spine were erased'));
   });
+
+  it('an account with no vault gets one from the reset, and is not told its records were erased (S-103)', async () => {
+    const token = await issueUserToken(ID, 'reset', 60_000);
+    expect((await post('/api/auth/reset', { token, auth_value: fakeAuthValue(), keys: fakeVaultKeys(), erase: true })).statusCode).toBe(200);
+    expect(await store().vault.getKeys(ID)).not.toBeNull();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.subject).not.toContain('erased');
+  });
 });

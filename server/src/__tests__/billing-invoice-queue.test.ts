@@ -218,6 +218,56 @@ describe('the queue of invoices', () => {
     expect(await row(ref)).toMatchObject({ attempts: 1, last_error: 'the payment provider answered 500' });
   });
 
+  it('is taken by one of two passes at once: made, sent and told of once (S-139)', async () => {
+    const f = fake([MADE, MADE], { anaf: [{ sent: true, code: 0, text: '' }, { sent: true, code: 0, text: '' }] });
+    const ref = await queued();
+    const told: unknown[] = [];
+    const c = ctx(f, T0, { made: async d => { told.push(d); } }, { efactura: true, mail: true });
+    await Promise.all([processInvoice(ref, c), processInvoice(ref, c)]);
+    expect([f.drafts.length, f.sent, told.length]).toEqual([1, 1, 1]);
+    // While it is being sent it is still taken: the hourly work does not send it too.
+    const g = fake([MADE]);
+    const second = await queued();
+    let due: string[] = ['not asked'];
+    g.issuer.sendToAnaf = async () => { due = (await getAccountsStore().billing.invoicesDue(T0, 1000)).map(r => r.ref); return { sent: true, code: 1, text: '' }; };
+    expect(await processInvoice(second, ctx(g, T0, {}, { efactura: true }))).toBe('done');
+    expect(due).not.toContain(second);
+  });
+
+  it('is left for a look, and not sent again, when the upload had no answer (S-139)', async () => {
+    const f = fake([MADE], { anaf: [{ sent: false, code: 3, text: 'no answer' }] });
+    const ref = await queued();
+    expect(await processInvoice(ref, ctx(f, T0, {}, { efactura: true }))).toBe('check');
+    expect(await processInvoice(ref, ctx(f, plus(T0, 86_400_000), {}, { efactura: true }))).toBe('check');
+    expect(f.sent).toBe(1);
+  });
+
+  it('is never reversed for more than was paid back, and is reversed though it stopped at ANAF (S-139)', async () => {
+    const store = getAccountsStore();
+    const storno = (n: number): IssuedInvoice => ({ id: `s_${n}`, series: 'SPN', number: `1000${n}`, link: null });
+    const f = fake([], { reversesPart: true, reverse: [1, 2, 3, 4, 5, 6].map(storno) });
+    const paid = async (state: 'done' | 'check' = 'done') => { const ref = await queued(); await store.billing.updateInvoice(ref, { state, issuer_ref: `inv_${ref}`, series: 'SPN', number: '9' }, T0); return ref; };
+    const c = ctx(f, T0);
+    // Part is paid back and that refund fails at the bank; then the whole is.
+    const failed = await paid();
+    await reverseRefunded([failed], false, 'e1', c, { paidMinor: 1190, refunds: [{ id: 're_1', minor: 1000 }] });
+    await reverseRefunded([failed], true, 'e2', c, { paidMinor: 1190, refunds: [{ id: 're_2', minor: 1190 }] });
+    expect(await row(`storno:${failed}`)).toBeNull();
+    expect(await row(`storno:${failed}:re_2`)).toMatchObject({ refund_minor: 190 });
+    // The provider's list of refunds could not be read for the second.
+    const unread = await paid();
+    await reverseRefunded([unread], false, 'e3', c, { paidMinor: 1190, refunds: [{ id: 're_3', minor: 1000 }] });
+    await reverseRefunded([unread], true, 'e4', c, { paidMinor: 1190, refunds: [] });
+    expect(await store.billing.partsReversed(unread)).toBe(1190);
+    // Told again with the list: nothing more.
+    await reverseRefunded([unread], true, 'e5', c, { paidMinor: 1190, refunds: [{ id: 're_3', minor: 1000 }, { id: 're_4', minor: 190 }] });
+    expect(await store.billing.partsReversed(unread)).toBe(1190);
+    // Numbered, and ANAF had not decided after a day.
+    const stopped = await paid('check');
+    await reverseRefunded([stopped], true, 'e6', c, { paidMinor: 1190, refunds: [{ id: 're_5', minor: 1190 }] });
+    expect(await row(`storno:${stopped}`)).toMatchObject({ state: 'done', issuer_ref: 's_5' });
+  });
+
   it('knows no payment it was not told of', async () => {
     expect(await processInvoice('cs_unknown', ctx(fake([]), T0))).toBeNull();
   });

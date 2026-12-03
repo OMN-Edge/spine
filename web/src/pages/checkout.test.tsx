@@ -80,6 +80,7 @@ describe('the checkout', () => {
     const { checkoutProblem } = await import('./Checkout');
     const { ApiError } = await import('../api');
     expect(checkoutProblem(new ApiError('this account already has a plan; change it from the billing page', 409, 'already_subscribed'), 'fallback')).toBe('You already have a plan. Change it on the plans page.');
+    expect(checkoutProblem(new ApiError('the last payment did not go through and may still be tried again', 409, 'payment_owed'), 'fallback')).toMatch(/^Your last payment did not go through and may still be tried again\./);
     expect(checkoutProblem(new ApiError('this is not for the account’s plan', 409, 'plan_not_offered'), 'fallback')).toBe('This is not sold for your account.');
     expect(checkoutProblem(new ApiError('upstream said no', 502), 'fallback')).toBe('fallback');
     expect(checkoutProblem(new Error('Failed to fetch'), 'fallback')).toBe('fallback');

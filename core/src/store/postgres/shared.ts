@@ -37,6 +37,9 @@ const MAX_CARDS = 10;
 const BUNDLE = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check, profile_id';
 const REQUEST = 'id, bundle_id, visitor_key, status, wrapped_key, note, country, requested_at, decided_at';
 
+/** Of one person's links, where a person is named: each device collects those of the records it has open, and leaves the others for when they are (S-89). */
+const ofPerson = (p: string) => `(${p}::text IS NULL OR bundle_id IN (SELECT id FROM shared_bundles WHERE profile_id = ${p} OR profile_id IS NULL))`;
+
 export function sharedRepository(q: Query, begin: Begin): SharedRepository {
   const bundle = (run: Query, id: string, lock = false) => one(run, `SELECT ${BUNDLE} FROM shared_bundles WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
 
@@ -50,6 +53,8 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
       return begin(async run => {
         const have = await bundle(run, b.id, true);
         if (!have) {
+          // An address that ended is never used again: whoever kept an old link or card would be shown what someone else put there (S-90).
+          if (await one(run, 'SELECT 1 FROM ended_shares WHERE id = $1', [b.id])) return 'revoked' as const;
           // A card for each person the account keeps records for, and no more than a plan could have people. The account's rows are locked so two cards cannot both take the last place.
           if (b.kind === 'card') {
             await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId]);
@@ -58,11 +63,11 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
           await run('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)', [b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null]);
           return 'ok' as const;
         }
-        if (have.user_id !== userId) return 'taken' as const;
+        if (have.user_id !== userId || have.kind !== (b.kind ?? 'share')) return 'taken' as const;
         if (have.revoked_at) return 'revoked' as const;
         // Sending a card again is looking at it: the year for the reminder starts over.
         if (have.kind === 'card') await run('UPDATE shared_bundles SET reviewed_at = $1, reminded_at = NULL WHERE id = $2', [now, b.id]);
-        await run('UPDATE shared_bundles SET expires_at = $1, require_approval = $2, size = $3, blobs = $4, blob_bytes = $5, pass_check = COALESCE($6, pass_check) WHERE id = $7 AND user_id = $8', [b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.id, userId]);
+        await run('UPDATE shared_bundles SET expires_at = $1, require_approval = $2, size = $3, blobs = $4, blob_bytes = $5, pass_check = COALESCE($6, pass_check), profile_id = COALESCE($7, profile_id) WHERE id = $8 AND user_id = $9', [b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.id, userId]);
         return 'ok' as const;
       });
     },
@@ -120,6 +125,12 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
       });
     },
 
+    async handBackCards(userId, profileId, ownerId) {
+      await begin(async run => {
+        const ids = (await many<{ id: string }>(run, "SELECT id FROM shared_bundles WHERE user_id = $1 AND profile_id = $2 AND kind = 'card' AND revoked_at IS NULL FOR UPDATE", [userId, profileId])).map(r => r.id);
+        for (const id of ids) for (const table of ['shared_bundles', 'shared_requests', 'shared_opens']) await run(`UPDATE ${table} SET user_id = $1 WHERE ${table === 'shared_bundles' ? 'id' : 'bundle_id'} = $2`, [ownerId, id]);
+      });
+    },
     async usage(userId, now) {
       const row = (await one<{ bundles: number; bytes: number }>(q, "SELECT COUNT(*) AS bundles, COALESCE(SUM(size + blob_bytes), 0) AS bytes FROM shared_bundles WHERE user_id = $1 AND kind = 'share' AND revoked_at IS NULL AND expires_at > $2", [userId, now]))!;
       return { bundles: Number(row.bundles), bytes: Number(row.bytes) };
@@ -141,7 +152,10 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
       return begin(async run => {
         const ids = (await many<{ id: string }>(run, 'SELECT id FROM shared_bundles WHERE (revoked_at IS NOT NULL AND revoked_at < $1) OR expires_at < $1', [cutoff])).map(r => r.id);
         for (const id of ids) for (const t of ['shared_requests', 'shared_opens']) await run(`DELETE FROM ${t} WHERE bundle_id = $1`, [id]);
-        for (const id of ids) await run('DELETE FROM shared_bundles WHERE id = $1', [id]);
+        for (const id of ids) {
+          await run('INSERT INTO ended_shares (id) VALUES ($1) ON CONFLICT DO NOTHING', [id]);
+          await run('DELETE FROM shared_bundles WHERE id = $1', [id]);
+        }
         return ids.length;
       });
     },
@@ -149,6 +163,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
     async eraseFor(userId) {
       return begin(async run => {
         const ids = (await many<{ id: string }>(run, 'SELECT id FROM shared_bundles WHERE user_id = $1', [userId])).map(r => r.id);
+        for (const id of ids) await run('INSERT INTO ended_shares (id) VALUES ($1) ON CONFLICT DO NOTHING', [id]);
         for (const t of ['shared_requests', 'shared_opens', 'shared_bundles']) await run(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
         return ids;
       });
@@ -171,8 +186,8 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
       return r ? requestOf(r) : null;
     },
 
-    async pendingRequests(userId) {
-      return (await many(q, `SELECT ${REQUEST} FROM shared_requests WHERE user_id = $1 AND pulled = 0 ORDER BY requested_at`, [userId])).map(requestOf);
+    async pendingRequests(userId, profileId) {
+      return (await many(q, `SELECT ${REQUEST} FROM shared_requests WHERE user_id = $1 AND pulled = 0 AND ${ofPerson('$2')} ORDER BY requested_at`, [userId, profileId ?? null])).map(requestOf);
     },
 
     async ackRequests(userId, ids) {
@@ -180,7 +195,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
     },
 
     async decide(userId, id, status, wrappedKey, now) {
-      return (await changed(q, `UPDATE shared_requests SET status = $1, wrapped_key = $2, decided_at = $3 WHERE user_id = $4 AND id = $5 AND status = 'pending'
+      return (await changed(q, `UPDATE shared_requests SET status = $1, wrapped_key = $2, decided_at = $3 WHERE user_id = $4 AND id = $5 AND status <> 'denied'
         AND bundle_id IN (SELECT id FROM shared_bundles WHERE revoked_at IS NULL AND expires_at > $3)`, [status, status === 'approved' ? wrappedKey : null, now, userId, id])) === 1;
     },
 
@@ -191,8 +206,8 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
       await q('INSERT INTO shared_opens (bundle_id, user_id, at, country, document_id, count_view) VALUES ($1, $2, $3, $4, $5, $6)', [bundleId, have.user_id, at, country, documentId, countView ? 1 : 0]);
     },
 
-    async pendingOpens(userId, limit) {
-      return (await many(q, 'SELECT id, bundle_id, at, country, document_id, count_view FROM shared_opens WHERE user_id = $1 ORDER BY id LIMIT $2', [userId, limit])).map((r): SharedOpen => ({
+    async pendingOpens(userId, limit, profileId) {
+      return (await many(q, `SELECT id, bundle_id, at, country, document_id, count_view FROM shared_opens WHERE user_id = $1 AND ${ofPerson('$3')} ORDER BY id LIMIT $2`, [userId, limit, profileId ?? null])).map((r): SharedOpen => ({
         id: Number(r.id), bundleId: r.bundle_id as string, at: r.at as string, country: (r.country as string | null) ?? null, documentId: (r.document_id as string | null) ?? null, countView: r.count_view === 1,
       }));
     },
