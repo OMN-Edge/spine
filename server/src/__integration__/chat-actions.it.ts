@@ -58,7 +58,7 @@ describeLive('asking the assistant to share, note, correct and tidy', () => {
     await confirm(w, note);
     const notes = (await getStore().documents.findFor(OWNER_ID, year.visitNew.id))!.user_notes ?? '';
     expect(notes.startsWith('Ask about the statin dose.')).toBe(true);
-    expect(notes).toMatch(/dose should change/i);
+    expect(notes).toMatch(/dose\b.*\bchange/i); // "the dose should change" or "should the dose change": the model words it
   });
 
   it('corrects one value of a result and shows before and after', async () => {
