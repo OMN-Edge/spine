@@ -24,6 +24,7 @@ import { invoiceSummary } from '../billing/invoicing/summary.js';
 import { PDF_PATH } from 'spine-billing/invoicing/efactura.js';
 import { alertOperator } from '../billing/invoicing/alert.js';
 import { withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
+import { endWithdrawnPlan } from '../billing/withdrawal.js';
 import { getMailer } from '../mail/index.js';
 import { randomUUID } from 'node:crypto';
 import { grantOnce, mayBuy, takeBack, topupLeft, type Addon } from '../plans/addons.js';
@@ -244,7 +245,7 @@ export async function billingRoutes(app: FastifyInstance) {
     }
   });
 
-  // Withdrawing from a purchase (the EU's fourteen days): the buyer asks, and is sent the confirmation of the request; the operator decides on the admin page.
+  // Withdrawing from a purchase (the EU's fourteen days): the buyer asks, the plan ends, and the confirmation is mailed; the operator pays back on the admin page.
   app.post('/api/billing/withdraw', { preHandler: requireAuth, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const config = loadBillingConfig();
     if (!config.enabled) return reply.status(404).send({ error: 'this instance has no plans' });
@@ -255,12 +256,14 @@ export async function billingRoutes(app: FastifyInstance) {
     const user = await store.users.findById(req.userId);
     if (!user) return reply.status(404).send({ error: 'not found' });
     const at = new Date().toISOString();
-    if (!(await store.billing.requestWithdrawal(randomUUID(), req.userId, at, (await store.billing.get(req.userId))?.subscription_id ?? null))) return reply.status(409).send({ error: 'a request is open already', code: 'withdrawal_open' });
+    const request = { id: randomUUID(), user_id: req.userId, subscription_id: (await store.billing.get(req.userId))?.subscription_id ?? null };
+    if (!(await store.billing.requestWithdrawal(request.id, req.userId, at, request.subscription_id))) return reply.status(409).send({ error: 'a request is open already', code: 'withdrawal_open' });
     await store.metrics.bump('withdrawal_requested', day());
+    const ended = await endWithdrawnPlan(request);
     // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
     const mailer = getMailer();
     if (mailer.enabled) await mailer.send(withdrawalReceivedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, at)).catch(err => logger.warn('the withdrawal confirmation could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
-    await alertOperator('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${at.slice(0, 10)}.`, 'A withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth (or more), and end the plan, within 14 days, on /admin.']);
+    await alertOperator('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${at.slice(0, 10)}.`, ended ? 'The plan has ended.' : 'The plan could not be ended at the payment provider yet; it is tried again every hour.', 'A withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth (or more), within 14 days, on /admin.']);
     return reply.send({ ok: true, requested_at: at });
   });
 
@@ -346,6 +349,8 @@ export async function billingRoutes(app: FastifyInstance) {
     // A late payment may still be taken, though the plan has stopped or was cancelled: no second one is sold beside it, and it is not a plan to change (S-133).
     if (sub?.status === 'past_due') return { ok: false, status: 409, body: { error: 'the last payment did not go through and may still be tried again', code: 'payment_owed' } } as const;
     if (subscriptionEntitles(sub, now)) return { ok: false, status: 409, body: { error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' } } as const;
+    // The withdrawal is paid back first: until then the account's purchase is the one it is for, which the refund is worked out from.
+    if (await store.billing.openWithdrawalOf(userId)) return { ok: false, status: 409, body: { error: 'the last purchase is being paid back', code: 'withdrawal_open' } } as const;
     // The founding price goes to the first places on the yearly plan; it is locked for as long as the subscription runs.
     const founding = plan === 'premium' && interval === 'year' && (await store.billing.foundingHeld()) < FOUNDING_LIMIT;
     const price = plan === 'family' ? config.family![interval] : plan === 'essential' ? config.essential![interval] : founding ? config.prices.founding : interval === 'year' ? config.prices.year : config.prices.month;

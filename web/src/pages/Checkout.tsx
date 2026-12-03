@@ -29,6 +29,7 @@ export function itemOf(params: URLSearchParams): Item | null {
 const PROBLEMS: Record<string, string> = {
   already_subscribed: msg('You already have a plan. Change it on the plans page.'),
   payment_owed: msg('Your last payment did not go through and may still be tried again. You can choose a plan once it is paid or is no longer tried; your account page shows how to pay it.'),
+  withdrawal_open: msg('You have withdrawn from your last purchase. You can choose a plan again once it has been paid back.'),
   plan_not_offered: msg('This is not sold for your account.'),
   billing_details_required: msg('Save the billing details first.'),
   not_the_payer: msg('Your account holds a seat in another account’s plan: the account that pays for it chooses the plan.'),

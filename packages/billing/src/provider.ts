@@ -197,6 +197,8 @@ export interface BillingProvider {
    * in full or the part named, the newest payment first; with no `since`, the last payment alone. A buyer's withdrawal, decided by the operator. Done once for a key; says what was paid back.
    */
   withdraw(input: { subscriptionId: string; amountMinor: number | null; key: string; since?: string | null }): Promise<{ refundedMinor: number; currency: string }>;
+  /** Ends a subscription at once, with nothing billed for the rest of the period and nothing paid back; one already ended is no error. What it is then, as its message would say it. */
+  endSubscription(subscriptionId: string, key: string): Promise<ProviderEvent | null>;
   /** What was paid for the subscription since `since`, all of it, in the minor unit, and in how many payments, to suggest what to pay back on a withdrawal; null where the provider cannot say (the operator pays back there from its dashboard). */
   paidSince(subscriptionId: string, since: string): Promise<{ amountMinor: number; currency: string; payments: number } | null>;
   /**

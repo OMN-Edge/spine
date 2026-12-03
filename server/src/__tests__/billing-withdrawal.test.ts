@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
+import { endWithdrawnPlans } from '../billing/withdrawal.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { TEST_PASSWORD } from './helpers/seed.js';
@@ -36,13 +37,14 @@ describe('withdrawing from a purchase', () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  beforeEach(() => { sent = []; resetMailer(fakeMailer); });
+  // Asking to withdraw ends the plan at Stripe: no answer there unless a test gives one.
+  beforeEach(() => { sent = []; resetMailer(fakeMailer); stripe({}); });
   afterEach(() => { vi.unstubAllGlobals(); resetMailer(null); });
 
   /** A buyer with a Stripe subscription whose first payment was `days` ago, and its invoice. */
   async function buyer(name: string, days: number) {
     const user = await createTestUser(`${name}@spine.test`);
-    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: NOW(), started_at: ago(days) });
+    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(1 / 24), started_at: ago(days) });
     await store().billing.queueInvoice(`cs_${name}`, user.id, ago(days));
     await store().billing.updateInvoice(`cs_${name}`, { state: 'done', issuer_ref: `inv_${name}`, series: 'SPN', number: '00001' }, ago(days));
     return { ...user, cookie: await loginAs(app, user.email, TEST_PASSWORD) };
@@ -102,6 +104,32 @@ describe('withdrawing from a purchase', () => {
     expect(again.statusCode).toBe(409);
     expect(again.json()).toMatchObject({ code: 'withdrawal_open' });
     expect((await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json().withdrawal).toMatchObject({ allowed: false, requested: true });
+  });
+
+  it('ends the plan when it is asked for, before anything is paid back, and sells no other until it is', async () => {
+    const b = await buyer('wd-ends', 2);
+    const canceled = { id: 'sub_wd-ends', status: 'canceled', customer: 'cus_wd-ends', items: { data: [] }, metadata: { user_id: b.id } };
+    const calls = stripe({ '/v1/subscriptions/sub_wd-ends': { json: canceled } });
+    expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, remoteAddress: '10.8.0.1', payload: {} })).statusCode).toBe(200);
+    expect(calls.map(c => c.method)).toEqual(['DELETE', 'GET']);
+    const view = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json();
+    expect(view).toMatchObject({ subscription: null, withdrawal: { requested: true } });
+    expect(view.plan).not.toBe('premium');
+    expect(await store().billing.openWithdrawalOf(b.id)).toMatchObject({ state: 'requested', refunded_minor: null });
+    expect((await app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: b.cookie }, payload: { plan: 'premium', interval: 'year' } })).json().code).toBe('withdrawal_open');
+  });
+
+  it('keeps the request when Stripe cannot end the plan, and the hourly work ends it', async () => {
+    const b = await buyer('wd-later', 2);
+    stripe({ '/v1/subscriptions/sub_wd-later': { status: 500, json: {} } });
+    expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, remoteAddress: '10.8.0.2', payload: {} })).statusCode).toBe(200);
+    expect((await store().billing.get(b.id))!.status).toBe('active');
+    stripe({ '/v1/subscriptions/sub_wd-later': { json: { id: 'sub_wd-later', status: 'canceled', items: { data: [] }, metadata: { user_id: b.id } } } });
+    await endWithdrawnPlans();
+    expect((await store().billing.get(b.id))!.status).toBe('canceled');
+    const calls = stripe({ '/v1/subscriptions/sub_wd-later': { json: {} } });
+    await endWithdrawnPlans();
+    expect(calls.filter(c => c.url.includes('sub_wd-later'))).toEqual([]);
   });
 
   it('lists the open requests for the operator, who alone decides them', async () => {

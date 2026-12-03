@@ -451,7 +451,7 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
         if (!intent) throw new Error('the payment of the subscription cannot be found to pay back');
         intents.push({ intent, paid: inv.paid });
       }
-      await call('DELETE', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { invoice_now: 'false', prorate: 'false' }, `${key}:end`).catch(err => { if (!/\(resource_missing\)/.test(String(err))) throw err; });
+      await end(subscriptionId, `${key}:end`);
       // The part named is taken from the newest payment first; each refund is made once for the key and its place in the list.
       let left = amountMinor;
       let refundedMinor = 0;
@@ -466,6 +466,11 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
         if (left !== null) left -= refund.amount;
       }
       return { refundedMinor, currency };
+    },
+
+    async endSubscription(subscriptionId: string, key: string): Promise<ProviderEvent | null> {
+      await end(subscriptionId, key);
+      return this.readSubscription(subscriptionId);
     },
 
     async paidSince(subscriptionId: string, since: string): Promise<{ amountMinor: number; currency: string; payments: number } | null> {
@@ -633,6 +638,11 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       return { status: 'done', event: subscriptionEvent({ id: `change_${subscriptionId}_${at}`, type: 'customer.subscription.updated', created: Math.floor(Date.now() / 1000), data: { object: sub } }) };
     },
   };
+
+  /** The subscription cancelled now, with nothing billed or credited for the rest of the period; one already ended is not an error. */
+  async function end(subscriptionId: string, key: string): Promise<void> {
+    await call('DELETE', `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, { invoice_now: 'false', prorate: 'false' }, key).catch(err => { if (!/\(resource_missing\)/.test(String(err))) throw err; });
+  }
 
   /** The subscription's one item (Spine's subscriptions have one price), its customer, and whether the new price repeats as often as the one it has. */
   async function itemOf(subscriptionId: string, priceId: string): Promise<{ item: string; customer: string; sameInterval: boolean; periodEnd: string | null }> {
