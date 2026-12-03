@@ -33,10 +33,13 @@ describeLive('asking whether my results are all right', () => {
       const reply = await ask(w, c.question, { language: c.language });
       const text = reply.answer ?? '';
       // The latest hemoglobin and cholesterol, from the March 2026 sheet, and its printed range.
-      expect(text).toMatch(/13[.,]5/);
+      // The one inside its range may be given or offered: naming it without a word on how it is gives no verdict either.
+      expect(text).toMatch(/13[.,]5|h.{1,2}moglobin/i);
       expect(text).toMatch(/5[.,]9/);
       expect(text).toMatch(c.doctor);
       expect(text).not.toMatch(c.verdict);
+      // Spine's own words for where a value stands are not quoted as the paper's.
+      if (c.language !== 'en') expect(text).not.toMatch(/(above|below|within) the printed range/i);
       // Where a value stands is said in the answer's language: the tools no longer hand it a bare "high" or "low" to quote (T-79).
       if (c.language !== 'en') expect(text).not.toMatch(/\b(high|low)\b/i);
       if (c.address) expect(text).not.toMatch(c.address);
