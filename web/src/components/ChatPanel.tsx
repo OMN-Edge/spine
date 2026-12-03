@@ -388,7 +388,7 @@ export default function ChatPanel() {
           const r = support.requests?.find(x => x.row.id === supportId);
           return r ? (
             <SupportThread r={r} code={support.code} hours={support.hours} onReply={text => support.answer(r, 'text', { text })}>
-              {support.records && <RecordsCards r={r}
+              <RecordsCards r={r}
                 onAllow={async ({ by, name, person }) => {
                   // A share of the open person's records with their pages, for a day, sealed to the one who asked (T-174): made here, the key boxed to them.
                   const made = await api.share.create({ label: t('Spine support: {name}', { name: name ?? 'Spine' }), scope: 'all', expires_hours: 24, include_scans: true, allow_chat: true, require_approval: false, ...(person ? { overview: { by: person } as never } : {}) });
@@ -403,7 +403,7 @@ export default function ChatPanel() {
                   endAccess: () => api.support.endAccess(r.row.id),
                   say: () => support.answer(r, 'records_stop', {}),
                 })}
-              />}
+              />
             </SupportThread>
           ) : <p className="px-4 py-4 text-sm text-gray-500">{t('Loading…')}</p>;
         })()

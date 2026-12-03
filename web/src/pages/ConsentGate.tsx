@@ -59,7 +59,7 @@ export default function ConsentGate({ need, done }: { need: { health: boolean; t
           <button type="button" onClick={() => setLeaving(true)} className="text-gray-500 hover:underline">{t('I do not agree: delete my account')}</button>
         ) : (
           <div className="space-y-2">
-            <p className="text-gray-600">{t('This deletes the account {email}, its records and its files, at once, with the copy of them in the backups. Database backups made earlier keep the account’s row, its wrapped keys and a list of its sealed objects, for a few days. Type your address to confirm.', { email })}</p>
+            <p className="text-gray-600">{t('This deletes the account {email}, its records and its files at once; their copies in the backups are gone within seven days. Database backups made earlier keep the account’s row, its wrapped keys and a list of its sealed objects, for a few days. Type your address to confirm.', { email })}</p>
             <input value={confirm} onChange={e => setConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />
             <button type="button" onClick={leave} disabled={confirm.trim().toLowerCase() !== email.toLowerCase()} className="text-red-700 hover:underline disabled:opacity-50">{t('Delete my account')}</button>
           </div>

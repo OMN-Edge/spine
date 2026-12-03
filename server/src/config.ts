@@ -121,14 +121,6 @@ export function adminEmails(env: NodeJS.ProcessEnv = process.env): Set<string> {
   return new Set((env.SPINE_ADMIN_EMAILS ?? '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean));
 }
 
-/**
- * Whether a person can let the one who answers their request read their records for a day (DESIGN-10 section 4b, SECURITY.md M-59, the terms' "Help from a
- * person"). On unless `SPINE_SUPPORT_RECORDS=off`.
- */
-export function supportRecords(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.SPINE_SUPPORT_RECORDS !== 'off';
-}
-
 /** The mail section on its own, so `getMailer()` does not depend on unrelated settings. */
 export function loadMailConfig(env: NodeJS.ProcessEnv = process.env): MailEnvConfig {
   const problems: string[] = [];

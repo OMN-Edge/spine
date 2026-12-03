@@ -113,14 +113,14 @@ export default function YourData() {
       <button type="button" onClick={exportEverything} className="text-sm text-brand-600 hover:underline mb-5">{t('Export everything')}</button>
 
       <h3 className="text-sm font-medium text-gray-900 mb-1">{t('Start over')}</h3>
-      <p className="text-xs text-gray-600 mb-2">{t('This erases every record, file and share link of {email}, with the copy of them in the backups, and keeps the account as it is: its address, password, recovery kit, two-factor sign-in, passkeys and plan. Every device is signed out, and you sign in again with the same password to an empty archive. An emergency card you printed stops opening. Type your address to confirm.', { email })}</p>
+      <p className="text-xs text-gray-600 mb-2">{t('This erases every record, file and share link of {email}; their copies in the backups are gone within seven days. The account stays as it is: its address, password, recovery kit, two-factor sign-in, passkeys and plan. Every device is signed out, and you sign in again with the same password to an empty archive. An emergency card you printed stops opening. Type your address to confirm.', { email })}</p>
       <p className="text-xs text-gray-600 mb-2">{t('Anyone you let into records, and anyone who let you into theirs, loses that access: they have to be invited again.')}</p>
       <input value={wipeConfirm} onChange={e => setWipeConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />
       {wipeError && <Notice kind="error">{wipeError}</Notice>}
       <button type="button" onClick={wipe} disabled={!typed(wipeConfirm) || busy} className={`${buttonClass} bg-red-700 hover:bg-red-800 disabled:opacity-50 mb-5`}>{t('Wipe my records')}</button>
 
       <h3 className="text-sm font-medium text-gray-900 mb-1">{t('Delete the account')}</h3>
-      <p className="text-xs text-gray-600 mb-2">{t('This deletes the account {email}, its records and its files, at once, with the copy of them in the backups. Database backups made earlier keep the account’s row, its wrapped keys and a list of its sealed objects, for a few days. Type your address to confirm.', { email })}</p>
+      <p className="text-xs text-gray-600 mb-2">{t('This deletes the account {email}, its records and its files at once; their copies in the backups are gone within seven days. Database backups made earlier keep the account’s row, its wrapped keys and a list of its sealed objects, for a few days. Type your address to confirm.', { email })}</p>
       <p className="text-xs text-gray-600 mb-2">{t('If you have let other people into the records of someone you look after, they lose access to them when this account is deleted.')}</p>
       {billing?.enabled && billing.seat === 'organizer' && <p className="text-xs text-gray-600 mb-2">{t('If other accounts hold a seat in your plan, their seats end when this account is deleted.')}</p>}
       <input value={confirm} onChange={e => setConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />

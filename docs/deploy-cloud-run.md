@@ -63,7 +63,7 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
 
    Keep that password for the next step and nowhere else; it is hex so that it can stand in an address as it is. **Connections:** every instance holds up to `SPINE_DATABASE_POOL` (the files set 4 for the server and 3 for the relay) and Cloud Run adds instances as load rises, so the instance count times the pool, with the relay's and the job's, must stay under what the database allows (`SHOW max_connections`, and keep a fifth free for you). The files' `maxScale: 40` at those pools is about 280. To go higher, put Cloud SQL's managed connection pooling, or PgBouncer, between them and the database, and raise `maxScale` with it.
 
-4. **The bucket for the sealed bytes,** as in [deployment-gcp.md](deployment-gcp.md#where-the-sealed-bytes-go-cloud-run-and-other-hosts-with-no-disk): an EU location, uniform bucket-level access, public access prevented, and versioning or soft delete on (that is its backup).
+4. **The bucket for the sealed bytes,** as in [deployment-gcp.md](deployment-gcp.md#where-the-sealed-bytes-go-cloud-run-and-other-hosts-with-no-disk): an EU location, uniform bucket-level access, public access prevented, soft delete at seven days (that is its backup) and versioning off.
 
    ```bash
    gcloud storage buckets create gs://$BUCKET --location=eu --uniform-bucket-level-access --public-access-prevention

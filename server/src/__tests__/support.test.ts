@@ -105,25 +105,18 @@ describe('requests for help', () => {
     const now = new Date().toISOString();
     await store.shared.put(maria2.id, { id: link, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), requireApproval: false, size: 10, blobs: 0, blobBytes: 0 }, now);
     const until = new Date(Date.now() + 86_400_000).toISOString();
-    // Switched off: neither the ask nor the record of it.
-    process.env.SPINE_SUPPORT_RECORDS = 'off';
-    expect((await call('POST', '/api/support/requests/req-maria2-1/access', cookie, { link, until, by: 'Ana' })).statusCode).toBe(404);
-    expect((await call('POST', '/api/desk/requests/req-maria2-1/messages', ana, { kind: 'records_ask', body: sealed(60) })).json().code).toBe('records_off');
-    delete process.env.SPINE_SUPPORT_RECORDS;
-    try {
-      expect((await call('POST', '/api/desk/requests/req-maria2-1/messages', ana, { kind: 'records_ask', body: sealed(61) })).statusCode).toBe(200);
-      // Someone else's share is refused.
-      const other = 'M'.repeat(22);
-      await store.shared.put(mariaId, { id: other, expiresAt: until, requireApproval: false, size: 10, blobs: 0, blobBytes: 0 }, now);
-      expect((await call('POST', '/api/support/requests/req-maria2-1/access', cookie, { link: other, until, by: 'Ana' })).statusCode).toBe(404);
-      expect((await call('POST', '/api/support/requests/req-maria2-1/access', cookie, { link, until, by: 'Ana' })).statusCode).toBe(200);
-      expect((await call('GET', `/api/desk/people/${maria2.id}`, ana)).json().requests[0].access).toEqual({ link, until, by: 'Ana' });
-      // Closed on the desk: the share is ended at once, its sealed copy removed.
-      expect((await call('POST', '/api/desk/requests/req-maria2-1/close', ana)).statusCode).toBe(200);
-      await new Promise(r => setTimeout(r, 50));
-      expect((await store.shared.get(link))?.revokedAt).toBeTruthy();
-      expect((await store.support.get(maria2.id, 'req-maria2-1'))?.access).toBeNull();
-    } finally { delete process.env.SPINE_SUPPORT_RECORDS; }
+    expect((await call('POST', '/api/desk/requests/req-maria2-1/messages', ana, { kind: 'records_ask', body: sealed(61) })).statusCode).toBe(200);
+    // Someone else's share is refused.
+    const other = 'M'.repeat(22);
+    await store.shared.put(mariaId, { id: other, expiresAt: until, requireApproval: false, size: 10, blobs: 0, blobBytes: 0 }, now);
+    expect((await call('POST', '/api/support/requests/req-maria2-1/access', cookie, { link: other, until, by: 'Ana' })).statusCode).toBe(404);
+    expect((await call('POST', '/api/support/requests/req-maria2-1/access', cookie, { link, until, by: 'Ana' })).statusCode).toBe(200);
+    expect((await call('GET', `/api/desk/people/${maria2.id}`, ana)).json().requests[0].access).toEqual({ link, until, by: 'Ana' });
+    // Closed on the desk: the share is ended at once, its sealed copy removed.
+    expect((await call('POST', '/api/desk/requests/req-maria2-1/close', ana)).statusCode).toBe(200);
+    await new Promise(r => setTimeout(r, 50));
+    expect((await store.shared.get(link))?.revokedAt).toBeTruthy();
+    expect((await store.support.get(maria2.id, 'req-maria2-1'))?.access).toBeNull();
   });
 
   it('takes at most twenty messages a day from one account', async () => {

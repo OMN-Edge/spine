@@ -72,7 +72,7 @@ Spine is versioned `0.x` until its first production release: anything may change
 ### For whoever runs an instance
 
 - The admin page is arranged by job: support, billing, marketing and the service. You give a job to a person, and each sees only its pages. It opens on what is waiting for you, and "Before you sell" lists the setup steps that are left. The old addresses lead to the new ones.
-- There is a support desk for the requests people write. What they say is sealed to the people you give the support job and its key; the server cannot read it. `SPINE_SUPPORT_RECORDS=off` stops people from letting the one who answers read their records.
+- There is a support desk for the requests people write. What they say is sealed to the people you give the support job and its key; the server cannot read it. A person can let the one who answers read their records for a day.
 - The AI model is chosen on the admin page, with no restart, and saved only after the relay has tried it. Providers' price pages are read once a day, and a changed price is proposed, never applied by itself. People no longer choose a model when they read a page again.
 - What an account's AI use costs is now counted from the provider's own count of tokens, calls that fail included. One hidden monthly ceiling in euros, which grows with the pages an account may read, replaces the separate ones by the month. With plans on, an account has no daily limit on calls; a share link and the demo keep theirs.
 - `SPINE_AI_CEILING_EUR` pauses new sign-ups when the month's AI cost reaches it (open registration, with plans on).

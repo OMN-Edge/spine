@@ -1354,7 +1354,7 @@ Status: auto (`staff`: two-step sign-in required, a job's pages to that job alon
 ### 19.6 Letting the one who answers read the records
 The one who answers can ask from the desk (which asks them first); the person gets a card from them by name and, on "Allow for 24 hours", their device makes a day's share of the open person's records sealed to that one person, who opens it from the desk in a new tab. It ends at the hour, on Stop, when the request is closed or deleted.
 
-Status: auto (`support`: off when switched off, only the person's own share recorded, ended at once when the request is closed).
+Status: auto (`support`: only the person's own share recorded, ended at once when the request is closed).
 
 ## Gaps found while writing this
 

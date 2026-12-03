@@ -38,7 +38,6 @@ async function openRow(row: SupportRequestRow): Promise<OpenedSupportRequest> {
 
 export function useSupport(active: boolean) {
   const [key, setKey] = useState<{ id: string; public_key: string } | null | undefined>(undefined);
-  const [records, setRecords] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const [requests, setRequests] = useState<OpenedSupportRequest[] | null>(null);
   const [hours, setHours] = useState<{ now: boolean; next: string | null } | null>(null);
@@ -46,7 +45,6 @@ export function useSupport(active: boolean) {
     if (!unlocked()) return;
     const [k, r] = await Promise.all([api.support.key().catch(() => null), api.support.requests().catch(() => null)]);
     setKey(k?.key ?? null);
-    setRecords(!!k?.records);
     if (k?.key) setCode(await keyCode(k.key.public_key, 'support'));
     if (r) setRequests(await Promise.all(r.requests.map(openRow)));
   }, []);
@@ -93,5 +91,5 @@ export function useSupport(active: boolean) {
 
   const seen = useCallback(async (id: string) => { await api.support.seen(id).catch(() => undefined); setRequests(rs => rs?.map(r => (r.row.id === id ? { ...r, unread: false } : r)) ?? rs); }, []);
   const remove = useCallback(async (id: string) => { await api.support.remove(id); await refresh(); }, [refresh]);
-  return { key, code, records, requests, hours, loadHours, refresh, write, answer, acceptKey, seen, remove, unread: requests?.filter(r => r.unread).length ?? 0 };
+  return { key, code, requests, hours, loadHours, refresh, write, answer, acceptKey, seen, remove, unread: requests?.filter(r => r.unread).length ?? 0 };
 }

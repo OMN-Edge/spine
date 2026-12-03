@@ -16,7 +16,7 @@ The people Spine is built for and the situations that bring them to it. [require
 
 **P6 — The doctor who receives a link.** Has a few minutes, may not share the patient's language, owes the patient nothing, and has no reason to trust an app. They need to see whose records these are, why they were sent and what matters, in their language, with the original one tap away.
 
-**P7 — The operator.** Runs Spine: approves accounts, watches the numbers that say whether it is working, sets prices, and sends the invoices. Never sees a record, with one exception: a person who asks for help can let the one who answers read their records for a day (19.6), which the operator can switch off.
+**P7 — The operator.** Runs Spine: approves accounts, watches the numbers that say whether it is working, sets prices, and sends the invoices. Never sees a record, with one exception: a person who asks for help can let the one who answers read their records for a day (19.6).
 
 A person is often more than one profile: someone who moved as a child (P1) may now live abroad (P2) and travel for work (P3).
 

@@ -53,7 +53,7 @@ export default function Desk({ jobs, email }: { jobs: StaffJobs; email: string |
   if (!view.current) return <NoKeyYet canMake={view.can_make} unlocked={unlocked} onMade={() => void loadKey()} />;
   if (!pairs) return <p className="text-sm text-gray-500">{t('Opening…')}</p>;
   if (!pairs.has(view.current)) return <WaitingForKey ownPublicKey={view.own_public_key} />;
-  return <DeskOpen pairs={pairs} jobs={jobs} records={view.records} ownPublicKey={view.own_public_key} />;
+  return <DeskOpen pairs={pairs} jobs={jobs} ownPublicKey={view.own_public_key} />;
 }
 
 function NoKeyYet({ canMake, unlocked, onMade }: { canMake: boolean; unlocked: UnlockedKeys; onMade: () => void }) {
@@ -133,7 +133,7 @@ function useTranslateMode(userId: string | undefined): [TranslateMode, (m: Trans
   return [mode, set];
 }
 
-function DeskOpen({ pairs, jobs, records, ownPublicKey }: { pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; records: boolean; ownPublicKey: string | null }) {
+function DeskOpen({ pairs, jobs, ownPublicKey }: { pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; ownPublicKey: string | null }) {
   const { t, lang } = useI18n();
   const reads = useReadLanguages(lang);
   const format = useFormat();
@@ -197,14 +197,14 @@ function DeskOpen({ pairs, jobs, records, ownPublicKey }: { pairs: Map<string, S
   return (
     <div className="flex gap-6">
       {list}
-      {userId ? <Thread key={userId} userId={userId} pairs={pairs} jobs={jobs} records={records} ownPublicKey={ownPublicKey} onChanged={() => setTick(n => n + 1)} />
+      {userId ? <Thread key={userId} userId={userId} pairs={pairs} jobs={jobs} ownPublicKey={ownPublicKey} onChanged={() => setTick(n => n + 1)} />
         : <div className="hidden flex-1 items-center justify-center text-sm text-gray-500 lg:flex">{waiting && waiting.length > 0 ? t('Open the oldest request on the left.') : t('A request opens here when someone writes.')}</div>}
     </div>
   );
 }
 
 /** One person's whole conversation, oldest first, each request beginning with its day and ending with its closing line; the reply at the foot. */
-function Thread({ userId, pairs, jobs, records, ownPublicKey, onChanged }: { userId: string; pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; records: boolean; ownPublicKey: string | null; onChanged: () => void }) {
+function Thread({ userId, pairs, jobs, ownPublicKey, onChanged }: { userId: string; pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; ownPublicKey: string | null; onChanged: () => void }) {
   const { t, lang } = useI18n();
   const accountLines = useAccountLines();
   const contextLines = useContextLines();
@@ -280,12 +280,12 @@ function Thread({ userId, pairs, jobs, records, ownPublicKey, onChanged }: { use
   // While the records are open to this answerer, the assistant can read them too: the share opened in this browser's reader core, as a doctor's browser opens it.
   const [shared, setShared] = useState<{ link: string; key: string } | null>(null);
   useEffect(() => {
-    const open = records ? requests?.find(r => r.row.access && Date.parse(r.row.access.until) > Date.now()) : null;
+    const open = requests?.find(r => r.row.access && Date.parse(r.row.access.until) > Date.now());
     if (!open) { setShared(null); return; }
     let live = true;
     void shareOf(open).then(async s => { if (!s || !live) return; await reader.openShare(s.link, s.key); if (live) setShared(s); }).catch(() => undefined);
     return () => { live = false; };
-  }, [requests, records]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [requests]); // eslint-disable-line react-hooks/exhaustive-deps
   const [assistantOpen, setAssistantOpen] = useState(false);
   const reopen = async (id: string) => {
     try { await api.desk.reopen(id); await load(); onChanged(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not open it again')); }
@@ -380,7 +380,7 @@ function Thread({ userId, pairs, jobs, records, ownPublicKey, onChanged }: { use
                 </> : undefined;
                 return <Bubble key={m.seq} m={shown && !original ? { ...m, text: shown } : m} format={format} who={who} toggle={toggle} />;
               })}
-              {records && r.row.access && Date.parse(r.row.access.until) > Date.now() && (
+              {r.row.access && Date.parse(r.row.access.until) > Date.now() && (
                 <div className="mx-auto max-w-md rounded-xl border border-brand-200 bg-white px-4 py-3 text-sm">
                   <p className="flex items-start gap-2.5 text-gray-800"><VertebraMark state="waiting" />{t('{name} lets you read the records until {when}.', { name: who, when: format.dateTime(r.row.access.until) })}</p>
                   <p className="mt-2"><button type="button" onClick={() => void openRecords(r)} className="font-medium text-brand-700 hover:underline">{t('Open the records')}</button> <span className="text-xs text-gray-600">{t('in a new tab')}</span></p>
@@ -427,7 +427,7 @@ function Thread({ userId, pairs, jobs, records, ownPublicKey, onChanged }: { use
               ) : (
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <button type="submit" disabled={!reply.trim() || !current.key} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Send')}</button>
-                  {records && <button type="button" onClick={() => setAsking('records')} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Ask to see the records')}</button>}
+                  <button type="button" onClick={() => setAsking('records')} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Ask to see the records')}</button>
                   <button type="button" onClick={() => setAsking('close')} className="ml-auto text-sm text-gray-600 hover:text-gray-900">{t('Close the request')}</button>
                 </div>
               )}

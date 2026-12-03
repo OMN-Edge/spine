@@ -9,7 +9,6 @@ import { supportEvents } from '../staff/events.js';
 import { answerersHours, nextReader } from '../staff/hours.js';
 import { listenForRequests } from '../staff/notices.js';
 import { answerWaitsMail } from '../staff/mail.js';
-import { supportRecords } from '../config.js';
 import { removeShare, SHARE_ID } from '../shared-files.js';
 import { mailAfter } from '../identity/index.js';
 
@@ -62,13 +61,12 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
   // The support key every device seals a request to, and its holders' first names for the conversation's foot. None until an administrator made it.
   app.get('/api/support/key', { preHandler: [requireAuth] }, async (_req, reply) => {
     const key = await store().staff.supportKey();
-    return reply.header('Cache-Control', 'no-store').send({ key: key ? { id: key.id, public_key: key.public_key } : null, records: supportRecords() });
+    return reply.header('Cache-Control', 'no-store').send({ key: key ? { id: key.id, public_key: key.public_key } : null });
   });
 
-  // Records opened to the one who answers (T-174, on unless SPINE_SUPPORT_RECORDS=off): the person's device made a share of them, sealed to that person's
+  // Records opened to the one who answers (T-174): the person's device made a share of them, sealed to that person's
   // key; this says which, and until when, so the desk shows it and the server ends it with the request. The share must be this account's own.
   app.post<{ Params: { id: string }; Body: { link?: unknown; until?: unknown; by?: unknown } }>('/api/support/requests/:id/access', { preHandler: [requireAuth] }, async (req, reply) => {
-    if (!supportRecords()) return reply.status(404).send({ error: 'this is not on here' });
     const { link, until, by } = req.body ?? {};
     if (typeof link !== 'string' || !SHARE_ID.test(link) || typeof until !== 'string' || Number.isNaN(Date.parse(until)) || (by !== null && typeof by !== 'string')) return reply.status(400).send({ error: 'the link, until when and who' });
     const s = store();
@@ -175,7 +173,6 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
   app.post<{ Params: { id: string }; Body: { kind?: unknown; body?: unknown } }>('/api/desk/requests/:id/messages', { preHandler: [requireAuth, desk], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { kind, body } = req.body ?? {};
     if (!SUPPORT_KINDS.includes(kind as SupportKind) || !b64(body, MAX_BODY)) return reply.status(400).send({ error: 'a kind and a sealed body are needed' });
-    if (kind !== 'text' && !supportRecords()) return reply.status(409).send({ error: 'asking to see the records is not on here', code: 'records_off' });
     const seq = await store().support.addFromSupport(req.params.id, req.userId, kind as SupportKind, body, new Date().toISOString());
     if (seq === null) return reply.status(409).send({ error: 'the request is closed or gone' });
     if (kind === 'text' || kind === 'records_ask') {
@@ -224,7 +221,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
     const holders = current ? await Promise.all((await s.staff.holders(current.id)).map(async h => ({ user_id: h.user_id, email: (await s.users.findById(h.user_id))?.email ?? null, opened: !!h.sealed }))) : [];
     return reply.header('Cache-Control', 'no-store').send({
       keys: keys.map(k => ({ id: k.id, public_key: k.public_key, retired_at: k.retired_at })), current: current?.id ?? null, mine, holders,
-      own_public_key: own?.public_key ?? null, can_make: (await requestJobs(req, doors)).admin, records: supportRecords(),
+      own_public_key: own?.public_key ?? null, can_make: (await requestJobs(req, doors)).admin,
     });
   });
 

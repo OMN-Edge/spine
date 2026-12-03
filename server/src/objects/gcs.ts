@@ -29,7 +29,7 @@ const adc = (): Credentials => {
  * old bytes or the new. A request that fails with a server error or a rate limit is tried again a few times; one that fails otherwise,
  * or still fails, throws, so "the bucket could not be reached" is never taken for "there is no such object".
  *
- * Authorisation needs `roles/storage.objectAdmin` on the bucket and no more. Turn on the bucket's versioning or soft delete: that, and
+ * Authorisation needs `roles/storage.objectAdmin` on the bucket and no more. Keep the bucket's soft delete on and its versioning off: that, and
  * not this code, is the backup of the sealed bytes (docs/deployment-gcp.md).
  */
 export function createGcsObjects(options: GcsOptions): ObjectStore {

@@ -594,7 +594,7 @@ export interface DeskThreadRequest {
 export interface DeskKeyView {
   keys: Array<{ id: string; public_key: string; retired_at: string | null }>; current: string | null;
   mine: Array<{ key_id: string; sealed: string | null; boxed: string | null; giver_public_key: string | null }>;
-  holders: Array<{ user_id: string; email: string | null; opened: boolean }>; own_public_key: string | null; can_make: boolean; records: boolean;
+  holders: Array<{ user_id: string; email: string | null; opened: boolean }>; own_public_key: string | null; can_make: boolean;
 }
 
 export class ApiError extends Error {
@@ -1017,7 +1017,7 @@ export const api = {
   },
   /** A person's requests for help, sealed on this device (`crypto/support.ts`); the server carries the bytes (SECURITY.md M-58). */
   support: {
-    key: () => req<{ key: { id: string; public_key: string } | null; records: boolean }>('/api/support/key'),
+    key: () => req<{ key: { id: string; public_key: string } | null }>('/api/support/key'),
     /** Says which share holds the records opened to the one who asked, and until when (T-174); `end` takes it away. */
     access: (id: string, link: string, until: string, by: string | null) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`, { link, until, by }),
     endAccess: (id: string) => del<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`),
