@@ -492,6 +492,11 @@ export async function documentRoutes(app: HttpApp) {
 
     const doc = await store.documents.findFor(req.userId, id);
     if (!doc) return reply.status(404).send({ error: 'not found' });
+    // As a page move: nothing is regrouped while the upload is being read, or the reading would file what it read under a grouping that is gone.
+    const upload = await store.sourceFiles.findFor(req.userId, doc.source_file_id);
+    if (isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing') {
+      return reply.status(409).send({ error: 'this file is still being processed' });
+    }
 
     // Regrouping changes what a document holds, so the documents it touches go back to review and are read
     // again (text only, as at upload; the pages' own text is never read again), now or, with `defer`, later. The new grouping is saved

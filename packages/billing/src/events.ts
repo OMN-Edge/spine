@@ -120,7 +120,7 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
     : {
         user_id: userId, provider, customer_id: event.customerId ?? null, subscription_id: subscriptionId, interval: previous?.interval ?? null, plan: plans.planOf(event.priceIds),
         status: 'active', founding: plans.capped(event.priceIds), current_period_end: new Date(Date.parse(at) + PLACEHOLDER_MS).toISOString(),
-        cancel_scheduled: false, updated_at: BEFORE_ANY_MESSAGE,
+        cancel_scheduled: false, updated_at: BEFORE_ANY_MESSAGE, started_at: at,
       };
   await noteSecondSubscription(store, previous, provider, subscriptionId, plans, at);
   await store.billing.put(next);

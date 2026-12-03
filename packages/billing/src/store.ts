@@ -22,6 +22,8 @@ export interface SubscriptionRecord {
   /** The subscription will end at `current_period_end` rather than renew. */
   cancel_scheduled: boolean;
   updated_at: string;
+  /** When this subscription was bought; the store keeps it through renewals. Absent on a row from before it was kept. */
+  started_at?: string | null;
 }
 
 export type InvoiceState = 'pending' | 'issued' | 'done' | 'failed' | 'check';

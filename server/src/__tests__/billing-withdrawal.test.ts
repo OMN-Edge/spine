@@ -42,7 +42,7 @@ describe('withdrawing from a purchase', () => {
   /** A buyer with a Stripe subscription whose first payment was `days` ago, and its invoice. */
   async function buyer(name: string, days: number) {
     const user = await createTestUser(`${name}@spine.test`);
-    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: NOW() });
+    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: NOW(), started_at: ago(days) });
     await store().billing.queueInvoice(`cs_${name}`, user.id, ago(days));
     await store().billing.updateInvoice(`cs_${name}`, { state: 'done', issuer_ref: `inv_${name}`, series: 'SPN', number: '00001' }, ago(days));
     return { ...user, cookie: await loginAs(app, user.email, TEST_PASSWORD) };
@@ -67,6 +67,23 @@ describe('withdrawing from a purchase', () => {
     const late = await buyer('wd-late', 15);
     expect((await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: late.cookie } })).json().withdrawal).toMatchObject({ allowed: false });
     expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: late.cookie }, payload: {} })).statusCode).toBe(409);
+  });
+
+  it('counts the fourteen days from the day this plan was bought, not from the account’s first payment ever', async () => {
+    // A top-up bought forty days ago, then a plan bought three days ago: the plan has its own fourteen days.
+    const user = await createTestUser('wd-second@spine.test');
+    await store().billing.queueInvoice('cs_wd-second-topup', user.id, ago(40));
+    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: 'cus_wd-second', subscription_id: 'sub_wd-second-a', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(3) });
+    const cookie = await loginAs(app, user.email, TEST_PASSWORD);
+    const first = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } })).json().withdrawal;
+    expect(first).toMatchObject({ allowed: true });
+    expect(Math.abs(Date.parse(first.until) - Date.parse(ago(3)) - 14 * 86_400_000)).toBeLessThan(60_000);
+    // A renewal's message, weeks later in the row's own time, opens no new fourteen days.
+    await store().billing.put({ ...(await store().billing.get(user.id))!, updated_at: NOW() });
+    expect((await store().billing.get(user.id))!.started_at).toBe((first.until as string) && new Date(Date.parse(first.until) - 14 * 86_400_000).toISOString());
+    // Another subscription bought later is another purchase.
+    await store().billing.put({ ...(await store().billing.get(user.id))!, subscription_id: 'sub_wd-second-b', started_at: undefined, updated_at: NOW() });
+    expect(Date.parse((await store().billing.get(user.id))!.started_at!)).toBeGreaterThan(Date.now() - 60_000);
   });
 
   it('sends the confirmation of the request to the buyer, in the buyer’s language, and keeps one request open', async () => {

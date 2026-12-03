@@ -164,7 +164,9 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const [open, total] = await Promise.all([store.billing.withdrawals('requested', paging.limit, paging.offset), store.billing.withdrawalCount('requested')]);
     const config = loadBillingConfig();
     const rows = await Promise.all(open.map(async w => {
-      const [user, sub, first] = await Promise.all([store.users.findById(w.user_id), store.billing.get(w.user_id), store.billing.firstPaymentAt(w.user_id)]);
+      const [user, sub, earliest] = await Promise.all([store.users.findById(w.user_id), store.billing.get(w.user_id), store.billing.firstPaymentAt(w.user_id)]);
+      // The purchase is this subscription's (a later plan is its own purchase); one from before its day was kept is counted from the account's first payment.
+      const first = sub?.started_at ?? earliest;
       // What was used since the purchase and how many times the account has been paid back before: for the operator to see a pattern; neither changes what is paid back.
       const used = first ? await usedSince(store, w.user_id, new Date(first)) : null;
       // What to pay back, as a suggestion (`packages/billing/src/withdrawal-share.ts`): needs what was paid since the purchase (a change of plan within the days is a
@@ -197,7 +199,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const sub = await store.billing.get(request.user_id);
     if (!config.enabled || sub?.provider !== config.provider || !sub.subscription_id) return reply.status(409).send({ error: 'there is no subscription to end and pay back here: refund it at the payment provider' });
     try {
-      const since = await store.billing.firstPaymentAt(request.user_id);
+      const since = sub.started_at ?? await store.billing.firstPaymentAt(request.user_id);
       const paid = await billingProvider(config).withdraw({ subscriptionId: sub.subscription_id, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}`, since });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));

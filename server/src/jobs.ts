@@ -39,6 +39,8 @@ export const JOBS: Job[] = [
   { name: 'removing ended sign-ins', run: () => sweepSessions() },
   { name: 'removing unconfirmed accounts', run: () => sweepUnverified() },
   { name: 'removing ended limit windows', run: () => getAccountsStore().maintenance.pruneWindows(Date.now()) },
+  // The ids that let a question, a translation or a page be counted once are kept two days (the privacy notice); an account that asks again forgets its own, this forgets the rest.
+  { name: 'forgetting the ids counted once', run: () => getAccountsStore().maintenance.pruneSeen(new Date(Date.now() - 2 * 24 * 3600e3).toISOString()) },
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
   { name: 'mailing the reminders and the trial summaries', run: () => sendLifecycleMail(getAccountsStore()) },
   { name: 'mailing a plan’s last day and a trial’s end', run: () => sendPlanEndMail(getAccountsStore()) },

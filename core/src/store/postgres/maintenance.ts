@@ -42,6 +42,10 @@ export function maintenanceRepository(q: Query): MaintenanceRepository {
       return changed(q, 'DELETE FROM rate_windows WHERE started + window_ms <= $1', [now]);
     },
 
+    async pruneSeen(before) {
+      return changed(q, 'DELETE FROM ai_seen WHERE at < $1', [before]);
+    },
+
     async pruneSessions(startedBefore, idleSince, devicesFirstSeenBefore, cookiesExpiredBefore) {
       if (cookiesExpiredBefore) await q('DELETE FROM cookie_sessions WHERE expires_at < $1', [cookiesExpiredBefore]);
       // A browser's cookie lasts a year (the privacy notice says so); the hash of it is not kept longer.

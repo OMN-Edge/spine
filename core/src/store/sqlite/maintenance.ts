@@ -56,6 +56,10 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
       return db.prepare('DELETE FROM rate_windows WHERE started + window_ms <= ?').run(now).changes;
     },
 
+    async pruneSeen(before) {
+      return db.prepare('DELETE FROM ai_seen WHERE at < ?').run(before).changes;
+    },
+
     async pruneSessions(startedBefore, idleSince, devicesFirstSeenBefore, cookiesExpiredBefore) {
       if (cookiesExpiredBefore) db.prepare('DELETE FROM cookie_sessions WHERE expires_at < ?').run(cookiesExpiredBefore);
       // A browser's cookie lasts a year (the privacy notice says so); the hash of it is not kept longer.

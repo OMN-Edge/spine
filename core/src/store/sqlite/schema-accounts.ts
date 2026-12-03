@@ -253,7 +253,9 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   founding INTEGER NOT NULL DEFAULT 0,
   current_period_end TEXT,
   cancel_scheduled INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- When this subscription was bought (kept through renewals; the fourteen days to withdraw start here). Null on a row from before it was kept.
+  started_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_subscription ON subscriptions(subscription_id) WHERE subscription_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_subscriptions_customer ON subscriptions(customer_id);

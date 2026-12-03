@@ -219,6 +219,15 @@ describe('the hidden fair-use ceilings', () => {
       expect(await at(now).admit(user.id, 'agent', { work: 'question-begun-01' })).toBeNull();
     });
 
+    it('forgets the ids counted once after two days for every account, on the hour, also one that never asks again', async () => {
+      const quiet = await account();
+      await store().usage.see(quiet.id, 'w:old-question-0001:2027-06-10T09', '2027-06-10T09:00:00Z');
+      await store().usage.see(quiet.id, 'w:new-question-0001:2027-06-11T09', '2027-06-11T09:00:00Z');
+      expect(await store().maintenance.pruneSeen('2027-06-10T12:00:00Z')).toBeGreaterThanOrEqual(1);
+      expect(await store().usage.seen(quiet.id, 'w:old-question-0001:2027-06-10T09')).toBe(false);
+      expect(await store().usage.seen(quiet.id, 'w:new-question-0001:2027-06-11T09')).toBe(true);
+    });
+
     it('counts an id a device reuses again each hour, so reusing one does not make every question free', async () => {
       const user = await account();
       const g = (iso: string) => at(iso);

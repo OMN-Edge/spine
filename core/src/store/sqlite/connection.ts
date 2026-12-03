@@ -142,6 +142,8 @@ function addColumnsInPlace(db: Database): void {
   // What a subscription is to (Premium, or the family plan). Every earlier one is Premium.
   const subscriptions = columnsOf(db, 'subscriptions');
   if (subscriptions.length > 0 && !subscriptions.includes('plan')) db.exec("ALTER TABLE subscriptions ADD COLUMN plan TEXT NOT NULL DEFAULT 'premium'");
+  // When a subscription was bought (the fourteen days to withdraw start there): rows from before have none.
+  if (subscriptions.length > 0 && !subscriptions.includes('started_at')) db.exec('ALTER TABLE subscriptions ADD COLUMN started_at TEXT');
 
   const links = columnsOf(db, 'share_links');
   if (links.length > 0 && !links.includes('include_scans')) {

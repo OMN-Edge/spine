@@ -955,6 +955,11 @@ export interface SubscriptionRecord {
   /** The subscription will end at `current_period_end` rather than renew. */
   cancel_scheduled: boolean;
   updated_at: string;
+  /**
+   * When this subscription was bought: the store writes it when the provider's subscription id first appears or changes, and keeps it through renewals and changes of plan.
+   * The fourteen days to withdraw are counted from it. Null on a row made before it was kept. What `put` is given is used only when the id is new (else the time of the row), and never replaces the day of a subscription already held.
+   */
+  started_at?: string | null;
 }
 
 /**
@@ -1964,6 +1969,8 @@ export interface MaintenanceRepository {
   hitWindow(name: string, subject: string, windowMs: number, now: number): Promise<number>;
   /** Removes the windows that have ended, so a limiter's rows do not outlast the hour they count; returns how many. */
   pruneWindows(now: number): Promise<number>;
+  /** Removes, for every account, the ids kept so a question, a translation or a page is counted once (`usage.see`) that were written before `before`: the two days the privacy notice gives them, also for an account that never asks again. Returns how many. */
+  pruneSeen(before: string): Promise<number>;
 }
 
 export interface StoreConfig {

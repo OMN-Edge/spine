@@ -226,6 +226,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   updated_at TEXT NOT NULL
 );
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'premium';
+-- When this subscription was bought (kept through renewals; the fourteen days to withdraw start here). Null on a row from before it was kept.
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS started_at TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_subscription ON subscriptions(subscription_id) WHERE subscription_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_subscriptions_customer ON subscriptions(customer_id);
 

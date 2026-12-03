@@ -58,13 +58,15 @@ function stopsAt(sub: { status: string; current_period_end: string | null }): st
 const WITHDRAWAL_DAYS = 14;
 
 /**
- * Whether the account may ask to withdraw from its purchase: where the operator is the seller (Stripe), with a subscription that runs, no request open already, and, where
- * the first payment's day is known (the invoices record it), within fourteen days of it. The operator decides each request; this only says whether to offer the button.
+ * Whether the account may ask to withdraw from its purchase: where the operator is the seller (Stripe), with a subscription that runs, no request open already, and within
+ * fourteen days of the day this subscription was bought (`started_at`: a later plan has its own fourteen days, a renewal has none); for a subscription from before that day
+ * was kept, of the account's first payment, where the invoices record it. The operator decides each request; this only says whether to offer the button.
  */
 async function withdrawalOf(userId: string, config: ReturnType<typeof loadBillingConfig>): Promise<{ allowed: boolean; until: string | null; requested: boolean }> {
   const store = getAccountsStore();
   const [sub, open, first] = await Promise.all([store.billing.get(userId), store.billing.openWithdrawalOf(userId), store.billing.firstPaymentAt(userId)]);
-  const until = first ? new Date(Date.parse(first) + WITHDRAWAL_DAYS * 86_400_000).toISOString() : null;
+  const bought = sub?.started_at ?? first;
+  const until = bought ? new Date(Date.parse(bought) + WITHDRAWAL_DAYS * 86_400_000).toISOString() : null;
   const running = config.enabled && sub?.provider === 'stripe' && !!sub.subscription_id && subscriptionEntitles(sub, new Date());
   return { allowed: !!running && !open && (until === null || Date.parse(until) > Date.now()), until, requested: !!open };
 }
