@@ -12,7 +12,7 @@ import { changeModelPrice } from '../plans/fair-use-admin.js';
 
 const alerts: Array<{ subject: string; lines: string[] }> = [];
 vi.mock('../billing/invoicing/alert.js', () => ({ alertOperator: async (subject: string, lines: string[]) => { alerts.push({ subject, lines }); } }));
-const { watchPrices, differing, lastFetch } = await import('../plans/price-watch.js');
+const { watchPrices, watchPricesDaily, differing, lastFetch } = await import('../plans/price-watch.js');
 
 /** The operator's AI page: which model each provider answers with (saved only once the relay says the provider is configured and answers), and what each model costs (read from the providers' pages, applied by an administrator). */
 const ADMIN = 'admin-ai@spine.test';
@@ -220,6 +220,10 @@ describe('the AI page', () => {
       alerts.length = 0;
       expect(await watchPrices(store(), now)).toBe(0);
       expect(alerts).toEqual([]);
+      // As the hourly work runs it, the pages are read once a day: nothing more that day, whatever they say, and again the next.
+      pages.google = `<table>${row('Gemini 3.5 Flash', '$3.00', '$9.90')}</table>`;
+      expect(await watchPricesDaily(store(), new Date('2026-11-23T09:00:00Z'))).toBe(0);
+      expect(await watchPricesDaily(store(), new Date('2026-11-24T05:00:00Z'))).toBe(1);
     });
   });
 });

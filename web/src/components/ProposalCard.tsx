@@ -162,7 +162,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
       return shell(t('Combine two documents of “{name}”', { name: proposal.upload.file_name ?? '' }),
         <div className="space-y-1">
           <p>{t('“{from}” (pages {pages}) is added to the end of “{into}”, and the two become one.', { from: title(proposal.from), pages: proposal.page_numbers.join(', '), into: title(proposal.into) })}</p>
-          <p className="text-gray-500">{t('The combined document is then read again once: what you edited on “{into}” is kept, apart from its tags, which are chosen again; the title and notes of “{from}” are not.', { from: title(proposal.from), into: title(proposal.into) })}</p>
+          <p className="text-gray-500">{t('The combined document is then read again once: what you edited on “{into}” is kept; the title and notes of “{from}” are not.', { from: title(proposal.from), into: title(proposal.into) })}</p>
         </div>,
         confirmBar(proposal.calls));
 

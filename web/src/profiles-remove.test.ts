@@ -32,6 +32,13 @@ describe('removing a person', () => {
     expect(calls).toEqual(['open b', 'revoke link l1', 'card down', 'end grant g1', 'open a forced', 'erase b', 'reload']);
   });
 
+  it('stops, erasing nothing, when the emergency card could not be taken down: it would still open', async () => {
+    const { deps, calls } = fake({ takeDownCard: async () => { throw new Error('the card could not be turned off'); } });
+    await expect(removePerson('b', deps)).rejects.toThrow();
+    expect(calls).not.toContain('erase b');
+    expect(calls).not.toContain('end grant g1');
+  });
+
   it('does not open them again when they are open already, and goes to another person (not one let in) afterwards', async () => {
     const { deps, calls } = fake({}, 'a');
     await removePerson('a', deps);
@@ -63,11 +70,12 @@ describe('removing a person', () => {
     expect(selfQuestion([person('grant:x', true)])).toBe('none');
   });
 
-  it('erases nothing when ending a link or an access fails, and goes on with the card down even if it was not up', async () => {
+  it('erases nothing when ending a link or an access fails', async () => {
     const failing = fake({ revokeLink: async () => { throw new Error('offline'); } });
     await expect(removePerson('b', failing.deps)).rejects.toThrow('offline');
     expect(failing.calls.some(c => c.startsWith('erase'))).toBe(false);
-    const ending = fake({ endGrant: async () => { throw new Error('offline'); }, takeDownCard: async () => { throw new Error('no card'); } });
+    // A person with no card online: taking it down answers well (the route has nothing to turn off), so the removal goes on to the access.
+    const ending = fake({ endGrant: async () => { throw new Error('offline'); } });
     await expect(removePerson('b', ending.deps)).rejects.toThrow('offline');
     expect(ending.calls.some(c => c.startsWith('erase'))).toBe(false);
   });

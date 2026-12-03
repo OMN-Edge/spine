@@ -456,7 +456,8 @@ async function applyReading(userId: string, documentId: string, reading: Documen
       needs_reading: false,
       read_failure: null,
     });
-    await tx.tags.setForDocument(userId, documentId, await tagsAsWords(tx, userId, extraction.suggested_tags));
+    // The tags the owner set by hand on this document stay as they are; otherwise they are the reading's.
+    if (!edited.has('tags')) await tx.tags.setForDocument(userId, documentId, await tagsAsWords(tx, userId, extraction.suggested_tags));
     await tx.fields.deleteUnedited(userId, documentId);
     await tx.measurements.deleteUnedited(userId, documentId);
     await tx.doctors.unlinkRead(userId, documentId); // not what a signature stamp gave: that is not in the text

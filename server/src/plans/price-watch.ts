@@ -7,7 +7,7 @@ import { fairUseView, pricesOf, syncFairUse } from './fair-use.js';
 import { eurPerUsd, excerptFor, fetchPrices, mentions, proposalsFor, type FetchedAll, type Proposal } from './price-fetch.js';
 
 /**
- * What the prices of the models in use are on the providers' pages, read now and then (with the hourly work, and "Fetch now" on the admin page), kept as **proposals** under one setting (`ai.price_fetch`).
+ * What the prices of the models in use are on the providers' pages, read now and then (once a day, with the hourly work, and "Fetch now" on the admin page), kept as **proposals** under one setting (`ai.price_fetch`).
  * Nothing is applied here: an administrator applies a proposal (`routes/admin-ai.ts`), and the operator is told by mail once when a page names a price that differs from the one in use.
  */
 export const FETCH_KEY = 'ai.price_fetch';
@@ -93,7 +93,7 @@ export function differing(proposals: Proposal[]): Proposal[] {
   });
 }
 
-/** The pass, run with the hourly work: read the pages, and tell the operator once of a set of differences. */
+/** The pass (`watchPricesDaily` runs it once a day): read the pages, and tell the operator once of a set of differences. */
 export async function watchPrices(store: AccountsStore, now: Date = new Date(), fetcher: typeof fetch = fetch): Promise<number> {
   await syncFairUse(store);
   const result = await refreshPrices(store, now, fetcher);
@@ -107,4 +107,14 @@ export async function watchPrices(store: AccountsStore, now: Date = new Date(), 
     'Nothing was changed: review them under AI on the admin page and apply the ones you want. The euro ceilings are counted from these prices.',
   ]);
   return 1;
+}
+
+/**
+ * The pass as the hourly work runs it: once a day. The providers' pages change rarely, and an hourly download of them is traffic nobody needs; a day on which
+ * the pages were already read (by this pass or by "Fetch now") reads nothing more.
+ */
+export async function watchPricesDaily(store: AccountsStore, now: Date = new Date(), fetcher: typeof fetch = fetch): Promise<number> {
+  const last = await lastFetch(store);
+  if (last?.at && last.at.slice(0, 10) === now.toISOString().slice(0, 10)) return 0;
+  return watchPrices(store, now, fetcher);
 }

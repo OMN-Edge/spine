@@ -20,6 +20,7 @@ import { bubbleHidden, STEPPED_ASIDE, useBubble, useTuckedWhileReading } from '.
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
+import { stopRecordsAccess } from './support/stop-access';
 import { RecordsCards, SupportRow, SupportThread, WriteToPerson } from './support/SupportViews';
 import { sealForAnswerer } from '../crypto/support';
 
@@ -397,11 +398,11 @@ export default function ChatPanel() {
                   await support.refresh();
                 }}
                 onNo={() => support.answer(r, 'records_stop', { declined: true })}
-                onStop={async () => {
-                  if (r.row.access) await api.share.revoke(r.row.access.link).catch(() => undefined);
-                  await api.support.endAccess(r.row.id);
-                  await support.answer(r, 'records_stop', {});
-                }}
+                onStop={() => stopRecordsAccess(r.row.access?.link ?? null, {
+                  revoke: link => api.share.revoke(link),
+                  endAccess: () => api.support.endAccess(r.row.id),
+                  say: () => support.answer(r, 'records_stop', {}),
+                })}
               />}
             </SupportThread>
           ) : <p className="px-4 py-4 text-sm text-gray-500">{t('Loading…')}</p>;

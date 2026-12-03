@@ -15,7 +15,7 @@ import { loadBillingConfig } from './billing/config.js';
 import { processDueInvoices } from './billing/invoicing/queue.js';
 import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
 import { watchVatCeiling } from './billing/invoicing/ceiling.js';
-import { watchPrices } from './plans/price-watch.js';
+import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
 
 /**
@@ -40,6 +40,8 @@ export const JOBS: Job[] = [
   { name: 'removing unconfirmed accounts', run: () => sweepUnverified() },
   { name: 'removing ended limit windows', run: () => getAccountsStore().maintenance.pruneWindows(Date.now()) },
   // The ids that let a question, a translation or a page be counted once are kept two days (the privacy notice); an account that asks again forgets its own, this forgets the rest.
+  // An invitation to a person's records is good for a week and used once: what it carried is in the grant made from it, so neither a used nor a lapsed one is kept.
+  { name: 'removing used and lapsed invitations', run: () => getAccountsStore().maintenance.pruneInvites(new Date().toISOString()) },
   { name: 'forgetting the ids counted once', run: () => getAccountsStore().maintenance.pruneSeen(new Date(Date.now() - 2 * 24 * 3600e3).toISOString()) },
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
   { name: 'mailing the reminders and the trial summaries', run: () => sendLifecycleMail(getAccountsStore()) },
@@ -53,7 +55,7 @@ export const JOBS: Job[] = [
   // The turnover of the year against the ceiling of art. 310 (395,000 lei) that makes the company a VAT payer: the operator is told at 70%, 90% and when it is reached; nothing once registered.
   { name: 'watching the ceiling for VAT registration', run: () => watchVatCeiling(getAccountsStore()) },
   // What the models in use cost on the providers' price pages, against what the estimate uses: proposals for the admin page, and the operator told once of a difference; nothing is applied.
-  { name: 'reading the model prices', run: () => watchPrices(getAccountsStore()) },
+  { name: 'reading the model prices', run: () => watchPricesDaily(getAccountsStore()) },
   // An invitation's reward, once the purchase it waits for is past its fourteen days and still stands (S-79).
   { name: 'rewarding invitations whose purchase stands', run: () => rewardDue(getAccountsStore()) },
   // The estimated AI cost of the month against SPINE_AI_BUDGET_EUR; nothing without it.

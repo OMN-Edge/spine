@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
 import { askForPassword } from '../reauth';
 import { buttonClass, inputClass, Notice } from './AuthCard';
-import { useI18n } from '../i18n';
+import { msg, useI18n } from '../i18n';
 import { useBilling } from '../billing';
 import { downloadFromDevice } from '../core/client';
 import Working from './Working';
@@ -15,6 +15,22 @@ type Capabilities = Awaited<ReturnType<typeof api.sourceFiles.capabilities>>;
  * The account's data: every call to a model is visible (which feature sends what, and where), everything can be taken out, and
  * everything can be deleted, here, at once (GDPR Art. 15, 17, 20; the product's "every AI call is visible").
  */
+/**
+ * What the account page says of page images, for the way this instance reads (the sentence is a key of the dictionaries). It follows what can really be sent:
+ * where uploads are read without images but the switch for sending them is on, a photo and "Read page with AI" still send one, and the page says so.
+ */
+export function imagesLine(caps: { reading: { mode: string; ocr: boolean; images: boolean }; aiReading: { enabled: boolean } }): string {
+  if (caps.reading.images) {
+    if (caps.reading.mode === 'multimodal') return msg('Every page, and every photo, is sent as an image to the same provider, which reads it.');
+    return caps.reading.ocr
+      ? msg('A page with no text, a scanned photo too, is read by local OCR first, and sent as an image to the same provider only when OCR cannot read it. A photo uploaded on its own is always sent.')
+      : msg('A page with no text, and every photo, is sent as an image to the same provider, because only a model can read it.');
+  }
+  return caps.aiReading.enabled
+    ? msg('A page with no text is not sent anywhere by itself. A photo you add, and a page you ask to have read with AI, is sent as an image to the same provider.')
+    : msg('Pages with no text and photos are not sent anywhere: they are not read, because sending images is switched off on this server.');
+}
+
 export default function YourData() {
   const { t } = useI18n();
   const billing = useBilling();
@@ -50,7 +66,10 @@ export default function YourData() {
     if (!(await typedLately())) return;
     setErasing('account');
     setBusy(true);
-    try { await api.account.remove(confirm); setAuthenticated(false); } catch (err) { setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')); } finally { setBusy(false); }
+    try { await api.account.remove(confirm); setAuthenticated(false); } catch (err) {
+      // A plan that renews is cancelled first (the server refuses, so nobody is charged after leaving): said in the screen's language, not the server's words.
+      setError(err instanceof ApiError && err.code === 'subscription_active' ? t('This account has a paid plan that renews. Cancel it first (on the plan card, “Manage”), then delete the account: otherwise you would go on being charged.') : err instanceof Error ? err.message : t('Something went wrong. Try again.'));
+    } finally { setBusy(false); }
   };
 
   const wipe = async () => {
@@ -68,11 +87,7 @@ export default function YourData() {
     t('No AI model is set up on this server, so nothing in your records is sent to one.'),
   ] : [
     t('Reading a document: the text of each document is sent to the model provider, {where}, to read out its details and summary.', { where }),
-    ...(caps.reading.images ? [caps.reading.mode === 'multimodal'
-      ? t('Every page, and every photo, is sent as an image to the same provider, which reads it.')
-      : caps.reading.ocr
-        ? t('A page with no text, a scanned photo too, is read by local OCR first, and sent as an image to the same provider only when OCR cannot read it. A photo uploaded on its own is always sent.')
-        : t('A page with no text, and every photo, is sent as an image to the same provider, because only a model can read it.')] : [t('Pages with no text and photos are not sent anywhere: they are not read, because sending images is switched off on this server.')]),
+    t(imagesLine(caps)),
     ...(caps.features?.translation ? [t('Translating: the details and your notes for a document are sent to the provider when someone asks for another language, yours or a recipient’s.')] : []),
     ...(caps.features?.chat ? [t('Asking your records: your question, the conversation so far, and the summaries, notes, results, details and doctors of the matching documents are sent to the provider, with the text of a few pages when the assistant reads them. Never a page image.')] : []),
     ...(caps.features?.linking ? [t('Looking for connected documents: a short card of each of up to seven documents at a time (title, type, clinic, date, summary, details, doctors, test names and your notes) is sent to the provider.')] : []),

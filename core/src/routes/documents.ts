@@ -407,6 +407,12 @@ export async function documentRoutes(app: HttpApp) {
       if (next === null || next === '') edited.delete(column);
       else if (next !== (doc as unknown as Record<string, unknown>)[column]) edited.add(column);
     }
+    // The tags too: a set the owner changed by hand is theirs, and taking every tag off hands them back to the reading.
+    if (tags !== undefined) {
+      const had = await store.tags.namesForDocument(req.userId, id);
+      if (tags.length === 0) edited.delete('tags');
+      else if (tags.length !== had.length || tags.some(tag => !had.includes(tag))) edited.add('tags');
+    }
     const headlineChange = edited.size === before.length && before.every(c => edited.has(c)) ? null : [...edited];
 
     await store.transaction(async tx => {

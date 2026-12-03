@@ -6,7 +6,7 @@
   "texts": {
     "privacy": {
       "consent": "HEALTH",
-      "sha256": "cf28a1f9775a792cd1cbe7b65a1a30397bf2994d64a714691d1797967d28afab"
+      "sha256": "162d247764be5cce224e8473f1a5d7e5a2a1acb9b4fe3ad3cc4f68b1e093d2cb"
     },
     "purpose": {
       "consent": "HEALTH",
@@ -15,6 +15,10 @@
     "terms": {
       "consent": "TERMS",
       "sha256": "ba5ecbcc7de91bce181c69d869cc7406dd5941301f73aa00f5ee5e76c283dbd5"
+    },
+    "refunds": {
+      "consent": "TERMS",
+      "sha256": "730a9f3e84b9fccc24068eff199c2bad586c12e0b25374fe076a88a2c429aea3"
     }
   }
 }

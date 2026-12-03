@@ -250,6 +250,7 @@ export function RecordsCards({ r, onAllow, onNo, onStop }: {
           </span>
         </p>
       )}
+      {access && error && <p role="alert" className="pl-8 text-sm text-red-700">{error}</p>}
       {access && openings.map(at => <p key={at} className="pl-8 text-xs text-gray-600">{t('{name} opened them {when}.', { name: access.by ?? 'Spine', when: format.relative(at) })}</p>)}
       {!access && after.some(m => m.kind === 'records_stop') && <p className="text-xs text-gray-600">{after.some(m => m.kind === 'records_grant') ? t('You stopped it. Nobody at Spine can read your documents now.') : t('You said no. Nobody at Spine reads your documents.')}</p>}
     </>

@@ -47,7 +47,7 @@ function afterSubscription(previous: SubscriptionRecord | null, userId: string, 
     subscription_id: event.subscriptionId ?? previous?.subscription_id ?? null,
     interval: event.interval ?? previous?.interval ?? null,
     // Which plan is what the prices on the subscription say; a message that lists none keeps what was known.
-    plan: event.priceIds.length > 0 ? plans.planOf(event.priceIds) : previous?.plan ?? 'premium',
+    plan: event.priceIds.length > 0 || !previous ? plans.planOf(event.priceIds) : previous.plan, // no plan is named here: with no price and nothing known, the mapping's answer for no price
     status: event.status ?? previous?.status ?? 'active',
     // The founding price is a price on the subscription: it ends when the subscription moves to another, or a new one is made at the usual price. A message that
     // names no price says nothing about it, and keeps what was known.

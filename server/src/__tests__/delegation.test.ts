@@ -144,6 +144,24 @@ describe('letting another account into a profile', () => {
 
   // SECURITY.md S-63 and P12: no method of the repository answers a grant without the account that is asking, so a route written without the check
   // that follows cannot hand back another account's grant, which holds a sealed profile key.
+  it('removes a used invitation and one whose week has ended, on the hour, and leaves one still offered', async () => {
+    const store = getAccountsStore();
+    const now = '2027-03-10T12:00:00.000Z';
+    const keeper = await createTestUser('keeper-sweep@spine.test'); // an account of its own, so the other tests' lists are as they were
+    const invite = (id: string, expiresAt: string) => store.delegations.invite(keeper.id, { id, profileId: 'profile-sweep', role: 'viewer', wrapped: 'sealed', proofHash: `proof-${id}`, now: '2027-03-01T12:00:00.000Z', expiresAt });
+    await invite('inv-sweep-used', '2027-03-20T12:00:00.000Z');
+    await invite('inv-sweep-lapsed', '2027-03-08T12:00:00.000Z');
+    await invite('inv-sweep-offered', '2027-03-20T12:00:00.000Z');
+    const guest = await createTestUser('guest-sweep@spine.test');
+    expect(await store.delegations.claim(guest.id, 'inv-sweep-used', 'proof-inv-sweep-used', now, 'grant-sweep-0001')).not.toBeNull();
+
+    expect(await store.maintenance.pruneInvites(now)).toBeGreaterThanOrEqual(2);
+    // The one still offered can be claimed; the used and the lapsed are gone, and the access made from the used one stands.
+    expect((await store.delegations.invites(keeper.id, now)).map(i => i.id)).toEqual(['inv-sweep-offered']);
+    expect(await store.delegations.peek(guest.id, 'inv-sweep-lapsed', 'proof-inv-sweep-lapsed', '2027-03-07T12:00:00.000Z')).toBeNull();
+    expect((await store.delegations.getFor(guest.id, 'grant-sweep-0001'))?.id).toBe('grant-sweep-0001');
+  });
+
   it('is found by the account that owns it or holds it, and by no other', async () => {
     const repo = getAccountsStore().delegations;
     expect((await repo.getFor(OWNER_ID, grantId))?.id).toBe(grantId);

@@ -41,7 +41,7 @@ The operator of an instance is its data controller and owns the risk; the author
 
 The application assumes nothing about where it runs or which model serves inference, and reaches its database only through an interface (SQLite, or Postgres for the server's accounts). Everything environment-specific sits behind an adapter, so a deployment is a *configuration*, not a build.
 
-The author's instance is a Raspberry Pi with the SQLite adapter, the PDF text reader running on the owner's device and a hosted model provider behind the relay. That is one configuration among several, and the one that sets the lower bound on resource use. GCP appears as an **inference adapter** (Vertex AI, EU multi-region) and, for a deployment that chooses it, as a host: one VM (`deploy/gcp/`) or Cloud Run (`deploy/cloud-run/`, with the sealed bytes in a Cloud Storage bucket and the accounts in Postgres).
+The smallest configuration is one small machine (a Raspberry Pi is enough) with the SQLite adapter, the PDF text reader running on the owner's device and a hosted model provider behind the relay; it sets the lower bound on resource use. The public service runs on Cloud Run, with the accounts in Postgres and the sealed bytes in a Cloud Storage bucket. GCP appears as an **inference adapter** (Vertex AI, EU multi-region) and, for a deployment that chooses it, as a host: one VM (`deploy/gcp/`) or Cloud Run (`deploy/cloud-run/`, with the sealed bytes in a Cloud Storage bucket and the accounts in Postgres).
 
 ## Component map
 
@@ -59,7 +59,7 @@ Three places run code. The records exist only in the first.
   │   the routes (LocalApp), the store,  │◀───────────▶│       sealed shares + where │
   │   ingestion, chat, search, export    │  pieces     │         they were opened    │
   │   SQLite in WebAssembly              │             │       relay pass (10 min)   │
-  │   native tools: PDF.js, Tesseract.js,│             │       SQLite: accounts only │
+  │   native tools: PDF.js, Tesseract.js,│             │       accounts only (SQL)   │
   │   canvas, pdf-lib, fflate            │             └─────────────────────────────┘
   │        │ model calls + pass          │             ┌─────────────────────────────┐
   │        └─────────────────────────────┼────────────▶│ Relay (own process/image)   │──▶ Anthropic | Vertex AI (eu)

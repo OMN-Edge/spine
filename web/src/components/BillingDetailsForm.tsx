@@ -170,7 +170,7 @@ export default function BillingDetailsForm({ initial, suggestedName = '', onSave
   return (
     <form onSubmit={submit} noValidate>
       <h2 className="font-medium text-gray-900 mb-1">{t('Billing details')}</h2>
-      <p className="text-sm text-gray-500 mb-3">{t('Your invoice is made out to this name and address. The payment provider keeps them as your customer record, and Spine keeps a copy of each invoice for as long as the law requires.')}</p>
+      <p className="text-sm text-gray-500 mb-3">{t('Your invoice is made out to this name and address. The payment provider keeps them as your customer record, and Spine keeps a copy of each invoice, as accounting law requires.')}</p>
       <DetailsFields v={v} problems={problems} change={change} />
       {error && <Notice kind="error">{error}</Notice>}
       <button type="submit" disabled={busy} className={buttonClass}>{busy ? t('Saving…') : t('Save and continue')}</button>

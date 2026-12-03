@@ -14,6 +14,7 @@ import { LANGUAGES, languageChoice, useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
 import { copyLink } from '../share-link';
 import { changeProfile, useProfiles } from '../profiles';
+import { cardStillToTake } from '../card-takeover';
 import { useFormat } from '../format';
 
 /** One item to a line; the card keeps them as a list. */
@@ -62,6 +63,18 @@ export default function Emergency() {
     setSecond(v.card.second ? { language: v.card.second.language, allergies: v.card.second.allergies.join('\n'), conditions: v.card.second.conditions.join('\n'), medications: v.card.second.medications.join('\n'), notes: v.card.second.notes } : null);
   };
   useEffect(() => { api.emergency.get().then(show).catch(() => setError(t('Could not load the card'))); }, [t]);
+  // A card of records this account took over that could not be moved here then: asked again, and said while it is still the other account's.
+  const [notMoved, setNotMoved] = useState(false);
+  useEffect(() => {
+    if (!person) return;
+    let live = true;
+    void cardStillToTake(person.id, { takeOver: () => api.emergency.takeOver() }).then(state => {
+      if (!live) return;
+      setNotMoved(state === 'waiting');
+      if (state === 'moved') void api.emergency.get().then(show).catch(() => undefined);
+    });
+    return () => { live = false; };
+  }, [person?.id]);
   // When the page is looked at again, the openings are asked again, so one the mail announced is here; what is being written is left as it is (T-57).
   useEffect(() => {
     const look = () => { if (document.visibilityState === 'visible') void api.emergency.get().then(v => setView(cur => (cur ? { ...cur, scans: v.scans } : cur))).catch(() => undefined); };
@@ -214,6 +227,7 @@ export default function Emergency() {
 
       <div className="mt-6 space-y-3">
         {error && <Notice kind="error">{error}</Notice>}
+        {notMoved && <Notice kind="error">{t('This card could not be moved to your account yet: the account that kept these records before can still change it or turn it off. Open this page again later to try once more.')}</Notice>}
         {saved && <Notice kind="ok">{t('Saved')}</Notice>}
         <button disabled={busy} onClick={() => void save()} className={buttonClass}>{t('Save the profile')}</button>
       </div>

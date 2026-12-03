@@ -65,7 +65,7 @@ export default function ReadAgainMenu({
       default: return t('It reads each page again the way an upload does here.');
     }
   };
-  const replaces = `${t("The pages' text is read again: the title, date, provider, type, summary and fields that you did not edit are replaced, and the tags are chosen again, yours too; the document goes back to Review. What else you edited or added by hand, the grouping and your notes are kept.")}${reviewed ? ` ${t('You have reviewed it; it will need reviewing again.')}` : ''}`;
+  const replaces = `${t("The pages' text is read again, and the title, date, provider, type, summary, tags and fields that you did not edit are replaced; the document goes back to Review. What you edited or added by hand, the grouping and your notes are kept.")}${reviewed ? ` ${t('You have reviewed it; it will need reviewing again.')}` : ''}`;
 
   const choose = (next: Action) => { setMenu(false); setError(''); setThinking(false); setAction(next); };
   const cancel = () => { setAction(null); setError(''); };

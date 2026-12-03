@@ -53,3 +53,15 @@ export async function waiting(): Promise<Carried | null> {
 export async function discard(): Promise<void> {
   try { await run('readwrite', store => store.delete(KEY)); } catch { /* nothing kept */ }
 }
+
+/**
+ * At the start of any page, signed in or not: files kept from the demo more than a day ago are deleted, so "a day at most" holds for a visitor who never
+ * makes an account too. Where the browser can say which databases it has, one that never kept anything is not opened (opening would make it).
+ */
+export async function forgetOldCarried(idb: Pick<IDBFactory, 'databases'> | undefined = globalThis.indexedDB, look: () => Promise<unknown> = waiting): Promise<void> {
+  try {
+    if (!idb) return;
+    if (typeof idb.databases === 'function' && !(await idb.databases()).some(d => d.name === DB)) return;
+    await look();
+  } catch { /* storage that cannot be read holds nothing to delete */ }
+}

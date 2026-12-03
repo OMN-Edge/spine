@@ -42,6 +42,10 @@ export function maintenanceRepository(q: Query): MaintenanceRepository {
       return changed(q, 'DELETE FROM rate_windows WHERE started + window_ms <= $1', [now]);
     },
 
+    async pruneInvites(now) {
+      return changed(q, "DELETE FROM profile_invites WHERE state = 'used' OR expires_at < $1", [now]);
+    },
+
     async pruneSeen(before) {
       return changed(q, 'DELETE FROM ai_seen WHERE at < $1', [before]);
     },

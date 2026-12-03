@@ -518,7 +518,7 @@ export interface DocumentRepository {
    * and provider. Documents set aside are left out. For "related documents"; meaning is added by `similarity/`.
    */
   relatedSignals(userId: string, documentId: string): Promise<RelatedSignal[]>;
-  /** The headline columns (title, doc_date, provider, doc_type, ai_summary) the owner has set: a new reading leaves them alone. */
+  /** The headline columns (title, doc_date, provider, doc_type, ai_summary) the owner has set, and `tags` where the owner changed the document's tags: a new reading leaves them alone. */
   editedColumns(userId: string, id: string): Promise<string[]>;
   setEditedColumns(userId: string, id: string, columns: string[]): Promise<void>;
   /** Each provider name used on the user's documents, with how many documents. */
@@ -1971,6 +1971,8 @@ export interface MaintenanceRepository {
   pruneWindows(now: number): Promise<number>;
   /** Removes, for every account, the ids kept so a question, a translation or a page is counted once (`usage.see`) that were written before `before`: the two days the privacy notice gives them, also for an account that never asks again. Returns how many. */
   pruneSeen(before: string): Promise<number>;
+  /** Removes, for every account, the invitations to a person's records that were used (the grant made from one holds what it carried) or whose week ended before `now`. Returns how many. */
+  pruneInvites(now: string): Promise<number>;
 }
 
 export interface StoreConfig {

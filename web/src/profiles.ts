@@ -96,7 +96,8 @@ export async function removePerson(id: string, deps: RemovalDeps = realRemoval()
   // Not forced: records not yet saved stop it, and the person is told, rather than lose them to a failed removal.
   if (current !== id) await deps.open(id, false);
   for (const link of await deps.links()) if (!link.revoked) await deps.revokeLink(link.id);
-  await deps.takeDownCard().catch(() => undefined);
+  // Not swallowed: a card that could not be taken down still opens, so the person is not erased over it; the removal can be run again.
+  await deps.takeDownCard();
   for (const grant of await deps.grants()) if (grant.profile_id === id && grant.state !== 'revoked') await deps.endGrant(grant.id);
   // Forced: what the open records hold is going, so what could not be saved of it does not matter.
   await deps.open(next.id, true);

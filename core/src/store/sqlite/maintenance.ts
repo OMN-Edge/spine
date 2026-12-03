@@ -56,6 +56,10 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
       return db.prepare('DELETE FROM rate_windows WHERE started + window_ms <= ?').run(now).changes;
     },
 
+    async pruneInvites(now) {
+      return db.prepare("DELETE FROM profile_invites WHERE state = 'used' OR expires_at < ?").run(now).changes;
+    },
+
     async pruneSeen(before) {
       return db.prepare('DELETE FROM ai_seen WHERE at < ?').run(before).changes;
     },

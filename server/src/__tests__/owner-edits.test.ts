@@ -59,6 +59,26 @@ describe('the headline', () => {
     expect((await getStore().documents.findFor(OWNER_ID, d.id))!.title).toBe('Third title');
   });
 
+  it('keeps the tags the owner set on the document through a new reading, and hands them back when all are taken off', async () => {
+    const d = await readDoc();
+    reading = { ...reading, suggested_tags: ['cardiology'] };
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await getStore().tags.namesForDocument(OWNER_ID, d.id)).toEqual(['cardiology']);
+
+    // Saved with the reading's own tags, nothing is the owner's yet.
+    expect((await patch(d.id, { tags: ['cardiology'] })).statusCode).toBe(200);
+    expect(await getStore().documents.editedColumns(OWNER_ID, d.id)).toEqual([]);
+
+    expect((await patch(d.id, { tags: ['cardiology', 'for-the-insurer'] })).statusCode).toBe(200);
+    reading = { ...reading, suggested_tags: ['lab'] };
+    await rereadDocument(OWNER_ID, d.id);
+    expect((await getStore().tags.namesForDocument(OWNER_ID, d.id)).sort()).toEqual(['cardiology', 'for-the-insurer']);
+
+    expect((await patch(d.id, { tags: [] })).statusCode).toBe(200);
+    await rereadDocument(OWNER_ID, d.id);
+    expect(await getStore().tags.namesForDocument(OWNER_ID, d.id)).toEqual(['lab']);
+  });
+
   it('does not take a column over just because the form was saved with it unchanged', async () => {
     const d = await readDoc();
     await rereadDocument(OWNER_ID, d.id);

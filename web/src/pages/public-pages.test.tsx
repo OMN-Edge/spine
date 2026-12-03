@@ -294,7 +294,7 @@ describe('the page for doctors', () => {
   });
 
   it('says what of an opening is recorded as the shared page itself says it', () => {
-    expect(text(html)).toContain('The time, the country and which documents you open are recorded for them. Your address is not kept.');
+    expect(text(html)).toContain('The time, the country and which documents you open are recorded for them. Your address is not shown to them and is not recorded with it.');
   });
 
   it('draws the page a reader of Italian opens all in Italian, in every language of the screens, with the shared page’s own Italian words', () => {

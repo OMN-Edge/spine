@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { device, UnsavedChangesError } from '../core/client';
+import { takeCardOver } from '../card-takeover';
 import { changeProfile, keeperOf, LastPersonError, openPerson, personLabel, removePerson, SelfPersonError, useProfiles } from '../profiles';
 import { askForPassword } from '../reauth';
 import { buttonClass, inputClass, Notice } from '../components/AuthCard';
@@ -98,7 +99,8 @@ export default function Person() {
       await device.reloadKeys();
       await openPerson(entry.grant.profile_id);
       // A card the old owner's account published for this person becomes this account's, so its printed code is theirs to replace or turn off.
-      await api.emergency.takeOver().catch(() => undefined);
+      // A failure is remembered, and the card's page asks again and says so until the card has moved (`card-takeover.ts`).
+      await takeCardOver(entry.grant.profile_id, { takeOver: () => api.emergency.takeOver() });
       await refresh();
       navigate(`/people/${encodeURIComponent(entry.grant.profile_id)}`);
     } catch (err) {

@@ -37,7 +37,7 @@
  "No document matches.": "Nessun documento corrisponde.",
  "This link is open until {date}.": "Questo link è aperto fino al {date}.",
  "This link was shared for a specific consultation and expires automatically.": "Questo link è stato condiviso per una consulenza precisa e scade da solo.",
- "Opening this link is recorded for the person who shared it: the time, the country it was opened from and which document you open. Your address is not kept.": "L’apertura di questo link viene registrata per la persona che lo ha condiviso: l’ora, il paese da cui è stato aperto e quale documento apre. Il Suo indirizzo non viene conservato.",
+ "Opening this link is recorded for the person who shared it: the time, the country it was opened from and which document you open. Your address is not shown to them and is not recorded with it.": "L’apertura di questo link viene registrata per la persona che lo ha condiviso: l’ora, il paese da cui è stato aperto e quale documento apre. Il Suo indirizzo non le viene mostrato e non viene registrato insieme a questi dati.",
  "Shared securely via Spine": "Condiviso in modo sicuro con Spine",
  "Recommend Spine to your patients": "Consigli Spine ai Suoi pazienti",
  "Could not open this document.": "Impossibile aprire questo documento.",

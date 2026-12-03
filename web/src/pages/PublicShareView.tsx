@@ -302,7 +302,7 @@ function SharedContent({ shareId }: { shareId: string }) {
           {about?.expires_at ? t('This link is open until {date}.', { date: format.date(about.expires_at) }) : t('This link was shared for a specific consultation and expires automatically.')}
         </p>
         <p className="text-xs text-gray-500 text-center mt-2">
-          {t('Opening this link is recorded for the person who shared it: the time, the country it was opened from and which document you open. Your address is not kept.')}
+          {t('Opening this link is recorded for the person who shared it: the time, the country it was opened from and which document you open. Your address is not shown to them and is not recorded with it.')}
         </p>
         <p className="text-xs text-gray-500 text-center mt-2">
           {landingUrl
