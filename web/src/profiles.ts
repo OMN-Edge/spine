@@ -1,3 +1,4 @@
+import { rememberCard, sendWaitingCard } from './card-resend';
 import { useCallback, useEffect, useState } from 'react';
 import { PEOPLE_CHANGED, PROFILE_CHANGED, device, rememberProfile, type Person } from './core/client';
 import { vaultState } from './crypto/vault-state';
@@ -38,6 +39,7 @@ export async function openPerson(id: string, force = false, dropEmpty = false): 
   await device.switchProfile(id, force, dropEmpty);
   const account = vaultState.email();
   if (account) rememberProfile(account, id);
+  void sendWaitingCard(id, sendCard);
 }
 
 /** What removing a person asks of the device and the server, in the order `removePerson` asks it. */
@@ -117,8 +119,13 @@ export async function changeProfile(id: string, change: { name?: string; born?: 
   await device.reloadKeys();
   if (change.name !== undefined && before.find(p => p.id === id)?.self) await tellAccountName(change.name);
   const { current } = await device.profiles();
-  if (id === current) await api.emergency.get().then(v => (v.published ? api.emergency.save(v.card) : undefined)).catch(() => undefined);
+  // Kept until it is sent: now for the records that are open, at their next opening for another person's.
+  rememberCard(id);
+  if (id === current) await sendWaitingCard(id, sendCard);
 }
+
+/** Sends the open person's card again if it is on. */
+const sendCard = () => api.emergency.get().then(v => (v.published ? api.emergency.save(v.card) : undefined));
 
 /**
  * Whether the open person's records were let in to this account to read only (a `viewer` grant): the screens then offer nothing that changes

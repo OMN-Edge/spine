@@ -460,8 +460,9 @@ async function applyReading(userId: string, documentId: string, reading: Documen
     if (!edited.has('tags')) await tx.tags.setForDocument(userId, documentId, await tagsAsWords(tx, userId, extraction.suggested_tags));
     await tx.fields.deleteUnedited(userId, documentId);
     await tx.measurements.deleteUnedited(userId, documentId);
-    await tx.doctors.unlinkRead(userId, documentId); // not what a signature stamp gave: that is not in the text
-    await storeReading(tx, userId, documentId, reading);
+    // The doctors likewise: the owner's list stays; otherwise the reading's replace them, but not what a signature stamp gave, which is not in the text.
+    if (!edited.has('doctors')) await tx.doctors.unlinkRead(userId, documentId);
+    await storeReading(tx, userId, documentId, edited.has('doctors') ? { ...reading, extraction: { ...extraction, doctors: [] } } : reading);
   });
   scheduleSync(userId); // its meaning may have changed
   scheduleLinking(userId, [documentId]);

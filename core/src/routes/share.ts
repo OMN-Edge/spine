@@ -141,7 +141,9 @@ export async function prepareLink(userId: string, linkId: string): Promise<void>
   }
 }
 
+/** The documents a link shares now. Throws a `ScopeError` for a stored scope that does not resolve. */
 async function sharedDocumentIds(userId: string, link: { id: string; scope: string; scope_value: string | null; expires_at: string; include_scans: boolean; language: string | null; require_approval: boolean; allow_chat: boolean }): Promise<string[]> {
+  resolveStoredScope(link.scope, link.scope_value); // throws for a row that cannot be trusted, which then shares nothing: never a wider set (P2)
   const docs = await getStore().documents.listForShare({
     id: link.id, userId, scope: link.scope as ResolvedScope['scope'], scopeValue: link.scope_value, expiresAt: link.expires_at,
     includeScans: link.include_scans, language: link.language, requireApproval: link.require_approval, allowChat: link.allow_chat,
@@ -183,6 +185,14 @@ export async function shareRoutes(app: HttpApp) {
         const result = await host.publish({ link, userId: req.userId, documentIds: await sharedDocumentIds(req.userId, link), newKey: false, unlessUnchanged: true });
         if (result.published) { published++; await store.shareLinks.setCopyDigest(req.userId, link.id, result.digest); }
       } catch (err) {
+        // A scope that cannot be trusted ends the link: its copy would otherwise go on being served as it was.
+        if (err instanceof ScopeError) {
+          // Ended at the server first: while that fails the link stays live here, so the next refresh tries again.
+          try { await host.revoke(link.id); await store.shareLinks.revoke(req.userId, link.id); } catch (e) {
+            logger.warn('a share whose scope cannot be trusted could not be ended at the server', { linkId: link.id, error: describeError(e) });
+          }
+          continue;
+        }
         // A server that cannot be reached leaves the old copy; the next change tries again.
         logger.warn('a share could not be refreshed', { linkId: link.id, error: describeError(err) });
       }
@@ -218,7 +228,7 @@ export async function shareRoutes(app: HttpApp) {
       const link = await getStore().shareLinks.findFor(req.userId, summary.id);
       const language = link?.language;
       if (!link || !isSupportedLanguage(language)) continue;
-      const ids = await sharedDocumentIds(req.userId, link);
+      const ids = await sharedDocumentIds(req.userId, link).catch(() => []); // a scope that cannot be trusted: the refresh ends that link
       const missing = await Promise.all(ids.map(id => translateDocument(req.userId, id, language, { cachedOnly: true }).then(r => r === null)));
       if (missing.some(Boolean)) { void prepareLink(req.userId, link.id); started++; }
     }

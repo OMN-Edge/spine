@@ -413,6 +413,14 @@ export async function documentRoutes(app: HttpApp) {
       if (tags.length === 0) edited.delete('tags');
       else if (tags.length !== had.length || tags.some(tag => !had.includes(tag))) edited.add('tags');
     }
+    // And its doctors, by the same rule.
+    if (doctorEdits) {
+      const who = (d: { name: string; role: string | null }) => `${doctorKey(d.name)}|${d.role ?? ''}`;
+      const had = new Set((await store.doctors.forDocument(req.userId, id)).map(who));
+      const now = new Set(doctorEdits.map(who));
+      if (now.size === 0) edited.delete('doctors');
+      else if (now.size !== had.size || [...now].some(d => !had.has(d))) edited.add('doctors');
+    }
     const headlineChange = edited.size === before.length && before.every(c => edited.has(c)) ? null : [...edited];
 
     await store.transaction(async tx => {
