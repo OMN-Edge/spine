@@ -11,7 +11,7 @@ import { createTestUser } from './helpers/seed.js';
 import { createRelayGate, FAIR_USE_MESSAGE } from '../plans/gate.js';
 import { fairUseOf, pricesOf, resetFairUse } from '../plans/fair-use.js';
 import { microEuros } from '../plans/cost.js';
-import { watchAccount, resetWatch } from '../plans/watch.js';
+import { watchAccount, mailWaitingAlerts, resetWatch } from '../plans/watch.js';
 import { standingOf } from '../plans/seat.js';
 import { euroCeiling } from '../plans/ceiling.js';
 import { addExtraPages } from '../plans/addons.js';
@@ -430,6 +430,25 @@ describe('the hidden fair-use ceilings', () => {
       // Said once for the month, however often it is looked at.
       resetWatch();
       expect(await watchAccount(store(), user.id, standing, new Date('2027-06-16T12:00:00Z'))).toBe(0);
+    });
+
+    it('is mailed by the server’s hourly work what the relay noticed, which has no mailer, and once', async () => {
+      const mails: MailMessage[] = [];
+      process.env.SPINE_ALERT_EMAIL = 'operator@spine.test';
+      const user = await account();
+      const now = new Date('2027-06-15T12:00:00Z');
+      const standing = (await standingOf(store(), user.id, now))!;
+      await add(user.id, '2027-06:messages', Math.ceil(fairUseOf('premium').yearly.messages * 0.9));
+      resetMailer({ enabled: false, send: async m => { mails.push(m); } });
+      expect(await watchAccount(store(), user.id, standing, now)).toBeGreaterThan(0);
+      expect(mails).toEqual([]);
+      expect(await mailWaitingAlerts(store())).toBe(0); // a process with no mailer leaves them for one that has
+      resetMailer({ enabled: true, send: async m => { mails.push(m); } });
+      expect(await mailWaitingAlerts(store())).toBeGreaterThan(0);
+      expect(mails.some(m => m.to === 'operator@spine.test' && m.text.includes(user.id))).toBe(true);
+      const sent = mails.length;
+      expect(await mailWaitingAlerts(store())).toBe(0);
+      expect(mails).toHaveLength(sent);
     });
 
     it('is told when an account reaches a share of any ceiling, and not before', async () => {

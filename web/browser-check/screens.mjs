@@ -4,7 +4,7 @@
 // (1440) and phone (390@2x) widths, in English and Romanian (the share link in German too).
 // `npm run screens -- <outdir>` in web/ (needs `npm run build`, Google Chrome, and a Stripe test key in .env: billing runs as the branch does,
 // Stripe in test mode with Spine's own e-Factura invoicing on ANAF's test platform; the key is refused unless it is a test one). The default
-// <outdir> is .workspace/ux/<today>/shots, which git does not track. SECTIONS=pub,demo,onb,acc runs only some; INVOICING=billyou runs the operator's pages in Billyou mode; CHROME and CHROME_FLAGS as for check:app.
+// <outdir> is .workspace/ux/<today>/shots, which git does not track. SECTIONS=pub,demo,onb,acc runs only some; THEME=light or dark sets the theme; INVOICING=billyou runs the operator's pages in Billyou mode; CHROME and CHROME_FLAGS as for check:app.
 // What is on sale is the catalog's, which this run starts with empty (the pricing screens show no amounts). No record here is a real person's.
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
@@ -99,6 +99,7 @@ function helpers(p) {
 async function newPage(ctx, vp, lang = 'en') {
   const p = await ctx.newPage();
   await p.setViewport(vp);
+  if (process.env.THEME) await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: process.env.THEME }]); // light or dark; without it, the machine's own
   p.on('pageerror', e => errors.push(`${p.url()} pageerror: ${e.message}`));
   p.on('console', m => { if (m.type() === 'error' && !/favicon/.test(m.text())) errors.push(`${p.url()} console: ${m.text().slice(0, 200)}`); });
   p.on('dialog', d => void d.accept());
@@ -142,6 +143,7 @@ try {
     await wait(3500);
     await h.shot(`demo-${tag}-document`);
     for (const r of ['/review', '/episodes', '/trends', '/doctors', '/library', '/search', '/upload']) { await h.go(r); await wait(1500); await h.shot(`demo-${tag}-${r.slice(1)}`); }
+    await h.go('/trends'); await wait(1000); await p.evaluate(() => [...document.querySelectorAll('a,button')].find(a => /^TSH/.test(a.innerText.trim()))?.click()); await wait(2500); await h.shot(`demo-${tag}-trend`);
     await h.go('/doctors'); await p.evaluate(() => [...document.querySelectorAll('a')].find(a => a.getAttribute('href')?.startsWith('/doctors/'))?.click()); await wait(2000); await h.shot(`demo-${tag}-doctor`);
     await h.go('/search'); await p.type('input', 'tiroid'); await p.keyboard.press('Enter'); await wait(3000); await h.shot(`demo-${tag}-search-results`);
     await h.go('/'); await wait(1000);

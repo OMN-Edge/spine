@@ -4,7 +4,7 @@ import { DOCTORS, PATIENT, PROVIDERS } from './specs.js';
 
 /**
  * A very mixed upload, for "Sort the pages automatically": eight invented documents of one patient, five of them several pages long, cut into pages and shuffled
- * into one PDF, with the document each page came from. Two letters come from the same clinic, and three documents carry no "pag. k/n" on their pages, so the
+ * into one PDF, with the document each page came from. Two letters come from the same clinic, and two documents carry no "pag. k/n" on their pages, so the
  * signals alone cannot sort everything. The shuffle is seeded, so a seed gives the same PDF every time. Nothing here is a real person's.
  */
 const sec = (heading: string, text: string) => ({ heading, text });

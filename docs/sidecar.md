@@ -4,7 +4,7 @@ Until October 2026 the server read a PDF's text layer through a second process: 
 
 ## Why it was replaced
 
-- **One process, no Python.** The sidecar needed Python 3.11 to 3.13, a virtualenv, about thirty pinned packages (OpenCV, NumPy, SciPy, pandas, ONNX, spaCy) and a systemd unit or a second container. It was the heaviest part of an install, for a job that uses none of that.
+- **One process, no Python.** The sidecar needed Python 3.11 to 3.13, a virtualenv, seventeen pinned packages (OpenCV, SciPy, pandas and ONNX among them) with what those bring (NumPy, spaCy) and a systemd unit or a second container. It was the heaviest part of an install, for a job that uses none of that.
 - **It crashed on Apple M4 under Docker or Colima.** The VM reports the SME instruction set and OpenCV, OpenSSL, BLIS and NumPy die with "illegal instruction". PDF.js is JavaScript.
 - **It used almost nothing of Unstructured.** The `fast` strategy reads the text layer and nothing else; no OCR, no layout model.
 - **The browser can run it.** The encryption redesign ([crypto-design.md](crypto-design.md)) moves reading onto the device, where a Python service cannot go. PDF.js runs in both places.

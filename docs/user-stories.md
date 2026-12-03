@@ -16,7 +16,7 @@ The people Spine is built for and the situations that bring them to it. [require
 
 **P6 — The doctor who receives a link.** Has a few minutes, may not share the patient's language, owes the patient nothing, and has no reason to trust an app. They need to see whose records these are, why they were sent and what matters, in their language, with the original one tap away.
 
-**P7 — The operator.** Runs Spine: approves accounts, watches the numbers that say whether it is working, sets prices, and sends the invoices. Never sees a record.
+**P7 — The operator.** Runs Spine: approves accounts, watches the numbers that say whether it is working, sets prices, and sends the invoices. Never sees a record, with one exception: a person who asks for help can let the one who answers read their records for a day (19.6), which the operator can switch off.
 
 A person is often more than one profile: someone who moved as a child (P1) may now live abroad (P2) and travel for work (P3).
 
@@ -26,8 +26,8 @@ A person is often more than one profile: someone who moved as a child (P1) may n
 *I see an endocrinologist at one clinic, do my blood tests at a laboratory chain, and had a scan at the hospital. Each visit someone asks for the results from the others.*
 
 - **They need:** every document in one timeline whoever wrote it; a test followed over time even when two laboratories name it differently; the visit, the tests it asked for and the visit that read them seen together; the right documents brought to the next visit.
-- **Served by:** upload and grouping (2.1, 2.5), the doctors and providers lists (5.1–5.3, 6.4), one test followed and two labs' names joined (4.1, 4.2), links and episodes (6.5, 6.7, 4.x), a link scoped to an episode or a date range (7.1), what came from others since the last visit to a doctor, with "Share these" (5.2b), and on a phone one Filter button instead of five dropdowns (2.x, 11.x phone paragraph).
-- **Missing:** a care-by-provider overview (who I see, for what, when last) across all providers at once; the page of one doctor has it.
+- **Served by:** upload and grouping (2.1, 2.5), the doctors and providers lists (5.1–5.3, 6.4), one test followed and two labs' names joined (4.1, 4.2), links and episodes (6.5, 6.7, 4.x), a link scoped to an episode or a date range (7.1), what came from others since the last visit to a doctor, with "Share these" (5.2b), and on a phone one Filter button instead of five dropdowns (6.1, 10.1).
+- **Missing:** one overview of who I see and for what. The list of doctors gives each one's specialty, clinic and last document, not what they are seen for.
 
 ### S2 — A medical history for an insurance claim (P4, P2, P1)
 *My insurer wants my medical history for the last five years and the documents for this treatment, attached to a claim form.*
@@ -48,21 +48,21 @@ A person is often more than one profile: someone who moved as a child (P1) may n
 
 - **They need:** to put the whole pile in at once and see it become documents; pages from many documents sorted into the right ones; handwriting read where it can be and flagged where it cannot, never guessed silently; old and undated documents placed sensibly; to know before they start whether their plan covers it.
 - **Served by:** a zip or a long PDF with its progress counts (2.2b, 2.6), the queue of values to check (3.5), sorting a mixed export (12.4), the grouping check (2.5), scans and faded pages cleaned up with handwriting kept (2.8, FR-ING-09), low-confidence fields flagged for checking (FR-EXT-04, 3.2), the one-off import allowance (13.2e).
-- **Missing:** testing on real handwritten pages (requirements: "The model tested on handwritten pages") with invented handwritten samples; the pages and the allowance a batch will use before any page is read.
+- **Missing:** testing on real handwritten pages (requirements: "The model tested on handwritten pages") with invented handwritten samples; how many pages a batch will use, said before it is read also when the plan covers it (the grouping check says it when the plan does not).
 
 ### S5 — A new doctor abroad (P2, P6)
 *I moved and registered with a doctor here. She asked for my history; it is all in my first language.*
 
 - **They need:** to send the doctor a link with what matters, in her language, that she opens without an account; the doctor to see whose records they are, why they were sent, and the current medicines, conditions and recent results before the list of documents.
-- **Served by:** share links with a preset language (7.1, 11.2), approval before opening (7.2), the shared page with its overview, search and trends (13.4), the owner's own note, name and what they take now written on the share form (7.1).
-- **Missing:** the owner's own words (an episode's title, a tag they wrote) stay in the owner's language on a translated page; only what the app made is translated.
+- **Served by:** share links with a preset language (7.1, 11.2), approval before opening (7.2), the shared page with its overview, search and trends (13.4), the owner's own note, name and what they take now written on the share form (7.1), and the owner's own words translated for the reader too: the note, notes on documents, tags and episodes' titles (7.1, 11.2).
+- **Missing:** nothing specific now.
 
 ### S6 — Taken ill abroad (P3, P2)
 *I collapsed on a trip. The paramedic needs my allergies, conditions and medicines, and I cannot tell them.*
 
 - **They need:** an emergency card someone can read with no account and no signal, in the reader's language.
-- **Served by:** the emergency card, its code, the copy that works with no signal, and printing (14.1–14.3), starting from the records without filling anything, a blood type to choose, a preview before it is turned on, and a second language (14.1).
-- **Missing:** a language other than the four of the screens for the card; the card's headings are fixed in those four.
+- **Served by:** the emergency card, its code, the copy that works with no signal, and printing (14.1–14.3), starting from the records without filling anything, a blood type to choose, a preview before it is turned on, and a second language, any of those documents are translated into (14.1).
+- **Missing:** nothing specific now.
 
 ### S7 — A parent keeping a child's records (P5)
 *My son has asthma and sees two specialists; my partner takes him to some appointments.*

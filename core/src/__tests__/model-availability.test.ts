@@ -10,6 +10,8 @@ describe('whether a model call that failed can succeed later', () => {
   it('waits for the next day when a daily allowance is used up: the relay’s or the plan’s', () => {
     const tomorrow = Date.UTC(2026, 10, 3, 0, 5);
     expect(modelWait(relay(429), NOW)).toEqual({ reason: 'limit', until: tomorrow });
+    // Too many of the account's calls at once is over in seconds: it is not the day's allowance.
+    expect(modelWait(relay(429, 'too_many_at_once'), NOW)).toEqual({ reason: 'unavailable' });
     expect(modelWait(relay(402, 'allowance_used'), NOW)).toEqual({ reason: 'plan', until: tomorrow });
   });
 

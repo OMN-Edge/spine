@@ -1,6 +1,6 @@
 # Design
 
-How Spine looks and reads, and the rules a new screen follows. The values are written once, in `web/tailwind.config.js` (colours, typefaces) and `web/src/index.css` (the few classes Tailwind cannot say); this page names them and says what each is for, and does not repeat them. Where a rule is held by a test, the test is named.
+How Spine looks and reads, and the rules a new screen follows. A few of today's screens break one; they are listed [at the end](#where-the-screens-differ-today). The values are written once, in `web/palette.js` (colours), `web/tailwind.config.js` (typefaces) and `web/src/index.css` (the few classes Tailwind cannot say); this page names them and says what each is for, and does not repeat them. Where a rule is held by a test, the test is named.
 
 ## What Spine is, on a screen
 
@@ -31,7 +31,7 @@ The public pages and the app share the pine and the typefaces and differ in thei
 
 ## Type
 
-- Literata (`font-display`) for a public page's headings, the title of a card on the way in (signing in, signing up, opening the records) and names on a drawn sheet. Inter (`font-sans`) for everything else. The monospace face is for what a printer or a machine wrote: the lines of a drawn sheet, a date or page number in a drawing, a build's stamp, a code to copy.
+- Literata (`font-display`) for the headings of the public pages, the title of each page of the app, the title of a card on the way in (signing in, signing up, opening the records), a figure or a name set large (a price, a person's age) and names on a drawn sheet. Inter (`font-sans`) for everything else. The monospace face is for what a printer or a machine wrote: the lines of a drawn sheet, a date or page number in a drawing, a build's stamp, a code to copy.
 - Both typefaces ship with the app, so no page loads anything from another host.
 - Sentence case everywhere. No label in capitals, no eyebrow line above a heading, no single word of a heading in another colour or in italics.
 - Running text is kept to a readable width (`max-w-2xl`), also on a wide screen.
@@ -81,8 +81,8 @@ The public pages' pictures are drawn in code (`components/PublicDrawings.tsx`), 
 - A drawing shows the product doing its work on a document: a report read, a value over the years, a link's slip, the page a doctor opens.
 - Every record in a drawing is invented: the names, the clinics, the values, the dates. No real document is ever copied into one.
 - A printed sheet is a `.leaf`: paper, white in the light theme and cream in the dark one, monospace lines, a `.hl` highlighter over what was read from it.
-- Where a drawing shows one of Spine's own screens, its words are that screen's words, through `t()`, in a language the screens are written in. Only the documents in it are in another language, since documents are translated into more languages than the screens are written in.
-- A drawing is one image to a screen reader (`role="img"` and an `aria-label` that says what it shows), unless it has buttons, in which case its parts are read as they are.
+- Where a drawing shows one of Spine's own screens, its words are that screen's words, through `t()`, in a language the screens are written in. Only the documents in it are in another language, since documents are translated into more languages than the screens are written in. The one exception is the page a doctor opens, drawn whole in Italian, since that page is one its reader sees in Italian (`public-pages.test.tsx` holds its words to `it.json`).
+- A drawing is one image to a screen reader (`role="img"` and an `aria-label` that says what it shows), unless it has buttons or is made of sentences, in which case its parts are read as they are.
 - An example must make its point in every language. The front page's foreign report is Romanian for a reader of English and Italian for a reader of Romanian (`PAPERS`, `READINGS`).
 - Motion is used once on a page, to draw the eye to the one thing it is about, and is off under `prefers-reduced-motion`.
 - A page that confirms something (a payment) is open, not a card on the ground: a Literata heading at the size of a public page's, one sentence, one button, and the facts as a short spine (`ReceiptSpine.tsx`: a filled vertebra for what has happened, a part-filled one for what is awaited, an outline for what is to come, the dotted axis running on below). Each fact is a sentence, with no label over it.
@@ -111,3 +111,12 @@ Every screen works at phone width without scrolling sideways, in the light and t
 - `npm test -w spine-web`: the public pages' structure, their word counts, the names of things, the language lists.
 - `npm run check:browser` and `npm run check:app` (in `web/`): the built app in a headless browser, at desktop and phone width.
 - Look at it: build, serve the build, and read the page at 1440 and 390 px in both themes and in a second language before calling it done. A page that passes its tests can still be a page nobody would read.
+
+## Where the screens differ today
+
+These break a rule above. A new screen follows the rule, not the exception.
+
+- **Labels in capitals.** Small headings in the app are still in capitals: the phone's menu, the account page, the years of the timeline and of the invoices, reminders, the emergency card, the assistant's sources, and the overview and the years a share's reader sees. The public pages have none.
+- **`honey` off a drawn sheet.** The pricing page tints the family section, the yearly switch and a plan's extra pages with it, and "Show me" puts a halo of the same colour round the control the assistant named.
+- **`band` twice on a page.** The pricing page uses it for the trial and again for the plan it features.
+- **Motion more than once on a page.** The front page has three drawings that move as they appear: the report, the value over the years and the family's spines; How Spine works has two, the first two of those.

@@ -17,6 +17,7 @@ import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
 import { watchVatCeiling } from './billing/invoicing/ceiling.js';
 import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
+import { mailWaitingAlerts } from './plans/watch.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -58,6 +59,8 @@ export const JOBS: Job[] = [
   { name: 'reading the model prices', run: () => watchPricesDaily(getAccountsStore()) },
   // An invitation's reward, once the purchase it waits for is past its fourteen days and still stands (S-79).
   { name: 'rewarding invitations whose purchase stands', run: () => rewardDue(getAccountsStore()) },
+  // An account near a ceiling, noticed by the relay, which has no mailer (plans/watch.ts).
+  { name: 'mailing what the relay noticed', run: () => mailWaitingAlerts(getAccountsStore()) },
   // The estimated AI cost of the month against SPINE_AI_BUDGET_EUR; nothing without it.
   { name: 'watching the AI budget', run: () => watchBudget(getAccountsStore()) },
   // A holding of the support key of someone who no longer has the support job (S-76).

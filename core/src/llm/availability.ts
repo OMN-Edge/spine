@@ -35,6 +35,8 @@ export function modelWait(err: unknown, now: number = Date.now()): ModelWait | n
   const { status, code } = (err ?? {}) as { status?: unknown; code?: unknown };
   if (typeof status !== 'number') return null;
   if (typeof code === 'string' && FINAL_CODES.has(code)) return null;
+  // Too many of the account's calls at once: they end in seconds, the day's allowance is not used up.
+  if (code === 'too_many_at_once') return { reason: 'unavailable' };
   // 429: the relay's daily allowance. 402: the plan's (its period may be longer than a day; one call a day to find out costs nothing).
   if (status === 429) return { reason: 'limit', until: nextUtcDay(now) };
   if (status === 402) return { reason: code === 'fair_use' ? 'fair_use' : 'plan', until: nextUtcDay(now) };

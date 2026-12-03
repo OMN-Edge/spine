@@ -2,6 +2,7 @@ import type { AccountsStore } from 'spine-core/store/types.js';
 import { meterKey } from 'spine-core/billing/plans.js';
 import { logger } from 'spine-core/logger.js';
 import { alertJob } from '../staff/notices.js';
+import { getMailer } from '../mail/index.js';
 import { fairUseOf, watchOf } from './fair-use.js';
 import { linkPosition } from './links.js';
 import { ACCOUNT_FAMILIES, costKey, poolCostKey } from './cost.js';
@@ -19,6 +20,22 @@ import { settingOf } from '../operator-settings.js';
 const EVERY_MS = 5 * 60 * 1000;
 const looked = new Map<string, number>();
 export const resetWatch = (): void => looked.clear();
+
+interface Alert { userId: string; lines: string[] }
+/** The settings an alert waits under when the process that noticed it cannot send mail. */
+const WAITING = 'watch.waiting:';
+const mail = (a: Alert) => alertJob('service', 'an account needs a look', a.lines, `/admin/support/accounts/${encodeURIComponent(a.userId)}`);
+
+/** The hourly work: sends what the relay noticed since. Each is forgotten once it was handed to the mailer. */
+export async function mailWaitingAlerts(store: AccountsStore): Promise<number> {
+  if (!getMailer().enabled) return 0;
+  const waiting = (await store.settings.all()).filter(r => r.key.startsWith(WAITING));
+  for (const row of waiting) {
+    await mail(JSON.parse(row.value) as Alert);
+    await store.settings.clear(row.key);
+  }
+  return waiting.length;
+}
 
 interface Reading { label: string; used: number; limit: number; window: string }
 
@@ -58,7 +75,10 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
     await store.usage.aiAdd(userId, marker, 1);
     said.push(kind);
     logger.warn('an account is near a fair-use ceiling or its AI cost is high', { event: 'fair_use_watch', account: userId, plan: e.plan, kind, ...detail });
-    await alertJob('service', 'an account needs a look', [`Account ${userId} (plan ${e.plan}): ${kind}.`, ...Object.entries(detail).map(([k, v]) => `${k}: ${v}`)], `/admin/support/accounts/${encodeURIComponent(userId)}`).catch(() => undefined);
+    const alert: Alert = { userId, lines: [`Account ${userId} (plan ${e.plan}): ${kind}.`, ...Object.entries(detail).map(([k, v]) => `${k}: ${v}`)] };
+    // The relay sees the calls and has no mailer: it leaves the mail to the server's hourly work (`mailWaitingAlerts`).
+    if (getMailer().enabled) await mail(alert).catch(() => undefined);
+    else await store.settings.set(`${WAITING}${marker}:${userId}`, JSON.stringify(alert), now.toISOString());
   };
   if (euros >= aiEurosPerMonth) await say('AI cost this month', month, { estimated_eur: euros.toFixed(2) });
   for (const r of readings) {
