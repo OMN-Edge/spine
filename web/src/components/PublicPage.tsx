@@ -41,7 +41,8 @@ export function PublicPage({ options, children, rail = true }: { options: Public
   const navClass = ({ isActive }: { isActive: boolean }) =>
     `rounded px-3 py-1.5 hover:text-ink hover:underline hover:underline-offset-8 ${isActive ? 'font-medium text-ink' : 'text-ink/70'}`;
   return (
-    <div className="min-h-screen bg-paper text-ink antialiased">
+    // Clipped at the screen's edge: the drawn papers are tilted, and a corner past it would let a phone pull the whole page sideways.
+    <div className="min-h-screen overflow-x-clip bg-paper text-ink antialiased">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded focus:bg-surface focus:px-4 focus:py-2">{t('Skip to the content')}</a>
       <header className="border-b border-ink/10">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">

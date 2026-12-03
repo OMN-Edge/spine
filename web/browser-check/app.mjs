@@ -195,6 +195,22 @@ try {
     const go = route => d.evaluate(r => { history.pushState(null, '', r); dispatchEvent(new PopStateEvent('popstate')); }, route);
     const pause = ms => new Promise(r => setTimeout(r, ms));
     await d.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
+    // On a phone the public pages move up and down only: anything wider than the screen, a tilted sheet's corner too, lets the whole page be pulled sideways.
+    const desk = d.viewport();
+    const wider = [];
+    for (const width of [390, 320]) {
+      await d.setViewport({ width, height: 844, deviceScaleFactor: 1 });
+      for (const page of ['/', '/how-it-works', '/protection', '/families', '/for-doctors']) {
+        await go(page);
+        await pause(300);
+        const over = await d.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        if (over > 0) wider.push(`${page} at ${width} by ${over}`);
+      }
+    }
+    check(wider.length === 0, `no public page is wider than a phone's screen${wider.length ? ` (${wider.join(', ')})` : ''}`);
+    await d.setViewport(desk);
+    await go('/');
+    await pause(300);
     const from = asked.length;
     await press('Try the demo');
     check(await waitDemo('A demo with invented records'), 'the front page opens the demo with no account');

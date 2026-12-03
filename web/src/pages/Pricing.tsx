@@ -217,7 +217,7 @@ function PeriodSwitch({ period, onChange }: { period: Period; onChange: (p: Peri
   const { t } = useI18n();
   const button = (p: Period, label: ReactNode) => (
     <button type="button" role="radio" aria-checked={period === p} onClick={() => onChange(p)}
-      className={`rounded px-4 py-2 text-sm font-medium transition-colors ${period === p ? 'bg-ink text-paper' : 'text-ink/70 hover:text-ink'}`}>{label}</button>
+      className={`rounded px-3 py-2 text-sm font-medium transition-colors sm:px-4 ${period === p ? 'bg-ink text-paper' : 'text-ink/70 hover:text-ink'}`}>{label}</button>
   );
   return (
     <div role="radiogroup" aria-label={t('How often you pay')} className="inline-flex items-center gap-1 rounded border border-ink/15 bg-surface p-1">
