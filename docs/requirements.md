@@ -10,7 +10,7 @@ In scope: individual use, manual and assisted upload, AI-assisted organization a
 
 Product principles:
 
-- **The operator cannot read patient data.** Servers store ciphertext only; keys never leave user devices unwrapped.
+- **The operator cannot read patient data.** Servers store the records as ciphertext only (what they can read is listed in the [privacy notice](legal/privacy.md#what-we-process-and-why)); keys never leave user devices unwrapped.
 - **Every AI call is visible and opt-in.** The user knows which content goes to which provider, and why.
 - **Organize, never interpret.** Spine retrieves, summarizes and translates what the documents say. It never says whether a result is good or bad or suggests diagnoses; the only mark it makes is high or low, by comparing a value with the range printed beside it on the document.
 - **The original is always one tap away.** Extracted fields and translations are aids; the source page stays the record of truth.
@@ -18,7 +18,7 @@ Product principles:
 
 ## Privacy model
 
-Spine is zero-knowledge toward its own servers: they store ciphertext only, and decryption happens on the owner's or the doctor's device. "Zero trust" is a different term (a network security model); use "zero-knowledge" and "end-to-end encrypted" in product claims.
+Spine is zero-knowledge toward its own servers: they store the records as ciphertext only, and decryption happens on the owner's or the doctor's device. "Zero trust" is a different term (a network security model); use "zero-knowledge" and "end-to-end encrypted" in product claims.
 
 Calling an EU model endpoint from the client keeps Spine zero-knowledge, but the model provider does see the plaintext of each call. The honest claim is: *Spine can never read your records; AI features send the content you choose, through a relay that does not store or log content, to an EU-hosted model that keeps nothing.* Say "does not store or log", never "cannot see".
 
@@ -27,8 +27,8 @@ Calling an EU model endpoint from the client keeps Spine zero-knowledge, but the
 | Owner's device | Yes | Everything in the vault |
 | Doctor's browser | Yes, scoped | Only the shared documents, until the link expires or is revoked |
 | Model endpoint | Yes, transient | The content of each AI call; retention set by contract |
-| Spine servers | No | Account email, ciphertext sizes, timestamps, share metadata |
-| Email provider | No | That an account event happened (a sign-in from a new browser, a security change, a share waiting for approval, a card opened); never medical content |
+| Spine servers | No | Account details and metadata, never what a document says: the [privacy notice](legal/privacy.md#what-we-process-and-why) lists them all, and [key-hierarchy.md](key-hierarchy.md#who-sees-plaintext) sums them up |
+| Email provider | No | That an account event happened, and the mail about the plan, payments and using Spine (the privacy notice names them); never medical content |
 
 One constraint shapes the AI path: the client cannot hold Spine's model API key, so calls pass through a relay that holds it. A plain relay terminates TLS and sees plaintext, so the claim above is about what it stores and logs. A relay in an attested confidential-computing enclave, which the client verifies before sending anything, is the later step that would let the claim be stronger.
 
@@ -75,16 +75,16 @@ One constraint shapes the AI path: the client cannot hold Spine's model API key,
 
 ### Chat
 
-| ID | Requirement | Priority | Release |
-| --- | --- | --- | --- |
+| ID | Requirement | Priority | Release | Status |
+| --- | --- | --- | --- | --- |
 | FR-CHAT-01 | Answer questions only from the user's own documents, citing the source page for every claim | Must | Soon | Partly built: an answer cites the document and the part of it it came from (summary, results, fields …), not the page; citations are checked against what the model was shown (**M-18**) |
 | FR-CHAT-02 | Decline clinical interpretation ("is this result bad?") and point the user to a doctor; applies to the ingestion chat too | Must | Launch | Built: the prompt, the panel's note, and `chat-qa.it.ts` (**M-18**) |
 | FR-CHAT-03 | Find related documents and episodes on request | Should | Soon | Partly built: related documents (`get_connected_documents`, search by type, dates, tag or provider); no tool reads episodes |
 
 ### Follow-up reminders
 
-| ID | Requirement | Priority | Release |
-| --- | --- | --- | --- |
+| ID | Requirement | Priority | Release | Status |
+| --- | --- | --- | --- | --- |
 | FR-REM-01 | Detect follow-up instructions written explicitly in a document ("control peste 3 luni") and propose a reminder; nothing is inferred from guidelines or results | Should | Launch | Built (**M-53**) |
 | FR-REM-02 | The user confirms date and wording before the reminder exists; it links to the source document | Should | Launch | Built (**M-53**) |
 | FR-REM-03 | Wording reports the document, not advice: the words are the document's, restated, and the owner's to edit | Should | Launch | Built (**M-53**) |
@@ -113,8 +113,8 @@ One constraint shapes the AI path: the client cannot hold Spine's model API key,
 
 ### Account and export
 
-| ID | Requirement | Priority | Release |
-| --- | --- | --- | --- |
+| ID | Requirement | Priority | Release | Status |
+| --- | --- | --- | --- | --- |
 | FR-PRF-01 | Several profiles per account (children, elderly parents), each with its own keys | Must | Launch |
 | FR-ACC-01 | Sign-up with email and master password; recovery kit generated at sign-up | Must | Launch |
 | FR-ACC-02 | The same vault on several devices; passkeys and 2FA supported | Must | Launch |
@@ -135,7 +135,7 @@ One constraint shapes the AI path: the client cannot hold Spine's model API key,
 
 ### Reintroduced after the first scope was cut
 
-The cuts of 2026-10-23 are being undone in this order, each with its documents (the marketing plan needs them): the emergency card, several profiles per account, delegating a profile, child profiles and guardians, promotion at 18 (all built), and the Family plan (built, sold where its prices are named). FR-PRF-01 (several profiles per account) is built (**M-48**); delegation, child profiles and guardians, promotion at 18 and the Family plan follow. Installable mobile apps (TR-MOB) stay out.
+The cuts of 2026-10-23 were undone in this order, each with its documents (the marketing plan needs them): the emergency card, several profiles per account, delegating a profile, child profiles and guardians, promotion at 18 (all built), and the Family plan (built, sold where its prices are named). SECURITY.md describes each (**M-47** to **M-52**). Installable mobile apps stay out.
 
 | ID | Requirement | Priority | Release | Status |
 | --- | --- | --- | --- | --- |
@@ -144,13 +144,13 @@ The cuts of 2026-10-23 are being undone in this order, each with its documents (
 | FR-FAM-03 | At eighteen the person can take the profile into their own account in one step, under a new key; the access of the guardian who kept them is paused, not ended, until the person chooses, and every other guardian's access ends until the person invites them again | Must | Launch | Built (**M-51**) |
 | FR-EMG-01 | A card the owner writes of what someone helping them must know at once (allergies, conditions, medications, contacts, blood type, notes); only what is written is on it | Must | Launch | Built (**M-47**) |
 | FR-EMG-02 | The card opens from a QR code with no account and no approval, in the reader's language for everything but the owner's own words, and says what Spine is | Must | Launch | Built |
-| FR-EMG-03 | Every opening is logged (time and country, never an address) and the owner is mailed, at most once in fifteen minutes | Must | Launch | Built |
+| FR-EMG-03 | Every opening is logged (time and country, never an address) and the owner is mailed, at most once in fifteen minutes | Must | Launch | Built, but each server process counts the fifteen minutes for itself: after a restart, or with several instances, a second mail can come sooner |
 | FR-EMG-04 | An optional code that holds the card as plain text, readable with no signal, said plainly to be readable by anyone who sees it and to hold only what fits | Should | Launch | Built |
 | FR-PRF-02 | Another account can be let into one profile, as a guardian (reads and writes) or a viewer (reads), by an invitation code that works for someone with no account yet; the owner can pause, resume and end it, and ending it replaces the profile's key | Must | Launch | Built (**M-49**) |
 | FR-PRF-03 | The account's people are listed and chosen on a page of their own; opening one saves the first and starts the screens over on the other's records, with no second password; the choice is remembered on the device | Must | Launch | Built |
 | FR-PRF-04 | How many people an account can keep follows its plan (trial six, free one, Essential one, Premium one; the family plan six in all, over every account that shares it); a record is never removed because a plan ended | Must | Launch | Built |
 | FR-EMG-06 | A person may keep official details (identification and health insurance numbers, a card number, organ donor, their own) with the card and choose one by one to put on it; none is on it unless chosen | Should | Launch | Built (**M-47**) |
-| FR-EMG-07 | The card can be printed at the size of a bank card, front and back, with the code on the back | Should | Launch | Built (**M-47**) |
+| FR-EMG-07 | The card can be printed at the size of a bank card, front and back, with a code on it: on the front the code that opens the card online, or, for a card that is not online, on the back the code that holds the card itself | Should | Launch | Built (**M-47**) |
 | FR-PRF-05 | The owner can correct a person's name and a child's birth date | Must | Launch | Built (**M-48**, **M-50**) |
 | FR-EMG-08 | A card that is on and has not been saved or checked for a year is flagged to its owner in the app, and the owner is mailed once a year (neutral wording, no mention of what is on it) until they look at it | Should | Launch | Built (**M-47**) |
 | FR-EMG-09 | The owner can replace a card's code if the printed one is lost: the old address stops opening at once and a new one is made; a code that holds the card itself cannot be replaced, and the page says so | Should | Launch | Built (**M-47**) |
@@ -192,7 +192,7 @@ The hard parts are the key hierarchy, the approval-mode share handshake and the 
 | TR-AI-05 | One embedding per document summary, computed once at ingestion and stored encrypted like the content; the client decrypts them into a local index. Only the query embedding is computed per search. Retrieval for chat runs on the device |
 | TR-AI-06 | Doctor-side translation goes through the same relay, authorized by the share and limited to its expiry |
 | TR-AI-07 | Self-hosted installs choose among the implemented adapters and set their own endpoint, region, project and key, and the person who runs the install is responsible for that choice and for the legal basis it needs (see Who is responsible). Another provider is one new file in `llm/adapters/` and one map entry; none is configurable without that (an OpenAI-compatible adapter is not built) |
-| TR-AI-08 | The relay only passes requests through: it writes no records and no files (it keeps a count of calls a day, in the store's `usage` repository). The client encrypts every result (extraction, summary, embedding, translation) before upload |
+| TR-AI-08 | The relay only passes requests through: it writes no records and no files (it keeps what the limits need, in the store's `usage` repository: the calls of a day and, with plans on, how much each account used, what its calls cost and, for two days, the ids that keep a page or a question from being counted twice). The client encrypts every result (extraction, summary, embedding, translation) before upload |
 | TR-AI-09 | Send the minimum per call: one document or page for extraction, the top few retrieved snippets for chat, never the whole vault |
 | TR-AI-10 | No cloud storage staging for model input; documents are split on the client and sent inline within the provider's request limits |
 | TR-AI-11 | Imports run as a resumable client-side job queue that survives reloads, with visible progress |
@@ -201,16 +201,18 @@ The hard parts are the key hierarchy, the approval-mode share handshake and the 
 | TR-AI-14 | Embeddings at reduced dimension (768) and quantized for storage |
 | TR-AI-15 | Query text sent to the relay for embedding is treated like content: no logging, no retention |
 
-**Where the code differs from these rows (checked against the code on 2026-10-26).** The rows say what must hold; these do not yet, or hold differently:
+**Where the code differs from these rows (checked against the code on 2026-10-26, the notes again on 2026-12-03).** The rows say what must hold; these do not yet, or hold differently:
 
-- **TR-CRY-02:** the data key is one per sealed object (a segment of changes, a part of a snapshot, a file), not one per document, and there is one profile per account ([key-hierarchy.md](key-hierarchy.md)).
+- **TR-CRY-02:** the data key is one per sealed object (a segment of changes, a part of a snapshot, a file), not one per document ([key-hierarchy.md](key-hierarchy.md)).
+- **TR-CRY-03:** the servers also hold in plaintext two things the records hold, which they use for mail: the account holder's own name and the dates of follow-up reminders (SECURITY.md **M-53**). Everything they can read is listed in the [privacy notice](legal/privacy.md#what-we-process-and-why).
 - **TR-CRY-05:** built (SECURITY.md **M-41**): a new device signs in with the master password, a passkey set up to open the vault, or a one-time code from a device that is signed in. The new device holds the keys in memory only, as after any sign-in, so a reload asks again; there is no list of enrolled devices apart from the sign-ins the account page shows, and a device cannot be revoked in the cryptographic sense (the account key does not change), only signed out.
 - **TR-CRY-06 and TR-CRY-07:** built (SECURITY.md **M-49**): the key pair seals a profile key to another account, and ending access replaces the profile key, re-sealing every data key, the profile record and each remaining grant in one step.
 - **TR-AI-04:** masking identifiers such as a national ID number before a call is not built; the extraction prompt tells the model not to extract them.
-- **TR-AI-11:** reading an upload resumes (confirming again reads what is still marked), and an upload the page was closed on is read again when the core next starts (`resumeStalledJobs`). A restore interrupted that way, and an upload whose file had not reached the vault, is marked failed. The queue is the app's own two-at-a-time limit and is not a persisted list: what resumes is what the rows say is unfinished.
+- **TR-AI-11:** reading an upload resumes (confirming again reads what is still marked), and an upload the page was closed on is read again when the core next starts (`resumeStalledJobs`). A restore interrupted that way, and an upload whose file had not reached the vault, is marked failed. The queue is the app's own one-at-a-time limit and is not a persisted list: what resumes is what the rows say is unfinished.
 - **TR-INF-03:** account mail carries a link and, for a sign-in, a changed setting or a waiting request, the time of the event (SECURITY.md **P8**); it never carries medical content.
+- **TR-INF-04:** the backup of the vault is ciphertext; the backup of the accounts database is not encrypted by Spine, so it holds in plaintext what the servers can read, and no document.
 - **TR-CLI-01:** the web app can be put on a home screen (a manifest and icons), but has no service worker on purpose: one would put a cache that can serve an old core in front of every route, share links included, so there is no offline use and the local index is not a cache the page keeps.
-- **TR-CLI-02:** the strict content security policy is in place; the page's scripts and styles carry subresource integrity (not the worker, the WebAssembly files or lazily loaded chunks, which the attribute cannot cover); the build is the same files for the same commit and lists their hashes in `hashes.txt`, which the site serves and [verify-build.md](verify-build.md) compares with a build of your own. What is not built: the hashes are not signed or published anywhere but the site and the CI run, and nothing in the page checks them for you.
+- **TR-CLI-02:** the strict content security policy is in place; the page's scripts and styles carry subresource integrity (not the worker, the WebAssembly files or lazily loaded chunks, which the attribute cannot cover); the build is the same files for the same commit and lists their hashes in `hashes.txt`, which the site serves and [verify-build.md](verify-build.md) compares with a build of your own. A release (a pushed `v*` tag) also publishes `hashes.txt` with a signed attestation of the commit; a build that is not a release has only the list its own site serves. What is not built: nothing in the page checks the hashes for you.
 
 Model provider zero-retention setup, required before the first real user (the operator's part):
 
@@ -255,7 +257,7 @@ What each feature, current and planned, must satisfy in law, with the source. GD
 | CR-GDPR-04 | Record of processing activities | GDPR Art. 30 | `compliance/ropa.md` | Draft |
 | CR-GDPR-05 | Processing agreements with hosting, model, relay-hosting and email providers. Which provider is used is the operator's choice. One outside the EU or EEA (for example the `anthropic` adapter) is a transfer: the operator needs a basis under Chapter V before using it, and their privacy notice names it. The hosted service's operator and every self-hosting operator decide this for their own instance | GDPR Art. 28, 44 to 49 | Each provider | Operator |
 | CR-GDPR-06 | Access, rectification, erasure and portability served in the app, since the operator cannot decrypt: full export, editing, account deletion that destroys keys | GDPR Art. 15 to 17, 20 | Export, edit, `POST /api/account/delete` | Built |
-| CR-GDPR-07 | Security of processing and data protection by design: client-side encryption, ciphertext-only backups, no content in logs, minimal model calls | GDPR Art. 25, 32 | The vault, the relay, `SECURITY.md` | Built, maintained |
+| CR-GDPR-07 | Security of processing and data protection by design: client-side encryption, ciphertext-only backups, no content in logs, minimal model calls | GDPR Art. 25, 32 | The vault, the relay, `SECURITY.md` | Built, maintained, except that the backup of the accounts database is not ciphertext (see the note on TR-INF-04) |
 | CR-GDPR-08 | Breach procedure: notify the supervisory authority within 72 hours; users need not be told when the data was unintelligible to others | GDPR Art. 33, 34(3)(a) | `compliance/breach-procedure.md` | Draft |
 | CR-GDPR-09 | Storage limitation: shares expire, revoked shares and expired bundles are deleted, deleting an account removes its vault | GDPR Art. 5(1)(e) | Share sweep, account deletion | Built |
 | CR-GDPR-10 | No decision with legal or similar effect made by automated means; health-data profiling needs explicit consent or a legal basis. Links, episodes and extractions are proposals the owner confirms | GDPR Art. 22; Law 190/2018 Art. 3(1) (health data: automated decisions and profiling need explicit consent or an express legal provision) | Linking, episodes, extraction | Built |
@@ -287,14 +289,14 @@ What each feature, current and planned, must satisfy in law, with the source. GD
 | CR-ACC-01 | Check whether accessibility requirements apply to the service (micro-enterprise service providers are exempt) | Directive (EU) 2019/882, applies since 28 June 2025; microenterprises (fewer than 10 people and turnover or balance sheet up to EUR 2 million) providing services are exempt; Romanian transposition to be confirmed | Web app | Operator |
 | CR-NIS-01 | Check whether the operator is in scope as an essential or important entity | Directive (EU) 2022/2555; Romania: Emergency Ordinance 155/2024 approved by Law 124/2025, with registration with DNSC (Orders 1/2025 and 2/2025) | Operator | Operator |
 
-### Features not in the first release
+### Features outside the first scope
 
 | ID | Requirement | Basis | Applies to | Status |
 | --- | --- | --- | --- | --- |
 | CR-FAM-01 | A child's profile is managed by a guardian; no own account under 16 without guardian consent | GDPR Art. 8(1) (16 is the age unless a state lowers it; Romania has not, and Law 190/2018 has no such article); a 2025 bill on online services for under-16s passed the Senate and is not confirmed as law | Family profiles | Built (the guardian's invitation is the consent, **M-50**; the lawyer confirms) |
 | CR-FAM-02 | At 18, guardian access continues only with the new adult's consent; access is paused until they choose, and the profile key is rotated | GDPR Art. 6, 9; TR-CRY-07 | Promotion at 18 | Built (**M-51**; the person takes the step themselves) |
 | CR-FAM-03 | Lawyer review of a minor's rights over their own medical data, including whether some records may be hidden from guardians before 18 | Law 46/2003 (patient rights: the legal representative's consent, and the patient's involvement as far as they can understand); Order 386/2004; Civil Code | Teen access | Future |
-| CR-DEL-01 | Delegating a profile to another account is a disclosure the owner chooses; the delegate's rights and the owner's right to revoke are stated, and each grant is logged | GDPR Art. 6, 9(2)(a), 26 if roles are joint | Delegation | Future |
+| CR-DEL-01 | Delegating a profile to another account is a disclosure the owner chooses; the delegate's rights and the owner's right to revoke are stated, and each grant is logged | GDPR Art. 6, 9(2)(a), 26 if roles are joint | Delegation | Built (**M-49**; the server keeps a line for each grant after it ends, which the owner is not shown) |
 | CR-EMG-01 | The emergency card is data the owner chooses to expose without approval: consent for that exposure is explicit, a scan is logged and notified, and the offline QR (data in the code) warns that anyone who sees the code reads the card | GDPR Art. 9(2)(a), 25, 32 | Emergency card | Built (the owner turns it on after being told who can read it; the lawyer confirms the consent wording) |
 | CR-REM-01 | Reminders restate the document, hold no medical text on the lock screen and are the owner's to switch off | GDPR Art. 5(1)(c); MDCG 2019-11 | Reminders | Built (**M-53**) |
 | CR-PAY-01 | A paid tier: price, renewal and cancellation shown before purchase, 14-day withdrawal right and digital-content rules, a processor agreement with the payment provider | Consumer Rights Directive 2011/83 art. 9, 13, 14, 16, as OUG 34/2014; Fiscal Code art. 319, 330 for the invoice; Digital Content Directive (EU) 2019/770; GDPR Art. 28 | Subscription | Draft (pricing page, terms and privacy notice say it; the agreement with Stripe is the operator's to sign; a withdrawal is still a request the operator answers, measured by use, where the ordinance gives a right that is carried out and a part kept by time: the articles and what follows are in [billing.md](billing.md#the-law-the-invoice-and-the-withdrawal-rest-on)) |

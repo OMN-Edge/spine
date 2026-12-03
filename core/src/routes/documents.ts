@@ -529,6 +529,9 @@ export async function documentRoutes(app: HttpApp) {
           docType: doc.doc_type,
           provider: doc.provider,
           docDate: doc.doc_date,
+          // Confirming the grouping reads the documents marked: both parts. Once confirmed, an untitled document waiting to be read is shown nowhere, so the new
+          // part is not marked then: it stays in the lists if its reading fails.
+          needsReading: upload?.grouping_confirmed === false,
         });
         await tx.fields.reassignFromPage(req.userId, id, newId, at_page);
         await tx.measurements.reassignFromPage(req.userId, id, newId, at_page);

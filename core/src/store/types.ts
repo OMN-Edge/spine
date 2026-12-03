@@ -448,6 +448,8 @@ export interface NewPage {
   isContinuation: boolean | null;
   continuationConfidence: number | null;
   continuationReasoning: string | null;
+  /** How far its picture is turned already (a page restored from an export); 0 unless said. */
+  rotation?: number;
 }
 
 export type PageSummary = Pick<

@@ -1,7 +1,7 @@
 /**
  * Which of the files a person chose go to Scan and which are uploaded as they are. There is one way in (the Upload area, or the chat's
  * paperclip): a picture goes to Scan, where the page is found and straightened, and everything else is uploaded. A picture this browser
- * cannot draw (an iPhone's HEIC photo in Chrome) cannot be scanned here, so it is uploaded and the server turns it into a JPEG.
+ * cannot draw (an iPhone's HEIC photo in Chrome) cannot be scanned here, so it is uploaded and the core on this device turns it into a JPEG.
  */
 const HEIC = /\.(heic|heif)$/i;
 

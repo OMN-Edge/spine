@@ -16,6 +16,13 @@ export function rotateBox(box: Box, turn: Turn): Box {
   return { x0: y0, y0: 1 - x1, x1: y1, y1: 1 - x0 };
 }
 
+/** `rotateBox` for a box in a picture's pixels: `from` is the picture's size as the box was measured, `to` its size as the box is wanted. */
+export function rotatePixelBox(box: Box, turn: Turn, from: { width: number; height: number }, to: { width: number; height: number }): Box {
+  if (!(from.width > 0 && from.height > 0)) return box;
+  const n = rotateBox({ x0: box.x0 / from.width, y0: box.y0 / from.height, x1: box.x1 / from.width, y1: box.y1 / from.height }, turn);
+  return { x0: n.x0 * to.width, y0: n.y0 * to.height, x1: n.x1 * to.width, y1: n.y1 * to.height };
+}
+
 /** No rendered page is larger than this on a side, or thinner than this many to one. */
 const MAX_PAGE_SIDE = 20000;
 const MAX_PAGE_RATIO = 10; // a photo of a till receipt is one to five or six

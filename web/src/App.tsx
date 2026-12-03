@@ -89,7 +89,8 @@ const NAV_LINKS = [
   { to: '/search', label: msg('Search') },
 ];
 /** What the demo leaves out: there is no account to upload into or to share from, nothing in it is kept, and it has no emergency card. */
-const NOT_IN_DEMO = new Set(['/upload', '/share', '/emergency']);
+// The pages whose route is closed in the demo (`inDemo={false}`): their links are left out, so none bounces back to the timeline.
+const NOT_IN_DEMO = new Set(['/upload', '/share', '/emergency', '/reminders']);
 /** What someone let in to read only is not offered: each changes the records, or (Share) makes a link only the records could hold. */
 const NOT_FOR_READERS = new Set(['/upload', '/review', '/share', '/emergency']);
 

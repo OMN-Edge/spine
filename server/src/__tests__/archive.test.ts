@@ -230,6 +230,19 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect(again[1]).toMatchObject({ skipped: true, reason: 'duplicate', existing_id: restored.id });
   });
 
+  it('puts a page that was turned back as it was turned, so its highlights are where its text is', async () => {
+    const d = await archive(OWNER_ID, ' turned');
+    await getStore().pages.rotate(OWNER_ID, d.pageIds[0], 90, { width: 1100, height: 800 });
+    const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;
+    const restored = ((await upload(otherCookie, 'spine-turned.zip', exported)).json() as Array<Record<string, any>>)[1];
+    expect((await untilDone(otherId, restored.id)).status).toBe('done');
+    const [first, second] = await getStore().pages.listForSourceFile(otherId, restored.id);
+    expect(first.rotation).toBe(90);
+    expect(first.image_width).toBeGreaterThan(first.image_height); // an upright page, turned
+    expect(second.rotation).toBe(0);
+    expect(second.image_width).toBeLessThan(second.image_height);
+  });
+
   it('recognises a document that is already there by its words, though its file is a new, smaller one', async () => {
     const d = await archive();
     const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;

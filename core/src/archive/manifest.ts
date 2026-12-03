@@ -41,6 +41,8 @@ const page = z.object({
   /** Its place in the file, which is what anything that reads the file again asks for. */
   source_page: z.number().int().min(1).max(100_000),
   hidden: z.boolean(),
+  /** How far the owner turned its picture, clockwise: the boxes of what was read from it are of the turned picture. An export from before has none. */
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).default(0),
   extraction_source: z.enum(['native_text', 'ocr', 'mixed', 'multimodal', 'unread']).nullable(),
   raw_text: text(2_000_000).nullable(),
   elements: z.array(element).max(50_000),

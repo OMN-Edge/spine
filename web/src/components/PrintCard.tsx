@@ -106,7 +106,7 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
         <ol>
           <li>{t('Print this page at 100% (“Actual size”), not “Fit to page”. The line below should measure 5 cm; if it does not, print it again.')}</li>
           <li>{t('Cut the card out along the dashed line.')}</li>
-          <li>{t('Fold it along the dotted line, so the code is on the back.')}</li>
+          <li>{t('Fold it along the dotted line, with the printed sides facing out.')}</li>
           <li>{t('Glue the two halves together, or laminate the card.')}</li>
           <li>{t('Keep it with your ID, where a helper looks first. Print another for the other places you might need it: inside a riding jacket, in the bag you always carry, in the car’s glove box.')}</li>
         </ol>

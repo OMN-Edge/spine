@@ -313,6 +313,13 @@ describe('regrouping now and reading later', () => {
     expect((await getStore().documents.findFor(OWNER_ID, head))?.reviewed).toBeFalsy();
   });
 
+  it('marks both parts of a split to be read when the grouping is not confirmed yet, so confirming reads both', async () => {
+    const { sf, doc } = await upload(4);
+    await getStore().sourceFiles.setGroupingConfirmed(OWNER_ID, sf, false);
+    const split = await post(`/api/documents/${doc}/boundary`, { action: 'split', at_page: 3, defer: true });
+    for (const id of (split.json() as { split_into: [string, string] }).split_into) expect((await getStore().documents.findFor(OWNER_ID, id))?.needs_reading).toBeTruthy();
+  });
+
   it('refuses a split or a join while the upload is being read, as a page move is', async () => {
     const { sf, doc } = await upload(4);
     const split = await post(`/api/documents/${doc}/boundary`, { action: 'split', at_page: 3, defer: true });

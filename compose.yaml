@@ -60,7 +60,7 @@ services:
       SPINE_RELAY_ORIGIN: https://${SPINE_DOMAIN}
       SPINE_RELAY_PORT: "8080"
       # The server's own database, in the volume it keeps it in: with plans on the relay asks it what each account may do and counts the day's
-      # calls in it, and an account it does not hold is refused (SECURITY.md S-64). The image's default is a database in memory, so it is named here.
+      # calls in it, and an account it does not hold is refused (SECURITY.md S-64). It is the image's default too, named here so it can be seen.
       DATA_DIR: /data
       SPINE_DB_PATH: /data/spine.db
     volumes:

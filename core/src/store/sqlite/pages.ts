@@ -8,7 +8,7 @@ import type {
   PageWithoutPath,
 } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
-import { rotateBox, type Turn } from '../../geometry.js';
+import { rotateBox, rotatePixelBox, type Turn } from '../../geometry.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function pageRepository(db: Database): PageRepository {
@@ -18,9 +18,9 @@ export function pageRepository(db: Database): PageRepository {
     INSERT INTO pages (
       id, user_id, source_file_id, page_number, source_page, image_path, image_width, image_height,
       raw_text, elements, extraction_source,
-      is_continuation, continuation_confidence, continuation_reasoning
+      is_continuation, continuation_confidence, continuation_reasoning, rotation
     )
-    SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    SELECT ?, ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM source_files WHERE id = ? AND user_id = ?
   `);
 
@@ -71,7 +71,7 @@ export function pageRepository(db: Database): PageRepository {
   const findGrounding = db.prepare(
     'SELECT elements, image_width, image_height FROM pages WHERE id = ? AND user_id = ?',
   );
-  const findRotationState = db.prepare('SELECT elements, rotation FROM pages WHERE id = ? AND user_id = ?');
+  const findRotationState = db.prepare('SELECT elements, rotation, image_width, image_height FROM pages WHERE id = ? AND user_id = ?');
   const setRotation = db.prepare('UPDATE pages SET elements = ?, image_width = ?, image_height = ?, rotation = ? WHERE id = ? AND user_id = ?');
   const setSize = db.prepare('UPDATE pages SET elements = ?, image_width = ?, image_height = ? WHERE id = ? AND user_id = ?');
   // The boxes of what was read from a page move with it. Both tables name the page and carry the same four columns.
@@ -99,6 +99,7 @@ export function pageRepository(db: Database): PageRepository {
         page.isContinuation === null ? null : page.isContinuation ? 1 : 0,
         page.continuationConfidence,
         page.continuationReasoning,
+        page.rotation ?? 0,
         page.sourceFileId,
         uid,
       );
@@ -107,10 +108,12 @@ export function pageRepository(db: Database): PageRepository {
 
     async rotate(userId, pageId, turn: Turn, size) {
       const uid = owner(userId);
-      const row = findRotationState.get(pageId, uid) as { elements: string | null; rotation: number } | undefined;
+      const row = findRotationState.get(pageId, uid) as { elements: string | null; rotation: number; image_width: number; image_height: number } | undefined;
       if (!row) return false;
       const elements = (row.elements ? JSON.parse(row.elements) : []) as UnstructuredElement[];
-      const moved = elements.map(e => (e.bbox ? { ...e, bbox: rotateBox(e.bbox, turn) } : e));
+      // An element's box is in the picture's pixels; a field's and a result's is a fraction of the page.
+      const was = { width: row.image_width, height: row.image_height };
+      const moved = elements.map(e => (e.bbox ? { ...e, bbox: rotatePixelBox(e.bbox, turn, was, size) } : e));
       setRotation.run(JSON.stringify(moved), size.width, size.height, (row.rotation + turn) % 360, pageId, uid);
       for (const table of boxedTables) {
         for (const b of table.list.all(pageId, uid) as Array<{ id: string; x0: number; y0: number; x1: number; y1: number }>) {
@@ -146,8 +149,11 @@ export function pageRepository(db: Database): PageRepository {
       const uid = owner(userId);
       // A reading of the PDF's own text layer comes back in the file's orientation; the image may have been turned since. Boxes
       // from OCR are of the image as it is, and a model's reading has none.
-      const turned = (findRotationState.get(pageId, uid) as { rotation: number } | undefined)?.rotation ?? 0;
-      const elements = turned === 0 ? reading.elements : reading.elements.map(e => (e.bbox && e.source === 'native_text' ? { ...e, bbox: rotateBox(e.bbox, turned as Turn) } : e));
+      // The reading scaled those boxes to the turned picture's size, so they are turned within it.
+      const state = findRotationState.get(pageId, uid) as { rotation: number; image_width: number; image_height: number } | undefined;
+      const turned = state?.rotation ?? 0;
+      const size = { width: state?.image_width ?? 0, height: state?.image_height ?? 0 };
+      const elements = turned === 0 ? reading.elements : reading.elements.map(e => (e.bbox && e.source === 'native_text' ? { ...e, bbox: rotatePixelBox(e.bbox, turned as Turn, size, size) } : e));
       return updateReading.run(reading.rawText, JSON.stringify(elements), reading.extractionSource, pageId, uid).changes === 1;
     },
 

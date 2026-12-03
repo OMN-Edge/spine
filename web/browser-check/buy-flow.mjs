@@ -160,11 +160,11 @@ try {
   const session = (sessions.json.data ?? []).find(s => s.client_reference_id);
   made.customer = session?.customer ?? null;
   check(!!session && session.amount_total === 2730 && session.total_details?.amount_discount === 1170, `the session at Stripe charges 27,30 with 11,70 off (${session ? `${session.amount_total}, ${session.total_details?.amount_discount}` : 'no session'})`);
-  check(session?.success_url?.includes('/checkout/done?bought=plan') && session?.cancel_url?.endsWith('/plans'), 'and comes back to the page that waits for the payment, or to the plans');
+  check(session?.success_url?.includes('/checkout/done?bought=plan') && session?.cancel_url?.includes('/plans'), 'and comes back to the page that waits for the payment, or to the plans');
 
   // The page after paying, before Stripe has said anything: it waits.
   await go('/checkout/done?bought=plan');
-  check(await waitFor('Confirming the payment with Stripe…'), 'the page after paying waits for Stripe to confirm');
+  check(await waitFor('Confirming your payment…'), 'the page after paying waits for Stripe to confirm');
   await shot('done-d-waiting');
 
   // The account: the plan card is simpler.

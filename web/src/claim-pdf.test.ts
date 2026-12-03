@@ -42,6 +42,18 @@ describe('the claim PDF', () => {
     expect(cover).not.toMatch(/lab result|consultation note/);
   });
 
+  it('counts the pages a document has in the file, not its range: pages the owner hid are not in it, and the next document starts where the cover says', async () => {
+    const hidden = [
+      { title: 'Thyroid tests', doc_date: '2026-03-04', provider: null, doc_type: 'lab_result', pages: 3, pdf: await original('LAB', 1) }, // two of its three pages are hidden
+      { title: 'Control visit', doc_date: '2026-06-20', provider: null, doc_type: 'consultation_note', pages: 2, pdf: await original('CONTROL', 2) },
+    ];
+    const { pages, all } = await info(await makeClaimPdf({ language: 'en', documents: hidden }, { regular: font, bold }));
+    expect(pages).toBe(4);
+    expect(all[0]).toContain('2 documents, 3 pages');
+    expect(all[0]).toMatch(/p\. 3\s+Control visit/);
+    expect(all[2]).toContain('CONTROL page 1');
+  });
+
   it('calms a title printed in capitals', async () => {
     const shouting = await docs();
     shouting[0]!.title = 'BULETIN DE ANALIZE MEDICALE: Funcție tiroidiană';

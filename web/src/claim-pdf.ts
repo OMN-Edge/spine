@@ -42,7 +42,15 @@ export const byDate = <T extends { doc_date: string | null }>(docs: T[]): T[] =>
 
 export async function makeClaimPdf(input: { name?: string | null; language: SheetLanguage; documents: ClaimDocument[]; now?: Date }, fonts: PaperFonts): Promise<Uint8Array> {
   const w = WORDS[input.language];
-  const docs = byDate(input.documents);
+  // The pages a document has in this file are its PDF's own: the pages its owner hid are not in it, though its range still counts them.
+  const sources = new Map<ClaimDocument, PDFDocument>();
+  const docs: ClaimDocument[] = [];
+  for (const d of byDate(input.documents)) {
+    const source = d.pdf ? await PDFDocument.load(d.pdf, { ignoreEncryption: true }) : null;
+    const counted = source ? { ...d, pages: source.getPageCount() } : d;
+    if (source) sources.set(counted, source);
+    docs.push(counted);
+  }
   const out = await PDFDocument.create();
   const faces = await embedFaces(out, fonts);
   const { face, bold, display } = faces;
@@ -135,8 +143,8 @@ export async function makeClaimPdf(input: { name?: string | null; language: Shee
 
   // Each document's own pages, in the same order, as they are.
   for (const d of docs) {
-    if (!d.pdf) continue;
-    const source = await PDFDocument.load(d.pdf, { ignoreEncryption: true });
+    const source = sources.get(d);
+    if (!source) continue;
     for (const copied of await out.copyPages(source, source.getPageIndices())) out.addPage(copied);
   }
   // "Page N of N" on every page, which insurers ask for, with whose papers they are; below each original, never on it.

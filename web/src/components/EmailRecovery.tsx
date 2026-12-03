@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { Notice, secondaryButtonClass } from './AuthCard';
 import { useI18n } from '../i18n';
 
@@ -24,7 +24,7 @@ export default function EmailRecovery() {
     try {
       setOn((await api.auth.setEmailRecovery(!on)).email_recovery);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not change this setting'));
+      setError(err instanceof ApiError && err.code === 'verifier_missing' ? t('This account’s records were made before the recovery kit could reset them, so recovery by email cannot be turned off here.') : err instanceof Error ? err.message : t('Could not change this setting'));
     } finally {
       setBusy(false);
     }

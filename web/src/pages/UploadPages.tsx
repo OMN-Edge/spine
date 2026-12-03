@@ -22,7 +22,7 @@ import { RegroupPreview, RegroupToolbar, SortButton, useRegroup } from '../compo
  * One upload's pages, grouped into the documents they were read as, for fixing the
  * grouping by hand. Between two pages of a document: split it there. Between two
  * documents: join them. Each change reads the documents it touched again (text only, as
- * at upload) and sends them back to review: not at each change but once, when the owner presses Done,
+ * at upload) and sends them back to review: not at each change but once, when the owner presses “Read them again”,
  * so a run of splits and joins costs one reading. The pages' own text is never read again.
  *
  * Page images are the full-size scans, loaded lazily as they scroll into view.
@@ -52,7 +52,7 @@ export default function UploadPages() {
   const [pending, setPending] = useState<string[]>(() => {
     try { return JSON.parse(sessionStorage.getItem(pendingKey) ?? '[]') as string[]; } catch { return []; }
   });
-  // Before the grouping is confirmed nothing is read, so there is nothing to press Done for: the server marks the documents it changes.
+  // Before the grouping is confirmed nothing is read, so there is no “Read them again” to press: the server marks the documents it changes.
   const unconfirmed = layout?.grouping_confirmed === false;
   // While the grouping waits, the assistant offers to say what this page is, where to look first and whether anything is mixed up: where the plan has the assistant.
   useHelpOffer(unconfirmed && assistantInPlan(billing) && layout ? layout.id : null);
@@ -122,8 +122,8 @@ export default function UploadPages() {
         track(prev => [...new Set([...prev, ...result.touched])].filter(docId => !result.deleted.includes(docId)));
         setNotice(
           result.deleted.length > 0
-            ? (unconfirmed ? t('Page moved. Its document had no other pages, so it was folded into where the page went. Keep going, then confirm the grouping when it is right.') : t('Page moved. Its document had no other pages, so it was folded into where the page went. Press Done to read the changed documents.'))
-            : (unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : t('Page moved. Keep going, then press Done to read the changed documents.')),
+            ? (unconfirmed ? t('Page moved. Its document had no other pages, so it was folded into where the page went. Keep going, then confirm the grouping when it is right.') : t('Page moved. Its document had no other pages, so it was folded into where the page went. Press “Read them again” to read the changed documents.'))
+            : (unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : t('Page moved. Keep going, then press “Read them again” to read the changed documents.')),
         );
       }
     } catch (err) {
@@ -143,7 +143,7 @@ export default function UploadPages() {
       const touched = result.split_into ?? (result.merged ? [result.merged] : []);
       const absorbed = body.action === 'merge' ? body.with_document_id : null;
       track(prev => [...new Set([...prev, ...touched])].filter(docId => docId !== absorbed));
-      setNotice(unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : t('Saved. Keep grouping, then press Done to read the changed documents.'));
+      setNotice(unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : t('Saved. Keep grouping, then press “Read them again” to read the changed documents.'));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : t('Could not change the grouping'));
     } finally {
@@ -158,7 +158,7 @@ export default function UploadPages() {
     try {
       const result = await api.sourceFiles.setPageHidden(pageId, hidden);
       track(prev => [...new Set([...prev, ...result.document_ids])]);
-      setNotice(unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : hidden ? t('Page set aside. Press Done to read the document again without it.') : t('Page brought back. Press Done to read the document again with it.'));
+      setNotice(unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : hidden ? t('Page set aside. Press “Read them again” to read the document again without it.') : t('Page brought back. Press “Read them again” to read the document again with it.'));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : t('Could not change the page'));
     } finally {
@@ -188,7 +188,7 @@ export default function UploadPages() {
       track(prev => hidden ? prev.filter(docId => docId !== doc.id) : [...new Set([...prev, doc.id])]);
       setNotice(hidden
         ? t('Document hidden. It is left out of the timeline, search and shares. Use Show all pages to bring it back.')
-        : t('Pages shown. Press Done to read the document again with them.'));
+        : unconfirmed ? t('Saved. Keep grouping, then confirm the grouping when it is right.') : t('Pages shown. Press “Read them again” to read the document again with them.'));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : t('Could not change the document'));
     } finally {
@@ -287,7 +287,7 @@ export default function UploadPages() {
           ? <>{t('Done.')}{read > 0 && (layout?.grouping_confirmed === false
               ? <> {t('The changed documents were read again. Confirm the grouping when it is right.')}</>
               : <> {tx('The changed documents were read again and are waiting in {review}.', { review: <Link to="/review" className="text-brand-600 hover:underline">{t('Review')}</Link> })}</>)}{hidden}</>
-          : <>{tn(failed.length, '{read} read again; {n} could not be, so its details are from before. Press Done to try again.', '{read} read again; {n} could not be, so their details are from before. Press Done to try again.', { read })}{hidden}</>,
+          : <>{tn(failed.length, '{read} read again; {n} could not be, so its details are from before. Press “Read them again” to try again.', '{read} read again; {n} could not be, so their details are from before. Press “Read them again” to try again.', { read })}{hidden}</>,
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : t('Could not read the changed documents'));
@@ -357,7 +357,7 @@ export default function UploadPages() {
       {confirm && (
         <div role="alertdialog" aria-label={t('Replace reviewed details?')} className="mb-4 bg-amber-50 border border-amber-200 rounded-lg p-4 text-sm">
           <p className="text-amber-900">
-            {tx('{verb} sends the changed documents back to Review, and reading them again when you press Done {replaces} in {titles}.', {
+            {tx('{verb} sends the changed documents back to Review, and reading them again when you press “Read them again” {replaces} in {titles}.', {
               verb: confirm.verb,
               replaces: <strong>{t('replaces the details you reviewed and did not edit by hand')}</strong>,
               titles: confirm.titles.map((title, i) => <span key={i}>{i > 0 && ', '}“{title}”</span>),

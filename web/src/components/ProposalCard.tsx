@@ -154,7 +154,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
           <p>{proposal.to
             ? t('From “{from}” to “{to}”.', { from: title(proposal.from), to: title(proposal.to) })
             : t('From “{from}” into a document of its own.', { from: title(proposal.from) })}</p>
-          <p className="text-gray-500">{t('The documents involved go back to review. Press Done on the upload’s grouping screen to read them again.')}</p>
+          <p className="text-gray-500">{t('The documents involved go back to review. Press “Read them again” on the upload’s grouping screen.')}</p>
         </div>,
         confirmBar(proposal.calls));
 

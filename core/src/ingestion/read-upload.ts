@@ -180,12 +180,15 @@ async function fileSignatures(userId: string, sourceFileId: string, filePath: st
   const store = getStore();
   const docs = (await Promise.all(documentIds.map(id => store.documents.findFor(userId, id)))).filter((d): d is NonNullable<typeof d> => !!d);
   try {
-    const stamps = await readSignatures(filePath, docs.map(d => d.page_end));
+    // A document's last page is its place in the grouping; the file is asked by the page's place in the file, which a move does not change.
+    const inFile = new Map((await store.pages.listForSourceFile(userId, sourceFileId)).map(p => [p.page_number, p.source_page]));
+    const lastPage = (d: { page_end: number }) => inFile.get(d.page_end) ?? d.page_end;
+    const stamps = await readSignatures(filePath, docs.map(lastPage));
     if (stamps.size > 0) {
       await store.transaction(async tx => {
         const now = new Date().toISOString();
         for (const d of docs) {
-          for (const doctor of stamps.get(d.page_end) ?? []) {
+          for (const doctor of stamps.get(lastPage(d)) ?? []) {
             // A stamp is a signature: whoever signed wrote it.
             const id = await tx.doctors.upsert(userId, { name: doctor.name, specialty: cleanSpecialty(doctor.specialty), clinic: d.provider, licenseCode: doctor.code }, now);
             if (id) await tx.doctors.link(userId, d.id, id, 'author', 'stamp', normaliseLicenseCode(doctor.code));
