@@ -409,14 +409,14 @@ describe('Spine’s own e-Factura link', () => {
       expect(await processInvoice('cs_queue_e1', ctx)).toBe('issued');
       expect(await store_.billing.invoice('cs_queue_e1')).toMatchObject({ state: 'issued', series: 'SPN', issuer_ref: 'cs_queue_e1' });
       // ANAF is asked again when its time comes.
-      const later = { ...ctx, now: () => new Date(T0.getTime() + 6 * 60_000) };
+      const later = { ...ctx, now: () => new Date(T0.getTime() + 61 * 60_000) };
       expect(await processInvoice('cs_queue_e1', later)).toBe('done');
       expect((await store().efacturaDocument('cs_queue_e1'))!.anaf_state).toBe('ok');
 
       // The refund: a credit note, sent the same way.
       await reverseRefunded(['cs_queue_e1'], true, 're_1', later);
       expect(await store_.billing.invoice('storno:cs_queue_e1')).toMatchObject({ state: 'issued', issuer_ref: 'credit:cs_queue_e1' });
-      expect(await processInvoice('storno:cs_queue_e1', { ...ctx, now: () => new Date(T0.getTime() + 12 * 60_000) })).toBe('done');
+      expect(await processInvoice('storno:cs_queue_e1', { ...ctx, now: () => new Date(T0.getTime() + 122 * 60_000) })).toBe('done');
       expect(await store().efacturaDocument('credit:cs_queue_e1')).toMatchObject({ kind: 'credit', anaf_state: 'ok' });
     });
 

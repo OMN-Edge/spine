@@ -13,7 +13,7 @@ The server, the relay and the hourly work run as Cloud Run services and a job; t
 
 ## What the server does so that it can run this way
 
-Each of these is a setting, off by default, so a machine with Caddy or nginx and a disk is unchanged.
+Each of these but the last is a setting, off by default, so a machine with Caddy or nginx and a disk is unchanged. The last, `/healthz` and `SIGTERM`, is always on and changes nothing for such a machine.
 
 | Setting | What it changes | Why an instance has to |
 |---|---|---|
@@ -117,7 +117,7 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
    gcloud run jobs replace deploy/cloud-run/jobs.job.yaml --region=$REGION
    ```
 
-   **If you sell plans** (docs/billing.md), uncomment and fill in the Stripe block of `app.service.yaml`, and `SPINE_BILLING: "on"` in `relay.service.yaml` and `jobs.job.yaml`: the relay applies the plans and the job sends the mail before a trial ends, and neither needs Stripe's own settings. Put `PADDLE_API_KEY` and `PADDLE_WEBHOOK_SECRET` in Secret Manager like the others (readable by the app's account only; the relay and the job never get them). Every price id is a price you made in Stripe, tax-inclusive and all in one currency, and the amounts a person sees are read from them, so a wrong or missing id shows no price. **Take the founding price off sale in Stripe when the count of places reaches 500.** Stripe's webhook endpoint is `https://<your domain>/api/billing/webhook`.
+   **If you sell plans** (docs/billing.md), uncomment and fill in the Stripe block of `app.service.yaml`, and the same three lines (`SPINE_BILLING`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) in `jobs.job.yaml`, and `SPINE_BILLING: "on"` in `relay.service.yaml`. The job asks Stripe of a purchase or a renewal whose message did not arrive, and mails before a trial or a plan ends, so it needs Stripe's settings as the app does (without them that pass fails with `SPINE_BILLING=on needs STRIPE_SECRET_KEY`, and the run is marked failed); the relay only applies the plans and needs none. Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in Secret Manager like the others, as `spine-stripe-secret-key` and `spine-stripe-webhook-secret`, readable by the app's account (the job runs as it too); the relay never gets them. No price is a setting: the prices are set on the admin page's catalog and sent to Stripe from there ([billing.md](billing.md)), and the amounts a person sees are read from Stripe, so a catalog with nothing sent shows no price. The founding price stops being offered by itself once 500 places are held. Stripe's webhook endpoint is `https://<your domain>/api/billing/webhook`.
 
    **The operator's page.** Set `SPINE_ADMIN_EMAILS` in `app.service.yaml`, then sign in at `https://<your domain>/admin`. The page is not linked from anywhere. There an administrator sets the targets, the monthly AI budget, the reminder interval and the hidden ceilings; they are kept in the database, so a change needs no new revision and every instance has it within half a minute. The secret `spine-fair-use` stays the starting point for the ceilings.
 
@@ -153,13 +153,12 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
 
     ```bash
     curl -sI https://spinevault.eu/ | grep -iE 'content-security-policy|strict-transport|x-frame'
-    curl -s https://spinevault.eu/healthz
     gcloud run jobs execute spine-jobs --region=$REGION --wait
     gcloud run jobs executions list --job=spine-jobs --region=$REGION --limit=1
     gcloud run services logs read spine-relay --region=$REGION --limit=20 | grep 'relay ready'
     ```
 
-    The headers must be there, the job's last execution must have succeeded, and the relay's `relay ready` line must name `aiplatform.eu.rep.googleapis.com`.
+    The headers must be there, the job's last execution must have succeeded, and the relay's `relay ready` line must name `aiplatform.eu.rep.googleapis.com`. `/healthz` is not among these: the server and the relay answer it to Cloud Run's own probes, inside, but on the public address the path is Cloud Run's own and does not reach the app, so `scripts/deploy-cloud-run.mjs` checks the front page instead.
 
     **Confirm the client's address, once.** Make a request from your own connection and read its `remoteAddress` in the server's request log (`gcloud run services logs read spine --region=$REGION --limit=20`). It must be yours. If it is Google's, the hop count is too small (every visitor would be one address with one limit); raise it by one and look again. Never go past the number that shows your own address, because a count that is too large believes an entry the client wrote. Then send the same request with an `X-Forwarded-For` of your own making: the address in the log must still be yours, not the one you wrote.
 
@@ -208,7 +207,7 @@ Every size above is arithmetic with a limit named in step 3 and in the files; me
 
 Instead of the domain mappings of step 9, put a global external Application Load Balancer in front of both services, for a cache of the built files, Cloud Armor against floods, a closed ingress and a front door that is not a preview. It has a serverless network endpoint group for each service, one URL map (`spinevault.eu` to the app, `relay.spinevault.eu` to the relay), a Google-managed certificate for both names and a redirect from port 80. The code is the same; the settings differ as follows.
 
-- Turn Cloud CDN on for the app's backend with the cache mode that follows the origin's headers (`USE_ORIGIN_HEADERS`): only the built files, marked `public, max-age=31536000, immutable`, are then kept; the API and a share are never cached. Put Cloud Armor on both backends. Raise the balancer's timeout for the relay's backend to the service's 300 seconds.
+- Turn Cloud CDN on for the app's backend with the cache mode that follows the origin's headers (`USE_ORIGIN_HEADERS`): the built files, marked `public, max-age=31536000, immutable`, are then kept, and so, for as long as their own header says, are the few answers the server marks `public`: `/api/pricing` (a minute), a legal text (five minutes), `/robots.txt`, `/sitemap.xml`, the trust anchors and `/.well-known/security.txt` (an hour). An account's answers and a share are never cached. Put Cloud Armor on both backends. Raise the balancer's timeout for the relay's backend to the service's 300 seconds.
 - Set `ingress: internal-and-cloud-load-balancing` on both services, so that the balancer is the only way in, and `SPINE_TRUSTED_HOPS=2` on the app (the balancer's own address is the last entry).
 - Make the balancer prove it: create a secret (`openssl rand -base64 48`) as `spine-edge-secret`, let the app's service account read it, name it as `SPINE_EDGE_SECRET` in `app.service.yaml`, and add it to the app's backend as a request header, `gcloud compute backend-services update BACKEND --global --custom-request-header="X-Spine-Edge:SECRET"`. A request without it has its forwarding headers dropped before anything reads an address (**S-68**), and the server refuses to start with two hops and no secret. Then send a request with an `X-Spine-Edge` and an `X-Forwarded-For` of your own making: the address in the log must still be yours.
 - Point the DNS records at the balancer's address and make no domain mappings.

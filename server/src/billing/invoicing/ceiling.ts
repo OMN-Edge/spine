@@ -50,7 +50,7 @@ export async function watchVatCeiling(store: AccountsStore, now: () => Date = ()
       `Turnover in ${turnover.year} (invoices to persons in Romania and the EU, in lei, without VAT) ${label}: ${(turnover.minor / 100).toFixed(2)} lei against ${VAT_CEILING_LEI} lei (art. 310 of the Fiscal Code).`,
       ...(percent === 100
         ? ['The company must apply for VAT registration (art. 310 alin. (6)); ask the accountant for the date it is due by and the day it applies from.',
-          'Once registered, save the company’s VAT id with the seller and the day under "VAT on invoices" on /admin/invoices: invoices dated from that day carry VAT, taken out of the price the buyer pays (the prices are VAT-inclusive, so the company keeps less of each sale unless the prices are raised).']
+          'Once registered, save the company’s VAT id with the seller and the day under "VAT on invoices" on /admin/billing/company: invoices dated from that day carry VAT, taken out of the price the buyer pays (the prices are VAT-inclusive, so the company keeps less of each sale unless the prices are raised).']
         : ['Past it the company must register for VAT. From then on VAT is taken out of the prices (they include it), so the company keeps less of each sale unless the prices are raised.']),
       ...(turnover.unconverted > 0 ? [`${turnover.unconverted} invoice(s) could not be converted to lei (the bank’s rate was not available) and are not counted.`] : []),
     ]).catch(err => logger.warn('the VAT ceiling alert could not be sent', { reason: err instanceof Error ? err.message : String(err) }));

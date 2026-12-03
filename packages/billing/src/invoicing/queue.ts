@@ -29,9 +29,9 @@ const refundOf = (ref: string): string => ref.slice('storno:'.length).split(':')
 
 /** What the provider says of a refund beyond the payment it names: what was paid, and each refund made of it so far. */
 export interface RefundParts { paidMinor: number; refunds: Array<{ id: string; minor: number }> }
-/** How often ANAF is asked whether it has decided, and how many times (a day). */
-const POLL_MS = 5 * 60_000;
-const POLLS = 288;
+/** How often ANAF is asked whether it has decided, and how many times (a day): the queue is passed by the hourly work, so once an hour, twenty-four times. */
+const POLL_MS = 60 * 60_000;
+const POLLS = 24;
 const waitMs = (attempts: number): number => Math.min(2 ** attempts * 60_000, 6 * 3_600_000);
 
 export interface InvoicingContext {
@@ -132,7 +132,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     const sent = await ctx.issuer.sendToAnaf({ id: current.issuer_ref ?? '', series: current.series ?? '', number: current.number ?? '' });
     // Code 2 is the service's word that ANAF refused it; the operator mends the invoice or the company's data there, and sends it again from the service.
     if (sent.code === 2) return stop(current, 'failed', `e-Factura refused it: ${sent.text}`);
-    // Code 0: ANAF has it and has not decided (it can take hours). It stays queued and is asked again in a few minutes, up to a day, and then left for the operator.
+    // Code 0: ANAF has it and has not decided (it can take hours). It stays queued and is asked again once an hour (the hourly work passes the queue), for a day, and then left for the operator.
     if (sent.code === 0) {
       if (current.attempts + 1 >= POLLS) return stop(current, 'check', 'ANAF was still deciding after a day: look at the invoice in the service');
       await store.billing.updateInvoice(ref, { attempts: current.attempts + 1, last_error: null, next_attempt_at: new Date(now().getTime() + POLL_MS).toISOString() }, now().toISOString());

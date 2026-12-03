@@ -2,7 +2,9 @@
 
 Distilled from a research note dated **10 October 2026**. Read the [Confidence](#confidence-and-provenance) section before acting on any figure here.
 
-Target: run Spine's model calls on **Vertex AI through the EU multi-region endpoint**, from a single least-privilege service account, with Google sign-in kept on non-sensitive OAuth scopes.
+**What runs and what is a note.** Three sections describe what the code does today: [Why this matters for Spine](#why-this-matters-for-spine), [What this means in practice off Google Cloud](#what-this-means-in-practice-off-google-cloud-the-relay-on-a-pi-for-instance) (the relay's settings) and [Where the sealed bytes go](#where-the-sealed-bytes-go-cloud-run-and-other-hosts-with-no-disk). Residency, Models, IAM, the Setup checklist and the Open items are research notes about Google, to be confirmed in the console. [Google sign-in and Drive](#google-sign-in-and-drive-optional) is a plan only: Spine has no Google sign-in and no Drive upload, and the checklist's OAuth and Drive lines belong to that plan.
+
+Target: run Spine's model calls on **Vertex AI through the EU multi-region endpoint**, from a single least-privilege service account, and, if Google sign-in is ever added (it is not today), with it kept on non-sensitive OAuth scopes.
 
 Relevant to Spine because the archive holds EU medical data, so where inference is *processed* is a compliance property, not a performance one.
 

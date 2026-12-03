@@ -43,7 +43,7 @@ Set once: `PROJECT_ID=your-project`, `REGION=europe-west4`, `ZONE=europe-west4-a
    gcloud compute addresses describe spine-ip --region=$REGION --format='value(address)'
    ```
 
-4. **DNS** at the registrar of `spinevault.eu`: an A record for `spinevault.eu` and one for `relay.spinevault.eu`, both to the address printed above. Caddy gets a certificate for each by itself once they resolve, so wait for them before step 6. The checkout page (`pay.spinevault.eu`, [billing.md](billing.md)) is served from an origin of its own and is not on this machine.
+4. **DNS** at the registrar of `spinevault.eu`: an A record for `spinevault.eu` and one for `relay.spinevault.eu`, both to the address printed above. Caddy gets a certificate for each by itself once they resolve, so wait for them before step 6. The card is paid on Stripe's own page ([billing.md](billing.md)), which is not on this machine and needs no record of yours.
 
 5. **Docker and the code on the machine.**
 

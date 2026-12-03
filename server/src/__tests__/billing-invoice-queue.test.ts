@@ -108,18 +108,18 @@ describe('the queue of invoices', () => {
     expect((await row(c))!.last_error).toContain('not required');
   });
 
-  it('keeps asking ANAF while it is deciding, every few minutes, without making the invoice again, and is done when it says yes', async () => {
+  it('keeps asking ANAF while it is deciding, once an hour (the hourly work passes the queue), without making the invoice again, and is done when it says yes', async () => {
     const f = fake([MADE], { anaf: [{ sent: true, code: 0, text: 'processing' }, { sent: true, code: 0, text: 'processing' }, { sent: true, code: 1, text: '' }] });
     const ref = await queued();
     const c = (at: string) => ctx(f, at, {}, { efactura: true });
     expect(await processInvoice(ref, c(T0))).toBe('issued');
     const first = (await row(ref))!;
-    expect(Date.parse(first.next_attempt_at) - Date.parse(T0)).toBe(5 * 60_000);
+    expect(Date.parse(first.next_attempt_at) - Date.parse(T0)).toBe(60 * 60_000);
     // Too early: ANAF is not asked.
     expect(await processInvoice(ref, c(plus(T0, 60_000)))).toBe('issued');
     expect(f.sent).toBe(1);
-    expect(await processInvoice(ref, c(plus(T0, 5 * 60_000)))).toBe('issued');
-    expect(await processInvoice(ref, c(plus(T0, 10 * 60_000)))).toBe('done');
+    expect(await processInvoice(ref, c(plus(T0, 60 * 60_000)))).toBe('issued');
+    expect(await processInvoice(ref, c(plus(T0, 120 * 60_000)))).toBe('done');
     expect(f.drafts).toHaveLength(1);
     expect(f.sent).toBe(3);
   });
@@ -129,8 +129,10 @@ describe('the queue of invoices', () => {
     const ref = await queued();
     let at = T0;
     let state: string | null = 'pending';
-    for (let i = 0; i < 300 && (state === 'pending' || state === 'issued'); i++) { state = await processInvoice(ref, ctx(f, at, {}, { efactura: true })); at = plus(at, 5 * 60_000); }
+    for (let i = 0; i < 300 && (state === 'pending' || state === 'issued'); i++) { state = await processInvoice(ref, ctx(f, at, {}, { efactura: true })); at = plus(at, 60 * 60_000); }
     expect(state).toBe('check');
+    // A day of hourly asks, not twelve.
+    expect(Date.parse(at) - Date.parse(T0)).toBeLessThanOrEqual(26 * 3_600_000);
     expect((await row(ref))!.last_error).toContain('still deciding');
   });
 

@@ -10,7 +10,7 @@ From a fresh machine to a running instance. Allow an hour, most of it waiting fo
 | Where does inference run? | Behind **the relay** (step 3), with **Anthropic** (simplest, API key) or **Vertex AI in the EU** (needs a Google Cloud project, [docs/deployment-gcp.md](deployment-gcp.md)) | Anthropic |
 | May page images leave the machine? | **No**: typed PDFs work fully; a scan has no text unless you set `SPINE_PARSER=ocr`, and handwriting then reads poorly. **Yes, for pages that need it**: `hybrid` | No |
 
-The third is the one to think about. With the default, nothing but short text excerpts (the text of each page pair, to decide boundaries, and each document's full text, to extract it) goes to the model, from the owner's device through the relay. With `hybrid`, a page image is sent only when the page has no text layer **and** local OCR could not read it confidently. If your data must stay in the EU, use Vertex at an `eu` endpoint: the Anthropic adapter has no such commitment.
+The third is the one to think about. With the default, text goes to the model and never a page image, from the owner's device through the relay: the text of each page pair, to decide boundaries, and each document's full text, to extract it. Chat, translation and linking are on by default and send text too: a question with the matching documents' summary cards, notes and results; a document's extracted text and notes, to translate it; summary cards, to look for links. Each can be turned off (`SPINE_CHAT`, `SPINE_TRANSLATION`, `SPINE_LINKING` in [configuration.md](configuration.md)). With `hybrid`, a page image is sent only when the page has no text layer **and** local OCR could not read it confidently. If your data must stay in the EU, use Vertex at an `eu` endpoint: the Anthropic adapter has no such commitment.
 
 ## 1. What you need
 
@@ -67,7 +67,7 @@ SPINE_RELAY_URL=https://relay.spine.yourdomain.com
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-and `sudo ./install.sh -r` after step 4 (`-n` in step 6 then adds its site and certificate). To run it elsewhere, deploy it from [relay.md](relay.md) with the same `SPINE_RELAY_SECRET` and the provider settings below (`ANTHROPIC_API_KEY`, or Vertex's), and put its address in `SPINE_RELAY_URL`. Without a relay the app works but a device cannot read documents with a model, chat or translate, and says so. The settings that name no secret (`SPINE_LLM_MODEL`, `SPINE_PARSER`, `SPINE_CHAT` and the like) are read from this `.env` and passed to each signed-in device.
+and `sudo ./install.sh -r` after step 4 (`-n` in step 6 then adds its site and certificate). To run it elsewhere, deploy it from [relay.md](relay.md) with the same `SPINE_RELAY_SECRET` and the provider settings below (`ANTHROPIC_API_KEY`, or Vertex's), and put its address in `SPINE_RELAY_URL`. Without a relay the app works but a device cannot read documents with a model, chat or translate, and says so. The settings a device needs (`SPINE_LLM_MODEL`, `SPINE_PARSER`, `SPINE_CHAT` and the like; none of them a secret) are read from this `.env` and passed to each signed-in device.
 
 `SESSION_SECRET` must be at least 32 characters and not the placeholder; the installer and the server both refuse otherwise. **Do not change it later without reading this**: it signs sessions *and* encrypts everyone's two-factor seeds, so changing it signs everyone out and breaks authenticator codes (recovery codes still work; SECURITY.md S-21).
 
@@ -94,7 +94,7 @@ SPINE_PARSER=hybrid
 SPINE_MULTIMODAL_ENABLED=true
 ```
 
-Both lines are required (in the server's `.env`, which passes them to each device); either alone is refused. `hybrid` reads a page's text layer first and sends only the pages that have none to the model, as images.
+Both lines are required (in the server's `.env`, which passes them to each device); `hybrid` without the second is refused at start. `hybrid` reads a page's text layer first and sends only the pages that have none to the model, as images.
 
 - **Local OCR is optional.** By default `hybrid` tries Tesseract before the model. It runs in the browser (Tesseract.js) with the English and Romanian packs that ship with the web app; nothing is installed on the server. `SPINE_OCR=off` skips it and sends a page with no text layer straight to the model. `SPINE_PARSER=ocr` is OCR with no model at all: it needs neither switch, but it reads handwriting poorly.
 - **The same switch allows two other things.** Signature stamps in a PDF are read as small cropped pictures (the doctor's name, specialty and professional code), never the whole page. Photos (JPEG or PNG) are accepted at upload and read by the model; without the switch a photo is refused.
@@ -124,7 +124,7 @@ systemctl is-active spine-web spine-backup.timer
 journalctl -u spine-web -n 30
 ```
 
-The log should contain `model settings given to devices` (the provider, model, endpoint, parser and whether page images may leave, as a device is told) and, with no account yet, a warning to create one. The server calls no model and reads no page: the parser and the model calls run on the device and the relay, so their logs are the browser's console and the relay's own.
+The log should contain `model settings given to devices` (the model and the other models offered, whether embeddings are on, the parser and whether page images may leave, as a device is told; the provider and its endpoint are in the relay's own `relay ready` line) and, with no account yet, a warning to create one. The server calls no model and reads no page: the parser and the model calls run on the device and the relay, so their logs are the browser's console and the relay's own.
 
 ## 5. Create accounts
 
@@ -171,7 +171,7 @@ Without a mailer, a user who forgets their password gets a one-time link from yo
 
 Spine needs any nginx, and a certificate at `/etc/letsencrypt/live/<domain>/`. `sudo ./install.sh -n` does two things:
 
-1. If a folder `../packages/nginx` exists next to `spine`, it **runs** `nginx-domains.sh cert <domain>` from it (as a separate command, not sourced). That script gets the Let's Encrypt certificate with certbot. If the folder is missing, the installer prints a warning and carries on.
+1. If a folder `../packages/nginx` exists next to `spine`, it **runs** `nginx-domains.sh cert <domain>` from it (as a separate command, not sourced). That script gets the Let's Encrypt certificate with certbot. If the folder is missing, the installer gets the certificate itself with the distribution's certbot (below, "Without it").
 2. It writes Spine's own site config from `nginx/spine.conf` with your domain filled in, enables it and reloads nginx.
 
 So the packages repository is optional: it is the author's way to build nginx and obtain the certificate. Use it, or do those parts yourself.
@@ -209,7 +209,7 @@ Open `https://<your domain>`, sign in, and:
 2. **Upload** a PDF and watch it split into documents. Review the extracted fields. Your records are read on this device and saved to the server sealed; the first time, you also get a recovery kit, which is the only way back into your records if you forget the password.
 3. The language switcher is in the top bar. A document in another language is translated when you open it, and the result is kept; `SPINE_TRANSLATION=off` stops that (see `.env.example`), because translating sends the document's extracted text and your notes to the model provider.
 4. If a scan came out wrong and you enabled `hybrid`, open it and use **Read again → Read page with AI** (or **Read whole document**).
-5. **Share links** creates an expiring link for a doctor, scoped to everything, a tag (picked from a dropdown), documents you pick from a list, or a date range. The recipient needs no account and gets the timeline, the document pages and the trends, read-only; the page images (scans) only if you tick **Include scans** for that link, which is off by default because a scan shows the patient's ID number and phone.
+5. **Share links** creates an expiring link for a doctor, scoped to everything, a tag (picked from a dropdown), a hospital stay or visit, documents you pick from a list, or a date range. The recipient needs no account and gets the timeline, the document pages and the trends, read-only; the page images (scans) only if you tick **With the scans of the pages** for that link, which is off by default because a scan shows the patient's ID number and phone.
 6. **Library** tidies the tags, providers and tests the AI extracted (rename, merge, remove), beside **Doctors**.
 7. **Upload → Export everything** downloads a zip of your whole archive; dropping that zip on Upload (here or on another instance) restores it without the AI. **Export** on a document page does the same for one document. Keep exports as private as the archive: they hold all of it.
 

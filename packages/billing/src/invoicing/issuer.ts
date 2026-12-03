@@ -1,7 +1,7 @@
 /**
  * An invoice issuer, as far as Spine uses one: the
  * operator issues the invoice and sends it to ANAF (e-Factura) through a Romanian invoicing service. One issuer is active at a time, behind this interface, so
- * a service can be swapped without touching the billing code. **A prototype**: nothing calls it yet (docs/billing.md, "Invoices").
+ * a service can be swapped without touching the billing code. The application's invoicing queue calls it for each payment (docs/billing.md, "Invoices").
  *
  * What an invoice is made from is told in Spine's own terms: the amounts are in minor units (cents) as the payment provider reports them, and the buyer is
  * what the provider's checkout collected, since Spine itself keeps no name or address (the records are sealed on the device and the account has only an email).
