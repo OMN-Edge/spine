@@ -77,17 +77,6 @@ export default function Reset() {
 
   const failed = (err: unknown) => setError(resetError(t, err, code.trim() !== ''));
 
-  const submitLegacy = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setFieldError(null);
-    if (password !== again) return setFieldError({ at: 'again', text: t('The two passwords do not match.') });
-    try {
-      await api.auth.reset(token.current ?? '', password, code);
-      setDone(true);
-    } catch (err) { failed(err); }
-  };
-
   const checkNew = (): boolean => {
     const problem = passwordProblem(t, password, again);
     setFieldError(problem);
@@ -114,10 +103,11 @@ export default function Reset() {
     } finally { setBusy(false); }
   };
 
+  // Also the way for an account the server says has no vault: its keys are made here, so a password typed on this page is never sent (SECURITY.md S-103).
   const startOver = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!understood || !checkNew()) return;
+    if ((mode.kind === 'vault' && !understood) || !checkNew()) return;
     setBusy(true);
     try { setFresh(await createAccountKeys(password)); } catch (err) { failed(err); } finally { setBusy(false); }
   };
@@ -150,19 +140,19 @@ export default function Reset() {
 
   return (
     <AuthCard title={t('Choose a new password')} footer={<p>{mode.kind === 'bad' ? <Link to="/forgot" className="text-brand-600">{t('Ask for a new link')}</Link> : <Link to="/login" className="text-brand-600">{t('Go to sign in')}</Link>}</p>}>
-      {busy && fresh && <Working text={t('Erasing your records…')} />}
+      {busy && fresh && mode.kind === 'vault' && <Working text={t('Erasing your records…')} />}
       {done ? (
         <Notice kind="ok">{t('Your password is changed. You have been signed out everywhere; sign in with the new one.')}</Notice>
       ) : mode.kind === 'bad' ? (
         <Notice kind="error">{mode.text}</Notice>
       ) : mode.kind === 'loading' ? (
         <p className="text-gray-500">{t('Loading…')}</p>
-      ) : mode.kind === 'legacy' ? (
-        <form onSubmit={submitLegacy}>
+      ) : mode.kind === 'legacy' && !fresh ? (
+        <form onSubmit={startOver}>
           {newPassword(true)}
           {secondFactor && codeField}
           {error && <Notice kind="error">{error}</Notice>}
-          <button type="submit" className={buttonClass}>{t('Change password')}</button>
+          <button type="submit" disabled={busy} className={buttonClass}>{busy ? t('Making your keys…') : t('Continue')}</button>
         </form>
       ) : fresh ? (
         <>

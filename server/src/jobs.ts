@@ -6,12 +6,14 @@ import { sweepUnverified } from './identity/index.js';
 import { refreshCountryFile } from './geoip-update.js';
 import { noticeStaff } from './staff/notices.js';
 import { dropStaleHolders } from './staff/jobs.js';
+import { endAccessWithoutJob } from './staff/records-access.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
 import { sendPlanEndMail } from './billing/plan-mail.js';
 import { confirmWaiting } from './billing/confirm.js';
 import { loadBillingConfig } from './billing/config.js';
+import { endWithdrawnPlans } from './billing/withdrawal.js';
 import { processDueInvoices } from './billing/invoicing/queue.js';
 import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
 import { watchVatCeiling } from './billing/invoicing/ceiling.js';
@@ -49,6 +51,7 @@ export const JOBS: Job[] = [
   { name: 'mailing a plan’s last day and a trial’s end', run: () => sendPlanEndMail(getAccountsStore()) },
   // A purchase or a renewal the payment provider's message has not told of: asked of the provider (billing/confirm.ts); the operator is told of a purchase unconfirmed after a day.
   { name: 'asking the payment provider what it did not tell', run: async () => { const config = loadBillingConfig(); return config.enabled ? confirmWaiting(getAccountsStore(), config) : 0; } },
+  { name: 'ending the plans withdrawn from', run: () => endWithdrawnPlans() },
   // The invoices the operator owes for payments the provider is not the seller of, whose first try did not finish (SPINE_INVOICING_PROVIDER); nothing without it.
   { name: 'issuing the invoices that are owed', run: () => processDueInvoices() },
   // Sales to consumers in other EU countries against the yearly threshold (docs/billing.md): the operator is told at 70% and 90%.
@@ -65,6 +68,8 @@ export const JOBS: Job[] = [
   { name: 'watching the AI budget', run: () => watchBudget(getAccountsStore()) },
   // A holding of the support key of someone who no longer has the support job (S-76).
   { name: 'ending support-key holdings without the job', run: () => dropStaleHolders() },
+  // Records a person opened to someone who answered and no longer has the support job (S-120).
+  { name: 'ending access to records without the job', run: () => endAccessWithoutJob() },
   // What waits for the people who answer, at the start of their own day, and each hour for those who chose it (staff/notices.ts).
   { name: 'telling the people who answer what waits', run: () => noticeStaff() },
   // Requests closed a year ago, and the operator's log's lines older than a year (D11, D21).

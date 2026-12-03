@@ -5,7 +5,7 @@ import { languageName } from '../../i18n/useTranslation';
 import { useFormat } from '../../format';
 import ReceiptSpine from '../ReceiptSpine';
 import VertebraMark from '../VertebraMark';
-import type { OpenedSupportRequest, SupportContext } from './useSupport';
+import { SupportKeyChanged, type OpenedSupportRequest, type SupportContext } from './useSupport';
 import { readingOnly, useProfiles } from '../../profiles';
 
 /**
@@ -30,18 +30,21 @@ export function useWaitSentence(hours: { now: boolean; next: string | null } | n
   return t('A person reads it on {day} from {time}.', { day: next.toLocaleDateString(lang, { weekday: 'long' }), time });
 }
 
-export function WriteToPerson({ initial, context, onSend, contact, code = null, onAcceptKey }: { initial: string; context: SupportContext; onSend: (text: string) => Promise<void>; contact: string | null; code?: string | null; onAcceptKey?: () => void }) {
+export function WriteToPerson({ initial, context, onSend, contact, onAcceptKey }: { initial: string; context: SupportContext; onSend: (text: string) => Promise<void>; contact: string | null; onAcceptKey: (publicKey: string) => void }) {
   const { t, lang } = useI18n();
   const [text, setText] = useState(initial);
   const [all, setAll] = useState(false);
-  const [state, setState] = useState<'idle' | 'busy' | 'no_key' | 'key_changed' | 'day' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'no_key' | 'day' | 'failed'>('idle');
+  // The key refused and its code, as they were when the message was not sent: what the person compares is what they accept.
+  const [changed, setChanged] = useState<SupportKeyChanged | null>(null);
   const send = async (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
-    setState('busy');
+    setState('busy'); setChanged(null);
     try { await onSend(text.trim()); setState('idle'); } catch (err) {
+      if (err instanceof SupportKeyChanged) { setChanged(err); setState('idle'); return; }
       const code = err instanceof ApiError ? err.code : undefined;
-      setState(code === 'no_key' ? 'no_key' : code === 'key_changed' ? 'key_changed' : code === 'day_limit' ? 'day' : 'failed');
+      setState(code === 'no_key' ? 'no_key' : code === 'day_limit' ? 'day' : 'failed');
     }
   };
   const lines = [
@@ -62,10 +65,10 @@ export function WriteToPerson({ initial, context, onSend, contact, code = null, 
       {all ? <ul className="list-disc space-y-0.5 pl-5 text-xs text-gray-600">{lines.map(l => <li key={l}>{l}</li>)}</ul>
         : <button type="button" onClick={() => setAll(true)} className="text-sm text-brand-700 hover:underline">{t('See all of it')}</button>}
       {state === 'no_key' && <p role="alert" className="text-red-700">{contact ? t('Nobody answers here yet. Write to {contact}.', { contact }) : t('Nobody answers here yet.')}</p>}
-      {state === 'key_changed' && (
+      {changed && (
         <div role="alert" className="space-y-2 text-red-700">
-          <p>{t('The key your messages are sealed to has changed since you last wrote. Ask support for its code and send only if it is {code}.', { code: code ?? '' })}</p>
-          {onAcceptKey && <button type="button" onClick={() => { onAcceptKey(); setState('idle'); }} className="text-brand-700 underline underline-offset-2">{t('The codes match')}</button>}
+          <p>{t('The key your messages are sealed to has changed since you last wrote. Ask support for its code and send only if it is {code}.', { code: changed.keyCode })}</p>
+          <button type="button" onClick={() => { onAcceptKey(changed.publicKey); setChanged(null); }} className="text-brand-700 underline underline-offset-2">{t('The codes match')}</button>
         </div>
       )}
       {state === 'day' && <p role="alert" className="text-red-700">{t('You have written twenty messages today. Write again tomorrow.')}</p>}
@@ -181,7 +184,7 @@ export function SupportRow({ r, current, onOpen, onDelete }: { r: OpenedSupportR
  */
 export function RecordsCards({ r, onAllow, onNo, onStop }: {
   r: OpenedSupportRequest;
-  onAllow: (ask: { by: string; name: string | null; person: string | null }) => Promise<void>;
+  onAllow: (ask: { by: string; name: string | null; person: string | null; ask: number }) => Promise<void>;
   onNo: () => Promise<void>;
   onStop: () => Promise<void>;
 }) {
@@ -191,7 +194,7 @@ export function RecordsCards({ r, onAllow, onNo, onStop }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const records = r.messages.filter(m => m.kind !== 'text');
-  const lastAsk = [...records].reverse().find(m => m.kind === 'records_ask');
+  const lastAsk = [...records].reverse().find(m => m.kind === 'records_ask' && m.payload);
   const after = lastAsk ? records.filter(m => m.seq > lastAsk.seq) : [];
   const answered = after.some(m => m.kind === 'records_grant' || m.kind === 'records_stop');
   const open = people?.profiles.find(p => p.id === people.current) ?? null;
@@ -230,7 +233,7 @@ export function RecordsCards({ r, onAllow, onNo, onStop }: {
                 : t('If you allow it, {name} can read your documents for 24 hours. {name} cannot change anything, and you can stop it at any time.', { name: name ?? 'Spine' })}</p>
               {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
               <div className="mt-3 flex gap-2">
-                <button type="button" disabled={busy} onClick={() => void act(() => onAllow({ by: String(lastAsk.payload?.by ?? ''), name, person: open?.name ?? null }))} className="rounded bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Allow for 24 hours')}</button>
+                <button type="button" disabled={busy} onClick={() => void act(() => onAllow({ by: String(lastAsk.payload?.by ?? ''), name, person: open?.name ?? null, ask: lastAsk.seq }))} className="rounded bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Allow for 24 hours')}</button>
                 <button type="button" disabled={busy} onClick={() => void act(onNo)} className="rounded border border-gray-300 px-3.5 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-40">{t('No')}</button>
               </div>
             </>

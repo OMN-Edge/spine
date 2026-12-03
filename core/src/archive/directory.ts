@@ -74,7 +74,10 @@ export async function restoreDirectory(userId: string, manifest: Manifest): Prom
       ids.push(id);
     }
     await tx.tags.ensure(userId, manifest.tags);
-    for (const a of manifest.test_aliases) {
+    // A join the owner made is put back; one that would file a test they already have under another, or comes with a single document, is not (SECURITY.md S-131).
+    const held = new Set((await tx.measurements.names(userId)).map(m => m.canonical));
+    for (const a of manifest.kind === 'archive' ? manifest.test_aliases : []) {
+      if (held.has(a.alias.trim().toLowerCase()) || held.has(a.canonical.trim().toLowerCase())) continue;
       const canonical = await tx.measurements.resolveCanonical(userId, a.canonical.trim().toLowerCase());
       if (a.alias.trim() && a.alias !== canonical) await tx.measurements.addAlias(userId, a.alias.trim().toLowerCase(), canonical);
     }

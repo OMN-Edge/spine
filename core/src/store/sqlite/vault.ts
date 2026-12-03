@@ -33,7 +33,8 @@ export function vaultRepository(db: Database): VaultRepository {
     INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
     ON CONFLICT(user_id, id) DO UPDATE SET profile_id = excluded.profile_id, kind = excluded.kind, seq = excluded.seq,
-      size = excluded.size, wrapped_key = excluded.wrapped_key, deleted = 0, updated_at = excluded.updated_at
+      size = excluded.size, wrapped_key = excluded.wrapped_key, updated_at = excluded.updated_at,
+      created_at = CASE WHEN vault_objects.deleted = 1 THEN excluded.created_at ELSE vault_objects.created_at END, deleted = 0
   `);
   const tombstone = db.prepare('UPDATE vault_objects SET deleted = 1, size = 0, seq = ?, updated_at = ? WHERE user_id = ? AND id = ?');
   const ids = db.prepare('SELECT id FROM vault_objects WHERE user_id = ?');
@@ -45,6 +46,7 @@ export function vaultRepository(db: Database): VaultRepository {
     const current = get.get(userId, o.id) as Record<string, unknown> | undefined;
     const currentSeq = current ? (current.seq as number) : 0;
     if (currentSeq !== o.baseSeq) return 'conflict' as const;
+    if (o.profileWrapped !== undefined && (get.get(userId, o.profileId) as Record<string, unknown> | undefined)?.wrapped_key !== o.profileWrapped) return 'key_replaced' as const;
     const used = usage.get(userId) as { bytes: number };
     const freed = current && current.deleted !== 1 ? (current.size as number) : 0;
     if (used.bytes - freed + o.size > maxBytes) return 'quota' as const;
@@ -59,6 +61,14 @@ export function vaultRepository(db: Database): VaultRepository {
     const { seq } = bumpSeq.get(userId) as { seq: number };
     tombstone.run(seq, now, userId, id);
     return { seq };
+  });
+
+  const putBack = db.prepare('UPDATE vault_objects SET profile_id = ?, kind = ?, seq = ?, size = ?, wrapped_key = ?, deleted = 0, updated_at = ? WHERE user_id = ? AND id = ?');
+  const restoreTx = db.transaction((userId: string, before: VaultObjectMeta, seq: number, now: string) => {
+    if ((get.get(userId, before.id) as Record<string, unknown> | undefined)?.seq !== seq) return false;
+    const next = (bumpSeq.get(userId) as { seq: number }).seq;
+    putBack.run(before.profile_id, before.kind, next, before.size, before.wrapped_key, now, userId, before.id);
+    return true;
   });
 
   // Every live object of the profile must be named, and only those: a key left out would stay sealed under the old profile key.
@@ -76,6 +86,8 @@ export function vaultRepository(db: Database): VaultRepository {
     for (const o of u.objects) { seq = (bumpSeq.get(userId) as { seq: number }).seq; set.run(o.wrappedKey, seq, now, userId, o.id); }
     seq = (bumpSeq.get(userId) as { seq: number }).seq;
     db.prepare('UPDATE vault_objects SET wrapped_key = ?, seq = ?, size = ?, updated_at = ? WHERE user_id = ? AND id = ?').run(u.profileWrapped, seq, u.profileSize, now, userId, profileId);
+    const rewrap = db.prepare("UPDATE delegations SET wrapped_key = ?, updated_at = ? WHERE owner_user_id = ? AND profile_id = ? AND id = ? AND state IN ('active', 'paused')");
+    for (const g of u.grants) rewrap.run(g.wrappedKey, now, userId, profileId, g.id);
     return { seq };
   });
 
@@ -114,6 +126,10 @@ export function vaultRepository(db: Database): VaultRepository {
 
     async remove(userId, id, baseSeq, now) {
       return removeTx(userId, id, baseSeq, now);
+    },
+
+    async restore(userId, before, seq, now) {
+      return restoreTx(userId, before, seq, now);
     },
 
     async usage(userId) {

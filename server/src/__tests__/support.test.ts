@@ -3,6 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
+import { endAccessWithoutJob } from '../staff/records-access.js';
 
 /**
  * A person's requests for help and the desk (SECURITY.md M-58), as the server carries them: sealed bytes it does not read, one open request an account,
@@ -29,7 +30,7 @@ describe('requests for help', () => {
   });
   afterAll(async () => { resetMailer(null); await app.close(); });
   beforeEach(() => { sent = []; resetMailer(mailer); });
-  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, cookie: string, payload?: unknown) => app.inject({ method, url, headers: { cookie }, ...(payload ? { payload: payload as Record<string, unknown> } : {}) });
+  const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, cookie: string, payload?: unknown) => app.inject({ method, url, headers: { cookie }, ...(payload ? { payload: payload as Record<string, unknown> } : {}) });
   const request = (id: string, keyId: string) => ({ id, key_id: keyId, wrapped_user: sealed(1), wrapped_support: sealed(2), context: sealed(3), body: sealed(4) });
 
   it('makes the support key on an administrator’s device, and gives it to a person who answers by a box', async () => {
@@ -42,6 +43,8 @@ describe('requests for help', () => {
     const anaId = (await getAccountsStore().users.findByEmail('ana-support@example.com'))!.id;
     expect((await call('POST', '/api/desk/key/holders', admin, { user_id: anaId, key_id: 'key-one-0001', boxed: sealed(9) })).statusCode).toBe(200);
     const mine = (await call('GET', '/api/desk/key', ana)).json();
+    // Nothing here says what this person's own key is: their device knows (S-117).
+    expect(mine).not.toHaveProperty('own_public_key');
     expect(mine.mine).toEqual([{ key_id: 'key-one-0001', sealed: null, boxed: sealed(9), giver_public_key: null }]);
     expect((await call('POST', '/api/desk/key/sealed', ana, { key_id: 'key-one-0001', sealed: sealed(10) })).statusCode).toBe(200);
     expect((await call('GET', '/api/desk/key', ana)).json().mine[0]).toMatchObject({ sealed: sealed(10), boxed: null });
@@ -117,6 +120,73 @@ describe('requests for help', () => {
     await new Promise(r => setTimeout(r, 50));
     expect((await store.shared.get(link))?.revokedAt).toBeTruthy();
     expect((await store.support.get(maria2.id, 'req-maria2-1'))?.access).toBeNull();
+  });
+
+  /** A person with an open request, and shares of theirs: `live` says whether one still opens for whoever has its link. */
+  const opened = async (name: string) => {
+    const user = await createTestUser(`${name}-support@example.com`);
+    const cookie = await loginAs(app, user.email);
+    const req = `req-${name}-0001`;
+    const { body, ...rest } = request(req, 'key-one-0001');
+    expect(await getAccountsStore().support.open(user.id, { ...rest, opened_at: new Date().toISOString() }, body)).toBe('ok');
+    const until = new Date(Date.now() + 86_400_000).toISOString();
+    const share = async (c: string) => {
+      const link = c.repeat(22);
+      await getAccountsStore().shared.put(user.id, { id: link, expiresAt: until, requireApproval: false, size: 10, blobs: 0, blobBytes: 0 }, new Date().toISOString());
+      return link;
+    };
+    const ask = async (who: string) => (await call('POST', `/api/desk/requests/${req}/messages`, who, { kind: 'records_ask', body: sealed(70) })).json().seq as number;
+    const record = (link: string, seq?: number) => call('POST', `/api/support/requests/${req}/access`, cookie, { link, until, by: 'Ana', ask: seq });
+    return { user, cookie, req, share, ask, record };
+  };
+  const live = async (link: string) => (await app.inject({ method: 'GET', url: `/api/shared/${link}/meta` })).statusCode === 200;
+
+  it('ends the records’ share on Stop by itself, whatever records the person’s device has open (S-119)', async () => {
+    const p = await opened('stop');
+    const link = await p.share('P');
+    expect((await p.record(link, await p.ask(ana))).statusCode).toBe(200);
+    expect(await live(link)).toBe(true);
+    expect((await call('DELETE', `/api/support/requests/${p.req}/access`, p.cookie)).statusCode).toBe(200);
+    expect(await live(link)).toBe(false);
+  });
+
+  it('keeps one share of the records at a time, and none for a request that is closed (S-119)', async () => {
+    const p = await opened('twice');
+    const [first, second, late] = [await p.share('Q'), await p.share('R'), await p.share('S')];
+    expect((await p.record(first, await p.ask(ana))).statusCode).toBe(200);
+    expect((await p.record(second, await p.ask(ana))).statusCode).toBe(200);
+    expect([await live(first), await live(second)]).toEqual([false, true]);
+    // What the two sides are shown names no account.
+    expect((await call('GET', '/api/support/requests', p.cookie)).json().requests[0].access).toEqual({ link: second, until: expect.any(String), by: 'Ana' });
+    expect((await call('POST', `/api/desk/requests/${p.req}/close`, ana)).statusCode).toBe(200);
+    await new Promise(r => setTimeout(r, 50));
+    expect(await live(second)).toBe(false);
+    // Closed while Allow was pressed: neither the share nor its key is taken.
+    expect((await p.record(late)).statusCode).toBe(404);
+    expect((await call('POST', `/api/support/requests/${p.req}/messages`, p.cookie, { kind: 'records_grant', body: sealed(71) })).statusCode).toBe(404);
+  });
+
+  it('ends what was opened to someone when their support job ends, and leaves what was opened to others (S-120)', async () => {
+    const dan = await createTestUser('dan-support@example.com');
+    const boss = 'boss-support@example.com';
+    const asBoss = await createTestUser(boss);
+    await giveJob(dan.email, { support: true }, false);
+    await giveJob(boss, { support: true }, false);
+    const [asDan, bossCookie] = [await loginAs(app, dan.email), await loginAs(app, boss)];
+    const [one, two, three] = [await opened('jobone'), await opened('jobtwo'), await opened('jobthree')];
+    const links = [await one.share('T'), await two.share('U'), await three.share('V')];
+    // Ana asks after Dan did: the person allowed Dan's.
+    const seq = await one.ask(asDan);
+    await one.ask(ana);
+    expect((await one.record(links[0]!, seq)).statusCode).toBe(200);
+    expect((await two.record(links[1]!, await two.ask(ana))).statusCode).toBe(200);
+    expect((await three.record(links[2]!, await three.ask(bossCookie))).statusCode).toBe(200);
+    expect((await call('PUT', `/api/admin/people/${dan.id}`, admin, { support: false, billing: 'off', marketing: 'off' })).statusCode).toBe(200);
+    expect([await live(links[0]!), await live(links[1]!), await live(links[2]!)]).toEqual([false, true, true]);
+    // By a road no route sees, the hourly work does it.
+    await getAccountsStore().staff.remove(asBoss.id);
+    expect(await endAccessWithoutJob(new Set([ADMIN]))).toBe(1);
+    expect([await live(links[1]!), await live(links[2]!)]).toEqual([true, false]);
   });
 
   it('takes at most twenty messages a day from one account', async () => {

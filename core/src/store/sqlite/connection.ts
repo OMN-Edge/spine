@@ -60,6 +60,10 @@ function addColumnsInPlace(db: Database): void {
   const passkeys = columnsOf(db, 'user_passkeys');
   if (passkeys.length > 0 && !passkeys.includes('wrapped_key')) db.exec('ALTER TABLE user_passkeys ADD COLUMN wrapped_key TEXT');
 
+  // The sign-up a confirmation link is for (S-98): links from before are for the account's own.
+  const tokens = columnsOf(db, 'user_tokens');
+  if (tokens.length > 0 && !tokens.includes('signup')) db.exec('ALTER TABLE user_tokens ADD COLUMN signup TEXT');
+
   // The lock a reset must be signed for (S-38): a vault made before it has none until a device adds it.
   const vaultKeys = columnsOf(db, 'vault_keys');
   if (vaultKeys.length > 0 && !vaultKeys.includes('reset_verifier')) db.exec('ALTER TABLE vault_keys ADD COLUMN reset_verifier TEXT');
@@ -145,6 +149,10 @@ function addColumnsInPlace(db: Database): void {
   // When a subscription was bought (the fourteen days to withdraw start there): rows from before have none.
   if (subscriptions.length > 0 && !subscriptions.includes('started_at')) db.exec('ALTER TABLE subscriptions ADD COLUMN started_at TEXT');
 
+  // What a withdrawal is from (S-137): one asked for before is the account's own subscription.
+  const withdrawals = columnsOf(db, 'withdrawal_requests');
+  if (withdrawals.length > 0 && !withdrawals.includes('subscription_id')) db.exec('ALTER TABLE withdrawal_requests ADD COLUMN subscription_id TEXT');
+
   const links = columnsOf(db, 'share_links');
   if (links.length > 0 && !links.includes('include_scans')) {
     db.exec('ALTER TABLE share_links ADD COLUMN include_scans INTEGER NOT NULL DEFAULT 0');
@@ -152,6 +160,10 @@ function addColumnsInPlace(db: Database): void {
   if (links.length > 0 && !links.includes('language')) db.exec('ALTER TABLE share_links ADD COLUMN language TEXT');
   if (links.length > 0 && !links.includes('allow_chat')) db.exec('ALTER TABLE share_links ADD COLUMN allow_chat INTEGER NOT NULL DEFAULT 0');
   if (links.length > 0 && !links.includes('require_approval')) db.exec('ALTER TABLE share_links ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0');
+
+  // Which key of the records a link's key was made under: not known of an earlier one, which no longer follows the records (SECURITY.md S-88).
+  const linkKeys = columnsOf(db, 'share_link_keys');
+  if (linkKeys.length > 0 && !linkKeys.includes('made_under')) db.exec('ALTER TABLE share_link_keys ADD COLUMN made_under TEXT');
 
   // Where a read came from and which document it opened, for the owner's view of who read a link (FR-SHR-04). Earlier rows have neither.
   const accessLog = columnsOf(db, 'share_link_access_log');

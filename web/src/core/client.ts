@@ -278,9 +278,11 @@ export async function appFetch(url: string, init?: RequestInit): Promise<Respons
   if (READER.test(url)) {
     const res = await reader.fetch(url, init);
     // The recipient's browser says that a document was opened: only the time, the country and the id inside the sealed copy are kept.
-    if (res.ok && reading && (init?.method ?? 'GET') === 'GET') {
+    // So does a question of the support desk's assistant, which reads them without opening a page (S-121).
+    const asked = /^\/api\/share\/[^/]+\/desk-assist$/.test(url);
+    if (res.ok && reading && (asked || (init?.method ?? 'GET') === 'GET')) {
       const doc = /^\/api\/share\/[^/]+\/documents\/([^/?]+)$/.exec(url)?.[1];
-      if (doc || /^\/api\/share\/[^/]+\/documents(\?|$)/.test(url)) {
+      if (doc || asked || /^\/api\/share\/[^/]+\/documents(\?|$)/.test(url)) {
         void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(doc ? { document_id: doc, check: reading.check } : { check: reading.check }) }).catch(() => undefined);
       }
     }

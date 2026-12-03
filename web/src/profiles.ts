@@ -47,7 +47,7 @@ export interface RemovalDeps {
   people(): Promise<{ profiles: Person[]; current: string }>;
   open(id: string, force: boolean): Promise<void>;
   /** The share links of the person open now. */
-  links(): Promise<Array<{ id: string; revoked: boolean }>>;
+  links(): Promise<Array<{ id: string; expires_at: string }>>;
   revokeLink(id: string): Promise<unknown>;
   takeDownCard(): Promise<unknown>;
   /** The accounts this account let in, to any of its people. */
@@ -97,7 +97,8 @@ export async function removePerson(id: string, deps: RemovalDeps = realRemoval()
   if (!mine.some(p => p.id === id) || !next) throw new LastPersonError();
   // Not forced: records not yet saved stop it, and the person is told, rather than lose them to a failed removal.
   if (current !== id) await deps.open(id, false);
-  for (const link of await deps.links()) if (!link.revoked) await deps.revokeLink(link.id);
+  // One shown as ended too: the server may not have been told (SECURITY.md S-83).
+  for (const link of await deps.links()) if (Date.parse(link.expires_at) > Date.now()) await deps.revokeLink(link.id);
   // Not swallowed: a card that could not be taken down still opens, so the person is not erased over it; the removal can be run again.
   await deps.takeDownCard();
   for (const grant of await deps.grants()) if (grant.profile_id === id && grant.state !== 'revoked') await deps.endGrant(grant.id);
@@ -163,6 +164,30 @@ export function useWaitingGuest(open: boolean): { who: string; profileId: string
     return () => { live = false; window.clearInterval(timer); };
   }, [open]);
   return waiting;
+}
+
+/**
+ * Finishes replacing the keys that still have to be (SECURITY.md S-109), as the records open: after someone let in left, or where ending an access stopped half way. It asks for
+ * nothing: where the password was not typed lately and typing it to open the records does not do (a second step is on), it waits for the next sign-in.
+ */
+export async function replaceDueKeys(): Promise<void> {
+  const session = vaultState.session();
+  const typed = vaultState.takeProven();
+  if (!session) return;
+  const due = await session.keysToReplace();
+  if (due.length === 0) return;
+  if (!(await api.auth.reauthStatus()).fresh) {
+    if (!typed) return;
+    await api.auth.reauthWith(typed);
+  }
+  for (const id of due) await session.rotateProfile(id);
+  await device.reloadKeys();
+}
+
+export function useDueKeys(open: boolean): void {
+  useEffect(() => {
+    if (open) void replaceDueKeys().catch(err => console.warn('a key that has to be replaced was not:', (err as Error)?.message));
+  }, [open]);
 }
 
 /** The name the server shows for the account: the "Me" person's, and none while it still has the name it was made with. Best effort: the records are changed either way. */

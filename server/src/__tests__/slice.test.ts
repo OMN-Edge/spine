@@ -173,4 +173,33 @@ describe('the copy a share is made of', () => {
     expect(slice({ includeText: false, includeScans: false }).all('SELECT id FROM documents').map(r => r.id)).toEqual(shared);
     await store.documents.update(OWNER_ID, shared[0], { needs_reading: false, ai_summary: 'a lab report' });
   });
+
+  // SECURITY.md S-95. A page split off or moved out leaves the document, whose title, summary, tags and doctors were read with it.
+  it('leaves out what a reading wrote of a document whose pages changed since, but for what the owner wrote, until it is read again', async () => {
+    const store = getStore();
+    await store.documents.update(OWNER_ID, shared[0], { title: 'labs and a letter', ai_summary: 'labs, and what the other page said', needs_reading: true });
+    const waiting = slice({ includeText: false, includeScans: false });
+    expect(waiting.all('SELECT id, title, ai_summary FROM documents')).toEqual([{ id: shared[0], title: null, ai_summary: null }]);
+    for (const table of ['document_tags', 'document_doctors', 'doctors', 'tags']) expect(waiting.all(`SELECT * FROM ${table}`)).toEqual([]);
+    await store.documents.setEditedColumns(OWNER_ID, shared[0], ['title']);
+    expect(slice({ includeText: false, includeScans: false }).all('SELECT title, ai_summary FROM documents')).toEqual([{ title: 'labs and a letter', ai_summary: null }]);
+    await store.documents.update(OWNER_ID, shared[0], { needs_reading: false });
+    expect(slice({ includeText: false, includeScans: false }).all('SELECT ai_summary FROM documents')).toEqual([{ ai_summary: 'labs, and what the other page said' }]);
+  });
+
+  it('carries neither the name of a result on a page set aside nor the doctor whose stamp is on it (S-95)', async () => {
+    const store = getStore();
+    const page = (source.prepare('SELECT id FROM pages WHERE page_number = 2 AND source_file_id = (SELECT source_file_id FROM documents WHERE id = ?)').get(shared[0]) as { id: string }).id;
+    await store.measurements.create(OWNER_ID, { id: uuidv4(), documentId: shared[0], pageId: page, name: 'Set aside test', canonical: 'set aside test', valueText: '1', valueNum: 1, unit: null, refLow: null, refHigh: null, flag: null, takenOn: null, sourceSnippet: null, bbox: null, confidence: 1, ownerEdited: true });
+    await store.termTranslations.put(OWNER_ID, 'de', [{ kind: 'test', sourceText: 'Set aside test', translated: 'Beiseite' }], new Date().toISOString());
+    const stamped = (await store.doctors.upsert(OWNER_ID, { name: 'Dr. Stamp Example' }, new Date().toISOString()))!;
+    await store.doctors.link(OWNER_ID, shared[0], stamped, 'author', 'stamp');
+    const before = slice({ includeText: false, includeScans: false }).everything();
+    for (const words of ['Set aside test', 'Stamp Example']) expect(before).toContain(words);
+    await store.pages.setHidden(OWNER_ID, page, true);
+    const text = slice({ includeText: false, includeScans: false }).everything();
+    expect(text).toContain('Hemoglobin');
+    expect(text).not.toContain('Set aside test');
+    expect(text).not.toContain('Stamp Example');
+  });
 });

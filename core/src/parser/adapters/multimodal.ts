@@ -34,6 +34,8 @@ export function createMultimodalParser(deps: ParserDeps, config: Pick<ParserConf
     imageEgress: true,
 
     async parse(input: ParseInput): Promise<ParseResponse> {
+      // The pages are drawn already: what is left is the model's, and a page closed while it answers is no fault of the file's (SECURITY.md S-128).
+      input.opened?.();
       const pages = await mapLimit(input.pages, config.concurrency, async image => {
         const { width, height } = deps.imageSize(image.image_path);
 

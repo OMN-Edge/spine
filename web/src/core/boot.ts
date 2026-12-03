@@ -75,7 +75,7 @@ export interface Core {
   store: Store;
 }
 
-export async function startCore(vault?: { objects: ObjectStore; profileId: string; freshness?: Freshness | null }, hooks: { onConflict?: () => void; onChanged?: () => void; onSaveState?: (state: SaveState) => void; onPeople?: () => void } = {}, options: { shares?: boolean; /** Records someone else keeps, opened through a grant: a new person's starter tags are their owner's to write, not this device's (T-95). */ theirs?: boolean; /** Records let in to read only: nothing is sent to the vault, and the routes that change records answer `read_only`. */ readOnly?: boolean; /** Tells the server the dates of the confirmed reminders of these records, and nothing else (SECURITY.md M-53). */ reminders?: (items: Array<{ id: string; dueOn: string }>) => Promise<void> } = {}): Promise<Core> {
+export async function startCore(vault?: { objects: ObjectStore; profileId: string; freshness?: Freshness | null; /** A mark of the key these records have now (SECURITY.md S-88). */ keyMark?: () => Promise<string>; /** Whether nobody was ever let in to these records: asked on their owner's device. */ neverLetIn?: () => Promise<boolean> }, hooks: { onConflict?: () => void; onChanged?: () => void; onSaveState?: (state: SaveState) => void; onPeople?: () => void } = {}, options: { shares?: boolean; /** Records someone else keeps, opened through a grant: a new person's starter tags are their owner's to write, not this device's (T-95). */ theirs?: boolean; /** Records let in to read only: nothing is sent to the vault, and the routes that change records answer `read_only`. */ readOnly?: boolean; /** Tells the server the dates of the confirmed reminders of these records, and nothing else (SECURITY.md M-53). */ reminders?: (items: Array<{ id: string; dueOn: string }>) => Promise<void> } = {}): Promise<Core> {
   await hashingReady();
   useNativeTools(browserTools);
   useDigests(browserDigests);
@@ -103,7 +103,7 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   }
   // Links are sealed here and sent to the server (docs/crypto-design.md, stage 4). The demo has no account to send them for: with no host,
   // every owner share route answers 503.
-  useShareHost(options.shares === false ? null : createShareHost({ store: () => store, mail: relayMail, profileId: vault?.profileId }));
+  useShareHost(options.shares === false ? null : { ...createShareHost({ store: () => store, mail: relayMail, profileId: vault?.profileId }), recordsMark: vault?.keyMark, neverLetIn: vault?.neverLetIn });
   // The dates of the reminders go to the server, so it can mail the person on the day; the words never do. Tried at once and every half minute: it sends
   // only when what it holds changed (`reminders/index.ts`), so a reminder confirmed, moved, done or lost with its document reaches the server soon after.
   useReminderHost(options.reminders ? { replace: options.reminders } : null);
@@ -203,6 +203,8 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   // A failed save is retried here every time round (the records stay marked as changed), and the page is told once, in `announce`.
   // A link made in a language whose documents were still being translated when the app closed is prepared again, so its copy gets them.
   if (persistence) void inject({ method: 'POST', url: '/api/share-links/prepare' }).catch(() => undefined);
+  // What changed just before the app was last closed, or while the server could not be reached, reaches the links now (SECURITY.md S-94).
+  if (persistence && !options.readOnly) followRecords();
   const timer: ReturnType<typeof setInterval> | null = persistence ? setInterval(() => { void (async () => { void announce(); if ((await hasUnsent()) || ++ticks % 4 === 0) await flush().catch(err => console.warn('a save did not reach the vault:', (err as Error)?.message)); })(); }, SAVE_EVERY_MS) : null;
 
   const lock = () => {

@@ -125,9 +125,10 @@ describe('how long a sign-in lasts', () => {
   it('a password change ends the other sign-ins and shows only the one that changed it', async () => {
     const a = await loginAs(app);
     const first = fakeAuthValue();
-    expect((await send('PUT', '/api/vault/keys', a, { auth_value: first, keys: fakeVaultKeys() })).statusCode).toBe(200);
+    const keys = fakeVaultKeys();
+    expect((await send('PUT', '/api/vault/keys', a, { auth_value: first, keys })).statusCode).toBe(200);
     const b = await loginAs(app, OWNER_EMAIL, first);
-    const res = await send('POST', '/api/vault/keys/rewrap', a, { auth_value: fakeAuthValue(), keys: fakeVaultKeys() });
+    const res = await send('POST', '/api/vault/keys/rewrap', a, { auth_value: fakeAuthValue(), keys: { ...keys, wrapped_by_master: fakeVaultKeys().wrapped_by_master } });
     expect(res.statusCode).toBe(200);
     expect((await get('/api/auth/me', b)).statusCode).toBe(401);
     expect(await getAccountsStore().sessions.list(OWNER_ID)).toHaveLength(1);
@@ -233,10 +234,11 @@ describe('telling the owner', () => {
 
   it('mails a password change and a change to two-factor, with nothing clinical in it', async () => {
     const cookie = await loginAs(app);
-    expect((await send('PUT', '/api/vault/keys', cookie, { auth_value: fakeAuthValue(), keys: fakeVaultKeys() })).statusCode).toBe(200);
+    const keys = fakeVaultKeys();
+    expect((await send('PUT', '/api/vault/keys', cookie, { auth_value: fakeAuthValue(), keys })).statusCode).toBe(200);
     await flush();
     sent.length = 0;
-    expect((await send('POST', '/api/vault/keys/rewrap', cookie, { auth_value: fakeAuthValue(), keys: fakeVaultKeys() })).statusCode).toBe(200);
+    expect((await send('POST', '/api/vault/keys/rewrap', cookie, { auth_value: fakeAuthValue(), keys: { ...keys, wrapped_by_master: fakeVaultKeys().wrapped_by_master } })).statusCode).toBe(200);
     await flush();
     expect(sent.map(m => m.subject)).toEqual(['Your password was changed']);
     expect(sent[0].text).toMatch(/password was changed/i);

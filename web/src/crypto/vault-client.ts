@@ -1,14 +1,15 @@
 import { observeServerClock } from 'spine-core/store/sync';
 import { visitorCode } from 'spine-core/share-code';
 import { askForPassword } from '../reauth.js';
-import { sodium, toB64 } from './sodium.js';
+import { fromB64, sodium, toB64 } from './sodium.js';
 import type { SealedCache } from './sealed-cache.js';
 import { checkKdfAnswer, type KdfAnswer } from './kdf-trust.js';
+import { sawKey } from './freshness.js';
 import {
-  createAccountKeys, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, openProfileRecord, sealObject, sealProfileRecord,
+  createAccountKeys, listsAccess, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, openProfileRecord, sealObject, sealProfileRecord,
   unlockWithMaster, unlockWithPasskey, type KdfParams, type UnlockedKeys, type VaultKeyPayload,
 } from './keys.js';
-import { fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openGrantKey, openInvite, openInviteNote, openPin, readHello, sealGrantKey, sealPin, type InviteNote } from './delegation.js';
+import { fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openAccess, openGrantKey, openInvite, openInviteNote, openPin, readHello, sealAccess, sealGrantKey, sealPin, type Access, type InviteNote } from './delegation.js';
 
 /**
  * The device's side of the vault: derive the credential, unlock the keys, and move sealed objects to and from the server. Everything
@@ -43,6 +44,8 @@ function readRecord(plain: Uint8Array): Omit<ProfileSummary, 'id'> {
 export interface Delegations {
   owned: Array<{ id: string; profile_id: string; delegate_email: string; delegate_public_key: string | null; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; created_at: string; delegate_hello: string | null; owner_blob: string | null; delegate_pin: string | null; note?: string | null }>;
   invites: Array<{ id: string; profile_id: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string; owner_blob?: string | null; note?: string | null }>;
+  /** The profiles of this account someone was ever let in to; a server from before does not say. */
+  ever_let_in?: string[];
   received: Array<{ id: string; owner_email: string; owner_name?: string | null; owner_public_key: string | null; profile_id: string; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; wrapped_key: string | null; owner_pin: string | null; delegate_pinned: boolean; others: Array<{ id: string; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; delegate_email: string; delegate_public_key: string | null }> }>;
 }
 
@@ -80,7 +83,7 @@ const defaultFetch: Fetch = async (input, init) => {
 
 async function fail(res: Response): Promise<never> {
   const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-  if (res.status === 409) throw new ConflictError();
+  if (res.status === 409 && body.code !== 'key_replaced') throw new ConflictError();
   if (res.status === 413) throw new VaultFullError();
   throw Object.assign(new Error(body.error ?? `request failed (${res.status})`), { status: res.status, code: body.code });
 }
@@ -158,9 +161,28 @@ export interface PasskeyUnlock { prf: Uint8Array; credentialId: string; wrapped:
 /** Written once and never changed, so a copy kept on the device cannot be stale: everything but the index (`library`) and the profile. */
 const WRITTEN_ONCE = (kind: ObjectKind) => kind !== 'library' && kind !== 'profile';
 
+/** A mark of a profile's key: see `VaultSession.keyMark`. */
+async function markOf(key: Uint8Array): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_generichash(16, s.from_string('spine/v1/profile-key-mark'), key));
+}
+
+/**
+ * Every object's data key under a profile's new key. One that does not open under the old key is left as it is: nobody could read it with that key before either, and
+ * refusing would let whoever wrote it keep the key from ever being replaced (SECURITY.md S-109).
+ */
+const rewrapAll = (from: Uint8Array, to: Uint8Array, objects: ObjectList['objects']): Promise<Array<{ id: string; wrapped_key: string }>> =>
+  Promise.all(objects.filter(o => o.kind !== 'profile').map(async o => ({ id: o.id, wrapped_key: await rewrapObjectKey(from, to, o.id, o.wrapped_key).catch(() => o.wrapped_key) })));
+
 export class VaultSession {
   private profileKeys = new Map<string, Uint8Array>();
   private cache: SealedCache | null = null;
+  /** The grant a session on another account's profile is for. */
+  private grantId: string | null = null;
+  /** Profiles whose key, as the server gave it, is one this device saw replaced: nothing is sealed under it (SECURITY.md S-107). */
+  private oldKeys = new Set<string>();
+  /** Each profile's key as the server holds it sealed, which says to it which key a write is under (SECURITY.md S-111). */
+  private sealedKeys = new Map<string, string>();
 
   private constructor(
     readonly unlocked: UnlockedKeys,
@@ -193,9 +215,11 @@ export class VaultSession {
    * A session on one profile of another account's vault, for a grant: the same calls over `/api/delegated/<grant>`, with the profile key the
    * grant held. It borrows this account's keys (they are not wiped when it ends) and holds a copy of the profile key of its own.
    */
-  static delegated(parent: VaultSession, grantId: string, profileId: string, profileKey: Uint8Array): VaultSession {
+  static delegated(parent: VaultSession, grantId: string, profileId: string, profileKey: Uint8Array, sealedKey?: string | null): VaultSession {
     const session = new VaultSession(parent.unlocked, parent.keys, parent.f, `/api/delegated/${encodeURIComponent(grantId)}`, false);
     session.profileKeys.set(profileId, profileKey);
+    session.grantId = grantId;
+    if (sealedKey) session.sealedKeys.set(profileId, sealedKey);
     return session;
   }
 
@@ -212,7 +236,7 @@ export class VaultSession {
    */
   async updateProfile(profileId: string, change: { name?: string; born?: string; self?: true }): Promise<void> {
     const got = await this.fetchObject(profileId);
-    const key = this.keyOf(profileId);
+    const key = this.sealingKeyOf(profileId);
     const current = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as Record<string, unknown>;
     const next = { ...current, ...(change.name !== undefined ? { name: change.name } : {}), ...(change.born !== undefined ? { born: change.born } : {}), ...(change.self ? { self: true } : {}) };
     await this.send(profileId, 'profile', profileId, await sealProfileRecord(key, profileId, new TextEncoder().encode(JSON.stringify(next))), got.wrappedKey, got.seq);
@@ -254,7 +278,7 @@ export class VaultSession {
     return Promise.all(profiles.map(async meta => {
       const got = await this.fetchObject(meta.id);
       const profileKey = await openProfileKey(this.unlocked, meta.id, got.wrappedKey);
-      this.profileKeys.set(meta.id, profileKey);
+      await this.takeKey(meta.id, profileKey, got.wrappedKey);
       return { id: meta.id, ...readRecord(await openProfileRecord(profileKey, meta.id, got.body)) };
     }));
   }
@@ -275,7 +299,29 @@ export class VaultSession {
     const body = await sealProfileRecord(profileKey, id, new TextEncoder().encode(JSON.stringify({ name, ...extra })));
     await this.send(id, 'profile', id, body, wrapped, 0);
     this.profileKeys.set(id, profileKey);
+    this.sealedKeys.set(id, wrapped);
     return id;
+  }
+
+  /** A mark of a profile's key: the same on every device that has it, different once it is replaced, and nothing of the key itself. */
+  keyMark(profileId: string): Promise<string> { return markOf(this.keyOf(profileId)); }
+
+  /** Holds a profile's key as the server gives it now. One that was replaced opens what there is and seals nothing: whoever was let out may have it. */
+  async takeKey(profileId: string, key: Uint8Array, sealedKey?: string | null): Promise<void> {
+    this.profileKeys.set(profileId, key);
+    if (sealedKey) this.sealedKeys.set(profileId, sealedKey);
+    if (await sawKey(profileId, await this.keyMark(profileId))) this.oldKeys.add(profileId); else this.oldKeys.delete(profileId);
+  }
+  hasOldKey(profileId: string): boolean { return this.oldKeys.has(profileId); }
+  /** The person says an earlier state is expected (a restore): its key is the key again. */
+  async acceptKey(profileId: string): Promise<void> {
+    if (!this.oldKeys.delete(profileId)) return;
+    await sawKey(profileId, await this.keyMark(profileId), true);
+  }
+
+  private sealingKeyOf(profileId: string): Uint8Array {
+    if (this.oldKeys.has(profileId)) throw new Error('the key of these records is one that was replaced');
+    return this.keyOf(profileId);
   }
 
   private keyOf(profileId: string): Uint8Array {
@@ -286,11 +332,29 @@ export class VaultSession {
 
   /** Seals and stores an object; returns its new sequence number. `baseSeq` is the one read last (0 for a new object). */
   async put(profileId: string, kind: Exclude<ObjectKind, 'profile'>, id: string, plaintext: Uint8Array, baseSeq = 0): Promise<number> {
-    const sealed = await sealObject(this.keyOf(profileId), kind, id, plaintext);
-    const seq = await this.send(id, kind, profileId, sealed.body, sealed.wrappedKey, baseSeq);
+    let sealed = await sealObject(this.sealingKeyOf(profileId), kind, id, plaintext);
+    let seq: number;
+    try { seq = await this.send(id, kind, profileId, sealed.body, sealed.wrappedKey, baseSeq); } catch (err) {
+      // The key was replaced since this device took it (S-111): the new one is taken, and the write made again under it.
+      if ((err as { code?: string }).code !== 'key_replaced' || !(await this.renewKey(profileId))) throw err;
+      sealed = await sealObject(this.sealingKeyOf(profileId), kind, id, plaintext);
+      seq = await this.send(id, kind, profileId, sealed.body, sealed.wrappedKey, baseSeq);
+    }
     // What this device wrote is what it will read next time (its own segments, the files it saved).
     if (WRITTEN_ONCE(kind)) void this.cache?.put(id, { body: sealed.body, wrappedKey: sealed.wrappedKey, seq, profileId });
     return seq;
+  }
+
+  /** Takes a profile's key as it is now, from the vault or from the grant; false if there is none to take. */
+  private async renewKey(profileId: string): Promise<boolean> {
+    if (this.grantId === null) {
+      const { wrappedKey } = await this.fetchObject(profileId);
+      await this.takeKey(profileId, await openProfileKey(this.unlocked, profileId, wrappedKey), wrappedKey);
+      return true;
+    }
+    const [now] = await this.openReceived((await this.delegations()).received.filter(g => g.id === this.grantId));
+    if (now) await this.takeKey(profileId, now.profileKey, now.grant.wrapped_key);
+    return !!now;
   }
 
   /** Reads and opens an object. */
@@ -340,6 +404,7 @@ export class VaultSession {
         'x-spine-profile': profileId,
         'x-spine-wrapped-key': wrappedKey,
         'x-spine-base-seq': String(baseSeq),
+        ...(kind !== 'profile' && this.sealedKeys.has(profileId) ? { 'x-spine-profile-key': this.sealedKeys.get(profileId)! } : {}),
       },
       body: body as BodyInit,
     });
@@ -379,6 +444,12 @@ export class VaultSession {
   /** Who may reach what: grants of my profiles, invitations waiting, and grants made to me. */
   delegations(): Promise<Delegations> {
     return this.json<Delegations>('/api/delegations');
+  }
+
+  /** Whether nobody was ever let in to one of my profiles; false where the server does not say. */
+  async neverLetIn(profileId: string): Promise<boolean> {
+    const ever = (await this.delegations()).ever_let_in;
+    return !!ever && !ever.includes(profileId);
   }
 
   /** Makes an invitation to one of my profiles. The code is for the person to tell the other; it is not kept. */
@@ -466,8 +537,62 @@ export class VaultSession {
 
   /** Ends a grant I gave, and replaces the profile's key so what the other person's key opened stays closed from now on. */
   async revoke(id: string): Promise<void> {
+    // Someone not confirmed is on no list, and has the key from the code: that it must be replaced is written down first, in case this stops half way (S-109).
+    const g = (await this.delegations()).owned.find(x => x.id === id);
+    if (g && !g.delegate_pin) await this.changeAccess(g.profile_id, access => ({ ...access, replace: true }));
     const { profile_id: profileId } = await this.json<{ profile_id: string }>(`/api/delegations/${encodeURIComponent(id)}/revoke`, 'POST');
-    await this.rotateProfile(profileId);
+    await this.rotateProfile(profileId, id);
+  }
+
+  /**
+   * The people of this account whose key still has to be replaced (SECURITY.md S-109): someone left, or an access was ended and what follows was not finished.
+   * Known from the sealed list, which the server cannot change: someone on it whom the server no longer lists, or the mark that it must be done.
+   */
+  async keysToReplace(): Promise<string[]> {
+    const { owned } = await this.delegations();
+    const due: string[] = [];
+    for (const { id } of (await this.list(0)).objects.filter(o => o.kind === 'profile' && !o.deleted)) {
+      const got = await this.fetchObject(id);
+      await this.takeKey(id, await openProfileKey(this.unlocked, id, got.wrappedKey), got.wrappedKey);
+      const access = await this.accessOf(id, got, owned);
+      if (access.replace || Object.keys(access.keys).some(grant => !owned.some(g => g.id === grant))) due.push(id);
+      // Written down where the list does not have them yet, so that one who leaves is noticed.
+      else if (access.unsealed) await this.changeAccess(id, known => known);
+    }
+    return due;
+  }
+
+  /** Who is let in to a person, from their record; for a key made before the record said, also those whose confirmed keys the server holds sealed: a page from before lets someone in without writing it down. */
+  private async accessOf(profileId: string, got: { body: Uint8Array; wrappedKey: string }, owned: Delegations['owned']): Promise<Access & { unsealed?: boolean }> {
+    const key = this.keyOf(profileId);
+    const record = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as { access?: unknown };
+    const held = await openAccess(this.unlocked.accountKey, profileId, await markOf(key), record.access);
+    if (await listsAccess(this.unlocked, profileId, got.wrappedKey)) return held ?? { keys: {} };
+    const s = await sodium();
+    const keys: Access['keys'] = { ...held?.keys };
+    let unsealed = false;
+    for (const g of owned) {
+      const pinned = g.profile_id === profileId && !keys[g.id] ? await this.verifiedKeyOf(g) : null;
+      if (pinned) { keys[g.id] = toB64(s, pinned); unsealed = true; }
+    }
+    return { ...held, keys, ...(unsealed ? { unsealed } : {}) };
+  }
+
+  private async changeAccess(profileId: string, change: (access: Access) => Access): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const got = await this.fetchObject(profileId);
+        // The record may be under a key replaced by another of the account's devices since.
+        await this.takeKey(profileId, await openProfileKey(this.unlocked, profileId, got.wrappedKey), got.wrappedKey);
+        const key = this.sealingKeyOf(profileId);
+        const record = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as Record<string, unknown>;
+        const { unsealed: _first, ...held } = await this.accessOf(profileId, got, (await this.delegations()).owned);
+        const access = change(held);
+        const next = { ...record, access: await sealAccess(this.unlocked.accountKey, profileId, await markOf(key), access) };
+        await this.send(profileId, 'profile', profileId, await sealProfileRecord(key, profileId, new TextEncoder().encode(JSON.stringify(next))), got.wrappedKey, got.seq);
+        return;
+      } catch (err) { if (!(err instanceof ConflictError) || attempt >= 4) throw err; }
+    }
   }
 
   /**
@@ -486,23 +611,28 @@ export class VaultSession {
     const view = VaultSession.delegated(this, grant.id, profileId, profileKey);
     const mine = (await view.list(0)).objects.filter(o => o.profile_id === profileId && !o.deleted);
     // The record is theirs now: no longer a child in someone's care, so it says so no more (the birth date stays).
-    const { kind: _child, ...own } = JSON.parse(new TextDecoder().decode(await openProfileRecord(profileKey, profileId, (await view.fetchObject(profileId)).body))) as Record<string, unknown>;
-    const plain = new TextEncoder().encode(JSON.stringify(own));
+    const { kind: _child, access: _theirs, ...own } = JSON.parse(new TextDecoder().decode(await openProfileRecord(profileKey, profileId, (await view.fetchObject(profileId)).body))) as Record<string, unknown>;
     const next = await newProfileKey(this.unlocked, profileId);
-    const body = await sealProfileRecord(next.profileKey, profileId, plain);
-    const objects = await Promise.all(mine.filter(o => o.kind !== 'profile').map(async o => ({ id: o.id, wrapped_key: await rewrapObjectKey(profileKey, next.profileKey, o.id, o.wrapped_key) })));
+    const objects = await rewrapAll(profileKey, next.profileKey, mine);
     // The owner it came from is paused, holding the new key until let back in. The key it is sealed to is the one the code gave this account, not
     // the one the server lists; the box says it is from this account, which the old owner knows by the key it pinned for it (S-39, S-41).
     const ownerKey = grant.owner_pin ? await openPin(this.unlocked.accountKey, profileId, grant.owner_pin) : null;
     if (!ownerKey) throw new Error('the key of the owner of these records was not bound through the code, so the new one is not sealed to them');
     const formerWrappedKey = await sealGrantKey(this.unlocked, ownerKey, next.profileKey);
+    const formerGrant = crypto.randomUUID();
+    const access = await sealAccess(this.unlocked.accountKey, profileId, await markOf(next.profileKey), { keys: { [formerGrant]: toB64(await sodium(), ownerKey) } });
+    const body = await sealProfileRecord(next.profileKey, profileId, new TextEncoder().encode(JSON.stringify({ ...own, access })));
     // Everyone else who looked after the person ends here: this account never met them and has no way to know their keys, so a key sealed to what
     // the server lists for them would be the server's to take. The new owner invites them again, and that carries each side's key through a code.
     const grants: Array<{ id: string; wrapped_key: string | null }> = grant.others.map(other => ({ id: other.id, wrapped_key: null }));
     const s = await sodium();
-    await this.json(`/api/delegations/${encodeURIComponent(grant.id)}/promote`, 'POST', { profile_wrapped: next.wrapped, profile_body: toB64(s, body), objects, grants, former_wrapped_key: formerWrappedKey });
+    await this.json(`/api/delegations/${encodeURIComponent(grant.id)}/promote`, 'POST', { profile_wrapped: next.wrapped, profile_body: toB64(s, body), objects, grants, former_wrapped_key: formerWrappedKey, former_grant_id: formerGrant });
     s.memzero(profileKey);
     this.profileKeys.set(profileId, next.profileKey);
+    this.sealedKeys.set(profileId, next.wrapped);
+    // A server from before names the old owner's access itself: the list takes that name, with the key confirmed here, or the next opening would end it. The records are taken over either way.
+    const named = await this.delegations().then(d => d.owned.find(g => g.profile_id === profileId), () => undefined);
+    if (named && named.id !== formerGrant) await this.changeAccess(profileId, () => ({ keys: { [named.id]: toB64(s, ownerKey) } })).catch(() => undefined);
   }
 
   /** Gives up an access I was given. */
@@ -528,31 +658,43 @@ export class VaultSession {
    * the new key sealed to each person still let in; sent as one step. Content someone already read cannot be recalled, but what they hold
    * opens nothing stored from now on. The account's other sign-ins end at the server, so no device goes on writing under the old key.
    */
-  async rotateProfile(profileId: string): Promise<void> {
+  async rotateProfile(profileId: string, without?: string): Promise<void> {
     // The account's own devices may write while this runs; a write that lands between the listing and the step makes the server answer that
     // the vault changed, and the whole step is done again with the new listing.
     for (let attempt = 1; ; attempt++) {
-      try { return await this.rotateOnce(profileId); } catch (err) { if (!(err instanceof ConflictError) || attempt >= 4) throw err; }
+      try { return await this.rotateOnce(profileId, without); } catch (err) { if (!(err instanceof ConflictError) || attempt >= 4) throw err; }
     }
   }
 
-  private async rotateOnce(profileId: string): Promise<void> {
-    const old = this.keyOf(profileId);
+  private async rotateOnce(profileId: string, without?: string): Promise<void> {
     const mine = (await this.list(0)).objects.filter(o => o.profile_id === profileId && !o.deleted);
-    const record = await this.fetchObject(profileId);
-    const plain = await openProfileRecord(old, profileId, record.body);
+    const got = await this.fetchObject(profileId);
+    // The key as it is now: another of the account's devices may have replaced it since this one took it.
+    await this.takeKey(profileId, await openProfileKey(this.unlocked, profileId, got.wrappedKey), got.wrappedKey);
+    const old = this.sealingKeyOf(profileId);
+    const record = JSON.parse(new TextDecoder().decode(await openProfileRecord(old, profileId, got.body))) as Record<string, unknown>;
     const next = await newProfileKey(this.unlocked, profileId);
-    const body = await sealProfileRecord(next.profileKey, profileId, plain);
-    const objects = await Promise.all(mine.filter(o => o.kind !== 'profile').map(async o => ({ id: o.id, wrapped_key: await rewrapObjectKey(old, next.profileKey, o.id, o.wrapped_key) })));
+    const objects = await rewrapAll(old, next.profileKey, mine);
     const s = await sodium();
+    // Sealed to those this account confirmed and has not let out, by the keys on its own sealed list: the server's says only which of them to name (S-113).
+    const { owned } = await this.delegations();
+    const { keys } = await this.accessOf(profileId, got, owned);
     const grants: Array<{ id: string; wrapped_key: string }> = [];
-    for (const g of (await this.delegations()).owned) {
-      if (g.profile_id !== profileId || (g.state !== 'active' && g.state !== 'paused')) continue;
-      grants.push({ id: g.id, wrapped_key: await this.sealForDelegate(g, next.profileKey) });
+    const staying: Access['keys'] = {};
+    for (const g of owned) {
+      // One who waits for the code to be compared gets the key when it is.
+      if (g.profile_id !== profileId || (g.state !== 'active' && g.state !== 'paused') || !g.delegate_pin) continue;
+      const key = g.id === without ? undefined : keys[g.id];
+      // Listed by the server and not let in by this account: ended, and nothing is sealed to them.
+      if (!key) { await this.endGrant(g.id); continue; }
+      staying[g.id] = key;
+      grants.push({ id: g.id, wrapped_key: await sealGrantKey(this.unlocked, fromB64(s, key), next.profileKey) });
     }
+    const access = await sealAccess(this.unlocked.accountKey, profileId, await markOf(next.profileKey), { keys: staying });
+    const body = await sealProfileRecord(next.profileKey, profileId, new TextEncoder().encode(JSON.stringify({ ...record, access })));
     await this.json(`/api/vault/profiles/${encodeURIComponent(profileId)}/rotate`, 'POST', { profile_wrapped: next.wrapped, profile_body: toB64(s, body), objects, grants });
     s.memzero(old);
-    this.profileKeys.set(profileId, next.profileKey);
+    await this.takeKey(profileId, next.profileKey, next.wrapped);
     // What this device kept of the profile's objects is sealed under keys that no longer open: read from the server again.
     for (const o of mine) void this.cache?.forget(o.id);
   }
@@ -590,19 +732,12 @@ export class VaultSession {
   async confirmGrant(g: Delegations['owned'][number]): Promise<void> {
     const key = await this.helloKeyOf(g);
     if (!key) throw new Error('the key of this person could not be checked');
+    // On this account's own list first: whoever is not on it gets no key later. With the pin goes the key as it is now, which may have been replaced since the invitation.
+    const s = await sodium();
+    await this.changeAccess(g.profile_id, access => ({ ...access, keys: { ...access.keys, [g.id]: toB64(s, key) } }));
+    const wrappedKey = await sealGrantKey(this.unlocked, key, this.sealingKeyOf(g.profile_id));
     // Pinned and started in one step, so the one let in is told once that their access started, not that it was resumed.
-    await this.json(`/api/delegations/${encodeURIComponent(g.id)}/pin`, 'PUT', { pin: await sealPin(this.unlocked.accountKey, g.profile_id, key), activate: true });
-  }
-
-  /**
-   * A profile key sealed for a person let in: to the key this account confirmed for them through the code, as a box from this account that
-   * they can tell is from it. A grant with no confirmed key is not sealed to at all, from before or because a server took the binding away: the
-   * one to seal to would be the server's list, which is what S-39 is about.
-   */
-  private async sealForDelegate(g: Delegations['owned'][number], profileKey: Uint8Array): Promise<string> {
-    const verified = await this.verifiedKeyOf(g);
-    if (!verified) throw new Error('the key of someone let in has not been confirmed, so the new one is not sealed to them: confirm their code, or end their access and invite them again, first');
-    return sealGrantKey(this.unlocked, verified, profileKey);
+    await this.json(`/api/delegations/${encodeURIComponent(g.id)}/pin`, 'PUT', { pin: await sealPin(this.unlocked.accountKey, g.profile_id, key), wrapped_key: wrappedKey, activate: true });
   }
 
   /** Signing out: the keys are wiped from memory. */

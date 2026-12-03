@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { registerReauthAsker } from '../reauth';
+import { KdfRefusedError } from '../crypto/kdf-trust';
 import { buttonClass, inputClass, Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 
@@ -42,6 +43,7 @@ export default function ReauthDialog() {
       close(true);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'code_required') setNeedsCode(true);
+      else if (err instanceof KdfRefusedError) setError(t('That took too long. Sign in again.'));
       else setError(err instanceof ApiError && err.status === 429 ? t('Too many attempts, try again in a few minutes') : t('That did not match'));
     } finally {
       setBusy(false);

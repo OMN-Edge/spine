@@ -143,6 +143,13 @@ describe('the text parser (the PDF’s own text layer, via the sidecar)', () => 
 describe('the multimodal parser', () => {
   const config = cfg('multimodal', true);
 
+  it('says the file has been opened before it asks the model, so a page closed meanwhile is not a file that stopped the app (S-128)', async () => {
+    const opened = vi.fn();
+    const { d } = deps({ readPage: async () => { expect(opened).toHaveBeenCalledOnce(); return reading(['Diagnostic: anemie']); } });
+    await createParser(config, d).parse({ ...input(1), opened });
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
   it('turns what the model read into text elements with no box', async () => {
     const { d } = deps({ readPage: async () => reading(['Diagnostic: anemie']) });
     const page = (await createParser(config, d).parse(input(1))).pages[0];

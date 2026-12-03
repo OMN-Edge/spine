@@ -3,7 +3,8 @@ import type { UploadPart } from 'spine-core/http';
 import './shims/globals';
 import { Buffer } from 'buffer';
 import { startCore, type Core } from './boot';
-import { openFreshness } from '../crypto/freshness';
+import { openFreshness, openStops } from '../crypto/freshness';
+import { useFileStops } from 'spine-core/work';
 import { whyGone, type Gone } from './person-gone';
 import { startShareCore, type ShareCore } from './boot-share';
 import { applyRelayConfig, relayFetch, relayToken, useTokenUrl } from './native/relay-auth';
@@ -72,7 +73,9 @@ async function loadGrants(received: Awaited<ReturnType<VaultSession['delegations
     try {
       const id = `grant:${grant.id}`;
       const kept = id === currentProfile ? grants.get(id) : undefined;
-      const view = kept?.session ?? VaultSession.delegated(session!, grant.id, grant.profile_id, profileKey);
+      const view = kept?.session ?? VaultSession.delegated(session!, grant.id, grant.profile_id, profileKey, grant.wrapped_key);
+      // The key as the grant has it now, for the one kept too: a key replaced while these records were open is no longer the one to write under.
+      await view.takeKey(grant.profile_id, profileKey, grant.wrapped_key);
       const record = await view.profileRecord(grant.profile_id);
       // "Me" is what an account calls its own first records; to anyone let into them it means nothing, so the owner's address stands in.
       people.push({ id, ...record, ...(record.name === 'Me' ? { name: grant.owner_name || grant.owner_email } : {}), shared: { owner: grant.owner_email, ownerName: grant.owner_name ?? null, role: grant.role } });
@@ -121,6 +124,7 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
   // What was fetched before is read from this device, so a reload brings in only what changed (SECURITY.md M-43). None where the browser has no storage.
   s.useCache(await openSealedCache(profileId), listed);
   trace('starting the core');
+  useFileStops(await openStops());
   // The listing just made is the first the core asks for: a second one a moment later would say the same.
   let first: typeof listed | null = listed;
   core = await startCore({
@@ -128,11 +132,15 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
     // The mark is kept for this way in to the records (the person's own id, or the grant), not for the person: a vault's sequence is the
     // account's that holds them, so records taken over at eighteen count again from the new account's, which is no earlier state (S-43).
     freshness: await openFreshness(profileId),
+    keyMark: () => s.keyMark(records),
+    neverLetIn: view ? undefined : () => s.neverLetIn(records),
     objects: {
       put: (kind, id, data, seq) => s.put(records, kind, id, data, seq),
       get: (id, kind) => s.get(id, kind),
       getSync: (id, kind) => s.getSync(id, kind),
       remove: (id, seq) => s.remove(id, seq),
+      oldKey: () => s.hasOldKey(records),
+      acceptKey: () => s.acceptKey(records),
       list: async since => { if (since === 0 && first) { const had = first; first = null; return had; } return s.list(since); },
     },
   }, {

@@ -49,6 +49,15 @@ describe('the pages kept from month to month', () => {
     expect(await allowed(user.id, '2027-09-10T00:00:00Z')).toBe(90);
   });
 
+  it('keeps them when the first calls come at once (S-127)', async () => {
+    for (const calls of [2, 3, 24]) {
+      const user = await premium();
+      await Promise.all(Array.from({ length: calls }, () => allowed(user.id, '2026-12-03T00:00:00Z')));
+      expect(await allowed(user.id, '2027-01-10T00:00:00Z'), `${calls} calls`).toBe(60);
+      expect(await allowed(user.id, '2027-02-10T00:00:00Z'), `${calls} calls`).toBe(90);
+    }
+  });
+
   it('is the plan’s own setting: three months kept and thirty a month on Premium', async () => {
     const payer = await premium();
     const standing = (await standingOf(store(), payer.id, new Date('2027-01-10T00:00:00Z')))!;

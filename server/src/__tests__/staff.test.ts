@@ -9,6 +9,7 @@ import { createTestUser, giveJob } from './helpers/seed.js';
  * opening its own pages and no other, every change logged and mailed.
  */
 const ADMIN = 'admin-staff@example.com';
+const ADMIN_WITHOUT_ACCOUNT = 'second-admin-staff@example.com';
 describe('jobs on the operator’s side', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
   let sent: MailMessage[] = [];
@@ -16,7 +17,7 @@ describe('jobs on the operator’s side', () => {
   const store = () => getAccountsStore();
   let admin: string;
   beforeAll(async () => {
-    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN]) } });
+    app = await buildTestApp({ accounts: { registration: 'approval' }, admin: { admins: () => new Set([ADMIN, ADMIN_WITHOUT_ACCOUNT]) } });
     await createTestUser(ADMIN);
     admin = await loginAs(app, ADMIN);
   });
@@ -80,7 +81,29 @@ describe('jobs on the operator’s side', () => {
     const seen = (await get(`/api/admin/accounts/${target.id}/view`, cookies.support!)).json().account;
     expect(seen).toMatchObject({ email: target.email, this_month: { pages: 0, questions: 0 } });
     expect(JSON.stringify(seen)).not.toMatch(/document|record|profile/);
-    expect((await get('/api/admin/accounts/find?q=maria-staff', cookies.look!)).json().accounts.map((a: { email: string }) => a.email)).toEqual([target.email]);
+    expect((await send('POST', '/api/admin/accounts/find', cookies.look!, { q: 'maria-staff' })).json().accounts.map((a: { email: string }) => a.email)).toEqual([target.email]);
+  });
+
+  it('lets support approve only an address its owner confirmed, and never an administrator’s (S-138)', async () => {
+    const support = await createTestUser('approver-staff@example.com');
+    const cookie = await loginAs(app, support.email);
+    await giveJob(support.email, { support: true });
+    const ask = async (email: string) => {
+      expect((await app.inject({ method: 'POST', url: '/api/auth/register', payload: { email, password: 'a-brand-new-password', consent_health_data: true, accept_terms: true } })).statusCode).toBe(200);
+      return (await store().users.findByEmail(email))!.id;
+    };
+    const approve = async (id: string, as: string) => (await send('POST', `/api/admin/accounts/${id}/approve`, as, {})).statusCode;
+    const id = await ask('asks-staff@example.com');
+    expect(await approve(id, cookie)).toBe(409);
+    expect(await store().users.findById(id)).toMatchObject({ approved: 0, email_verified_at: null });
+    await store().users.markVerified(id, new Date().toISOString());
+    expect(await approve(id, cookie)).toBe(200);
+    // An administrator's address with no account yet: whoever asks for one at it does not become the administrator by support's approval, confirmed or not.
+    const boss = await ask(ADMIN_WITHOUT_ACCOUNT);
+    expect(await approve(boss, cookie)).toBe(403);
+    await store().users.markVerified(boss, new Date().toISOString());
+    expect(await approve(boss, cookie)).toBe(403);
+    expect(await approve(boss, admin)).toBe(200);
   });
 
   it('logs every job given, changed and taken, and the administrator alone reads the log', async () => {

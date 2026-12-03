@@ -84,6 +84,14 @@ describe('what a subscription message means', () => {
     expect(await read('customer.subscription.updated', legacy)).toMatchObject({ ok: true, event: { periodEnd: '2026-06-01T00:00:00.000Z', priceIds: ['pri_month'], interval: 'month' } });
   });
 
+  it('ends what is paid for where the period begins while the renewal’s payment is owed: Stripe moves the period on before it is paid (S-133)', async () => {
+    const items = { data: [{ price: { id: 'pri_year', recurring: { interval: 'year' } }, current_period_start: unix('2026-03-04T00:00:00Z'), current_period_end: unix('2027-03-04T00:00:00Z') }] };
+    const end = async (status: string) => { const out = await read('customer.subscription.updated', subscription({ status, items })); return out.ok && out.event.kind === 'subscription' ? out.event.periodEnd : null; };
+    expect(await end('active')).toBe('2027-03-04T00:00:00.000Z');
+    expect(await end('past_due')).toBe('2026-03-04T00:00:00.000Z');
+    expect(await end('paused')).toBe('2026-03-04T00:00:00.000Z');
+  });
+
   it('turns Stripe\'s statuses into the ones Spine knows: late stays late, an end at once is an end, and a first payment not made is not a subscription yet', async () => {
     const status = async (s: string, type = 'customer.subscription.updated') => { const out = await read(type, subscription({ status: s })); return out.ok ? (out.event.kind === 'subscription' ? out.event.status : out.event.kind) : out.error; };
     expect(await status('active')).toBe('active');

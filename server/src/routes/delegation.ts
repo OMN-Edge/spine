@@ -16,7 +16,7 @@ import { sealed } from '../vault-keys.js';
 import { tellDates } from './reminders.js';
 import { PASS_MS, relaySettings } from './relay.js';
 import { issueToken } from '../relay/token.js';
-import { deleteObject, getObject, listObjects, putObject, type ObjectReq, type ObjectScope } from './vault.js';
+import { deleteObject, getObject, keepsPerson, listObjects, putObject, type ObjectReq, type ObjectScope } from './vault.js';
 
 /**
  * Letting another account into one profile (FR-PRF-02, SECURITY.md **M-49**). The owner's device seals the profile key under a key a one-time
@@ -30,6 +30,7 @@ export const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 const ID = /^[A-Za-z0-9_-]{43}$/;
 const PROOF = /^[A-Za-z0-9_-]{43}$/;
 const HEX = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** The sealed names an invitation carries: three names of sixty characters at most, as JSON, sealed and in base64. */
 const NOTE_MAX = 1200;
 const MAX_INVITES = 10;
@@ -41,6 +42,8 @@ export interface DelegationRouteOptions {
   claimsPerSource?: number;
   /** Promotions per source per ten minutes (an irreversible step, so few). */
   promotionsPerSource?: number;
+  /** Replaced keys per source per ten minutes. */
+  rotationsPerSource?: number;
   instanceWide?: number;
 }
 
@@ -87,13 +90,14 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   // grants made to this account (with the key sealed to it, which only this account's keys open).
   app.get('/api/delegations', { preHandler: [requireAuth] }, async (req, reply) => {
     const now = new Date().toISOString();
-    const [owned, invites, received] = await Promise.all([repo().ownedBy(req.userId), repo().invites(req.userId, now), repo().madeTo(req.userId)]);
+    const [owned, invites, received, everLetIn] = await Promise.all([repo().ownedBy(req.userId), repo().invites(req.userId, now), repo().madeTo(req.userId), repo().everLetIn(req.userId)]);
     // The keeper's name as well as the address, so the one let in reads who keeps the records as the code screen named them (F-13).
     const names = new Map(await Promise.all([...new Set(received.map(g => g.owner_user_id))].map(async id => [id, (await getAccountsStore().users.findById(id))?.display_name ?? null] as const)));
     return reply.header('Cache-Control', 'no-store').send({
       // What binds each side's key to the other through the code (S-39, S-41), all sealed on a device.
       owned: owned.map(g => ({ id: g.id, profile_id: g.profile_id, delegate_email: g.delegate_email, delegate_public_key: g.delegate_public_key, role: g.role, state: g.state, created_at: g.created_at, delegate_hello: g.delegate_hello, owner_blob: g.owner_blob, delegate_pin: g.delegate_pin, note: g.note })),
       invites,
+      ever_let_in: everLetIn,
       received: received.map(g => ({ id: g.id, owner_email: g.owner_email, owner_name: names.get(g.owner_user_id) ?? null, owner_public_key: g.owner_public_key, profile_id: g.profile_id, role: g.role, state: g.state, wrapped_key: g.wrapped_key, owner_pin: g.owner_pin, delegate_pinned: g.delegate_pin !== null, others: g.others })),
     });
   });
@@ -110,7 +114,11 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   });
 
   /** The links someone made of a person's records end with their access to them: the owner did not make them and could not see them end (T-101). */
-  const endLinksOf = async (userId: string, profileId: string) => {
+  const endLinksOf = async (userId: string, profileId: string, ownerId: string) => {
+    // Not the links of someone who keeps that person themselves and was only invited to another of the same id (S-114).
+    if (!(await keepsPerson(ownerId, userId, profileId))) return;
+    // An emergency card they published stays on, for whoever scans it, and is the owner's from now on (S-85).
+    await getAccountsStore().shared.handBackCards(userId, profileId, ownerId);
     for (const id of await getAccountsStore().shared.revokeOf(userId, profileId, new Date().toISOString())) await removeShare(id);
   };
 
@@ -127,17 +135,23 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     const grant = await repo().getFor(req.userId, req.params.id);
     if (!grant || grant.owner_user_id !== req.userId || grant.state === 'revoked' || grant.state === 'promoted') return reply.status(404).send({ error: 'not found' });
     await repo().setState(req.userId, grant.id, 'revoked', new Date().toISOString());
-    await endLinksOf(grant.delegate_user_id, grant.profile_id);
-    // One that never started (the code was not the same) was never access to tell of.
-    if (grant.delegate_pin) await tellDelegate(req, grant, 'ended');
+    // One that never started (the code was not the same) was never access: it made no links, and there is nothing to tell of.
+    if (grant.delegate_pin) {
+      await endLinksOf(grant.delegate_user_id, grant.profile_id, grant.owner_user_id);
+      await tellDelegate(req, grant, 'ended');
+    }
     return reply.send({ ok: true, profile_id: grant.profile_id });
   });
 
-  // The delegate gives the access up. The owner is told to replace the key the next time they sign in (the owner's page asks).
+  // The delegate gives the access up. The owner is mailed, and the owner's device replaces the key the next time it opens the records (S-109).
   app.delete<{ Params: { id: string } }>('/api/delegations/:id', { preHandler: [requireAuth] }, async (req, reply) => {
     const grant = await repo().getFor(req.userId, req.params.id);
     if (!grant || grant.delegate_user_id !== req.userId || !(await repo().leave(req.userId, grant.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
-    await endLinksOf(req.userId, grant.profile_id);
+    if (grant.delegate_pin) {
+      await endLinksOf(req.userId, grant.profile_id, grant.owner_user_id);
+      const [owner, me] = await Promise.all([getAccountsStore().users.findById(grant.owner_user_id), getAccountsStore().users.findById(req.userId)]);
+      if (owner) mailAfter(req, owner.id, accessMail(owner, 'left', { email: named(me) }), 'access left');
+    }
     return reply.send({ ok: true });
   });
 
@@ -199,10 +213,13 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   // The owner's device writes down the delegate's key as it verified it through the code, sealed under the owner's account key, so that no device
   // has to open the hello again and a key the server lists is only ever compared with it (S-39).
   // The owner confirms the code: the key it bound is pinned, and with `activate` the access starts, which the one let in is told of once.
-  app.put<{ Params: { id: string }; Body: { pin?: unknown; activate?: unknown } }>('/api/delegations/:id/pin', { preHandler: [requireAuth, app.rateLimit({ max: 60, timeWindow: '10 minutes' })] }, async (req, reply) => {
-    if (!sealed(req.body?.pin, 40, 400)) return reply.status(400).send({ error: 'the pin is not what it should be' });
+  app.put<{ Params: { id: string }; Body: { pin?: unknown; activate?: unknown; wrapped_key?: unknown } }>('/api/delegations/:id/pin', { preHandler: [requireAuth, app.rateLimit({ max: 60, timeWindow: '10 minutes' })] }, async (req, reply) => {
+    const key = req.body?.wrapped_key;
+    if (!sealed(req.body?.pin, 40, 400) || (key !== undefined && !sealed(key, 40, 400))) return reply.status(400).send({ error: 'the pin is not what it should be' });
     const grant = await repo().getFor(req.userId, req.params.id);
     if (!grant || grant.owner_user_id !== req.userId || !(await repo().setPin(req.userId, req.params.id, req.body.pin))) return reply.status(404).send({ error: 'not found' });
+    // The key as it is now, sealed to the one confirmed: it may have been replaced since the invitation was made (S-109).
+    if (key !== undefined) await repo().rewrap(req.userId, grant.profile_id, [{ id: grant.id, wrappedKey: key }], new Date().toISOString());
     if (req.body.activate === true && grant.state === 'paused') {
       await repo().setState(req.userId, grant.id, 'active', new Date().toISOString());
       if (!grant.delegate_pin) await tellDelegate(req, grant, 'letIn');
@@ -216,7 +233,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   const scopeOf = async (req: FastifyRequest<{ Params: { grant: string } }>): Promise<{ ownerId: string; scope: ObjectScope; grant: DelegationRecord } | null> => {
     const grant = await repo().getFor(req.userId, req.params.grant);
     if (!grant || grant.delegate_user_id !== req.userId || grant.state !== 'active') return null;
-    return { ownerId: grant.owner_user_id, scope: { profileId: grant.profile_id, write: grant.role !== 'viewer' }, grant };
+    return { ownerId: grant.owner_user_id, scope: { profileId: grant.profile_id, write: grant.role !== 'viewer', grantKey: async () => (await repo().getFor(req.userId, grant.id))?.wrapped_key ?? null }, grant };
   };
   const gate = [requireAuth, app.rateLimit({ max: 600, timeWindow: '1 minute' })];
 
@@ -266,18 +283,18 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   // The person a profile is of takes it into their own vault (CR-FAM-02, SECURITY.md **M-51**), as one step: a new profile key, every data key
   // and the profile record sealed under it, and the new key sealed to everyone else who had the profile, whose access waits, paused, until
   // the new owner chooses. It is irreversible and changes who owns the records, so the password is asked again. The owner it came from is mailed.
-  app.post<{ Params: { id: string }; Body: { profile_wrapped?: unknown; profile_body?: unknown; objects?: unknown; grants?: unknown; former_wrapped_key?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { profile_wrapped?: unknown; profile_body?: unknown; objects?: unknown; grants?: unknown; former_wrapped_key?: unknown; former_grant_id?: unknown } }>(
     '/api/delegations/:id/promote',
     { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: opts.promotionsPerSource ?? 5, timeWindow: '10 minutes' })] },
     async (req, reply) => {
-      const { profile_wrapped: profileWrapped, profile_body: body, objects, grants, former_wrapped_key: formerKey } = req.body ?? {};
+      const { profile_wrapped: profileWrapped, profile_body: body, objects, grants, former_wrapped_key: formerKey, former_grant_id: formerId } = req.body ?? {};
       const asList = (v: unknown) => (Array.isArray(v) && v.length <= 100_000 ? (v as Array<{ id?: unknown; wrapped_key?: unknown }>) : null);
       const objectList = asList(objects);
       const grantList = asList(grants);
       if (!sealed(profileWrapped, 90, 200) || typeof body !== 'string' || !/^[A-Za-z0-9_-]{16,}$/.test(body) || !objectList || !grantList
         || !objectList.every(o => typeof o.id === 'string' && sealed(o.wrapped_key, 40, 400))
         // A key for each other grant the new owner could vouch for, or null: that grant ends and its holder is invited again (S-39).
-        || !grantList.every(o => typeof o.id === 'string' && (o.wrapped_key === null || sealed(o.wrapped_key, 40, 400))) || !sealed(formerKey, 40, 400)) {
+        || !grantList.every(o => typeof o.id === 'string' && (o.wrapped_key === null || sealed(o.wrapped_key, 40, 400))) || !sealed(formerKey, 40, 400) || (formerId !== undefined && (typeof formerId !== 'string' || !UUID.test(formerId)))) {
         return reply.status(400).send({ error: 'the new keys are not in the expected form' });
       }
       const bytes = Buffer.from(body, 'base64url');
@@ -289,7 +306,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       if (grant.delegate_pin === null) return reply.status(409).send({ error: 'the owner has not confirmed this person yet', code: 'not_confirmed' });
       // Who else looked after the person, read before the grant becomes the taker's own and is no longer listed.
       const others = (await repo().madeTo(req.userId)).find(g => g.id === grant.id)?.others ?? [];
-      const done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
+      const done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
         async move => {
           // The sealed files go across first; a failure here changes nothing at all.
           for (const id of move.objectIds) {
@@ -304,7 +321,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       // The others who looked after the person lose their access here, and the links they made of these records go with it (T-101).
       for (const other of others) {
         const holder = await getAccountsStore().users.findByEmail(other.delegate_email);
-        if (holder) await endLinksOf(holder.id, grant.profile_id);
+        if (holder) await endLinksOf(holder.id, grant.profile_id, req.userId);
       }
       // Committed: the copies in the old owner's vault are gone (their rows are tombstones). A failure here leaves stray sealed bytes nothing refers to.
       for (const id of [...done.objectIds, grant.profile_id]) await removeObject(done.fromUserId, id).catch(err => req.log.error({ err }, 'a sealed object could not be removed after a promotion'));
@@ -324,7 +341,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   });
   app.post<{ Params: { profile: string }; Body: { profile_wrapped?: unknown; profile_body?: unknown; objects?: unknown; grants?: unknown } }>(
     '/api/vault/profiles/:profile/rotate',
-    { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: 10, timeWindow: '10 minutes' })] },
+    { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: opts.rotationsPerSource ?? 10, timeWindow: '10 minutes' })] },
     async (req, reply) => {
       const { profile_wrapped: profileWrapped, profile_body: body, objects, grants } = req.body ?? {};
       const asList = (v: unknown) => (Array.isArray(v) && v.length <= 100_000 ? (v as Array<{ id?: unknown; wrapped_key?: unknown }>) : null);
@@ -337,8 +354,8 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       const bytes = Buffer.from(body, 'base64url');
       const now = new Date().toISOString();
       const store = getAccountsStore();
-      // Every active or paused grant of the profile must come with its new key, and no other: a grant left out could no longer open the profile.
-      const held = (await store.delegations.ownedBy(req.userId)).filter(g => g.profile_id === req.params.profile && (g.state === 'active' || g.state === 'paused')).map(g => g.id).sort();
+      // Every confirmed grant of the profile must come with its new key, and no other: a grant left out could no longer open the profile. One not confirmed yet gets the key then.
+      const held = (await store.delegations.ownedBy(req.userId)).filter(g => g.profile_id === req.params.profile && g.delegate_pin !== null && (g.state === 'active' || g.state === 'paused')).map(g => g.id).sort();
       const given = grantList.map(g => g.id as string).sort();
       if (held.length !== given.length || held.some((id, i) => id !== given[i])) return reply.status(409).send({ error: 'the grants changed; try again', code: 'grants_changed' });
       // The new profile record is stored inside the step; if the database step then fails, the old record is put back, so the profile is never
@@ -346,14 +363,13 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       const before = await readObject(req.userId, req.params.profile);
       let done: Awaited<ReturnType<typeof store.vault.rotateProfile>>;
       try {
-        done = await store.vault.rotateProfile(req.userId, req.params.profile, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })) }, now,
+        done = await store.vault.rotateProfile(req.userId, req.params.profile, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key as string })) }, now,
           () => writeObject(req.userId, req.params.profile, bytes));
       } catch (err) {
         if (before) await writeObject(req.userId, req.params.profile, before).catch(e => req.log.error({ err: e }, 'the old profile record could not be put back'));
         throw err;
       }
       if (!done) return reply.status(409).send({ error: 'the vault changed; try again', code: 'conflict' });
-      await store.delegations.rewrap(req.userId, req.params.profile, grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key as string })), now);
       await endOtherSessions(req.userId, sessionOf(req));
       return reply.send({ seq: done.seq });
     },

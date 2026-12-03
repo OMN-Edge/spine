@@ -35,6 +35,11 @@ export function rememberKdf(address: string, answer: KdfAnswer): void {
   try { localStorage.setItem(key(address), JSON.stringify(answer.params)); } catch { /* the next sign-in is held to the bounds only */ }
 }
 
+/** Kept when the records opened without a password derived here (a passkey, another device): the address has a vault, at what cost is not known. */
+export function rememberVault(address: string): void {
+  if (!remembered(address)) rememberKdf(address, { vault: true, salt: '', params: { alg: 'argon2id13', ops: KDF_BOUNDS.minOps, memKiB: KDF_BOUNDS.minMemKiB } });
+}
+
 /** Returns the answer if it can be believed, else throws `KdfRefusedError`. */
 export function checkKdfAnswer(address: string, answer: KdfAnswer): KdfAnswer {
   const before = remembered(address);

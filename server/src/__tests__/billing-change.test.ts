@@ -21,7 +21,7 @@ const END = Math.floor(Date.now() / 1000) + 20 * 86400;
 const reply = (json: unknown, status = 200) => new Response(JSON.stringify(json), { status });
 
 /** Stripe as the change asks it: the subscription (one item, on `held`), prices, the preview and the change itself; `declined` leaves the change pending on a payment. */
-function stripe(held: string, opts: { declined?: boolean } = {}) {
+function stripe(held: string, opts: { declined?: boolean; status?: string; takes?: number } = {}) {
   const calls: Array<{ method: string; path: string; form: URLSearchParams }> = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: { method?: string; body?: string } = {}) => {
     const path = new URL(String(url)).pathname;
@@ -31,11 +31,13 @@ function stripe(held: string, opts: { declined?: boolean } = {}) {
     const item = (price: string) => ({ id: 'si_1', price: { id: price, recurring: { interval: PRICES[price]!.interval } }, current_period_end: END });
     const price = /^\/v1\/prices\/(.+)$/.exec(path);
     if (price) { const p = PRICES[price[1]!]!; return reply({ id: price[1], active: true, unit_amount: p.amount, currency: 'eur', recurring: { interval: p.interval } }); }
-    if (path === '/v1/subscriptions/sub_1' && method === 'GET') return reply({ id: 'sub_1', status: 'active', customer: 'cus_1', metadata: { user_id: OWNER_ID }, items: { data: [item(held)] } });
+    if (path === '/v1/subscriptions/sub_1' && method === 'GET') return reply({ id: 'sub_1', status: opts.status ?? 'active', customer: 'cus_1', metadata: { user_id: OWNER_ID }, items: { data: [item(held)] } });
     if (path === '/v1/invoices/create_preview') return reply({ amount_due: 267, currency: 'eur' });
     if (path === '/v1/subscriptions/sub_1' && method === 'POST') {
       if (opts.declined) return reply({ id: 'sub_1', status: 'active', customer: 'cus_1', items: { data: [item(held)] }, pending_update: { subscription_items: [] }, latest_invoice: { hosted_invoice_url: 'https://invoice.stripe.com/i/x' } });
-      return reply({ id: 'sub_1', status: 'active', customer: 'cus_1', metadata: { user_id: OWNER_ID }, items: { data: [item(form.get('items[0][price]')!)] }, pending_update: null });
+      if (opts.takes) await new Promise(r => setTimeout(r, opts.takes));
+      held = form.get('items[0][price]')!;
+      return reply({ id: 'sub_1', status: 'active', customer: 'cus_1', metadata: { user_id: OWNER_ID }, items: { data: [item(held)] }, pending_update: null });
     }
     return reply({ error: { code: 'resource_missing' } }, 404);
   }));
@@ -105,6 +107,39 @@ describe('changing the plan now', () => {
     expect((await preview('family', 'year')).json()).toMatchObject({ code: 'no_subscription' });
     expect(calls.filter(c => c.method === 'POST')).toEqual([]);
     expect((await preview('family', 'week')).statusCode).toBe(400);
+  });
+
+  const now = () => Math.floor(Date.now() / 1000);
+
+  it('makes one change at a time, and checks it against the plan Stripe holds, so two at once do not move down (S-134)', async () => {
+    await holds('essential', 'month');
+    const calls = stripe('pri_essential_month', { takes: 100 });
+    const changed = () => calls.filter(c => c.method === 'POST' && c.path === '/v1/subscriptions/sub_1').map(c => c.form.get('items[0][price]'));
+    const first = change({ plan: 'family', interval: 'year', at: now() });
+    await new Promise(r => setTimeout(r, 40));
+    const second = await change({ plan: 'premium', interval: 'month', at: now() });
+    expect(second.json()).toMatchObject({ code: 'change_running' });
+    expect((await first).json()).toMatchObject({ changed: true });
+    expect(changed()).toEqual(['pri_family_year']);
+    // Before the last change's message has come, the stored plan is the old one: Stripe's is asked.
+    await holds('essential', 'month');
+    expect((await change({ plan: 'premium', interval: 'month', at: now() })).json()).toMatchObject({ code: 'not_an_upgrade' });
+    expect(changed()).toEqual(['pri_family_year']);
+  });
+
+  it('changes no plan whose last payment is owed, as stored or as Stripe holds it, nor one being withdrawn from (S-134)', async () => {
+    await holds('premium', 'year', { status: 'past_due' });
+    const calls = stripe('pri_year');
+    expect((await preview('family', 'year')).json()).toMatchObject({ code: 'payment_owed' });
+    expect((await change({ plan: 'family', interval: 'year', at: now() })).json()).toMatchObject({ code: 'payment_owed' });
+    await holds('premium', 'year');
+    await getAccountsStore().billing.requestWithdrawal('w-change', OWNER_ID, new Date().toISOString(), 'sub_1');
+    expect((await change({ plan: 'family', interval: 'year', at: now() })).json()).toMatchObject({ code: 'withdrawal_open' });
+    await getAccountsStore().billing.decideWithdrawal('w-change', { state: 'refunded', refundedMinor: 1, note: null }, new Date().toISOString());
+    expect(calls).toEqual([]);
+    const late = stripe('pri_year', { status: 'past_due' });
+    expect((await change({ plan: 'family', interval: 'year', at: now() })).statusCode).toBe(409);
+    expect(late.filter(c => c.method === 'POST')).toEqual([]);
   });
 
   it('is the account that pays: a member of a family plan is told to ask it', async () => {

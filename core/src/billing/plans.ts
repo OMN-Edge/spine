@@ -163,9 +163,12 @@ export function subscriptionEntitles(sub: SubscriptionRecord | null, now: Date):
   // Cancelled at once (a withdrawal, a refund, the provider's own end after payments that failed): nothing more is given. An end set for a date is still
   // `active` until the date comes, and keeps what was paid for.
   if (sub.status === 'canceled') return false;
-  // Paused keeps what was paid for.
+  // Paused keeps what was paid for, and nothing past it.
   return end !== null && end > now.getTime();
 }
+
+/** Whether the provider may still charge for the subscription, though it may give nothing now: a late payment is tried again after the grace has passed (SECURITY.md S-133). */
+export const subscriptionOpen = (sub: SubscriptionRecord | null, now: Date): boolean => subscriptionEntitles(sub, now) || sub?.status === 'past_due';
 
 export function planOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): PlanId {
   if (sub && subscriptionEntitles(sub, now)) return sub.plan;

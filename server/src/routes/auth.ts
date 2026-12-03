@@ -109,22 +109,16 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       const user = await getAccountsStore().users.findByEmail(normaliseEmail(email));
 
-      // An unknown email and a wrong password take the same time and give the
-      // same answer, so the endpoint cannot be used to list accounts.
+      // An unknown email, a wrong password and an address not confirmed yet take the same time and give the same answer, so the endpoint cannot be
+      // used to list accounts: not even by signing up with an address first, when whoever asks knows the password (SECURITY.md S-99).
       const valid = user
         ? await verifyPassword(user.password_hash, password)
         : await verifyAgainstDummy(password);
 
-      if (!user || !valid) {
+      if (!user || !valid || !user.email_verified_at) {
         // Never log the submitted password, or the email it was tried against.
         req.log.warn({ ip: req.ip, userAgent: req.headers['user-agent'] }, 'failed login');
         return reply.status(401).send({ error: 'incorrect email or password' });
-      }
-
-      // Right password, address not confirmed yet: no session, and the page can offer
-      // to send the link again. Only someone holding the password learns this.
-      if (!user.email_verified_at) {
-        return reply.status(403).send({ error: 'confirm your email address first', code: 'email_not_verified' });
       }
 
       // Right password, but the administrator has not approved the account yet (SPINE_REGISTRATION=approval): no session either.

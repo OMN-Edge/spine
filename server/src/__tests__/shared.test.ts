@@ -35,7 +35,7 @@ describe('sealed shares on the server', () => {
 
   const publish = (share: string, bytes: Buffer, cookie = owner, headers: Record<string, string> = {}) =>
     app.inject({ method: 'PUT', url: `/api/shared/${share}`, headers: { cookie, 'content-type': 'application/octet-stream', 'x-spine-pass-check': 'c'.repeat(43), 'x-spine-expires': inHours(24), ...headers }, payload: bytes });
-  const get = (url: string, cookie?: string) => app.inject({ method: 'GET', url, headers: cookie ? { cookie } : {} });
+  const get = (url: string, cookie?: string) => app.inject({ method: 'GET', url, headers: { 'x-spine-check': 'c'.repeat(43), ...(cookie ? { cookie } : {}) } });
   const post = (url: string, payload?: unknown, cookie?: string) => app.inject({ method: 'POST', url, headers: cookie ? { cookie } : {}, payload: payload as object | undefined });
 
   it('takes a sealed copy from its owner and gives the same bytes to anyone with the id, and says what it is', async () => {
@@ -150,6 +150,60 @@ describe('sealed shares on the server', () => {
     expect((await app.inject({ method: 'PATCH', url: `/api/shared/${share}`, headers: { cookie: owner }, payload: { expires_at: new Date(Date.now() - 5000).toISOString() } })).statusCode).toBe(400);
   });
 
+  it('sends nothing of a link to a browser that has only its address, and counts nothing for it (S-91)', async () => {
+    const share = id();
+    await publish(share, randomBytes(50));
+    await app.inject({ method: 'PUT', url: `/api/shared/${share}/blob/a`, headers: { cookie: owner, 'content-type': 'application/octet-stream' }, payload: randomBytes(50) });
+    for (const what of ['bundle', 'blob/a']) {
+      expect((await app.inject({ method: 'GET', url: `/api/shared/${share}/${what}` })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url: `/api/shared/${share}/${what}`, headers: { 'x-spine-check': 'd'.repeat(43) } })).statusCode).toBe(403);
+      expect((await get(`/api/shared/${share}/${what}`)).statusCode).toBe(200);
+    }
+  });
+
+  it('gives a card no page images, and never turns a share into a card, which has no end (S-84)', async () => {
+    const blob = (of: string) => app.inject({ method: 'PUT', url: `/api/shared/${of}/blob/a`, headers: { cookie: owner, 'content-type': 'application/octet-stream' }, payload: randomBytes(50) });
+    const [share, card] = [id(), id()];
+    await publish(share, randomBytes(10));
+    expect((await blob(share)).statusCode).toBe(201);
+    expect((await publish(card, randomBytes(10), owner, { 'x-spine-kind': 'card' })).statusCode).toBe(201);
+    expect((await blob(card)).statusCode).toBe(404);
+    expect((await publish(share, randomBytes(10), owner, { 'x-spine-kind': 'card' })).statusCode).toBe(404);
+    expect((await publish(card, randomBytes(10))).statusCode).toBe(404);
+    expect(Date.parse((await getAccountsStore().shared.get(share))!.expiresAt)).toBeLessThan(Date.now() + 25 * 3_600_000);
+  });
+
+  it('counts a link past its end among the live ones again when it is sent again or given a new end (S-84)', async () => {
+    const userId = (await getAccountsStore().users.findByEmail('other@spine.test'))!.id;
+    process.env.SPINE_SHARE_MAX_LIVE = '1';
+    const [a, b] = [id(), id()];
+    expect((await publish(a, randomBytes(10), other)).statusCode).toBe(201);
+    await getAccountsStore().shared.update(userId, a, { expiresAt: new Date(Date.now() - 1000).toISOString() });
+    expect((await publish(b, randomBytes(10), other)).statusCode).toBe(201);
+    expect((await publish(a, randomBytes(10), other)).statusCode).toBe(409);
+    expect((await app.inject({ method: 'PATCH', url: `/api/shared/${a}`, headers: { cookie: other }, payload: { expires_at: inHours(2) } })).statusCode).toBe(409);
+  });
+
+  it('never publishes under an address that ended, however long ago, whoever asks (S-90)', async () => {
+    const share = id();
+    await publish(share, randomBytes(10));
+    await app.inject({ method: 'DELETE', url: `/api/shared/${share}`, headers: { cookie: owner } });
+    await getAccountsStore().shared.forgetEnded(new Date(Date.now() + 1000).toISOString(), 0);
+    expect(await getAccountsStore().shared.get(share)).toBeNull();
+    for (const who of [owner, other]) expect((await publish(share, randomBytes(10), who, { 'x-spine-kind': 'card' })).statusCode).toBe(409);
+  });
+
+  it('hands a device what happened to the links of the person it names, and leaves the rest for when theirs are open (S-89)', async () => {
+    const links = { one: id(), two: id() };
+    for (const [person, share] of Object.entries(links)) {
+      await publish(share, randomBytes(10), owner, { 'x-spine-profile': `profile-${person}-0000000000` });
+      await post(`/api/shared/${share}/opened`, { check: 'c'.repeat(43) });
+    }
+    const opened = async (query: string) => (await get(`/api/shared/events${query}`, owner)).json<{ opens: Array<{ bundleId: string }> }>().opens.map(o => o.bundleId).filter(b => Object.values(links).includes(b));
+    expect(await opened('?profile=profile-one-0000000000')).toEqual([links.one]);
+    expect(await opened('')).toEqual([links.one, links.two]);
+  });
+
   describe('approval', () => {
     it('hands the owner each browser’s request once, and the browser the key the owner wrapped for it, and nothing before', async () => {
       const share = id();
@@ -169,7 +223,11 @@ describe('sealed shares on the server', () => {
       expect((await post(`/api/shared/requests/${rid}/decision`, { decision: 'approved' }, owner)).statusCode).toBe(400);
       expect((await post(`/api/shared/requests/${rid}/decision`, { decision: 'approved', wrapped_key: key80 }, owner)).statusCode).toBe(200);
       expect((await get(`/api/shared/${share}/access-request/${rid}`)).json()).toEqual({ status: 'approved', wrapped_key: key80 });
-      expect((await post(`/api/shared/requests/${rid}/decision`, { decision: 'denied' }, owner)).statusCode).toBe(404);
+      expect((await post(`/api/shared/requests/${rid}/decision`, { decision: 'approved', wrapped_key: wrapped() }, other)).statusCode).toBe(404);
+      // Withdrawn: the key is gone from the server, and one denied is not let in again (S-92).
+      expect((await post(`/api/shared/requests/${rid}/decision`, { decision: 'denied' }, owner)).statusCode).toBe(200);
+      expect((await get(`/api/shared/${share}/access-request/${rid}`)).json()).toEqual({ status: 'denied', wrapped_key: null });
+      expect((await post(`/api/shared/requests/${rid}/decision`, { decision: 'approved', wrapped_key: key80 }, owner)).statusCode).toBe(404);
 
       await post('/api/shared/events/ack', { requests: [rid], opens: [] }, owner);
       expect((await get('/api/shared/events', owner)).json<{ requests: Array<{ id: string }> }>().requests.some(r => r.id === rid)).toBe(false);

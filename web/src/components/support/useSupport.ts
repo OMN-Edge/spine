@@ -3,7 +3,7 @@ import { browserOf } from 'spine-core/browser-name';
 import { api, ApiError, type SupportKind, type SupportRequestRow } from '../../api';
 import { vaultState } from '../../crypto/vault-state';
 import { keyCode, newRequest, openMessage, requestKeyForPerson, sealMessage } from '../../crypto/support';
-import { pinSupportKey, supportKeyChanged } from '../../crypto/support-pin';
+import { pinnedSupportKey, pinSupportKey, supportKeyChanged } from '../../crypto/support-pin';
 import { BUILD_VERSION } from '../../build-info';
 import { device } from '../../core/client';
 
@@ -20,6 +20,11 @@ export interface SupportContext { page: string; device: string; browser: string;
 export function supportContext(page: string, language: string, helpShown: string[]): SupportContext {
   const phone = window.matchMedia('(max-width: 767px)').matches || /iphone|android.*mobile/i.test(navigator.userAgent);
   return { page, device: phone ? 'a phone' : 'a computer', browser: browserOf(navigator.userAgent), version: BUILD_VERSION, language, records_open: device.isOpen(), help_shown: helpShown.slice(0, 8) };
+}
+
+/** A support key other than the one this browser wrote to was handed out: the one a message would be sealed to, and its code, for the person to compare (S-80). */
+export class SupportKeyChanged extends ApiError {
+  constructor(readonly publicKey: string, readonly keyCode: string) { super('The support key has changed.', 0, 'key_changed'); }
 }
 
 const unlocked = () => vaultState.session()?.unlocked ?? null;
@@ -42,10 +47,13 @@ export function useSupport(active: boolean) {
   const [requests, setRequests] = useState<OpenedSupportRequest[] | null>(null);
   const [hours, setHours] = useState<{ now: boolean; next: string | null } | null>(null);
   const refresh = useCallback(async () => {
-    if (!unlocked()) return;
+    const keys = unlocked();
+    if (!keys) return;
     const [k, r] = await Promise.all([api.support.key().catch(() => null), api.support.requests().catch(() => null)]);
     setKey(k?.key ?? null);
-    if (k?.key) setCode(await keyCode(k.key.public_key, 'support'));
+    // The code of the key this browser writes to, not of the one the server names now (S-118): none until it has written to one.
+    const held = pinnedSupportKey(keys.publicKey);
+    setCode(held ? await keyCode(held, 'support') : null);
     if (r) setRequests(await Promise.all(r.requests.map(openRow)));
   }, []);
   useEffect(() => {
@@ -68,7 +76,7 @@ export function useSupport(active: boolean) {
     const k = key ?? (await api.support.key()).key;
     if (!k) throw new ApiError('Nobody answers here yet.', 0, 'no_key');
     // Not sealed to a key other than the one this browser wrote to before until the person has compared its code (S-80).
-    if (supportKeyChanged(keys.publicKey, k.public_key)) throw new ApiError('The support key has changed.', 0, 'key_changed');
+    if (supportKeyChanged(keys.publicKey, k.public_key)) throw new SupportKeyChanged(k.public_key, await keyCode(k.public_key, 'support'));
     const made = await newRequest(keys, k, text, context);
     await api.support.open({ id: made.id, key_id: made.key_id, wrapped_user: made.wrapped_user, wrapped_support: made.wrapped_support, context: made.context, body: made.body });
     pinSupportKey(keys.publicKey, k.public_key);
@@ -83,11 +91,11 @@ export function useSupport(active: boolean) {
     await refresh();
   }, [refresh]);
 
-  /** The person compared the new key's code with the one support gave them, and they match: this browser writes to it from now on. */
-  const acceptKey = useCallback(() => {
+  /** The person compared the new key's code with the one support gave them, and they match: this browser writes to that key, and to no later one, from now on. */
+  const acceptKey = useCallback((publicKey: string) => {
     const keys = unlocked();
-    if (keys && key) pinSupportKey(keys.publicKey, key.public_key);
-  }, [key]);
+    if (keys) pinSupportKey(keys.publicKey, publicKey);
+  }, []);
 
   const seen = useCallback(async (id: string) => { await api.support.seen(id).catch(() => undefined); setRequests(rs => rs?.map(r => (r.row.id === id ? { ...r, unread: false } : r)) ?? rs); }, []);
   const remove = useCallback(async (id: string) => { await api.support.remove(id); await refresh(); }, [refresh]);

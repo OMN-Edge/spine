@@ -6,8 +6,9 @@ import { OWNER_EMAIL, OWNER_ID, createTestUser } from './helpers/seed.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { issueUserToken } from '../identity/index.js';
-import { generateKeyPairSync, sign } from 'crypto';
+import { generateKeyPairSync, randomUUID, sign } from 'crypto';
 import { resetMessage } from '../reset-proof.js';
+import { objects } from '../objects/index.js';
 import { resolveDataDir } from 'spine-core/config.js';
 
 /** Where the object store, being files here, puts an account's objects. */
@@ -52,6 +53,33 @@ const objectHeaders = (kind = 'bundle', base = 0) => ({
 });
 const put = (id: string, bytes: Buffer, base = 0, kind = 'bundle', who = cookie) => app.inject({ method: 'PUT', url: `/api/vault/objects/${id}`, payload: bytes, headers: { cookie: who, ...objectHeaders(kind, base) } });
 
+describe('a write the object store did not take', () => {
+  it.each([['library', 'ix-profile-0001'], ['profile', PROFILE]])('leaves the %s that was there, and the device can write it again (S-104)', async (kind, id) => {
+    await setUp();
+    const first = (await put(id, Buffer.from('as it was'), 0, kind)).json().seq;
+    const store = objects();
+    const real = store.put;
+    let failures = 1;
+    store.put = async (...args) => { if (failures-- > 0) throw new Error('no answer'); return real.apply(store, args); };
+    try {
+      expect((await put(id, Buffer.from('the next one'), first, kind)).statusCode).toBe(503);
+    } finally { store.put = real; }
+    const now = await call('GET', `/api/vault/objects/${id}`);
+    expect(now.statusCode).toBe(200);
+    expect(now.rawPayload.toString()).toBe('as it was');
+    expect((await put(id, Buffer.from('tried again'), Number(now.headers['x-spine-seq']), kind)).statusCode).toBe(200);
+  });
+
+  it('takes back a new object', async () => {
+    await setUp();
+    const store = objects();
+    const real = store.put;
+    store.put = async () => { throw new Error('no answer'); };
+    try { expect((await put('bundle-0001', Buffer.from('x'))).statusCode).toBe(503); } finally { store.put = real; }
+    expect((await call('GET', '/api/vault/objects/bundle-0001')).statusCode).toBe(404);
+  });
+});
+
 describe('POST /api/auth/kdf', () => {
   it('gives the same pretend salt for an unknown address every time, shaped like a real one', async () => {
     const ask = (email: string) => app.inject({ method: 'POST', url: '/api/auth/kdf', payload: { email } });
@@ -69,6 +97,20 @@ describe('POST /api/auth/kdf', () => {
     const keys = fakeVaultKeys();
     expect((await call('PUT', '/api/vault/keys', { auth_value: fakeAuthValue(), keys })).statusCode).toBe(200);
     expect((await ask()).json()).toEqual({ vault: true, salt: keys.kdf_salt, params: keys.kdf_params });
+  });
+
+  it('answers the same before and after someone signs up with an address, until it is confirmed (S-99)', async () => {
+    const ask = async () => (await app.inject({ method: 'POST', url: '/api/auth/kdf', payload: { email: 'signed-up@example.com' } })).json();
+    const before = await ask();
+    const id = randomUUID();
+    const keys = fakeVaultKeys();
+    const at = new Date().toISOString();
+    await getAccountsStore().users.create({ id, email: 'signed-up@example.com', passwordHash: 'x', createdAt: at, verifiedAt: null });
+    expect(await ask()).toEqual(before);
+    await getAccountsStore().vault.putKeys(id, { ...keys, kdf_params: JSON.stringify(keys.kdf_params) }, at);
+    expect(await ask()).toEqual(before);
+    await getAccountsStore().users.markVerified(id, at);
+    expect((await ask()).salt).toBe(keys.kdf_salt);
   });
 
   it('needs an address', async () => {
@@ -133,9 +175,22 @@ describe('the keys', () => {
   it('is made once; changing it is a rewrap', async () => {
     expect((await setUp()).statusCode).toBe(200);
     expect((await setUp()).statusCode).toBe(409);
-    const next = fakeVaultKeys();
+    const held = (await call('GET', '/api/vault/keys')).json();
+    const next = { ...held, wrapped_by_recovery: fakeVaultKeys().wrapped_by_recovery };
     expect((await call('POST', '/api/vault/keys/rewrap', { keys: next })).statusCode).toBe(200);
     expect((await call('GET', '/api/vault/keys')).json()).toMatchObject({ wrapped_by_recovery: next.wrapped_by_recovery });
+  });
+
+  it('is not rewrapped from older keys: a new password does not bring back a replaced kit, nor a new kit an old password (S-108)', async () => {
+    await setUp();
+    const first = (await call('GET', '/api/vault/keys')).json();
+    const kit = { ...first, wrapped_by_recovery: fakeVaultKeys().wrapped_by_recovery };
+    expect((await call('POST', '/api/vault/keys/rewrap', { keys: kit })).statusCode).toBe(200);
+    const password = { kdf_salt: fakeVaultKeys().kdf_salt, wrapped_by_master: fakeVaultKeys().wrapped_by_master };
+    expect((await call('POST', '/api/vault/keys/rewrap', { auth_value: fakeAuthValue(), keys: { ...first, ...password } })).statusCode).toBe(409);
+    expect((await call('POST', '/api/vault/keys/rewrap', { auth_value: fakeAuthValue(), keys: { ...kit, ...password } })).statusCode).toBe(200);
+    expect((await call('POST', '/api/vault/keys/rewrap', { keys: { ...kit, wrapped_by_recovery: fakeVaultKeys().wrapped_by_recovery } })).statusCode).toBe(409);
+    expect((await call('GET', '/api/vault/keys')).json()).toMatchObject({ ...password, wrapped_by_recovery: kit.wrapped_by_recovery });
   });
 
   it('rewrap is refused for an account with no vault, and bad keys', async () => {

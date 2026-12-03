@@ -109,8 +109,8 @@ function stillGood(kept: Kept, source: Source): TranslationBundle | null {
 
 const sourceOf = async (userId: string, document: Document, language: SupportedLanguage, store: Store = getStore()): Promise<Source> => {
   const [fields, measurements, doctors] = await Promise.all([
-    store.fields.listForDocument(userId, document.id),
-    store.measurements.listForDocument(userId, document.id),
+    store.fields.listShown(userId, document.id),
+    store.measurements.listShown(userId, document.id),
     store.doctors.forDocument(userId, document.id),
   ]);
   const blank = (text: string | null | undefined) => (text ?? '').trim() === '';
@@ -381,6 +381,16 @@ const newSalt = (): string => {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
+const only = (value: object, keys: string[]) => Object.keys(value).every(k => keys.includes(k));
+/**
+ * Whether a kept call could have been made by this page: the prompt is rebuilt from what the reader sent, so anything in it beyond the document's own texts
+ * (another key of the piece, words in place of a language's name) would be an instruction of theirs to the model (SECURITY.md S-93).
+ */
+const asSpineAsks = (call: KeptCall): boolean =>
+  (call.from === null || (Object.values(LANGUAGE_NAMES) as string[]).includes(call.from) || cleanLanguageCode(call.from) === call.from)
+  && only(call.piece, ['title', 'summary', 'notes', 'fields', 'measurements', 'doctors'])
+  && call.piece.fields.every(f => only(f, ['id', 'label', 'value'])) && call.piece.measurements.every(m => only(m, ['id', 'name'])) && call.piece.doctors.every(d => only(d, ['id', 'specialty']));
+
 /** Whether every text of a piece is the same text, under the same id, in this copy of the document: then a translation of it is one of this. */
 function sameTexts(piece: TranslationBundle, own: TranslationBundle): boolean {
   const is = <T extends { id: string }>(list: T[], id: string) => list.find(item => item.id === id);
@@ -408,7 +418,7 @@ export async function adoptKeptCalls(userId: string, documentId: string, languag
   let taken: TranslationBundle | null = null;
   let count = 0;
   for (const call of calls) {
-    if (call.document !== documentId || call.language !== language || call.target !== LANGUAGE_NAMES[language] || !call.piece || !sameTexts(call.piece, source.bundle)) continue;
+    if (call.document !== documentId || call.language !== language || call.target !== LANGUAGE_NAMES[language] || !call.piece || !asSpineAsks(call) || !sameTexts(call.piece, source.bundle)) continue;
     const task = (call.receipt as { task?: unknown } | null)?.task;
     if (!(RECEIPT_TASKS as readonly unknown[]).includes(task)) continue;
     const request = requestOf(task as string, model, [{ type: 'human', content: buildTranslationPrompt(call.piece, call.target, call.from) }]);

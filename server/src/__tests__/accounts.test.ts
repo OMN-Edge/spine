@@ -7,6 +7,7 @@ import { hashUserToken } from '../identity/index.js';
 import { issueUserToken } from '../identity/index.js';
 import { verifyPassword } from '../identity/index.js';
 import { v4 as uuidv4 } from 'uuid';
+import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 
 /**
  * SECURITY.md M-6 and M-11: signup, address verification and recovery.
@@ -136,8 +137,10 @@ describe('an unverified account', () => {
     await register();
     const res = await post('/api/auth/login', { email: 'pending@example.com', password: NEW_PASSWORD, ...CONSENT });
 
-    expect(res.statusCode).toBe(403);
-    expect(res.json()).toMatchObject({ code: 'email_not_verified' });
+    // The same answer as a wrong password or an unknown address: signing up with an address and then signing in says nothing of whether it had an account (S-99).
+    const taken = await post('/api/auth/login', { email: OWNER_EMAIL, password: 'not-the-password-at-all' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual(taken.json());
 
     const cookie = res.cookies.map(c => `${c.name}=${c.value}`).join('; ');
     expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } })).statusCode).toBe(401);
@@ -228,6 +231,43 @@ describe('POST /api/auth/verify', () => {
   });
 });
 
+describe('two sign-ups for one address (S-98)', () => {
+  const EMAIL = 'mine@example.com';
+  const signUp = (authValue: string, keys = fakeVaultKeys()) => post('/api/auth/register', { email: EMAIL, auth_value: authValue, keys, ...CONSENT });
+  const signIn = async (authValue: string) => (await post('/api/auth/login', { email: EMAIL, password: authValue })).statusCode;
+  const salt = async () => (await getAccountsStore().vault.getKeys((await getAccountsStore().users.findByEmail(EMAIL))!.id))?.kdf_salt;
+
+  it('gives the account to the sign-up whose link was used, whichever came first, and the other’s link then does nothing', async () => {
+    for (const used of [0, 1]) {
+      await getAccountsStore().users.findByEmail(EMAIL).then(u => u && getAccountsStore().users.delete(u.id));
+      sent.length = 0;
+      const people = [0, 1].map(() => ({ authValue: fakeAuthValue(), keys: fakeVaultKeys() }));
+      for (const [n, p] of people.entries()) { expect((await signUp(p.authValue, p.keys)).json()).toMatchObject({ code: 'sent' }); await mailArrives(n + 1); }
+
+      expect((await post('/api/auth/verify', { token: tokenIn(sent[used]) })).statusCode).toBe(200);
+      expect((await post('/api/auth/verify', { token: tokenIn(sent[1 - used]) })).statusCode).toBe(400);
+      expect(await signIn(people[used].authValue)).toBe(200);
+      expect(await signIn(people[1 - used].authValue)).toBe(401);
+      expect(await salt()).toBe(people[used].keys.kdf_salt);
+    }
+  });
+
+  it('sends again the link of the sign-up that asks, and leaves the other’s as it was', async () => {
+    const other = fakeAuthValue();
+    const mine = { authValue: fakeAuthValue(), keys: fakeVaultKeys() };
+    await signUp(other);
+    await mailArrives(1);
+    await signUp(mine.authValue, mine.keys);
+    await mailArrives(2);
+    await post('/api/auth/resend-verification', { email: EMAIL, salt: mine.keys.kdf_salt });
+    await mailArrives(3);
+    expect((await post('/api/auth/verify', { token: tokenIn(sent[1]) })).statusCode).toBe(400);
+    expect((await post('/api/auth/verify', { token: tokenIn(sent[2]) })).statusCode).toBe(200);
+    expect(await signIn(mine.authValue)).toBe(200);
+    expect(await signIn(other)).toBe(401);
+  });
+});
+
 describe('POST /api/auth/resend-verification', () => {
   it('sends a new link to an unverified account and kills the old one', async () => {
     await post('/api/auth/register', { email: 'again@example.com', password: NEW_PASSWORD, ...CONSENT });
@@ -258,6 +298,16 @@ describe('POST /api/auth/resend-verification', () => {
     await mailArrives(1); // only the unverified one
     await new Promise(r => setTimeout(r, 50));
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('an address that is not text (S-100)', () => {
+  it('is no address, so it is not a way past the limit on mail to one', async () => {
+    await createTestUser('waiting@example.com', { verified: false });
+    await post('/api/auth/forgot', { email: [OWNER_EMAIL] });
+    await post('/api/auth/resend-verification', { email: ['waiting@example.com'] });
+    await new Promise(r => setTimeout(r, 50));
+    expect(sent).toEqual([]);
   });
 });
 

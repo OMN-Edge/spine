@@ -67,6 +67,10 @@ export function usageRepository(q: Query): UsageRepository {
       await q('DELETE FROM work_claims WHERE user_id = $1 AND until < $2', [id, new Date(Date.parse(now) - 24 * 3600e3).toISOString()]);
     },
 
+    async leaveAlert(userId, key, value, at) { await q('INSERT INTO relay_alerts (user_id, key, value, at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [owner(userId), key, value, at]); },
+    async waitingAlerts() { return many<{ user_id: string; key: string; value: string }>(q, 'SELECT user_id, key, value FROM relay_alerts ORDER BY at'); },
+    async forgetAlert(userId, key) { await q('DELETE FROM relay_alerts WHERE user_id = $1 AND key = $2', [owner(userId), key]); },
+
     async see(userId, key, at) {
       const id = owner(userId);
       const fresh = (await changed(q, 'INSERT INTO ai_seen (user_id, key, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, key, at])) === 1;

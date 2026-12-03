@@ -49,6 +49,17 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
 
    Or from any machine with Docker, to any registry: `./scripts/publish-images.sh $REGION-docker.pkg.dev/$PROJECT_ID/spine $TAG` (`PLATFORMS=linux/amd64,linux/arm64` adds the Pi's architecture). Cloud Run runs `linux/amd64`, so an image built on an Apple-silicon machine without `--platform` will not start there.
 
+   **If you do not build in Cloud Build,** take its roles away from the default build accounts. `storage.objectViewer` and `cloudbuild.builds.builder` hold for the whole project, so they let any build read, and the second also delete, what is in the bucket of sealed bytes (step 4). A role an account does not have is answered with an error that can be ignored.
+
+   ```bash
+   NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+   for account in $NUMBER@cloudbuild.gserviceaccount.com $NUMBER-compute@developer.gserviceaccount.com; do
+     for role in roles/storage.objectViewer roles/cloudbuild.builds.builder; do
+       gcloud projects remove-iam-policy-binding $PROJECT_ID --member=serviceAccount:$account --role=$role
+     done
+   done
+   ```
+
    A tagged release also publishes both images, signed, to `ghcr.io` ([verify-build.md](verify-build.md#official-images)); Cloud Run cannot pull from there directly, so use an Artifact Registry remote repository for `ghcr.io`, or the copy this step makes.
 
 3. **The database.** Postgres, in a high-availability configuration with automated backups and point-in-time recovery (the backup of the rows: `backup.ts` makes none for Postgres), in the same region. Spine's own tables are made on the first start and added to by later ones.
@@ -63,14 +74,16 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
 
    Keep that password for the next step and nowhere else; it is hex so that it can stand in an address as it is. **Connections:** every instance holds up to `SPINE_DATABASE_POOL` (the files set 4 for the server and 3 for the relay) and Cloud Run adds instances as load rises, so the instance count times the pool, with the relay's and the job's, must stay under what the database allows (`SHOW max_connections`, and keep a fifth free for you). The files' `maxScale: 40` at those pools is about 280. To go higher, put Cloud SQL's managed connection pooling, or PgBouncer, between them and the database, and raise `maxScale` with it.
 
+   **A backup you make by hand must be deleted within seven days.** Unlike the automated ones it never expires, and the privacy notice promises that a deleted account is gone from the backups within days. `gcloud sql backups list --instance=$INSTANCE --filter="type=ON_DEMAND"` lists them; `gcloud sql backups delete ID --instance=$INSTANCE` deletes one.
+
 4. **The bucket for the sealed bytes,** as in [deployment-gcp.md](deployment-gcp.md#where-the-sealed-bytes-go-cloud-run-and-other-hosts-with-no-disk): an EU location, uniform bucket-level access, public access prevented, soft delete at seven days (that is its backup) and versioning off.
 
    ```bash
    gcloud storage buckets create gs://$BUCKET --location=eu --uniform-bucket-level-access --public-access-prevention
-   gcloud storage buckets update gs://$BUCKET --versioning
+   gcloud storage buckets update gs://$BUCKET --no-versioning --soft-delete-duration=7d
    ```
 
-5. **Two service accounts, with nothing in common.** The app's may use the bucket, the database and its secrets; the relay's may call Vertex, the database and its secrets, and cannot touch the bucket. That is the separation **M-35** describes, which a machine with one identity cannot have (**S-65**).
+5. **Two service accounts.** The app's may use the bucket, the database and its secrets; the relay's may call Vertex, the database and its secrets, and cannot touch the bucket. That is the separation **M-35** describes, which a machine with one identity cannot have (**S-65**). The database keeps them apart too: the relay signs in to it with a login of its own (the next step), which reads which plan an account has and counts what is used, and can read nothing of how people sign in and change no account (**S-143**).
 
    ```bash
    for sa in spine-app spine-relay; do gcloud iam service-accounts create $sa; done
@@ -89,16 +102,20 @@ A Google Cloud project with billing, `gcloud` signed in, and a domain whose reco
    mk spine-session-secret "$(openssl rand -base64 48)"
    mk spine-relay-secret "$(openssl rand -base64 48)"
    mk spine-database-url "postgres://spine:PASSWORD@/spine?host=/cloudsql/$PROJECT_ID:$REGION:$INSTANCE"
+   RELAY_DB=$(openssl rand -hex 24)
+   mk spine-relay-database-url "postgres://spine_relay:$RELAY_DB@/spine?host=/cloudsql/$PROJECT_ID:$REGION:$INSTANCE"
    mk spine-brevo-key "..."                       # the mail provider's API key
    gcloud secrets create spine-fair-use --data-file=fair-use.json   # the hidden ceilings (docs/billing.md); an empty {} to use the built-in ones. An administrator can change any of them later on the admin page (/admin), which needs no new version of this secret
    for s in spine-session-secret spine-database-url spine-brevo-key spine-fair-use; do
      gcloud secrets add-iam-policy-binding $s --member=serviceAccount:$APP --role=roles/secretmanager.secretAccessor
    done
-   for s in spine-relay-secret spine-database-url; do
+   for s in spine-relay-secret spine-relay-database-url; do
      gcloud secrets add-iam-policy-binding $s --member=serviceAccount:$RELAY --role=roles/secretmanager.secretAccessor
    done
    gcloud secrets add-iam-policy-binding spine-relay-secret --member=serviceAccount:$APP --role=roles/secretmanager.secretAccessor
    ```
+
+   The relay's login is made in the database once, with the password just put in its secret, from a checkout whose settings name the database through the Cloud SQL Auth Proxy (as for the operator's commands, at the end of step 10): `printf %s "$RELAY_DB" | npm run cli -w spine-server -- relay-login`. Do not make it with `gcloud sql users create`, which gives a login the rights to make others. What it may do is given again each time the server starts (`core/src/store/postgres/relay-role.ts`), so deploy the app before the relay. Running the command again with another password changes it.
 
    The relay's key for the receipts of translations (SECURITY.md **M-56**), so a translation a share's reader caused is kept: its private half is a secret of the relay's, its public half a plain setting of the app's. Make the pair with `npm run cli -w spine-server -- receipt-key` on any machine, then uncomment the two lines that name them in `relay.service.yaml` and `app.service.yaml`:
 

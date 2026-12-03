@@ -20,7 +20,7 @@ import { bubbleHidden, STEPPED_ASIDE, useBubble, useTuckedWhileReading } from '.
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
-import { stopRecordsAccess } from './support/stop-access';
+import { allowRecordsAccess, stopRecordsAccess } from './support/stop-access';
 import { RecordsCards, SupportRow, SupportThread, WriteToPerson } from './support/SupportViews';
 import { sealForAnswerer } from '../crypto/support';
 
@@ -378,7 +378,6 @@ export default function ChatPanel() {
             initial={[...turns].reverse().find(x => x.role === 'user' && !x.help && !x.attachment && !x.notice)?.content ?? ''}
             context={supportContext(pageName(chat.page, location.pathname), lang, turns.flatMap(x => (x.help && x.role !== 'user' ? [x.help.topic] : [])))}
             contact={contact}
-            code={support.code}
             onAcceptKey={support.acceptKey}
             onSend={async text => { const id = await support.write(text, supportContext(pageName(chat.page, location.pathname), lang, turns.flatMap(x => (x.help && x.role !== 'user' ? [x.help.topic] : [])))); setSupportId(id); setView('support'); void support.loadHours(); }}
           />
@@ -389,12 +388,15 @@ export default function ChatPanel() {
           return r ? (
             <SupportThread r={r} code={support.code} hours={support.hours} onReply={text => support.answer(r, 'text', { text })}>
               <RecordsCards r={r}
-                onAllow={async ({ by, name, person }) => {
+                onAllow={async ({ by, name, person, ask }) => {
                   // A share of the open person's records with their pages, for a day, sealed to the one who asked (T-174): made here, the key boxed to them.
-                  const made = await api.share.create({ label: t('Spine support: {name}', { name: name ?? 'Spine' }), scope: 'all', expires_hours: 24, include_scans: true, allow_chat: true, require_approval: false, ...(person ? { overview: { by: person } as never } : {}) });
-                  const key = made.url.split('#')[1] ?? '';
-                  await support.answer(r, 'records_grant', { link: made.id, key_boxed: await sealForAnswerer(key, by), until: made.expires_at });
-                  await api.support.access(r.row.id, made.id, made.expires_at, name);
+                  await allowRecordsAccess({
+                    share: () => api.share.create({ label: t('Spine support: {name}', { name: name ?? 'Spine' }), scope: 'all', expires_hours: 24, include_scans: true, allow_chat: true, require_approval: false, ...(person ? { overview: { by: person } as never } : {}) }),
+                    record: made => api.support.access(r.row.id, made.id, made.expires_at, name, ask),
+                    grant: async made => support.answer(r, 'records_grant', { link: made.id, key_boxed: await sealForAnswerer(made.url.split('#')[1] ?? '', by), until: made.expires_at }),
+                    endAccess: () => api.support.endAccess(r.row.id),
+                    revoke: link => api.share.revoke(link),
+                  });
                   await support.refresh();
                 }}
                 onNo={() => support.answer(r, 'records_stop', { declined: true })}

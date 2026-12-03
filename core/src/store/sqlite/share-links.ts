@@ -255,8 +255,13 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
       return r?.key ?? null;
     },
 
-    async setKey(userId, linkId, key) {
-      db.prepare('INSERT INTO share_link_keys (share_link_id, user_id, key) VALUES (?, ?, ?) ON CONFLICT(share_link_id) DO UPDATE SET key = excluded.key WHERE user_id = excluded.user_id').run(linkId, owner(userId), key);
+    async setKey(userId, linkId, key, madeUnder = null) {
+      db.prepare('INSERT INTO share_link_keys (share_link_id, user_id, key, made_under) VALUES (?, ?, ?, ?) ON CONFLICT(share_link_id) DO UPDATE SET key = excluded.key, made_under = excluded.made_under WHERE user_id = excluded.user_id').run(linkId, owner(userId), key, madeUnder);
+    },
+
+    async keyMadeUnder(userId, linkId) {
+      const r = db.prepare('SELECT made_under FROM share_link_keys WHERE share_link_id = ? AND user_id = ?').get(linkId, owner(userId)) as { made_under: string | null } | undefined;
+      return r?.made_under ?? null;
     },
 
     async copyDigest(userId, linkId) {

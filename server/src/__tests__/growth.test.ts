@@ -112,6 +112,11 @@ describe('leaving with a subscription', () => {
     expect(refused.json().code).toBe('subscription_active');
     expect(await getAccountsStore().users.findById(user.id)).not.toBeNull();
 
+    // A late payment is tried again after the grace has passed, when the plan gives nothing any more (S-133); the operator's command asks the same (S-137).
+    await getAccountsStore().billing.put({ ...(await getAccountsStore().billing.get(user.id))!, status: 'past_due', current_period_end: new Date(Date.now() - 10 * 86_400_000).toISOString() });
+    expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie }, payload: { confirm: user.email } })).json().code).toBe('subscription_active');
+    expect((await cli('delete-user', user.email, '--yes')).code).toBe(1);
+
     await getAccountsStore().billing.put({ ...(await getAccountsStore().billing.get(user.id))!, cancel_scheduled: true });
     expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie }, payload: { confirm: user.email } })).statusCode).toBe(200);
     await app.close();

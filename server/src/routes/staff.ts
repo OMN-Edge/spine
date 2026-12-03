@@ -6,6 +6,7 @@ import { meterKey } from 'spine-core/billing/plans.js';
 import { logger } from 'spine-core/logger.js';
 import { mailAfter, secondFactorMethod } from '../identity/index.js';
 import { jobsMail } from '../staff/mail.js';
+import { endAccessWithoutJob } from '../staff/records-access.js';
 import { holdsAJob, needs, needsOneOf, requestJobs, type Doors } from '../staff/jobs.js';
 import { standingOf } from '../plans/seat.js';
 import { pageInfo, pagingOf } from './paging.js';
@@ -64,6 +65,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
     await s.staff.put(userId, jobs, req.userId, at);
     // Support taken away: the server stops giving them the key at once (a browser that opened it has held it: section 3 of the design).
     if (before?.support && !jobs.support) await s.staff.removeHolder(userId);
+    await endAccessWithoutJob(admins());
     await s.staff.log({ at, actor_id: req.userId, subject_id: userId, kind, detail: JSON.stringify(jobs) });
   };
 
@@ -88,6 +90,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
     if (none(jobs)) {
       await store().staff.remove(user.id);
       await store().staff.removeHolder(user.id);
+      await endAccessWithoutJob(admins());
       await store().staff.log({ at: new Date().toISOString(), actor_id: req.userId, subject_id: user.id, kind: 'job_taken', detail: null });
     } else {
       if ((doors.secondStep ?? true) && !(await secondFactorMethod(user))) return reply.status(409).send({ error: 'a job is given only to an account with two-step sign-in on', code: 'needs_second_factor' });
@@ -138,8 +141,9 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
 
   // One account, found by its address or name: support's and billing's. A search names at most twenty, and is limited by the minute.
   const accountDoor = needsOneOf(doors, [['support', 'look'], ['billing', 'look']]);
-  app.get<{ Querystring: { q?: string } }>('/api/admin/accounts/find', { preHandler: [requireAuth, accountDoor], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const q = (req.query.q ?? '').trim().toLowerCase();
+  // A POST, so the name or the address looked for is in no request log (S-140).
+  app.post<{ Body: { q?: unknown } }>('/api/admin/accounts/find', { preHandler: [requireAuth, accountDoor], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const q = typeof req.body?.q === 'string' ? req.body.q.trim().toLowerCase() : '';
     if (q.length < 3 || q.length > 200) return reply.status(400).send({ error: 'three letters of an address or a name, at least' });
     const s = store();
     const found: Array<{ id: string; email: string; name: string | null }> = [];

@@ -99,8 +99,8 @@ export default function ShareLinkDetail() {
     if (!all) void api.documents.listAll().then(setAll).catch(() => setAll([]));
   };
   const revoke = async () => {
-    setBusy(true);
-    try { await api.share.revoke(id); await load(); announceChange(); } finally { setBusy(false); }
+    setBusy(true); setError('');
+    try { await api.share.revoke(id); await load(); announceChange(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not save')); } finally { setBusy(false); }
   };
 
   const fieldName = (f: string) => ({ label: t('Name'), expires_at: t('Expires'), include_scans: t('Scans'), require_approval: t('Approval'), allow_chat: t('Recipient questions'), language: t('Language'), scope: t('What it shares') } as Record<string, string>)[f] ?? f;

@@ -174,3 +174,39 @@ describe('what the revocation lists inside a signature say', () => {
     expect(signer.revocation).toBeUndefined();
   });
 });
+
+/** The signed file with a later revision after it (an ordinary PDF incremental update) that gives its page other words. Nothing signed is touched. */
+function rewritten(signed: Uint8Array, words: string): Uint8Array {
+  const latin = new TextDecoder('latin1').decode(signed);
+  const prev = Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(latin)![1]);
+  const content = `BT /F1 12 Tf 10 100 Td (${words}) Tj ET`;
+  const objs: Array<[number, string]> = [
+    [3, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 7 0 R /Resources << /Font << /F1 8 0 R >> >> >>'],
+    [7, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`],
+    [8, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'],
+  ];
+  let out = '\n'; const at = new Map<number, number>();
+  for (const [n, body] of objs) { at.set(n, signed.length + out.length); out += `${n} 0 obj\n${body}\nendobj\n`; }
+  const xref = signed.length + out.length;
+  const line = (n: number) => `${String(at.get(n)).padStart(10, '0')} 00000 n \n`;
+  out += `xref\n3 1\n${line(3)}7 2\n${line(7)}${line(8)}trailer\n<< /Size 9 /Root 1 0 R /Prev ${prev} >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Uint8Array(Buffer.concat([Buffer.from(signed), Buffer.from(out, 'latin1')]));
+}
+
+describe('a file added to after it was signed (SECURITY.md S-129)', () => {
+  it('keeps the name but does not verify it: the words shown may not be those that were signed', async () => {
+    const signed = load('signed-chain-good.pdf');
+    const root = load('chain-root.der');
+    expect(await readSigners(signed, [root])).toMatchObject([{ name: 'Ana Exemplu', verified: true }]);
+    expect(await readSigners(rewritten(signed, 'Other words'), [root])).toMatchObject([{ name: 'Ana Exemplu', verified: false }]);
+  });
+
+  it('still verifies after an empty line at the end, which shows nothing', async () => {
+    const signed = load('signed-chain-good.pdf');
+    expect(await readSigners(Uint8Array.from([...signed, 0x0d, 0x0a]), [load('chain-root.der')])).toMatchObject([{ verified: true }]);
+  });
+
+  it('verifies the last of two people who signed one after the other, whose signature covers the whole file', async () => {
+    expect(await readSigners(load('signed-twice.pdf'), [load('chain-root-twice.der')])).toMatchObject([{ name: 'Ana Prima', verified: false }, { name: 'Dan Secund', verified: true }]);
+  });
+});

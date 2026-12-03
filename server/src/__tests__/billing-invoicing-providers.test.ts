@@ -118,12 +118,12 @@ describe.each([
     expect((await ask(other.cookie)).statusCode).toBe(404);
     const link = (await ask(buyer.cookie)).json().url as string;
     expect(link).toMatch(/\/api\/billing\/invoice-pdf\/cs_b\?t=/);
-    const pdf = await app.inject({ method: 'GET', url: link.replace(/^https:\/\/spine\.test/, '') });
+    const pdf = await app.inject({ method: 'GET', url: link.replace(/^https:\/\/spine\.test/, ''), headers: { cookie: buyer.cookie } });
     expect(pdf.statusCode).toBe(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
     // Not for another document.
-    expect((await app.inject({ method: 'GET', url: link.replace('cs_b', 'cs_other').replace(/^https:\/\/spine\.test/, '') })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: link.replace('cs_b', 'cs_other').replace(/^https:\/\/spine\.test/, ''), headers: { cookie: buyer.cookie } })).statusCode).toBe(404);
   });
 
   it('tells nobody when the mail is off, and makes the invoice all the same', async () => {

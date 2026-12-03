@@ -13,6 +13,8 @@ export interface ParseInput {
   /** The original file, for parsers that read it directly. */
   filePath: string;
   pages: ParserPage[];
+  /** Told when the file itself has been read on the device, before any page is given to OCR or a model. */
+  opened?: () => void;
 }
 
 /**

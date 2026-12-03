@@ -13,7 +13,8 @@ const NOT_BROWSER_PREFIXES = ['/api/mail/unsubscribe/'];
 
 export async function sameOriginOnly(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (SAFE.has(req.method)) return;
-  const path = req.url.split('?', 1)[0];
+  // The route the request reached, not the address as it was written: the router reads `%61pi` as `api` (S-101). A request that reached none changes nothing.
+  const path = req.routeOptions.url ?? '';
   if (!path.startsWith('/api/') || NOT_BROWSER_CALLS.has(path) || NOT_BROWSER_PREFIXES.some(p => path.startsWith(p))) return;
   const site = req.headers['sec-fetch-site'];
   if (typeof site === 'string') {

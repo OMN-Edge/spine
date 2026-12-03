@@ -1,4 +1,5 @@
-import { deriveFromPassword, type KdfParams } from './keys.js';
+import { deriveFromPassword, unlockWithMaster, type KdfParams, type VaultKeyPayload } from './keys.js';
+import { checkKdfAnswer, KdfRefusedError, rememberKdf, rememberVault } from './kdf-trust.js';
 import { VaultSession, fetchKdf, fetchKeys, type KeysResponse, type PasskeyUnlock } from './vault-client.js';
 import { sodium } from './sodium.js';
 import { OpenError } from './seal.js';
@@ -12,6 +13,10 @@ import { classifyOpenFailure, type OpenFailure } from '../core/open-failure';
 let email = '';
 let pendingMaster: Uint8Array | null = null;
 let session: VaultSession | null = null;
+/** The password this page signed in with as typed, for an account with no vault yet: the one password that may be sent as typed again, since the server has it. */
+let typed: string | null = null;
+/** The sign-in value of the password just typed to open the records: it stands for typing it again in what opening them has to finish (S-109). Used once. */
+let proven: string | null = null;
 /** Why the core did not open after the sign-in handed it the key, when it was not the key (`open-failure.ts`); the unlock screen says it. */
 let failure: OpenFailure | null = null;
 /**
@@ -47,6 +52,9 @@ export const vaultState = {
     pendingMaster = masterKey;
   },
   session: () => session,
+  takeProven(): string | null { const value = proven; proven = null; return value; },
+  /** Called when a sign-in was accepted: the password, if it was sent as typed (an account with no vault yet), else null. */
+  signedInAsTyped(password: string | null) { typed = password; },
 
   /**
    * Hands the master key a sign-in left to the core, which opens the vault in its own worker and loads the records. The page keeps its
@@ -110,7 +118,7 @@ export const vaultState = {
     const kdf = (await ahead?.kdf) ?? (await fetchKdf(email));
     if (!kdf.vault) throw new Error('this account has no vault yet');
     const t1 = performance.now();
-    const { masterKey } = await deriveKey(password, kdf.salt, kdf.params);
+    const { masterKey, authValue } = await deriveKey(password, kdf.salt, kdf.params);
     const t2 = performance.now();
     // Always opened from the key just made: that is what proves the password, even when a session is already held.
     const forDevice = masterKey.slice();
@@ -127,6 +135,8 @@ export const vaultState = {
     const t3 = performance.now();
     await session?.close();
     session = opened;
+    proven = authValue;
+    rememberKdf(email, kdf);
     if (!device.isOpen()) await device.unlock(forDevice, keys, rememberedProfile(email));
     // Where the time went, for whoever is finding out why opening is slow: milliseconds, never a key or a record.
     console.debug('[unlock]', { prefetched: !!ahead, kdfMs: Math.round(t1 - t0), deriveMs: Math.round(t2 - t1), keysMs: Math.round(t3 - t2), openMs: Math.round(performance.now() - t3), totalMs: Math.round(performance.now() - t0) });
@@ -138,6 +148,8 @@ export const vaultState = {
     const opened = await VaultSession.openWithPasskey({ ...unlock, prf: unlock.prf.slice() });
     await session?.close();
     session = opened;
+    rememberVault(email);
+    prefetched = null; // fetched for a password that was not typed; by the time one is, they may be old (S-108)
     if (!device.isOpen()) await device.unlockWithPasskey({ credentialId: unlock.credentialId, wrapped: unlock.wrapped, prf: unlock.prf.slice() }, rememberedProfile(email));
     return session;
   },
@@ -145,6 +157,8 @@ export const vaultState = {
   adopt(next: VaultSession) {
     session = next;
     pendingMaster = null;
+    typed = null;
+    prefetched = null;
   },
 
   /** Throws `UnsavedChangesError` if changes are not in the vault yet, and then nothing is lost or closed; `force` is the person's choice. */
@@ -156,17 +170,36 @@ export const vaultState = {
     pendingMaster = null;
     retryMaster = null;
     failure = null;
+    typed = null;
+    proven = null;
   },
 };
 
 /**
- * What to send as the password: the value derived from it for an account with a vault, the password itself for one without (until it
- * makes one). The server compares it to what it holds and learns nothing else.
+ * What to send when the password is asked for again: the value derived from it, never the password (SECURITY.md S-103). With the records open, how it is
+ * derived is not the server's word: the keys that go with it must open with what was derived, or nothing is sent. The address is not the person's word here
+ * (after a reload the server names it), so an answer that the account has no vault is believed only for the password this page already signed in with as typed.
  */
 export async function credentialFor(password: string): Promise<string> {
+  if (session) {
+    const held = await provenBy(password, session.keys);
+    // The password may have been changed in another tab since these keys were fetched.
+    const value = held ?? (await provenBy(password, await fetchKeys()));
+    if (!value) throw new Error('That is not your password.');
+    return value;
+  }
   const kdf = await fetchKdf(email);
-  if (!kdf.vault) return password;
-  return (await deriveKey(password, kdf.salt, kdf.params)).authValue;
+  if (kdf.vault) return (await deriveKey(password, kdf.salt, kdf.params)).authValue;
+  if (typed === null) throw new KdfRefusedError('it says this account has no vault, and this page did not sign in to it that way');
+  if (typed !== password) throw new Error('That is not your password.');
+  return password;
+}
+
+/** The sign-in value, if the key made with it opens these keys; null for another password, or keys that are not this account's. */
+async function provenBy(password: string, keys: VaultKeyPayload): Promise<string | null> {
+  checkKdfAnswer('', { vault: true, salt: keys.kdf_salt, params: keys.kdf_params });
+  const { masterKey, authValue } = await deriveKey(password, keys.kdf_salt, keys.kdf_params);
+  try { await unlockWithMaster(masterKey, keys); return authValue; } catch (err) { if (err instanceof OpenError) return null; throw err; }
 }
 
 export { OpenError };

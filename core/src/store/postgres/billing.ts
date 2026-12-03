@@ -19,10 +19,11 @@ const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
 });
 
 const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor'];
-const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note';
+const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note, subscription_id';
 const asWithdrawal = (r: Record<string, unknown>): WithdrawalRecord => ({
   id: r.id as string, user_id: r.user_id as string, state: r.state as WithdrawalRecord['state'], requested_at: r.requested_at as string, decided_at: (r.decided_at as string | null) ?? null,
   refunded_minor: r.refunded_minor === null || r.refunded_minor === undefined ? null : Number(r.refunded_minor), note: (r.note as string | null) ?? null,
+  subscription_id: (r.subscription_id as string | null) ?? null,
 });
 const EFACTURA_FIELDS = ['xml', 'input', 'anaf_index', 'anaf_state', 'anaf_message', 'signed'];
 const EFACTURA_COLUMNS = 'draft_id, kind, series, number, issue_date, reverses, xml, input, anaf_index, anaf_state, anaf_message, signed, created_at, updated_at';
@@ -71,8 +72,8 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
     async setCustomer(userId, customerId, at) {
       await q('INSERT INTO billing_customers (user_id, customer_id, updated_at) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET customer_id = excluded.customer_id, updated_at = excluded.updated_at', [userId, customerId, at]);
     },
-    async requestWithdrawal(id, userId, at) {
-      return (await changed(q, `INSERT INTO withdrawal_requests (id, user_id, state, requested_at) VALUES ($1, $2, 'requested', $3) ON CONFLICT DO NOTHING`, [id, userId, at])) === 1;
+    async requestWithdrawal(id, userId, at, subscriptionId = null) {
+      return (await changed(q, `INSERT INTO withdrawal_requests (id, user_id, state, requested_at, subscription_id) VALUES ($1, $2, 'requested', $3, $4) ON CONFLICT DO NOTHING`, [id, userId, at, subscriptionId])) === 1;
     },
     async withdrawals(state, limit, offset = 0) {
       const rows = state === null
@@ -123,6 +124,12 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
       const known = Object.entries(patch).filter(([k]) => INVOICE_FIELDS.includes(k));
       if (known.length === 0) return;
       await q(`UPDATE invoice_queue SET ${known.map(([k], i) => `${k} = $${i + 1}`).join(', ')}, updated_at = $${known.length + 1} WHERE ref = $${known.length + 2}`, [...known.map(([, v]) => v), at, ref]);
+    },
+    async claimInvoice(ref, seen, until, at) {
+      return (await changed(q, `UPDATE invoice_queue SET next_attempt_at = $1, updated_at = $2 WHERE ref = $3 AND next_attempt_at = $4 AND state IN ('pending', 'issued')`, [until, at, ref, seen])) === 1;
+    },
+    async partsReversed(ref) {
+      return Number((await one<{ n: number }>(q, 'SELECT COALESCE(SUM(refund_minor), 0) AS n FROM invoice_queue WHERE substr(ref, 1, length($1::text)) = $1::text', [`storno:${ref}:`]))!.n);
     },
     async efacturaTokens() {
       const r = await one<EfacturaTokens>(q, 'SELECT sealed, access_expires_at, refresh_expires_at, authorised_at, updated_at FROM efactura_auth WHERE id = 1');

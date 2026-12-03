@@ -76,7 +76,13 @@ describe('the Postgres store', () => {
     expect(await store.vault.put('a', { id: 'o', profileId: 'p', kind: 'blob', size: 10, wrappedKey: 'k', baseSeq: 0 }, NOW, 100)).toBe('conflict');
     expect(await store.vault.put('a', { id: 'big', profileId: 'p', kind: 'blob', size: 95, wrappedKey: 'k', baseSeq: 0 }, NOW, 100)).toBe('quota');
     expect(await store.vault.usage('a')).toEqual({ objects: 1, bytes: 10 });
-    expect(await store.vault.remove('a', 'o', 1, LATER)).toEqual({ seq: 2 });
+    // A write over it whose bytes could not be stored is undone, under a new number (S-104).
+    const before = (await store.vault.get('a', 'o'))!;
+    expect(await store.vault.put('a', { id: 'o', profileId: 'p', kind: 'blob', size: 20, wrappedKey: 'k2', baseSeq: 1 }, NOW, 100)).toEqual({ seq: 2 });
+    expect(await store.vault.restore('a', before, 1, LATER)).toBe(false);
+    expect(await store.vault.restore('a', before, 2, LATER)).toBe(true);
+    expect(await store.vault.get('a', 'o')).toMatchObject({ seq: 3, size: 10, wrapped_key: 'k', deleted: false });
+    expect(await store.vault.remove('a', 'o', 3, LATER)).toEqual({ seq: 4 });
     expect((await store.vault.list('a', 0)).map(o => [o.id, o.deleted])).toEqual([['o', true]]);
     expect(await store.vault.erase('a')).toEqual(['o']);
     expect(await store.vault.getKeys('a')).toBeNull();

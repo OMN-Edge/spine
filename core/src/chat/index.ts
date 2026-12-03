@@ -186,7 +186,7 @@ async function askWithoutTools(userId: string, question: string, history: ChatTu
     }
     let text = headline(doc);
     if (budget > 0) {
-      const [card, results] = await Promise.all([cardOf(store, userId, doc), store.measurements.listForDocument(userId, doc.id)]);
+      const [card, results] = await Promise.all([cardOf(store, userId, doc), store.measurements.listShown(userId, doc.id)]);
       const notes = doc.user_notes?.replace(/\s+/g, ' ').trim();
       text = [
         card,

@@ -3,14 +3,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type AccountView, type DeskKeyView, type DeskRequestRow, type DeskThreadRequest, type StaffJobs, type SupportKind } from '../../api';
 import { inScreens, useI18n } from '../../i18n';
 import { useFormat } from '../../format';
-import { keyCode, makeSupportKey, openContext, openForAnswerer, openMessage, requestKeyForSupport, sealMessage, type SupportKeyPair } from '../../crypto/support';
-import { vaultState } from '../../crypto/vault-state';
+import { keyCode, keyText, makeSupportKey, openContext, openForAnswerer, openMessage, requestKeyForSupport, sealMessage, type SupportKeyPair } from '../../crypto/support';
 import { helpNames } from 'spine-core/help';
 import Markdown from '../Markdown';
-import { appFetch, reader } from '../../core/client';
+import { appFetch, reader, readingShare } from '../../core/client';
+import { sharePassCheck } from '../../core/share/keys';
 import VertebraMark from '../VertebraMark';
 import { AccountFacts, useAccountLines } from './AccountPage';
-import { openDeskKeys, PasswordPrompt, useUnlockedKeys } from './keys';
+import { offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
 import type { UnlockedKeys } from '../../crypto/keys';
 
 /**
@@ -37,12 +37,13 @@ export default function Desk({ jobs, email }: { jobs: StaffJobs; email: string |
   const { unlocked, unlock } = useUnlockedKeys(email);
   const [view, setView] = useState<DeskKeyView | null>(null);
   const [pairs, setPairs] = useState<Map<string, SupportKeyPair> | null>(null);
+  const [offered, setOffered] = useState<SupportKeyPair | null>(null);
   const [failed, setFailed] = useState(false);
   const loadKey = useCallback(async () => {
     try {
       const v = await api.desk.key();
       setView(v);
-      if (unlocked) setPairs(await openDeskKeys(v, unlocked));
+      if (unlocked) { setOffered(await offeredKey(v, unlocked)); setPairs(await openDeskKeys(v, unlocked)); }
     } catch { setFailed(true); }
   }, [unlocked]);
   useEffect(() => { void loadKey(); }, [loadKey]);
@@ -52,8 +53,8 @@ export default function Desk({ jobs, email }: { jobs: StaffJobs; email: string |
   if (!unlocked) return <PasswordPrompt unlock={unlock} text={t('Requests are sealed. Enter your password to read them.')} />;
   if (!view.current) return <NoKeyYet canMake={view.can_make} unlocked={unlocked} onMade={() => void loadKey()} />;
   if (!pairs) return <p className="text-sm text-gray-500">{t('Opening…')}</p>;
-  if (!pairs.has(view.current)) return <WaitingForKey ownPublicKey={view.own_public_key} />;
-  return <DeskOpen pairs={pairs} jobs={jobs} ownPublicKey={view.own_public_key} />;
+  if (!pairs.has(view.current)) return offered ? <TakeKey pair={offered} unlocked={unlocked} onTaken={() => void loadKey()} /> : <WaitingForKey unlocked={unlocked} />;
+  return <DeskOpen pairs={pairs} current={pairs.get(view.current)!} jobs={jobs} unlocked={unlocked} />;
 }
 
 function NoKeyYet({ canMake, unlocked, onMade }: { canMake: boolean; unlocked: UnlockedKeys; onMade: () => void }) {
@@ -81,10 +82,36 @@ function NoKeyYet({ canMake, unlocked, onMade }: { canMake: boolean; unlocked: U
   );
 }
 
-function WaitingForKey({ ownPublicKey }: { ownPublicKey: string | null }) {
-  const { t } = useI18n();
+/** The code of a key this device holds. The server's copy of it is never shown: a server that swapped one would have both sides read the same code (S-117, S-118). */
+function useKeyCode(publicKey: Uint8Array, what: 'support' | 'person'): string | null {
   const [code, setCode] = useState<string | null>(null);
-  useEffect(() => { if (ownPublicKey) void keyCode(ownPublicKey, 'person').then(setCode); }, [ownPublicKey]);
+  useEffect(() => { void keyText(publicKey).then(k => keyCode(k, what)).then(setCode); }, [publicKey, what]);
+  return code;
+}
+
+/** A support key came in a box: taken once its code is the one the administrator reads from their own desk. */
+function TakeKey({ pair, unlocked, onTaken }: { pair: SupportKeyPair; unlocked: UnlockedKeys; onTaken: () => void }) {
+  const { t } = useI18n();
+  const code = useKeyCode(pair.publicKey, 'support');
+  const [error, setError] = useState('');
+  const take = async () => {
+    setError('');
+    try { await takeKey(unlocked, pair); onTaken(); } catch { setError(t('Could not do it. Try again.')); }
+  };
+  return (
+    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
+      <h1 className="text-lg font-semibold text-gray-900">{t('Requests')}</h1>
+      <p className="mt-2 text-gray-800">{t('You were given the support key. Ask the administrator for its code, which their Requests page shows, and take the key only if it is this one:')}</p>
+      <p className="mt-3 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
+      {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
+      <button type="button" disabled={!code} onClick={() => void take()} className="mt-4 rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('The codes match')}</button>
+    </div>
+  );
+}
+
+function WaitingForKey({ unlocked }: { unlocked: UnlockedKeys }) {
+  const { t } = useI18n();
+  const code = useKeyCode(unlocked.publicKey, 'person');
   return (
     <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
       <h1 className="text-lg font-semibold text-gray-900">{t('Waiting for the support key')}</h1>
@@ -133,8 +160,9 @@ function useTranslateMode(userId: string | undefined): [TranslateMode, (m: Trans
   return [mode, set];
 }
 
-function DeskOpen({ pairs, jobs, ownPublicKey }: { pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; ownPublicKey: string | null }) {
+function DeskOpen({ pairs, current, jobs, unlocked }: { pairs: Map<string, SupportKeyPair>; current: SupportKeyPair; jobs: StaffJobs; unlocked: UnlockedKeys }) {
   const { t, lang } = useI18n();
+  const code = useKeyCode(current.publicKey, 'support');
   const reads = useReadLanguages(lang);
   const format = useFormat();
   const { userId } = useParams();
@@ -191,20 +219,21 @@ function DeskOpen({ pairs, jobs, ownPublicKey }: { pairs: Map<string, SupportKey
       <h2 className="mt-6 flex items-center gap-2 px-3 text-sm font-semibold text-gray-900">{t('Waiting for them')} <span className="rounded-full bg-gray-200 px-2 text-xs">{answered?.length ?? 0}</span></h2>
       <ul className="mt-2 space-y-1">{answered?.map(r => item(r, 'done'))}</ul>
       <Link to="/admin/support/accounts" className="mt-6 block px-3 text-sm font-medium text-brand-700 hover:underline">{t('Everyone')}</Link>
+      {code && <p className="mt-6 px-3 text-xs text-gray-600">{t('The support key’s code is {code}. Read it to anyone who asks for it.', { code })}</p>}
     </aside>
   );
 
   return (
     <div className="flex gap-6">
       {list}
-      {userId ? <Thread key={userId} userId={userId} pairs={pairs} jobs={jobs} ownPublicKey={ownPublicKey} onChanged={() => setTick(n => n + 1)} />
+      {userId ? <Thread key={userId} userId={userId} pairs={pairs} jobs={jobs} unlocked={unlocked} onChanged={() => setTick(n => n + 1)} />
         : <div className="hidden flex-1 items-center justify-center text-sm text-gray-500 lg:flex">{waiting && waiting.length > 0 ? t('Open the oldest request on the left.') : t('A request opens here when someone writes.')}</div>}
     </div>
   );
 }
 
 /** One person's whole conversation, oldest first, each request beginning with its day and ending with its closing line; the reply at the foot. */
-function Thread({ userId, pairs, jobs, ownPublicKey, onChanged }: { userId: string; pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; ownPublicKey: string | null; onChanged: () => void }) {
+function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; pairs: Map<string, SupportKeyPair>; jobs: StaffJobs; unlocked: UnlockedKeys; onChanged: () => void }) {
   const { t, lang } = useI18n();
   const accountLines = useAccountLines();
   const contextLines = useContextLines();
@@ -257,35 +286,36 @@ function Thread({ userId, pairs, jobs, ownPublicKey, onChanged }: { userId: stri
     try { await api.desk.close(current.row.id); setAsking(null); await load(); onChanged(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not close')); }
   };
   const askRecords = async () => {
-    if (!current?.key || !ownPublicKey) return;
+    if (!current?.key) return;
     try {
-      await api.desk.write(current.row.id, 'records_ask', await sealMessage(current.key, current.row.id, 'support', 'records_ask', { by: ownPublicKey, hours: 24 }));
+      await api.desk.write(current.row.id, 'records_ask', await sealMessage(current.key, current.row.id, 'support', 'records_ask', { by: await keyText(unlocked.publicKey), hours: 24 }));
       setAsking(null); await load(); onChanged();
     } catch (err) { setError(err instanceof Error ? err.message : t('Could not ask')); }
   };
   // The records the person let this answerer read: the share's key, boxed to this account's key, opened here; the reader's page in a new tab.
   /** The share the person allowed, and its key boxed to this answerer: null when it was another's, or there is none. */
   const shareOf = async (r: OpenedRequest): Promise<{ link: string; key: string } | null> => {
-    const grant = [...r.messages].reverse().find(m => m.kind === 'records_grant' && m.payload);
-    const unlocked = vaultState.session()?.unlocked;
-    const key = grant && unlocked && typeof grant.payload!.key_boxed === 'string' ? await openForAnswerer(unlocked, grant.payload!.key_boxed) : null;
-    const link = grant?.payload?.link;
-    return key && typeof link === 'string' ? { link, key } : null;
+    // Only the share the server has recorded, which it checked to be this person's own: a grant is the person's words and could name any (S-121).
+    const link = r.row.access?.link;
+    const grant = [...r.messages].reverse().find(m => m.kind === 'records_grant' && m.payload?.link === link);
+    const key = grant && typeof grant.payload!.key_boxed === 'string' ? await openForAnswerer(unlocked, grant.payload!.key_boxed) : null;
+    return key && link ? { link, key } : null;
   };
   const openRecords = async (r: OpenedRequest) => {
     const s = await shareOf(r);
     if (!s) { setError(t('These records were opened to someone else who answers.')); return; }
     window.open(`/share/${encodeURIComponent(s.link)}?for=support#${s.key}`, '_blank', 'noopener');
+    // From this press on the assistant can read them too: the share opened in this browser's reader core, as a doctor's browser opens it, and noted to the person.
+    try {
+      await reader.openShare(s.link, s.key);
+      readingShare(s.link, await sharePassCheck(s.key, s.link));
+      setShared(s);
+    } catch { /* the new tab says what is wrong with the link; the assistant goes on without the records */ }
   };
-  // While the records are open to this answerer, the assistant can read them too: the share opened in this browser's reader core, as a doctor's browser opens it.
   const [shared, setShared] = useState<{ link: string; key: string } | null>(null);
   useEffect(() => {
-    const open = requests?.find(r => r.row.access && Date.parse(r.row.access.until) > Date.now());
-    if (!open) { setShared(null); return; }
-    let live = true;
-    void shareOf(open).then(async s => { if (!s || !live) return; await reader.openShare(s.link, s.key); if (live) setShared(s); }).catch(() => undefined);
-    return () => { live = false; };
-  }, [requests]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (shared && !requests?.some(r => r.row.access?.link === shared.link && Date.parse(r.row.access.until) > Date.now())) setShared(null);
+  }, [requests, shared]);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const reopen = async (id: string) => {
     try { await api.desk.reopen(id); await load(); onChanged(); } catch (err) { setError(err instanceof Error ? err.message : t('Could not open it again')); }

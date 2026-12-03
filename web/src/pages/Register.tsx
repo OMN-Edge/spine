@@ -53,6 +53,7 @@ export default function Register() {
   useEffect(() => { api.auth.options().then(o => { setAsks(o.registration === 'approval'); setMailer(o.recovery); }).catch(() => {}); }, []);
   // The keys are made here, on the device, and the kit is shown before anything is sent: no account exists whose kit was not seen.
   const [account, setAccount] = useState<NewAccount | null>(null);
+  const [salt, setSalt] = useState<string>();
   const [busy, setBusy] = useState(false);
   // Two separate acts: consent to the use of health data is not the same as accepting the terms (GDPR Art. 9(2)(a)).
   const [health, setHealth] = useState(false);
@@ -90,6 +91,7 @@ export default function Register() {
     try {
       await api.auth.register(email, account, { health_data: health, terms }, params.get('ref') ?? undefined, lang, params.get('by') ?? undefined);
       setSent(true);
+      setSalt(account.keys.kdf_salt);
       setAccount(null);
     } catch (err) {
       // Back to the form with what went wrong: an address the server refuses is put right there, and the keys are made again.
@@ -104,7 +106,7 @@ export default function Register() {
     setResent(false);
     setResendProblem('');
     try {
-      await api.auth.resendVerification(email);
+      await api.auth.resendVerification(email, salt);
       setResent(true);
     } catch (err) {
       setResendProblem(requestError(t, err, t('Could not send the link')));

@@ -10,10 +10,12 @@ const decode = (n: number): string => `${Math.floor(n / 100)}-${String(n % 100).
 async function sinceOf(store: AccountsStore, user: string, month: string): Promise<string> {
   let n = await store.usage.aiUsed(user, SINCE);
   if (n === 0) { await store.usage.aiAdd(user, SINCE, encode(month)); n = await store.usage.aiUsed(user, SINCE); }
-  // Two calls that both found none each added it: half is the month. A month in the future, or one that is no month, is this one.
-  while (n > 999912) n = Math.round(n / 2);
-  const since = decode(n);
-  return n < 200001 || since > month || n % 100 < 1 || n % 100 > 12 ? month : since;
+  // Calls made at once that found none each added it, so the count is the month so many times over: the first division of it that gives a month not ahead of this one is the month.
+  for (let times = 1; n / times >= 200001; times++) {
+    const one = n / times;
+    if (Number.isInteger(one) && one % 100 >= 1 && one % 100 <= 12 && decode(one) <= month) return decode(one);
+  }
+  return month;
 }
 
 /**

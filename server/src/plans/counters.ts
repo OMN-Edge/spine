@@ -27,5 +27,8 @@ export async function countersOf(store: AccountsStore, e: Entitlements, meter: M
   ];
 }
 
+/** Of `amount` just added to a count that is now `total`, how much was within its limit: from the total the store answered, so calls made at once cannot each take the same room. */
+export const withinLimit = (limit: number, total: number, amount: number): number => Math.max(0, Math.min(amount, limit - (total - amount)));
+
 /** What is left on a counter, never below nothing. */
 export const roomOf = async (store: AccountsStore, c: Counter): Promise<number> => Math.max(0, c.limit - (await store.usage.aiUsed(c.user, c.key)));

@@ -1,14 +1,6 @@
 import type { NewUser, PasskeyRecord, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
+import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
 import { changed, many, one, type Begin, type Query } from './query.js';
-
-/** The account tables a user owns, children before parents (foreign keys). */
-const OWNED_TABLES = [
-  'support_messages', 'support_requests', 'support_holders', 'staff_roles', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'model_usage', 'ai_usage', 'ai_seen', 'reminder_dues', 'subscriptions', 'billing_customers', 'user_devices', 'user_tokens',
-  'user_passkeys', 'device_enrolments', 'vault_objects', 'vault_keys', 'user_recovery_codes', 'user_totp', 'invitations',
-];
-
-/** What a wipe removes: all of the above but the account, how it signs in, its vault's keys, its plan and what it used (sqlite/users.ts says the same). */
-const WIPED_TABLES = ['reminder_dues', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'user_tokens', 'device_enrolments', 'vault_objects'];
 
 const asPasskey = (r: Record<string, unknown>): PasskeyRecord => ({
   id: r.id as string, user_id: r.user_id as string, public_key: r.public_key as string, counter: Number(r.counter),
@@ -45,6 +37,10 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
 
     async findById(id) {
       return one<UserRecord>(q, 'SELECT * FROM users WHERE id = $1', [id]);
+    },
+
+    async datesOf(id) {
+      return one<Pick<UserRecord, 'id' | 'created_at' | 'approved_at'>>(q, 'SELECT id, created_at, approved_at FROM users WHERE id = $1', [id]);
     },
 
     async list() {
@@ -97,7 +93,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
     },
 
     async createToken(token) {
-      await q('INSERT INTO user_tokens (id, user_id, kind, token_hash, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)', [token.id, token.userId, token.kind, token.tokenHash, token.createdAt, token.expiresAt]);
+      await q('INSERT INTO user_tokens (id, user_id, kind, token_hash, created_at, expires_at, signup) VALUES ($1, $2, $3, $4, $5, $6, $7)', [token.id, token.userId, token.kind, token.tokenHash, token.createdAt, token.expiresAt, token.signup ?? null]);
     },
 
     // Checking and spending are the same statement, which is what makes a token single-use under concurrent requests.
@@ -110,8 +106,18 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
       return (await one<{ user_id: string }>(q, 'SELECT user_id FROM user_tokens WHERE token_hash = $1 AND kind = $2 AND used_at IS NULL AND expires_at > $3', [tokenHash, kind, now]))?.user_id ?? null;
     },
 
-    async invalidateTokens(userId, kind: UserTokenKind) {
-      await q('UPDATE user_tokens SET used_at = $1 WHERE user_id = $2 AND kind = $3 AND used_at IS NULL', [new Date().toISOString(), userId, kind]);
+    async invalidateTokens(userId, kind: UserTokenKind, signup) {
+      const now = new Date().toISOString();
+      if (signup === undefined) await q('UPDATE user_tokens SET used_at = COALESCE(used_at, $1), signup = NULL WHERE user_id = $2 AND kind = $3', [now, userId, kind]);
+      else await q('UPDATE user_tokens SET used_at = $1 WHERE user_id = $2 AND kind = $3 AND used_at IS NULL AND signup IS NOT DISTINCT FROM $4', [now, userId, kind, signup]);
+    },
+
+    async signupOf(tokenHash) {
+      return (await one<{ signup: string | null }>(q, 'SELECT signup FROM user_tokens WHERE token_hash = $1', [tokenHash]))?.signup ?? null;
+    },
+
+    async signups(userId) {
+      return (await many<{ signup: string }>(q, 'SELECT DISTINCT signup FROM user_tokens WHERE user_id = $1 AND signup IS NOT NULL', [userId])).map(r => r.signup);
     },
 
     async listPasskeys(userId) {
@@ -137,6 +143,10 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
 
     async removePasskey(userId, id) {
       return (await changed(q, 'DELETE FROM user_passkeys WHERE id = $1 AND user_id = $2', [id, userId])) === 1;
+    },
+
+    async removePasskeys(userId) {
+      await q('DELETE FROM user_passkeys WHERE user_id = $1', [userId]);
     },
 
     async setPasskeyWrappedKey(userId, id, wrapped) {
@@ -196,7 +206,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
 
     async delete(id) {
       await begin(async run => {
-        for (const table of OWNED_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
+        for (const table of ACCOUNT_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
         // Grants and invitations name the account as the owner or as the delegate, not as `user_id`.
         await run('DELETE FROM delegations WHERE owner_user_id = $1 OR delegate_user_id = $1', [id]);
         await run('DELETE FROM profile_invites WHERE owner_user_id = $1', [id]);
@@ -211,7 +221,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
 
     async wipe(id) {
       await begin(async run => {
-        for (const table of WIPED_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
+        for (const table of WIPED_ACCOUNT_TABLES) await run(`DELETE FROM ${table} WHERE user_id = $1`, [id]);
         await run('DELETE FROM delegations WHERE owner_user_id = $1 OR delegate_user_id = $1', [id]);
         await run('DELETE FROM profile_invites WHERE owner_user_id = $1', [id]);
       });

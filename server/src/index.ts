@@ -1,7 +1,7 @@
 import { objects } from './objects/index.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { edgeCheck, trustProxySetting } from './trust-proxy.js';
-import { serverHeaders, serverHeadersOn } from './headers.js';
+import { loggedRequest, serverHeaders, serverHeadersOn } from './headers.js';
 import Fastify from 'fastify';
 import { sameOriginOnly } from './same-origin.js';
 import fastifyCookie from '@fastify/cookie';
@@ -85,7 +85,7 @@ const roomWarning = loadRegistrationMode() === 'open' ? quotaWarning(disk.free()
 if (roomWarning) console.warn(`warning: ${roomWarning}`);
 
 const app = Fastify({
-  logger: true,
+  logger: { serializers: { req: loggedRequest } },
   trustProxy: trustProxySetting(), // nginx sits in front, on this host, the proxy named in SPINE_TRUSTED_PROXIES, or the platform's hops (SPINE_TRUSTED_HOPS) (S-31)
 });
 

@@ -26,8 +26,8 @@ const words = (label: string) => label.replace(/_+/g, ' ');
 
 export async function cardOf(store: Store, userId: string, doc: Document): Promise<string> {
   const [fields, measurements, doctors] = await Promise.all([
-    store.fields.listForDocument(userId, doc.id),
-    store.measurements.listForDocument(userId, doc.id),
+    store.fields.listShown(userId, doc.id),
+    store.measurements.listShown(userId, doc.id),
     store.doctors.forDocument(userId, doc.id),
   ]);
   const lines: string[] = [];

@@ -3,6 +3,10 @@ import { formatReport, usageReport } from './usage-report.js';
 import { pathToFileURL } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
+import { loadStoreConfig } from 'spine-core/config.js';
+import { openPool } from 'spine-core/store/postgres/pool.js';
+import { setRelayLogin } from 'spine-core/store/postgres/relay-role.js';
+import { subscriptionOpen } from 'spine-core/billing/plans.js';
 import { RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
 import { claimWelcome } from './lifecycle.js';
@@ -36,6 +40,7 @@ import {
  *   npm run cli -- invoices [retry|settle <reference>]   the invoices that stopped for the operator, the EU consumer sales so far, and what to do about one
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
  *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
+ *   npm run cli -- relay-login   the relay's own login to a Postgres database, its password read from standard input (SECURITY.md S-143)
  *   npm run check-embeddings      (with relay.env too: the embedding provider's settings are the relay's)
  *
  * Without --password-stdin a password is generated and printed once. It is never
@@ -66,6 +71,7 @@ const USAGE = `usage:
   invoices [retry|settle <reference>]
   usage [--month=YYYY-MM] [--top=N]
   receipt-key
+  relay-login
   check-embeddings`;
 
 async function choosePassword(flags: string[], io: CliIo): Promise<{ password: string; generated: boolean }> {
@@ -85,6 +91,14 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     const { seed, publicKey } = newReceiptKey();
     io.out(`SPINE_RELAY_RECEIPT_KEY=${seed}`);
     io.out(`SPINE_RECEIPT_KEYS=${publicKey}`);
+    return 0;
+  }
+  if (command === 'relay-login') {
+    const config = loadStoreConfig();
+    if (config.adapter !== 'postgres') { io.err('relay-login is for SPINE_STORE=postgres'); return 2; }
+    const pool = openPool(config.location);
+    try { await setRelayLogin(pool, (await io.readPassword()).trim()); } catch (err) { io.err(err instanceof Error ? err.message : String(err)); return 1; } finally { await pool.end(); }
+    io.out('the relay may sign in to the database as spine_relay, with the password given');
     return 0;
   }
   const store = getAccountsStore();
@@ -213,6 +227,13 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
             'Deleting removes them, the keys that open them and its sealed share links, and cannot be undone. ' +
             'Run again with --yes to do it.',
         );
+        return 1;
+      }
+
+      // As for an owner deleting it: a subscription that renews would go on charging a person who has no account to cancel it from.
+      const sub = await store.billing.get(user.id);
+      if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
+        io.err(`${email} has a paid plan that renews (${sub.subscription_id}): cancel it at the payment provider first`);
         return 1;
       }
 

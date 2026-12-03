@@ -1,6 +1,6 @@
 import type { HttpApp } from '../http.js';
 import { v4 as uuidv4 } from 'uuid';
-import { getStore, type ShareLinkPatch } from '../store/index.js';
+import { getStore, type ShareLinkPatch, type ShareLinkSummary } from '../store/index.js';
 import { REAUTH_REQUIRED, recentlyAuthenticated, requireAuth } from './middleware.js';
 import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../languages.js';
 import { visitorCode } from '../share-code.js';
@@ -84,6 +84,77 @@ async function codeOfRequest(userId: string, requestId: string): Promise<string 
   return key ? visitorCode(key) : null;
 }
 
+/** What is being sent for each link. */
+const sending = new Map<string, Promise<unknown>>();
+/**
+ * One copy of a link is made and sent at a time, and what it is made from (the link as it is set, its key) is read inside: a refresh that began
+ * before a new key was made would otherwise put the old copy back under the old one (SECURITY.md S-96). Ending a link does not wait for it: the
+ * server takes no copy of a link that ended.
+ */
+function oneAtATime<T>(linkId: string, work: () => Promise<T>): Promise<T> {
+  const run = (sending.get(linkId) ?? Promise.resolve()).then(work);
+  const settled = run.catch(() => undefined).then(() => { if (sending.get(linkId) === settled) sending.delete(linkId); });
+  sending.set(linkId, settled);
+  return run;
+}
+
+/**
+ * Whether the link's key was made while someone had access to these records whose access has since ended: they may have it. Such a link stays open as it
+ * is and nothing new is sent under that key; the owner's next change to it makes it again under a new one (SECURITY.md S-88).
+ * A link from before the marks were kept has none, and takes the present one where nobody was ever let in.
+ */
+async function frozen(userId: string, linkId: string): Promise<boolean> {
+  const { shareLinks } = getStore();
+  const mark = await shareHost()?.recordsMark?.();
+  if (mark === undefined) return false;
+  const under = await shareLinks.keyMadeUnder(userId, linkId);
+  const key = under === null ? await shareLinks.keyFor(userId, linkId) : null;
+  if (key && (await shareHost()?.neverLetIn?.().catch(() => false))) {
+    await shareLinks.setKey(userId, linkId, key, mark);
+    return false;
+  }
+  return mark !== under;
+}
+
+/** Makes a link's copy again as the records are now, if it would hold something else. False where the link ended meanwhile. */
+const sendAgain = (userId: string, linkId: string): Promise<boolean> => oneAtATime(linkId, async () => {
+  const store = getStore();
+  const host = shareHost();
+  const link = await store.shareLinks.findFor(userId, linkId);
+  if (!host || !link || link.revoked || new Date(link.expires_at).getTime() <= Date.now() || (await frozen(userId, linkId))) return false;
+  const result = await host.publish({ link, userId, documentIds: await sharedDocumentIds(userId, link), newKey: false, unlessUnchanged: true });
+  if (result.published) await store.shareLinks.setCopyDigest(userId, linkId, result.digest);
+  return result.published;
+});
+
+/**
+ * Seals a link's copy under its key or a new one, sends it, and keeps the key. A copy that may have arrived in part is sent again by the next refresh; where it
+ * was under a new key, which is lost and the server now holds the link to, the link counts as frozen, so the owner's next change makes another.
+ */
+async function seal(userId: string, link: ShareLinkSummary, newKey: boolean): Promise<string> {
+  const store = getStore();
+  try {
+    const { key, digest } = await shareHost()!.publish({ link, userId, documentIds: await sharedDocumentIds(userId, link), newKey });
+    await store.shareLinks.setKey(userId, link.id, key, (await shareHost()?.recordsMark?.()) ?? null);
+    await store.shareLinks.setCopyDigest(userId, link.id, digest);
+    return key;
+  } catch (err) {
+    await store.shareLinks.setCopyDigest(userId, link.id, '');
+    const had = newKey && (err as { arrived?: boolean }).arrived ? await store.shareLinks.keyFor(userId, link.id) : null;
+    if (had) await store.shareLinks.setKey(userId, link.id, had, '');
+    throw err;
+  }
+}
+
+/** After a new key: the browsers the owner let in are given it, each sealed to its own, but for the one whose access is withdrawn. */
+async function letBackIn(userId: string, linkId: string, key: string, but?: string): Promise<void> {
+  const store = getStore();
+  for (const r of await store.shareLinks.listRequests(userId, new Date().toISOString(), linkId)) {
+    const visitorKey = r.status === 'approved' && r.id !== but ? await store.shareLinks.requestKey(userId, r.id) : null;
+    if (visitorKey) await shareHost()!.answer(userId, { id: r.id, linkId, visitorKey }, 'approve', key);
+  }
+}
+
 /** The links being prepared, with how many of their documents are translated so far, for the owner's row ("12 of 41"). */
 const preparing = new Map<string, { done: number; total: number }>();
 /** How many documents of a prepared link could not be translated, after the tries: its reader sees those in the original (T-66). */
@@ -129,16 +200,29 @@ export async function prepareLink(userId: string, linkId: string): Promise<void>
     const tags = [...new Set((await Promise.all(shared.map(id => getStore().tags.namesForDocument(userId, id)))).flat())];
     const episodes = (await getStore().episodes.list(userId, ['confirmed'])).filter(e => e.document_ids.some(id => shared.includes(id))).map(e => e.title).filter((x): x is string => !!x);
     await keptTerms(userId, language, { tags, episodes }, { wait: true }).catch(() => undefined);
-    const fresh = await getStore().shareLinks.findFor(userId, linkId);
-    const host = shareHost();
-    if (!fresh || !host || fresh.revoked || new Date(fresh.expires_at).getTime() <= Date.now()) return;
-    const result = await host.publish({ link: fresh, userId, documentIds: await sharedDocumentIds(userId, fresh), newKey: false, unlessUnchanged: true });
-    if (result.published) await getStore().shareLinks.setCopyDigest(userId, linkId, result.digest);
+    await sendAgain(userId, linkId);
   } catch (err) {
     logger.warn('a share could not be prepared in its language', { linkId, error: describeError(err) });
   } finally {
     preparing.delete(linkId);
   }
+}
+
+/** The link as a change would leave it. Downloading is of the scans: a link without them cannot allow it. */
+function changed(link: ShareLinkSummary, patch: ShareLinkPatch): ShareLinkSummary {
+  const scans = patch.includeScans ?? link.include_scans;
+  return {
+    ...link,
+    label: patch.label !== undefined ? patch.label : link.label,
+    overview: patch.overview !== undefined ? patch.overview : link.overview,
+    language: patch.language !== undefined ? patch.language : link.language,
+    expires_at: patch.expiresAt ?? link.expires_at,
+    include_scans: scans,
+    allow_download: (patch.allowDownload ?? link.allow_download) && scans,
+    allow_chat: patch.allowChat ?? link.allow_chat,
+    require_approval: patch.requireApproval ?? link.require_approval,
+    ...(patch.scope !== undefined ? { scope: patch.scope, scope_value: patch.scopeValue ?? null } : {}),
+  };
 }
 
 /** The documents a link shares now. Throws a `ScopeError` for a stored scope that does not resolve. */
@@ -176,14 +260,11 @@ export async function shareRoutes(app: HttpApp) {
     const now = Date.now();
     let checked = 0;
     let published = 0;
-    for (const summary of await store.shareLinks.listFor(req.userId)) {
-      if (summary.revoked || new Date(summary.expires_at).getTime() <= now) continue;
-      const link = await store.shareLinks.findFor(req.userId, summary.id);
-      if (!link) continue;
+    for (const link of await store.shareLinks.listFor(req.userId)) {
+      if (link.revoked || new Date(link.expires_at).getTime() <= now) continue;
       checked++;
       try {
-        const result = await host.publish({ link, userId: req.userId, documentIds: await sharedDocumentIds(req.userId, link), newKey: false, unlessUnchanged: true });
-        if (result.published) { published++; await store.shareLinks.setCopyDigest(req.userId, link.id, result.digest); }
+        if (await sendAgain(req.userId, link.id)) published++;
       } catch (err) {
         // A scope that cannot be trusted ends the link: its copy would otherwise go on being served as it was.
         if (err instanceof ScopeError) {
@@ -224,7 +305,10 @@ export async function shareRoutes(app: HttpApp) {
     const now = Date.now();
     let started = 0;
     for (const summary of await getStore().shareLinks.listFor(req.userId)) {
-      if (summary.revoked || !summary.language || new Date(summary.expires_at).getTime() <= now) continue;
+      if (new Date(summary.expires_at).getTime() <= now) continue;
+      // One ended here that the server was never told of (before S-83) is ended there now.
+      if (summary.revoked) { void shareHost()!.revoke(summary.id).catch(() => undefined); continue; }
+      if (!summary.language) continue;
       const link = await getStore().shareLinks.findFor(req.userId, summary.id);
       const language = link?.language;
       if (!link || !isSupportedLanguage(language)) continue;
@@ -299,14 +383,14 @@ export async function shareRoutes(app: HttpApp) {
     let url: string;
     try {
       const created = (await getStore().shareLinks.findFor(req.userId, id))!;
-      const { key, digest } = await host.publish({ link: created, userId: req.userId, documentIds: await sharedDocumentIds(req.userId, created), newKey: true });
-      await getStore().shareLinks.setKey(req.userId, id, key);
-      await getStore().shareLinks.setCopyDigest(req.userId, id, digest);
+      const key = await oneAtATime(id, () => seal(req.userId, created, true));
       url = host.addressOf(id, require_approval ? null : key);
       // A link that starts in a language: its documents are translated into it, then the copy is sealed again with them, so the first
       // reader is not kept waiting and does not translate them again on the owner's plan. It says it is being prepared until then.
       if (language) void prepareLink(req.userId, id);
     } catch (err) {
+      // Part of it may have arrived: nothing of a link that was not made is left at the server.
+      await host.revoke(id).catch(() => undefined);
       await getStore().shareLinks.revoke(req.userId, id);
       const status = (err as { status?: number }).status;
       return reply.status(status && status >= 400 && status < 500 ? status : 502).send({ error: (err as Error).message || 'the link could not be published', code: (err as { code?: string }).code });
@@ -343,16 +427,26 @@ export async function shareRoutes(app: HttpApp) {
     // Approving on a link that is gone would look like it worked; say it did not. Denying is always allowed.
     if (decision === 'approve' && !found.link_active) return reply.status(409).send({ error: 'this link is no longer active' });
     const host = shareHost()!;
-    // The answer goes to the server first: an approval carries the share key wrapped to that browser's own key, which only this device can make.
-    const [visitorKey, shareKey] = await Promise.all([store.shareLinks.requestKey(req.userId, req.params.id), store.shareLinks.keyFor(req.userId, found.share_link_id)]);
-    if (!visitorKey || (decision === 'approve' && !shareKey)) return reply.status(409).send({ error: 'this request cannot be answered from here' });
-    try {
-      await host.answer(req.userId, { id: req.params.id, linkId: found.share_link_id, visitorKey }, decision, decision === 'approve' ? shareKey : null);
-    } catch (err) {
-      return reply.status(502).send({ error: (err as Error).message || 'the answer could not be sent' });
-    }
-    await store.shareLinks.decideRequest(req.userId, req.params.id, decision === 'approve' ? 'approved' : 'denied', now);
-    return reply.send({ ok: true, status: decision === 'approve' ? 'approved' : 'denied' });
+    return oneAtATime(found.share_link_id, async () => {
+      // The answer goes to the server first: an approval carries the share key wrapped to that browser's own key, which only this device can make.
+      const visitorKey = await store.shareLinks.requestKey(req.userId, req.params.id);
+      let shareKey = await store.shareLinks.keyFor(req.userId, found.share_link_id);
+      if (!visitorKey || (decision === 'approve' && !shareKey)) return reply.status(409).send({ error: 'this request cannot be answered from here' });
+      try {
+        // Access withdrawn: that browser has the key, so the copy is made again under a new one, and the others let in are given it (SECURITY.md S-92).
+        const link = decision === 'deny' && found.status === 'approved' && found.link_active ? await store.shareLinks.findFor(req.userId, found.share_link_id) : null;
+        if (link) {
+          shareKey = await seal(req.userId, link, true);
+          await letBackIn(req.userId, link.id, shareKey, found.id);
+        }
+        // One let in by a link that has ended since holds nothing the server still gives.
+        if (found.status !== 'approved' || found.link_active) await host.answer(req.userId, { id: req.params.id, linkId: found.share_link_id, visitorKey }, decision, decision === 'approve' ? shareKey : null);
+      } catch (err) {
+        return reply.status(502).send({ error: (err as Error).message || 'the answer could not be sent' });
+      }
+      await store.shareLinks.decideRequest(req.userId, req.params.id, decision === 'approve' ? 'approved' : 'denied', now);
+      return reply.send({ ok: true, status: decision === 'approve' ? 'approved' : 'denied' });
+    });
   });
 
   // One link, to inspect: how it is set now, what it shares now, who has read it, who asked, and what has happened to it.
@@ -380,7 +474,8 @@ export async function shareRoutes(app: HttpApp) {
 
     const [access, requests, events] = await Promise.all([
       store.shareLinks.accessSummary(req.userId, link.id),
-      store.shareLinks.listRequests(req.userId, now, link.id),
+      // With the code the owner compares before approving, as in the list of requests (S-40).
+      store.shareLinks.listRequests(req.userId, now, link.id).then(found => Promise.all(found.map(async r => ({ ...r, code: await codeOfRequest(req.userId, r.id) })))),
       store.shareLinks.eventsFor(req.userId, link.id, 100),
     ]);
     return reply.header('Cache-Control', 'no-store').send({ link, documents, scope_ok: scopeOk, access, requests, events });
@@ -446,40 +541,42 @@ export async function shareRoutes(app: HttpApp) {
       patch.scopeValue = serializeScopeValue(checked.resolved);
     }
 
-    const store = getStore();
-    const before = await store.shareLinks.findFor(req.userId, req.params.id);
-    const result = await store.shareLinks.update(req.userId, req.params.id, patch, new Date().toISOString());
-    if (result === 'not_found') return reply.status(404).send({ error: 'not found' });
-    if (result === 'revoked') return reply.status(409).send({ error: 'a revoked link cannot be changed' });
-
-    const host = shareHost()!;
-    if (!before) return reply.send({ ok: true });
-    // What is in the copy changed (or who may open it): the copy is made again. Changing the approval setting makes it under a new key,
-    // so an address handed out earlier stops opening; the new address is in the answer.
-    const link = (await store.shareLinks.findFor(req.userId, req.params.id))!;
-    const approvalChanged = patch.requireApproval !== undefined && patch.requireApproval !== before.require_approval;
-    const contentChanged = ['label', 'overview', 'includeScans', 'allowChat', 'allowDownload', 'language', 'scope', 'scopeValue'].some(k => (patch as Record<string, unknown>)[k] !== undefined);
-    try {
-      if (contentChanged || approvalChanged) {
-        const { key, digest } = await host.publish({ link, userId: req.userId, documentIds: await sharedDocumentIds(req.userId, link), newKey: approvalChanged });
-        await store.shareLinks.setKey(req.userId, link.id, key);
-        await store.shareLinks.setCopyDigest(req.userId, link.id, digest);
-        if (patch.language) void prepareLink(req.userId, link.id);
-        return reply.send({ ok: true, url: host.addressOf(link.id, link.require_approval ? null : key) });
+    // The server first, then the records: a change the server did not take is not shown as made, and saving it again sends it (SECURITY.md S-83).
+    return oneAtATime(req.params.id, async () => {
+      const store = getStore();
+      const host = shareHost()!;
+      const before = await store.shareLinks.findFor(req.userId, req.params.id);
+      if (!before) return reply.status(404).send({ error: 'not found' });
+      if (before.revoked) return reply.status(409).send({ error: 'a revoked link cannot be changed' });
+      const link = changed(before, patch);
+      // What is in the copy changed (or who may open it): the copy is made again. Changing the approval setting makes it under a new key,
+      // so an address handed out earlier stops opening; the new address is in the answer.
+      const approvalChanged = link.require_approval !== before.require_approval;
+      const contentChanged = (['label', 'overview', 'includeScans', 'allowChat', 'allowDownload', 'language', 'scope', 'scopeValue'] as const).some(k => patch[k] !== undefined);
+      let url: string | undefined;
+      try {
+        const newKey = approvalChanged || (await frozen(req.userId, link.id));
+        if (contentChanged || newKey) {
+          const key = await seal(req.userId, link, newKey);
+          if (newKey && !approvalChanged && link.require_approval) await letBackIn(req.userId, link.id, key);
+          url = host.addressOf(link.id, link.require_approval ? null : key);
+        } else if (patch.expiresAt) await host.update({ id: link.id, expiresAt: link.expires_at, requireApproval: link.require_approval });
+      } catch (err) {
+        return reply.status(502).send({ error: (err as Error).message || 'the change could not be sent' });
       }
-      if (patch.expiresAt) await host.update({ id: link.id, expiresAt: link.expires_at, requireApproval: link.require_approval });
-    } catch (err) {
-      return reply.status(502).send({ error: (err as Error).message || 'the change could not be sent' });
-    }
-    return reply.send({ ok: true });
+      await store.shareLinks.update(req.userId, link.id, patch, new Date().toISOString());
+      if (patch.language) void prepareLink(req.userId, link.id);
+      return reply.send({ ok: true, url });
+    });
   });
 
   app.delete<{ Params: { id: string } }>('/api/share-links/:id', async (req, reply) => {
-    const revoked = await getStore().shareLinks.revoke(req.userId, req.params.id);
-    if (!revoked) return reply.status(404).send({ error: 'not found' });
-    // The sealed copy is deleted at the server, so revoking is immediate there too. A server that cannot be reached must not leave the
-    // owner thinking it is done: say so, and the link stays revoked here for the next try.
-    try { await shareHost()!.revoke(req.params.id); } catch (err) { return reply.status(502).send({ error: (err as Error).message || 'the link was revoked here but the server could not be told', revoked: true }); }
+    const store = getStore();
+    if (!(await store.shareLinks.findFor(req.userId, req.params.id))) return reply.status(404).send({ error: 'not found' });
+    // The server first: it deletes the sealed copy, so the link stops at once. While it cannot be told, the link is not shown as ended, and ending it
+    // again tells it again, one already ended here too (SECURITY.md S-83).
+    try { await shareHost()!.revoke(req.params.id); } catch (err) { return reply.status(502).send({ error: (err as Error).message || 'the server could not be told, so the link still works' }); }
+    await store.shareLinks.revoke(req.userId, req.params.id);
     return reply.send({ ok: true });
   });
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterEach } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
@@ -113,7 +115,15 @@ describe('letting another account into a profile', () => {
     expect((await call('DELETE', `/api/shared/${first}`, owner)).statusCode).toBe(200);
     expect((await meta(first)).statusCode).toBe(410); // ended
     expect((await meta(second)).statusCode).toBe(200);
+    // Their emergency card of the person stays on when their access ends, and is the owner's to turn off from then (S-85).
+    const card = '3f1c2b9e-0000-4000-8000-00000000a003';
+    expect((await app.inject({ method: 'PUT', url: `/api/shared/${card}`, headers: { cookie: guest, 'content-type': 'application/octet-stream', 'x-spine-kind': 'card', 'x-spine-pass-check': 'c'.repeat(43), 'x-spine-profile': PROFILE }, payload: Buffer.from('sealed card') })).statusCode).toBe(201);
     expect((await call('POST', `/api/delegations/${grant}/revoke`, owner, {})).statusCode).toBe(200);
+    // An access that ended still counts as one there was (S-88).
+    expect((await call('GET', '/api/delegations', owner)).json()).toMatchObject({ owned: [], ever_let_in: [PROFILE] });
+    expect((await meta(card)).statusCode).toBe(200);
+    expect((await call('DELETE', `/api/shared/${card}`, guest)).statusCode).toBe(404);
+    expect((await call('DELETE', `/api/shared/${card}`, owner)).statusCode).toBe(200);
     expect(await subjects()).toEqual(['You can open records someone keeps', 'Your access to records was paused', 'Your access to records is back', 'Your access to records ended']);
     const ended = mails.filter(m => m.to === 'guest@spine.test').at(-1)!;
     expect(ended.text).toContain('owner@spine.test ended your access to records they keep');
@@ -481,4 +491,91 @@ describe('letting another account into a profile', () => {
     await store.users.delete(guestId);
     expect((await store.delegations.ownedBy(OWNER_ID)).find(g => g.delegate_user_id === guestId)).toBeUndefined();
   });
+});
+
+describe('someone let in, or who lets in, against the other', () => {
+  const PERSON = 'person-of-the-victim-1';
+  let app: Awaited<ReturnType<typeof buildTestApp>>;
+  beforeAll(async () => { app = await buildTestApp(); });
+
+  const account = async (email: string) => {
+    const u = await createTestUser(email);
+    const cookie = await loginAs(app, u.email, u.password);
+    expect((await app.inject({ method: 'PUT', url: '/api/vault/keys', headers: { cookie }, payload: { auth_value: fakeAuthValue(), keys: fakeVaultKeys() } })).statusCode).toBe(200);
+    return { id: u.id, cookie };
+  };
+  const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, cookie: string, payload?: object) => app.inject({ method, url, headers: { cookie }, payload });
+  const put = (cookie: string, id: string, kind: string, body: string | Buffer, base = 0, url = '/api/vault/objects') => app.inject({ method: 'PUT', url: `${url}/${id}`, headers: { cookie, 'content-type': 'application/octet-stream', 'x-spine-kind': kind, 'x-spine-profile': PERSON, 'x-spine-wrapped-key': K('k'), 'x-spine-base-seq': String(base) }, payload: Buffer.from(body) });
+  const letIn = async (from: string, to: string, role: string) => {
+    const [id, proof] = [randomBytes(32).toString('base64url'), randomBytes(32).toString('base64url')];
+    expect((await call('POST', '/api/delegations/invites', from, { id, profile_id: PERSON, role, wrapped: WRAPPED, proof_hash: hex(proof), owner_blob: K('o') })).statusCode).toBe(201);
+    const grant = (await call('POST', '/api/delegations/claim', to, { id, proof })).json().grant.id as string;
+    expect((await call('PUT', `/api/delegations/${grant}/key`, to, { wrapped_key: K('g'), hello: K('h'), owner_pin: K('p') })).statusCode).toBe(200);
+    expect((await call('PUT', `/api/delegations/${grant}/pin`, from, { pin: K('n'), activate: true })).statusCode).toBe(200);
+    return grant;
+  };
+
+  it('does not end the links, or take the card, of an account invited to a person of the same id as its own (S-114)', async () => {
+    const victim = await account('victim-links@spine.test');
+    const other = await account('other-links@spine.test');
+    const [link, card] = ['3f1c2b9e-0000-4000-8000-00000000c001', '3f1c2b9e-0000-4000-8000-00000000c002'];
+    const share = (who: string, id: string, isCard = false) => app.inject({ method: 'PUT', url: `/api/shared/${id}`, headers: { cookie: who, 'content-type': 'application/octet-stream', 'x-spine-pass-check': 'c'.repeat(43), 'x-spine-expires': new Date(Date.now() + 86_400_000).toISOString(), 'x-spine-profile': PERSON, ...(isCard ? { 'x-spine-kind': 'card' } : {}) }, payload: Buffer.from('sealed copy') });
+    expect((await put(victim.cookie, PERSON, 'profile', 'the person')).statusCode).toBe(200);
+    expect((await share(victim.cookie, link)).statusCode).toBe(201);
+    expect((await share(victim.cookie, card, true)).statusCode).toBe(201);
+    await new Promise(r => setTimeout(r, 5));
+    expect((await put(other.cookie, PERSON, 'profile', 'not theirs')).statusCode).toBe(200);
+    const grant = await letIn(other.cookie, victim.cookie, 'viewer');
+    expect((await call('DELETE', `/api/shared/${link}`, other.cookie)).statusCode).toBe(404);
+    expect((await call('POST', `/api/delegations/${grant}/revoke`, other.cookie)).statusCode).toBe(200);
+    expect((await getAccountsStore().shared.get(link))!.revokedAt).toBeNull();
+    expect((await getAccountsStore().shared.get(card))!.userId).toBe(victim.id);
+    // The other way round it does not keep a link alive: someone let in who writes an object of that id in their own vault is not the one who keeps the person.
+    const theirs = await letIn(victim.cookie, other.cookie, 'guardian');
+    const made = '3f1c2b9e-0000-4000-8000-00000000c003';
+    expect((await share(other.cookie, made)).statusCode).toBe(201);
+    expect((await call('POST', `/api/delegations/${theirs}/revoke`, victim.cookie)).statusCode).toBe(200);
+    expect((await getAccountsStore().shared.get(made))!.revokedAt).not.toBeNull();
+  });
+
+  it('does not let a guardian write over the person’s own record by calling it something else (S-110)', async () => {
+    const owner = await account('owner-record@spine.test');
+    const guardian = await account('guardian-record@spine.test');
+    const seq = (await put(owner.cookie, PERSON, 'profile', 'the person')).json().seq as number;
+    const grant = await letIn(owner.cookie, guardian.cookie, 'guardian');
+    expect((await put(guardian.cookie, PERSON, 'bundle', 'x', seq, `/api/delegated/${grant}/objects`)).statusCode).toBe(400);
+    expect(await getAccountsStore().vault.get(owner.id, PERSON)).toMatchObject({ kind: 'profile', seq });
+  });
+
+  it('tells the owner when someone gives up their access (S-109)', async () => {
+    const owner = await account('owner-left@spine.test');
+    const guardian = await account('guardian-left@spine.test');
+    await put(owner.cookie, PERSON, 'profile', 'the person');
+    const grant = await letIn(owner.cookie, guardian.cookie, 'guardian');
+    const mails: MailMessage[] = [];
+    resetMailer({ enabled: true, send: async m => { mails.push(m); } });
+    expect((await call('DELETE', `/api/delegations/${grant}`, guardian.cookie)).statusCode).toBe(200);
+    await new Promise(r => setTimeout(r, 20));
+    expect(mails.map(m => [m.to, m.subject])).toEqual([['owner-left@spine.test', 'Someone gave up access to records you keep']]);
+  });
+
+  it('does not let a reader’s open reads keep the owner from theirs (S-115)', async () => {
+    const owner = await account('owner-reads@spine.test');
+    const reader = await account('reader-reads@spine.test');
+    await put(owner.cookie, PERSON, 'profile', 'the person');
+    expect((await put(owner.cookie, 'a-large-scan-0001', 'blob', randomBytes(12 * 1024 * 1024))).statusCode).toBe(200);
+    const grant = await letIn(owner.cookie, reader.cookie, 'viewer');
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    const open: http.ClientRequest[] = [];
+    for (let i = 0; i < 8; i++) await new Promise<void>((resolve, reject) => {
+      const r = http.get({ port, host: '127.0.0.1', path: `/api/delegated/${grant}/objects/a-large-scan-0001`, headers: { cookie: reader.cookie }, agent: false }, res => { res.pause(); resolve(); });
+      r.on('error', reject);
+      open.push(r);
+    });
+    expect((await call('GET', `/api/delegated/${grant}/objects/${PERSON}`, reader.cookie)).statusCode).toBe(429);
+    expect((await call('GET', `/api/vault/objects/${PERSON}`, owner.cookie)).statusCode).toBe(200);
+    for (const r of open) { r.removeAllListeners('error'); r.on('error', () => undefined); r.destroy(); }
+    await app.close();
+  }, 20_000);
 });

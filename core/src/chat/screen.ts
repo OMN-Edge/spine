@@ -172,8 +172,8 @@ export async function resolveScreen(userId: string, screen: ScreenContext | null
   if (primary && screen.pageNumber) facts.push(`page ${screen.pageNumber} of the file is open`);
 
   if (primary && screen.selectedId) {
-    const field = (await store.fields.listForDocument(userId, primary.id)).find(f => f.id === screen.selectedId);
-    const result = field ? null : (await store.measurements.listForDocument(userId, primary.id)).find(m => m.id === screen.selectedId);
+    const field = (await store.fields.listShown(userId, primary.id)).find(f => f.id === screen.selectedId);
+    const result = field ? null : (await store.measurements.listShown(userId, primary.id)).find(m => m.id === screen.selectedId);
     if (field) facts.push(`selected ${field.label.replace(/_/g, ' ')}: ${clip(field.value, 200)}`);
     if (result) facts.push(`selected result ${result.name}: ${result.value_text}${result.unit ? ` ${result.unit}` : ''}`);
   }
@@ -204,8 +204,8 @@ export function describeScreen(resolved: ResolvedScreen, labelOf: Map<string, st
 export async function sectionRecords(userId: string, doc: Document, label: string, labelOf: Map<string, string>): Promise<ChatRecord[]> {
   const store = getStore();
   const [fields, results, doctors, tags, pages, links] = await Promise.all([
-    store.fields.listForDocument(userId, doc.id),
-    store.measurements.listForDocument(userId, doc.id),
+    store.fields.listShown(userId, doc.id),
+    store.measurements.listShown(userId, doc.id),
     store.doctors.forDocument(userId, doc.id),
     store.tags.namesForDocument(userId, doc.id),
     store.pages.listForDocument(userId, doc.id),

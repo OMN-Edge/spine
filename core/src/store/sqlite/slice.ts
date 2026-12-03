@@ -40,7 +40,12 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
     insert('users', { id: o.userId, email: 'shared@invalid.example', password_hash: 'x', created_at: o.link.createdAt, email_verified_at: o.link.createdAt });
     if (docs.length === 0) return;
 
+    // One waiting to be read again was read with pages that may since have left it: what that reading wrote of it is not sent until it has been (S-95).
+    // What the owner wrote by hand is.
+    const ownerWrote = new Map<string, string[]>();
+    const told = (id: unknown, column: string) => !ownerWrote.has(id as string) || ownerWrote.get(id as string)!.includes(column);
     const documents = rows(`SELECT * FROM documents WHERE user_id = ? AND id IN (${inDocs})`, o.userId, ...docs);
+    for (const d of documents) if (d.needs_reading) ownerWrote.set(d.id as string, String(d.owner_edited ?? '').split(','));
     const uploads = [...new Set(documents.map(d => d.source_file_id as string))];
     for (const u of rows(`SELECT * FROM source_files WHERE user_id = ? AND id IN (${marks(uploads.length)})`, o.userId, ...uploads)) {
       insert('source_files', cut('source_files', u));
@@ -59,18 +64,23 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
     }
 
     for (const d of documents) {
-      insert('documents', cut('documents', d));
+      insert('documents', cut('documents', d, Object.fromEntries(['title', 'ai_summary'].filter(c => !told(d.id, c)).map(c => [c, null]))));
     }
 
     const onPage = (r: Record<string, unknown>) => pageIds.has(r.page_id as string);
     for (const f of rows(`SELECT * FROM extracted_fields WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs).filter(onPage)) {
       insert('extracted_fields', cut('extracted_fields', f));
     }
-    for (const m of rows(`SELECT * FROM measurements WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs).filter(onPage)) {
+    const results = rows(`SELECT * FROM measurements WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs).filter(onPage);
+    for (const m of results) {
       insert('measurements', cut('measurements', m));
     }
 
-    const links = rows(`SELECT * FROM document_doctors WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs);
+    // A stamp is read from a document's last page, so it goes only with that page.
+    const lastHidden = new Set(rows(`SELECT d.id FROM documents d JOIN pages p ON p.user_id = d.user_id AND p.source_file_id = d.source_file_id AND p.page_number = d.page_end
+      WHERE d.user_id = ? AND d.id IN (${inDocs}) AND p.hidden = 1`, o.userId, ...docs).map(d => d.id as string));
+    const links = rows(`SELECT * FROM document_doctors WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs)
+      .filter(l => told(l.document_id, 'doctors') && !(l.source === 'stamp' && lastHidden.has(l.document_id as string)));
     const doctorIds = [...new Set(links.map(l => l.doctor_id as string))];
     if (doctorIds.length > 0) {
       for (const d of rows(`SELECT * FROM doctors WHERE user_id = ? AND id IN (${marks(doctorIds.length)})`, o.userId, ...doctorIds)) {
@@ -79,7 +89,7 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
     }
     for (const l of links) insert('document_doctors', cut('document_doctors', l));
 
-    const tagLinks = rows(`SELECT * FROM document_tags WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs);
+    const tagLinks = rows(`SELECT * FROM document_tags WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs).filter(l => told(l.document_id, 'tags'));
     const tagIds = [...new Set(tagLinks.map(l => l.tag_id as number))];
     if (tagIds.length > 0) {
       for (const t of rows(`SELECT * FROM tags WHERE user_id = ? AND id IN (${marks(tagIds.length)})`, o.userId, ...tagIds)) insert('tags', cut('tags', t));
@@ -91,7 +101,7 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
     const hold = (kind: string, text: unknown) => { const clean = typeof text === 'string' ? text.trim() : ''; if (clean) kept.add(`${kind}\u0000${clean}`); };
     for (const d of rows(`SELECT specialty FROM doctors WHERE user_id = ? AND id IN (${marks(doctorIds.length)})`, o.userId, ...doctorIds)) hold('specialty', d.specialty);
     for (const t of rows(`SELECT name FROM tags WHERE user_id = ? AND id IN (${marks(tagIds.length)})`, o.userId, ...tagIds)) hold('tag', t.name);
-    for (const m of rows(`SELECT name FROM measurements WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs)) hold('test', m.name);
+    for (const m of results) hold('test', m.name);
     // What the patient wrote for this link's reader, as the copy carries it (T-65).
     for (const text of o.link.overviewTexts ?? []) hold('overview', text);
 
@@ -118,7 +128,7 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
       if (kept.has(`${row.kind}\u0000${row.source_text}`)) insert('term_translations', cut('term_translations', row));
     }
 
-    for (const e of rows(`SELECT * FROM document_embeddings WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs)) {
+    for (const e of rows(`SELECT * FROM document_embeddings WHERE user_id = ? AND document_id IN (${inDocs})`, o.userId, ...docs).filter(x => !ownerWrote.has(x.document_id as string))) {
       insert('document_embeddings', cut('document_embeddings', e));
     }
   });

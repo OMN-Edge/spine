@@ -30,3 +30,7 @@ export const NOT_BLANK = `(d.needs_reading = 0 OR (d.title IS NOT NULL AND TRIM(
 
 /** What every listing of the owner's documents means by "shown": not set aside, its upload's grouping confirmed, and not blank. */
 export const VISIBLE = `(${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED} AND ${NOT_BLANK})`;
+
+/** A field or a result (`alias`) read from a page that is shown, not one set aside: what trends count and a model may be given (SECURITY.md S-142). */
+export const onShownPage = (alias: string): string =>
+  `EXISTS (SELECT 1 FROM pages sp WHERE sp.id = ${alias}.page_id AND sp.user_id = ${alias}.user_id AND sp.hidden = 0)`;

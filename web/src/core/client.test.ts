@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { device, SAVE_STATE_CHANGED, UnsavedChangesError } from './client';
+import { appFetch, device, reader, readingShare, SAVE_STATE_CHANGED, UnsavedChangesError } from './client';
 
 /** A stand-in for the core's worker: it answers what the page sends, and refuses to lock while it says it has unsaved changes. */
 class FakeWorker {
@@ -88,5 +88,17 @@ describe('what the page is told about saving', () => {
     FakeWorker.last.say({ id: 0, save: { unsaved: true, error: 'offline' } });
     await device.lock();
     expect(device.saveState).toEqual({ unsaved: false, error: null, older: false });
+  });
+});
+
+describe('what the owner of a share is told of its reading', () => {
+  it('notes a question the support desk’s assistant answers from the records, as it notes a page opened (SECURITY.md S-121)', async () => {
+    const told = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', told);
+    vi.spyOn(reader, 'fetch').mockResolvedValue(new Response('{}'));
+    readingShare('link-1', 'check-1');
+    await appFetch('/api/share/link-1/desk-assist', { method: 'POST', body: '{}' });
+    expect(told).toHaveBeenCalledWith('/api/shared/link-1/opened', expect.objectContaining({ method: 'POST', body: JSON.stringify({ check: 'check-1' }) }));
+    readingShare(null);
   });
 });

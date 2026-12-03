@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS user_tokens (
   expires_at TEXT NOT NULL,
   used_at TEXT
 );
+-- The sign-up a 'verify' link confirms, where the address had one waiting already (SECURITY.md S-98).
+ALTER TABLE user_tokens ADD COLUMN IF NOT EXISTS signup TEXT;
 
 CREATE TABLE IF NOT EXISTS user_totp (
   user_id TEXT PRIMARY KEY REFERENCES users(id),
@@ -181,6 +183,9 @@ ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS pass_check TEXT;
 -- Which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101).
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS profile_id TEXT;
 
+-- The addresses of shares and cards that ended and whose rows are gone: random ids, of nobody, so that none is ever published under again (SECURITY.md S-90).
+CREATE TABLE IF NOT EXISTS ended_shares (id TEXT PRIMARY KEY);
+
 CREATE TABLE IF NOT EXISTS shared_requests (
   id TEXT PRIMARY KEY,
   bundle_id TEXT NOT NULL REFERENCES shared_bundles(id),
@@ -322,6 +327,8 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
   refunded_minor BIGINT,
   note TEXT
 );
+-- What it withdraws from: paid back though the account is deleted (SECURITY.md S-137).
+ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS subscription_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawal_open ON withdrawal_requests(user_id) WHERE state = 'requested';
 
 -- AI processing an account has used in a period ('trial', or 'YYYY-MM'), in thousandths of a page. Only a number, never what was read.
@@ -359,6 +366,15 @@ CREATE INDEX IF NOT EXISTS idx_reminder_dues_due ON reminder_dues(due_on);
 CREATE TABLE IF NOT EXISTS ai_seen (
   user_id TEXT NOT NULL,
   key TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+
+-- What the relay noticed of an account and cannot mail itself (plans/watch.ts): the server's hourly work mails it to the operator and deletes it. Numbers only.
+CREATE TABLE IF NOT EXISTS relay_alerts (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
   at TEXT NOT NULL,
   PRIMARY KEY (user_id, key)
 );

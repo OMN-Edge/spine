@@ -13,7 +13,8 @@ function fake(over: Partial<RemovalDeps> = {}, current = 'a') {
   const deps: RemovalDeps = {
     people: async () => ({ profiles: [person('a'), person('b'), person('c'), person('grant:x', true)], current }),
     open: async (id, force) => { calls.push(`open ${id}${force ? ' forced' : ''}`); },
-    links: async () => [{ id: 'l1', revoked: false }, { id: 'l2', revoked: true }],
+    // l2 is shown as ended, which the server may not have been told (SECURITY.md S-83); l3 is past its end.
+    links: async () => [{ id: 'l1', revoked: false, expires_at: '2999-01-01T00:00:00Z' }, { id: 'l2', revoked: true, expires_at: '2999-01-01T00:00:00Z' }, { id: 'l3', revoked: false, expires_at: '2020-01-01T00:00:00Z' }],
     revokeLink: async id => { calls.push(`revoke link ${id}`); },
     takeDownCard: async () => { calls.push('card down'); },
     grants: async () => [{ id: 'g1', profile_id: 'b', state: 'active' }, { id: 'g2', profile_id: 'c', state: 'active' }, { id: 'g3', profile_id: 'b', state: 'revoked' }],
@@ -29,7 +30,7 @@ describe('removing a person', () => {
   it('opens them, ends their links, card and access, opens another, and only then erases them', async () => {
     const { deps, calls } = fake();
     await removePerson('b', deps);
-    expect(calls).toEqual(['open b', 'revoke link l1', 'card down', 'end grant g1', 'open a forced', 'erase b', 'reload']);
+    expect(calls).toEqual(['open b', 'revoke link l1', 'revoke link l2', 'card down', 'end grant g1', 'open a forced', 'erase b', 'reload']);
   });
 
   it('stops, erasing nothing, when the emergency card could not be taken down: it would still open', async () => {

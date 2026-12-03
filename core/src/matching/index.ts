@@ -171,7 +171,7 @@ export async function testsIntroduced(userId: string, file: { grouping_confirmed
   const together = new Map<string, Set<string>>();
   for (const d of docs) {
     const inDocument = new Set<string>();
-    for (const m of await store.measurements.listForDocument(userId, d.id)) {
+    for (const m of await store.measurements.listShown(userId, d.id)) {
       const held = here.get(m.canonical) ?? { name: m.name, count: 0, units: new Set<string>() };
       held.count++;
       if (m.unit?.trim()) held.units.add(m.unit.trim());

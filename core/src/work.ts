@@ -14,6 +14,28 @@ export interface WorkClaims {
   release(id: string): Promise<void>;
 }
 
+/**
+ * What this device remembers of a file it is opening (drawing its pages, taking its text), which a page that dies in the middle of leaves behind: how many
+ * times that happened, so a file that stops the app is not begun again at every start (SECURITY.md S-128).
+ */
+export interface FileStops {
+  begun(id: string): Promise<void>;
+  ended(id: string): Promise<void>;
+  /** The times it was begun and never ended. */
+  count(id: string): Promise<number>;
+}
+/** An upload whose file stopped the app this many times is failed, not begun again: it can then be deleted, or tried again by the person. */
+export const MAX_STOPS = 2;
+
+let stops: FileStops | null = null;
+export function useFileStops(next: FileStops | null): void { stops = next; }
+/** Best effort: a device that keeps nothing remembers no stop. */
+export const fileStops: FileStops = {
+  begun: async id => { await stops?.begun(id).catch(() => undefined); },
+  ended: async id => { await stops?.ended(id).catch(() => undefined); },
+  count: async id => (await stops?.count(id).catch(() => 0)) ?? 0,
+};
+
 let saveNowImpl: (() => Promise<void>) | null = null;
 let claims: WorkClaims | null = null;
 

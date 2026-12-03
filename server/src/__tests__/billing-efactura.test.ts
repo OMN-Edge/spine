@@ -360,7 +360,23 @@ describe('Spine’s own e-Factura link', () => {
       }
       const rejected = issuerOver(anaf({ '/uploadb2c': ['<html><head><title>Request Rejected</title></head></html>'] }).fetcher);
       await expect(rejected.sendToAnaf({ id: 'cs_wait', series: 'SPN', number: '1' })).rejects.toMatchObject({ retry: false, message: expect.stringContaining('Request Rejected') });
-      await expect(issuerOver(anaf({}).fetcher).sendToAnaf({ id: 'cs_wait', series: 'SPN', number: '1' })).rejects.toBeInstanceOf(AnafError);
+      // ANAF was never reached: sent on a later try.
+      const down = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }) as unknown as typeof fetch;
+      await expect(issuerOver(down).sendToAnaf({ id: 'cs_wait', series: 'SPN', number: '1' })).rejects.toMatchObject({ name: 'AnafError', retry: true });
+    });
+
+    it('are never sent again by themselves where the upload had no answer, or the process ended during it: ANAF may have them (S-139)', async () => {
+      await authorised();
+      await issuerOver(anaf({}).fetcher).issue(draft({ id: 'cs_lost' }));
+      const lost = anaf({ '/uploadb2c': [] }); // the request goes out and no answer comes
+      expect(await issuerOver(lost.fetcher).sendToAnaf({ id: 'cs_lost', series: 'SPN', number: '1' })).toMatchObject({ sent: false, code: 3 });
+      // Left half way: the next pass uploads nothing and says so; the operator, who has looked, sends it.
+      await store().efacturaUpdateDocument('cs_lost', { anaf_message: 'being uploaded' }, T0.toISOString());
+      const next = anaf({ '/uploadb2c': ['<header ExecutionStatus="0" index_incarcare="5100"/>'] });
+      expect(await issuerOver(next.fetcher).sendToAnaf({ id: 'cs_lost', series: 'SPN', number: '1' })).toMatchObject({ code: 3 });
+      expect(next.calls.filter(c => c.url.includes('/upload'))).toHaveLength(0);
+      expect(await issuerOver(next.fetcher).sendToAnaf({ id: 'cs_lost', series: 'SPN', number: '1' })).toMatchObject({ code: 0 });
+      expect(await store().efacturaDocument('cs_lost')).toMatchObject({ anaf_index: '5100', anaf_state: 'sent', anaf_message: null });
     });
 
     it('have a PDF made here from the stored document with no request to ANAF, and the Ministry’s converter kept for comparison, with a clear word where it is not one', async () => {
@@ -521,18 +537,22 @@ describe('Spine’s own e-Factura link', () => {
       const efactura = efacturaFromSettings()!;
       await efactura.issuer.issue({ id: 'cs_route_pdf', paidAt: '2026-11-16T09:00:00.000Z', currency: 'RON', sendEmail: false, buyer: { name: 'Ion', email: 'i@spine.test', country: 'RO', city: 'Cluj', region: 'CJ', address: 'Str. 1' }, lines: [{ name: 'Plan', amountMinor: 4900, quantity: 1, vatPercent: 0 }] });
       const link = new URL(await efactura.issuer.pdfUrl({ id: 'cs_route_pdf' }));
+      const owner = await createTestUser('pdf-owner@spine.test');
+      const headers = { cookie: await loginAs(app, owner.email, TEST_PASSWORD) };
+      await store().queueInvoice('cs_route_pdf', owner.id, T0.toISOString());
       expect(link.origin).toBe('https://spine.test');
       const noNetwork = vi.fn(async () => { throw new Error('no network'); });
       vi.stubGlobal('fetch', noNetwork);
-      const ok = await app.inject({ method: 'GET', url: `${link.pathname}${link.search}` });
+      const ok = await app.inject({ method: 'GET', url: `${link.pathname}${link.search}`, headers });
       expect(ok.statusCode).toBe(200);
       expect(ok.headers['content-type']).toBe('application/pdf');
       expect(ok.headers['cache-control']).toContain('no-store');
       expect(ok.body.startsWith('%PDF')).toBe(true);
       expect(noNetwork).not.toHaveBeenCalled();
-      expect((await app.inject({ method: 'GET', url: link.pathname })).statusCode).toBe(404);
-      expect((await app.inject({ method: 'GET', url: `${link.pathname}?t=1.forged` })).statusCode).toBe(404);
-      expect((await app.inject({ method: 'GET', url: `${link.pathname.replace('cs_route_pdf', 'cs_other')}${link.search}` })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `${link.pathname}${link.search}` })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: link.pathname, headers })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `${link.pathname}?t=1.forged`, headers })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `${link.pathname.replace('cs_route_pdf', 'cs_other')}${link.search}`, headers })).statusCode).toBe(404);
     });
   });
 

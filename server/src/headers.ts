@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 /**
  * The headers Caddy and nginx put on every answer (`Caddyfile`, `nginx/spine.conf`), for a deployment with no proxy of ours in front, such as
@@ -37,6 +37,9 @@ export function securityHeaders(env: NodeJS.ProcessEnv = process.env): Record<st
   };
 }
 
+/** A request as the log keeps it: Fastify's own line without what follows the `?`, where an address, a code or a link's signature can be (S-140). */
+export const loggedRequest = (req: FastifyRequest) => ({ method: req.method, url: req.url.split('?', 1)[0], host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort });
+
 export const serverHeadersOn = (env: NodeJS.ProcessEnv = process.env): boolean => (env.SPINE_SERVER_HEADERS ?? 'off') === 'on';
 
 /** A dot-file anywhere in the path, which only `/.well-known/` may be (what the Caddyfile's `@dotfiles` and nginx's `location ~ /\.` deny). */
@@ -58,7 +61,7 @@ export function serverHeaders(app: FastifyInstance, env: NodeJS.ProcessEnv = pro
   app.addHook('onSend', async (req, reply, payload) => {
     for (const [name, value] of Object.entries(fixed)) reply.header(name, value);
     // A share's page and its sealed copy are never kept or indexed (SECURITY.md, shares)
-    if (req.url.startsWith('/share/')) {
+    if ((req.routeOptions.url ?? req.url).startsWith('/share/')) {
       reply.header('x-robots-tag', 'noindex, nofollow');
       reply.header('cache-control', 'no-store');
     }

@@ -81,6 +81,7 @@ async function documentEntry(
     user_notes: doc.user_notes,
     language: doc.language,
     reviewed: !!doc.reviewed,
+    needs_reading: !!doc.needs_reading,
     tags,
     doctors: doctors.map(d => {
       const how = links.find(l => l.doctor_id === d.id && l.role === d.role);
@@ -89,11 +90,11 @@ async function documentEntry(
         person: personOf.get(d.id) ?? null, source: how?.source ?? 'text', printed_code: how?.printed_code ?? null,
       };
     }),
-    fields: fields.map(f => ({
+    fields: fields.filter(f => pageNumberOf.has(f.page_id)).map(f => ({
       label: f.label, value: f.value, group_no: f.group_no, page: pageOf(f.page_id),
       source_snippet: f.source_snippet, bbox: box(f), confidence: f.confidence, owner_edited: editedFields.has(f.id),
     })),
-    measurements: measurements.map(m => ({
+    measurements: measurements.filter(m => pageNumberOf.has(m.page_id)).map(m => ({
       name: m.name, canonical: m.canonical, value_text: m.value_text, value_num: m.value_num, unit: m.unit,
       ref_low: m.ref_low, ref_high: m.ref_high, flag: m.flag, taken_on: m.taken_on, page: pageOf(m.page_id),
       source_snippet: m.source_snippet, bbox: box(m), confidence: m.confidence, owner_edited: editedMeasurements.has(m.id),
@@ -154,6 +155,16 @@ export async function exportDocument(userId: string, documentId: string): Promis
   // A document's export carries the doctors it names (and not the rest of the directory), so two of one name stay two.
   const named = await store.doctors.forDocument(userId, documentId);
   const personOf = new Map(named.map((d, i) => [d.id, i]));
+  const read = await documentEntry(store, userId, doc, numbered, 1, pages.length, personOf);
+  // It is handed to someone, so what a page that has left it said stays out, as it does of a share's copy (SECURITY.md S-45, S-95): what is on a page set aside, and until the document is read again what the earlier reading wrote.
+  if (pages.length <= doc.page_end - doc.page_start) Object.assign(read, { removed_fields: [], removed_measurements: [] });
+  if (doc.needs_reading) {
+    const byHand = new Set(await store.documents.editedColumns(userId, documentId));
+    if (!byHand.has('title')) read.title = null;
+    if (!byHand.has('ai_summary')) read.ai_summary = null;
+    if (!byHand.has('tags')) read.tags = [];
+    if (!byHand.has('doctors')) read.doctors = [];
+  }
   const entry: ManifestFile = {
     path: entryName,
     original_filename: upload.original_filename,
@@ -161,10 +172,10 @@ export async function exportDocument(userId: string, documentId: string): Promis
     sha256: sha256Hex(content),
     page_count: pages.length,
     pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1))),
-    documents: [await documentEntry(store, userId, doc, numbered, 1, pages.length, personOf)],
+    documents: [read],
   };
   const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), kind: 'document', files: [entry], links: [], episodes: [],
-    people: named.map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })), tags: [], test_aliases: [], decisions: [],
+    people: (read.doctors.length > 0 ? named : []).map(d => ({ name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code })), tags: [], test_aliases: [], decisions: [],
   };
   return {
     stream: zipOf(manifest, [{ path: entryName, from: content }]),

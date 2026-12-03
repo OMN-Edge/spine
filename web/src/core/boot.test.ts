@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { startCore } from './boot';
 import { memory } from './shims/fs';
 import fs from './shims/fs';
@@ -65,6 +65,16 @@ describe('the core, saving to and loading from the vault', () => {
     expect([...(image.bytes ?? [])]).toEqual([137, 80, 78, 71, 1, 2, 3]);
     expect(reads.sync).toBe(0); // fetched ahead of the route that reads it, not by a read that stops the core
     second.lock();
+  });
+
+  // SECURITY.md S-94: a document deleted just before the app was closed is in the links' copies until they are looked at again.
+  it('looks at the links again after a start, with nothing changed since', async () => {
+    const { store } = vault('profile-llllllll');
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const core = await startCore({ objects: store, profileId: 'profile-llllllll' });
+    expect(timers.mock.calls.filter(([, ms]) => ms === 15_000)).toHaveLength(1);
+    timers.mockRestore();
+    core.lock();
   });
 
   it('marks an upload that was left reading as failed when the core starts again, so it does not wait for ever', async () => {

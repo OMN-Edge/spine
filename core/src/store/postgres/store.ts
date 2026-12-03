@@ -1,5 +1,6 @@
 import type { AccountsStore, StoreConfig } from '../types.js';
 import { accountsSchema } from './schema-accounts.js';
+import { RELAY_ROLE, grantRelay } from './relay-role.js';
 import type { PgPool, PgQueryable } from './pool.js';
 import type { Begin, Query } from './query.js';
 import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository } from './billing.js';
@@ -43,8 +44,10 @@ export function createPostgresAccountsStoreWith(_config: StoreConfig, pool: PgPo
 async function applySchema(pool: PgPool): Promise<void> {
   const client = await pool.connect();
   try {
+    // The relay's login may not make tables: the server, which starts first, has.
+    if ((await client.query('SELECT current_user::text AS me')).rows[0]?.me === RELAY_ROLE) return;
     await client.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK]);
-    try { await client.query(accountsSchema); } finally { await client.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK]); }
+    try { await client.query(accountsSchema); await grantRelay(client); } finally { await client.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK]); }
   } finally {
     client.release();
   }

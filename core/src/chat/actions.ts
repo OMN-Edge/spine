@@ -101,7 +101,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (!doc) return UNKNOWN(label);
     s.looked.push(`read the fields of ${s.registry.label(doc)}`);
     step(s, { kind: 'fields', detail: named(doc) });
-    const fields = (await getStore().fields.listForDocument(s.userId, doc.id)).slice(0, 80);
+    const fields = (await getStore().fields.listShown(s.userId, doc.id)).slice(0, 80);
     if (fields.length === 0) return 'That document has no extracted fields.';
     return s.budget.take(fields.map(f => {
       const ref = [...s.registry.fieldRefs.entries()].find(([, v]) => v.id === f.id)?.[0] ?? `F${s.registry.fieldRefs.size + 1}`;
@@ -242,7 +242,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (!doc) return UNKNOWN(label);
     s.looked.push(`read the results of ${s.registry.label(doc)}`);
     step(s, { kind: 'fields', detail: named(doc) });
-    const results = (await getStore().measurements.listForDocument(s.userId, doc.id)).slice(0, 80);
+    const results = (await getStore().measurements.listShown(s.userId, doc.id)).slice(0, 80);
     if (results.length === 0) return 'That document has no results.';
     return s.budget.take(results.map(m => {
       const ref = [...s.registry.resultRefs.entries()].find(([, v]) => v.id === m.id)?.[0] ?? `M${s.registry.resultRefs.size + 1}`;
@@ -391,7 +391,8 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       if (value === f.value && label === f.label) continue;
       if (!value || value.length > LIMITS.value || !label || label.length > LIMITS.label) return 'A field value or label is empty or too long. Nothing was proposed.';
       fieldEdits.update.push({ id: f.id, label, value });
-      changes.push({ what: 'field_update', label: f.label, from: f.value, to: value });
+      // A new label is part of what Confirm saves, so the card shows it on both sides (S-125).
+      changes.push(label === f.label ? { what: 'field_update', label, from: f.value, to: value } : { what: 'field_update', label: f.label, from: `${f.label}: ${f.value}`, to: `${label}: ${value}` });
     }
     for (const ref of field_removes ?? []) {
       const f = own(ref);
@@ -415,7 +416,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
 
     // Results (measurements): the number, unit, range and date of a value. The route works the flag out again from value and range.
     const shownResult = (r: { value_text: string; unit: string | null; ref_low: number | null; ref_high: number | null; taken_on: string | null }) =>
-      `${r.value_text}${r.unit ? ` ${r.unit}` : ''}${r.ref_low !== null && r.ref_high !== null ? ` (${r.ref_low}–${r.ref_high})` : ''}${r.taken_on ? `, ${r.taken_on}` : ''}`;
+      `${r.value_text}${r.unit ? ` ${r.unit}` : ''}${r.ref_low !== null && r.ref_high !== null ? ` (${r.ref_low}–${r.ref_high})` : r.ref_high !== null ? ` (< ${r.ref_high})` : r.ref_low !== null ? ` (> ${r.ref_low})` : ''}${r.taken_on ? `, ${r.taken_on}` : ''}`;
     const ownResult = (ref: string) => {
       const r = s.registry.resultRefs.get(ref.trim().toUpperCase());
       return r && r.documentId === doc.id ? r : null;
@@ -435,7 +436,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       if (next.value_text.length > LIMITS.measurementValue || name.length > LIMITS.label) return 'A result’s name or value is too long. Nothing was proposed.';
       if (next.taken_on && validWhen(next.taken_on) === null) return 'A result’s date must be a real day (YYYY-MM-DD) or month (YYYY-MM). Nothing was proposed.';
       resultEdits.update.push({ id: r.id, name, canonical: name === r.name ? r.canonical : undefined, value: next.value_text, unit: next.unit, ref_low: next.ref_low, ref_high: next.ref_high, taken_on: next.taken_on });
-      changes.push({ what: 'result_update', name: r.name, from: shownResult(r), to: shownResult(next) });
+      changes.push({ what: 'result_update', name: r.name, ...(name === r.name ? { from: shownResult(r), to: shownResult(next) } : { from: `${r.name}: ${shownResult(r)}`, to: `${name}: ${shownResult(next)}` }) });
     }
     for (const ref of result_removes ?? []) {
       const r = ownResult(ref);

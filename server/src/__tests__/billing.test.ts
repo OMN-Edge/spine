@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { createHmac } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { PAGE, PLANS, TRIAL_MONTHS } from 'spine-core/billing/plans.js';
-import { costKey, euroKey, tokenKey } from '../plans/cost.js';
+import { INSTANCE, costKey, euroKey, instanceCostKey, readersEuroKey, tokenKey } from '../plans/cost.js';
 import { fairUseOf } from '../plans/fair-use.js';
 import { euroCeiling } from '../plans/ceiling.js';
 import { standingOf } from '../plans/seat.js';
@@ -10,7 +10,7 @@ import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID, TEST_PASSWORD } from './helpers/seed.js';
 import { billingOn, loadBillingConfig } from '../billing/config.js';
 import { confirmWaiting, resetConfirmations } from '../billing/confirm.js';
-import { createRelayGate } from '../plans/gate.js';
+import { createRelayGate, FAIR_USE_MESSAGE } from '../plans/gate.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { loadPrices, resetCatalog } from '../billing/catalog.js';
 import { resetRenewals } from '../billing/renewal.js';
@@ -86,10 +86,11 @@ const eventBody = (type: string, data: Record<string, any>, extra: Record<string
   }
   if (!EVENT_TYPES[type]) return JSON.stringify({ ...base, type, data: { object: data } });
   const end = data.current_billing_period?.ends_at;
+  const start = data.current_billing_period?.starts_at;
   const object = {
     id: data.id, status: data.status, customer: data.customer_id, metadata: data.custom_data?.user_id ? { user_id: data.custom_data.user_id } : {},
     cancel_at_period_end: data.scheduled_change?.action === 'cancel',
-    items: { data: (data.items ?? []).map((i: { price: { id: string } }) => ({ price: { id: i.price.id, recurring: { interval: data.billing_cycle?.interval ?? 'year' } }, ...(end ? { current_period_end: unix(end) } : {}) })) },
+    items: { data: (data.items ?? []).map((i: { price: { id: string } }) => ({ price: { id: i.price.id, recurring: { interval: data.billing_cycle?.interval ?? 'year' } }, ...(start ? { current_period_start: unix(start) } : {}), ...(end ? { current_period_end: unix(end) } : {}) })) },
   };
   return JSON.stringify({ ...base, type: EVENT_TYPES[type], data: { object } });
 };
@@ -363,6 +364,21 @@ describe('plans and payment', () => {
       expect((await get('/api/billing', { cookie: await loginAs(app, user.email, user.password) })).json().subscription).toMatchObject({ founding: false });
     });
 
+    it('keeps the plan an account pays for when an earlier, paused subscription is set to end (S-133)', async () => {
+      on();
+      const user = await createTestUser('pausedfirst@spine.test', { createdAt: LONG_AGO });
+      const day = (n: number) => new Date(Date.now() + n * 24 * 3600e3).toISOString();
+      const unpaid = { id: 'sub_paused', status: 'paused', current_billing_period: { starts_at: day(-20), ends_at: day(345) } };
+      await hook(eventBody('subscription.updated', subscription(user.id, unpaid)));
+      expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_paused', status: 'paused' });
+      await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_current' })));
+      const paid = await getAccountsStore().billing.get(user.id);
+      expect(paid).toMatchObject({ subscription_id: 'sub_current', status: 'active' });
+      // Cancelled on Stripe's page, for the period's end: told as paused, not as cancelled.
+      await hook(eventBody('subscription.updated', subscription(user.id, { ...unpaid, scheduled_change: { action: 'cancel' } })));
+      expect(await getAccountsStore().billing.get(user.id)).toEqual(paid);
+    });
+
     it('notes an account that has a plan being given a second subscription, once, and still applies it', async () => {
       on();
       const warn = vi.spyOn(logger, 'warn');
@@ -440,6 +456,23 @@ describe('plans and payment', () => {
       expect((await hook(eventBody('customer.updated', { id: 'ctm_9' }))).statusCode).toBe(200);
       expect((await hook(eventBody('subscription.created', subscription('nobody-here', { id: 'sub_gone' })))).statusCode).toBe(200);
       expect(await getAccountsStore().billing.findBySubscription('sub_gone')).toBeNull();
+    });
+
+    it('tell the operator of a disputed payment, once, and of a subscription that goes on for an account that is gone (S-135, S-137)', async () => {
+      Object.assign(process.env, BILLING, { SPINE_ALERT_EMAIL: 'alerts@spine.test' });
+      const sent: MailMessage[] = [];
+      resetMailer({ enabled: true, async send(m) { sent.push(m); } });
+      const told = (what: string) => sent.filter(m => `${m.subject} ${m.text}`.includes(what)).length;
+      try {
+        const dispute = eventBody('charge.dispute.created', { id: 'dp_1', charge: 'ch_disputed' });
+        expect((await hook(dispute)).statusCode).toBe(200);
+        expect((await hook(dispute)).statusCode).toBe(200);
+        expect(told('dp_1')).toBe(1);
+        await hook(eventBody('subscription.updated', subscription('gone-account', { id: 'sub_ending', scheduled_change: { action: 'cancel' } })));
+        await hook(eventBody('subscription.canceled', subscription('gone-account', { id: 'sub_ended', status: 'canceled' })));
+        await hook(eventBody('subscription.updated', subscription('gone-account', { id: 'sub_charging' })));
+        expect([told('sub_ending'), told('sub_ended'), told('sub_charging')]).toEqual([0, 0, 1]);
+      } finally { resetMailer(null); }
     });
 
     it('answer 404 when there are no plans', async () => {
@@ -735,6 +768,52 @@ describe('plans and payment', () => {
       expect(await gate().admit('share:share-trial-totals', 'translation')).toMatchObject({ code: 'allowance_used' });
       expect(await gate().admit(user.id, 'extraction')).toBeNull();
       expect(await gate().admit(user.id, 'embed')).toBeNull();
+    });
+
+    it('raises the ceiling in euros by the pages there were to read, not by those a device names, however many calls at once (S-123)', async () => {
+      for (const user of [await createTestUser('ceiling-claims@spine.test'), await paidAccount('ceiling-claims-paid@spine.test')]) {
+        const before = await ceilingOf(user.id);
+        await Promise.all(Array.from({ length: 20 }, (_, i) => gate().settle(user.id, 'extraction', 2000, i % 2 ? { pages: 1000 } : { reads: { upload: `upload-${i}-aaaa`, pages: Array.from({ length: 60 }, (_x, n) => n + 1) } })));
+        await gate().settle(user.id, 'extraction', 2000, { pages: 1000 });
+        expect(await ceilingOf(user.id)).toBe(before);
+      }
+    });
+
+    it('holds what the readers of an account’s links cost to a ceiling of its own, over all of them, and never stops the owner for it (S-124)', async () => {
+      const store = getAccountsStore();
+      const month = new Date().toISOString().slice(0, 7);
+      const owner = await paidAccount('readers@spine.test');
+      const link = async (id: string) => { await store.shared.put(owner.id, { id, expiresAt: '2999-01-01T00:00:00.000Z', requireApproval: false, size: 1, blobs: 0, blobBytes: 0 }, LONG_AGO); return `share:${id}`; };
+      const first = await link('readers-link-1');
+      const instance = await store.usage.aiUsed(INSTANCE, instanceCostKey(month));
+      let calls = 0;
+      while (!(await gate().admit(first, 'agent')) && calls < 200) { await gate().settle(first, 'agent', 500_000, { usage: { inputTokens: 200_000, outputTokens: 60_000 } }); calls++; }
+      expect(calls).toBe(15); // twelve euros at 84 cents a call
+      expect(await gate().admit(first, 'translation')).toEqual({ status: 402, error: FAIR_USE_MESSAGE, code: 'fair_use' });
+      // Another link has no new one, and a link that has ended runs nothing more; a call in flight when it ended is still counted.
+      expect(await gate().admit(await link('readers-link-2'), 'agent')).toMatchObject({ code: 'fair_use' });
+      await store.shared.revoke(owner.id, 'readers-link-1', new Date().toISOString());
+      expect(await gate().admit(first, 'agent')).toMatchObject({ code: 'plan_required' });
+      const counted = await store.usage.aiUsed(owner.id, readersEuroKey(month));
+      await gate().settle(first, 'agent', 500_000, { owner: owner.id, usage: { inputTokens: 1000, outputTokens: 0 } });
+      expect(await store.usage.aiUsed(owner.id, readersEuroKey(month))).toBe(counted + 1510);
+      // It is in what the instance and the account cost, which the operator is told by, and not in what stops the owner.
+      expect(await store.usage.aiUsed(INSTANCE, instanceCostKey(month))).toBe(instance + counted + 1510);
+      expect(await store.usage.aiUsed(owner.id, costKey('chat', month))).toBe(counted + 1510);
+      expect(await store.usage.aiUsed(owner.id, euroKey(month))).toBe(0);
+      for (const task of ['extraction', 'translation', 'agent'] as const) expect(await gate().admit(owner.id, task), task).toBeNull();
+    });
+
+    it('does not let a link’s reader name the owner’s translated pages away (S-124)', async () => {
+      const store = getAccountsStore();
+      const owner = await paidAccount('readers-pages@spine.test');
+      await store.shared.put(owner.id, { id: 'readers-pages', expiresAt: '2999-01-01T00:00:00.000Z', requireApproval: false, size: 1, blobs: 0, blobBytes: 0 }, LONG_AGO);
+      for (let i = 0; i < 4; i++) await gate().settle('share:readers-pages', 'translation', 2048, { pages: 1000 });
+      expect(await gate().admit(owner.id, 'translation')).toBeNull();
+      const trial = await createTestUser('readers-trial@spine.test');
+      await store.shared.put(trial.id, { id: 'readers-trial', expiresAt: '2999-01-01T00:00:00.000Z', requireApproval: false, size: 1, blobs: 0, blobBytes: 0 }, LONG_AGO);
+      await gate().settle('share:readers-trial', 'translation', 2048, { pages: 1000 });
+      expect(await store.usage.aiUsed(trial.id, 'trial:translated')).toBe(1);
     });
 
     it('lets Essential ask questions and translate its lists but not a document, and counts its pages ten a month', async () => {
@@ -1148,6 +1227,34 @@ describe('plans and payment', () => {
       expect(await gate().admit(user.id, 'extraction', { pages: 1 })).toMatchObject({ code: 'allowance_used' });
       // A new month has its own pages again, and what the top-up left is still there for after them.
       await bought(user.id, 'pri_topup', 'txn_topup_2');
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
+    });
+
+    it('takes the pages back when it is paid back: the part refunded, once however often it is told, and never more than are left (S-135)', async () => {
+      on();
+      await setSale({ ...PREMIUM_SALE, ...TOPUP_SALE });
+      process.env.SPINE_DOMAIN = 'spine.example.org';
+      const user = await granted('addon-refund@spine.test', 'premium');
+      await bought(user.id, 'pri_topup', 'txn_back_1');
+      await bought(user.id, 'pri_topup', 'txn_back_2');
+      const refund = (session: string, minor: number) => {
+        stripe(CATALOG, c => (c.url.includes('/v1/checkout/sessions?payment_intent=') ? { json: { data: [{ id: session, client_reference_id: user.id }] } } : c.method === 'GET' ? { json: { data: [] } } : undefined));
+        return hook(JSON.stringify({ id: `evt_${Math.random()}`, type: 'charge.refunded', created: unix(new Date().toISOString()), data: { object: { id: 'ch_back', payment_intent: 'pi_back', amount: 1000, amount_refunded: minor, refunded: minor === 1000, currency: 'eur' } } }));
+      };
+      expect((await refund('txn_back_1', 400)).statusCode).toBe(200);
+      expect(await topupLeft(store(), user.id)).toBe(160);
+      await Promise.all([refund('txn_back_1', 1000), refund('txn_back_1', 1000)]);
+      await refund('txn_back_1', 1000);
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
+      // Used but for ten, and paid back whole all the same: the ten go, and the next one bought is whole.
+      await store().usage.aiAdd(user.id, 'once:topup:used', 90);
+      await refund('txn_back_2', 1000);
+      expect(await topupLeft(store(), user.id)).toBe(0);
+      stripe();
+      await bought(user.id, 'pri_topup', 'txn_back_3');
+      expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
+      // A payment that was no top-up takes nothing.
+      await refund('txn_a_plan', 1000);
       expect(await topupLeft(store(), user.id)).toBe(TOPUP_PAGES);
     });
 

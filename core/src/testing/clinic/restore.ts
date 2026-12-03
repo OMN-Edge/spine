@@ -72,7 +72,7 @@ function documentOf(d: DocSpec, page: Page, texts: string[]): ManifestDocument {
   const rows = base.body.kind === 'lab' ? base.body.groups.flatMap(g => g.rows) : [];
   return {
     page_start: 1, page_end: texts.length, title: words.title[0], doc_date: base.date, provider: PROVIDERS[base.provider]!.name, doc_type: DOC_TYPE[base.body.kind],
-    ai_summary: words.summary[0], user_notes: null, language: 'ro', reviewed: d.id !== 'pneu-xray2', tags: TAGS[d.cycle] ?? [],
+    ai_summary: words.summary[0], user_notes: null, language: 'ro', reviewed: d.id !== 'pneu-xray2', needs_reading: false, tags: TAGS[d.cycle] ?? [],
     doctors: page.doctor && specialty
       ? [{ name: page.doctor.name, specialty, clinic: PROVIDERS[base.provider]!.name, license_code: page.doctor.code, role: base.body.kind === 'rx' ? 'prescriber' : 'author', person: null, source: 'text', printed_code: page.doctor.code }]
       : [],

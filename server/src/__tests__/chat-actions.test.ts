@@ -311,6 +311,28 @@ describe('tidying duplicates', () => {
   });
 });
 
+describe('the card and what Confirm saves', () => {
+  it('shows a new label, a new name and a range with one bound, which are saved too (S-125)', async () => {
+    const d = await doc('Blood', 'Blood');
+    const page = (await getStore().pages.listForDocument(OWNER_ID, d.id))[0]!;
+    expect((await app.inject({ method: 'PATCH', url: `/api/documents/${d.id}`, headers: { cookie }, payload: {
+      fields: { add: [{ label: 'allergy', value: 'penicillin', page_id: page.id }] },
+      measurements: { add: [{ name: 'Creatinine', value: '3.1', unit: 'mg/dL', ref_low: null, ref_high: 1.2, taken_on: '2026-01-10', page_id: page.id }] } } })).statusCode).toBe(200);
+    const propose = async (change: object) => {
+      const reply = await run([
+        { tools: [{ name: 'search_documents', args: { query: 'blood' } }] },
+        { tools: [{ name: 'get_results', args: { label: 'D1' } }, { name: 'get_fields', args: { label: 'D1' } }] },
+        { tools: [{ name: 'propose_edit_document', args: { document: 'D1', ...change } }] },
+        { say: 'ok' },
+      ]);
+      return (reply.proposals![0] as Extract<Proposal, { kind: 'edit_document' }>).changes;
+    };
+    expect(await propose({ result_updates: [{ result: 'M1', ref_high: 12 }] })).toEqual([{ what: 'result_update', name: 'Creatinine', from: '3.1 mg/dL (< 1.2), 2026-01-10', to: '3.1 mg/dL (< 12), 2026-01-10' }]);
+    expect(await propose({ result_updates: [{ result: 'M1', name: 'Cholesterol' }] })).toEqual([{ what: 'result_update', name: 'Creatinine', from: 'Creatinine: 3.1 mg/dL (< 1.2), 2026-01-10', to: 'Cholesterol: 3.1 mg/dL (< 1.2), 2026-01-10' }]);
+    expect(await propose({ field_updates: [{ field: 'F1', label: 'tolerated drug', value: 'penicillin' }] })).toEqual([{ what: 'field_update', label: 'allergy', from: 'allergy: penicillin', to: 'tolerated drug: penicillin' }]);
+  });
+});
+
 describe('results, the library and existing share links', () => {
   const addResult = (d: { id: string; pageId: string | null }, name: string, canonical: string, value: string, unit: string, low: number | null, high: number | null) =>
     getStore().measurements.create(OWNER_ID, { id: uuidv4(), documentId: d.id, pageId: d.pageId!, name, canonical, valueText: value, valueNum: Number(value), unit, refLow: low, refHigh: high, flag: null, takenOn: '2026-02-01', sourceSnippet: null, bbox: null, confidence: 1 });

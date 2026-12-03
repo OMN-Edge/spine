@@ -21,6 +21,9 @@ export function usageRepository(db: Database): UsageRepository {
   const holder = db.prepare('SELECT device FROM work_claims WHERE user_id = ? AND work_id = ?');
   const release = db.prepare('DELETE FROM work_claims WHERE user_id = ? AND work_id = ? AND device = ?');
   const forgetClaims = db.prepare('DELETE FROM work_claims WHERE user_id = ? AND until < ?');
+  const leaveAlert = db.prepare('INSERT OR IGNORE INTO relay_alerts (user_id, key, value, at) VALUES (?, ?, ?, ?)');
+  const waitingAlerts = db.prepare('SELECT user_id, key, value FROM relay_alerts ORDER BY at');
+  const forgetAlert = db.prepare('DELETE FROM relay_alerts WHERE user_id = ? AND key = ?');
   const see = db.prepare('INSERT OR IGNORE INTO ai_seen (user_id, key, at) VALUES (?, ?, ?)');
   const forgetSeen = db.prepare('DELETE FROM ai_seen WHERE user_id = ? AND at < ?');
 
@@ -37,6 +40,9 @@ export function usageRepository(db: Database): UsageRepository {
       forgetClaims.run(id, new Date(Date.parse(now) - 24 * 3600e3).toISOString());
     },
 
+    async leaveAlert(userId, key, value, at) { leaveAlert.run(owner(userId), key, value, at); },
+    async waitingAlerts() { return waitingAlerts.all() as Array<{ user_id: string; key: string; value: string }>; },
+    async forgetAlert(userId, key) { forgetAlert.run(owner(userId), key); },
     async see(userId, key, at) {
       const id = owner(userId);
       const fresh = see.run(id, key, at).changes === 1;

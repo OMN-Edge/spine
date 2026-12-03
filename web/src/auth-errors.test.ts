@@ -31,25 +31,23 @@ describe('what a refusal on the way in says', () => {
     expect(requestError(t, refusal(500), 'fallback')).toBe('fallback');
   });
 
-  it('takes an address not yet confirmed and an account not yet approved as steps to take, not as mistakes', () => {
-    expect(notYet(refusal(403, 'email_not_verified'))).toBe('unverified');
-    expect(notYet(refusal(403, 'awaiting_approval'))).toBe('waiting');
-    expect(notYet(refusal(401, 'invalid_credentials'))).toBeNull();
-    expect(notYet(new Error('offline'))).toBeNull();
+  it('takes an account not yet approved as a step to take, not as a mistake', () => {
+    expect(notYet(refusal(403, 'awaiting_approval'))).toBe(true);
+    expect(notYet(refusal(401, 'invalid_credentials'))).toBe(false);
+    expect(notYet(new Error('offline'))).toBe(false);
   });
 
   it('does not say which half of a wrong sign-in was wrong, and says a wrong code as a wrong code', () => {
-    expect(signInError(t, refusal(401), 'password')).toBe('The email address or the password is not right.');
+    expect(signInError(t, refusal(401), 'password')).toBe('The email address or the password is not right, or the address is not confirmed yet.');
     expect(signInError(t, refusal(400), 'password')).toBe('Type your email address and your password.');
     expect(signInError(t, refusal(401), 'code')).toBe('That code is not right. Try again.');
     expect(signInError(t, refusal(400), 'code')).toBe('Type the code.');
     expect(signInError(t, refusal(401, 'login_expired'), 'code')).toBe('That took too long. Sign in again.');
     expect(signInError(t, refusal(429, 'too_many_codes'), 'code')).toBe('No more codes can be sent for this sign-in. Use the last one, or sign in again.');
-    expect(signInError(t, refusal(403, 'email_not_verified'), 'password')).toContain('Confirm your email address first');
   });
 
   it('says of a link that no longer works why, and where a new one comes from', () => {
-    expect(verifyError(t, refusal(400, 'invalid_link'))).toBe('This link does not work any more: it was used, or it is more than 24 hours old. Sign in to get a new one.');
+    expect(verifyError(t, refusal(400, 'invalid_link'))).toBe('This link does not work any more: it was used, or it is more than 24 hours old. If you cannot sign in, sign up again to get a new one.');
     expect(resetError(t, refusal(400, 'invalid_link'), false)).toBe('This link does not work any more: it was used, or it is more than an hour old. Ask for a new one.');
     expect(verifyError(t, refusal(500))).toBe('Your address could not be confirmed just now. Open the link again in a moment.');
   });

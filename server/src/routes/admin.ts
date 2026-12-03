@@ -197,10 +197,12 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const tell = async (message: ReturnType<typeof withdrawalAcceptedMail>) => { if (mailer.enabled) await mailer.send(message).catch(err => logger.warn('a withdrawal mail could not be sent', { reason: err instanceof Error ? err.message : String(err) })); };
     const config = loadBillingConfig();
     const sub = await store.billing.get(request.user_id);
-    if (!config.enabled || sub?.provider !== config.provider || !sub.subscription_id) return reply.status(409).send({ error: 'there is no subscription to end and pay back here: refund it at the payment provider' });
+    // The one the request is for: the account may be gone, or have another since (SECURITY.md S-137).
+    const subscriptionId = request.subscription_id ?? (config.enabled && sub?.provider === config.provider ? sub.subscription_id : null);
+    if (!config.enabled || !subscriptionId) return reply.status(409).send({ error: 'there is no subscription to end and pay back here: refund it at the payment provider' });
     try {
-      const since = sub.started_at ?? await store.billing.firstPaymentAt(request.user_id);
-      const paid = await billingProvider(config).withdraw({ subscriptionId: sub.subscription_id, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}`, since });
+      const since = (sub?.subscription_id === subscriptionId ? sub.started_at : null) ?? await store.billing.firstPaymentAt(request.user_id);
+      const paid = await billingProvider(config).withdraw({ subscriptionId, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}`, since });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));
       if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, paid.refundedMinor, paid.currency));
@@ -317,6 +319,10 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   app.post<{ Params: { id: string } }>('/api/admin/accounts/:id/approve', { preHandler: [requireAuth, door('support', 'change'), requireRecentAuth] }, async (req, reply) => {
     const store = getAccountsStore();
     const user = await store.users.findById(req.params.id);
+    // Approving stands for confirming the address only where no mail can confirm it: with a mailer the person opens their link first. And an address the settings name as an
+    // administrator's is approved by an administrator, or whoever holds the support job could ask for an account at one nobody uses and let themselves in (S-138).
+    if (user?.approved === 0 && admins().has(user.email.toLowerCase()) && !(await requestJobs(req, doors)).admin) return reply.status(403).send({ error: 'only an administrator can approve this address' });
+    if (user?.approved === 0 && !user.email_verified_at && getMailer().enabled) return reply.status(409).send({ error: 'the address is not confirmed yet: the person opens the link in their mail first', code: 'email_not_verified' });
     if (!user || !(await store.users.approve(user.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such account waiting for approval' });
     logger.info('an account was approved', { by: req.userId, userId: user.id });
     const mailer = getMailer();

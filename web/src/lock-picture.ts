@@ -24,8 +24,21 @@ export function lockLines(card: Pick<CardContent, 'allergies' | 'medications' | 
   ].filter((x): x is { label: string; value: string; alert: boolean } => !!x);
 }
 
-/** A short fingerprint of what the picture shows, so the page can say when the card has changed since it was made. */
-export const lockStamp = (name: string, lines: Array<{ value: string }>, code: string | null) => [name, ...lines.map(l => l.value), code ?? ''].join('\u0001');
+/** Sixteen bits of a text (FNV-1a, folded): enough to notice a change, and too few to say what the text was, since countless others give the same. */
+const fold = (text: string) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (((h >>> 16) ^ h) & 0xffff).toString(16).padStart(4, '0');
+};
+
+/**
+ * A short mark of what the picture shows, so the page can say when the card has changed since it was made. It stays in this browser after the
+ * person signs out, so it holds none of the card's words and not the card's address (SECURITY.md S-86).
+ */
+export const lockStamp = (name: string, lines: Array<{ value: string }>, code: string | null) => fold([name, ...lines.map(l => l.value), code ?? ''].join('\u0001'));
+
+/** What was kept when the picture was made. An earlier version kept the words themselves: those are replaced by their mark. */
+export const madeOf = (kept: { on: string; stamp: string } | null) => (kept && kept.stamp.length > 4 ? { on: kept.on, stamp: fold(kept.stamp) } : kept);
 
 /** Draws the picture: pine ground, white type, allergies in red; returns a PNG. */
 export async function drawLockPicture(o: { width: number; height: number; heading: string; name: string; lines: Array<{ label: string; value: string; alert: boolean }>; code: string | null; codeLine: string }): Promise<Blob> {

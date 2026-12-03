@@ -594,7 +594,7 @@ export interface DeskThreadRequest {
 export interface DeskKeyView {
   keys: Array<{ id: string; public_key: string; retired_at: string | null }>; current: string | null;
   mine: Array<{ key_id: string; sealed: string | null; boxed: string | null; giver_public_key: string | null }>;
-  holders: Array<{ user_id: string; email: string | null; opened: boolean }>; own_public_key: string | null; can_make: boolean;
+  holders: Array<{ user_id: string; email: string | null; opened: boolean }>; can_make: boolean;
 }
 
 export class ApiError extends Error {
@@ -948,7 +948,7 @@ export const api = {
     log: (page = 1) => req<Paged & { lines: Array<{ at: string; kind: string; actor: string | null; subject: string | null; detail: Record<string, unknown> | null }> }>(`/api/admin/log?page=${page}`),
     notices: () => req<{ notices: StaffNotices; time_zone: string | null }>('/api/admin/notices'),
     saveNotices: (n: StaffNotices) => put<{ ok: boolean }>('/api/admin/notices', n),
-    findAccounts: (q: string) => req<{ accounts: Array<{ id: string; email: string; name: string | null }> }>(`/api/admin/accounts/find?q=${encodeURIComponent(q)}`),
+    findAccounts: (q: string) => post<{ accounts: Array<{ id: string; email: string; name: string | null }> }>('/api/admin/accounts/find', { q }),
     account: (id: string) => req<{ account: AccountView }>(`/api/admin/accounts/${encodeURIComponent(id)}/view`),
     /** What the operator looks at: counts and the plans accounts are on, never a person (the server's `dashboard.ts`). */
     dashboard: () => req<AdminDashboard>('/api/admin/dashboard'),
@@ -1019,7 +1019,7 @@ export const api = {
   support: {
     key: () => req<{ key: { id: string; public_key: string } | null }>('/api/support/key'),
     /** Says which share holds the records opened to the one who asked, and until when (T-174); `end` takes it away. */
-    access: (id: string, link: string, until: string, by: string | null) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`, { link, until, by }),
+    access: (id: string, link: string, until: string, by: string | null, ask: number) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`, { link, until, by, ask }),
     endAccess: (id: string) => del<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`),
     /** Whether someone who answers is within their hours now, and if not when the next one starts. */
     hours: () => req<{ now: boolean; next: string | null }>('/api/support/hours'),
@@ -1131,6 +1131,7 @@ export const api = {
         vaultState.stashMaster(masterKey);
         // The server accepted what was derived: this address has a vault at this cost, and a later answer is held to that (S-37).
         rememberKdf(email, kdf);
+        vaultState.signedInAsTyped(kdf.vault ? null : password);
         return result;
       } catch (err) {
         vaultState.stashMaster(null);
@@ -1202,12 +1203,10 @@ export const api = {
     /** `waiting` is an address confirmed for an account that is not approved yet: there is no signing in to offer. */
     verify: (token: string) => post<{ ok: boolean; waiting?: boolean }>('/api/auth/verify', { token }),
     // The server's own sentence comes with these answers and is read by no page: each says its own, in the reader's language.
-    resendVerification: (email: string) => post<{ ok: boolean }>('/api/auth/resend-verification', { email }),
+    /** `salt` is the one of the keys this page signed up with, so the link sent again is this sign-up's and not another's for the same address. */
+    resendVerification: (email: string, salt?: string) => post<{ ok: boolean }>('/api/auth/resend-verification', { email, salt }),
     forgot: (email: string) => post<{ ok: boolean }>('/api/auth/forgot', { email }),
-    /** `code` is a second-factor code, for an account that has one (S-38). */
-    reset: (token: string, password: string, code?: string) =>
-      post<{ ok: boolean }>('/api/auth/reset', { token, password, code: code || undefined }),
-    /** `proof` is the signature a reset by the recovery kit carries (`resetProof`); starting over (`erase`) has none to give. */
+    /** `code` is a second-factor code, for an account that has one (S-38). `proof` is the signature a reset by the recovery kit carries (`resetProof`); starting over (`erase`) has none to give. */
     resetVault: async (token: string, change: { authValue: string; keys: VaultKeyPayload }, erase = false, code?: string, proof?: string) => {
       const result = await post<{ ok: boolean }>('/api/auth/reset', { token, auth_value: change.authValue, keys: change.keys, erase: erase || undefined, code: code || undefined, proof });
       // Starting over erased the records: what this browser still holds of them (the open core, the sealed copy) goes too, or the next sign-in shows them.
@@ -1227,6 +1226,8 @@ export const api = {
     },
     /** Whether the password was typed recently enough for the actions that ask for it again. */
     reauthStatus: () => req<{ fresh: boolean }>('/api/auth/reauth'),
+    /** The same with the value already derived from the password the records were just opened with. */
+    reauthWith: (value: string) => post<{ ok: boolean }>('/api/auth/reauth', { password: value }),
     reauth: async (password: string, code?: string) => {
       const credential = await credentialFor(password);
       return post<{ ok: boolean }>('/api/auth/reauth', code ? { password: credential, code } : { password: credential });

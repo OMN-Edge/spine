@@ -158,6 +158,7 @@ export default function PlanCard() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>
             <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>
+            <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>
           </div>
         </div>
       )}
@@ -204,7 +205,8 @@ export default function PlanCard() {
       )}
       {trialUsedUp && <p className="text-sm text-amber-700 mb-3">{t('You have used up one of the trial’s totals. Your archive stays visible and you can export it; to add, ask or translate more, choose a plan.')}{!!billing.founding_left && ` ${t('Premium by the year is at the founding price while places are left.')}`}</p>}
       {/* The plans, and buying one, are their own pages (`/plans`, then `/checkout`): here, a way there, made prominent when the trial nears its end or a total is used up. */}
-      {!paid && prices && (
+      {/* Not while a withdrawal is being paid back: the checkout refuses until it is. */}
+      {!paid && !withdrawn && prices && (
         <p className="mb-3 text-sm">
           <Link to="/plans" className={offer ? `${buttonClass} inline-block w-auto text-center` : 'rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50'}>{t('Choose a plan')}</Link>
         </p>

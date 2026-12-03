@@ -25,7 +25,7 @@ export default function ShareLinkActions({ link, className = '' }: { link: Share
       .then(a => { if (live) setAddress(a); })
       .catch(err => { if (live && err instanceof ApiError && err.code === 'not_kept') setAddress('not_kept'); });
     return () => { live = false; };
-  }, [link.id]);
+  }, [link]); // a change to the link can give it a new address
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2000);

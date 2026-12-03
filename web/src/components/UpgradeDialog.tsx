@@ -64,6 +64,14 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const navigate = useNavigate();
+  // Why the plan cannot be changed now, in the plan card's own words.
+  const refused = (err: unknown): string => {
+    const code = err instanceof ApiError ? err.code : null;
+    if (code === 'preview_expired') return t('The price shown is out of date. Close this and try again.');
+    if (code === 'payment_owed') return t('Your last payment did not go through. It is tried again over the next days, and your plan continues meanwhile; update your payment method to keep it.');
+    if (code === 'withdrawal_open') return t('You have withdrawn from this purchase. Your plan ends, and within 14 days we pay back what you paid less the days that have passed; the confirmation is in your email.');
+    return code !== 'change_running' && err instanceof Error ? err.message : t('Something went wrong. Try again.');
+  };
   useEffect(() => { api.billing.get().then(setBilling).catch(() => setError(t('Something went wrong. Try again.'))); }, [t]);
 
   const { target, interval, mode } = upgradeChoice(request, billing);
@@ -73,7 +81,9 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
   useEffect(() => {
     if (!changing || !target) return;
     setPreview(null);
-    api.billing.previewChange(target, interval).then(setPreview).catch(err => setError(err instanceof Error ? err.message : t('Something went wrong. Try again.')));
+    api.billing.previewChange(target, interval).then(setPreview).catch(err => setError(refused(err)));
+    // `refused` only says `t`'s words
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changing, target, interval, t]);
 
   const change = async () => {
@@ -85,7 +95,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
       planChanged();
       setDone(true);
     } catch (err) {
-      setError(err instanceof ApiError && err.code === 'preview_expired' ? t('The price shown is out of date. Close this and try again.') : err instanceof Error ? err.message : t('Something went wrong. Try again.'));
+      setError(refused(err));
     } finally { setBusy(false); }
   };
   // Buying a plan is the checkout's (`/checkout`), where the billing details, a code and the order are on one page before the provider's.

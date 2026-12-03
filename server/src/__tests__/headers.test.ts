@@ -1,11 +1,24 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
-import { securityHeaders, contentSecurityPolicy, serverHeaders, serverHeadersOn, isDotfilePath } from '../headers.js';
+import { securityHeaders, contentSecurityPolicy, serverHeaders, serverHeadersOn, isDotfilePath, loggedRequest } from '../headers.js';
 import { edgeCheck, edgeSecret, trustProxySetting } from '../trust-proxy.js';
 
 const root = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
 const quoted = (text: string, header: string) => new RegExp(`${header}\\s+"([^"]+)"`).exec(text)![1].replace(/\s+/g, ' ').replace(/ ;/g, ';').trim();
+
+describe('the server’s own log', () => {
+  it('keeps the address asked for without what follows the question mark (S-140)', async () => {
+    const lines: string[] = [];
+    const app = Fastify({ logger: { serializers: { req: loggedRequest }, stream: { write: (line: string) => { lines.push(line); } } } });
+    app.get('/api/thing', async () => 'ok');
+    expect((await app.inject({ method: 'GET', url: '/api/thing?t=a-signature' })).statusCode).toBe(200);
+    expect(lines.join('')).toContain('"url":"/api/thing"');
+    expect(lines.join('')).not.toContain('a-signature');
+    expect(root('server/src/index.ts')).toContain('serializers: { req: loggedRequest }');
+    await app.close();
+  });
+});
 
 describe('the headers the server sets when no proxy of ours is in front', () => {
   // Caddy, nginx and the server are three copies of one policy: a change to one that misses the others is a page that behaves differently by host.
@@ -59,6 +72,8 @@ describe('the headers the server sets when no proxy of ours is in front', () => 
   it('keep a share out of every cache and index, and nothing else', async () => {
     const app = await build();
     const shared = await app.inject({ url: '/share/abc' });
+    // However the address is written (S-101).
+    expect((await app.inject({ url: '/%73hare/abc' })).headers['cache-control']).toBe('no-store');
     expect(shared.headers['cache-control']).toBe('no-store');
     expect(shared.headers['x-robots-tag']).toBe('noindex, nofollow');
     const page = await app.inject({ url: '/' });

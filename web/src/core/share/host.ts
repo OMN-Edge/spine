@@ -1,5 +1,4 @@
 import fs from '../shims/fs';
-import { Buffer } from 'buffer';
 import type { Store } from 'spine-core/store/types';
 import type { ShareHost } from 'spine-core/share-host';
 import { adoptKeptCalls, carryTranslations, type KeptCall } from 'spine-core/translation';
@@ -35,6 +34,16 @@ async function call(method: string, url: string, init: { headers?: Record<string
   if (res.ok || (init.ok404 && res.status === 404)) return res;
   const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
   throw Object.assign(new Error(body.error ?? `the server answered ${res.status}`), { status: res.status, code: body.code });
+}
+
+/**
+ * "Not found" is what the server says of a link or card that is gone, and of one another account published, which goes on opening. Only the first is done:
+ * for the other this fails, so that nobody is told a lost card is off while it is not (SECURITY.md S-85).
+ */
+async function endedOrDone(id: string, answer: Response): Promise<void> {
+  if (answer.status !== 404) return;
+  const meta = await fetch(`/api/shared/${encodeURIComponent(id)}/meta`);
+  if (meta.status !== 404 && meta.status !== 410) throw new Error('this was published by another account, or could not be checked');
 }
 
 /**
@@ -92,35 +101,46 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       const changes = result.changes;
       // A keyed hash of what the copy holds (without the clocks, which differ every time it is made), so that a copy that would be the
       // same is not sent again. The key makes it useless to anyone who sees it beside the sealed copy.
-      const canonical = changes.map(c => JSON.stringify([c.t, c.k, c.r])).sort().join('\n') + '\n' + result.images.map(i => `${i.pageId}:${fs.statSync(i.from).size}`).sort().join(',') + `\n${link.label}|${link.expires_at}|${link.language}|${link.allow_chat}|${link.include_scans}`;
+      const canonical = changes.map(c => JSON.stringify([c.t, c.k, c.r])).sort().join('\n') + '\n' + result.images.map(i => `${i.pageId}:${fs.statSync(i.from).size}`).sort().join(',') + `\n${link.label}|${link.expires_at}|${link.language}|${link.allow_chat}|${link.include_scans}|${link.require_approval}`;
       digest = s.to_base64(s.crypto_generichash(24, new TextEncoder().encode(canonical), keyBytes), s.base64_variants.URLSAFE_NO_PADDING);
       if (unlessUnchanged && !newKey && have && (await store.shareLinks.copyDigest(userId, link.id)) === digest) return { key, published: false, digest };
 
       const at = `/api/shared/${encodeURIComponent(link.id)}`;
       const sealed = await sealPart(key, link.id, 'records', new TextEncoder().encode(JSON.stringify({ v: 1, owner: userId, changes })));
       const passCheck = await sharePassCheck(key, link.id);
-      const sendRecords = () => call('PUT', at, {
-        headers: { 'content-type': 'application/octet-stream', 'x-spine-expires': new Date(link.expires_at).toISOString(), 'x-spine-approval': link.require_approval ? '1' : '0', ...(deps.profileId ? { 'x-spine-profile': deps.profileId } : {}), 'x-spine-keep-images': '1', 'x-spine-pass-check': passCheck },
-        body: sealed as BodyInit,
-      });
+      // Whether the server may have the copy: it was sent, and not refused.
+      let arrived = false;
+      const sendRecords = async () => {
+        arrived = true;
+        await call('PUT', at, {
+          headers: { 'content-type': 'application/octet-stream', 'x-spine-expires': new Date(link.expires_at).toISOString(), 'x-spine-approval': link.require_approval ? '1' : '0', ...(deps.profileId ? { 'x-spine-profile': deps.profileId } : {}), 'x-spine-keep-images': '1', 'x-spine-pass-check': passCheck, ...(newKey ? { 'x-spine-new-key': '1' } : {}) },
+          body: sealed as BodyInit,
+        }).catch(err => { arrived = !(err.status < 500); throw err; });
+      };
       // The images the server holds already (none for a new link): only the others are sent.
       const held = await call('GET', `${at}/blobs`, { ok404: true });
       const known = held.status === 404 ? null : new Set(((await held.json()) as { names: string[] }).names);
+      // A link that follows the records is only ever sent again: one the server does not hold was never published from here, whoever wrote it into them (S-105).
+      if (unlessUnchanged && !known) return { key, published: false, digest };
       const wanted = [...new Map(result.images.map(i => [names.get(i.pageId)!, i.from])).entries()];
       const sendImages = () => eachAtOnce(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
         const { jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 });
         await call('PUT', `${at}/blob/${name}`, { headers: { 'content-type': 'application/octet-stream' }, body: (await sealPart(key, link.id, `blob-${name}`, new Uint8Array(jpeg))) as BodyInit });
       });
-      if (known) {
-        // A link that is open somewhere: the new images first, then the records that name them, then the images nothing names any more, so a
-        // reader never has a copy that names an image the server does not have.
-        await sendImages();
-        await sendRecords();
-        await call('POST', `${at}/blobs/keep`, { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ names: wanted.map(([name]) => name) }) });
-      } else {
-        // A new link has no address yet: the server takes images only for a copy it holds.
-        await sendRecords();
-        await sendImages();
+      try {
+        if (known) {
+          // A link that is open somewhere: the new images first, then the records that name them, then the images nothing names any more, so a
+          // reader never has a copy that names an image the server does not have.
+          await sendImages();
+          await sendRecords();
+          await call('POST', `${at}/blobs/keep`, { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ names: wanted.map(([name]) => name) }) });
+        } else {
+          // A new link has no address yet: the server takes images only for a copy it holds.
+          await sendRecords();
+          await sendImages();
+        }
+      } catch (err) {
+        throw Object.assign(err as Error, { arrived });
       }
       return { key, published: true, digest };
     },
@@ -132,34 +152,38 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       });
     },
 
-    // Not found is not ended: a link the server did not end goes on working, so the person is told (the route says it could not be told).
     async revoke(linkId) {
-      await call('DELETE', `/api/shared/${encodeURIComponent(linkId)}`);
+      await endedOrDone(linkId, await call('DELETE', `/api/shared/${encodeURIComponent(linkId)}`, { ok404: true }));
     },
 
     async pull(userId) {
       const store = deps.store();
-      const events = (await (await call('GET', '/api/shared/events')).json()) as {
+      const events = (await (await call('GET', `/api/shared/events${deps.profileId ? `?profile=${encodeURIComponent(deps.profileId)}` : ''}`)).json()) as {
         requests: Array<{ id: string; bundleId: string; visitorKey: string; note: string | null; country: string | null; requestedAt: string }>;
         opens: Array<{ id: number; bundleId: string; at: string; country: string | null; documentId: string | null; countView: boolean }>;
       };
+      // Only what these records take is said to be collected: what is of another person's link or card waits until theirs are open (S-89).
+      const taken = { requests: [] as string[], opens: [] as number[] };
       for (const r of events.requests) {
-        // A request for a link this device no longer has (deleted) is not kept; the visitor's key stands in for the cookie's digest.
         if (!(await store.shareLinks.findFor(userId, r.bundleId))) continue;
+        taken.requests.push(r.id);
+        // The visitor's key stands in for the cookie's digest.
         await store.shareLinks.createRequest(r.bundleId, { id: r.id, visitorHash: r.visitorKey, note: r.note, ipAddress: r.country, userAgent: null, requestedAt: r.requestedAt }, 50);
       }
       const card = await store.emergency.get(userId);
       for (const o of events.opens) {
         // The emergency card is opened without a link of the owner's: each opening of it is a scan, kept with the card.
         if (card?.card_id === o.bundleId) {
+          taken.opens.push(o.id);
           if (!o.countView) await store.emergency.addScan(userId, { id: `scan-${o.id}-${o.bundleId.slice(0, 8)}`, at: o.at, country: o.country });
           continue;
         }
         if (!(await store.shareLinks.findFor(userId, o.bundleId))) continue;
+        taken.opens.push(o.id);
         await store.shareLinks.logAccess(o.bundleId, o.at, null, o.countView, { country: o.country, documentId: o.documentId });
       }
-      if (events.requests.length > 0 || events.opens.length > 0) {
-        await call('POST', '/api/shared/events/ack', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: events.requests.map(r => r.id), opens: events.opens.map(o => o.id) }) });
+      if (taken.requests.length > 0 || taken.opens.length > 0) {
+        await call('POST', '/api/shared/events/ack', { headers: { 'content-type': 'application/json' }, body: JSON.stringify(taken) });
       }
       await takeKept(userId).catch(() => undefined);
     },
@@ -177,12 +201,12 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       const cardKey = key ?? (await newShareKey());
       // Sealed under a key of its own that only the owner's device and the address it hands out hold; the server stores bytes it cannot open.
       const sealed = await sealPart(cardKey, cardId, 'card', new TextEncoder().encode(content));
-      await call('PUT', `/api/shared/${encodeURIComponent(cardId)}`, { headers: { 'content-type': 'application/octet-stream', 'x-spine-kind': 'card', 'x-spine-pass-check': await sharePassCheck(cardKey, cardId) }, body: sealed as BodyInit });
+      await call('PUT', `/api/shared/${encodeURIComponent(cardId)}`, { headers: { 'content-type': 'application/octet-stream', 'x-spine-kind': 'card', ...(deps.profileId ? { 'x-spine-profile': deps.profileId } : {}), 'x-spine-pass-check': await sharePassCheck(cardKey, cardId) }, body: sealed as BodyInit });
       return { id: cardId, key: cardKey };
     },
 
     async takeCard(id) {
-      await call('POST', `/api/shared/${encodeURIComponent(id)}/take`, { ok404: true });
+      await endedOrDone(id, await call('POST', `/api/shared/${encodeURIComponent(id)}/take`, { ok404: true }));
     },
 
     async reviewCard(id) {
@@ -190,7 +214,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
     },
 
     async revokeCard(id) {
-      await call('DELETE', `/api/shared/${encodeURIComponent(id)}`, { ok404: true });
+      await endedOrDone(id, await call('DELETE', `/api/shared/${encodeURIComponent(id)}`, { ok404: true }));
     },
 
     mailsOwner: deps.mail,

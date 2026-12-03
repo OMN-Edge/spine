@@ -3,7 +3,7 @@ import type { CardContent } from 'spine-core/emergency';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { copyLink } from '../share-link';
-import { drawLockPicture, LOCK_DEFAULT, lockLines, lockStamp, type LockLine } from '../lock-picture';
+import { drawLockPicture, LOCK_DEFAULT, lockLines, lockStamp, madeOf, type LockLine } from '../lock-picture';
 
 const TICKS_KEY = 'spine.lock-lines';
 const MADE_KEY = 'spine.lock-made';
@@ -21,7 +21,7 @@ export default function LockScreen({ card, text, code }: { card: CardContent; te
   const [ticked, setTicked] = useState<LockLine[]>(() => read(TICKS_KEY, LOCK_DEFAULT));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<{ on: string; stamp: string } | null>(() => read(MADE_KEY, null));
+  const [made, setMade] = useState<{ on: string; stamp: string } | null>(() => { const kept = read<{ on: string; stamp: string } | null>(MADE_KEY, null); const mark = madeOf(kept); if (mark !== kept) write(MADE_KEY, mark); return mark; });
   const labels = { allergies: t('Allergies'), contact: t('Contact'), medications: t('Medications'), conditions: t('Conditions'), blood: t('Blood type') };
   const lines = lockLines(card, ticked, labels);
   const withCode = ticked.includes('code') && !!code;

@@ -35,16 +35,19 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
   const [code, setCode] = useState('');
   const live = useRef(true);
 
-  const open = useCallback(async (id: string, key: string) => {
+  /** Whether the key is the link's: false once it was changed (approval turned on, someone else's access withdrawn). */
+  const open = useCallback(async (id: string, key: string): Promise<boolean> => {
     try {
       await reader.openShare(id, key);
       readingShare(id, await sharePassCheck(key, id));
       remember(keyName(id), key);
       if (live.current) setState('open');
+      return true;
     } catch (err) {
       remember(keyName(id), null);
       const status = (err as { status?: number }).status;
       if (live.current) setState(status === 410 ? 'gone' : status === 404 ? 'unknown' : status === 429 ? ((err as { code?: string }).code === 'fair_use' ? 'paused' : 'limit') : 'broken');
+      return status !== 403;
     }
   }, []);
 
@@ -64,7 +67,7 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
         if (answer.status === 'approved' && answer.wrapped_key) {
           const key = await unwrapShareKey(answer.wrapped_key, request);
           if (!key) { setState('broken'); return; }
-          remember(requestName(id), null);
+          // The request is kept: when the key changes, this browser finds the new one there, or that it was not given it (SECURITY.md S-92).
           await open(id, key);
           return;
         }
@@ -84,7 +87,7 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
       if (!meta.ok) { setState('broken'); return; }
       const needsApproval = ((await meta.json()) as { approval: boolean }).approval;
       const key = takeKeyFromAddress() ?? recall(keyName(id));
-      if (key) { await open(id, key); return; }
+      if (key && ((await open(id, key)) || !needsApproval)) return;
       if (!needsApproval) { setState('broken'); return; }
       if (recall(requestName(id))) { setState('pending'); await poll(id); return; }
       setState('needed');

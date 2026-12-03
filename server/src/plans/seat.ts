@@ -17,11 +17,11 @@ export interface Standing {
 }
 
 export async function standingOf(store: AccountsStore, userId: string, now: Date): Promise<Standing | null> {
-  const user = await store.users.findById(userId);
+  const user = await store.users.datesOf(userId);
   if (!user) return null;
   const membership = await store.family.membership(userId);
   if (membership) {
-    const organizer = await store.users.findById(membership.organizer_id);
+    const organizer = await store.users.datesOf(membership.organizer_id);
     if (organizer) {
       const sub = await store.billing.get(organizer.id);
       const shared = entitlementsOf(organizer, sub, now);

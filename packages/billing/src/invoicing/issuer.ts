@@ -79,6 +79,6 @@ export interface InvoiceIssuer {
   reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: { key: string; grossMinor: number }): Promise<IssuedInvoice | null>;
   /** Whether it can reverse part of an invoice (`reverse` with `part`); where it cannot, a refund of part of a payment is left to the operator. */
   readonly reversesPart?: boolean;
-  /** Sends an invoice already issued to ANAF's e-Factura, where `issue` did not (or the first try failed): the issuer's own word for how far it got: `code` 0 is the authority still deciding (asked again later), 1 accepted, 2 refused, -1 not applicable. */
+  /** Sends an invoice already issued to ANAF's e-Factura, where `issue` did not (or the first try failed): the issuer's own word for how far it got: `code` 0 is the authority still deciding (asked again later), 1 accepted, 2 refused, 3 sent with no answer (it may have it: never sent again by itself), -1 not applicable. */
   sendToAnaf(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>): Promise<{ sent: boolean; code: number; text: string }>;
 }

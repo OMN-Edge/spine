@@ -52,6 +52,7 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         if (!(await one(run, 'SELECT 1 FROM vault_keys WHERE user_id = $1 FOR UPDATE', [userId]))) return 'no_vault' as const;
         const current = await one(run, `SELECT ${COLUMNS} FROM vault_objects WHERE user_id = $1 AND id = $2`, [userId, o.id]);
         if ((current ? Number(current.seq) : 0) !== o.baseSeq) return 'conflict' as const;
+        if (o.profileWrapped !== undefined && (await one(run, 'SELECT wrapped_key FROM vault_objects WHERE user_id = $1 AND id = $2', [userId, o.profileId]))?.wrapped_key !== o.profileWrapped) return 'key_replaced' as const;
         const used = Number((await one<{ bytes: number }>(run, 'SELECT COALESCE(SUM(size), 0) AS bytes FROM vault_objects WHERE user_id = $1 AND deleted = 0', [userId]))!.bytes);
         const freed = current && current.deleted !== 1 ? Number(current.size) : 0;
         if (used - freed + o.size > maxBytes) return 'quota' as const;
@@ -59,7 +60,8 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         await run(`INSERT INTO vault_objects (user_id, id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at)
           VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $8)
           ON CONFLICT (user_id, id) DO UPDATE SET profile_id = excluded.profile_id, kind = excluded.kind, seq = excluded.seq,
-            size = excluded.size, wrapped_key = excluded.wrapped_key, deleted = 0, updated_at = excluded.updated_at`, [userId, o.id, o.profileId, o.kind, seq, o.size, o.wrappedKey, now]);
+            size = excluded.size, wrapped_key = excluded.wrapped_key, updated_at = excluded.updated_at,
+            created_at = CASE WHEN vault_objects.deleted = 1 THEN excluded.created_at ELSE vault_objects.created_at END, deleted = 0`, [userId, o.id, o.profileId, o.kind, seq, o.size, o.wrappedKey, now]);
         return { seq };
       });
     },
@@ -72,6 +74,17 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         const seq = await bumpSeq(run, userId);
         await run('UPDATE vault_objects SET deleted = 1, size = 0, seq = $1, updated_at = $2 WHERE user_id = $3 AND id = $4', [seq, now, userId, id]);
         return { seq };
+      });
+    },
+
+    async restore(userId, before, seq, now) {
+      return begin(async run => {
+        await run('SELECT 1 FROM vault_keys WHERE user_id = $1 FOR UPDATE', [userId]);
+        const current = await one(run, 'SELECT seq FROM vault_objects WHERE user_id = $1 AND id = $2', [userId, before.id]);
+        if (!current || Number(current.seq) !== seq) return false;
+        const next = await bumpSeq(run, userId);
+        await run('UPDATE vault_objects SET profile_id = $1, kind = $2, seq = $3, size = $4, wrapped_key = $5, deleted = 0, updated_at = $6 WHERE user_id = $7 AND id = $8', [before.profile_id, before.kind, next, before.size, before.wrapped_key, now, userId, before.id]);
+        return true;
       });
     },
 
@@ -97,6 +110,7 @@ export function vaultRepository(q: Query, begin: Begin): VaultRepository {
         }
         seq = await bumpSeq(run, userId);
         await run('UPDATE vault_objects SET wrapped_key = $1, seq = $2, size = $3, updated_at = $4 WHERE user_id = $5 AND id = $6', [update.profileWrapped, seq, update.profileSize, now, userId, profileId]);
+        for (const g of update.grants) await run("UPDATE delegations SET wrapped_key = $1, updated_at = $2 WHERE owner_user_id = $3 AND profile_id = $4 AND id = $5 AND state IN ('active', 'paused')", [g.wrappedKey, now, userId, profileId, g.id]);
         return { seq };
       });
     },

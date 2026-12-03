@@ -11,7 +11,7 @@ import type {
 import { expectInserted, owner } from '../owner.js';
 import { measurementKey } from '../reading-keys.js';
 import { testName } from '../../test-name.js';
-import { VISIBLE } from './visibility.js';
+import { VISIBLE, onShownPage } from './visibility.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function measurementRepository(db: Database): MeasurementRepository {
@@ -20,6 +20,7 @@ export function measurementRepository(db: Database): MeasurementRepository {
     flag, taken_on, source_snippet, bbox_x0, bbox_y0, bbox_x1, bbox_y1, confidence,
     (confidence < ${LOW_CONFIDENCE} AND owner_edited = 0) AS needs_check`;
   const listForDocument = db.prepare(`SELECT ${COLUMNS} FROM measurements WHERE document_id = ? AND user_id = ? ORDER BY rowid`);
+  const listShown = db.prepare(`SELECT ${COLUMNS} FROM measurements WHERE document_id = ? AND user_id = ? AND ${onShownPage('measurements')} ORDER BY rowid`);
 
   // Only if both the document and the page are the user's.
   const insert = db.prepare(`
@@ -67,7 +68,7 @@ export function measurementRepository(db: Database): MeasurementRepository {
   const all = db.prepare(`
     SELECT m.canonical, m.name, m.unit, m.value_text, m.value_num, m.taken_on, m.flag
     FROM measurements m JOIN documents d ON d.id = m.document_id AND d.user_id = m.user_id
-    WHERE m.user_id = ? AND ${VISIBLE}
+    WHERE m.user_id = ? AND ${VISIBLE} AND ${onShownPage('m')}
     ORDER BY m.taken_on IS NULL, m.taken_on, m.rowid
   `);
   const aliasOf = db.prepare('SELECT canonical FROM measurement_aliases WHERE user_id = ? AND alias = ?');
@@ -110,13 +111,17 @@ export function measurementRepository(db: Database): MeasurementRepository {
     SELECT m.id, m.document_id, d.title AS document_title, m.taken_on, m.name, m.value_text, m.value_num,
            m.unit, m.ref_low, m.ref_high, m.flag
     FROM measurements m JOIN documents d ON d.id = m.document_id AND d.user_id = m.user_id
-    WHERE m.user_id = ? AND m.canonical = ? AND ${VISIBLE}
+    WHERE m.user_id = ? AND m.canonical = ? AND ${VISIBLE} AND ${onShownPage('m')}
     ORDER BY m.taken_on IS NULL, m.taken_on, m.rowid
   `);
 
   return {
     async listForDocument(userId, documentId) {
       return listForDocument.all(documentId, owner(userId)) as Measurement[];
+    },
+
+    async listShown(userId, documentId) {
+      return listShown.all(documentId, owner(userId)) as Measurement[];
     },
 
     async create(userId, m: NewMeasurement) {

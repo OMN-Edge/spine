@@ -66,10 +66,12 @@ export type ProviderEvent =
     }
   /** A payment was refunded: the references (`saleRef`s) it may be queued under, and whether the whole of it was. */
   | {
-    kind: 'refund'; id: string; at: string | null; saleRefs: string[]; full: boolean; refundedMinor: number; currency: string;
+    kind: 'refund'; id: string; at: string | null; /** The account the purchase named, where it was a checkout. */ userId?: string | null; saleRefs: string[]; full: boolean; refundedMinor: number; currency: string;
     /** What was paid, and each refund made of it so far (the provider's id and the amount), where the provider says: a refund of part of it is reversed by itself. */
     paidMinor?: number; refunds?: Array<{ id: string; minor: number }>;
   }
+  /** A buyer disputes a payment with their bank: the references the operator finds it by at the provider. It changes no plan. */
+  | { kind: 'dispute'; id: string; at: string | null; disputeId: string; chargeId: string | null }
   /** Anything else the provider tells of. It is acknowledged and recorded, and changes nothing. */
   | { kind: 'ignored'; id: string };
 
@@ -195,6 +197,8 @@ export interface BillingProvider {
    * in full or the part named, the newest payment first; with no `since`, the last payment alone. A buyer's withdrawal, decided by the operator. Done once for a key; says what was paid back.
    */
   withdraw(input: { subscriptionId: string; amountMinor: number | null; key: string; since?: string | null }): Promise<{ refundedMinor: number; currency: string }>;
+  /** Ends a subscription at once, with nothing billed for the rest of the period and nothing paid back; one already ended is no error. What it is then, as its message would say it. */
+  endSubscription(subscriptionId: string, key: string): Promise<ProviderEvent | null>;
   /** What was paid for the subscription since `since`, all of it, in the minor unit, and in how many payments, to suggest what to pay back on a withdrawal; null where the provider cannot say (the operator pays back there from its dashboard). */
   paidSince(subscriptionId: string, since: string): Promise<{ amountMinor: number; currency: string; payments: number } | null>;
   /**

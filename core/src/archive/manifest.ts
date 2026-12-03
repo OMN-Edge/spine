@@ -101,6 +101,8 @@ const document = z.object({
   user_notes: text(100_000).nullable(),
   language: text(8).nullable(),
   reviewed: z.boolean(),
+  /** Its pages changed since it was read (one set aside, say): what the reading wrote is not shared until it has been read again. */
+  needs_reading: z.boolean().default(false),
   tags: z.array(text(100)).max(50),
   doctors: z.array(doctor).max(200),
   fields: z.array(field).max(10_000),
