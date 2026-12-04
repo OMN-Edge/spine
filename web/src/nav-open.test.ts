@@ -16,7 +16,7 @@ describe('the phone menu and the floating pills', () => {
   });
 
   it('is what every floating pill of the chat hides itself for', () => {
-    const source = readFileSync(join(__dirname, 'components/ChatPanel.tsx'), 'utf8');
+    const source = ['ChatPanel', 'chat-frame'].map(f => readFileSync(join(__dirname, `components/${f}.tsx`), 'utf8')).join('\n');
     const pills = source.split('\n').filter(line => /fixed bottom-(40|24) right-5/.test(line));
     expect(pills.length).toBeGreaterThanOrEqual(3);
     for (const pill of pills) expect(pill).toContain('[body[data-nav-open]_&]:hidden');

@@ -904,6 +904,38 @@ try {
     // the reply, or its refusal, comes over the streamed channel and the panel settles. A full answer needs a real model.
     check(REAL ? !/Could not answer just now/.test(everything) && /What is in this record\?/.test(everything) && everything.length > baseline + 120 : /A sample answer\.|Could not answer just now/.test(everything), REAL ? 'a real model answers the recipient\'s question over the streamed channel, with an answer of its own words' : 'the reply to the question comes back over the streamed channel');
   }
+  {
+    // On a phone: the same round button as the owner's, a panel as high as what can be seen, and the page behind held still and put back.
+    const shot = async name => { if (process.env.SPINE_CHECK_PDF_DIR) await g3.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) }); };
+    const press = label => g3.evaluate(l => document.querySelector(`button[aria-label="${l}"]`)?.click(), label);
+    await shot('share-chat-wide');
+    await press('Close');
+    await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await g3Wait('Impression', 20000);
+    await wait(1000);
+    const button = await g3.evaluate(() => { const b = document.querySelector('button[aria-label="Ask about these documents"]'); const r = b?.getBoundingClientRect(); return r && { w: r.width, h: r.height, round: parseFloat(getComputedStyle(b).borderRadius) >= r.width / 2 }; });
+    check(!!button && Math.abs(button.w - button.h) < 2 && button.round, `on a phone the recipient's button is round (${JSON.stringify(button)})`);
+    await shot('share-chat-button');
+    await g3.evaluate(() => window.scrollTo(0, 300));
+    await wait(500);
+    const at = await g3.evaluate(() => window.scrollY);
+    await press('Ask about these documents');
+    await wait(1500);
+    const panel = await g3.evaluate(() => { const r = document.querySelector('aside[aria-label="Ask about these documents"]')?.getBoundingClientRect(); return { top: r?.top, high: r?.height, seen: window.visualViewport.height, held: document.body.style.position, focus: document.activeElement?.tagName }; });
+    check(panel.top === 0 && Math.abs(panel.high - panel.seen) < 2 && panel.held === 'fixed' && panel.focus === 'TEXTAREA', `its panel is as high as what can be seen, with the page behind held still (${JSON.stringify(panel)})`);
+    await shot('share-chat-phone');
+    // A keyboard makes what can be seen smaller: the panel follows.
+    await g3.setViewport({ width: 390, height: 480, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await wait(1200);
+    const small = await g3.evaluate(() => document.querySelector('aside[aria-label="Ask about these documents"]')?.getBoundingClientRect().height);
+    check(Math.abs(small - 480) < 2, `and follows a keyboard that takes part of the screen (${small})`);
+    await shot('share-chat-keyboard');
+    await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await press('Close');
+    await wait(800);
+    const back = await g3.evaluate(() => ({ y: window.scrollY, held: document.body.style.position }));
+    check(back.held === '' && Math.abs(back.y - at) < 3, `closing it puts the page back where it was (${at}, ${back.y})`);
+  }
   check(g3Errors.length === 0, `no errors on the recipient's page with scans and questions${g3Errors.length ? `: ${g3Errors[0]}` : ''}`);
   await fullContext.close();
   await click('Timeline');

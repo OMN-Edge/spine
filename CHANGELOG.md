@@ -35,6 +35,7 @@
 
 - Search finds a document by the words of its translation too, tries the start of a word, and offers documents close in meaning when no document has your words.
 - Lists show titles and summaries in your language on every plan but the free one.
+- The assistant on a shared link is the same on a phone as your own: a round button, a panel that fits above the keyboard, and a page that stays still behind it.
 - Fixed: some names and titles stayed untranslated because the AI model now and then answers with nothing; it is asked again.
 - Trends joins a test that was named two ways by itself when that is certain, and asks when it is not. A join can be undone with "Separate".
 - The assistant helps with using Spine on every plan, on every page, and "Show me" marks the button it names.
