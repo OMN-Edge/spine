@@ -3225,7 +3225,9 @@
  "{n} invoice is being made or sent.|{n} invoices are being made or sent.": "{n} Rechnung wird gerade erstellt oder gesendet.|{n} Rechnungen werden gerade erstellt oder gesendet.",
  "Ended for {n} person.|Ended for {n} people.": "Für {n} Person beendet.|Für {n} Personen beendet.",
  "End {code} for everyone using it?": "{code} für alle beenden, die ihn nutzen?",
- "The plan of everyone who used {code} stops now, and the code is turned off. They go to the free plan and keep their records.": "Der Tarif aller, die {code} verwendet haben, endet jetzt, und der Code wird abgeschaltet. Sie wechseln zum kostenlosen Tarif und behalten ihre Unterlagen.",
+ "The plan of everyone who has it free with {code} stops now, and the code is turned off. They go to the free plan and keep their records.": "Der Tarif aller, die ihn mit {code} kostenlos haben, endet jetzt, und der Code wird abgeschaltet. Sie wechseln zum kostenlosen Tarif und behalten ihre Unterlagen.",
  "End it for everyone using it": "Für alle beenden, die ihn nutzen",
- "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100 % für die gesamte Laufzeit verlangt keine Karte und kann für die Nutzer beendet werden."
+ "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100 % für die gesamte Laufzeit verlangt keine Karte und kann für die Nutzer beendet werden.",
+ "I prepared this for you to confirm.": "Das habe ich vorbereitet, bitte bestätigen Sie es.",
+ "I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.": "Das habe ich vorbereitet, bitte bestätigen Sie es. Ich wurde unterbrochen, bevor ich fertig war: Prüfen Sie, ob etwas fehlt."
 }

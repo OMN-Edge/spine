@@ -94,7 +94,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
 
   // trustProxy matches production (index.ts): req.ip must come from
   // X-Forwarded-For so the per-source rate limiter keys on the real client.
-  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES });
+  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES, routerOptions: { maxParamLength: 300 } });
 
   const routes: RegisteredRoute[] = [];
   app.addHook('onRoute', route => {

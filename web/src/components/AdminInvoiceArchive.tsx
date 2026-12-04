@@ -25,23 +25,23 @@ export function useAnafWords(): (state: ArchivedInvoice['anaf']) => string {
 
 /**
  * Every invoice and credit note, newest first (the server's `billing/invoicing/archive.ts`), with its PDF as the buyer has it: found by its number or the buyer's name, a month, or
- * what ANAF said. What is looked for is in the address, so the checklist can lead to the refused ones and Back returns to a search.
+ * what ANAF said. The month and ANAF's answer are in the address, so the checklist can lead to the refused ones; what is typed is not, since it may be a buyer's name (SECURITY.md S-140).
  */
 export default function AdminInvoiceArchive() {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
-  const search = params.get('search') ?? '';
+  const [search, setSearch] = useState('');
   const month = params.get('month') ?? '';
   const anaf = params.get('anaf') ?? '';
   const page = Math.max(1, Number(params.get('invoices')) || 1);
   const [view, setView] = useState<View | null>(null);
   const [failed, setFailed] = useState(false);
-  const set = (changes: Record<string, string>, keep = false) => setParams(prev => {
+  const set = ({ search: typed, ...changes }: Record<string, string>, keep = false) => { if (typed !== undefined) setSearch(typed); setParams(prev => {
     const next = new URLSearchParams(prev);
     if (!('invoices' in changes)) next.delete('invoices');
     for (const [k, v] of Object.entries(changes)) if (v) next.set(k, v); else next.delete(k);
     return next;
-  }, { replace: !keep, preventScrollReset: true });
+  }, { replace: !keep, preventScrollReset: true }); };
 
   useEffect(() => {
     let live = true;

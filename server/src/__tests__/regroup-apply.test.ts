@@ -214,6 +214,13 @@ describe('analysing a mixed upload', () => {
     const docs = (await getStore().documents.listFor(OWNER_ID, { sourceFileId: moved.upload, limit: 10, offset: 0, includeUnconfirmed: true })).sort((x, y) => x.page_start - y.page_start);
     expect((await post(`/api/pages/${moved.ids.a1}/move`, { document_id: docs[1]!.id, before_page_id: null })).statusCode).toBe(200);
     expect(await moved.state()).toMatchObject({ current: false });
+    // Asked in the chat, the assistant is told so and not what was found.
+    const model = new ScriptedModel([{ tools: [{ name: 'list_uploads', args: {} }] }, { tools: [{ name: 'get_regroup_plan', args: { upload: 'U1' } }] }, { say: 'out of date' }]);
+    resetChatLlm({ agentModel: () => model, answerQuestion: async () => null } as unknown as ChatLlm);
+    await app.inject({ method: 'POST', url: '/api/chat', headers: { cookie }, payload: { question: 'what did you find?', screen: { page: 'upload_pages', uploadId: moved.upload } } });
+    const told = model.seen.at(-1)!.filter(m => m.getType() === 'tool').map(m => String(m.content)).join('\n');
+    expect(told).toContain('were moved since its analysis');
+    expect(told).not.toContain('G1:');
 
     const right = await analysed();
     await getStore().sourceFiles.setGroupingConfirmed(OWNER_ID, right.upload, false);

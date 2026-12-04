@@ -85,6 +85,8 @@ const roomWarning = loadRegistrationMode() === 'open' ? quotaWarning(disk.free()
 if (roomWarning) console.warn(`warning: ${roomWarning}`);
 
 const app = Fastify({
+  // A credit note of part of a payment has an id of two of Stripe's, over the hundred letters a part of an address may have by default.
+  routerOptions: { maxParamLength: 300 },
   logger: { serializers: { req: loggedRequest } },
   trustProxy: trustProxySetting(), // nginx sits in front, on this host, the proxy named in SPINE_TRUSTED_PROXIES, or the platform's hops (SPINE_TRUSTED_HOPS) (S-31)
 });

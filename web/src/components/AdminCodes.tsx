@@ -115,7 +115,7 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
                 const free = c.percentOff === 100 && c.duration === 'forever' && c.timesRedeemed > 0;
                 return (
                   <Fragment key={c.id}>
-                  <tr className="border-b border-gray-200 last:border-0">
+                  <tr className={free && canChange ? '' : 'border-b border-gray-200 last:border-0'}>
                     <td className="whitespace-nowrap px-4 py-2.5"><code className="rounded bg-gray-100 px-1.5 py-0.5">{c.code}</code></td>
                     <td className="px-4 py-2.5">{c.percentOff}%</td>
                     <td className="px-4 py-2.5">{what(c)}</td>
@@ -134,7 +134,7 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
                       <td colSpan={7} className="px-4 pb-3 text-sm">
                         {ending === c.id ? (
                           <div role="alertdialog" aria-label={t('End {code} for everyone using it?', { code: c.code })} className="rounded-lg bg-red-50 px-3 py-2 text-red-900">
-                            <p>{t('The plan of everyone who used {code} stops now, and the code is turned off. They go to the free plan and keep their records.', { code: c.code })}</p>
+                            <p>{t('The plan of everyone who has it free with {code} stops now, and the code is turned off. They go to the free plan and keep their records.', { code: c.code })}</p>
                             <div className="mt-2 flex gap-4">
                               <button type="button" disabled={busy} onClick={() => void end(c.id)} className="font-medium underline disabled:opacity-50">{busy ? t('Working…') : t('End it')}</button>
                               <button type="button" disabled={busy} onClick={() => setEnding(null)} className="underline disabled:opacity-50">{t('Cancel')}</button>

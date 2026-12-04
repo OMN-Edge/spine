@@ -160,7 +160,7 @@ export interface ProviderCodes {
   find(code: string): Promise<DiscountCode | null>;
   list(): Promise<DiscountCode[]>;
   deactivate(id: string): Promise<void>;
-  /** Ends, now, every subscription that was bought with the code and is still running; how many there were. */
+  /** Ends, now, every running subscription that was bought with the code and pays nothing; how many there were. */
   endFor(id: string): Promise<number>;
 }
 

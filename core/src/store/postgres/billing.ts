@@ -171,7 +171,7 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
     async invoiceIndex() {
       const documents = await many(q, `SELECT draft_id, kind, series, number, issue_date, anaf_state, anaf_message, input::json->'buyer'->>'name' AS buyer, input::json->>'reverses' AS reverses_number FROM efactura_documents`, []);
       const queued = await many(q, `SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, d.document::json->>'issueDate' AS issue_date, d.document::json->'buyer'->>'name' AS buyer, d.document::json->>'reverses' AS reverses_number
-        FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND q.state IN ('done', 'issued')`, []);
+        FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`, []);
       return { documents: documents.map(d => ({ ...d, number: Number((d as { number: unknown }).number) })), queued } as unknown as InvoiceIndex;
     },
     async efacturaDocumentsDatedBetween(from, to) {

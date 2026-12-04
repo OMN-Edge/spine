@@ -83,7 +83,7 @@ export function billingRepository(db: Database): BillingRepository {
   const putDocument = db.prepare(`INSERT INTO efactura_documents (draft_id, kind, series, number, issue_date, reverses, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const documentIndex = db.prepare(`SELECT draft_id, kind, series, number, issue_date, anaf_state, anaf_message, json_extract(input, '$.buyer.name') AS buyer, json_extract(input, '$.reverses') AS reverses_number FROM efactura_documents`);
   const queuedIndex = db.prepare(`SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, json_extract(d.document, '$.issueDate') AS issue_date, json_extract(d.document, '$.buyer.name') AS buyer, json_extract(d.document, '$.reverses') AS reverses_number
-    FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND q.state IN ('done', 'issued')`);
+    FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`);
   const reserve = db.transaction((draftId: string, kind: string, series: string, issueDate: string, at: string, reverses: string | null) => {
     const existing = oneDocument.get(draftId) as EfacturaDocument | undefined;
     if (existing) return existing;

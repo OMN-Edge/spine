@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { api, type ChatSource, type ChatStep, type TrendName } from '../api';
 import { useFormat } from '../format';
-import { useI18n } from '../i18n';
+import { msg, useI18n } from '../i18n';
 import { markOfferSeen, offerSeen, pageName, useChat } from './ChatProvider';
 import Markdown from './Markdown';
 import ProposalCard from './ProposalCard';
@@ -23,6 +23,9 @@ import { supportContext, useSupport } from './support/useSupport';
 import { allowRecordsAccess, stopRecordsAccess } from './support/stop-access';
 import { RecordsCards, SupportRow, SupportThread, WriteToPerson } from './support/SupportViews';
 import { sealForAnswerer } from '../crypto/support';
+
+/** What the app itself says over a card, where the model said nothing (core's `chat/agent.ts`): shown in the person's language. */
+const APP_SAID = [msg('I prepared this for you to confirm.'), msg('I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.')];
 
 /** How long the panel takes to come and go, in milliseconds (the class `duration-300`). */
 const PANEL_MS = 300;
@@ -486,7 +489,7 @@ export default function ChatPanel() {
                   };
                   return (
                     <>
-                      <div className="text-gray-900"><Markdown text={oneCitationEach(turn.content, turn.sources ?? [])} cite={cite} /></div>
+                      <div className="text-gray-900"><Markdown text={APP_SAID.includes(turn.content) ? t(turn.content) : oneCitationEach(turn.content, turn.sources ?? [])} cite={cite} /></div>
                       <ShowMe answer={turn.content} question={turns.slice(0, i).reverse().find(x => x.role === 'user')?.content ?? ''} onLeave={() => { const phone = window.matchMedia('(max-width: 767px)').matches; if (phone) chat.setOpen(false); return phone; }} />
                       <AnswerSources sources={sources} also={alsoRead(turn.content, turn.sources ?? [])} hrefOf={hrefOf} onFollow={follow} owner />
                       {(turn.proposals ?? []).map(p => <ProposalCard key={p.id} proposal={p} />)}

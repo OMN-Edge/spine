@@ -559,9 +559,12 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
         // Stripe lists subscriptions by customer or price, not by code: all that run are read (a cancelled one is not listed), and then the ones with this code are ended.
         const held: string[] = [];
         for (let after: string | null = null; ;) {
-          const out: Record<string, unknown> = await call('GET', '/v1/subscriptions', { limit: '100', 'expand[0]': 'data.discounts', ...(after ? { starting_after: after } : {}) });
-          const page = (out.data as Array<{ id?: unknown; discounts?: unknown }> | undefined) ?? [];
+          const out: Record<string, unknown> = await call('GET', '/v1/subscriptions', { limit: '100', 'expand[0]': 'data.discounts', 'expand[1]': 'data.latest_invoice', ...(after ? { starting_after: after } : {}) });
+          const page = (out.data as Array<{ id?: unknown; discounts?: unknown; latest_invoice?: { amount_paid?: unknown } | string | null }> | undefined) ?? [];
           for (const sub of page) {
+            // Someone who moved to a plan the code does not cover still carries it, and pays: theirs is not ended.
+            const paid = typeof sub.latest_invoice === 'object' ? sub.latest_invoice?.amount_paid : undefined;
+            if (typeof paid === 'number' && paid > 0) continue;
             const discounts = Array.isArray(sub.discounts) ? (sub.discounts as Array<{ promotion_code?: unknown } | string>) : [];
             if (typeof sub.id === 'string' && discounts.some(d => typeof d === 'object' && idOf(d.promotion_code) === id)) held.push(sub.id);
           }

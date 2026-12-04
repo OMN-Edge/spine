@@ -989,8 +989,7 @@ export const api = {
     fairUse: () => req<{ sections: FairUseSection[] }>('/api/admin/fair-use'),
     setFairUse: (path: string, value: number | null) => put<{ sections: FairUseSection[] }>('/api/admin/fair-use', { path, value }),
     /** Every invoice and credit note that has a number, with its buyer (the server's `billing/invoicing/archive.ts`); each one's PDF is at `/api/admin/invoices/archive/:id/pdf`. */
-    invoiceArchive: ({ search, month, anaf, page }: { search: string; month: string; anaf: string; page: number }) =>
-      req<Paged & { months: string[]; invoices: ArchivedInvoice[] }>(`/api/admin/invoices/archive?${new URLSearchParams({ page: String(page), ...(search ? { search } : {}), ...(month ? { month } : {}), ...(anaf ? { anaf } : {}) })}`),
+    invoiceArchive: (look: { search: string; month: string; anaf: string; page: number }) => post<Paged & { months: string[]; invoices: ArchivedInvoice[] }>('/api/admin/invoices/find', look),
     /** The invoices the operator owes: how many in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold (the server's `billing/invoicing/`). */
     invoices: (page = 1) => req<Paged & {
       counts: Record<'pending' | 'issued' | 'done' | 'failed' | 'check', number>;

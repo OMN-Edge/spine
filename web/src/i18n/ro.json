@@ -3225,7 +3225,9 @@
  "{n} invoice is being made or sent.|{n} invoices are being made or sent.": "{n} factură este în curs de emitere sau trimitere.|{n} facturi sunt în curs de emitere sau trimitere.|{n} de facturi sunt în curs de emitere sau trimitere.",
  "Ended for {n} person.|Ended for {n} people.": "S-a încheiat pentru {n} persoană.|S-a încheiat pentru {n} persoane.|S-a încheiat pentru {n} de persoane.",
  "End {code} for everyone using it?": "Închei {code} pentru toți cei care îl folosesc?",
- "The plan of everyone who used {code} stops now, and the code is turned off. They go to the free plan and keep their records.": "Abonamentul tuturor celor care au folosit {code} se oprește acum, iar codul se dezactivează. Trec pe planul gratuit și își păstrează documentele.",
+ "The plan of everyone who has it free with {code} stops now, and the code is turned off. They go to the free plan and keep their records.": "Abonamentul tuturor celor care îl au gratuit cu {code} se oprește acum, iar codul se dezactivează. Trec pe planul gratuit și își păstrează documentele.",
  "End it for everyone using it": "Încheie pentru toți cei care îl folosesc",
- "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100% cât timp durează abonamentul nu cere card și poate fi încheiat pentru cei care îl folosesc."
+ "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100% cât timp durează abonamentul nu cere card și poate fi încheiat pentru cei care îl folosesc.",
+ "I prepared this for you to confirm.": "Am pregătit asta ca s-o confirmi.",
+ "I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.": "Am pregătit asta ca s-o confirmi. Am fost întrerupt înainte să termin, așa că verifică să nu lipsească ceva."
 }

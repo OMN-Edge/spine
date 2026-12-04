@@ -14,7 +14,7 @@ import { normaliseLicenseCode, suggestDuplicates } from '../doctors.js';
 import { validWhen } from '../ingestion/measurements.js';
 import type { Document } from '../types.js';
 import type { RegroupPlan } from '../regroup/analyze.js';
-import { getRegroupJob } from '../regroup/jobs.js';
+import { arrangementOf, getRegroupJob } from '../regroup/jobs.js';
 import { parseWhy, whyText, type LinkWhy } from '../linking/why.js';
 import type { ChatProgress, ChatStep } from './index.js';
 import { MAX_BULK, MAX_GROUPS, MAX_PROPOSALS, MAX_SHARED_DOCUMENTS, proposal, refOf, type DetailChange, type DoctorEntry, type LibraryEntry, type Proposal, type ProposedCall, type TestEntry } from './proposals.js';
@@ -217,6 +217,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (job?.status === 'running') return `The analysis of ${upload} is still running (${job.step}). Tell the person it is not ready; they will get a message when it is.`;
     const saved = await store.regroupPlans.get(s.userId, held.id);
     if (!saved) return `There is no analysis of ${upload}. If the person wants the pages sorted out, propose one with propose_analyse_pages.`;
+    if ((saved.plan as { arrangement?: string }).arrangement !== (await arrangementOf(s.userId, held.id)).arrangement) return `The pages of ${upload} were moved since its analysis, so what it found no longer fits and is not shown. If the person wants the pages sorted, propose a new one with propose_analyse_pages.`;
     const plan = saved.plan as RegroupPlan;
     const docs = await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 });
     const docById = new Map(docs.map(d => [d.id, d]));

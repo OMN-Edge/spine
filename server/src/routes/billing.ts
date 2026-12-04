@@ -400,7 +400,8 @@ export async function billingRoutes(app: FastifyInstance) {
     try {
       const checked = await codeFor(req.userId, req.body?.code, provider, purchase.price);
       if (checked && !checked.ok) return reply.status(409).send(problemBody(checked.problem));
-      const url = await provider.createCheckout(purchase.price, req.userId, purchase.addon ?? undefined, buyer, checked ? { id: checked.code.id, alwaysFree: checked.code.percentOff === 100 && checked.code.duration === 'forever' } : undefined);
+      const url = await provider.createCheckout(purchase.price, req.userId, purchase.addon ?? undefined, buyer, checked ? { id: checked.code.id, // For every plan, or for the highest: a move to a plan the code does not cover is charged, and needs a card.
+        alwaysFree: checked.code.percentOff === 100 && checked.code.duration === 'forever' && (!checked.code.productIds || purchase.plan === 'family') } : undefined);
       await getAccountsStore().metrics.bump(purchase.addon ? `checkout_started_${purchase.addon}` : 'checkout_started', day());
       if (checked) await getAccountsStore().metrics.bump('checkout_with_code', day());
       return reply.send({ url });

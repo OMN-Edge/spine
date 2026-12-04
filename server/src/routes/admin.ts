@@ -102,12 +102,13 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   });
 
   // Every invoice and credit note that has a number, with its buyer, and each one's PDF as the buyer has it (`billing/invoicing/archive.ts`).
-  app.get<{ Querystring: { page?: string; limit?: string; search?: string; month?: string; anaf?: string } }>('/api/admin/invoices/archive', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
-    const paging = pagingOf(req.query);
-    const { search, month, anaf } = req.query;
+  // What is looked for is in the body, since it may be a buyer's name: an address is in request logs (S-140).
+  app.post<{ Body: { page?: unknown; limit?: unknown; search?: unknown; month?: unknown; anaf?: unknown } | undefined }>('/api/admin/invoices/find', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
+    const paging = pagingOf(req.body);
+    const { search, month, anaf } = req.body ?? {};
     const { total, months, rows } = await invoiceArchive({
       search: typeof search === 'string' ? search.slice(0, 100) : undefined, month: typeof month === 'string' && /^\d{4}-\d{2}$/.test(month) ? month : undefined,
-      anaf: (ANAF_STATES as readonly unknown[]).includes(anaf) ? anaf : undefined,
+      anaf: (ANAF_STATES as readonly unknown[]).includes(anaf) ? (anaf as string) : undefined,
     }, paging.limit, paging.offset);
     return reply.header('Cache-Control', 'no-store').send({ ...pageInfo(paging, total), months, invoices: rows });
   });
