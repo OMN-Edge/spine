@@ -4,10 +4,12 @@ import { msg } from './i18n';
 
 /** What a list of documents is narrowed by: its type, and within it what an investigation is (an ECG, an MRI) or the specialty a consultation was in. */
 export interface Kind { type: string; sub: string }
-export interface Choice { key: string; label: string; count: number }
+/** `short` is the name a phone has room for, where the full one is long. */
+export interface Choice { key: string; label: string; count: number; short?: string }
 export interface Kinded { doc_type: string | null; title: string | null; modality?: string | null; specialty?: string | null }
 
 /** Each type by its plural, in the order a reader looks for them. */
+const SHORT: Record<string, string> = { lab_result: msg('Lab') };
 const TYPES: Array<[string, string]> = [
   ['consultation_note', msg('Consultations')], ['lab_result', msg('Lab results')], ['imaging', msg('Investigations')], ['prescription', msg('Prescriptions')],
   ['discharge_note', msg('Discharge notes')], ['vaccination', msg('Vaccinations')], ['other', msg('Other')],
@@ -28,7 +30,7 @@ const subsOf = (doc: Kinded, specialtyOf: (s: string) => string): string[] =>
 export function narrow<D extends Kinded>(docs: D[], chosen: Kind, t: (s: string) => string, shownAs: (s: string) => string): { types: Choice[]; subs: Choice[]; kind: Kind; shown: D[] } {
   // One read before grades were left out of a specialty is cleaned here.
   const specialtyOf = (s: string) => { const name = cleanSpecialty(shownAs(s)) ?? s; return name.charAt(0).toUpperCase() + name.slice(1); };
-  const types = TYPES.map(([key, label]) => ({ key, label: t(label), count: docs.filter(d => d.doc_type === key).length })).filter(c => c.count > 0);
+  const types: Choice[] = TYPES.map(([key, label]) => ({ key, label: t(label), count: docs.filter(d => d.doc_type === key).length, ...(SHORT[key] ? { short: t(SHORT[key]) } : {}) })).filter(c => c.count > 0);
   const type = types.length > 1 && types.some(c => c.key === chosen.type) ? chosen.type : '';
   const among = type ? docs.filter(d => d.doc_type === type) : docs;
   const names = new Map<string, string>();

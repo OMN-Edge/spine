@@ -42,7 +42,7 @@ export default function DocumentFilters({ value, onChange, className, wrapperCla
   return (
     <>
       {pick(t('Facility'), 'provider', t('Any facility'), providers.map(name => ({ value: name, label: name })))}
-      {pick(t('Specialty'), 'specialty', t('Any specialty'), specialties.map(name => ({ value: name, label: names.specialty(name) })))}
+      {pick(t('Doctor’s specialty'), 'specialty', t('Doctors: any'), specialties.map(name => ({ value: name, label: names.specialty(name) })))}
       {pick(t('Episode'), 'episode', t('Any episode'), episodes.map(e => ({ value: e.id, label: nameOf(e) })))}
     </>
   );

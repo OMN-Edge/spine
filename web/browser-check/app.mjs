@@ -840,6 +840,17 @@ try {
     await pick('Investigations'); await wait(400);
     await g3.evaluate(() => document.querySelector('[role=group]')?.scrollIntoView({ block: 'center' })); await wait(400);
     await shot('kinds-share-phone');
+    {
+      // On a phone a row keeps to a few lines and says how many more it has, so the documents stay on the first screen; what divides a type is words on a band, not a second row of the same buttons.
+      await pick('Consultations'); await wait(500);
+      await g3.evaluate(() => scrollTo(0, 0));
+      const seen = await g3.evaluate(() => { const rows = [...document.querySelectorAll('[role=group]')].filter(g => g.querySelector('[data-choice]')); return { first: Math.round(document.querySelector('a[href*="d="]')?.getBoundingClientRect().top ?? 9999), more: rows.map(g => [...g.querySelectorAll('button')].filter(b => /^\+\d+$/.test(b.innerText.trim())).length), pills: rows.map(g => !!g.querySelector('button.rounded-full[aria-pressed]')) }; });
+      check(seen.first < 760 && seen.more[1] === 1 && seen.pills[0] && seen.pills[1] === false, `on a phone the specialties keep to three lines and the first document is on the screen (its top at ${seen.first}; more: ${seen.more})`);
+      await shot('kinds-share-phone-consultations');
+      await g3.evaluate(() => [...document.querySelectorAll('[role=group]')].filter(g => g.querySelector('[data-choice]'))[1]?.querySelectorAll('button').forEach(b => { if (/^\+\d+$/.test(b.innerText.trim())) b.click(); })); await wait(300);
+      check(await g3.evaluate(() => /Urology/.test([...document.querySelectorAll('[role=group]')].map(x => x.innerText).join(' '))), 'and the button that says how many more shows them');
+      await pick('Investigations'); await wait(300);
+    }
     await g3.setViewport({ width: 1280, height: 900 });
     await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);
     await g3.evaluate(() => document.querySelector('[role=group] button')?.click());

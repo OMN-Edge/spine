@@ -465,7 +465,7 @@ Status: auto (`structured`).
 - Search again looks at every document for links once more (it uses AI where linking is on) and then groups them. It replaces the app's own suggestions that no longer hold and never touches what was confirmed or dismissed.
 - Confirm a suggestion, or say it is not an episode (it is not suggested again). Rename a confirmed episode, take a document out, add one, or remove the episode. Or make one by hand: tick the documents.
 - A document is in one episode at a time: putting it in another takes it out of the first.
-- The timeline can be narrowed to one episode, and each document says which episode it is in. Facility and specialty narrow the timeline and the search the same way.
+- The timeline can be narrowed to one episode, and each document says which episode it is in. Facility and a doctor's specialty ("Doctors: any": every document a doctor of that specialty is named on, whatever its type) narrow the timeline and the search the same way; the specialties under the Consultations button narrow to the consultations alone.
 - A share link can name episodes; it then shares what they hold, and the copy follows the episodes as the owner's device refreshes it (7.5).
 - Episodes travel in the whole export and come back with a restore.
 

@@ -21,6 +21,12 @@ describe('narrowing a list of documents', () => {
     expect(shown).toHaveLength(7);
   });
 
+  it('gives a long name a short one, for a phone', () => {
+    const { types } = of('');
+    expect(types.find(c => c.key === 'lab_result')?.short).toBe('Lab');
+    expect(types.find(c => c.key === 'imaging')?.short).toBeUndefined();
+  });
+
   it('divides investigations by what they are', () => {
     expect(of('imaging').subs.map(c => [c.label, c.count])).toEqual([['ECG', 2], ['MRI', 1]]);
     expect(of('imaging', 'mri').shown).toEqual([DOCS[0]]);
