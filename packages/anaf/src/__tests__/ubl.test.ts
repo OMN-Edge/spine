@@ -72,8 +72,10 @@ describe('the invoice as e-Factura takes it', () => {
     expect(company).toContain('<cbc:RegistrationName>Client SRL</cbc:RegistrationName><cbc:CompanyID>98765432</cbc:CompanyID>');
     expect(company).not.toContain('PartyIdentification');
     const person = buildUbl(draft());
-    expect(person).toContain('<cac:PartyIdentification><cbc:ID>0000000000000</cbc:ID></cac:PartyIdentification>');
-    expect(buildUbl(draft({ buyer: { ...ROMANIAN, personalId: '1234567890123' } }))).toContain('<cbc:ID>1234567890123</cbc:ID></cac:PartyIdentification>');
+    // Where ANAF's validator looks for them: in PartyIdentification it answered "nu a fost identificat cui cumparator" and refused the file (2026-12-04).
+    expect(person).toContain('<cbc:RegistrationName>Ion Popescu</cbc:RegistrationName><cbc:CompanyID>0000000000000</cbc:CompanyID>');
+    expect(person).not.toContain('PartyIdentification');
+    expect(buildUbl(draft({ buyer: { ...ROMANIAN, personalId: '1234567890123' } }))).toContain('<cbc:CompanyID>1234567890123</cbc:CompanyID>');
     expect(digitsOf('RO 12-345')).toBe('12345');
   });
 

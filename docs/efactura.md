@@ -93,16 +93,17 @@ Spine is sold to people, not businesses (businesses are dealt with outside the p
 
 ## What is known, and what is not
 
-Read from ANAF's own papers (`docs/reference/efactura/`, fetched 2026-11-16): the OAuth flow and lifetimes, the four calls and their parameters, the limits (1000 a minute; a message may be asked about 100 times and downloaded 10 times a day), the status words, the Schematron 1.0.9 and the two examples. The XML is checked in the tests against the OASIS UBL 2.1 schemas (`xmllint`, where it is installed); **the Schematron itself is not run here** (it needs XSLT 2 and Java): ANAF's test platform is the check, and it is the first thing to do with a real authorisation.
+Read from ANAF's own papers (`docs/reference/efactura/`, fetched 2026-11-16): the OAuth flow and lifetimes, the four calls and their parameters, the limits (1000 a minute; a message may be asked about 100 times and downloaded 10 times a day), the status words, the Schematron 1.0.9 and the two examples. The XML is checked in the tests against the OASIS UBL 2.1 schemas (`xmllint`, where it is installed); the Schematron itself is not run here (it needs XSLT 2 and Java). ANAF's public validator (`webservicesp.anaf.ro/prod/FCTEL/rest/validare/FACT1` and `FCN`, no sign-in, nothing kept) took invoices and credit notes to persons in Romania on 2026-12-04: in lei and euro, with and without VAT, with a discount, a change of plan, and a whole and a part refund. It showed where a person's thirteen zeros go: `PartyLegalEntity/CompanyID`, as a company's tax number does.
 
-Not confirmed by running it:
+Run against ANAF's test platform with a real certificate on 2026-12-04, through this code:
 
-- That ANAF accepts these files: the first upload to the test platform is the proof. Its error messages are kept and shown, and an upload can be tried again after the writer is mended.
-- Whether the authorisation URL takes a `state` (the reference flow leaves it empty). Spine sends one and refuses a callback without it; if ANAF's sign-in drops it, that check needs another bearer.
-- ANAF's check before the upload (`validare/FACT1` or `FCN`): its API presentation documents the production address only, so it is asked there in either mode, with the same token. A file is held back only on ANAF's clear word (`stare` `nok`, with its messages, kept as the document's message); an answer that cannot be had or read lets the upload go on, since the upload says the same. The answer's shape (`stare`, `Messages[].message`) is read from another library's code and has not been seen here.
-- The upload's content type: ANAF's own swagger says any, and its converter's says `text/plain`, which is what is sent.
-- The refresh round trip with real tokens (ANAF documents it; nothing here has run it).
-- Where a person's identifier goes in the XML (`PartyIdentification`, thirteen zeros): the accountant's answer is yes to the zeros; ANAF's test of where they go in the file is still to come.
+- Two invoices to a person in Romania, a credit note for the whole of one and one for part of the other were uploaded, accepted within a minute or so, and their signed answers downloaded. The upload's content type is `text/plain`.
+- ANAF's sign-in gives back the `state` it was sent, and Spine refuses a callback without it.
+- A refresh gives a new access token (90 days) and a new refresh token. The refresh token is not a JWT, so its end is counted as ANAF's 365 days from when it was given.
+- ANAF's check before the upload (`validare/FACT1` and `FCN`) answers `stare` and `Messages[].message`. It is asked at the production address in either mode, with the same token, and takes nothing in. A file is held back only on ANAF's clear word (`nok`); an answer that cannot be had or read lets the upload go on, since the upload says the same.
+
+To know:
+
 - One company: the seller saved on `/admin/billing/company` is on the invoices, the footer and the terms, so a buyer reads one name everywhere. With none saved an invoice is numbered and waits (retried by the hourly job, and reported with the other waiting invoices), and is made once one is.
 - The invoice's total can differ by a cent from what the card was charged: the XML's rules make the VAT the net amount times the rate, rounded, and a price that includes VAT does not always divide that way (49.00 at 21% gives 40.50 and 8.51). The document says what the XML says.
 

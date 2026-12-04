@@ -226,13 +226,11 @@ export function buildUbl(doc: UblDocument): string {
     '</cac:Party></cac:AccountingSupplierParty>',
   ].join('');
 
-  // A company is identified by its tax id as the legal registration identifier (BT-47: the VAT class of an invoice forbids BT-48); a person by the thirteen zeros ANAF takes for one who gave no CNP (BT-46).
-  const buyerId = b.taxId
-    ? `<cac:PartyLegalEntity><cbc:RegistrationName>${esc(clip(b.name, 200))}</cbc:RegistrationName><cbc:CompanyID>${esc(buyerInRo ? digitsOf(b.taxId) : b.taxId)}</cbc:CompanyID></cac:PartyLegalEntity>`
-    : `<cac:PartyLegalEntity><cbc:RegistrationName>${esc(clip(b.name, 200))}</cbc:RegistrationName></cac:PartyLegalEntity>`;
+  // Both are identified by the legal registration identifier (BT-47: the VAT class of an invoice forbids BT-48), which is where ANAF's validator looks: a company by its tax id, a person by the thirteen zeros ANAF takes for one who gave no CNP.
+  const buyerNumber = b.taxId ? (buyerInRo ? digitsOf(b.taxId) : b.taxId) : (b.personalId ?? (buyerInRo ? '0000000000000' : '-'));
+  const buyerId = `<cac:PartyLegalEntity><cbc:RegistrationName>${esc(clip(b.name, 200))}</cbc:RegistrationName><cbc:CompanyID>${esc(buyerNumber)}</cbc:CompanyID></cac:PartyLegalEntity>`;
   const buyer = [
     '<cac:AccountingCustomerParty><cac:Party>',
-    ...(!b.taxId ? [`<cac:PartyIdentification><cbc:ID>${esc(b.personalId ?? (buyerInRo ? '0000000000000' : '-'))}</cbc:ID></cac:PartyIdentification>`] : []),
     `<cac:PartyName><cbc:Name>${esc(clip(b.name, 200))}</cbc:Name></cac:PartyName>`,
     address(b, 'the buyer'),
     buyerId,
