@@ -484,6 +484,21 @@ try {
   const sealedBefore = vaultGets.length;
   await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
   check(await waitFor('Open your records'), 'after a reload the key is gone and is asked for again');
+  // The logo leads to the front page, signed in as before and the records still closed, and the way back asks for the password.
+  await p.click('a[aria-label="Home"]');
+  check(await p.waitForSelector('header a[aria-label="Spine, home"]', { timeout: 10000 }).then(() => true, () => false) && await p.$('input[type=password]') === null, 'the logo on the password screen leads to the front page');
+  if (process.env.SPINE_CHECK_PDF_DIR) {
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'front.png') });
+    const was = p.viewport();
+    await p.setViewport({ width: 320, height: 700 }); await wait(400);
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'front-phone.png') });
+    await p.setViewport(was);
+  }
+  await p.click('header a[aria-label="Spine, home"]');
+  await wait(300);
+  check(await p.$('input[type=password]') === null, 'and its own logo stays there');
+  await (await p.evaluateHandle(() => [...document.querySelectorAll('header a')].find(a => a.getAttribute('href') === '/'))).asElement().click();
+  check(await p.waitForSelector('input[type=password]', { timeout: 10000 }).then(() => true, () => false), '"Open your records" there asks for the password, with no new sign-in');
   await type('input[type=password]', MASTER); await click('Open');
   check(await waitFor('Radiografie pulmonară'), 'unlocking brings the records back from the vault');
   // What this device fetched or wrote is kept, sealed, in the browser (SECURITY.md M-43): the reload asks the server for the index and the
@@ -691,6 +706,26 @@ try {
 
   // Sharing: a link is a sealed copy; the key is in the address after the #; a stranger's browser opens it with no account.
   p.on('dialog', d => void d.accept());
+  // Picking documents: one is looked at from its row, ticked there, and the list is as it was when the look is closed.
+  await click('Share');
+  await waitFor('New link');
+  await click('New link');
+  await waitFor('What do you want to share?');
+  await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.trim().startsWith('Documents I pick'))?.querySelector('input'))).asElement().click();
+  check(await waitFor('0 selected'), 'the documents to pick from are listed');
+  await p.type('input[aria-label="Search documents"]', 'x-ray');
+  if (process.env.SPINE_CHECK_PDF_DIR) await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'picker.png') });
+  await p.evaluate(() => { const i = document.querySelector('input[aria-label="Search documents"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ''); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await click('View');
+  const looked = await p.waitForFunction(() => { const i = document.querySelector('dialog[open] img'); return !!i && i.naturalWidth > 0; }, { timeout: 20000 }).then(() => true, () => false);
+  check(looked, 'View opens the document’s own page over the list');
+  await wait(300);
+  if (process.env.SPINE_CHECK_PDF_DIR) await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'preview.png') });
+  await (await p.$('dialog[open] input[type=checkbox]'))?.click();
+  await (await p.$('dialog[open] button[aria-label="Close preview"]'))?.click();
+  check(await waitFor('1 selected') && await p.$('dialog[open]') === null, 'and ticking it there picks it, with the list still open behind');
+  await click('Timeline');
+  await wait(1000);
   await makeLink();
   const direct = await newAddress();
   check(direct.includes('/share/'), 'a link is made and sent to the server sealed, and its address is copied from its row');
@@ -1438,43 +1473,55 @@ try {
     let changed = false;
     for (let t = 0; t < 15000 && !changed; t += 250) { const now = await addressOf(); changed = !!now && now !== firstAddress; if (!changed) await wait(250); }
     check(changed, 'a lost card is replaced with a new code, and the address is a different one');
-    // Printed two ways: at home (a page with the steps, a 5 cm line and the card to cut out and fold) and for a print shop (one side a page).
-    await p.emulateMediaType('print');
-    const home = await p.evaluate(() => {
-      document.body.classList.add('printing-card', 'printing-home');
-      const box = e => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left) }; };
-      const faces = [...document.querySelectorAll('.print-card .card-face')].map(f => ({ ...box(f), turned: getComputedStyle(f).transform.startsWith('matrix(-1'), edgeTop: getComputedStyle(f).borderTopStyle, edgeBottom: getComputedStyle(f).borderBottomStyle }));
-      const ruler = box(document.querySelector('.print-card .card-ruler-line'));
-      const steps = [...document.querySelectorAll('.print-card .card-sheet li')].map(li => li.textContent);
+    // Made two ways, as PDFs the page writes itself, so every browser gives the same: one page to print at home, and each side at its size for a print shop.
+    const card = await p.evaluate(() => {
+      const faces = [...document.querySelectorAll('.print-card .card-face')];
+      const size = faces.map(f => { const r = f.getBoundingClientRect(); return [r.width / 96 * 25.4, r.height / 96 * 25.4]; });
       const rows = [...document.querySelectorAll('.print-card .card-row')].map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent, getComputedStyle(r.querySelector('dd')).color]);
-      // Every line ends inside its side: the lowest text is above the side's bottom edge (the back is turned, so its box is checked as drawn).
-      const fits = [...document.querySelectorAll('.print-card .card-face')].every(f => { const r = f.getBoundingClientRect(); return [...f.querySelectorAll('p, dt, dd, svg')].every(e => { const b = e.getBoundingClientRect(); return b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }); });
-      const printed = document.querySelector('.print-card')?.innerText ?? '';
-      const named = document.querySelector('.print-card .card-front .card-full')?.textContent ?? '';
-      return { faces, ruler, steps, rows, fits, printed, named };
+      // Every line ends inside its side.
+      const fits = faces.every(f => { const r = f.getBoundingClientRect(); return [...f.querySelectorAll('p, dt, dd, svg')].every(e => { const b = e.getBoundingClientRect(); return b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }); });
+      const marks = [...document.querySelectorAll('.print-card .card-face .card-mark')].map(m => getComputedStyle(m).color);
+      return { size, rows, fits, marks, printed: faces.map(f => f.textContent).join(' '), named: document.querySelector('.print-card .card-front .card-full')?.textContent ?? '' };
     });
-    // A picture of the card as printed at home, for a person to look at (SPINE_CHECK_CARD_SHOT=<file.png>).
-    if (process.env.SPINE_CHECK_CARD_SHOT) await (await p.$('.print-card .card-strip'))?.screenshot({ path: process.env.SPINE_CHECK_CARD_SHOT });
-    await p.evaluate(() => document.body.classList.remove('printing-card', 'printing-home'));
-    // For a print shop: each face alone on a page of exactly a bank card's size, as the PDF a browser saves.
-    await p.evaluate(() => document.body.classList.add('printing-card', 'printing-shop'));
-    const shopPdf = Buffer.from(await p.pdf({ preferCSSPageSize: true })).toString('latin1');
-    const marks = await p.evaluate(() => [...document.querySelectorAll('.print-card .card-face .card-mark')].map(m => getComputedStyle(m).color));
-    await p.evaluate(() => document.body.classList.remove('printing-card', 'printing-shop'));
-    await p.emulateMediaType('screen');
-    const boxes = [...shopPdf.matchAll(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/g)].map(m => [Math.round(Number(m[1]) / 72 * 25.4 * 10) / 10, Math.round(Number(m[2]) / 72 * 25.4 * 10) / 10]);
-    const [ff, fb] = home.faces;
-    check(home.faces.length === 2 && home.faces.every(x => Math.abs(x.w - 324) <= 3 && Math.abs(x.h - 204) <= 3), `each side is the size of a bank card, landscape (${JSON.stringify(home.faces.map(x => [x.w, x.h]))} px)`);
-    check(home.fits, 'and what is written fits on it');
-    check(Math.abs(fb.top - ff.bottom) <= 1 && fb.left === ff.left && fb.turned && !ff.turned, 'at home: the back is joined under the front along the long edge, and upside down so it reads once folded');
-    check(fb.edgeBottom === 'dotted' && fb.edgeTop === 'dashed' && ff.edgeBottom === 'none', 'the line between the faces is the dotted one to fold along, and the outer edge the dashed one to cut');
-    check(home.steps.length === 5 && /100%/.test(home.steps[0]) && /dashed/.test(home.steps[1]) && /dotted/.test(home.steps[2]) && /with your ID/.test(home.steps[4]), 'the page says to print at actual size, cut, fold and glue, and where to keep the card');
-    check(Math.abs(home.ruler.w - 189) <= 2, `and has a line 5 cm long to check the size (${home.ruler.w} px)`);
-    check(home.rows.some(([l, v, c]) => l === 'Allergies' && /Penicillin|1234567890123|\w/.test(v) && c === 'rgb(185, 28, 28)') || !home.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
-    check(home.printed.includes('Jane Example') && home.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
-    check(boxes.length === 2 && boxes.every(([w, h]) => Math.abs(w - 85.6) <= 0.3 && Math.abs(h - 54) <= 0.3), `for a print shop: two pages, front and back, each exactly the size of a bank card (${JSON.stringify(boxes)} mm)`);
-    check(marks.length === 1 && marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on the front, in its own colour on paper (${JSON.stringify(marks)})`);
-    check(home.named === 'Full card', 'the code on the front is named "Full card" (T-52)');
+    await p.evaluate(() => {
+      const real = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = blob => { if (blob.type === 'application/pdf') { const r = new FileReader(); r.onload = () => { window.__pdf = r.result.split(',')[1]; }; r.readAsDataURL(blob); } return real(blob); };
+      // What is drawn of a side, to read its code back.
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (...args) { (window.__sides ??= []).push(this.toDataURL()); return toBlob.apply(this, args); };
+    });
+    const pdfOf = async label => {
+      await p.evaluate(() => { window.__pdf = null; window.__sides = []; });
+      await click(label);
+      for (let t = 0; t < 20000; t += 250) { const got = await p.evaluate(() => window.__pdf); if (got) { const bytes = Buffer.from(got, 'base64'); if (process.env.SPINE_CHECK_PDF_DIR) fs.writeFileSync(path.join(process.env.SPINE_CHECK_PDF_DIR, `${label.replace(/\W+/g, '-')}.pdf`), bytes); return (await PDFDocument.load(bytes)).getPages().map(x => [x.getWidth() / 72 * 25.4, x.getHeight() / 72 * 25.4]); } await wait(250); }
+      return [];
+    };
+    const homePages = await pdfOf('PDF to print at home');
+    const shopPages = await pdfOf('PDF for a print shop');
+    const drawn = await p.evaluate(() => window.__sides[0]);
+    const blank = await browser.newPage();
+    await blank.evaluate(JSQR);
+    const onCard = await blank.evaluate(async src => {
+      const img = new Image(); img.src = src; await img.decode();
+      const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = Math.round(1200 * img.height / img.width);
+      const c = canvas.getContext('2d'); c.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return window.jsQR(c.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)?.data ?? '';
+    }, drawn);
+    await blank.close();
+    // The picture for the lock screen, with the code on it, under the page's own security policy.
+    await p.evaluate(() => { const real = URL.createObjectURL.bind(URL); URL.createObjectURL = blob => { if (blob.type === 'image/png') window.__picture = blob.size; return real(blob); }; });
+    await click('Save the picture');
+    check(await p.waitForFunction(() => window.__picture > 1000, { timeout: 10000 }).then(() => true, () => false), 'the lock-screen picture is made, with the code on it');
+    const isCard = ([w, h]) => Math.abs(w - 85.6) <= 0.3 && Math.abs(h - 54) <= 0.3;
+    check(card.size.length === 2 && card.size.every(isCard), `each side is the size of a bank card, landscape (${JSON.stringify(card.size)} mm)`);
+    check(card.fits, 'and what is written fits on it');
+    check(card.rows.some(([l, v, c]) => l === 'Allergies' && /\w/.test(v) && c === 'rgb(185, 28, 28)') || !card.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
+    check(card.printed.includes('Jane Example') && card.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
+    check(homePages.length === 1 && Math.abs(homePages[0][0] - 210) <= 0.3 && Math.abs(homePages[0][1] - 297) <= 0.3, `to print at home: one A4 page (${JSON.stringify(homePages)} mm)`);
+    check(shopPages.length === 2 && shopPages.every(isCard), `for a print shop: two pages, front and back, each exactly the size of a bank card (${JSON.stringify(shopPages)} mm)`);
+    check(/\/share\/.+#.+/.test(onCard) && onCard.endsWith(await addressOf()), 'the code drawn on the card reads back as the card’s address');
+    check(card.marks.length === 1 && card.marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on the front, in its own colour on paper (${JSON.stringify(card.marks)})`);
+    check(card.named === 'Full card', 'the code on the front is named "Full card" (T-52)');
     await click('Turn the card off');
     check(await waitFor('Turn the card on'), 'the card can be turned off');
     await click('Timeline');

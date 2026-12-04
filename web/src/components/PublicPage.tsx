@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { api, demoLanguageOf, type AuthOptions } from '../api';
-import { useAuth } from '../auth';
+import { frontPage, useAuth } from '../auth';
 import CompanyLine from './CompanyLine';
 import { LogoMark } from './Logo';
 import { useI18n } from '../i18n';
@@ -30,6 +30,7 @@ export function usePublicOptions(): PublicOptions {
 /** `rail` is the spine of vertebrae down the left edge, one for each section marked `data-rail`; a page with its own list of parts turns it off. */
 export function PublicPage({ options, children, rail = true }: { options: PublicOptions; children: ReactNode; rail?: boolean }) {
   const { t } = useI18n();
+  const { authenticated } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const links = [
     { to: '/how-it-works', label: t('How it works') },
@@ -46,7 +47,7 @@ export function PublicPage({ options, children, rail = true }: { options: Public
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded focus:bg-surface focus:px-4 focus:py-2">{t('Skip to the content')}</a>
       <header className="border-b border-ink/10">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link to="/" aria-label={t('Spine, home')} className="inline-flex shrink-0 items-center gap-2 rounded py-1 pr-2">
+          <Link to={frontPage(authenticated)} aria-label={t('Spine, home')} className="inline-flex shrink-0 items-center gap-2 rounded py-1 pr-2">
             <LogoMark className="h-7 w-7 shrink-0 text-accent" />
             <span className="font-display text-xl">Spine</span>
           </Link>
@@ -56,7 +57,10 @@ export function PublicPage({ options, children, rail = true }: { options: Public
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             {/* On a phone the language and the look are in the menu, so the name and Sign in keep their room. */}
             <span className="hidden sm:contents"><LanguageSwitcher list="screens" /><ThemeSwitcher /></span>
-            <Link to="/login" className="border-b-[1.5px] border-ink px-1 py-1.5 text-sm font-medium hover:text-accent hover:border-accent">{t('Sign in')}</Link>
+            <Link to={authenticated ? '/' : '/login'} className="border-b-[1.5px] border-ink px-1 py-1.5 text-sm font-medium hover:text-accent hover:border-accent">
+              {/* On a phone the short words, so the name and the menu keep their room. */}
+              {authenticated ? <><span className="sm:hidden">{t('Your records')}</span><span className="hidden sm:inline">{t('Open your records')}</span></> : t('Sign in')}
+            </Link>
             <button
               type="button" onClick={() => setMenuOpen(o => !o)} aria-expanded={menuOpen} aria-controls="public-menu"
               aria-label={menuOpen ? t('Close menu') : t('Open menu')}
@@ -181,7 +185,7 @@ export function Actions({ options, className = '', note = true }: { options: Pub
   // Which loop brought the visitor (a shared page, a doctor's recommendation) goes on to the sign-up, where it is counted.
   const ref = new URLSearchParams(window.location.search).get('ref');
   const signUp = ref && /^[a-z]{1,16}$/.test(ref) ? `/register?ref=${ref}` : '/register';
-  const { startDemo } = useAuth();
+  const { authenticated, startDemo } = useAuth();
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -192,6 +196,8 @@ export function Actions({ options, className = '', note = true }: { options: Pub
     try { await startDemo(demoLanguageOf(lang)); navigate('/'); } catch (err) { console.warn('the demo could not start:', (err as Error)?.message); setFailed(true); }
     setStarting(false);
   };
+  // Someone signed in goes to their own records: the demo is not opened beside them.
+  if (authenticated) return <div className={className}><Link to="/" className={`inline-block ${BUTTON}`}>{t('Open your records')}</Link></div>;
   return (
     <div className={className}>
       <div className="flex flex-wrap gap-3">

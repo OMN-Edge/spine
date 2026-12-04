@@ -22,12 +22,6 @@ describe('the printed card', () => {
     expect(html).toContain('Mihai Test (brother) <span class="card-phone">+40 700 000 111</span>');
   });
 
-  it('says on the sheet where to keep the card, and where else a second one helps', () => {
-    const page = text(draw(card));
-    expect(page).toContain('Keep it with your ID, where a helper looks first.');
-    expect(page).toContain('inside a riding jacket');
-  });
-
   it('names the code on the front "Full card", and puts the second language on the back under its own name, with its own headings', () => {
     const page = text(draw(card));
     expect(page).toContain('Full card');

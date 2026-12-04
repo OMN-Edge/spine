@@ -40,10 +40,10 @@ img, svg, video { max-width: 100%; }
 @keyframes spine-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .draw { animation: none; } }
 
-/* The emergency card on paper: bank-card sized, shown only when a card is printed (PrintCard.tsx). */
-/* The printed card is laid out off the screen at its real size, so it is fitted by what is drawn (`PrintCard.tsx`); only a card's print shows it. */
+/* The emergency card on paper: bank-card sized (PrintCard.tsx). */
+/* The printed card is laid out off the screen at its real size, so it is fitted by what is drawn (`PrintCard.tsx`); a PDF is drawn from it (`card-pdf.ts`), and nothing else shows it. */
 .print-card { position: absolute; left: -10000px; top: 0; width: 200mm; visibility: hidden; pointer-events: none; }
-@media print { body:not(.printing-card) .print-card { display: none; } }
+@media print { .print-card { display: none; } }
 
 /* The card as chosen (T-52, DESIGN-6 section 3): a bank card's size, landscape. The front: the heading, the 20 mm code under "Full card" in the
    top corner with the words wrapping around it, the name, born and blood, the rows (allergies in red), the foot line and the mark. The back:
@@ -66,8 +66,6 @@ img, svg, video { max-width: 100%; }
 .print-card .card-row { display: block; clear: inline-start; margin-bottom: 1.3mm; }
 .print-card .card-row dt { float: inline-start; width: var(--label, 15mm); font-size: 5.6pt; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #555; padding-top: 0.35mm; }
 .print-card .card-row dd { margin: 0; margin-inline-start: calc(var(--label, 15mm) + 1.6mm); }
-/* Print sets text a little wider than the screen it is measured on: measured 1 mm narrower, a line that fits on the screen fits on the paper. */
-@media screen { .print-card .card-row dd, .print-card .card-more, .print-card .card-name { padding-inline-end: 1mm; } }
 .print-card .card-phone { white-space: nowrap; }
 .print-card .card-alert dt, .print-card .card-alert dd { color: #b91c1c; }
 .print-card .card-alert dd { font-weight: 700; }
@@ -87,39 +85,7 @@ img, svg, video { max-width: 100%; }
 .print-card .card-say { font-size: 5.4pt; line-height: 1.2; color: #333; margin-top: 0.6mm; }
 .print-card .small .card-rows { font-size: 6.5pt; }
 .print-card .small .card-row { margin-bottom: 0.6mm; }
-@media print {
-  body.printing-card > * { visibility: hidden; }
-  body.printing-card .print-card, body.printing-card .print-card * { visibility: visible; }
-  /* Only the card is printed: the rest of the page is not hidden but left out, so it takes no pages. */
-  body.printing-card *:not(:has(.print-card)):not(.print-card):not(.print-card *) { display: none !important; }
-  body.printing-card *:has(.print-card) { display: block !important; position: static !important; margin: 0 !important; padding: 0 !important; border: 0 !important; width: auto !important; max-width: none !important; min-height: 0 !important; box-shadow: none !important; background: #fff !important; }
-  body.printing-card .print-card { display: block; position: static; width: 100%; color: #000; background: #fff; font-family: system-ui, sans-serif; }
-  @page { margin: 12mm; }
-
-  /* At home: a page with the steps, a 5 cm line to check the size, and the card to cut out and fold, centred. */
-  .print-card .card-sheet { font-size: 10.5pt; line-height: 1.4; }
-  .print-card .card-sheet-brand { display: flex; align-items: center; gap: 1.5mm; margin: 0 0 6mm; font-weight: 600; font-size: 11pt; }
-  .print-card .card-sheet h1 { font-size: 17pt; font-weight: 700; margin: 0 0 4mm; }
-  .print-card .card-sheet ol { margin: 0 0 5mm; padding-left: 6mm; list-style: decimal; }
-  .print-card .card-sheet li { margin-bottom: 1.5mm; }
-  .print-card .card-ruler { display: flex; align-items: center; gap: 2mm; font-size: 9pt; margin-bottom: 10mm; }
-  .print-card .card-ruler-line { display: block; width: 50mm; height: 2.4mm; border: 0.35mm solid #000; border-top: none; box-sizing: border-box; }
-  .print-card .card-strip { display: flex; flex-direction: column; width: 85.6mm; margin: 0 auto; }
-  /* The faces touch along a long edge inside one cut line (dashed), with the fold (dotted) between; the back is turned so it reads once folded. */
-  .print-card .card-strip .card-face { border: 0.3mm dashed #555; }
-  .print-card .card-strip .card-front { border-bottom: none; border-radius: 3mm 3mm 0 0; }
-  /* Turned, so its top border is drawn at the bottom (the outer cut) and its bottom border at the top (the fold). */
-  .print-card .card-strip .card-back { transform: rotate(180deg); border-bottom: 0.3mm dotted #888; border-radius: 3mm 3mm 0 0; }
-  .print-card .card-sheet-foot { max-width: 130mm; margin: 8mm auto 0; text-align: center; font-size: 8.5pt; color: #444; }
-
-  /* For a print shop: each face alone on a page of exactly its size, no line to cut or fold and nothing else; the rest of the page is not
-     printed at all, not merely hidden, so it takes no pages. */
-  @page card { size: 85.6mm 54mm; margin: 0; }
-  body.printing-shop .print-card .card-sheet, body.printing-shop .print-card .card-sheet-foot { display: none; }
-  body.printing-shop .print-card .card-strip { display: block; width: auto; margin: 0; }
-  body.printing-shop .print-card .card-strip .card-face { page: card; border: none; border-radius: 0; transform: none; break-after: page; }
-  body.printing-shop .print-card .card-strip .card-back { break-after: auto; }
-}
+@media print { @page { margin: 12mm; } }
 
 /* The front page's family of spines: each vertebra settles into place once, from the bottom up, when the page opens. */
 @keyframes spine-settle { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
