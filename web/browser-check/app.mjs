@@ -706,9 +706,18 @@ try {
 
   // Sharing: a link is a sealed copy; the key is in the address after the #; a stranger's browser opens it with no account.
   p.on('dialog', d => void d.accept());
+  // For someone to look at: the page with no link, and later with one, as a phone shows them.
+  const sharePage = async name => {
+    if (!process.env.SPINE_CHECK_PDF_DIR) return;
+    const was = p.viewport();
+    await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(700);
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) });
+    await p.setViewport(was); await wait(400);
+  };
   // Picking documents: one is looked at from its row, ticked there, and the list is as it was when the look is closed.
   await click('Share');
   await waitFor('New link');
+  await sharePage('share-empty');
   await click('New link');
   await waitFor('What do you want to share?');
   await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.trim().startsWith('Documents I pick'))?.querySelector('input'))).asElement().click();
@@ -730,6 +739,7 @@ try {
   const direct = await newAddress();
   check(direct.includes('/share/'), 'a link is made and sent to the server sealed, and its address is copied from its row');
   const key = direct.split('#')[1] ?? '';
+  await sharePage('share-link');
   check(/^[A-Za-z0-9_-]{43}$/.test(key), 'its address carries the key after the #');
 
   const guestContext = await browser.createBrowserContext();

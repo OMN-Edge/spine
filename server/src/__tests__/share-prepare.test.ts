@@ -1,3 +1,4 @@
+import { ModelUnreachableError } from 'spine-core/llm/availability.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildTestApp, loginSession, testShareHost } from './helpers/app.js';
 import { OWNER_ID, seedDocument } from './helpers/seed.js';
@@ -117,6 +118,26 @@ describe('a link made in a language', () => {
     // The paper the owner prints for the reader says the note in the link's language too, as the page does.
     const address = await app.inject({ method: 'GET', url: `/api/share-links/${id}/address`, headers: { cookie } });
     expect(address.json().note).toBe('IT Control tiroidian');
+  });
+
+  it('asks again for a document whose answer was lost on the way (a phone drops its connections when its person looks at another app)', async () => {
+    held = Promise.resolve();
+    const { prepareTiming } = await import('spine-core/routes/share.js');
+    const saved = prepareTiming.retryMs;
+    prepareTiming.retryMs = [1, 1];
+    const doc = await seedDocument();
+    await getStore().documents.update(OWNER_ID, doc.id, { title: 'Pierdut', language: 'ro' });
+    let lost = 1;
+    resetChatLlm({ translate: async (b: TranslationBundle) => {
+      if (b.title === 'Pierdut' && lost-- > 0) throw new ModelUnreachableError(new TypeError('Load failed'));
+      return llm.translate(b, 'English', null, {});
+    } } as unknown as ChatLlm);
+    const { id } = (await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'document_ids', scope_value: [doc.id], expires_days: 7, language: 'en' } })).json();
+    const row = async () => (await listed()).find(l => l.id === id) as { preparing?: object; untranslated?: number } | undefined;
+    await settle(async () => lost < 1 && !(await row())?.preparing);
+    expect((await row())?.untranslated).toBeUndefined();
+    expect(await getStore().translations.get(OWNER_ID, doc.id, 'en')).not.toBeNull();
+    prepareTiming.retryMs = saved;
   });
 
   it('tries a document that could not be translated again, counts what still cannot, and says it on the row; "Try again" starts once more (T-66)', async () => {
