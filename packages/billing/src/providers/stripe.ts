@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
-import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, ChangePreview, RetryOutcome, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, SaleLine, SaleReason, WebhookRead } from '../provider.js';
+import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, CheckoutCode, ChangePreview, RetryOutcome, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, SaleLine, SaleReason, WebhookRead } from '../provider.js';
 
 /** The API version every request asks for, so a change Stripe makes later cannot change what this code reads. A webhook endpoint pins its own (set it to this one). */
 export const STRIPE_VERSION = '2026-10-28.endive';
@@ -279,7 +279,7 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
     },
 
     /** A Checkout Session on Stripe's own page, naming the account (as the session's reference and on the subscription it makes); the answer is its address. */
-    async createCheckout(priceId: string, user: string, addon?: string, buyer?: Buyer, codeId?: string): Promise<string> {
+    async createCheckout(priceId: string, user: string, addon?: string, buyer?: Buyer, code?: CheckoutCode): Promise<string> {
       const params: Record<string, string> = {
         mode: addon ? 'payment' : 'subscription',
         'line_items[0][price]': priceId,
@@ -310,7 +310,9 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       if (buyer?.customerId) params.customer = buyer.customerId;
       else if (buyer?.email) params.customer_email = buyer.email;
       // A code the person typed on Spine's checkout, already checked there: Stripe applies it, and its page shows it. Its own box for codes is not offered, so one field holds them.
-      if (codeId) params['discounts[0][promotion_code]'] = codeId;
+      if (code) params['discounts[0][promotion_code]'] = code.id;
+      // A plan that a code makes free for as long as it runs has nothing to charge a card for, ever: none is asked for. Any other free first payment renews, and needs one.
+      if (code?.alwaysFree && !addon) params.payment_method_collection = 'if_required';
       const out = await call('POST', '/v1/checkout/sessions', params);
       const url = str(out.url) ?? '';
       if (!url.startsWith('https://')) throw new Error('the payment provider gave no checkout address');
@@ -552,6 +554,22 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       },
       async deactivate(id: string): Promise<void> {
         await call('POST', `/v1/promotion_codes/${encodeURIComponent(id)}`, { active: 'false' });
+      },
+      async endFor(id: string): Promise<number> {
+        // Stripe lists subscriptions by customer or price, not by code: all that run are read (a cancelled one is not listed), and then the ones with this code are ended.
+        const held: string[] = [];
+        for (let after: string | null = null; ;) {
+          const out: Record<string, unknown> = await call('GET', '/v1/subscriptions', { limit: '100', 'expand[0]': 'data.discounts', ...(after ? { starting_after: after } : {}) });
+          const page = (out.data as Array<{ id?: unknown; discounts?: unknown }> | undefined) ?? [];
+          for (const sub of page) {
+            const discounts = Array.isArray(sub.discounts) ? (sub.discounts as Array<{ promotion_code?: unknown } | string>) : [];
+            if (typeof sub.id === 'string' && discounts.some(d => typeof d === 'object' && idOf(d.promotion_code) === id)) held.push(sub.id);
+          }
+          after = str(page.at(-1)?.id);
+          if (out.has_more !== true || !after) break;
+        }
+        for (const sub of held) await end(sub, `code-end:${sub}`);
+        return held.length;
       },
     },
 

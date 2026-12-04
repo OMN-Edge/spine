@@ -3222,5 +3222,10 @@
  "Total": "Total",
  "Credit note for {number}": "Avoir pour {number}",
  "Open the PDF of {number}": "Ouvrir le PDF de {number}",
- "{n} invoice is being made or sent.|{n} invoices are being made or sent.": "{n} facture est en cours d’émission ou d’envoi.|{n} factures sont en cours d’émission ou d’envoi."
+ "{n} invoice is being made or sent.|{n} invoices are being made or sent.": "{n} facture est en cours d’émission ou d’envoi.|{n} factures sont en cours d’émission ou d’envoi.",
+ "Ended for {n} person.|Ended for {n} people.": "Terminé pour {n} personne.|Terminé pour {n} personnes.",
+ "End {code} for everyone using it?": "Mettre fin à {code} pour tous ceux qui l’utilisent ?",
+ "The plan of everyone who used {code} stops now, and the code is turned off. They go to the free plan and keep their records.": "L’abonnement de tous ceux qui ont utilisé {code} s’arrête maintenant et le code est désactivé. Ils passent au plan gratuit et gardent leurs documents.",
+ "End it for everyone using it": "Mettre fin pour tous ceux qui l’utilisent",
+ "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100 % pendant toute la durée de l’abonnement ne demande pas de carte et peut être arrêté pour ceux qui l’utilisent."
 }

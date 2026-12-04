@@ -21,6 +21,8 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // GitHub's machines are slower than a laptop: five seconds, the default, ran out once on a test that takes one.
+    testTimeout: 15_000,
     // A test that asserts nothing passes whatever the code does; this makes it fail instead.
     expect: { requireAssertions: true },
     environment: 'node',

@@ -35,7 +35,7 @@ describe('what a code does to an order', () => {
 });
 
 describe('whether a code can be used', () => {
-  const holding = (...held: DiscountCode[]): ProviderCodes => ({ create: async () => held[0]!, find: async typed => held.find(c => c.code.toLowerCase() === typed.toLowerCase()) ?? null, list: async () => held, deactivate: async () => undefined });
+  const holding = (...held: DiscountCode[]): ProviderCodes => ({ create: async () => held[0]!, find: async typed => held.find(c => c.code.toLowerCase() === typed.toLowerCase()) ?? null, list: async () => held, deactivate: async () => undefined, endFor: async () => 0 });
   const now = new Date('2026-11-23T10:00:00Z');
   const buy = { productId: 'prod_premium', paidBefore: false, now };
 
@@ -92,9 +92,26 @@ describe('what is asked of Stripe', () => {
     expect(await provider.codes!.find('spring30')).toMatchObject({ id: 'promo_9', active: true });
     expect(urls[0]).toContain('code=spring30');
     expect(urls[0]).toContain('expand%5B0%5D=data.promotion.coupon.applies_to');
-    await provider.createCheckout('pri_year', 'user-1', undefined, { customerId: 'cus_1', email: 'a@b.test', language: 'en', hasDetails: true }, 'promo_9');
+    await provider.createCheckout('pri_year', 'user-1', undefined, { customerId: 'cus_1', email: 'a@b.test', language: 'en', hasDetails: true }, { id: 'promo_9' });
     expect(forms.at(-1)!.get('discounts[0][promotion_code]')).toBe('promo_9');
+    // A free first payment renews, so a card is asked for; a plan free for as long as it runs has nothing to charge one for.
+    expect(forms.at(-1)!.get('payment_method_collection')).toBeNull();
+    await provider.createCheckout('pri_year', 'user-1', undefined, undefined, { id: 'promo_9', alwaysFree: true });
+    expect(forms.at(-1)!.get('payment_method_collection')).toBe('if_required');
     expect(forms.at(-1)!.get('allow_promotion_codes')).toBeNull();
+  });
+
+  it('ends what was bought with a code, on every page of the subscriptions, and no one else’s', async () => {
+    const calls: string[] = [];
+    const sub = (id: string, promo: string | null) => ({ id, discounts: promo ? [{ promotion_code: promo }] : [] });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { method?: string }) => {
+      calls.push(`${init.method} ${String(url).replace('https://api.stripe.com', '').split('?')[0]}`);
+      if (init.method === 'DELETE') return new Response('{}');
+      return new Response(JSON.stringify(String(url).includes('starting_after=sub_2')
+        ? { data: [sub('sub_3', 'promo_9')], has_more: false } : { data: [sub('sub_1', 'promo_9'), sub('sub_2', 'promo_other'), ], has_more: true }));
+    }));
+    expect(await provider.codes!.endFor('promo_9')).toBe(2);
+    expect(calls.filter(c => c.startsWith('DELETE'))).toEqual(['DELETE /v1/subscriptions/sub_1', 'DELETE /v1/subscriptions/sub_3']);
   });
 
   it('leaves out a code that is not a percentage off (one made by hand in Stripe for an amount)', async () => {

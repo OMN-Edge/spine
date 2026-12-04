@@ -132,6 +132,9 @@ export interface PriceReading { amount: number; currency: string; interval: stri
  * A discount code a buyer types: a percentage off, for the first payment (`once`), a number of months (`repeating`) or as long as the subscription runs (`forever`), for some products
  * or all, until a day, a number of times, and, where `firstTimeOnly`, only for a customer who has paid nothing before. The provider holds it and applies it to what it charges.
  */
+/** A code checked for a purchase. `alwaysFree`: it takes the whole price for as long as the plan runs, so there is never anything to charge. */
+export interface CheckoutCode { id: string; alwaysFree?: boolean }
+
 export interface DiscountCode {
   id: string;
   code: string;
@@ -157,6 +160,8 @@ export interface ProviderCodes {
   find(code: string): Promise<DiscountCode | null>;
   list(): Promise<DiscountCode[]>;
   deactivate(id: string): Promise<void>;
+  /** Ends, now, every subscription that was bought with the code and is still running; how many there were. */
+  endFor(id: string): Promise<number>;
 }
 
 /** What a price is, as the catalog sends it to a provider: the key it can be found again by, the product it belongs to, how often it repeats (`once` for a thing bought once) and its amount, tax included, in the minor unit. */
@@ -183,7 +188,7 @@ export interface BillingProvider {
   /** Checks a delivery's signature over the raw body, and says what it means (a provider may need to ask something of its own API to say it). */
   readWebhook(headers: IncomingHttpHeaders, rawBody: string, now?: number): Promise<WebhookRead>;
   /** A purchase of one price by one account (and what for, when it is a thing bought once); the answer is where to send the person to pay it. */
-  createCheckout(priceId: string, userId: string, addon?: string, buyer?: Buyer, codeId?: string): Promise<string>;
+  createCheckout(priceId: string, userId: string, addon?: string, buyer?: Buyer, code?: CheckoutCode): Promise<string>;
   /** The provider's page where the customer changes the card, switches plan, cancels and reads invoices, opened where `action` says. A link is made at once and not kept: it carries a login that does not last. */
   manageUrl(customerId: string, subscriptionId: string | null, action: ManageAction): Promise<string>;
   /** What a payment was, read from the provider by the reference its event gave (`saleRef`): nothing of the buyer is kept here between the event and the invoice. */

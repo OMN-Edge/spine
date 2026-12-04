@@ -978,6 +978,8 @@ export const api = {
     codes: () => req<{ codes: AdminCode[]; products: Array<'essential' | 'premium' | 'family' | 'page_topup'> }>('/api/admin/codes'),
     makeCode: (code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months?: number | null; products: string[]; first_time_only: boolean; max_redemptions: number | null; expires_on: string | null }) =>
       post<{ code: AdminCode }>('/api/admin/codes', code),
+    /** Ends the plans of the people using a code that is free for as long as a plan runs. */
+    codeEnd: (id: string) => post<{ ended: number }>(`/api/admin/codes/${encodeURIComponent(id)}/end`, {}),
     codeOff: (id: string) => post<{ ok: true }>(`/api/admin/codes/${encodeURIComponent(id)}/off`, {}),
     /** Chooses the model of a provider (null: the environment's); saved only after the relay says the provider is configured and answers. */
     setAiModel: (provider: string, model: string | null) => put<AdminAiPage>('/api/admin/ai/model', { provider, model }),
