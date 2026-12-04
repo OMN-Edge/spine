@@ -128,6 +128,17 @@ describe.skipIf(!hasPoppler)('POST /api/demo', () => {
     expect((await call('DELETE', '/api/demo')).statusCode).toBe(200);
   }, 60_000);
 
+  it('keeps the names the lists show before the first document is in, so a list drawn while the sample arrives has them', async () => {
+    await call('DELETE', '/api/demo');
+    expect((await call('POST', '/api/demo', { language: 'en' })).statusCode).toBe(202);
+    // Asked at once, with the documents still being written: a page asks once a specialty appears, and nothing tells it later that the names came.
+    const kept = await store().termTranslations.forLanguage(OWNER, 'en');
+    expect(kept.filter(r => r.kind === 'specialty').length).toBeGreaterThan(0);
+    expect(kept.some(r => r.kind === 'test')).toBe(true);
+    await untilSettled(OWNER);
+    expect((await call('DELETE', '/api/demo')).statusCode).toBe(200);
+  }, 60_000);
+
   it('is the account\u2019s own: another account sees none of it and starts from nothing', async () => {
     await call('POST', '/api/demo', { language: 'ro' });
     await untilSettled(OWNER);

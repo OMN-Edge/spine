@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type TranslationStop } from './api';
 import { startsWithCapital } from './format';
 import { screensIn, useI18n } from './i18n';
@@ -68,25 +68,31 @@ export function useListTitles(ids: string[], warm = true) {
   };
 }
 
+/** The specialties a list shows, as one text that changes only when one it did not have appears: what `useTerms` asks again by. */
+export const namesListed = (docs: Array<{ specialty?: string | null }>): string => [...new Set(docs.map(d => d.specialty?.trim()).filter((s): s is string => !!s))].sort().join('\u0000');
+
 /**
  * Specialties, test names, tags, episodes' titles and reminders' words in the interface language, for the pages that list them across documents: as kept (one translation for each text, so
  * every doctor and every document with it says the same), and what is not kept yet is translated in the background and asked for again shortly.
- * Each gives the original back where there is nothing to show.
+ * Each gives the original back where there is nothing to show. `known` is what the page lists of them (`namesListed`): when a new one appears, while uploads are read or the sample
+ * arrives, they are asked for again, since the names were asked for before it was there.
  */
-export function useTerms() {
+export function useTerms(known = '') {
   const { lang } = useI18n();
   const [names, setNames] = useState<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; reminders: Record<string, string> }>({ specialties: {}, tests: {}, tags: {}, episodes: {}, reminders: {} });
+  const asked = useRef(lang);
   useEffect(() => {
     let live = true;
     let timer: number | undefined;
     let tries = 0;
-    setNames({ specialties: {}, tests: {}, tags: {}, episodes: {}, reminders: {} });
+    if (asked.current !== lang) setNames({ specialties: {}, tests: {}, tags: {}, episodes: {}, reminders: {} });
+    asked.current = lang;
     const load = () => api.documents.terms(lang)
       .then(r => { if (!live) return; setNames({ specialties: r.specialties, tests: r.tests, tags: r.tags ?? {}, episodes: r.episodes ?? {}, reminders: r.reminders ?? {} }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
       .catch(() => undefined);
     void load();
     return () => { live = false; window.clearTimeout(timer); };
-  }, [lang]);
+  }, [lang, known]);
   return useMemo(() => ({
     specialty: (text: string): string => startsWithCapital(names.specialties[text] ?? text, screensIn(lang)),
     test: (text: string): string => names.tests[text] ?? text,

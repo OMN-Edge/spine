@@ -215,6 +215,14 @@ try {
     await press('Try the demo');
     check(await waitDemo('A demo with invented records'), 'the front page opens the demo with no account');
     check(await waitDemo('Radiografie pulmonară', 120000), 'and the demo shows the sample records (an invented archive of thirty-eight documents, in Romanian)');
+    {
+      // The specialties under Consultations are in the screen's language without leaving the page: their names are asked for again as the sample arrives (they were Romanian until the page was left and opened again).
+      const row = () => d.evaluate(() => [...document.querySelectorAll('[role=group]')].map(g => g.innerText.replace(/\s+/g, ' ')).find(x => /Cardiolog/.test(x)) ?? '');
+      let named = '';
+      for (let t = 0; t < 60000 && !/Cardiology/.test(named); t += 500) { await d.evaluate(() => { const b = [...document.querySelectorAll('[role=group] button')].find(x => /^Consultations/.test(x.innerText.trim())); if (b?.getAttribute('aria-pressed') === 'false') b.click(); }); await pause(500); named = await row(); }
+      check(/Cardiology/.test(named) && /Family medicine/.test(named) && !/Cardiologie|Medicină/.test(named), `the demo names the specialties in the screen\u2019s language (${named.slice(0, 90)})`);
+      await d.evaluate(() => document.querySelector('[role=group] button')?.click());
+    }
     // Above the demo's timeline, in the place of an account's first steps: what to try, each line a way into something the demo does.
     check(await waitDemo('Open a blood test and see what was read from it') && !hasText(await said(), 'Get started'), 'the demo offers things to try where an account has its first steps');
     await press('Open a blood test');

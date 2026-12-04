@@ -14,7 +14,7 @@ import { DemoLink, SampleBanner, useSampleRecords } from '../components/SampleRe
 import { useAuth } from '../auth';
 import GuideTip, { GetStarted, TryIt } from '../components/GuideTip';
 import { useGuide } from '../guide';
-import { useListTitles, useTerms } from '../useListTitles';
+import { namesListed, useListTitles, useTerms } from '../useListTitles';
 import KindFilter from '../components/KindFilter';
 import { narrow, type Kind } from '../document-kinds';
 
@@ -37,7 +37,7 @@ export default function Timeline() {
   const { t, tn } = useI18n();
   const [all, setDocs] = useState<Document[]>([]);
   const [chosen, setChosen] = useState<Kind>({ type: '', sub: '' });
-  const terms = useTerms();
+  const terms = useTerms(namesListed(all));
   const { types, subs, kind, shown: docs } = narrow(all, chosen, t, terms.specialty);
   const [loading, setLoading] = useState(true);
   // An episode can be opened from its own page (`/?episode=…`).
