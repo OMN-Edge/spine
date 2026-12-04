@@ -85,7 +85,7 @@ After the provider was asked, the code says whether asking again can help:
 
 A provider's own error text is not passed back or logged, because it may quote what was sent. An `incomplete` answer carries `finish` and `longest`, how many characters the longest piece of text in it has. That number is measured in memory (`longestText`, `server/src/llm/usage.ts`) and is the only thing taken from the answer's text, in the reply or the log: the device tells from it an answer that ran away (one string repeated to the cap) from one that was only long, and asks again with more room only for the second (`core/src/llm/answer-room.ts`).
 
-A call still running after fifteen seconds is answered 200 then, and kept open with a space now and then, because Safari drops a request that hears nothing for about a minute. If it then fails, the body is `{ error, code, status }`, with the status it would have had. A streamed answer that fails says so in its last line.
+A call still running after fifteen seconds is answered 200 then, and kept open with a space now and then, because Safari drops a request that hears nothing for about a minute. If it then fails, the body is `{ error, code, status }`, with the status it would have had. A streamed answer gets an empty line at once and every eight seconds. A streamed answer that fails says so in its last line.
 
 ## Deploying on Cloud Run
 

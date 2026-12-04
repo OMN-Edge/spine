@@ -419,7 +419,7 @@ export default function ChatPanel() {
           ) : turn.attachment ? (
             <AttachmentMessage key={i} files={turn.attachment.files} onSettled={() => void chat.reload()} />
           ) : turn.regroupNotice ? (
-            <div key={i}><RegroupNoticeMessage notice={turn.regroupNotice} busy={busy} onAsk={q => void chat.send(q)} /></div>
+            <div key={i}><RegroupNoticeMessage notice={turn.regroupNotice} onLeave={follow} /></div>
           ) : turn.notice ? (
             <div key={i}><UploadNoticeMessage notice={turn.notice} busy={busy} onAsk={q => void chat.send(q)} onLeave={() => chat.setOpen(false)} /></div>
           ) : turn.role === 'user' ? (

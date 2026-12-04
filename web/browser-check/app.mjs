@@ -950,7 +950,35 @@ try {
     for (const href of waiting) {
       if (!(await noticeLinks()).includes(href)) { await click('Upload'); await wait(2000); } // the notices are on the upload page
       await (await p.evaluateHandle(h => [...document.querySelectorAll('a')].find(e => e.getAttribute('href') === h), href)).asElement().click();
-      if (await waitFor('Grouping is right', 20000)) { await click('Grouping is right'); await wait(1500); }
+      const asked = await waitFor('Grouping is right', 20000);
+      if (asked && href === waiting[0]) {
+        // It was in a menu that opened past the card's left edge on a phone, where it could not be read or pressed.
+        const was = p.viewport();
+        await p.setViewport({ width: 390, height: 844 }); await wait(600);
+        const hide = await p.evaluate(() => {
+          const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Hide document');
+          if (!b) return 'not there';
+          b.scrollIntoView({ block: 'center' });
+          const r = b.getBoundingClientRect();
+          return [[r.left + 3, r.top + r.height / 2], [r.right - 3, r.top + r.height / 2]].every(([x, y]) => b.contains(document.elementFromPoint(x, y))) ? 'whole' : 'covered or cut off';
+        });
+        check(hide === 'whole', `on a phone a document of an upload can be hidden with a button that is all on the screen (${hide})`);
+        if (process.env.SPINE_CHECK_PDF_DIR) await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'grouping-phone.png') });
+        // Turned, the page is shown turned: its picture stayed as it was until the app was loaded again.
+        await p.evaluate(() => document.querySelector('[aria-label^="Open page"]')?.click());
+        const size = async () => p.evaluate(() => { const i = document.querySelector('dialog img'); return i?.naturalWidth ? `${i.naturalWidth}x${i.naturalHeight}` : ''; });
+        const settled = async not => { for (let t = 0; t < 15000; t += 250) { const now = await size(); if (now && now !== not) return now; await wait(250); } return size(); };
+        const upright = await settled('');
+        const turn = label => p.evaluate(l => [...document.querySelectorAll('dialog button')].find(b => b.innerText.includes(l))?.click(), label);
+        await turn('Turn right');
+        const sideways = await settled(upright);
+        check(upright !== '' && sideways === upright.split('x').reverse().join('x'), `a page turned on the grouping page is shown turned (${upright}, then ${sideways})`);
+        await turn('Turn left');
+        check(await settled(sideways) === upright, 'and turned back');
+        await p.keyboard.press('Escape'); await wait(400);
+        await p.setViewport(was); await wait(400);
+      }
+      if (asked) { await click('Grouping is right'); await wait(1500); }
       await click('Timeline'); await wait(1500);
     }
     // The reading is done when the line saying so has come and gone, and the page has left the grouping screen.

@@ -391,10 +391,9 @@ export type Proposal = { id: string } & (
   | { kind: 'rotate_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; degrees: 90 | 180 | 270; calls: ProposedCall[] }
   | { kind: 'hide_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; hidden: boolean; document: DocRef | null; calls: ProposedCall[] }
   | { kind: 'move_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; from: DocRef; to: DocRef | null; before_page: number | null; calls: ProposedCall[] }
-  | { kind: 'merge_documents'; upload: { id: string; file_name: string | null }; into: DocRef; from: DocRef; page_numbers: number[]; calls: ProposedCall[] }
+  | { kind: 'merge_documents'; upload: { id: string; file_name: string | null }; into: DocRef; from: DocRef[]; pages: Record<'into' | 'from', Array<{ id: string; number: number }>>; calls: ProposedCall[] }
   | { kind: 'decide_links'; items: Array<{ label: string; from: DocRef; to: DocRef; link_kind: LinkKind; decision: 'confirm' | 'dismiss'; why: LinkWhy | null }>; calls: ProposedCall[] }
   | { kind: 'analyse_pages'; upload: { id: string; file_name: string | null; uploaded_at: string }; pages: number; calls: ProposedCall[] }
-  | { kind: 'regroup'; upload: { id: string; file_name: string | null }; groups: Array<{ label: string; page_ids: string[]; page_numbers: number[]; title: string | null; confidence: number; status: 'validated' | 'uncertain' | 'unchecked'; reason: string; from: DocRef[] }> }
   | { kind: 'reread_pages'; document: DocRef; page_numbers: number[]; strategy: 'model' | 'configured'; sends_images: boolean; calls: ProposedCall[] }
   | { kind: 'merge_library'; library: 'tags' | 'providers'; groups: Array<{ keep: LibraryEntry; merge: LibraryEntry[]; final_name: string }> }
   | { kind: 'update_share'; link: { id: string; label: string | null; expires_at: string }; label: { from: string | null; to: string | null } | null; expires: { from: string; to_days: number } | null; added: DocRef[]; removed: DocRef[]; total_after: number | null; calls: ProposedCall[] }
@@ -1296,7 +1295,7 @@ export const api = {
       const allowed =
         (call.method === 'PATCH' && /^\/api\/documents\/[\w-]{1,64}$/.test(call.path)) ||
         (call.method === 'POST' && (call.path === '/api/document-links' || call.path === '/api/document-links/state')) ||
-        (call.method === 'POST' && /^\/api\/source-files\/[\w-]{1,64}\/(grouping\/confirm|ai-reading|regroup|regroup\/analyze|extract)$/.test(call.path)) ||
+        (call.method === 'POST' && /^\/api\/source-files\/[\w-]{1,64}\/(grouping\/confirm|ai-reading|regroup\/analyze|extract)$/.test(call.path)) ||
         (call.method === 'POST' && /^\/api\/pages\/[\w-]{1,64}\/(move|rotate)$/.test(call.path)) ||
         (call.method === 'PATCH' && /^\/api\/pages\/[\w-]{1,64}$/.test(call.path)) ||
         (call.method === 'POST' && /^\/api\/doctors\/[\w-]{1,64}\/merge$/.test(call.path)) ||
@@ -1403,7 +1402,9 @@ export const api = {
     get: (id: string) => req<UploadLayout>(`/api/source-files/${id}`),
     /** Sorting a mixed upload's pages automatically: start the analysis (nothing changes), see how it is going and the plan it found, and make the groups the owner chose. */
     regroupAnalyze: (id: string) => post<RegroupJobState>(`/api/source-files/${id}/regroup/analyze`, {}),
-    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null }>(`/api/source-files/${id}/regroup`),
+    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null; /** The pages are still as they were when it looked. */ current: boolean }>(`/api/source-files/${id}/regroup`),
+    /** What it suggested is not wanted: it is not shown again. */
+    regroupDismiss: (id: string) => del<{ ok: boolean }>(`/api/source-files/${id}/regroup`),
     /** The page is in front again: work that waits for the model to answer is tried now. */
     retryWaiting: (opts: { plan?: boolean } = {}) => post<{ retried: number }>('/api/source-files/retry-waiting', opts),
     regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(`/api/source-files/${id}/regroup`, { groups }),

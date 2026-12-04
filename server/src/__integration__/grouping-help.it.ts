@@ -49,6 +49,14 @@ describePipeline('the assistant on the grouping page', () => {
     console.log(`[grouping-help] ${(mixed.answer ?? '').slice(0, 400)}`);
     expect((mixed.answer ?? '').length).toBeGreaterThan(20);
 
+    step('merge 1 2 3');
+    const merge = await ask(w, 'Merge now 1 2 3', { screen });
+    // One card with all of them, by the numbers on the screen: a tool that took two at a time had the model think for minutes.
+    const cards = (merge.proposals ?? []).filter(p => p.kind === 'merge_documents');
+    console.log(`[grouping-help] ${JSON.stringify(cards.map(c => c.kind === 'merge_documents' && [c.into.page_start, c.from.map(d => d.page_start)]))}`);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.kind === 'merge_documents' && cards[0]!.from).toHaveLength(2);
+
     // Nothing changed: the same documents, and the grouping still waits for the person.
     const after = (await store.documents.listFor(OWNER_ID, { sourceFileId: upload, includeUnconfirmed: true, limit: 100, offset: 0 })).map(d => `${d.page_start}-${d.page_end}`);
     expect(after).toEqual(before);

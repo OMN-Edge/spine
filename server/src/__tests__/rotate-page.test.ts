@@ -93,6 +93,18 @@ describe('POST /api/pages/:id/rotate', () => {
     expect((await rotate(pageId, 270)).json()).toEqual({ rotation: 0, image_width: 40, image_height: 20 });
   });
 
+  it('is told to the grouping page, whose picture’s address changes with it, and two turns at once are two turns', async () => {
+    const { pageId, imagePath, documentId } = await pageWithReading();
+    const upload = (await getStore().documents.findFor(OWNER, documentId))!.source_file_id;
+    const turned = async () => ((await app.inject({ method: 'GET', url: `/api/source-files/${upload}`, headers: { cookie } })).json().pages as Array<{ rotation: number }>)[0]!.rotation;
+    expect(await turned()).toBe(0);
+    await Promise.all([rotate(pageId, 90), rotate(pageId, 90)]);
+    expect(await turned()).toBe(180);
+    const { data, info } = await sharp(imagePath).raw().toBuffer({ resolveWithObject: true });
+    // Upright again in shape, with the dark block on the right.
+    expect([info.width, info.height, data[(10 * 40 + 5) * info.channels], data[(10 * 40 + 35) * info.channels]]).toEqual([40, 20, 255, 0]);
+  });
+
   it('refuses a turn that is not 90, 180 or 270, and a page that is not the owner’s', async () => {
     const { pageId } = await pageWithReading();
     for (const bad of [0, 45, 360, '90', null]) expect((await rotate(pageId, bad)).statusCode).toBe(400);

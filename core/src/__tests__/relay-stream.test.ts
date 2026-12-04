@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { HumanMessage } from '@langchain/core/messages';
 import { createRelayChat, useRelayHooks } from '../llm/adapters/relay.js';
+import { ModelUnreachableError } from '../llm/availability.js';
 import type { TaskSpecs } from '../llm/tasks.js';
 import type { ChatLlmConfig } from '../llm/types.js';
 
@@ -35,6 +36,25 @@ describe('the relay agent on the device', () => {
     let text = '';
     for await (const chunk of await agent.stream([new HumanMessage('hi')])) text += String(chunk.content);
     expect(text).toBe('Hello there');
+  });
+
+  it('waits for as long as anything comes, and takes silence for a lost connection', async () => {
+    const encoder = new TextEncoder();
+    const body = (beats: number, ends: boolean) => new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let i = 0; i < beats; i++) { controller.enqueue(encoder.encode('\n')); await new Promise(r => setTimeout(r, 20)); }
+        if (ends) { controller.enqueue(encoder.encode(`${JSON.stringify({ chunk: { content: 'at last' } })}\n`)); controller.close(); }
+      },
+    });
+    const say = async (beats: number, ends: boolean) => {
+      useRelayHooks({ tokenProvider: async () => 'pass', silentMs: 80, fetchImpl: (async () => ({ ok: true, status: 200, body: body(beats, ends) })) as unknown as typeof fetch });
+      const agent = createRelayChat({ endpoint: 'relay.test', model: 'm' } as ChatLlmConfig, { agent: { name: 'agent' } } as unknown as TaskSpecs).agent as unknown as { stream(m: HumanMessage[]): Promise<AsyncIterable<{ content: unknown }>> };
+      let text = '';
+      for await (const chunk of await agent.stream([new HumanMessage('hi')])) text += String(chunk.content);
+      return text;
+    };
+    expect(await say(12, true)).toBe('at last'); // three times longer than the silence allowed
+    await expect(say(1, false)).rejects.toBeInstanceOf(ModelUnreachableError);
   });
 
   it('passes on an error the relay wrote into the stream', async () => {

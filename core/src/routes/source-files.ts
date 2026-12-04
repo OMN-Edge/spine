@@ -24,7 +24,7 @@ import { openQuestions } from '../matching/index.js';
 import { guessTitle } from '../ingestion/title-guess.js';
 import { getReadingJob, isReadingUpload, readLater, startReadingUpload } from '../ingestion/read-upload.js';
 import { forgetWaits, retryWaitingNow } from '../ingestion/model-wait.js';
-import { getRegroupJob, isAnalysingPages, startRegroupAnalysis } from '../regroup/jobs.js';
+import { arrangementOf, getRegroupJob, isAnalysingPages, startRegroupAnalysis } from '../regroup/jobs.js';
 import type { Document } from '../types.js';
 
 
@@ -96,6 +96,8 @@ export async function sourceFileRoutes(app: HttpApp) {
       pages: pages.map(p => ({
         id: p.id, page_number: p.page_number, image_width: p.image_width,
         image_height: p.image_height, extraction_source: p.extraction_source, hidden: !!p.hidden, source_page: p.source_page,
+        // The picture's address carries it: without it a turned page kept showing the picture from before.
+        rotation: p.rotation,
       })),
       // Every document, with whether the owner has hidden all of its pages: this screen is where that is undone.
       documents: documents.sort((a, b) => a.page_start - b.page_start).map(doc => {
@@ -166,6 +168,8 @@ export async function sourceFileRoutes(app: HttpApp) {
       return reply.status(409).send({ error: 'this file is not ready to be confirmed' });
     }
     if (file.grouping_confirmed) return reply.send({ confirmed: true });
+    // Saying the grouping is right answers what the analysis suggested.
+    await store.regroupPlans.remove(req.userId, id);
 
     // The documents are read now, once, for the grouping the owner approved (SECURITY.md M-29); they appear when that is over.
     // An upload with nothing left to read (an older one, a restored one) is confirmed at once.
@@ -344,7 +348,17 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     if (!(await store.sourceFiles.findFor(req.userId, id))) return reply.status(404).send({ error: 'not found' });
     const saved = await store.regroupPlans.get(req.userId, id);
-    return reply.header('Cache-Control', 'no-store').send({ job: getRegroupJob(id) ?? { status: 'idle' }, plan: saved?.plan ?? null });
+    // Whether the pages are still in the documents the plan was made from: once they moved, what it suggests is about something else.
+    const current = !!saved && (saved.plan as { arrangement?: string }).arrangement === (await arrangementOf(req.userId, id)).arrangement;
+    return reply.header('Cache-Control', 'no-store').send({ job: getRegroupJob(id) ?? { status: 'idle' }, plan: saved?.plan ?? null, current });
+  });
+
+  // The owner does not want what it suggested: it is not shown again.
+  app.delete<{ Params: { id: string } }>('/api/source-files/:id/regroup', async (req, reply) => {
+    const store = getStore();
+    if (!(await store.sourceFiles.findFor(req.userId, req.params.id))) return reply.status(404).send({ error: 'not found' });
+    await store.regroupPlans.remove(req.userId, req.params.id);
+    return reply.send({ ok: true });
   });
 
   // Make the groups the owner chose: each is a list of page ids, in reading order. Pages not named stay with the pages they were with.
