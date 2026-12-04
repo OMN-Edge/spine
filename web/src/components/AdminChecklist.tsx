@@ -25,7 +25,7 @@ export function useIssueWords(): (i: Issue) => IssueLine {
       case 'prices_differ': return { text: tn(n, '{n} price at Stripe is missing or differs from the catalog', '{n} prices at Stripe are missing or differ from the catalog'), to: '/admin/billing/products', job: 'billing' };
       case 'model_prices': return { text: tn(n, '{n} model price on the provider’s page differs from the one in use', '{n} model prices on the providers’ pages differ from the ones in use'), to: '/admin/service/ai', job: 'service' };
       case 'invoices_stopped': return { text: tn(n, '{n} invoice stopped and waits for you', '{n} invoices stopped and wait for you'), to: '/admin/billing/invoices', job: 'billing' };
-      case 'efactura_rejected': return { text: tn(n, 'ANAF rejected {n} invoice in the last 30 days', 'ANAF rejected {n} invoices in the last 30 days'), to: COMPANY, job: 'billing' };
+      case 'efactura_rejected': return { text: tn(n, 'ANAF rejected {n} invoice in the last 30 days', 'ANAF rejected {n} invoices in the last 30 days'), to: '/admin/billing/invoices?anaf=nok', job: 'billing' };
       case 'efactura_expiring': return { text: tn(n, 'The e-Factura authorisation ends in {n} day: authorise it again', 'The e-Factura authorisation ends in {n} days: authorise it again'), to: COMPANY, job: 'billing' };
       case 'withdrawals': return { text: tn(n, '{n} request to withdraw waits for your decision', '{n} requests to withdraw wait for your decision'), to: '/admin/billing/withdrawals', job: 'billing' };
       case 'approvals': return { text: tn(n, '{n} account waits for approval', '{n} accounts wait for approval'), to: '/admin/support/accounts', job: 'support' };

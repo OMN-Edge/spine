@@ -13,6 +13,7 @@ import AdminAi from '../components/AdminAi';
 import AdminCodes from '../components/AdminCodes';
 import AdminInvoices from '../components/AdminInvoices';
 import AdminSeller from '../components/AdminSeller';
+import AdminInvoiceArchive from '../components/AdminInvoiceArchive';
 import AdminInvoiceExport from '../components/AdminInvoiceExport';
 import AdminVat from '../components/AdminVat';
 import AdminCatalog from '../components/AdminCatalog';
@@ -140,7 +141,7 @@ export default function Admin() {
               <Route path="billing" element={<Navigate to="/admin/billing/subscriptions" replace />} />
               <Route path="billing/subscriptions" element={<Wide><AdminSubscriptions /></Wide>} />
               <Route path="billing/withdrawals" element={<Wide><AdminWithdrawals /></Wide>} />
-              <Route path="billing/invoices" element={<Wide><AdminInvoices /><div className="mt-14"><AdminInvoiceExport /></div></Wide>} />
+              <Route path="billing/invoices" element={<Wide><AdminInvoices /><div className="mt-14"><AdminInvoiceArchive /></div><div className="mt-14"><AdminInvoiceExport /></div></Wide>} />
               <Route path="billing/products" element={<Wide><AdminCatalog /></Wide>} />
               <Route path="billing/company" element={<Wide><AdminSeller /><div className="mt-14"><AdminVat /></div><div className="mt-14"><AdminEfactura /></div></Wide>} />
             </>}

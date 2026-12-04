@@ -1245,11 +1245,10 @@ export interface BillingRepository {
   efacturaReserve(draftId: string, kind: EfacturaKind, series: string, issueDate: string, at: string, reverses: string | null): Promise<EfacturaDocument>;
   efacturaDocument(draftId: string): Promise<EfacturaDocument | null>;
   efacturaUpdateDocument(draftId: string, patch: EfacturaDocumentPatch, at: string): Promise<void>;
-  /** The newest documents, for the operator's page. */
-  efacturaDocuments(limit: number, offset?: number): Promise<EfacturaDocument[]>;
+  /** Every numbered document in a few words, for the operator's archive to search (`server/src/billing/invoicing/archive.ts`): Spine's own, and the queue's invoices that are made. */
+  invoiceIndex(): Promise<InvoiceIndex>;
   /** The documents dated from `from` up to but not including `to` (`YYYY-MM-DD`), by date and number: for the month's summary (without the XML and ANAF's signed answer, which are large). */
   efacturaDocumentsDatedBetween(from: string, to: string): Promise<Array<Pick<EfacturaDocument, 'draft_id' | 'kind' | 'series' | 'number' | 'issue_date' | 'reverses' | 'input' | 'anaf_index' | 'anaf_state'>>>;
-  efacturaDocumentCount(): Promise<number>;
 }
 
 /** The authorisation ANAF gave: the access and refresh tokens sealed as one string (AES-GCM; the key is the operator's, not in the store), and when each ends. */
@@ -1294,6 +1293,12 @@ export type EfacturaDocumentPatch = Partial<Pick<EfacturaDocument, 'xml' | 'inpu
  * too often; the operator looks. `check`: an attempt ended with no answer at a service that cannot tell a repeat from a new invoice, so nothing is sent again until the operator has looked.
  */
 export type InvoiceState = 'pending' | 'issued' | 'done' | 'failed' | 'check';
+
+export interface InvoiceIndex {
+  documents: Array<Pick<EfacturaDocument, 'draft_id' | 'kind' | 'series' | 'number' | 'issue_date' | 'anaf_state' | 'anaf_message'> & { buyer: string | null; reverses_number: string | null }>;
+  /** `issue_date`, `buyer` and `reverses_number` are of the copy kept of the invoice; null where none was. */
+  queued: Array<{ ref: string; issuer_ref: string | null; series: string | null; number: string; created_at: string; issue_date: string | null; buyer: string | null; reverses_number: string | null }>;
+}
 
 export interface QueuedInvoice {
   /** The provider's reference for the payment (a checkout session or an invoice of its own): one invoice for each. */

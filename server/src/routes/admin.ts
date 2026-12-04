@@ -17,6 +17,7 @@ import { changeFairUse, fairUseSections } from '../plans/fair-use-admin.js';
 import { syncFairUse } from '../plans/fair-use.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { anafFromSettings, retryInvoice, settleInvoice } from '../billing/invoicing/queue.js';
+import { ANAF_STATES, archivedPdf, invoiceArchive } from '../billing/invoicing/archive.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { withdrawalAcceptedMail } from '../billing/withdrawal-mail.js';
@@ -100,19 +101,33 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     return done.ok ? reply.send({ ok: true }) : reply.status(409).send({ error: done.error });
   });
 
-  // Spine's own link to ANAF's e-Factura (`SPINE_INVOICING_PROVIDER=spine` with `SPINE_EFACTURA=on`, docs/efactura.md): whether the operator has authorised it, until when, and the newest documents with ANAF's word on each.
+  // Every invoice and credit note that has a number, with its buyer, and each one's PDF as the buyer has it (`billing/invoicing/archive.ts`).
+  app.get<{ Querystring: { page?: string; limit?: string; search?: string; month?: string; anaf?: string } }>('/api/admin/invoices/archive', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
+    const paging = pagingOf(req.query);
+    const { search, month, anaf } = req.query;
+    const { total, months, rows } = await invoiceArchive({
+      search: typeof search === 'string' ? search.slice(0, 100) : undefined, month: typeof month === 'string' && /^\d{4}-\d{2}$/.test(month) ? month : undefined,
+      anaf: (ANAF_STATES as readonly unknown[]).includes(anaf) ? anaf : undefined,
+    }, paging.limit, paging.offset);
+    return reply.header('Cache-Control', 'no-store').send({ ...pageInfo(paging, total), months, invoices: rows });
+  });
+  app.get<{ Params: { id: string } }>('/api/admin/invoices/archive/:id/pdf', { preHandler: [requireAuth, door('billing')], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const made = await archivedPdf(req.params.id);
+    if (!made) return reply.status(404).send({ error: 'no copy of this invoice was kept' });
+    return reply.header('Cache-Control', 'private, no-store').header('Content-Type', 'application/pdf').header('Content-Disposition', `inline; filename="${made.number.replace(/[^A-Za-z0-9_.-]/g, '_')}.pdf"`).send(made.pdf);
+  });
+
+  // Spine's own link to ANAF's e-Factura (`SPINE_INVOICING_PROVIDER=spine` with `SPINE_EFACTURA=on`, docs/efactura.md): whether the operator has authorised it, and until when.
   // The operator starts the authorisation here and finishes it in a browser that holds the certificate; ANAF sends the browser back to the callback, which has no session to rely on (the
   // cookie is SameSite=strict and the redirect comes from another site), so what it checks is the one-time `state` that only a recently typed password could have asked for.
-  app.get<{ Querystring: { page?: string; limit?: string } }>('/api/admin/efactura', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
+  app.get('/api/admin/efactura', { preHandler: [requireAuth, door('billing')] }, async (_req, reply) => {
     const efactura = anafFromSettings();
     if (!efactura) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
-    const paging = pagingOf(req.query);
-    const [status, documents, total] = await Promise.all([efactura.link.status(), getAccountsStore().billing.efacturaDocuments(paging.limit, paging.offset), getAccountsStore().billing.efacturaDocumentCount()]);
+    const status = await efactura.link.status();
     const { series, mode, redirectUri } = efactura.config;
     const seller = await sellerOf(getAccountsStore());
     return reply.header('Cache-Control', 'no-store').send({
-      enabled: true, ...pageInfo(paging, total), mode, series, redirect_uri: redirectUri, seller: seller ? { name: seller.name, cif: seller.cif } : null, ...status,
-      documents: documents.map(d => ({ id: d.draft_id, number: `${d.series}-${String(d.number).padStart(5, '0')}`, kind: d.kind, date: d.issue_date, state: d.anaf_state, message: d.anaf_message })),
+      enabled: true, mode, series, redirect_uri: redirectUri, seller: seller ? { name: seller.name, cif: seller.cif } : null, ...status,
     });
   });
   // An invoice as the Ministry's own converter draws it from the XML ANAF takes, for the operator to compare with Spine's (`GET /api/billing/invoice-pdf/:id` is the buyer's). The service is public; it needs nothing from ANAF.

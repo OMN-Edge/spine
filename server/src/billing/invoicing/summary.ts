@@ -12,7 +12,11 @@ export interface InvoiceSummary { what: string; totalMinor: number; currency: st
 export async function invoiceSummary(row: { ref: string; issuer_ref: string | null }): Promise<InvoiceSummary | null> {
   const store = getAccountsStore();
   const kept = (await store.billing.invoiceDocument(row.ref)) ?? (row.issuer_ref ? (await store.billing.efacturaDocument(row.issuer_ref))?.input ?? null : null);
-  if (!kept) return null;
+  return kept ? summaryOf(kept) : null;
+}
+
+/** The same, of a document at hand. */
+export function summaryOf(kept: string): InvoiceSummary | null {
   try {
     const doc = JSON.parse(kept) as UblDocument;
     const what = doc.lines[0]?.name;

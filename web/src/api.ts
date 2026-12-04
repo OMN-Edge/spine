@@ -791,6 +791,11 @@ export interface AdminAiPage {
 export interface FairUseSection { title: string; rows: Array<{ path: string; label: string; unit: 'count' | 'bytes' | 'multiple' | 'fraction' | 'euros'; value: number; builtin: number; source: 'admin' | 'file or default'; none?: true; plan?: { n: number; per: 'month' | 'trial' } }> }
 
 /** The operator's numbers (the server's `GET /api/admin/dashboard`). */
+/** One line of the operator's archive of invoices. `anaf` is null where a service sends them. */
+export interface ArchivedInvoice {
+  id: string; number: string; kind: 'invoice' | 'credit'; date: string; buyer: string | null; reverses: string | null; reversed_by: string[];
+  anaf: 'ok' | 'sent' | 'nok' | 'abroad' | 'waiting' | null; message: string | null; what: string | null; total_minor: number | null; currency: string | null; pdf: boolean;
+}
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
 export interface AdminChecklist {
   steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null; /** The service asked has not answered yet. */ checking?: boolean }>;
@@ -981,6 +986,9 @@ export const api = {
     setAiPrice: (model: string, input: number | null, output?: number) => put<AdminAiPage>('/api/admin/ai/prices', { model, input, ...(output === undefined ? {} : { output }) }),
     fairUse: () => req<{ sections: FairUseSection[] }>('/api/admin/fair-use'),
     setFairUse: (path: string, value: number | null) => put<{ sections: FairUseSection[] }>('/api/admin/fair-use', { path, value }),
+    /** Every invoice and credit note that has a number, with its buyer (the server's `billing/invoicing/archive.ts`); each one's PDF is at `/api/admin/invoices/archive/:id/pdf`. */
+    invoiceArchive: ({ search, month, anaf, page }: { search: string; month: string; anaf: string; page: number }) =>
+      req<Paged & { months: string[]; invoices: ArchivedInvoice[] }>(`/api/admin/invoices/archive?${new URLSearchParams({ page: String(page), ...(search ? { search } : {}), ...(month ? { month } : {}), ...(anaf ? { anaf } : {}) })}`),
     /** The invoices the operator owes: how many in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold (the server's `billing/invoicing/`). */
     invoices: (page = 1) => req<Paged & {
       counts: Record<'pending' | 'issued' | 'done' | 'failed' | 'check', number>;
@@ -990,11 +998,10 @@ export const api = {
     /** Tries an invoice that stopped again, or settles it because it was made by hand. */
     mendInvoice: (ref: string, action: 'retry' | 'settle') => post<{ ok: boolean }>('/api/admin/invoices', { ref, action }),
     /** Spine's own e-Factura link (the server's `spine-anaf` package): whether ANAF has authorised it and until when, and the newest documents with ANAF's word on each. */
-    efactura: (page = 1) => req<Paged & {
+    efactura: () => req<{
       enabled: boolean; mode?: 'test' | 'prod'; series?: string; seller?: { name: string; cif: string } | null;
       authorised?: boolean; accessExpiresAt?: string | null; refreshExpiresAt?: string | null;
-      documents?: Array<{ id: string; number: string; kind: 'invoice' | 'credit'; date: string; state: 'sent' | 'ok' | 'nok' | 'abroad' | null; message: string | null }>;
-    }>(`/api/admin/efactura?page=${page}`).then(v => v as { enabled: false } | Required<Pick<typeof v, 'mode' | 'series' | 'seller' | 'authorised' | 'accessExpiresAt' | 'refreshExpiresAt' | 'documents' | 'total' | 'page' | 'limit'>> & { enabled: true }),
+    }>('/api/admin/efactura').then(v => v as { enabled: false } | Required<Pick<typeof v, 'mode' | 'series' | 'seller' | 'authorised' | 'accessExpiresAt' | 'refreshExpiresAt'>> & { enabled: true }),
     /** Asks ANAF's own test service whether the token is accepted, with nothing sent to e-Factura. */
     testEfactura: () => post<{ ok: boolean; status: number | null; message: string; certificateSeen: boolean }>('/api/admin/efactura/test', {}),
     /** Where to send the browser to sign in with the certificate at ANAF. */
