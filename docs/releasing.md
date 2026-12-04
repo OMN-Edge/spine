@@ -1,6 +1,6 @@
 # Releasing
 
-Spine is `0.x` until its first production release. A version is a git tag `vX.Y.Z` that matches `version` in `web/package.json` (the root and the other workspaces carry the same number). The release workflow refuses a tag that does not match, and a tag on a commit that is not in `main`.
+1.0.0 was the first production release, a public preview; what the numbers mean is at the top of [CHANGELOG.md](../CHANGELOG.md). A version is a git tag `vX.Y.Z` that matches `version` in `web/package.json` (the root and the other workspaces carry the same number). The release workflow refuses a tag that does not match, and a tag on a commit that is not in `main`.
 
 ## Before a release: the security review
 

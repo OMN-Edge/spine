@@ -187,7 +187,7 @@ A share link is a sealed copy of the chosen documents. Its key is the part of th
 
 ## Status
 
-Version 0.2.0, before 1.0. Anything may change between minor versions, and a schema change can still need an empty database: there is no migration runner.
+Version 1.0.0, a public preview. An existing database gets new tables and columns by itself; a schema change that needs more would be a new major version, since there is no migration runner yet.
 
 Spine is built and tested. Nothing in it has been audited by an independent party, and it claims compliance with no regulation. [SECURITY.md](SECURITY.md) records the reviews done so far: what they found, what is fixed and what is open.
 
