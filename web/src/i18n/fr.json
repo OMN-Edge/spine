@@ -3212,5 +3212,8 @@
  "A scan": "Une numérisation",
  "Your records were open": "Vos documents étaient ouverts",
  "Your records were not open": "Vos documents n’étaient pas ouverts",
- "A request opens here when someone writes.": "Une demande s’ouvre ici quand quelqu’un écrit."
+ "A request opens here when someone writes.": "Une demande s’ouvre ici quand quelqu’un écrit.",
+ "View": "Voir",
+ "View {title}": "Voir {title}",
+ "Share this document": "Partager ce document"
 }
