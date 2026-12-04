@@ -2216,7 +2216,6 @@
  "Could not make the summary": "Le récapitulatif n’a pas pu être fait",
  "VAT on invoices": "TVA sur les factures",
  "Whether the company is registered for VAT decides what each invoice carries. Not registered: no VAT, with the mention of art. 310 (and “not taxable in Romania” outside the EU). Registered: Romania’s VAT for people in Romania, and, once the company has joined the One Stop Shop, the VAT of their own country for people in other EU countries; none outside the EU.": "Le fait que la société soit assujettie à la TVA décide de ce que porte chaque facture. Non assujettie : pas de TVA, avec la mention de l’art. 310 (et « non imposable en Roumanie » hors de l’UE). Assujettie : la TVA roumaine pour les personnes en Roumanie et, une fois la société inscrite au guichet unique (OSS), la TVA de leur pays pour les personnes d’autres pays de l’UE ; aucune hors de l’UE.",
- "The company is registered for VAT": "La société est assujettie à la TVA",
  "Invoices dated from this day carry VAT": "Les factures datées à partir de ce jour portent la TVA",
  "The company has joined the One Stop Shop (OSS): charge people in other EU countries the VAT of their own country": "La société est inscrite au guichet unique (OSS) : facturer aux personnes d’autres pays de l’UE la TVA de leur pays",
  "Romania’s rate is {rate}%. The other countries’ rates are in the code, and an invoice keeps the rate it was made with.": "Le taux de la Roumanie est de {rate} %. Les taux des autres pays sont dans le code, et une facture garde le taux avec lequel elle a été faite.",
@@ -2947,7 +2946,6 @@
  "Find": "Chercher",
  "No account found.": "Aucun compte trouvé.",
  "Could not load the requests.": "Impossible de charger les demandes.",
- "Requests are sealed. Enter your password to read them.": "Les demandes sont scellées. Saisissez votre mot de passe pour les lire.",
  "Could not make the key": "Impossible de créer la clé",
  "Requests": "Demandes",
  "Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.": "Avant que quiconque puisse écrire au support, le support a besoin de sa clé. Votre navigateur la crée et la garde verrouillée avec la clé de votre compte, comme les clés de vos documents. Rien à noter : votre kit de récupération la couvre.",
@@ -3038,7 +3036,6 @@
  "Nothing waits. {today} sign-ups today, {week} in seven days.": "Rien n’attend. {today} inscriptions aujourd’hui, {week} en sept jours.",
  "Nothing waits.": "Rien n’attend.",
  "Numbers": "Chiffres",
- "That is not the password.": "Ce n’est pas le mot de passe.",
  "Could not open. Check your connection and try again.": "Ouverture impossible. Vérifiez votre connexion et réessayez.",
  "The operator’s side, Today": "L’espace d’administration, Aujourd’hui",
  "This page is for the people who hold a job at Spine.": "Cette page est pour les personnes qui ont un rôle chez Spine.",
@@ -3216,5 +3213,12 @@
  "Lost it? Make a new code on the emergency card page: the old one stops working.": "Perdue ? Créez un nouveau code sur la page de la carte d’urgence : l’ancien cesse de fonctionner.",
  "The PDF could not be made. Try again.": "Le PDF n’a pas pu être créé. Réessayez.",
  "The picture could not be made. Try again.": "L’image n’a pas pu être créée. Réessayez.",
- "Your records": "Vos documents"
+ "Your records": "Vos documents",
+ "Is the company registered for VAT?": "L’entreprise est-elle assujettie à la TVA ?",
+ "Invoices carry no VAT.": "Les factures ne portent pas de TVA.",
+ "Invoices carry VAT from the day you name.": "Les factures portent la TVA à partir du jour que vous indiquez.",
+ "Open the requests": "Ouvrir les demandes",
+ "What people write to support is encrypted. Type your password to read it on this device.": "Ce que les gens écrivent au support est chiffré. Saisissez votre mot de passe pour le lire sur cet appareil.",
+ "Asking the model…": "Vérification du modèle…",
+ "The last try did not work: {detail}. It is tried again by itself.": "Le dernier essai n’a pas abouti : {detail}. Il est refait automatiquement."
 }

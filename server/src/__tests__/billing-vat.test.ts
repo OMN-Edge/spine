@@ -66,7 +66,7 @@ describe('the company’s VAT', () => {
       expect((await app.inject({ method: 'GET', url: '/api/admin/vat' })).statusCode).toBe(401);
       const read = await app.inject({ method: 'GET', url: '/api/admin/vat', headers: { cookie: await as('reader-vat@spine.test') } });
       expect(read.statusCode).toBe(200);
-      expect(read.json()).toMatchObject({ vat: { registered: false }, issuer: 'spine', seller_has_vat_id: true, romania_rate: 21, can_edit: false });
+      expect(read.json()).toMatchObject({ vat: { registered: false }, chosen: true, issuer: 'spine', seller_has_vat_id: true, romania_rate: 21, can_edit: false });
       const put = (cookie: string, body: unknown) => app.inject({ method: 'PUT', url: '/api/admin/vat', headers: { cookie }, payload: body as object });
       expect((await put(await as('reader-vat@spine.test'), { registered: true, from: '2026-12-01' })).statusCode).toBe(403);
       const admin = await as(ADMIN);

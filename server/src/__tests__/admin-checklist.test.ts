@@ -94,6 +94,41 @@ describe('the admin checklist', () => {
     expect((await read()).issues).toEqual([]);
   });
 
+  it('asks the model again after seconds where it did not answer, and shows the rest of the list without waiting for a slow one', async () => {
+    const relay = { SPINE_RELAY_URL: 'https://relay.spine.test', SPINE_RELAY_SECRET: 'checklist-relay-secret-checklist-relay' };
+    const before = Object.fromEntries(Object.keys(relay).map(k => [k, process.env[k]]));
+    Object.assign(process.env, relay);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let reached = false;
+      let slow: Promise<void> | null = null;
+      let release = () => {};
+      const stripe = globalThis.fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (!String(url).startsWith(relay.SPINE_RELAY_URL)) return stripe(url, init);
+        if (String(init?.body) === '{}') return new Response(JSON.stringify({ provider: 'vertex', model: 'm-1' }));
+        if (slow) await slow;
+        return new Response(JSON.stringify({ configured: true, reached, note: reached ? null : 'the provider did not answer in 30 seconds' }));
+      }));
+      expect(step(await read(), 'ai')).toEqual({ id: 'ai', done: false, detail: 'the provider did not answer in 30 seconds' });
+      reached = true;
+      expect(step(await read(), 'ai')!.done).toBe(false); // the same answer, for some seconds
+      vi.setSystemTime(Date.now() + 16_000);
+      expect(step(await read(), 'ai')!.done).toBe(true);
+
+      forgetChecks('ai');
+      slow = new Promise(resolve => { release = resolve; });
+      const c = await read();
+      expect(step(c, 'ai')).toEqual({ id: 'ai', done: false, checking: true });
+      expect(step(c, 'seller')!.done).toBe(true);
+      release();
+      await vi.waitFor(async () => expect(step(await read(), 'ai')!.done).toBe(true));
+    } finally {
+      vi.useRealTimers();
+      for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  }, 20_000);
+
   it('lists what waits for the operator: a withdrawal and an account to approve', async () => {
     const buyer = await createTestUser('buyer-checklist@spine.test');
     await getAccountsStore().billing.requestWithdrawal('w-checklist', buyer.id, new Date().toISOString());

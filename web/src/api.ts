@@ -794,7 +794,7 @@ export interface FairUseSection { title: string; rows: Array<{ path: string; lab
 /** The operator's numbers (the server's `GET /api/admin/dashboard`). */
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
 export interface AdminChecklist {
-  steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null }>;
+  steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null; /** The service asked has not answered yet. */ checking?: boolean }>;
   issues: Array<{ id: 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals' | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
   can_act: boolean;
 }
@@ -965,7 +965,7 @@ export const api = {
       return res.blob();
     },
     /** Whether the company is registered for VAT (the server's `billing/invoicing/vat.ts`). */
-    vat: () => req<{ vat: InvoiceVat; issuer: string | null; seller_has_vat_id: boolean; romania_rate: number; oss_available: boolean; can_edit: boolean }>('/api/admin/vat'),
+    vat: () => req<{ vat: InvoiceVat; /** Whether anyone has said either way: until then `vat` is only what is assumed. */ chosen: boolean; issuer: string | null; seller_has_vat_id: boolean; romania_rate: number; oss_available: boolean; can_edit: boolean }>('/api/admin/vat'),
     saveVat: (vat: InvoiceVat) => put<{ vat: InvoiceVat }>('/api/admin/vat', vat),
     saveSeller: (seller: InvoiceSeller) => put<{ seller: InvoiceSeller | null }>('/api/admin/seller', seller),
     setSetting: (key: string, value: number | null) => put<{ settings: OperatorSetting[] }>('/api/admin/settings', { key, value }),

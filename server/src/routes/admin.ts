@@ -29,7 +29,7 @@ import { adminCodesRoutes } from './admin-codes.js';
 import { changeSeller, sellerOf } from '../billing/invoicing/seller.js';
 import { loadInvoicingConfig } from '../billing/invoicing/config.js';
 import { buildJournal, periodBounds } from '../billing/invoicing/journal.js';
-import { changeVat, vatOf } from '../billing/invoicing/vat.js';
+import { changeVat, vatChosen, vatOf } from '../billing/invoicing/vat.js';
 import { invoiceBrand } from '../billing/invoicing/brand.js';
 import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'spine-anaf/index.js';
 
@@ -272,7 +272,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     let issuer: string | null = null;
     try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
     const seller = await sellerOf(getAccountsStore());
-    return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: await canChange(req, 'billing') });
+    return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), chosen: await vatChosen(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: await canChange(req, 'billing') });
   });
   app.put<{ Body: unknown }>('/api/admin/vat', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
     let issuer: string | null = null;

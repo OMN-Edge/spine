@@ -2216,7 +2216,6 @@
  "Could not make the summary": "Centralizatorul nu a putut fi făcut",
  "VAT on invoices": "TVA pe facturi",
  "Whether the company is registered for VAT decides what each invoice carries. Not registered: no VAT, with the mention of art. 310 (and “not taxable in Romania” outside the EU). Registered: Romania’s VAT for people in Romania, and, once the company has joined the One Stop Shop, the VAT of their own country for people in other EU countries; none outside the EU.": "Ce apare pe fiecare factură depinde de înregistrarea firmei în scopuri de TVA. Neînregistrată: fără TVA, cu mențiunea art. 310 (și „neimpozabil în România” în afara UE). Înregistrată: TVA-ul României pentru persoanele din România și, după ce firma a aderat la ghișeul unic (OSS), TVA-ul țării lor pentru persoanele din alte țări UE; fără TVA în afara UE.",
- "The company is registered for VAT": "Firma este înregistrată în scopuri de TVA",
  "Invoices dated from this day carry VAT": "Facturile cu dată din această zi încolo au TVA",
  "The company has joined the One Stop Shop (OSS): charge people in other EU countries the VAT of their own country": "Firma a aderat la ghișeul unic (OSS): se percepe persoanelor din alte țări UE TVA-ul țării lor",
  "Romania’s rate is {rate}%. The other countries’ rates are in the code, and an invoice keeps the rate it was made with.": "Cota României este {rate}%. Cotele celorlalte țări sunt în cod, iar o factură păstrează cota cu care a fost făcută.",
@@ -2947,7 +2946,6 @@
  "Find": "Caută",
  "No account found.": "Niciun cont găsit.",
  "Could not load the requests.": "Cererile nu au putut fi încărcate.",
- "Requests are sealed. Enter your password to read them.": "Cererile sunt sigilate. Introdu parola ca să le citești.",
  "Could not make the key": "Cheia nu a putut fi creată",
  "Requests": "Cereri",
  "Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.": "Înainte ca cineva să poată scrie la suport, biroul de suport are nevoie de cheia lui. Browserul tău o creează și o păstrează blocată cu cheia contului tău, cum păstrează și cheile documentelor tale. Nu ai nimic de notat: kitul de recuperare o cuprinde și pe ea.",
@@ -3038,7 +3036,6 @@
  "Nothing waits. {today} sign-ups today, {week} in seven days.": "Nu așteaptă nimic. {today} înscrieri azi, {week} în șapte zile.",
  "Nothing waits.": "Nu așteaptă nimic.",
  "Numbers": "Cifre",
- "That is not the password.": "Parola nu este corectă.",
  "Could not open. Check your connection and try again.": "Nu s-a putut deschide. Verifică conexiunea și încearcă din nou.",
  "The operator’s side, Today": "Partea de administrare, Azi",
  "This page is for the people who hold a job at Spine.": "Această pagină este pentru cei care au un rol la Spine.",
@@ -3216,5 +3213,12 @@
  "Lost it? Make a new code on the emergency card page: the old one stops working.": "L-ai pierdut? Creează un cod nou pe pagina cardului de urgență: cel vechi nu mai funcționează.",
  "The PDF could not be made. Try again.": "PDF-ul nu a putut fi creat. Încearcă din nou.",
  "The picture could not be made. Try again.": "Imaginea nu a putut fi creată. Încearcă din nou.",
- "Your records": "Documentele tale"
+ "Your records": "Documentele tale",
+ "Is the company registered for VAT?": "Este firma înregistrată în scopuri de TVA?",
+ "Invoices carry no VAT.": "Facturile nu conțin TVA.",
+ "Invoices carry VAT from the day you name.": "Facturile conțin TVA din ziua pe care o alegi.",
+ "Open the requests": "Deschide cererile",
+ "What people write to support is encrypted. Type your password to read it on this device.": "Ce scriu oamenii către suport este criptat. Scrie parola ta ca să citești pe acest dispozitiv.",
+ "Asking the model…": "Se verifică modelul…",
+ "The last try did not work: {detail}. It is tried again by itself.": "Ultima încercare nu a reușit: {detail}. Se încearcă din nou automat."
 }

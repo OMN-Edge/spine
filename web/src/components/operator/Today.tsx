@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { api, type AdminChecklist, type AdminDashboard, type StaffJobs } from '../../api';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
@@ -8,24 +8,36 @@ import VertebraMark from '../VertebraMark';
 
 export interface TodayData { checklist: AdminChecklist | null; support: { waiting: number; answered: number; oldest_waiting_at: string | null } | null; numbers: AdminDashboard | null }
 
-/** What the operator's side needs to say what waits: the checklist, support's counts, and the numbers for marketing's line. Loaded once a minute while the page is in view. */
+/**
+ * What the operator's side needs to say what waits: the checklist, support's counts, and the numbers for marketing's line. Loaded on every page opened, so that what
+ * was just done on one is ticked on the next, then once a minute while the page is in view; ten seconds later while a step is still being checked.
+ */
 export function useToday(jobs: StaffJobs | null): TodayData | null {
+  const { pathname } = useLocation();
   const [data, setData] = useState<TodayData | null>(null);
+  // The newest answer asked for and shown: a slow one from before a change must not come back over it.
+  const asked = useRef(0);
+  const shown = useRef(0);
   useEffect(() => {
     if (!jobs) return;
     let live = true;
+    let soon = 0;
     const load = async () => {
+      const mine = ++asked.current;
       const [checklist, today, numbers] = await Promise.all([
         api.admin.checklist().catch(() => null),
         api.admin.today().catch(() => null),
         jobs.admin || jobs.marketing !== 'off' ? api.admin.dashboard().catch(() => null) : Promise.resolve(null),
       ]);
-      if (live) setData({ checklist, support: today?.support ?? null, numbers });
+      if (mine < shown.current) return;
+      shown.current = mine;
+      setData({ checklist, support: today?.support ?? null, numbers });
+      if (live && checklist?.steps.some(s => s.checking)) { window.clearTimeout(soon); soon = window.setTimeout(() => void load(), 10_000); }
     };
     void load();
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 60_000);
-    return () => { live = false; window.clearInterval(timer); };
-  }, [jobs]);
+    return () => { live = false; window.clearInterval(timer); window.clearTimeout(soon); };
+  }, [jobs, pathname]);
   return data;
 }
 

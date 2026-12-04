@@ -99,7 +99,7 @@ export function ChecklistPanel({ list, issues = true, canOpen }: { list: AdminCh
             {steps.map((s, k) => {
               const look = STEP[s.id];
               const link = look.to && opens(look.to.startsWith('/admin/billing') ? 'billing' : 'service') ? look.to : null;
-              const why = !s.done ? (look.how ?? s.detail ?? null) : null;
+              const why = s.done ? null : s.checking ? t('Asking the model…') : s.id === 'ai' && s.detail ? t('The last try did not work: {detail}. It is tried again by itself.', { detail: s.detail }) : look.how ?? s.detail ?? null;
               return (
                 <li key={s.id} className="flex items-start gap-2.5 text-sm">
                   <span aria-hidden="true" className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${s.done ? 'bg-brand-600 text-white' : k === next ? 'border-2 border-brand-500 text-brand-700' : 'border border-gray-300 text-gray-500'}`}>

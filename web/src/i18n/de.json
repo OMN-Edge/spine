@@ -2216,7 +2216,6 @@
  "Could not make the summary": "Die Übersicht konnte nicht erstellt werden",
  "VAT on invoices": "MwSt. auf Rechnungen",
  "Whether the company is registered for VAT decides what each invoice carries. Not registered: no VAT, with the mention of art. 310 (and “not taxable in Romania” outside the EU). Registered: Romania’s VAT for people in Romania, and, once the company has joined the One Stop Shop, the VAT of their own country for people in other EU countries; none outside the EU.": "Ob die Firma für die Mehrwertsteuer registriert ist, bestimmt, was jede Rechnung enthält. Nicht registriert: keine MwSt., mit dem Vermerk nach Art. 310 (und „in Rumänien nicht steuerbar“ außerhalb der EU). Registriert: rumänische MwSt. für Personen in Rumänien und, sobald die Firma am One-Stop-Shop (OSS) teilnimmt, die MwSt. des jeweiligen Landes für Personen in anderen EU-Ländern; keine außerhalb der EU.",
- "The company is registered for VAT": "Die Firma ist für die Mehrwertsteuer registriert",
  "Invoices dated from this day carry VAT": "Rechnungen ab diesem Tag enthalten MwSt.",
  "The company has joined the One Stop Shop (OSS): charge people in other EU countries the VAT of their own country": "Die Firma nimmt am One-Stop-Shop (OSS) teil: Personen in anderen EU-Ländern wird die MwSt. ihres eigenen Landes berechnet",
  "Romania’s rate is {rate}%. The other countries’ rates are in the code, and an invoice keeps the rate it was made with.": "Der Satz in Rumänien beträgt {rate} %. Die Sätze der anderen Länder stehen im Code, und eine Rechnung behält den Satz, mit dem sie erstellt wurde.",
@@ -2947,7 +2946,6 @@
  "Find": "Suchen",
  "No account found.": "Kein Konto gefunden.",
  "Could not load the requests.": "Die Anfragen konnten nicht geladen werden.",
- "Requests are sealed. Enter your password to read them.": "Die Anfragen sind versiegelt. Geben Sie Ihr Passwort ein, um sie zu lesen.",
  "Could not make the key": "Der Schlüssel konnte nicht erstellt werden",
  "Requests": "Anfragen",
  "Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.": "Bevor jemand dem Support schreiben kann, braucht der Support seinen Schlüssel. Ihr Browser erstellt ihn und verwahrt ihn verschlossen mit dem Schlüssel Ihres Kontos, so wie die Schlüssel Ihrer Unterlagen. Sie müssen nichts aufschreiben: Ihr Wiederherstellungskit schließt ihn ein.",
@@ -3038,7 +3036,6 @@
  "Nothing waits. {today} sign-ups today, {week} in seven days.": "Nichts wartet. {today} Registrierungen heute, {week} in sieben Tagen.",
  "Nothing waits.": "Nichts wartet.",
  "Numbers": "Zahlen",
- "That is not the password.": "Das ist nicht das Passwort.",
  "Could not open. Check your connection and try again.": "Öffnen nicht möglich. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
  "The operator’s side, Today": "Verwaltung, Heute",
  "This page is for the people who hold a job at Spine.": "Diese Seite ist für die Menschen, die bei Spine eine Aufgabe haben.",
@@ -3216,5 +3213,12 @@
  "Lost it? Make a new code on the emergency card page: the old one stops working.": "Verloren? Erstellen Sie auf der Seite der Notfallkarte einen neuen Code: Der alte funktioniert dann nicht mehr.",
  "The PDF could not be made. Try again.": "Das PDF konnte nicht erstellt werden. Versuchen Sie es erneut.",
  "The picture could not be made. Try again.": "Das Bild konnte nicht erstellt werden. Versuchen Sie es erneut.",
- "Your records": "Ihre Unterlagen"
+ "Your records": "Ihre Unterlagen",
+ "Is the company registered for VAT?": "Ist die Firma umsatzsteuerlich registriert?",
+ "Invoices carry no VAT.": "Rechnungen enthalten keine Umsatzsteuer.",
+ "Invoices carry VAT from the day you name.": "Rechnungen enthalten Umsatzsteuer ab dem Tag, den Sie angeben.",
+ "Open the requests": "Anfragen öffnen",
+ "What people write to support is encrypted. Type your password to read it on this device.": "Was Menschen dem Support schreiben, ist verschlüsselt. Geben Sie Ihr Passwort ein, um es auf diesem Gerät zu lesen.",
+ "Asking the model…": "Das Modell wird geprüft…",
+ "The last try did not work: {detail}. It is tried again by itself.": "Der letzte Versuch ist fehlgeschlagen: {detail}. Er wird automatisch wiederholt."
 }

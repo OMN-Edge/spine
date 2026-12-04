@@ -19,13 +19,15 @@ import type { Dashboard } from './dashboard.js';
  * The admin Overview's checklist (`GET /api/admin/checklist`, `web/src/components/AdminChecklist.tsx`): the setup steps left before Spine sells and invoices, and what needs the operator now.
  * Each item is worked out from what its own admin page reads, so a fact has one source; only ids and numbers go out, and the page holds the words. A check that fails becomes an item
  * of its own (`check_failed`), never an empty list. The three that ask outside services or walk the year's invoices (the prices at Stripe, the relay's call to the model, the turnover
- * against the VAT ceiling) are kept for ten minutes, and forgotten when a change on the admin page answers them (`forgetChecks`).
+ * against the VAT ceiling) are kept for ten minutes, and forgotten when a change on the admin page answers them (`forgetChecks`). An answer that something is not right is kept only for
+ * seconds: each instance keeps its own, so a change made through another one would otherwise stay unseen here. The model may take half a minute to answer, and the rest of the list does not
+ * wait for it: its step is `checking` meanwhile, and the page asks again.
  */
 export type StepId = 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai';
 export type IssueId =
   | 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals'
   | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed';
-export interface Step { id: StepId; done: boolean; /** Why it is not done, in a service's or the settings' own words, where there is more to say than the step's name. */ detail?: string | null }
+export interface Step { id: StepId; done: boolean; /** Why it is not done, in a service's or the settings' own words, where there is more to say than the step's name. */ detail?: string | null; /** Not known yet: the service asked has not answered. */ checking?: boolean }
 export interface Issue { id: IssueId; /** How many, or the percentage, or the days left: what the page puts in its sentence. */ count?: number; detail?: string | null }
 export interface Checklist { steps: Step[]; issues: Issue[] }
 
@@ -34,16 +36,26 @@ export const EFACTURA_WARN_DAYS = 30;
 /** The share of the VAT ceiling, and of the EU threshold, from which they are shown: the first alert's (`ceiling.ts`). */
 export const NEAR = 0.7;
 const KEEP_MS = 10 * 60_000;
+/** Longer than the page waits before it asks again about a step that is `checking`, so that a slow check's bad answer is seen before it is dropped. */
+const KEEP_BAD_MS = 15_000;
+/** How long the list waits for the model. */
+const WAIT_MS = 4_000;
 
-const kept = new Map<string, { at: number; value: Promise<unknown> }>();
-/** A slow check's answer, worked out at most once in ten minutes (a failed one is not kept). */
-function remembered<T>(key: string, work: () => Promise<T>, now: number): Promise<T> {
+const kept = new Map<string, { until: number; value: Promise<unknown> }>();
+/** A slow check's answer, worked out at most once in ten minutes; one that is not `good` is asked again after some seconds, and one that failed at once. */
+function remembered<T>(key: string, work: () => Promise<T>, good: (value: T) => boolean = () => true): Promise<T> {
   const hit = kept.get(key);
-  if (hit && now - hit.at < KEEP_MS) return hit.value as Promise<T>;
+  if (hit && Date.now() < hit.until) return hit.value as Promise<T>;
   const value = work();
-  kept.set(key, { at: now, value });
-  value.catch(() => kept.delete(key));
+  const entry = { until: Date.now() + KEEP_MS, value };
+  kept.set(key, entry);
+  value.then(v => { if (!good(v)) entry.until = Date.now() + KEEP_BAD_MS; }, () => { if (kept.get(key) === entry) kept.delete(key); });
   return value;
+}
+/** The answer, or null when it takes longer than `ms`; the work goes on. */
+async function within<T>(value: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try { return await Promise.race([value, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms); })]); } finally { clearTimeout(timer); }
 }
 /** Forgets the kept answers, all of them or one (`prices`, `ai`, `turnover`): after a publish, a model chosen, or the VAT saved. */
 export function forgetChecks(key?: 'prices' | 'ai' | 'turnover'): void { if (key) kept.delete(key); else kept.clear(); }
@@ -92,21 +104,21 @@ export async function checklistOf(store: AccountsStore, dashboard: () => Promise
     });
     steps.push({ id: 'live_payments', done: billing.environment === 'production' });
     await check('the prices at the payment provider', async () => {
-      const differences = await remembered('prices', () => drift(SPINE_PRODUCTS, provider), at);
+      const differences = await remembered('prices', () => drift(SPINE_PRODUCTS, provider), d => d.length === 0);
       if (differences.length > 0) issues.push({ id: 'prices_differ', count: differences.length });
     });
   }
   steps.push({ id: 'mail', done: getMailer().enabled });
   await check('the model', async () => {
-    const running = await remembered('ai', async () => {
+    const running = await within(remembered('ai', async () => {
       const info = await askRelay(null);
       if (!info || typeof info.provider !== 'string' || typeof info.model !== 'string') return { ok: false, detail: 'the relay did not answer' };
       const tried = await askRelay({ provider: info.provider, model: info.model });
       if (tried?.configured !== true) return { ok: false, detail: Array.isArray(tried?.problems) ? (tried.problems as string[]).join('; ') : 'the provider is not configured on the relay' };
       if (tried.reached !== true) return { ok: false, detail: typeof tried.note === 'string' ? tried.note : `the provider did not accept a call for ${info.model}` };
       return { ok: true, detail: null };
-    }, at);
-    steps.push({ id: 'ai', done: running.ok, detail: running.detail });
+    }, r => r.ok), WAIT_MS);
+    steps.push(running ? { id: 'ai', done: running.ok, detail: running.detail } : { id: 'ai', done: false, checking: true });
   });
 
   // Now: what is waiting for the operator, shown whenever it is there.
@@ -123,7 +135,7 @@ export async function checklistOf(store: AccountsStore, dashboard: () => Promise
     await check('the VAT ceiling', async () => {
       const vat = await vatOf(store);
       if (vat.registered && (!vat.from || vat.from <= now.toISOString().slice(0, 10))) return;
-      const turnover = await remembered('turnover', () => romaniaTurnover(now.getUTCFullYear()), at);
+      const turnover = await remembered('turnover', () => romaniaTurnover(now.getUTCFullYear()));
       const share = turnover.minor / CEILING_LEI_MINOR;
       if (share >= NEAR) issues.push({ id: 'vat_ceiling', count: Math.floor(share * 100) });
     });

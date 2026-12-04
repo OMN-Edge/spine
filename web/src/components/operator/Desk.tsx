@@ -10,7 +10,8 @@ import { appFetch, reader, readingShare } from '../../core/client';
 import { sharePassCheck } from '../../core/share/keys';
 import VertebraMark from '../VertebraMark';
 import { AccountFacts, useAccountLines } from './AccountPage';
-import { offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
+import { buttonClass } from '../AuthCard';
+import { DeskCard, offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
 import type { UnlockedKeys } from '../../crypto/keys';
 
 /**
@@ -50,7 +51,7 @@ export default function Desk({ jobs, email }: { jobs: StaffJobs; email: string |
 
   if (failed) return <p className="text-sm text-red-700">{t('Could not load the requests.')}</p>;
   if (!view) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
-  if (!unlocked) return <PasswordPrompt unlock={unlock} text={t('Requests are sealed. Enter your password to read them.')} />;
+  if (!unlocked) return <DeskCard title={t('Open the requests')}><PasswordPrompt unlock={unlock} text={t('What people write to support is encrypted. Type your password to read it on this device.')} /></DeskCard>;
   if (!view.current) return <NoKeyYet canMake={view.can_make} unlocked={unlocked} onMade={() => void loadKey()} />;
   if (!pairs) return <p className="text-sm text-gray-500">{t('Opening…')}</p>;
   if (!pairs.has(view.current)) return offered ? <TakeKey pair={offered} unlocked={unlocked} onTaken={() => void loadKey()} /> : <WaitingForKey unlocked={unlocked} />;
@@ -69,16 +70,15 @@ function NoKeyYet({ canMake, unlocked, onMade }: { canMake: boolean; unlocked: U
     } catch (err) { setError(err instanceof Error ? err.message : t('Could not make the key')); }
   };
   return (
-    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
-      <h1 className="text-lg font-semibold text-gray-900">{t('Requests')}</h1>
+    <DeskCard title={t('Requests')}>
       {canMake ? (
         <>
-          <p className="mt-2 text-gray-800">{t('Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.')}</p>
+          <p>{t('Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.')}</p>
           {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
-          <button type="button" onClick={() => void make()} className="mt-4 rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700">{t('Make the support key')}</button>
+          <button type="button" onClick={() => void make()} className={`${buttonClass} mt-5 text-base`}>{t('Make the support key')}</button>
         </>
-      ) : <p className="mt-2 text-gray-800">{t('The support key is not made yet. The administrator makes it the first time they open Requests.')}</p>}
-    </div>
+      ) : <p>{t('The support key is not made yet. The administrator makes it the first time they open Requests.')}</p>}
+    </DeskCard>
   );
 }
 
@@ -99,13 +99,12 @@ function TakeKey({ pair, unlocked, onTaken }: { pair: SupportKeyPair; unlocked: 
     try { await takeKey(unlocked, pair); onTaken(); } catch { setError(t('Could not do it. Try again.')); }
   };
   return (
-    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
-      <h1 className="text-lg font-semibold text-gray-900">{t('Requests')}</h1>
-      <p className="mt-2 text-gray-800">{t('You were given the support key. Ask the administrator for its code, which their Requests page shows, and take the key only if it is this one:')}</p>
+    <DeskCard title={t('Requests')}>
+      <p>{t('You were given the support key. Ask the administrator for its code, which their Requests page shows, and take the key only if it is this one:')}</p>
       <p className="mt-3 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
-      <button type="button" disabled={!code} onClick={() => void take()} className="mt-4 rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('The codes match')}</button>
-    </div>
+      <button type="button" disabled={!code} onClick={() => void take()} className={`${buttonClass} mt-5 text-base`}>{t('The codes match')}</button>
+    </DeskCard>
   );
 }
 
@@ -113,12 +112,11 @@ function WaitingForKey({ unlocked }: { unlocked: UnlockedKeys }) {
   const { t } = useI18n();
   const code = useKeyCode(unlocked.publicKey, 'person');
   return (
-    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
-      <h1 className="text-lg font-semibold text-gray-900">{t('Waiting for the support key')}</h1>
-      <p className="mt-2 text-gray-800">{t('The administrator gives it to you from People. Their screen shows a code; read this one to them, and they give the key only if the two are the same.')}</p>
+    <DeskCard title={t('Waiting for the support key')}>
+      <p>{t('The administrator gives it to you from People. Their screen shows a code; read this one to them, and they give the key only if the two are the same.')}</p>
       <p className="mt-3 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
       <p className="mt-3 text-gray-600">{t('Then open this page again.')}</p>
-    </div>
+    </DeskCard>
   );
 }
 
