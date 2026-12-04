@@ -44,6 +44,9 @@ export function translationOf(validated: z.infer<typeof TASK_SCHEMAS.translation
   };
 }
 
+const saysSomething = (b: TranslationBundle): boolean => !!(b.title || b.summary || b.notes) || b.fields.length + b.measurements.length + b.doctors.length > 0;
+const EMPTY_ATTEMPTS = 3;
+
 /** One try and one more, for a reply that is not JSON. */
 const UNPARSEABLE_ATTEMPTS = 2;
 
@@ -154,16 +157,23 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
     },
 
     async translate(bundle, target, source, meta): Promise<TranslationBundle | null> {
-      const validated = await invokeValidated(
-        clients,
-        config,
-        log,
-        meta?.forList ? 'titles' : 'translation',
-        buildTranslationPrompt(bundle, target, source),
-        TASK_SCHEMAS.translation,
-        meta,
-      );
-      return validated ? translationOf(validated) : null;
+      // Now and then the model answers `{}` (one time in three on a short list, measured 2026-12-04): nothing is not a translation of something, and asked again it usually answers.
+      for (let attempt = 1; attempt <= EMPTY_ATTEMPTS; attempt++) {
+        const validated = await invokeValidated(
+          clients,
+          config,
+          log,
+          meta?.forList ? 'titles' : 'translation',
+          buildTranslationPrompt(bundle, target, source),
+          TASK_SCHEMAS.translation,
+          meta,
+        );
+        if (!validated) return null;
+        const answer = translationOf(validated);
+        if (saysSomething(answer) || !saysSomething(bundle)) return answer;
+        log.warn('a translation came back empty', { provider: config.provider, model: config.model, attempt });
+      }
+      return null;
     },
 
     async link(target, candidates): Promise<LinkJudgement[] | null> {
