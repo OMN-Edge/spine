@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { describePipeline, describeTarget } from './support/live.js';
 import { OWNER_ID, startWorld, until } from './support/world.js';
 import { buildArchive } from 'spine-core/testing/clinic/build.js';
+import { investigationsOf } from 'spine-core/investigations.js';
 import { DOCS, GROUND_TRUTH, expectedOf } from 'spine-core/testing/clinic/specs.js';
 import { getStore } from 'spine-core/store/index.js';
 import { settleLinking } from 'spine-core/linking/index.js';
@@ -93,6 +94,9 @@ describePipeline(`links and episodes on the clinic archive (${describeTarget()})
     // 4b. What was read from each document, against what it was drawn from.
     const fold = (t: string | null | undefined) => (t ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const misses: string[] = [];
+    // What a list is narrowed by: the kind of each investigation, and the specialty of each consultation.
+    const kinds: string[] = [];
+    const specialties = new Set<string>();
     const tally = { docs: 0, date: 0, type: 0, provider: 0, doctor: 0, doctors: 0, values: 0, valuesTotal: 0, flags: 0 };
     for (const [id, specId] of docOf) {
       const want = expectedOf(spec.get(specId)!, spec);
@@ -101,6 +105,8 @@ describePipeline(`links and episodes on the clinic archive (${describeTarget()})
       tally.docs++;
       if (got.doc_date === want.date) tally.date++; else misses.push(`${specId}: date ${got.doc_date} (wanted ${want.date})`);
       if (got.doc_type && want.types.includes(got.doc_type)) tally.type++; else misses.push(`${specId}: type ${got.doc_type} (wanted ${want.types.join(' or ')})`);
+      if (want.investigation && String(investigationsOf(got)) !== want.investigation) kinds.push(`${specId}: ${investigationsOf(got)} from “${got.modality}”, “${got.title}” (wanted ${want.investigation})`);
+      if (got.doc_type === 'consultation_note') { if (got.specialty) specialties.add(got.specialty); else kinds.push(`${specId}: no specialty`); }
       if (want.providerWords.every(wd => fold(got.provider).includes(wd))) tally.provider++; else misses.push(`${specId}: provider "${got.provider}" (wanted ${want.providerWords.join(' ')})`);
       if (want.doctorSurname) {
         tally.doctors++;
@@ -198,6 +204,8 @@ describePipeline(`links and episodes on the clinic archive (${describeTarget()})
     expect(tally.values / Math.max(1, tally.valuesTotal), 'lab values read as printed').toBeGreaterThanOrEqual(0.9);
     expect(tally.flags / Math.max(1, tally.values), 'values flagged as printed').toBeGreaterThanOrEqual(0.9);
     expect(docOf.size, 'every document should be in the archive').toBeGreaterThanOrEqual(uploads.size);
+    say(`specialties of the consultations: ${[...specialties].sort().join(' · ')}`);
+    expect(kinds, 'investigations and consultations a list can be narrowed to').toEqual([]);
     expect(violations, 'documents that only share a day, a clinic or a lab').toEqual([]);
     expect(falseLinks, 'links between different stories that are not follow-ups').toEqual([]);
     expect(dupLinks, 'a document linked to its own copy').toEqual([]);

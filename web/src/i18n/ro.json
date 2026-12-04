@@ -3229,5 +3229,16 @@
  "End it for everyone using it": "Încheie pentru toți cei care îl folosesc",
  "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100% cât timp durează abonamentul nu cere card și poate fi încheiat pentru cei care îl folosesc.",
  "I prepared this for you to confirm.": "Am pregătit asta ca s-o confirmi.",
- "I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.": "Am pregătit asta ca s-o confirmi. Am fost întrerupt înainte să termin, așa că verifică să nu lipsească ceva."
+ "I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.": "Am pregătit asta ca s-o confirmi. Am fost întrerupt înainte să termin, așa că verifică să nu lipsească ceva.",
+ "Investigation": "Investigație",
+ "Consultations": "Consultații",
+ "Prescriptions": "Rețete",
+ "Discharge notes": "Externări",
+ "All": "Toate",
+ "ECG": "EKG",
+ "Ultrasound": "Ecografie",
+ "X-ray": "Radiografie",
+ "CT": "CT",
+ "MRI": "RMN",
+ "Endoscopy": "Endoscopie"
 }

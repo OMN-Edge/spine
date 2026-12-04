@@ -3229,5 +3229,16 @@
  "End it for everyone using it": "Mettre fin pour tous ceux qui l’utilisent",
  "100% for as long as the plan runs asks for no card, and can be ended for the people using it.": "100 % pendant toute la durée de l’abonnement ne demande pas de carte et peut être arrêté pour ceux qui l’utilisent.",
  "I prepared this for you to confirm.": "J’ai préparé ceci ; à vous de confirmer.",
- "I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.": "J’ai préparé ceci ; à vous de confirmer. J’ai été interrompu avant la fin : vérifiez qu’il ne manque rien."
+ "I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.": "J’ai préparé ceci ; à vous de confirmer. J’ai été interrompu avant la fin : vérifiez qu’il ne manque rien.",
+ "Investigation": "Examen",
+ "Consultations": "Consultations",
+ "Prescriptions": "Ordonnances",
+ "Discharge notes": "Comptes rendus de sortie",
+ "All": "Tous",
+ "ECG": "ECG",
+ "Ultrasound": "Échographie",
+ "X-ray": "Radiographie",
+ "CT": "Scanner",
+ "MRI": "IRM",
+ "Endoscopy": "Endoscopie"
 }

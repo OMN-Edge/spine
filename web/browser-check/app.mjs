@@ -794,6 +794,12 @@ try {
   await makeLink(['With the scans of the pages', 'They can ask questions about it']);
   const full = await newAddress();
   check(full.includes('/share/'), 'a link with scans and questions is made');
+  if (process.env.SPINE_CHECK_PDF_DIR) {
+    await click('Timeline'); await waitFor('Chest X-ray');
+    await p.evaluate(() => [...document.querySelectorAll('[role=group] button')].find(x => /^Investigations/.test(x.innerText.trim()))?.click());
+    await wait(600);
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'kinds-timeline.png') });
+  }
   const fullContext = await browser.createBrowserContext();
   const g3 = await fullContext.newPage();
   const g3Errors = [];
@@ -807,6 +813,29 @@ try {
   const g3Wait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await g3Text(), what)) return true; await wait(250); } return false; };
   await g3.goto(full, { waitUntil: 'load' });
   check(await g3Wait('Chest X-ray: left lower lobe consolidation'), 'the recipient reads a link that includes scans');
+  {
+    // The list narrows to a type and, within investigations, to what they are (a doctor's feedback).
+    const pick = name => g3.evaluate(n => { const b = [...document.querySelectorAll('[role=group] button')].find(x => x.innerText.trim().replace(/\s+\d+$/, '') === n); b?.click(); return !!b; }, name);
+    const titles = () => g3.evaluate(() => [...document.querySelectorAll('a[href*="d="]')].map(a => a.innerText.replace(/\s+/g, ' ')));
+    const shot = async name => { if (process.env.SPINE_CHECK_PDF_DIR) await g3.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) }); };
+    const all = (await titles()).length;
+    check(await pick('Investigations') && (await wait(300), (await titles()).length < all), 'the recipient narrows the list to investigations');
+    await shot('kinds-share-wide');
+    check(await pick('ECG') && (await wait(300), (await titles()).length === 1 && /electrocardiogram/i.test((await titles())[0])), `and to the ECGs among them (${(await titles()).length})`);
+    await pick('Consultations'); await wait(300);
+    check(await g3.evaluate(() => /Cardiology/.test([...document.querySelectorAll('[role=group]')].map(x => x.innerText).join(' '))), 'and consultations to a specialty, in the reader’s language');
+    await g3.evaluate(() => document.querySelector('[role=group] button')?.click());
+    await wait(300);
+    check((await titles()).length === all, 'and back to everything');
+    await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);
+    await pick('Investigations'); await wait(400);
+    await g3.evaluate(() => document.querySelector('[role=group]')?.scrollIntoView({ block: 'center' })); await wait(400);
+    await shot('kinds-share-phone');
+    await g3.setViewport({ width: 1280, height: 900 });
+    await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);
+    await g3.evaluate(() => document.querySelector('[role=group] button')?.click());
+  }
   await (await g3.evaluateHandle(() => [...document.querySelectorAll('button,a')].find(e => e.innerText.trim() === 'Trends')))?.asElement()?.click();
   check(await g3Wait('Hemoglobin') || await g3Wait('Cholesterol') || await g3Wait('Glucose'), 'the recipient sees values over time (trends) from the copy');
   await g3.goBack().catch(() => undefined);

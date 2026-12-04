@@ -9,6 +9,8 @@ import { DoctorsList } from '../components/DoctorsPanel';
 import { MeasurementsList } from '../components/MeasurementsPanel';
 import SpineLog from '../components/SpineLog';
 import SharedChat from '../components/SharedChat';
+import KindFilter from '../components/KindFilter';
+import { narrow, type Kind } from '../document-kinds';
 import SharedConnections from '../components/SharedConnections';
 import { useI18n } from '../i18n';
 import { useSharedTerms } from '../useListTitles';
@@ -21,7 +23,6 @@ import { deviceFetch, deviceObjectUrl } from '../core/client';
 import { pagesPdf, pdfName } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
 import { isReaderLanguage } from 'spine-core/languages';
-import { Combobox } from '../components/Combobox';
 import { languageName, useTranslation } from '../i18n/useTranslation';
 import AiLabel from '../components/AiLabel';
 import ShareOverview from '../components/ShareOverview';
@@ -145,7 +146,7 @@ function SharedContent({ shareId }: { shareId: string }) {
   const [landingUrl, setLandingUrl] = useState<string | null>(null);
   const [chatOn, setChatOn] = useState(false);
   const [about, setAbout] = useState<{ overview: Awaited<ReturnType<typeof api.publicShare.meta>>['overview']; created_at: string | null; expires_at: string | null; download: boolean } | null>(null);
-  const [type, setType] = useState('');
+  const [chosen, setChosen] = useState<Kind>({ type: '', sub: '' });
   const [query, setQuery] = useState('');
   const format = useFormat();
   const openId = params.get('d');
@@ -203,11 +204,11 @@ function SharedContent({ shareId }: { shareId: string }) {
 
   const pending = docs.some(d => d.translation_pending);
   const translated = docs.some(d => d.translation && d.translation.status !== 'same' && d.translation.status !== 'off' && d.translation.status !== 'unavailable');
-  const shown = docs.filter(d => (!type || d.doc_type === type) && matchesSearch(d, query, original, t));
+  const found = docs.filter(d => matchesSearch(d, query, original, t));
+  const { types, subs, kind, shown } = narrow(found, chosen, t, aboutWords.specialty);
   const dated = docs.map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
   const written = about?.overview ?? null;
   const shownOverview = written && Object.keys(aboutWords.overview).length > 0 ? translatedOverview(written, aboutWords.overview) : written;
-  const types = [...new Set(docs.map(d => d.doc_type).filter((x): x is NonNullable<typeof x> => !!x))];
   const byYear = shown.reduce<Record<string, SharedListDocument[]>>((acc, doc) => {
     (acc[doc.doc_date ? doc.doc_date.slice(0, 4) : ''] ??= []).push(doc);
     return acc;
@@ -268,17 +269,12 @@ function SharedContent({ shareId }: { shareId: string }) {
           <p className="text-gray-500">{t('No documents in this share.')}</p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="mb-6 space-y-3">
               <input
                 type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label={t('Search these documents')} placeholder={t('Search')}
-                className="min-w-0 w-full sm:w-auto sm:flex-1 text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
-              {types.length > 1 && (
-                <Combobox
-                  ariaLabel={t('All types')} wrapperClassName="relative w-44" value={type} onChange={setType}
-                  options={[{ value: '', label: t('All types') }, ...types.map(x => ({ value: x, label: t(DOC_TYPE_LABELS[x] ?? x) }))]}
-                />
-              )}
+              <KindFilter types={types} subs={subs} kind={kind} total={found.length} onChange={setChosen} />
             </div>
             {shown.length === 0 && <p className="text-sm text-gray-500 mb-4">{t('No document matches.')}</p>}
             <div className="space-y-8">

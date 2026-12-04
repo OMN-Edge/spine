@@ -77,7 +77,7 @@ export const DOC_TYPE_NAMES: Record<string, string> = {
   lab_result: 'Lab result',
   discharge_note: 'Discharge note',
   vaccination: 'Vaccination',
-  imaging: 'Imaging',
+  imaging: 'Investigation',
   prescription: 'Prescription',
   consultation_note: 'Consultation',
   other: 'Document',

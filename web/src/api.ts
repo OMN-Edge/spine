@@ -42,6 +42,10 @@ export interface Document {
   to_check?: number;
   /** What it is written in (a two-letter code), if known. */
   language: string | null;
+  /** An investigation's: what it was done with, as the paper says it. */
+  modality?: string | null;
+  /** A consultation's: the specialty of the doctor who wrote it. */
+  specialty?: string | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];
@@ -1480,7 +1484,7 @@ export const api = {
     documents: (shareId: string, lang?: string) => req<SharedListDocument[]>(`/api/share/${shareId}/documents${lang ? `?lang=${lang}` : ''}`),
     document: (shareId: string, id: string) => req<SharedDocument>(`/api/share/${shareId}/documents/${id}`),
     /** The tags and episode titles of what the link shares, in the reader's language, as kept; `pending` says to ask again. */
-    terms: (shareId: string, lang: string) => req<{ tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
+    terms: (shareId: string, lang: string) => req<{ specialties?: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
     translation: (shareId: string, id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(`/api/share/${shareId}/documents/${id}/translation?lang=${lang}&part=${part}`),
     /** The language the owner started the page in, the ones it can offer, and whether translating is on. */
     /** The documents the owner linked to this one and those that read alike, each only if the link shares it too. */

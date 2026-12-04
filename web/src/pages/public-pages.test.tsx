@@ -226,7 +226,7 @@ describe('the front page shows more than it says', () => {
     const sharing = /<section id="sharing".*?<\/section>/s.exec(render(<Landing />, '/'))?.[0] ?? '';
     expect(text(sharing)).toContain('or to one episode of care');
     const slip = text(/<div role="img".*<\/div>/s.exec(sharing)?.[0] ?? '');
-    expect(slip).toMatch(/Clinica Aurora\s*3 Feb – 17 Feb\s*Episode\s*Lab result\s*Imaging\s*Consultation/);
+    expect(slip).toMatch(/Clinica Aurora\s*3 Feb – 17 Feb\s*Episode\s*Lab result\s*Investigation\s*Consultation/);
     expect(slip).toMatch(/Blood test\s*2024\s*Vaccinations\s*2020/);
   });
 });

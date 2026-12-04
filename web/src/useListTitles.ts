@@ -103,25 +103,26 @@ export function useTerms() {
  */
 export function useSharedTerms(shareId: string | undefined, enabled: boolean) {
   const { lang } = useI18n();
-  const [names, setNames] = useState<{ tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview: Record<string, string> }>({ tags: {}, episodes: {}, tests: {}, overview: {} });
+  const [names, setNames] = useState<{ specialties: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview: Record<string, string> }>({ specialties: {}, tags: {}, episodes: {}, tests: {}, overview: {} });
   useEffect(() => {
-    setNames({ tags: {}, episodes: {}, tests: {}, overview: {} });
+    setNames({ specialties: {}, tags: {}, episodes: {}, tests: {}, overview: {} });
     if (!shareId || !enabled) return;
     let live = true;
     let timer: number | undefined;
     let tries = 0;
     const load = () => api.publicShare.terms(shareId, lang)
-      .then(r => { if (!live) return; setNames({ tags: r.tags, episodes: r.episodes, tests: r.tests ?? {}, overview: r.overview ?? {} }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
+      .then(r => { if (!live) return; setNames({ specialties: r.specialties ?? {}, tags: r.tags, episodes: r.episodes, tests: r.tests ?? {}, overview: r.overview ?? {} }); if (r.pending && tries++ < 8) timer = window.setTimeout(load, 3000); })
       .catch(() => undefined);
     void load();
     return () => { live = false; window.clearTimeout(timer); };
   }, [shareId, lang, enabled]);
   return useMemo(() => ({
+    specialty: (text: string): string => startsWithCapital(names.specialties[text] ?? text, screensIn(lang)),
     tag: (text: string): string => names.tags[text] ?? text,
     episode: (text: string): string => names.episodes[text] ?? text,
     /** A test's name in the reader's language (T-64); the units stay as printed. */
     test: (text: string): string => names.tests[text] ?? text,
     /** What the patient wrote for the reader, as kept in the reader's language when the link was prepared (T-65). */
     overview: names.overview,
-  }), [names]);
+  }), [names, lang]);
 }

@@ -33,6 +33,20 @@ describe('GET /api/documents', () => {
     expect(docs.every((d: any) => d.doc_type === 'vaccination')).toBe(true);
   });
 
+  it('says what an investigation was done with and who wrote a consultation, so a list can be narrowed to them', async () => {
+    const store = getStore();
+    const scan = await seedDocument({ docType: 'imaging' });
+    const field = { documentId: scan.id, label: 'modality', groupNo: null, sourceSnippet: null, bbox: null, confidence: 1 };
+    await store.fields.create(OWNER_ID, { ...field, id: uuidv4(), pageId: scan.pageId!, value: 'RMN' });
+    const visit = await seedDocument({ docType: 'consultation_note' });
+    const link = async (name: string, specialty: string | null, role: 'author' | 'referrer') => store.doctors.link(OWNER_ID, visit.id, (await store.doctors.upsert(OWNER_ID, { name, specialty, clinic: null, licenseCode: null }, '2026-01-15T00:00:00Z'))!, role);
+    await link('Ionescu Maria', 'medicină de familie', 'referrer');
+    await link('Sava Dan', 'neurologie', 'author');
+    const listed = async (id: string) => ((await app.inject({ method: 'GET', url: '/api/documents?limit=200', headers: { cookie } })).json() as any[]).find(d => d.id === id);
+    expect(await listed(scan.id)).toMatchObject({ modality: 'RMN', specialty: null });
+    expect(await listed(visit.id)).toMatchObject({ modality: null, specialty: 'neurologie' });
+  });
+
   it('filters by reviewed=false', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/documents?reviewed=false', headers: { cookie } });
     const docs = res.json() as any[];

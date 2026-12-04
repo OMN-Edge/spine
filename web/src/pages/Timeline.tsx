@@ -4,7 +4,7 @@ import ListTranslationNote from '../components/ListTranslationNote';
 import { api, type Document, type UploadSummary } from '../api';
 import { awaitsReading } from '../processing';
 import { useOnDataChanged } from '../dataChanged';
-import DocumentCard, { DOC_TYPE_LABELS } from '../components/DocumentCard';
+import DocumentCard from '../components/DocumentCard';
 import SpineLog from '../components/SpineLog';
 import { useI18n } from '../i18n';
 import { Combobox } from '../components/Combobox';
@@ -14,7 +14,9 @@ import { DemoLink, SampleBanner, useSampleRecords } from '../components/SampleRe
 import { useAuth } from '../auth';
 import GuideTip, { GetStarted, TryIt } from '../components/GuideTip';
 import { useGuide } from '../guide';
-import { useListTitles } from '../useListTitles';
+import { useListTitles, useTerms } from '../useListTitles';
+import KindFilter from '../components/KindFilter';
+import { narrow, type Kind } from '../document-kinds';
 
 /** How many cards the timeline draws at first, and each time the end of them is reached. */
 const PAGE = 40;
@@ -33,7 +35,10 @@ function useMore(more: () => void, active: boolean) {
 
 export default function Timeline() {
   const { t, tn } = useI18n();
-  const [docs, setDocs] = useState<Document[]>([]);
+  const [all, setDocs] = useState<Document[]>([]);
+  const [chosen, setChosen] = useState<Kind>({ type: '', sub: '' });
+  const terms = useTerms();
+  const { types, subs, kind, shown: docs } = narrow(all, chosen, t, terms.specialty);
   const [loading, setLoading] = useState(true);
   // An episode can be opened from its own page (`/?episode=…`).
   const [params] = useSearchParams();
@@ -65,7 +70,7 @@ export default function Timeline() {
   // A change made from the chat (a tag, a correction): the list is read again.
   useOnDataChanged(() => { void api.documents.listAll(filter).then(setDocs).catch(() => undefined); });
 
-  useScreen({ page: 'timeline', documentIds: docs.slice(0, 30).map(d => d.id), filters: Object.fromEntries(Object.entries(filter).filter(([, v]) => v)) as Record<string, string> });
+  useScreen({ page: 'timeline', documentIds: docs.slice(0, 30).map(d => d.id), filters: Object.fromEntries(Object.entries({ ...filter, doc_type: kind.type }).filter(([, v]) => v)) as Record<string, string> });
 
   // Group by year
   const byYear = docs.reduce<Record<string, Document[]>>((acc, doc) => {
@@ -86,7 +91,7 @@ export default function Timeline() {
   // Every document is held, but only the first of them are drawn, and more as the page is read down: a card is the cost of a list, and a long
   // archive on a phone is a long page. Their titles are asked for in the interface language only as they are drawn.
   const [limit, setLimit] = useState(PAGE);
-  useEffect(() => { setLimit(PAGE); }, [filter, zoom]);
+  useEffect(() => { setLimit(PAGE); }, [filter, zoom, chosen]);
   const ordered = shownYears.flatMap(year => byYear[year]);
   // A few left over are shown with the rest, not behind "Show more (1)".
   const upTo = ordered.length <= limit + 3 ? ordered.length : limit;
@@ -108,11 +113,6 @@ export default function Timeline() {
         </button>
         <div id="timeline-filters" className={`${filtersOpen ? 'flex' : 'hidden'} w-full flex-col gap-2 md:flex md:w-auto md:flex-row md:flex-wrap`}>
           <DocumentFilters value={filter} onChange={(key, v) => setFilter(f => ({ ...f, [key]: v || undefined! }))} wrapperClassName="relative w-40" />
-          <Combobox
-            ariaLabel={t('All types')} wrapperClassName="relative w-40" value={filter.doc_type ?? ''}
-            onChange={v => setFilter(f => ({ ...f, doc_type: v || undefined! }))}
-            options={[{ value: '', label: t('All types') }, ...Object.entries(DOC_TYPE_LABELS).map(([k, v]) => ({ value: k, label: t(v) }))]}
-          />
           <Combobox
             ariaLabel={t('Reviewed or not')} wrapperClassName="relative w-44" value={filter.reviewed ?? ''}
             onChange={v => setFilter(f => ({ ...f, reviewed: v || undefined! }))}
@@ -150,7 +150,7 @@ export default function Timeline() {
 
       {loading ? (
         <p className="text-gray-500 text-sm">{t('Loading…')}</p>
-      ) : docs.length === 0 ? (
+      ) : all.length === 0 ? (
         <div className="text-center py-16 text-gray-500">
           <p className="text-lg mb-2">{reading > 0 || waiting > 0 ? t('No documents here yet') : t('No documents yet')}</p>
           {!demo && reading === 0 && waiting === 0 && <Link to="/upload" className="text-brand-600 text-sm hover:underline">{t('Upload your first file')}</Link>}
@@ -160,6 +160,7 @@ export default function Timeline() {
       ) : (
         <div className="space-y-8">
           <ListTranslationNote translating={translating} stopped={stopped} className="-mb-4" />
+          <KindFilter types={types} subs={subs} kind={kind} total={all.length} onChange={setChosen} />
           {years.length > 1 && (
             <div className="flex gap-1 overflow-x-auto sm:flex-wrap sm:overflow-visible" role="group" aria-label={t('Year')}>
               {['', ...years.filter(y => y)].map(y => (

@@ -102,7 +102,7 @@ describe('doctors from stamps, in the pipeline', () => {
     const [first, second] = await docsOf(id);
     const store = getStore();
     const onFirst = await store.doctors.forDocument(OWNER_ID, first.id);
-    expect(onFirst).toEqual([expect.objectContaining({ name: 'Elena Marinescu', specialty: 'medic specialist cardiologie', clinic: 'Clinica Aurora', license_code: 'X23456', role: 'author' })]);
+    expect(onFirst).toEqual([expect.objectContaining({ name: 'Elena Marinescu', specialty: 'cardiologie', clinic: 'Clinica Aurora', license_code: 'X23456', role: 'author' })]);
     expect((await store.doctors.forDocument(OWNER_ID, second.id)).map(d => [d.name, d.role])).toEqual([['Sorin Lazar', 'author']]);
 
     // Filed as coming from a stamp, so reading the text again does not take them off the document.
