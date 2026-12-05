@@ -5,7 +5,7 @@ import { doctorKey } from '../doctors.js';
 import { rotateImage } from '../ingestion/image-ops.js';
 import { isTurn } from '../geometry.js';
 import { extname } from 'path';
-import { getStore, type DocumentPatch, type MeasurementChange, type NewMeasurement } from '../store/index.js';
+import { getStore, type DocumentPatch, type MeasurementChange, type NewMeasurement, type Store } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { readDocumentsOrWait, rereadDocument } from '../ingestion/document-reading.js';
 import { repairPageSizes } from '../ingestion/page-size-repair.js';
@@ -21,11 +21,12 @@ import { activityOf, BUSY } from './upload-busy.js';
 import { DOC_TYPES, DOCTOR_ROLES } from '../llm/types.js';
 import { canonicalName, flagFor, parseNumber, validWhen } from '../ingestion/measurements.js';
 import { isCalendarDay } from '../dates.js';
-import type { DoctorRole } from '../types.js';
+import type { DoctorRole, Document } from '../types.js';
 import { logger } from '../logger.js';
 import { LIMITS, text } from '../limits.js';
 import { oneOf } from '../one-of.js';
 import { keyedQueue } from '../keyed-queue.js';
+import { isId } from './inputs.js';
 
 /** The columns a new reading would fill in, and that the owner can take over by setting them. */
 const HEADLINE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary'] as const;
@@ -252,6 +253,97 @@ interface ValidMeasurementEdits {
 }
 type MeasurementCreate = Omit<NewMeasurement, 'id' | 'documentId' | 'pageId' | 'sourceSnippet' | 'bbox' | 'confidence'>;
 
+/** An edit session's changes, each checked: what `applyEdits` writes. */
+interface CheckedEdits {
+  details: DocumentPatch;
+  tags: string[] | undefined;
+  fields: ValidFieldEdits | null;
+  measurements: ValidMeasurementEdits | null;
+  doctors: ValidDoctor[] | null;
+}
+
+/**
+ * Which of the document's headline columns, its tags and its doctors are the owner's after this edit, or null where that does not change. What the owner sets by
+ * hand stays through a new reading; clearing a value (or taking every tag or doctor off) hands it back to the reading.
+ */
+async function markOwnerEdits(userId: string, doc: Document, edit: CheckedEdits): Promise<string[] | null> {
+  const store = getStore();
+  const before = await store.documents.editedColumns(userId, doc.id);
+  const edited = new Set(before);
+  for (const column of HEADLINE_COLUMNS) {
+    const next = edit.details[column];
+    if (next === undefined) continue;
+    if (next === null || next === '') edited.delete(column);
+    else if (next !== doc[column]) edited.add(column);
+  }
+  // The tags too: a set the owner changed by hand is theirs, and taking every tag off hands them back to the reading.
+  const { tags } = edit;
+  if (tags !== undefined) {
+    const had = await store.tags.namesForDocument(userId, doc.id);
+    if (tags.length === 0) edited.delete('tags');
+    else if (tags.length !== had.length || tags.some(tag => !had.includes(tag))) edited.add('tags');
+  }
+  // And its doctors, by the same rule.
+  if (edit.doctors) {
+    const who = (d: { name: string; role: string | null }) => `${doctorKey(d.name)}|${d.role ?? ''}`;
+    const had = new Set((await store.doctors.forDocument(userId, doc.id)).map(who));
+    const now = new Set(edit.doctors.map(who));
+    if (now.size === 0) edited.delete('doctors');
+    else if (now.size !== had.size || [...now].some(d => !had.has(d))) edited.add('doctors');
+  }
+  return edited.size === before.length && before.every(c => edited.has(c)) ? null : [...edited];
+}
+
+/** Writes a checked edit session in the transaction it is given, with what the owner now holds as theirs (`markOwnerEdits`). */
+async function applyEdits(tx: Store, userId: string, doc: Document, edit: CheckedEdits, ownerEdited: string[] | null): Promise<void> {
+  const id = doc.id;
+  await tx.documents.update(userId, id, edit.details);
+  if (edit.tags !== undefined) await tx.tags.setForDocument(userId, id, edit.tags);
+  if (edit.measurements) {
+    for (const m of edit.measurements.update) {
+      await tx.measurements.update(userId, id, m.id, { ...m.change, canonical: await tx.measurements.resolveCanonical(userId, m.change.canonical) });
+    }
+    for (const measurementId of edit.measurements.remove) await tx.measurements.remove(userId, id, measurementId);
+    for (const m of edit.measurements.add) {
+      await tx.measurements.create(userId, {
+        id: uuidv4(), documentId: id, pageId: m.pageId, ...m.change,
+        canonical: await tx.measurements.resolveCanonical(userId, m.change.canonical),
+        sourceSnippet: null, bbox: null, confidence: null, ownerEdited: true,
+      });
+    }
+  }
+  if (edit.doctors) {
+    // The list sent is the document's doctors: replace, adding anyone new to the directory.
+    // What ties each doctor to this document (where it was read, the code it printed) is kept through the edit for everyone who stays.
+    const held = await tx.doctors.linkInfo(userId, id);
+    await tx.doctors.unlinkAll(userId, id);
+    const now = new Date().toISOString();
+    for (const d of edit.doctors) {
+      // A doctor left under the name they had stays that entry, found by its code if it has one; a name that was changed is looked up
+      // as a name (an existing doctor of that name, or a new entry), and the entry it was before is not renamed.
+      const was = d.id ? await tx.doctors.find(userId, d.id) : null;
+      const same = was && doctorKey(was.name) === doctorKey(d.name);
+      // The owner chose this entry (its id with its own name), or says this is another person of a name already held (`new`).
+      const doctorId = await tx.doctors.upsert(userId, { name: d.name, specialty: d.specialty, clinic: doc.provider, id: same ? was.id : undefined, newPerson: d.new }, now);
+      if (!doctorId) continue;
+      const before = held.find(h => h.doctor_id === doctorId && h.role === d.role) ?? held.find(h => h.doctor_id === doctorId);
+      await tx.doctors.link(userId, id, doctorId, d.role, before?.source ?? 'text', before?.printed_code ?? null);
+    }
+  }
+  if (edit.fields) {
+    for (const change of edit.fields.update) await tx.fields.update(userId, id, change.id, change);
+    for (const fieldId of edit.fields.remove) await tx.fields.remove(userId, id, fieldId);
+    for (const field of edit.fields.add) {
+      await tx.fields.create(userId, {
+        id: uuidv4(), documentId: id, pageId: field.page_id, label: field.label, value: field.value,
+        // Entered by the owner: nothing was read from the page, so there is no source.
+        sourceSnippet: null, bbox: null, confidence: null, ownerEdited: true,
+      });
+    }
+  }
+  if (ownerEdited) await tx.documents.setEditedColumns(userId, id, ownerEdited);
+}
+
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 500;
 
@@ -391,78 +483,9 @@ export async function documentRoutes(app: HttpApp) {
       doctorEdits = checked;
     }
 
-    // What the owner sets by hand stays through a new reading; clearing a value hands it back to the reading.
-    const before = await store.documents.editedColumns(req.userId, id);
-    const edited = new Set(before);
-    for (const column of HEADLINE_COLUMNS) {
-      const next = (normalised as Record<string, unknown>)[column];
-      if (next === undefined) continue;
-      if (next === null || next === '') edited.delete(column);
-      else if (next !== (doc as unknown as Record<string, unknown>)[column]) edited.add(column);
-    }
-    // The tags too: a set the owner changed by hand is theirs, and taking every tag off hands them back to the reading.
-    if (tags !== undefined) {
-      const had = await store.tags.namesForDocument(req.userId, id);
-      if (tags.length === 0) edited.delete('tags');
-      else if (tags.length !== had.length || tags.some(tag => !had.includes(tag))) edited.add('tags');
-    }
-    // And its doctors, by the same rule.
-    if (doctorEdits) {
-      const who = (d: { name: string; role: string | null }) => `${doctorKey(d.name)}|${d.role ?? ''}`;
-      const had = new Set((await store.doctors.forDocument(req.userId, id)).map(who));
-      const now = new Set(doctorEdits.map(who));
-      if (now.size === 0) edited.delete('doctors');
-      else if (now.size !== had.size || [...now].some(d => !had.has(d))) edited.add('doctors');
-    }
-    const headlineChange = edited.size === before.length && before.every(c => edited.has(c)) ? null : [...edited];
-
-    await store.transaction(async tx => {
-      await tx.documents.update(req.userId, id, normalised);
-      if (tags !== undefined) await tx.tags.setForDocument(req.userId, id, tags);
-      if (measurementEdits) {
-        for (const m of measurementEdits.update) {
-          await tx.measurements.update(req.userId, id, m.id, { ...m.change, canonical: await tx.measurements.resolveCanonical(req.userId, m.change.canonical) });
-        }
-        for (const measurementId of measurementEdits.remove) await tx.measurements.remove(req.userId, id, measurementId);
-        for (const m of measurementEdits.add) {
-          await tx.measurements.create(req.userId, {
-            id: uuidv4(), documentId: id, pageId: m.pageId, ...m.change,
-            canonical: await tx.measurements.resolveCanonical(req.userId, m.change.canonical),
-            sourceSnippet: null, bbox: null, confidence: null, ownerEdited: true,
-          });
-        }
-      }
-      if (doctorEdits) {
-        // The list sent is the document's doctors: replace, adding anyone new to the directory.
-        // What ties each doctor to this document (where it was read, the code it printed) is kept through the edit for everyone who stays.
-        const held = await tx.doctors.linkInfo(req.userId, id);
-        await tx.doctors.unlinkAll(req.userId, id);
-        const now = new Date().toISOString();
-        for (const d of doctorEdits) {
-          // A doctor left under the name they had stays that entry, found by its code if it has one; a name that was changed is looked up
-          // as a name (an existing doctor of that name, or a new entry), and the entry it was before is not renamed.
-          const was = d.id ? await tx.doctors.find(req.userId, d.id) : null;
-          const same = was && doctorKey(was.name) === doctorKey(d.name);
-          // The owner chose this entry (its id with its own name), or says this is another person of a name already held (`new`).
-          const doctorId = await tx.doctors.upsert(req.userId, { name: d.name, specialty: d.specialty, clinic: doc.provider, id: same ? was.id : undefined, newPerson: d.new }, now);
-          if (!doctorId) continue;
-          const before = held.find(h => h.doctor_id === doctorId && h.role === d.role) ?? held.find(h => h.doctor_id === doctorId);
-          await tx.doctors.link(req.userId, id, doctorId, d.role, before?.source ?? 'text', before?.printed_code ?? null);
-        }
-      }
-      if (edits) {
-        for (const change of edits.update) await tx.fields.update(req.userId, id, change.id, change);
-        for (const fieldId of edits.remove) await tx.fields.remove(req.userId, id, fieldId);
-        for (const field of edits.add) {
-          await tx.fields.create(req.userId, {
-            id: uuidv4(), documentId: id, pageId: field.page_id, label: field.label, value: field.value,
-            // Entered by the owner: nothing was read from the page, so there is no source.
-            sourceSnippet: null, bbox: null, confidence: null, ownerEdited: true,
-          });
-        }
-      }
-      if (headlineChange) await tx.documents.setEditedColumns(req.userId, id, headlineChange);
-    });
+    const edit: CheckedEdits = { details: normalised, tags, fields: edits, measurements: measurementEdits, doctors: doctorEdits };
+    const ownerEdited = await markOwnerEdits(req.userId, doc, edit);
+    await store.transaction(tx => applyEdits(tx, req.userId, doc, edit, ownerEdited));
 
     scheduleSync(req.userId); // what the document says may have changed
     // Reviewing a document says its grouping and details are right: a good time to look for its links.
@@ -491,11 +514,12 @@ export async function documentRoutes(app: HttpApp) {
   // Override page boundary — split or merge
   app.post<{
     Params: { id: string };
-    Body: ({ action: 'split'; at_page: number } | { action: 'merge'; with_document_id: string }) & { defer?: boolean };
+    Body: { action?: unknown; at_page?: unknown; with_document_id?: unknown; defer?: unknown } | undefined;
   }>('/api/documents/:id/boundary', async (req, reply) => {
     const store = getStore();
     const { id } = req.params;
-    const body = req.body;
+    // A body is not trusted to be one: none at all is "unknown action", as a wrong one is.
+    const body = req.body ?? {};
 
     const doc = await store.documents.findFor(req.userId, id);
     if (!doc) return reply.status(404).send({ error: 'not found' });
@@ -508,7 +532,8 @@ export async function documentRoutes(app: HttpApp) {
     // first and stands even if reading fails; the old reading is then kept.
     if (body.action === 'split') {
       const { at_page } = body;
-      if (typeof at_page !== 'number' || at_page <= doc.page_start || at_page > doc.page_end) {
+      // A page number: whole, and inside the document but not its first page.
+      if (typeof at_page !== 'number' || !Number.isInteger(at_page) || at_page <= doc.page_start || at_page > doc.page_end) {
         return reply.status(400).send({ error: 'at_page out of range' });
       }
 
@@ -547,6 +572,7 @@ export async function documentRoutes(app: HttpApp) {
     }
 
     if (body.action === 'merge') {
+      if (!isId(body.with_document_id)) return reply.status(400).send({ error: 'with_document_id must be a document id' });
       const other = await store.documents.findFor(req.userId, body.with_document_id);
       if (!other) return reply.status(404).send({ error: 'other document not found' });
 

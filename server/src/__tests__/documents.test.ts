@@ -166,6 +166,20 @@ describe('POST /api/documents/:id/boundary — split', () => {
     });
     expect(res.statusCode).toBe(400);
   });
+
+  it('refuses a body that is not one, a page that is not a whole number and a join with no document, and changes nothing', async () => {
+    const store = getStore();
+    const sfId = await seedSourceFile({ status: 'done' });
+    for (let p = 1; p <= 4; p++) await seedPage(sfId, { pageNumber: p });
+    const dId = uuidv4();
+    await store.documents.create(OWNER_ID, { id: dId, sourceFileId: sfId, pageStart: 1, pageEnd: 4 });
+    const boundary = (payload?: object) => app.inject({ method: 'POST', url: `/api/documents/${dId}/boundary`, headers: { cookie }, ...(payload ? { payload } : {}) });
+    expect((await boundary()).statusCode).toBe(400);
+    expect((await boundary({ action: 'split', at_page: 2.5 })).statusCode).toBe(400);
+    expect((await boundary({ action: 'split', at_page: '3' })).statusCode).toBe(400);
+    for (const other of [undefined, 7, '', 'x'.repeat(65)]) expect((await boundary({ action: 'merge', with_document_id: other })).statusCode, String(other)).toBe(400);
+    expect((await store.documents.findFor(OWNER_ID, dId))?.page_end).toBe(4);
+  });
 });
 
 describe('POST /api/documents/:id/boundary — merge', () => {
