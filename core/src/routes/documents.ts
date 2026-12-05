@@ -19,7 +19,8 @@ import { scheduleLinking } from '../linking/index.js';
 import { movePage, MoveError, type MoveTarget } from '../ingestion/move-page.js';
 import { isReadingPages } from '../ingestion/ai-reading.js';
 import { DOC_TYPES, DOCTOR_ROLES } from '../llm/types.js';
-import { canonicalName, flagFor, parseNumber, validDay, validWhen } from '../ingestion/measurements.js';
+import { canonicalName, flagFor, parseNumber, validWhen } from '../ingestion/measurements.js';
+import { isCalendarDay } from '../dates.js';
 import type { DoctorRole } from '../types.js';
 import { logger } from '../logger.js';
 
@@ -74,7 +75,7 @@ export function checkDetails(patch: DocumentPatch): string | null {
     if (value !== undefined && value !== null && text(value, max) === null) return `${name} must be text of at most ${max} characters`;
   }
   if (patch.doc_date !== undefined && patch.doc_date !== null && patch.doc_date !== '') {
-    if (validDay(String(patch.doc_date)) === null) return 'date must be a real day as YYYY-MM-DD';
+    if (!isCalendarDay(patch.doc_date)) return 'date must be a real day as YYYY-MM-DD';
   }
   if (patch.doc_type !== undefined && !(DOC_TYPES as readonly string[]).includes(String(patch.doc_type))) {
     return `type must be one of ${DOC_TYPES.join(', ')}`;

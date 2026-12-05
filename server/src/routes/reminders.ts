@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
-import { MAX_REMINDERS, validDay } from 'spine-core/reminders/index.js';
+import { MAX_REMINDERS, isReminderDay } from 'spine-core/reminders/index.js';
 import { OBJECT_ID } from '../vault-files.js';
 import { getMailer } from '../mail/index.js';
 import { remindersDueMail } from '../identity/index.js';
@@ -21,7 +21,7 @@ export async function tellDates(userId: string, profileId: string, body: { items
   if (!Array.isArray(items) || items.length > MAX_REMINDERS) return { status: 400, body: { error: `items must be a list of at most ${MAX_REMINDERS}` } };
   const clean: Array<{ id: string; dueOn: string }> = [];
   for (const i of items as Array<{ id?: unknown; due_on?: unknown }>) {
-    if (typeof i?.id !== 'string' || !ID.test(i.id) || !validDay(i.due_on)) return { status: 400, body: { error: 'each item needs an id and a due_on date, YYYY-MM-DD' } };
+    if (typeof i?.id !== 'string' || !ID.test(i.id) || !isReminderDay(i.due_on)) return { status: 400, body: { error: 'each item needs an id and a due_on date, YYYY-MM-DD' } };
     clean.push({ id: i.id, dueOn: i.due_on });
   }
   if (new Set(clean.map(i => i.id)).size !== clean.length) return { status: 400, body: { error: 'an id is named twice' } };

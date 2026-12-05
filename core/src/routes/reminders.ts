@@ -1,7 +1,7 @@
 import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
-import { MAX_REMINDERS, syncReminders, validDay } from '../reminders/index.js';
+import { MAX_REMINDERS, syncReminders, isReminderDay } from '../reminders/index.js';
 import type { ReminderRow } from '../store/types.js';
 
 /**
@@ -37,7 +37,7 @@ export async function reminderRoutes(app: HttpApp) {
     const { status, text, due_on: dueOn } = req.body ?? {};
     if (status !== undefined && !(STATES as readonly unknown[]).includes(status)) return reply.status(400).send({ error: 'status must be proposed, confirmed, dismissed, done or passed' });
     if (text !== undefined && (typeof text !== 'string' || text.trim().length === 0 || text.length > 300)) return reply.status(400).send({ error: 'the words must be between 1 and 300 characters' });
-    if (dueOn !== undefined && !validDay(dueOn)) return reply.status(400).send({ error: 'due_on must be a date, YYYY-MM-DD' });
+    if (dueOn !== undefined && !isReminderDay(dueOn)) return reply.status(400).send({ error: 'due_on must be a date, YYYY-MM-DD' });
     const next = (status as ReminderRow['status'] | undefined) ?? row.status;
     if (next === 'confirmed' && row.status !== 'confirmed' && (await store.reminders.list(req.userId)).filter(r => r.status === 'confirmed').length >= MAX_REMINDERS) {
       return reply.status(409).send({ error: `an account keeps at most ${MAX_REMINDERS} reminders`, code: 'too_many' });

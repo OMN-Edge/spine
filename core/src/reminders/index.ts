@@ -3,6 +3,7 @@ import { getStore, type Store } from '../store/index.js';
 import { reminderHost } from '../reminder-host.js';
 import { logger } from '../logger.js';
 import type { ExtractionResult } from '../types.js';
+import { isCalendarDay } from '../dates.js';
 
 /**
  * Follow-up reminders (FR-REM, CR-REM-01, SECURITY.md **M-53**). A document that says, in so many words, to come back ("control peste 3 luni") is
@@ -27,10 +28,8 @@ export function addMonths(date: string, months: number): string {
 }
 
 /** A real calendar day within what a person could mean (not a year 1900 or 3000 typo). */
-export function validDay(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && isoDay(d) === value && value >= '2000-01-01' && value <= '2100-12-31';
+export function isReminderDay(value: unknown): value is string {
+  return isCalendarDay(value) && value >= '2000-01-01' && value <= '2100-12-31';
 }
 
 /**
@@ -39,10 +38,10 @@ export function validDay(value: unknown): value is string {
  */
 export function dueDate(followUp: NonNullable<ExtractionResult['follow_ups']>[number], docDate: string | null, today: Date = new Date()): string | null {
   const now = isoDay(today);
-  const due = followUp.on_date && validDay(followUp.on_date) ? followUp.on_date
-    : followUp.after_months ? addMonths(docDate && validDay(docDate) ? docDate : now, followUp.after_months)
+  const due = followUp.on_date && isReminderDay(followUp.on_date) ? followUp.on_date
+    : followUp.after_months ? addMonths(docDate && isReminderDay(docDate) ? docDate : now, followUp.after_months)
       : null;
-  if (!due || !validDay(due)) return null;
+  if (!due || !isReminderDay(due)) return null;
   return due < isoDay(new Date(today.getTime() - DAY)) ? null : due;
 }
 

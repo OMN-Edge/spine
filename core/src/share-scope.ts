@@ -11,6 +11,8 @@
  * row (so a row written before this existed, or by hand, still fails closed).
  */
 
+import { isCalendarDay } from './dates.js';
+
 export const SHARE_SCOPES = ['all', 'tag', 'document_ids', 'date_range', 'episode'] as const;
 export type ShareScope = (typeof SHARE_SCOPES)[number];
 
@@ -43,10 +45,7 @@ function requireCalendarDate(value: unknown, label: string): string {
   if (typeof value !== 'string' || !DATE_RE.test(value)) {
     throw new ScopeError(`${label} must be a YYYY-MM-DD date`);
   }
-  const parsed = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime()) || !parsed.toISOString().startsWith(value)) {
-    throw new ScopeError(`${label} is not a real date`);
-  }
+  if (!isCalendarDay(value)) throw new ScopeError(`${label} is not a real date`);
   return value;
 }
 
