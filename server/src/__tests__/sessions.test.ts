@@ -152,7 +152,10 @@ describe('asking for the password again', () => {
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: 'reauth_required' });
 
-    expect((await send('POST', '/api/auth/reauth', cookie, { password: 'not-the-password' })).statusCode).toBe(401);
+    const wrong = await send('POST', '/api/auth/reauth', cookie, { password: 'not-the-password' });
+    expect(wrong.statusCode).toBe(401);
+    // In the words every other password check answers with.
+    expect(wrong.json()).toEqual({ error: 'password is incorrect' });
     expect((await get(exportUrl, cookie)).statusCode).toBe(403);
     expect((await send('POST', '/api/auth/reauth', cookie, { password: TEST_PASSWORD })).statusCode).toBe(200);
     expect((await get(exportUrl, cookie)).statusCode).toBe(404);

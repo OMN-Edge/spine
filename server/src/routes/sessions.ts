@@ -60,7 +60,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRouteOpti
       const user = await getAccountsStore().users.findById(req.userId);
       if (!user || !(await verifyPassword(user.password_hash, password))) {
         req.log.warn({ ip: req.ip, userId: req.userId }, 'wrong password when asked again');
-        return reply.status(401).send({ error: 'incorrect password' });
+        return reply.status(401).send({ error: 'password is incorrect' });
       }
       if (await hasSecondFactor(user.id)) {
         if (typeof code !== 'string' || !code || code.length > 64) {

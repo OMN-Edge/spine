@@ -309,7 +309,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const { expires_at: expires, require_approval: approval } = req.body ?? {};
     if (expires !== undefined && (typeof expires !== 'string' || !ISO.test(expires) || Date.parse(expires) <= Date.now() || Date.parse(expires) - Date.now() > 31 * 24 * 60 * 60 * 1000)) return reply.status(400).send({ error: 'expires_at must be a time within the next 31 days' });
     if (approval !== undefined && typeof approval !== 'boolean') return reply.status(400).send({ error: 'require_approval must be true or false' });
-    if (approval === true && req.userId && (await accountEntitlements(req.userId))?.approvalMode === false) return reply.status(402).send({ error: 'approving visitors is not part of the account’s plan', code: 'plan_required' });
+    if (approval === true && (await accountEntitlements(req.userId))?.approvalMode === false) return reply.status(402).send({ error: 'approving visitors is not part of the account’s plan', code: 'plan_required' });
     // Giving one that ended a new end makes it live again, so it takes a place among the live ones.
     const ended = expires !== undefined && SHARE_ID.test(req.params.id) ? await getAccountsStore().shared.get(req.params.id) : null;
     if (ended && ended.userId === req.userId && Date.parse(ended.expiresAt) <= Date.now() && (await getAccountsStore().shared.usage(req.userId, new Date().toISOString())).bundles >= (await liveSharesFor(req.userId))) {

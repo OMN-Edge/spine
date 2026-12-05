@@ -59,7 +59,7 @@ export function windowLimiter(
     windows.set(key, current);
 
     if (current.count > limit.max) {
-      req.log.warn({ ip: req.ip, ...limit }, 'rate limit exceeded');
+      req.log.warn({ ip: req.ip, ...limit, limiter: name }, 'rate limit exceeded');
       return reply.status(429).send({ error: message });
     }
   };

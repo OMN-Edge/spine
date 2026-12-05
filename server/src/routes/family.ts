@@ -32,6 +32,11 @@ export interface FamilyRouteOptions { perSource?: number; instanceWide?: number 
 export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOptions = {}) {
   const store = () => getAccountsStore();
   const off = () => !loadBillingConfig().enabled;
+  // With no plans there is no family to manage: every route answers so before anything else (signing in, limits). The account page's own
+  // question is the one exception, which is told plans are off.
+  app.addHook('onRequest', async (req, reply) => {
+    if (off() && !(req.method === 'GET' && req.routeOptions.url === '/api/family')) return reply.status(404).send({ error: 'this instance has no plans' });
+  });
   const limits = [
     app.rateLimit({ max: opts.perSource ?? 10, timeWindow: '10 minutes' }),
     windowLimiter({ max: opts.instanceWide ?? 2000, windowMs: 10 * 60 * 1000 }, () => 'instance', 'too many attempts, try again later', 'family instance'),
@@ -61,7 +66,6 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
 
   // Makes an invitation. The secret is in the answer once; only its hash stays here.
   app.post('/api/family/invites', { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: opts.perSource ?? 20, timeWindow: '10 minutes' })] }, async (req, reply) => {
-    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     const now = new Date();
     const standing = await standingOf(store(), req.userId, now);
     if (!standing || standing.seat !== 'organizer') return reply.status(402).send({ error: 'sharing a plan is not part of the account’s plan', code: 'plan_required' });
@@ -76,14 +80,12 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
   });
 
   app.delete<{ Params: { id: string } }>('/api/family/invites/:id', { preHandler: [requireAuth] }, async (req, reply) => {
-    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     if (!(await store().family.cancelInvite(req.userId, req.params.id))) return reply.status(404).send({ error: 'not found' });
     return reply.send({ ok: true });
   });
 
   // Ends a member's seat. Their records stay where they are; they have the plan of their own again.
   app.delete<{ Params: { id: string } }>('/api/family/members/:id', { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: opts.perSource ?? 20, timeWindow: '10 minutes' })] }, async (req, reply) => {
-    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     const member = (await store().family.members(req.userId)).find(m => m.id === req.params.id);
     if (!member || !(await store().family.remove(req.userId, member.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     const [held, payer] = await Promise.all([store().users.findById(member.id), store().users.findById(req.userId)]);
@@ -95,7 +97,6 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
 
   // Who an invitation is from, before anything is taken. Signed in, limited like accepting, and changes nothing.
   app.post<{ Body: { id?: unknown; secret?: unknown } }>('/api/family/preview', { preHandler: [requireAuth, ...limits] }, async (req, reply) => {
-    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     const { id, secret } = req.body ?? {};
     if (typeof id !== 'string' || !ID.test(id) || typeof secret !== 'string' || !SECRET.test(secret)) return reply.status(400).send({ error: 'the invitation is not what it should be' });
     const found = await store().family.peek(req.userId, id, sha256(secret), new Date().toISOString());
@@ -105,7 +106,6 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
   });
 
   app.post<{ Body: { id?: unknown; secret?: unknown } }>('/api/family/join', { preHandler: [requireAuth, ...limits] }, async (req, reply) => {
-    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     const { id, secret } = req.body ?? {};
     if (typeof id !== 'string' || !ID.test(id) || typeof secret !== 'string' || !SECRET.test(secret)) return reply.status(400).send({ error: 'the invitation is not what it should be' });
     const now = new Date();
@@ -126,7 +126,6 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
 
   // Gives the seat up. The account keeps everything it has and has a plan of its own again.
   app.post('/api/family/leave', { preHandler: [requireAuth, app.rateLimit({ max: opts.perSource ?? 10, timeWindow: '10 minutes' })] }, async (req, reply) => {
-    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
     const membership = await store().family.membership(req.userId);
     if (!membership || !(await store().family.leave(req.userId, new Date().toISOString()))) return reply.status(404).send({ error: 'there is no seat to give up' });
     const [organizer, me] = await Promise.all([store().users.findById(membership.organizer_id), store().users.findById(req.userId)]);

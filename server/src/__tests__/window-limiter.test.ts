@@ -23,6 +23,15 @@ describe('the per-key window limiter', () => {
     expect(r.code).toBe(0);
   });
 
+  it('names itself in the line it logs on a refusal, as the limiter counted in the database does', async () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const logged = { key: 'a', ip: '10.0.0.1', log: { warn: (detail: Record<string, unknown>) => { lines.push(detail); } } } as unknown as FastifyRequest;
+    const enforce = limiter(1, 60_000);
+    await enforce(logged, reply());
+    await enforce(logged, reply());
+    expect(lines).toEqual([expect.objectContaining({ limiter: 'test limiter' })]);
+  });
+
   it('does not let keys that have not expired go, and lets the ones that have', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(1_000_000);
