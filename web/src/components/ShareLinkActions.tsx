@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { canShare, copyLink, shareLink } from '../share-link';
 import { makeShareSheet, sheetFonts, sheetLanguage } from '../share-sheet';
 import { pdfName } from '../page-pdf';
+import { saveBlob } from '../save-blob';
 
 export type LinkAddress = { url: string; by: string | null; note: string | null } | 'not_kept' | null;
 
@@ -42,10 +43,7 @@ export default function ShareLinkActions({ link, className = '' }: { link: Share
       const years = (shared ?? []).map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
       const opens = shared ? { documents: shared.length, years: years.length ? (years[0] === years.at(-1) ? years[0]! : `${years[0]}–${years.at(-1)}`) : null } : null;
       const pdf = await makeShareSheet({ url: a.url, language: sheetLanguage(link.language, lang), expiresAt: link.expires_at, by: a.by, note: a.note, needsApproval: link.require_approval, opens }, await sheetFonts());
-      const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
-      const anchor = Object.assign(document.createElement('a'), { href, download: pdfName(`spine link ${link.label ?? ''}`) });
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+      saveBlob(pdf, pdfName(`spine link ${link.label ?? ''}`), 'application/pdf');
     } catch { setPaperFailed(true); }
   };
   return (

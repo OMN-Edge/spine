@@ -9,9 +9,8 @@ import { useI18n } from '../i18n';
 import { useAuth } from '../auth';
 import { useFormat } from '../format';
 import { Combobox } from '../components/Combobox';
+import { compactFieldClass as input, labelClass as label } from '../components/ui';
 
-const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const label = 'block text-xs font-medium text-gray-500 mb-1';
 
 export default function DoctorPage() {
   const { t, lang } = useI18n();

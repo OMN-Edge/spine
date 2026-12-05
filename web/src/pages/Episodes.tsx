@@ -8,8 +8,9 @@ import { Combobox } from '../components/Combobox';
 import { useEpisodeName } from '../components/episode';
 import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
+import { cardClass } from '../components/ui';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-4';
+const box = `${cardClass} p-4`;
 
 /** Episodes: documents that belong together. The app suggests them from the data; nothing counts until the owner confirms it. */
 export default function Episodes() {

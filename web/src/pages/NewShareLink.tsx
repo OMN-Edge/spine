@@ -16,10 +16,9 @@ import { LIFETIMES } from '../lifetimes';
 import { documentTitle, tagName, tagOptions } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { DocumentPicker } from './ShareLinks';
+import { button, cardFieldClass as input, labelClass as label } from '../components/ui';
 
-const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const label = 'block text-xs font-medium text-gray-500 mb-1';
-const primary = 'bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50';
+const primary = button();
 
 type What = '' | 'all' | 'date_range' | 'tag' | 'episode' | 'document_ids';
 

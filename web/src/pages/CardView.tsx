@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
+import LinkUnavailable from '../components/LinkUnavailable';
 import { openPart, sharePassCheck } from '../core/share/keys';
 import { DETAIL_LABELS } from '../detailLabels';
 import { CARD_LABELS, cardDirection, normaliseCard, cardIsEmpty, type CardContent } from 'spine-core/emergency';
@@ -92,23 +93,20 @@ export default function CardView({ id }: { id: string }) {
     </section>
   );
 
+  // A card that does not open is said as a link that does not open is: whose it was, what happened and what to do.
+  if (state !== 'loading' && !card) return <LinkUnavailable title={t('This card is not available.')} message={state === 'locked' ? t('Scan the code on the card again, or ask its owner.') : t('Its owner may have turned it off.')} />;
+
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto px-4 py-6">
         <div className="flex justify-end gap-2 mb-4"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
-        {state !== 'loading' && !card && (
-          <div className="bg-white border border-gray-200 rounded-lg p-6 text-center">
-            <p className="text-gray-900 font-medium mb-1">{t('This card is not available.')}</p>
-            <p className="text-sm text-gray-500">{state === 'locked' ? t('Scan the code on the card again, or ask its owner.') : t('Its owner may have turned it off.')}</p>
-          </div>
-        )}
         {state === 'loading' && !card && <p className="text-center text-gray-500">{t('Loading…')}</p>}
         {card && (
           <article className="bg-white border-2 border-red-500 rounded-lg p-5 space-y-4">
             <header>
               <p className="text-xs font-semibold uppercase tracking-wide text-red-600">{t('Emergency card')}</p>
               <h1 className="font-display text-2xl font-normal text-gray-900">{card.name || t('Name not given')}</h1>
-              <p className="text-sm text-gray-600">{[card.born && `${t('Born')} ${/^\d{4}-\d{2}-\d{2}$/.test(card.born) ? format.date(card.born) : card.born}${ageOn(card.born) !== null ? ` (${ageOn(card.born)})` : ''}`, card.blood_type && `${t('Blood type')} ${card.blood_type}`].filter(Boolean).join(' · ')}</p>
+              <p className="text-sm text-gray-600">{[card.born && `${t('Born')} ${format.dateOrAsIs(card.born)}${ageOn(card.born) !== null ? ` (${ageOn(card.born)})` : ''}`, card.blood_type && `${t('Blood type')} ${card.blood_type}`].filter(Boolean).join(' · ')}</p>
               {card.checked_on && <p className="mt-1 text-xs text-gray-500">{t('Checked by its owner on {date}', { date: format.date(card.checked_on) })}</p>}
             </header>
             {cardIsEmpty(card) && <p className="text-gray-500">{t('Nothing is written on this card.')}</p>}

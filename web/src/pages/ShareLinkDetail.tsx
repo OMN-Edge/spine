@@ -15,10 +15,11 @@ import { languageName } from '../i18n/useTranslation';
 import { documentTitle } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { describeScope, DocumentPicker } from './ShareLinks';
+import { button, cardClass } from '../components/ui';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-5 mb-6';
+const box = `${cardClass} p-5 mb-6`;
 const input = 'text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const primary = 'bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50';
+const primary = button();
 
 /**
  * One share link, to look into and to change after it was made: what it allows now, what it shares now, who has read it, who

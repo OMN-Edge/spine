@@ -3,6 +3,7 @@ import { CARD_LABELS, cardDirection, type CardContent } from 'spine-core/emergen
 import { isSupportedLanguage } from 'spine-core/languages';
 import { drawFace, homePdf, shopPdf } from '../card-pdf';
 import { pdfName } from '../page-pdf';
+import { saveBlob } from '../save-blob';
 import { paperFonts } from '../pdf-style';
 import CardQr from './CardQr';
 import { LogoMark } from './Logo';
@@ -187,9 +188,7 @@ export function CardPdfButtons({ name, online }: { name: string; online: boolean
         size: t('Print at 100% (“Actual size”): this line should measure 5 cm.'),
         lost: online ? t('Lost it? Make a new code on the emergency card page: the old one stops working.') : null,
       }, await paperFonts());
-      const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
-      Object.assign(document.createElement('a'), { href, download: pdfName(title) }).click();
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+      saveBlob(pdf, pdfName(title), 'application/pdf');
     } catch { setFailed(true); } finally { setBusy(false); }
   };
   return (

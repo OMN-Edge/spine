@@ -555,9 +555,9 @@ export interface SharedDocument {
   fields: Array<{ id: string; label: string; value: string; group_no: number | null } & SharedPlace>;
   measurements: Array<{
     id: string; name: string; value_text: string; unit: string | null; ref_low: number | null; ref_high: number | null;
-    flag: string | null; taken_on: string | null;
+    flag: Flag | null; taken_on: string | null;
   } & SharedPlace>;
-  doctors: Array<{ id: string; name: string; specialty: string | null; role: string; license_code: string | null }>;
+  doctors: Array<{ id: string; name: string; specialty: string | null; role: DoctorRole; license_code: string | null }>;
   tags: string[];
   /** A confirmed episode it belongs to, all of whose documents the link shares. */
   episode: { title: string; first_date: string | null; last_date: string | null; provider: string | null } | null;

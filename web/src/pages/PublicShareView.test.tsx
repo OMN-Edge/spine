@@ -10,7 +10,9 @@ Object.assign(globalThis, {
   window: { matchMedia: () => ({ matches: false }), location: { search: '' } },
 });
 
-const { default: PublicShareView, FieldRow, matchesSearch, readerFailure, shownFailure } = await import('./PublicShareView');
+const { default: PublicShareView, matchesSearch } = await import('./PublicShareView');
+const { readerFailure, shownFailure } = await import('../components/share-failure');
+const { FieldRow } = await import('../components/FieldRow');
 const { default: ShareOverview } = await import('../components/ShareOverview');
 const { ConnectionsView } = await import('../components/SharedConnections');
 const { tagName } = await import('../titles');

@@ -7,8 +7,9 @@ import { buttonClass, inputClass } from '../components/AuthCard';
 import { DateInput } from '../components/DateInput';
 import { useListTitles, useTerms } from '../useListTitles';
 import { listTitle } from '../titles';
+import { cardClass } from '../components/ui';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-4';
+const box = `${cardClass} p-4`;
 
 /** A reminder's words in the screen's language (`shown`), and the paper's own a tap away where they differ: a paper from abroad, a check-up at home. */
 export function ReminderWords({ text, shown, className }: { text: string; shown: string; className: string }) {
