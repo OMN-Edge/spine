@@ -87,20 +87,27 @@ const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_MAX_TOKENS_PAGE = 32768;
 const DEFAULT_MAX_RETRIES = 2;
 
-function positiveInteger(
-  raw: string | undefined,
-  fallback: number,
-  name: string,
-  problems: string[],
-): number {
+/**
+ * A number setting: the default where it is not set or set empty, the value where it is a number within its bounds (a whole one where `integer`), and otherwise the
+ * default with a problem that says what it needs, so the process refuses to start (P3). One reading for every number, so none takes what another refuses.
+ */
+function envNumber(env: Settings, name: string, fallback: number, problems: string[], rule: { min: number; max?: number; integer?: boolean; needs: string }): number {
+  const raw = env[name];
   if (raw === undefined || raw === '') return fallback;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    problems.push(`${name} is "${raw}"; needs a positive integer`);
+  const fits = (rule.integer ? Number.isInteger(value) : Number.isFinite(value)) && value >= rule.min && (rule.max === undefined || value <= rule.max);
+  if (!fits) {
+    problems.push(`${name} is "${raw}"; needs ${rule.needs}`);
     return fallback;
   }
   return value;
 }
+
+const positiveInteger = (env: Settings, name: string, fallback: number, problems: string[]): number =>
+  envNumber(env, name, fallback, problems, { min: 1, integer: true, needs: 'a positive integer' });
+
+/** A switch that is on unless it is written as off: 0, false, no or off, in any case. */
+const isOff = (value: string | undefined): boolean => /^(0|false|no|off)$/i.test(value ?? '');
 
 export class ConfigError extends Error {
   constructor(problems: string[]) {
@@ -219,7 +226,7 @@ export function readParserConfig(env: Settings, problems: string[]): ParserEnvCo
   if (!(PARSER_MODES as readonly string[]).includes(mode)) {
     problems.push(`SPINE_PARSER is "${mode}"; expected one of ${PARSER_MODES.join(', ')}`);
   }
-  if (mode === 'ocr' && /^(0|false|no|off)$/i.test(env.SPINE_OCR ?? '')) {
+  if (mode === 'ocr' && isOff(env.SPINE_OCR)) {
     problems.push('SPINE_PARSER=ocr with SPINE_OCR=off would read no scanned page; use SPINE_PARSER=text, or turn SPINE_OCR back on');
   }
   // P8 / M-7: sending page images to a model must be asked for twice — once by
@@ -235,16 +242,8 @@ export function readParserConfig(env: Settings, problems: string[]): ParserEnvCo
   // reads at about 93 with no weak words, 3-degree tilt at 87 with 6%, and the cursive
   // fonts at 76-81 with 11-18%. Real handwriting is probably worse, but that is
   // untested, so these are meant to be tuned from the per-page routing log.
-  const number = (name: string, fallback: number, min: number, max: number): number => {
-    const raw = env[name];
-    if (raw === undefined || raw === '') return fallback;
-    const value = Number(raw);
-    if (!Number.isFinite(value) || value < min || value > max) {
-      problems.push(`${name} is "${raw}"; needs a number from ${min} to ${max}`);
-      return fallback;
-    }
-    return value;
-  };
+  const number = (name: string, fallback: number, min: number, max: number): number =>
+    envNumber(env, name, fallback, problems, { min, max, needs: `a number from ${min} to ${max}` });
 
   const ocrLangs = env.SPINE_OCR_LANGS || 'ron+eng';
   if (!/^[a-z_]+(\+[a-z_]+)*$/.test(ocrLangs)) {
@@ -260,7 +259,7 @@ export function readParserConfig(env: Settings, problems: string[]): ParserEnvCo
     concurrency: Math.trunc(number('SPINE_LLM_CONCURRENCY', DEFAULT_CONCURRENCY, 1, 16)),
     groupingCheckFrom: Math.trunc(number('SPINE_GROUPING_CHECK_FROM', 6, 2, 100000)),
     ocrLangs,
-    ocrEnabled: !/^(0|false|no|off)$/i.test(env.SPINE_OCR ?? ''),
+    ocrEnabled: !isOff(env.SPINE_OCR),
   };
 }
 
@@ -280,9 +279,7 @@ export function readEmbeddingConfig(env: Settings, problems: string[]): Embeddin
   const adapter = (env.SPINE_EMBEDDINGS ?? 'none').toLowerCase();
   const chatIsVertex = (env.SPINE_LLM_PROVIDER ?? 'anthropic') === 'vertex';
   const inherit = (own: string | undefined, llm: string | undefined) => (own || (chatIsVertex ? llm : undefined) || undefined);
-  const rawDims = env.SPINE_EMBEDDING_DIMS ?? '768';
-  const dims = Number(rawDims);
-  if (!Number.isInteger(dims) || dims < 128 || dims > 3072) problems.push(`SPINE_EMBEDDING_DIMS is "${rawDims}"; needs an integer 128-3072`);
+  const dims = envNumber(env, 'SPINE_EMBEDDING_DIMS', 768, problems, { min: 128, max: 3072, integer: true, needs: 'an integer 128-3072' });
   const config: EmbeddingEnvConfig = {
     adapter,
     model: env.SPINE_EMBEDDING_MODEL || 'gemini-embedding-2',
@@ -420,37 +417,12 @@ export function readLlmConfig(env: Settings, problems: string[]): LlmEnvConfig {
     region: env.SPINE_LLM_REGION || undefined,
     project: env.SPINE_LLM_PROJECT || undefined,
     maxTokens: {
-      continuation: positiveInteger(
-        env.SPINE_LLM_MAX_TOKENS_CONTINUATION,
-        DEFAULT_MAX_TOKENS_CONTINUATION,
-        'SPINE_LLM_MAX_TOKENS_CONTINUATION',
-        problems,
-      ),
-      extraction: positiveInteger(
-        env.SPINE_LLM_MAX_TOKENS_EXTRACTION,
-        DEFAULT_MAX_TOKENS_EXTRACTION,
-        'SPINE_LLM_MAX_TOKENS_EXTRACTION',
-        problems,
-      ),
-      page: positiveInteger(
-        env.SPINE_LLM_MAX_TOKENS_PAGE,
-        DEFAULT_MAX_TOKENS_PAGE,
-        'SPINE_LLM_MAX_TOKENS_PAGE',
-        problems,
-      ),
+      continuation: positiveInteger(env, 'SPINE_LLM_MAX_TOKENS_CONTINUATION', DEFAULT_MAX_TOKENS_CONTINUATION, problems),
+      extraction: positiveInteger(env, 'SPINE_LLM_MAX_TOKENS_EXTRACTION', DEFAULT_MAX_TOKENS_EXTRACTION, problems),
+      page: positiveInteger(env, 'SPINE_LLM_MAX_TOKENS_PAGE', DEFAULT_MAX_TOKENS_PAGE, problems),
     },
-    maxRetries: positiveInteger(
-      env.SPINE_LLM_MAX_RETRIES,
-      DEFAULT_MAX_RETRIES,
-      'SPINE_LLM_MAX_RETRIES',
-      problems,
-    ),
-    contextChars: positiveInteger(
-      env.SPINE_LLM_CONTEXT_CHARS,
-      DEFAULT_CONTEXT_CHARS,
-      'SPINE_LLM_CONTEXT_CHARS',
-      problems,
-    ),
+    maxRetries: positiveInteger(env, 'SPINE_LLM_MAX_RETRIES', DEFAULT_MAX_RETRIES, problems),
+    contextChars: positiveInteger(env, 'SPINE_LLM_CONTEXT_CHARS', DEFAULT_CONTEXT_CHARS, problems),
   };
   if (llm.contextChars < 10_000) problems.push('SPINE_LLM_CONTEXT_CHARS is below 10,000, which is too small for a page of text');
 
@@ -489,7 +461,7 @@ export function llmExtractionCap(env: Settings = settings()): number {
  * provider (SECURITY.md P8), so an operator who does not want that turns it off. On by default.
  */
 export function translationEnabled(env: Settings = settings()): boolean {
-  return !/^(0|false|no|off)$/i.test(env.SPINE_TRANSLATION ?? '');
+  return !isOff(env.SPINE_TRANSLATION);
 }
 
 /**
@@ -498,7 +470,7 @@ export function translationEnabled(env: Settings = settings()): boolean {
  * P8, M-16), so an operator who does not want that turns it off. Links the owner adds by hand still work. On by default.
  */
 export function linkingEnabled(env: Settings = settings()): boolean {
-  return !/^(0|false|no|off)$/i.test(env.SPINE_LINKING ?? '');
+  return !isOff(env.SPINE_LINKING);
 }
 
 /**
@@ -507,6 +479,6 @@ export function linkingEnabled(env: Settings = settings()): boolean {
  * does not want that turns it off. On by default.
  */
 export function chatEnabled(env: Settings = settings()): boolean {
-  return !/^(0|false|no|off)$/i.test(env.SPINE_CHAT ?? '');
+  return !isOff(env.SPINE_CHAT);
 }
 
