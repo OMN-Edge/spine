@@ -21,6 +21,31 @@ export interface WindowLimit {
 /** The most keys one limiter holds; an attacker with a great many source addresses cannot make the map grow past it. */
 const MAX_KEYS = 100_000;
 
+/**
+ * Fixed windows in the process, one per key, each with what it counts (`T`): the request limiter's count, the share-read budget's bytes, whether a
+ * card's owner was mailed. The map is in the order the windows began (a key is added when its window starts and removed when it ends), so the first
+ * key that has not ended stops the walk: a request pays for the windows that ended, not for every key there is (SECURITY.md S-53). Never more than
+ * `maxKeys`: past it the oldest windows end early.
+ */
+export class FixedWindows<T extends object> {
+  private readonly windows = new Map<string, T & { start: number }>();
+  constructor(private readonly fresh: () => T, private readonly maxKeys = MAX_KEYS) {}
+
+  /** The key's window as of `now`: the one running, or a new one, which is kept only once `keep` is called with it. */
+  current(key: string, now: number, windowMs: number): T & { start: number } {
+    for (const [k, w] of this.windows) {
+      if (now - w.start < windowMs) break;
+      this.windows.delete(k);
+    }
+    while (this.windows.size >= this.maxKeys) this.windows.delete(this.windows.keys().next().value as string);
+    return this.windows.get(key) ?? { ...this.fresh(), start: now };
+  }
+
+  keep(key: string, window: T & { start: number }): void {
+    this.windows.set(key, window);
+  }
+}
+
 export function windowLimiter(
   limit: WindowLimit,
   keyOf: (req: FastifyRequest) => string | null,
@@ -28,7 +53,7 @@ export function windowLimiter(
   /** What the limiter is called where the count is shared: the same on every instance and different for every limiter (a name taken twice would make two limits one). */
   name: string,
 ) {
-  const windows = new Map<string, { start: number; count: number }>();
+  const windows = new FixedWindows(() => ({ count: 0 }));
   const shared = limitsWhere() === 'store';
 
   return async function enforce(req: FastifyRequest, reply: FastifyReply) {
@@ -45,18 +70,9 @@ export function windowLimiter(
       }
       return;
     }
-    // The map is in the order the windows began (a key is added when its window starts and removed when it ends), so the first key that has
-    // not expired ends the walk: a request pays for the keys that ended, not for every key there is (SECURITY.md S-53).
-    for (const [k, w] of windows) {
-      if (now - w.start < limit.windowMs) break;
-      windows.delete(k);
-    }
-    // And never more keys than a small host should hold: past the ceiling the oldest windows end early.
-    while (windows.size >= MAX_KEYS) windows.delete(windows.keys().next().value as string);
-
-    const current = windows.get(key) ?? { start: now, count: 0 };
+    const current = windows.current(key, now, limit.windowMs);
     current.count += 1;
-    windows.set(key, current);
+    windows.keep(key, current);
 
     if (current.count > limit.max) {
       req.log.warn({ ip: req.ip, ...limit, limiter: name }, 'rate limit exceeded');

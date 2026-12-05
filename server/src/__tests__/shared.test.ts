@@ -177,6 +177,21 @@ describe('sealed shares on the server', () => {
     expect(Date.parse((await getAccountsStore().shared.get(share))!.expiresAt)).toBeLessThan(Date.now() + 25 * 3_600_000);
   });
 
+  it('mails a card’s owner of the first opening in a quarter of an hour, not of every one', async () => {
+    const sent: MailMessage[] = [];
+    resetMailer({ enabled: true, async send(m) { sent.push(m); } });
+    try {
+      const card = id();
+      expect((await publish(card, randomBytes(10), owner, { 'x-spine-kind': 'card' })).statusCode).toBe(201);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      for (let i = 0; i < 3; i++) expect((await post(`/api/shared/${card}/opened`, { check: 'c'.repeat(43) })).statusCode).toBe(204);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      expect((await post(`/api/shared/${card}/opened`, { check: 'c'.repeat(43) })).statusCode).toBe(204);
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+    } finally { vi.useRealTimers(); resetMailer(null); }
+  });
+
   it('counts a link past its end among the live ones again when it is sent again or given a new end (S-84)', async () => {
     const userId = (await getAccountsStore().users.findByEmail('other@spine.test'))!.id;
     process.env.SPINE_SHARE_MAX_LIVE = '1';

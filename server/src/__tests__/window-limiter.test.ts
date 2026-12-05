@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { windowLimiter } from '../rate-limit.js';
+import { FixedWindows, windowLimiter } from '../rate-limit.js';
 
 /** SECURITY.md S-53: the limiter that keys on an address or a user dropped expired keys by walking the whole map on every request. */
 const req = (key: string) => ({ key, ip: '10.0.0.1', log: { warn: () => undefined } }) as unknown as FastifyRequest & { key: string };
@@ -21,6 +21,17 @@ describe('the per-key window limiter', () => {
     const r = reply();
     await enforce(req('a'), r);
     expect(r.code).toBe(0);
+  });
+
+  it('keeps windows that are running, drops those that ended, and holds no more than its most', () => {
+    const windows = new FixedWindows(() => ({ n: 0 }), 2);
+    const hit = (key: string, at: number) => { const w = windows.current(key, at, 1000); w.n += 1; windows.keep(key, w); return w.n; };
+    expect([hit('a', 0), hit('a', 10), hit('b', 20)]).toEqual([1, 2, 1]);
+    // A third key past the most of two ends the oldest window early.
+    expect(hit('c', 30)).toBe(1);
+    expect(hit('a', 40)).toBe(1);
+    // A window that ended is a new one.
+    expect(hit('c', 1031)).toBe(1);
   });
 
   it('names itself in the line it logs on a refusal, as the limiter counted in the database does', async () => {

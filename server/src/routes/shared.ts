@@ -31,7 +31,7 @@ import { getMailer, sendQuietly } from '../mail/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { issueToken } from '../relay/token.js';
 import { relaySettings, relayEnv } from './relay.js';
-import { windowLimiter } from '../rate-limit.js';
+import { FixedWindows, windowLimiter } from '../rate-limit.js';
 import { chargeLink, linksRefuse } from '../plans/links.js';
 import { logFailure } from '../failure.js';
 import { utcDay } from '../plans/window.js';
@@ -79,7 +79,8 @@ const CARD_MAX_BYTES = 64 * 1024;
 const CARD_REVIEW_MS = 365 * 24 * 60 * 60 * 1000;
 /** An owner is told of a card being opened at most this often, however often it is. */
 const CARD_MAIL_EVERY_MS = 15 * 60 * 1000;
-const cardMailed = new Map<string, number>();
+/** When each card's owner was last mailed of an opening, in the process: bounded and pruned as any window is (`rate-limit.ts`). */
+const cardMailed = new FixedWindows(() => ({ mailed: false }));
 
 export const SHARE_PASS_MS = 2 * 60 * 1000;
 
@@ -512,9 +513,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', utcDay(new Date())).catch(logFailure('counting a link opened'));
     if (bundle.kind === 'card' && typeof doc !== 'string') {
       // Every opening is logged (above); the owner is mailed the first in a while, so a card shown ten times at a desk is one mail.
-      const last = cardMailed.get(bundle.id) ?? 0;
-      if (getMailer().enabled && Date.now() - last > CARD_MAIL_EVERY_MS) {
-        cardMailed.set(bundle.id, Date.now());
+      const last = cardMailed.current(bundle.id, Date.now(), CARD_MAIL_EVERY_MS);
+      if (getMailer().enabled && !last.mailed) {
+        cardMailed.keep(bundle.id, { ...last, mailed: true });
         const owner = await getAccountsStore().users.findById(bundle.userId);
         if (owner) void sendQuietly(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null)), 'the mail of a card being opened', { account: owner.id });
       }
