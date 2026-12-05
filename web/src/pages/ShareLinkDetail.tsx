@@ -15,7 +15,7 @@ import { languageName } from '../i18n/useTranslation';
 import { documentTitle } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { describeScope, DocumentPicker } from './ShareLinks';
-import { button, cardClass } from '../components/ui';
+import { button, cardClass, Loading } from '../components/ui';
 import LinkOptions from '../components/LinkOptions';
 
 const box = `${cardClass} p-5 mb-6`;
@@ -59,7 +59,7 @@ export default function ShareLinkDetail() {
   useOnDataChanged(() => { void load(); });
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
-  if (!data || !id) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
+  if (!data || !id) return <Loading />;
   const { link, documents, access, requests, events } = data;
   const expired = new Date(link.expires_at) < new Date();
   const active = !link.revoked && !expired;
@@ -188,7 +188,7 @@ export default function ShareLinkDetail() {
         </div>
         {!data.scope_ok && <p className="text-sm text-red-600 mb-2">{t('This link cannot be read, so it shares nothing.')}</p>}
         {picking ? (
-          all === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
+          all === null ? <Loading /> : (
             <>
               <DocumentPicker docs={all} chosen={chosen} onChange={setChosen} />
               <div className="mt-3 flex gap-2">

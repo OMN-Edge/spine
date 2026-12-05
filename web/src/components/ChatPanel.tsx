@@ -23,6 +23,7 @@ import { supportContext, useSupport } from './support/useSupport';
 import { allowRecordsAccess, stopRecordsAccess } from './support/stop-access';
 import { RecordsCards, SupportRow, SupportThread, WriteToPerson } from './support/SupportViews';
 import { sealForAnswerer } from '../crypto/support';
+import { Loading } from './ui';
 
 /** What the app itself says over a card, where the model said nothing (core's `chat/agent.ts`): shown in the person's language. */
 const APP_SAID = [msg('I prepared this for you to confirm.'), msg('I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.')];
@@ -215,7 +216,7 @@ export default function ChatPanel() {
             </ul>
           )}
           {conversations === null ? (
-            <p className="px-2 py-3 text-sm text-gray-500">{t('Loading…')}</p>
+            <Loading className="px-2 py-3 text-sm text-gray-500" />
           ) : conversations.length === 0 && !(support.requests ?? []).some(r => r.row.state === 'closed') ? (
             (support.requests ?? []).length === 0 && <p className="px-2 py-3 text-sm text-gray-500">{t('No conversations yet.')}</p>
           ) : (
@@ -293,7 +294,7 @@ export default function ChatPanel() {
                 })}
               />
             </SupportThread>
-          ) : <p className="px-4 py-4 text-sm text-gray-500">{t('Loading…')}</p>;
+          ) : <Loading className="px-4 py-4 text-sm text-gray-500" />;
         })()
       ) : (
         <div data-chat-scroll className="overscroll-contain flex-1 space-y-4 overflow-y-auto px-4 py-4">

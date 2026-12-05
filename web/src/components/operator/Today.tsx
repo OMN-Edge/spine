@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { useIssueWords, type JobId } from '../AdminChecklist';
 import VertebraMark from '../VertebraMark';
+import { Loading } from '../ui';
 
 export interface TodayData { checklist: AdminChecklist | null; support: { waiting: number; answered: number; oldest_waiting_at: string | null } | null; numbers: AdminDashboard | null }
 
@@ -86,7 +87,7 @@ export default function Today({ jobs, data }: { jobs: StaffJobs; data: TodayData
         <h1 className="text-xl font-semibold text-gray-900">{t('Today')}</h1>
         <span className="text-sm text-gray-600">{format.date(new Date())}</span>
       </div>
-      {!data && <p className="mt-6 text-sm text-gray-500">{t('Loading…')}</p>}
+      {!data && <Loading className="mt-6 text-sm text-gray-500" />}
       {data && shown.map(job => (
         <section key={job} className="mt-8" aria-labelledby={`today-${job}`}>
           <h2 id={`today-${job}`} className="text-base font-semibold text-gray-900">{JOB_NAMES[job]}</h2>

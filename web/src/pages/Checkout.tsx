@@ -8,6 +8,7 @@ import { useFormat } from '../format';
 import { useProfiles } from '../profiles';
 import BillingDetailsForm from '../components/BillingDetailsForm';
 import { Notice } from '../components/AuthCard';
+import { Loading } from '../components/ui';
 
 /**
  * Spine's checkout: everything before the card, which is typed on the payment provider's page and never reaches Spine. What is bought (a plan and period, or the page top-up), the
@@ -146,7 +147,7 @@ export default function Checkout() {
             ) : (
               <>
                 <div className="flex items-baseline justify-between gap-3"><h2 className="font-medium text-gray-900">{t('Billing details')}</h2><button type="button" onClick={() => setEditing(true)} className="text-sm text-brand-600 hover:underline">{t('Change')}</button></div>
-                {details ? <HeldDetails d={details} /> : <p className="mt-2 text-sm text-gray-500">{t('Loading…')}</p>}
+                {details ? <HeldDetails d={details} /> : <Loading className="mt-2 text-sm text-gray-500" />}
               </>
             )}
           </section>

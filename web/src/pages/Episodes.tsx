@@ -8,7 +8,7 @@ import { Combobox } from '../components/Combobox';
 import { useEpisodeName } from '../components/episode';
 import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
-import { cardClass } from '../components/ui';
+import { cardClass, Loading } from '../components/ui';
 
 const box = `${cardClass} p-4`;
 
@@ -61,7 +61,7 @@ export default function Episodes() {
     setLooking(false);
   };
 
-  if (!episodes) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!episodes) return <Loading />;
   const proposed = episodes.filter(e => e.state === 'proposed');
   const confirmed = episodes.filter(e => e.state === 'confirmed');
 

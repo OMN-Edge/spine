@@ -14,6 +14,7 @@ import { AccountFacts, useAccountLines } from './AccountPage';
 import { buttonClass } from '../AuthCard';
 import { DeskCard, offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
 import type { UnlockedKeys } from '../../crypto/keys';
+import { Loading } from '../ui';
 
 /**
  * Support › Requests, the desk (DESIGN-10 section 2): who waits, the whole conversation with one person from its first day with the reply written at its
@@ -51,7 +52,7 @@ export default function Desk({ jobs, email }: { jobs: StaffJobs; email: string |
   useEffect(() => { void loadKey(); }, [loadKey]);
 
   if (failed) return <p className="text-sm text-red-700">{t('Could not load the requests.')}</p>;
-  if (!view) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
+  if (!view) return <Loading />;
   if (!unlocked) return <DeskCard title={t('Open the requests')}><PasswordPrompt unlock={unlock} text={t('What people write to support is encrypted. Type your password to read it on this device.')} /></DeskCard>;
   if (!view.current) return <NoKeyYet canMake={view.can_make} unlocked={unlocked} onMade={() => void loadKey()} />;
   if (!pairs) return <p className="text-sm text-gray-500">{t('Opening…')}</p>;

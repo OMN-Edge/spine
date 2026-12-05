@@ -3,6 +3,7 @@ import { api } from '../api';
 import LegalText from '../components/LegalText';
 import { PublicPage, usePublicOptions } from '../components/PublicPage';
 import { screensIn, useI18n } from '../i18n';
+import { Loading } from '../components/ui';
 
 /**
  * The privacy notice, the terms, the intended purpose and the refund policy: public, read before there is an account. They are written in
@@ -21,7 +22,7 @@ export default function LegalPage({ doc }: { doc: 'privacy' | 'terms' | 'purpose
     <PublicPage options={options}>
       <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
         <div className="max-w-2xl">
-          {text === null && !failed && <p className="text-sm text-ink/60">{t('Loading…')}</p>}
+          {text === null && !failed && <Loading className="text-sm text-ink/60" />}
           {failed && <p className="text-sm text-red-600">{t('This text could not be loaded.')}</p>}
           {text !== null && <EnglishOnly />}
           {text !== null && <LegalText markdown={text} />}

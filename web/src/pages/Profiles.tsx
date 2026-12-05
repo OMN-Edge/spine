@@ -18,6 +18,7 @@ import { pendingInvite, forgetInvite, rememberJoined, recentlyJoined } from '../
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { Loading } from '../components/ui';
 
 /**
  * The people whose records this account keeps (FR-PRF-01): a child, a parent, oneself, and those someone else lets it open. Each has records,
@@ -181,7 +182,7 @@ export default function Profiles() {
     } finally { setBusy(false); }
   };
 
-  if (!people) return <p className="text-gray-500">{t('Loading…')}</p>;
+  if (!people) return <Loading className="text-gray-500" />;
   const room = plan?.enabled ? plan.profiles : null;
   const current = people.profiles.find(p => p.id === people.current);
   const grantsOf = (id: string) => (access?.owned ?? []).filter(g => g.profile_id === id && g.state !== 'revoked');
@@ -206,7 +207,7 @@ export default function Profiles() {
       {pending && (
         <section id="invitations" className="bg-white border border-brand-200 rounded-lg p-5 mb-6">
           <h2 className="font-medium text-gray-900 mb-2">{t('Pending invitation')}</h2>
-          {invitation === null && <p className="text-sm text-gray-500">{t('Loading…')}</p>}
+          {invitation === null && <Loading />}
           {invitation === 'invalid' && (
             <>
               <p className="text-sm text-gray-700">{t('This invitation cannot be used: it was already used or cancelled, or it has expired. Ask for a new one.')}</p>

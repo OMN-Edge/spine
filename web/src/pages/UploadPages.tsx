@@ -19,6 +19,7 @@ import DeviceImg from '../components/DeviceImg';
 import { placeOn, useDragScroll } from '../drag-scroll';
 import { RegroupPreview, RegroupToolbar, SortButton, useRegroup } from '../components/AutoRegroup';
 import { useRegroupPending } from '../components/useRegroupPending';
+import { Loading } from '../components/ui';
 
 /**
  * One upload's pages, grouped into the documents they were read as, for fixing the
@@ -345,7 +346,7 @@ export default function UploadPages() {
   };
 
   if (error) return <p className="text-red-500 text-sm">{error}</p>;
-  if (!layout) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!layout) return <Loading />;
   // How many pages reading this uses of what is left (U-10): in the bar when more than is left, under "What this means" otherwise.
   const estimate = readingEstimate(billing, layout.pages.filter(p => !p.hidden).length);
 

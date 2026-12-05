@@ -10,6 +10,7 @@ import { DETAIL_LABELS } from '../detailLabels';
 import { CARD_LABELS, cardDirection, normaliseCard, cardIsEmpty, type CardContent } from 'spine-core/emergency';
 import { isSupportedLanguage } from 'spine-core/languages';
 import { languageName } from '../i18n/useTranslation';
+import { Loading } from '../components/ui';
 
 const keyName = (id: string) => `spine-card-key:${id}`;
 
@@ -92,7 +93,7 @@ export default function CardView({ id }: { id: string }) {
     <div className="min-h-screen bg-gray-50">
       <div className="max-w-md mx-auto px-4 py-6">
         <div className="flex justify-end gap-2 mb-4"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
-        {state === 'loading' && !card && <p className="text-center text-gray-500">{t('Loading…')}</p>}
+        {state === 'loading' && !card && <Loading className="text-center text-gray-500" />}
         {card && (
           <CardBody card={card} />
         )}

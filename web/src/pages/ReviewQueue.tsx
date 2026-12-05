@@ -8,6 +8,7 @@ import ListTranslationNote from '../components/ListTranslationNote';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useScreen } from '../components/ChatProvider';
+import { Loading } from '../components/ui';
 
 /** How many documents of an upload the queue lists before "Show the other …". */
 const LISTED = 5;
@@ -31,7 +32,7 @@ export default function ReviewQueue() {
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (loading) return <Loading />;
   const groups = groupForReview(docs, uploads);
   // With many groups only the newest is open: the rest are one line each until opened.
   const folded = groups.length > 3;

@@ -18,7 +18,7 @@ import { useListTitles, useTerms } from '../useListTitles';
 import { DocumentPicker } from './ShareLinks';
 import { useChat } from '../components/ChatProvider';
 import LinkOptions, { type LinkChoices } from '../components/LinkOptions';
-import { button, cardFieldClass as input, labelClass as label } from '../components/ui';
+import { button, cardFieldClass as input, labelClass as label, Loading } from '../components/ui';
 
 const primary = button();
 
@@ -199,7 +199,7 @@ export default function NewShareLink() {
           )}
           {choice('document_ids', t('Documents I pick'))}
           {what === 'document_ids' && (
-            <div className="pb-3">{docs === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : <DocumentPicker docs={docs} chosen={ids} onChange={setIds} />}</div>
+            <div className="pb-3">{docs === null ? <Loading /> : <DocumentPicker docs={docs} chosen={ids} onChange={setIds} />}</div>
           )}
         </div>
 

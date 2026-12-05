@@ -9,7 +9,7 @@ import { useI18n } from '../i18n';
 import { useAuth } from '../auth';
 import { useFormat } from '../format';
 import { Combobox } from '../components/Combobox';
-import { compactFieldClass as input, labelClass as label } from '../components/ui';
+import { compactFieldClass as input, labelClass as label, Loading } from '../components/ui';
 
 
 export default function DoctorPage() {
@@ -48,7 +48,7 @@ export default function DoctorPage() {
   }, [id, load]);
 
   if (missing) return <p className="text-red-500 text-sm">{t('Doctor not found')}</p>;
-  if (!doctor) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!doctor) return <Loading />;
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true); setError(''); setMessage('');

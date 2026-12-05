@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useTerms } from '../useListTitles';
 import GuideTip from '../components/GuideTip';
+import { Loading } from '../components/ui';
 
 const DISMISSED = 'spine.doctors-not-the-same';
 const pairKey = (a: string, b: string) => [a, b].sort().join('|');
@@ -83,7 +84,7 @@ export default function Doctors() {
     <div>
       <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Doctors')}</h1>
       <p className="text-sm text-gray-500 mb-4">{t('Everyone your documents name. The list grows as documents are read.')}</p>
-      {doctors === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
+      {doctors === null ? <Loading />
         : doctors.length === 0 ? (
           <div className="text-center py-16 text-gray-500"><p className="text-lg mb-2">{t('No doctors yet')}</p><p className="text-sm">{t('They are added as documents are read.')}</p><Link to="/upload" className="inline-block mt-4 text-sm text-brand-700 underline">{t('Add a document')}</Link></div>
         ) : (

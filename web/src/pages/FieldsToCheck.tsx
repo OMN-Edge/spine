@@ -6,6 +6,7 @@ import { queueOf, type QueueItem } from '../fields-to-check';
 import { fieldName, documentTitle } from '../titles';
 import { useI18n } from '../i18n';
 import { inputClass } from '../components/AuthCard';
+import { Loading } from '../components/ui';
 
 /** Documents looked through for flagged values at once; the rest come when these are done. */
 const LOOK_AT = 60;
@@ -47,7 +48,7 @@ export default function FieldsToCheck() {
   const skip = () => setQueue(q => (q && q.length > 1 ? [...q.slice(1), q[0]!] : q));
 
   if (error && !queue) return <p className="text-sm text-red-700">{error}</p>;
-  if (!queue) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!queue) return <Loading />;
   const done = total - queue.length;
   return (
     <div className="max-w-3xl">

@@ -9,6 +9,7 @@ import { Combobox } from '../components/Combobox';
 import { useScreen } from '../components/ChatProvider';
 import GuideTip from '../components/GuideTip';
 import { useLoad } from '../components/useLoad';
+import { Loading } from '../components/ui';
 
 /** For a test written two ways by two labs: count this one as another, and remember it for later documents. */
 function MergeTest({ canonical, others, label }: { canonical: string; others: TrendName[]; label: (name: string) => string }) {
@@ -89,7 +90,7 @@ function Series({ canonical, others, listed }: { canonical: string; others: Tren
   const titles = useListTitles(useMemo(() => [...new Set((series?.points ?? []).map(p => p.document_id))], [series]));
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
-  if (!series) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
+  if (!series) return <Loading />;
   return <SeriesBody documentTitle={(id, title) => { const shown = titles.titleOf({ id, title }); return shown && listTitle(shown, lang); }} series={listed ? { ...series, name: listed.name } : series} documentHref={id => `/documents/${id}`} after={<><Joined canonical={canonical} joined={series.joined ?? []} label={names.test} onSeparated={loaded.reload} /><MergeTest canonical={canonical} others={others} label={names.test} /></>} label={names.test} />;
 }
 
@@ -121,7 +122,7 @@ export default function Trends() {
         <>
           <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-1">{t('Trends')}</h1>
           <p className="text-sm text-gray-500 mb-4">{t('Lab values and vitals from your documents, over time.')}</p>
-          {names === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
+          {names === null ? <Loading />
             : names.length === 0 ? (
               <div className="text-center py-16 text-gray-500">
                 <p className="text-lg mb-2">{t('No measurements yet')}</p>

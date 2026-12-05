@@ -18,6 +18,7 @@ import { namesListed, useListTitles, useTerms } from '../useListTitles';
 import KindFilter from '../components/KindFilter';
 import { narrow, type Kind } from '../document-kinds';
 import { useLoad } from '../components/useLoad';
+import { Loading } from '../components/ui';
 
 /** How many cards the timeline draws at first, and each time the end of them is reached. */
 const PAGE = 40;
@@ -145,7 +146,7 @@ export default function Timeline() {
       )}
 
       {loading ? (
-        <p className="text-gray-500 text-sm">{t('Loading…')}</p>
+        <Loading />
       ) : all.length === 0 ? (
         <div className="text-center py-16 text-gray-500">
           <p className="text-lg mb-2">{reading > 0 || waiting > 0 ? t('No documents here yet') : t('No documents yet')}</p>
