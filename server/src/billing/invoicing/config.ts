@@ -1,5 +1,5 @@
 import { ConfigError } from 'spine-core/config.js';
-import type { BillingConfig } from '../config.js';
+import { loadBillingConfig, type BillingConfig } from '../config.js';
 import { serverKey } from '../../config.js';
 import { exemptMention } from 'spine-anaf/index.js';
 import type { ZeroVat } from 'spine-anaf/index.js';
@@ -90,6 +90,16 @@ export function readInvoicingConfig(env: NodeJS.ProcessEnv, billing: BillingConf
   if ((env.SPINE_INVOICING_SERIES ?? '').trim()) problems.push('SPINE_INVOICING_SERIES is Spine\'s own series; with SPINE_INVOICING_PROVIDER=billyou the service numbers the invoices (BILLYOU_SERIES_ID)');
   const billyou = { apiKey: need('BILLYOU_API_KEY'), seriesId: need('BILLYOU_SERIES_ID'), zeroVat: { taxCategory: 'O' as const } };
   return { enabled: true, issuer, vatPercent: 0, efactura, mail, billyou, ...wording };
+}
+
+/**
+ * The payment settings and the invoicing settings together, as every reader asks for them (the PDF route, the queue, the admin pages). Read each
+ * time: it is cheap, what is costly to make from them (an issuer, the link to ANAF) is kept by `queue.ts` while they are the same, and a test
+ * changes the environment. Throws as each reader does.
+ */
+export function invoicingSettings(env: NodeJS.ProcessEnv = process.env): { billing: BillingConfig; invoicing: InvoicingConfig } {
+  const billing = loadBillingConfig(env);
+  return { billing, invoicing: loadInvoicingConfig(billing, env) };
 }
 
 /** The settings on their own, for the webhook and the hourly job (read each time: cheap, and a test changes the environment). */

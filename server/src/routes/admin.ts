@@ -28,7 +28,7 @@ import { adminCatalogRoutes } from './admin-catalog.js';
 import { adminAiRoutes } from './admin-ai.js';
 import { adminCodesRoutes } from './admin-codes.js';
 import { changeSeller, sellerOf } from '../billing/invoicing/seller.js';
-import { loadInvoicingConfig } from '../billing/invoicing/config.js';
+import { invoicingSettings, type InvoicingConfig } from '../billing/invoicing/config.js';
 import { buildJournal, periodBounds } from '../billing/invoicing/journal.js';
 import { changeVat, vatChosen, vatOf } from '../billing/invoicing/vat.js';
 import { invoiceBrand } from '../billing/invoicing/brand.js';
@@ -49,6 +49,11 @@ export interface AdminRouteOptions {
   /** Whether a job needs two-step sign-in (D17): always in a deployment; a test of something else may leave it out. */
   secondStep?: boolean;
 }
+
+/** The invoicing settings as the admin pages read them: settings that cannot be read are invoicing off here (the checklist says why). */
+const invoicingNow = (): InvoicingConfig => { try { return invoicingSettings().invoicing; } catch { return { enabled: false }; } };
+/** Who numbers the invoices, or null where nobody does. */
+const invoicingIssuer = (): 'spine' | 'billyou' | null => { const config = invoicingNow(); return config.enabled ? config.issuer : null; };
 
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions = {}) {
   const admins = opts.admins ?? (() => adminEmails());
@@ -254,9 +259,9 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
 
   // Who the invoices are made out by (`billing/invoicing/seller.ts`): read by the marketing role too, changed by an administrator. It is what Spine's own PDF of an invoice a service issued shows.
   app.get('/api/admin/seller', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
-    let issuer: string | null = null;
-    let series: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; series = config.enabled && config.issuer === 'spine' ? config.direct.series : null; } catch { issuer = null; }
+    const config = invoicingNow();
+    const issuer = config.enabled ? config.issuer : null;
+    const series = config.enabled && config.issuer === 'spine' ? config.direct.series : null;
     return reply.header('Cache-Control', 'no-store').send({ seller: await sellerOf(getAccountsStore()), issuer, series, can_edit: await canChange(req, 'billing') });
   });
   app.put<{ Body: unknown }>('/api/admin/seller', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
@@ -269,8 +274,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   // The month's invoices and credit notes in one document for the accountant (`billing/invoicing/journal.ts`): a CSV a spreadsheet opens, or a PDF to print and sign. Billing's, who may
   // look being the accountant: it lists every buyer of the month by name. Nothing is kept of it; it is drawn from the documents each time.
   app.get<{ Querystring: { period?: string; format?: string } }>('/api/admin/invoices/export', { preHandler: [requireAuth, door('billing')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
-    let config;
-    try { config = loadInvoicingConfig(loadBillingConfig()); } catch { config = { enabled: false as const }; }
+    const config = invoicingNow();
     if (!config.enabled) return reply.status(404).send({ error: 'the operator does not issue invoices here' });
     const period = req.query.period ?? '';
     const format = req.query.format ?? 'csv';
@@ -288,14 +292,12 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   // Whether the company is registered for VAT, from which day, and whether it has joined the One Stop Shop (`billing/invoicing/vat.ts`): what decides the VAT on each invoice Spine's own e-Factura link makes.
   // Read by the marketing role too, changed by an administrator who has typed the password lately.
   app.get('/api/admin/vat', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
-    let issuer: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
+    const issuer = invoicingIssuer();
     const seller = await sellerOf(getAccountsStore());
     return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), chosen: await vatChosen(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: await canChange(req, 'billing') });
   });
   app.put<{ Body: unknown }>('/api/admin/vat', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
-    let issuer: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
+    const issuer = invoicingIssuer();
     const problem = await changeVat(getAccountsStore(), req.body, new Date().toISOString(), { oss: issuer === 'spine' });
     if (problem) return reply.status(400).send({ error: problem });
     forgetChecks('turnover');
