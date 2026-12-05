@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { limiter, mapLimit } from '../concurrency.js';
+import { limiter, mapLimit, perUserDebounce } from '../concurrency.js';
+import { fuseByRank, LINK_WEIGHTS, relatednessScore, RELATED_WEIGHTS } from '../similarity/scoring.js';
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -87,5 +88,65 @@ describe('limiter', () => {
       run(async () => 'next'),
     ]);
     expect(results.map(r => r.status)).toEqual(['rejected', 'fulfilled']);
+  });
+});
+
+describe('perUserDebounce', () => {
+  it('is idle again, and settles, after a timer that fires once its run has already taken what was asked', async () => {
+    // Asked again during a run, which takes it before that ask's timer fires: the timer then finds nothing waiting. Its run ended before
+    // it was recorded, so it stayed recorded: busy for ever, and a settle that spun on it at full CPU (the real-model linking flow hung).
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const work = perUserDebounce<string>(async (_user, items) => { if (items.includes('a')) await gate; }, 0, () => undefined);
+    work.schedule('u', ['a']);
+    await sleep(5); // its run has started, and waits at the gate
+    work.schedule('u', ['b'], 30);
+    release(); // the run takes 'b' as soon as 'a' is done, before its timer
+    await sleep(60); // the timer has fired, with nothing waiting
+    expect(work.isRunning('u')).toBe(false);
+    const settled = await Promise.race([work.settle('u').then(() => 'settled'), sleep(200).then(() => 'stuck')]);
+    expect(settled).toBe('settled');
+  });
+
+  it('runs once for many asks, with every item once, and one run of a person at a time', async () => {
+    const runs: string[][] = [];
+    let active = 0; let peak = 0;
+    const work = perUserDebounce<string>(async (_user, items) => { active++; peak = Math.max(peak, active); runs.push(items); await sleep(10); active--; }, 5, () => undefined);
+    work.schedule('u', ['a', 'b']);
+    work.schedule('u', ['b', 'c']);
+    expect(work.isRunning('u')).toBe(true);
+    await sleep(12); // the first run is under way
+    work.schedule('u', ['d'], 0);
+    await work.settle('u');
+    expect(runs).toEqual([['a', 'b', 'c'], ['d']]);
+    expect(peak).toBe(1);
+    expect(work.isRunning('u')).toBe(false);
+  });
+
+  it('gives a failed run to its handler, and the next ask runs again', async () => {
+    const failed: unknown[] = [];
+    let n = 0;
+    const work = perUserDebounce(async () => { n++; if (n === 1) throw new Error('boom'); }, 60_000, err => failed.push(err));
+    work.schedule('u');
+    await work.settle('u');
+    work.schedule('u');
+    await work.settle('u');
+    expect(n).toBe(2);
+    expect(failed).toHaveLength(1);
+  });
+});
+
+describe('scoring', () => {
+  it('fuses ranked lists by reciprocal rank, an id two lists find above one only one finds', () => {
+    const fused = fuseByRank([['a', 'b'], ['b', 'c']]);
+    expect([...fused.keys()]).toEqual(['a', 'b', 'c']);
+    expect(fused.get('b')).toBe(1 / 61 + 1 / 60);
+    expect(fused.get('a')).toBe(1 / 60);
+  });
+
+  it('weighs a shared tag as each caller did: 0.3 for related documents, 0.2 for links, and a provider only for related documents', () => {
+    const s = { document_id: 'x', shared_tests: ['a', 'b', 'c', 'd'], shared_doctors: ['d'], shared_tags: ['t'], same_provider: true };
+    expect(relatednessScore(s, RELATED_WEIGHTS)).toBe(3 + 0.8 + 0.3 + 0.3);
+    expect(relatednessScore(s, LINK_WEIGHTS)).toBe(3 + 0.8 + 0.2);
   });
 });

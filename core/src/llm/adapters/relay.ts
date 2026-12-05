@@ -84,9 +84,10 @@ export function readsHeader(reads: CallMeta['reads']): string | null {
 export async function postToRelay(endpoint: string, path: string, body: unknown, signal?: AbortSignal, meta: CallMeta = {}): Promise<Response> {
   const token = await hooks.tokenProvider?.();
   if (!token) throw new LlmConfigError('this device has no pass for the model service');
+  const reads = readsHeader(meta.reads);
   const res = await (hooks.fetchImpl ?? fetch)(`https://${endpoint}${path}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(readsHeader(meta.reads) ? { 'x-spine-reads': readsHeader(meta.reads)! } : {}), ...(meta.receipt ? { 'x-spine-salt': meta.receipt.salt } : {}) },
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(reads ? { 'x-spine-reads': reads } : {}), ...(meta.receipt ? { 'x-spine-salt': meta.receipt.salt } : {}) },
     body: JSON.stringify(body),
     signal,
   }).catch((err: unknown) => {
@@ -188,7 +189,7 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
   if (!endpoint) throw new LlmConfigError('SPINE_LLM_PROVIDER=relay requires SPINE_LLM_ENDPOINT: the relay\'s host');
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
-    if (isProseTask(task.name)) { clients[task.name] = new RelayAgent({ endpoint, model: config.model, task: task.name }) as unknown as TaskClients['agent']; continue; }
+    if (isProseTask(task.name)) { clients[task.name] = new RelayAgent({ endpoint, model: config.model, task: task.name }); continue; }
     // The relay's adapter bound the schema and the token cap; the answer comes back parsed. A call that needs less than the cap says so (`max_tokens`).
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
       const maxTokens = options?.configurable?.maxTokens;

@@ -14,11 +14,11 @@ import { pairKey } from './index.js';
 export async function joinSameTests(userId: string): Promise<Array<{ name: string; values: number }>> {
   const store = getStore();
   const tests = await store.measurements.names(userId);
-  const docs = await store.documents.listFor(userId, { limit: 100_000, offset: 0, includeUnconfirmed: true });
+  // Which tests are printed on one paper together, asked once of the store (it read every document's values on every upload).
   const together = new Map<string, Set<string>>();
-  for (const d of docs) {
-    const here = new Set((await store.measurements.listForDocument(userId, d.id)).map(m => m.canonical));
-    for (const c of here) together.set(c, new Set([...(together.get(c) ?? []), ...here]));
+  for (const [a, b] of await store.measurements.testsTogether(userId)) {
+    together.set(a, (together.get(a) ?? new Set()).add(b));
+    together.set(b, (together.get(b) ?? new Set()).add(a));
   }
   const different = await store.matchDecisions.list(userId, 'test');
   const groups = new Map<string, typeof tests>();
@@ -26,16 +26,19 @@ export async function joinSameTests(userId: string): Promise<Array<{ name: strin
     const key = `${t.name.trim().toLowerCase()}|${unitKey(t.unit) ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
-  const joined: Array<{ name: string; values: number }> = [];
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const [target, ...rest] = [...group].sort((a, b) => b.count - a.count || a.canonical.localeCompare(b.canonical));
-    for (const other of rest) {
-      if (together.get(target!.canonical)?.has(other.canonical) || different.has(pairKey(target!.canonical, other.canonical))) continue;
-      if ((await store.measurements.mergeTests(userId, other.canonical, target!.canonical)) !== 'ok') continue;
-      together.set(target!.canonical, new Set([...(together.get(target!.canonical) ?? []), ...(together.get(other.canonical) ?? [])]));
-      joined.push({ name: target!.name, values: other.count });
+  // Every join of this upload's, or none: a merge that fails half-way leaves no test half joined.
+  return store.transaction(async tx => {
+    const joined: Array<{ name: string; values: number }> = [];
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const [target, ...rest] = [...group].sort((a, b) => b.count - a.count || a.canonical.localeCompare(b.canonical));
+      for (const other of rest) {
+        if (together.get(target!.canonical)?.has(other.canonical) || different.has(pairKey(target!.canonical, other.canonical))) continue;
+        if ((await tx.measurements.mergeTests(userId, other.canonical, target!.canonical)) !== 'ok') continue;
+        together.set(target!.canonical, new Set([...(together.get(target!.canonical) ?? []), ...(together.get(other.canonical) ?? [])]));
+        joined.push({ name: target!.name, values: other.count });
+      }
     }
-  }
-  return joined;
+    return joined;
+  });
 }

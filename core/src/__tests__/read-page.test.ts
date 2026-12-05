@@ -42,7 +42,7 @@ function llmReturning(answer: unknown) {
     return answer;
   });
   const clients: TaskClients = {
-    continuation: client('continuation'), extraction: client('extraction'), page: client('page'), pageThinking: client('pageThinking'), stamps: client('stamps'), translation: client('translation'), titles: client('titles'), linking: client('linking'), grouping: client('grouping'), summary: client('summary'), chat: client('chat'), agent: client('agent'), help: client('help'), desk: client('desk'),
+    continuation: client('continuation'), extraction: client('extraction'), page: client('page'), pageThinking: client('pageThinking'), stamps: client('stamps'), translation: client('translation'), titles: client('titles'), linking: client('linking'), grouping: client('grouping'), summary: client('summary'), chat: client('chat'), agent: client('agent') as never, help: client('help') as never, desk: client('desk') as never,
   };
   return { llm: buildChatLlm(clients, config), received, tasksUsed };
 }

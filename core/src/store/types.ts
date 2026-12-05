@@ -730,6 +730,8 @@ export interface MeasurementRepository {
   joinedInto(userId: string, canonical: string): Promise<Array<{ canonical: string; name: string; count: number }>>;
   /** Takes a join back: the values that came from `part` are filed under it again, and later documents that use it are no longer filed here. */
   separate(userId: string, canonical: string, part: string): Promise<number>;
+  /** The pairs of tests (canonical names) that have values on one and the same document that is not set aside, each pair once. */
+  testsTogether(userId: string): Promise<Array<[string, string]>>;
   /** Every test this user has a value for on a page that is shown, named by the name most of its values carry. */
   names(userId: string): Promise<MeasurementName[]>;
   /** Every value of one test on a page that is shown, oldest first. */

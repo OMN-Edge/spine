@@ -97,6 +97,14 @@ describe('joining by itself what is shown as one test', () => {
     await shown(user, b, 'Tirotropină (TSH)', 'thyrotropin', 'μUI/mL', '2025-06-01');
     // Systolic and diastolic: one shown name, one unit, always on the same paper.
     for (const d of [a, b, c]) { await shown(user, d, 'TA', 'blood pressure systolic', 'mmHg', '2025-01-01'); await shown(user, d, 'TA', 'blood pressure diastolic', 'mmHg', '2025-01-01'); }
+    // What the store says is printed together: each pair once, in name order, and only pairs that share a paper.
+    expect((await getStore().measurements.testsTogether(user)).map(p => p.join(' + ')).sort()).toEqual([
+      'blood pressure diastolic + blood pressure systolic',
+      'blood pressure diastolic + thyroid stimulating hormone',
+      'blood pressure diastolic + thyrotropin',
+      'blood pressure systolic + thyroid stimulating hormone',
+      'blood pressure systolic + thyrotropin',
+    ]);
     const joined = await joinSameTests(user);
     expect(joined).toEqual([{ name: 'Tirotropină (TSH)', values: 1 }]);
     const after = (await getStore().measurements.names(user)).map(n => n.canonical).sort();

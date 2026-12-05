@@ -1,5 +1,7 @@
 import { getStore } from '../store/index.js';
 import { searchByMeaning } from '../similarity/index.js';
+import { fuseByRank } from '../similarity/scoring.js';
+import { wordsOf } from '../search-query.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import type { Document } from '../types.js';
@@ -29,11 +31,10 @@ const FILLER = new Set((
 const KEYWORDS = 8;
 const PER_KEYWORD = 20;
 const PER_KEYWORD_SHARED = 500;
-const K = 60;
 const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export function keywordsOf(question: string): string[] {
-  const words = question.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = wordsOf(question);
   const seen = new Set<string>();
   const out: string[] = [];
   for (const word of words) {
@@ -54,22 +55,23 @@ export function keywordsOf(question: string): string[] {
  */
 export async function documentsForQuestion(userId: string, question: string, k: number, allowed?: Set<string>): Promise<Document[]> {
   const store = getStore();
-  const fused = new Map<string, { score: number; doc?: Document }>();
-  const take = (id: string) => { let e = fused.get(id); if (!e) { e = { score: 0 }; fused.set(id, e); } return e; };
+  const found = new Map<string, Document>();
+  const lists: string[][] = [];
 
   for (const keyword of keywordsOf(question)) {
-    const found = (await store.documents.listFor(userId, { q: keyword, limit: allowed ? PER_KEYWORD_SHARED : PER_KEYWORD, offset: 0 })).filter(d => !allowed || allowed.has(d.id));
-    found.forEach((doc, rank) => { const e = take(doc.id); e.score += 1 / (K + rank); e.doc = doc; });
+    const hits = (await store.documents.listFor(userId, { q: keyword, limit: allowed ? PER_KEYWORD_SHARED : PER_KEYWORD, offset: 0 })).filter(d => !allowed || allowed.has(d.id));
+    for (const doc of hits) found.set(doc.id, doc);
+    lists.push(hits.map(doc => doc.id));
   }
   const meaning = await searchByMeaning(userId, question, 40).catch(err => {
     logger.warn('search by meaning failed', { error: describeError(err) });
     return [];
   });
-  meaning.filter(s => !allowed || allowed.has(s.id)).forEach((s, rank) => { take(s.id).score += 1 / (K + rank); });
+  lists.push(meaning.filter(s => !allowed || allowed.has(s.id)).map(s => s.id));
 
   const out: Document[] = [];
-  for (const [id, e] of [...fused.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, k)) {
-    const doc = e.doc ?? await store.documents.findFor(userId, id);
+  for (const [id] of [...fuseByRank(lists)].sort((a, b) => b[1] - a[1]).slice(0, k)) {
+    const doc = found.get(id) ?? await store.documents.findFor(userId, id);
     if (doc) out.push(doc);
   }
   return out;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Runnable } from '@langchain/core/runnables';
 import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import {
   continuationSchema,
   extractionSchema,
@@ -30,8 +31,9 @@ export type LlmTask = (typeof LLM_TASKS)[number];
  * The tasks whose client is the chat model itself, answering in prose with the tools a graph binds to it (`chat/agent.ts`): the agent, the help-only
  * assistant and the desk's. Every adapter and the relay treat these alike; every other task is bound to its schema.
  */
-export const PROSE_TASKS: readonly LlmTask[] = ['agent', 'help', 'desk'];
-export const isProseTask = (task: string): boolean => (PROSE_TASKS as readonly string[]).includes(task);
+export const PROSE_TASKS = ['agent', 'help', 'desk'] as const satisfies readonly LlmTask[];
+export type ProseTask = (typeof PROSE_TASKS)[number];
+export const isProseTask = (task: string): task is ProseTask => (PROSE_TASKS as readonly string[]).includes(task);
 
 export interface TaskSpec {
   name: LlmTask;
@@ -62,7 +64,13 @@ export type TaskSpecs = Record<LlmTask, TaskSpec>;
  * using the library as intended; what must stay out of this layer is
  * `ChatAnthropic`, `ChatVertexAI` and anything else provider-specific.
  */
-export type TaskClients = Record<LlmTask, Runnable<BaseLanguageModelInput, unknown>>;
+export type TaskClients = { [K in LlmTask]: K extends ProseTask ? ProseClient : Runnable<BaseLanguageModelInput, unknown> };
+
+/**
+ * A prose task's client: the chat model itself, which a graph binds tools to. `forWork` is the relay's, a model whose calls carry the id of the
+ * one question or piece of work they are for, so the plan counts them as one.
+ */
+export type ProseClient = BaseChatModel & { forWork?: (id: string) => BaseChatModel };
 
 /** The zod schema each task's response is validated against. */
 export const TASK_SCHEMAS = {

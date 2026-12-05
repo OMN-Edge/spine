@@ -6,6 +6,7 @@ import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { announceRegroupLater } from '../chat/notices.js';
 import { planRegrouping, type RegroupPlan } from './analyze.js';
+import { documentsOfUpload, pagesOf } from '../ingestion/upload-documents.js';
 
 /**
  * The analysis of a mixed upload runs in the background (a model call per group, tens of seconds for a bulk export), as reading
@@ -18,6 +19,8 @@ export interface RegroupJob {
   progress: number;
   started_at: string;
   finished_at?: string;
+  /** Why it failed: the model that could not be asked (a limit, the plan, an outage), or what else stopped it. */
+  error?: string;
 }
 
 const jobs = new Map<string, RegroupJob>();
@@ -30,19 +33,21 @@ export function resetRegroupJobs(): void { jobs.clear(); }
 export async function arrangementOf(userId: string, sourceFileId: string) {
   const store = getStore();
   const pages = await store.pages.listForSourceFile(userId, sourceFileId);
-  const documents = (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0, includeHidden: true, includeUnconfirmed: true }))
-    .sort((a, b) => a.page_start - b.page_start)
-    .map(d => ({ id: d.id, page_ids: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id) }));
+  const documents = (await documentsOfUpload(store, userId, sourceFileId, 'all'))
+    .map(d => ({ id: d.id, page_ids: pagesOf(d, pages).map(p => p.id) }));
   return { pages, documents, arrangement: documents.map(d => d.page_ids.join()).join('|') };
 }
 
-/** Embeddings of page text, in batches, or null when they are off. */
-async function embedPages(texts: string[]): Promise<Float32Array[]> {
-  const embedder = getEmbedder();
-  const out: Float32Array[] = [];
-  for (let i = 0; i < texts.length; i += 16) out.push(...await embedder.embed(texts.slice(i, i + 16), 'document'));
-  return out;
-}
+/** Embeddings of page text (the embedder sends them in batches of its own). */
+const embedPages = (texts: string[]): Promise<Float32Array[]> => getEmbedder().embed(texts, 'document');
+
+/**
+ * The model is shown a share of the context for each page of a group (a fortieth: a group has up to eight pages, and the prompt and the
+ * answer need room), never less than a paragraph or more than a page or so of text.
+ */
+const PAGE_SHARE_OF_CONTEXT = 40;
+const PAGE_CHARS_MIN = 500;
+const PAGE_CHARS_MAX = 1500;
 
 export function startRegroupAnalysis(userId: string, sourceFileId: string, conversationId: string | null = null): RegroupJob {
   const running = jobs.get(sourceFileId);
@@ -62,8 +67,7 @@ export function startRegroupAnalysis(userId: string, sourceFileId: string, conve
         pageTexts => llm.judgeGrouping(pageTexts),
         getEmbedder().enabled ? embedPages : null,
         {
-          // The model is shown a share of the context for each page of a group, never more than a page or so of text.
-          pageChars: Math.max(500, Math.min(1500, Math.floor(llmContextChars() / 40))),
+          pageChars: Math.max(PAGE_CHARS_MIN, Math.min(PAGE_CHARS_MAX, Math.floor(llmContextChars() / PAGE_SHARE_OF_CONTEXT))),
           progress: (done, total) => { job.progress = Math.round((done / Math.max(1, total)) * 100); job.step = `checking groups (${done} of ${total})`; },
         },
       );
@@ -74,7 +78,7 @@ export function startRegroupAnalysis(userId: string, sourceFileId: string, conve
       announceRegroupLater(userId, sourceFileId, conversationId);
     } catch (err) {
       logger.warn('regrouping analysis failed', { sourceFileId, error: describeError(err) });
-      job.status = 'failed'; job.step = 'failed'; job.finished_at = new Date().toISOString();
+      job.status = 'failed'; job.step = 'failed'; job.error = describeError(err); job.finished_at = new Date().toISOString();
     }
   })();
   return job;

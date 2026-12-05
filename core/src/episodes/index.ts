@@ -4,7 +4,8 @@ import type { Document } from '../types.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { linkingEnabled } from '../config.js';
-import { clusterDocuments, type EpisodeLink } from './cluster.js';
+import { clusterDocuments, dayOf, type EpisodeLink } from './cluster.js';
+import { perUserDebounce } from '../concurrency.js';
 
 /**
  * Proposing episodes (FR-ORG-01): which documents may belong together, from the data and from nothing else. No model is asked and no
@@ -16,13 +17,6 @@ import { clusterDocuments, type EpisodeLink } from './cluster.js';
  * the same day; it is used only where no links are looked for at all (`SPINE_LINKING` off), as a first guess with the same limits. A group has two to `MAX_DOCUMENTS` documents.
  */
 const NEAR_DAYS = 14;
-const DAY = 86_400_000;
-
-const dayOf = (date: string | null): number | null => {
-  if (!date) return null;
-  const t = Date.parse(`${date}T00:00:00Z`);
-  return Number.isNaN(t) ? null : Math.floor(t / DAY);
-};
 const providerKey = (p: string | null): string | null => {
   const key = p?.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   return key || null;
@@ -86,15 +80,12 @@ export async function proposeEpisodes(userId: string): Promise<number> {
   return groups.length;
 }
 
-const timers = new Map<string, NodeJS.Timeout>();
+/** Many changes in a row look once, this long after the last (unless the caller says another). */
+const EPISODES_DELAY_MS = 5000;
+const looking = perUserDebounce(userId => proposeEpisodes(userId).then(() => undefined), EPISODES_DELAY_MS,
+  err => logger.warn('could not look for episodes', { error: describeError(err) }));
 
 /** Looks for episodes soon, once, whatever changed in between. Never throws and never blocks the request that changed something. */
-export function scheduleEpisodes(userId: string, delayMs = 5000): void {
-  clearTimeout(timers.get(userId));
-  const timer = setTimeout(() => {
-    timers.delete(userId);
-    proposeEpisodes(userId).catch(err => logger.warn('could not look for episodes', { error: describeError(err) }));
-  }, delayMs);
-  timer.unref?.(); // a browser timer has no unref (this runs on the device too)
-  timers.set(userId, timer);
+export function scheduleEpisodes(userId: string, delayMs = EPISODES_DELAY_MS): void {
+  looking.schedule(userId, [], delayMs);
 }

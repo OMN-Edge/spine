@@ -5,7 +5,7 @@ import { normaliseMeasurements } from './measurements.js';
 import { dayFirst } from './day-first.js';
 import { extractFields, summariseParts } from './extraction.js';
 import { proposeReminders } from '../reminders/index.js';
-import { groundSnippet } from './grounding.js';
+import { snippetBox } from './grounding.js';
 import { AnswerCutError, EXTRACTION_FALLBACK, LlmBlockedError } from '../llm/types.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
@@ -20,6 +20,7 @@ import { scheduleSync } from '../similarity/index.js';
 import { scheduleLinking } from '../linking/index.js';
 import type { ExtractionResult, ReadFailure } from '../types.js';
 import { fieldKey, fieldSlot, measurementKey, measurementSlot } from '../store/reading-keys.js';
+import { pagesOf } from './upload-documents.js';
 
 /**
  * Reading one logical document: its pages' text goes to `extractFields` (text only, the
@@ -192,8 +193,9 @@ export async function readDocument(
   // The person's own tags, so a category is not split into near-duplicates by the model's wording.
   const knownTags = (await store.tags.listFor(userId)).map(t => t.name);
   // What the owner wrote on this document helps a new reading, and is kept through it.
-  const ownerNotes = (await store.documents.findFor(userId, documentId))?.user_notes ?? null;
-  const key = readKey ?? (await store.documents.findFor(userId, documentId))?.source_file_id;
+  const doc = await store.documents.findFor(userId, documentId);
+  const ownerNotes = doc?.user_notes ?? null;
+  const key = readKey ?? doc?.source_file_id;
   const window = llmContextChars();
 
   // Once the model could not be asked (an allowance, an outage), the parts still waiting for a place are not asked: the document waits whole.
@@ -253,18 +255,23 @@ export async function readDocument(
     extraction = { ...extraction, doc_date: asPrinted(extraction.doc_date), measurements: extraction.measurements.map(m => ({ ...m, date: asPrinted(m.date) })) };
   }
 
-  // Where on its page a supporting phrase is, as a box; null when it cannot be pinned down.
+  return { extraction, ...(await groundReading(userId, documentId, pages, extraction)) };
+}
+
+/**
+ * What a reading found, as rows to write: each field and result on the page the model names, with where on it its supporting phrase is.
+ * Grounded before any write, so a caller's transaction holds only store calls.
+ */
+async function groundReading(userId: string, documentId: string, pages: PageSummary[], extraction: ExtractionResult): Promise<Pick<DocumentReading, 'fields' | 'measurements'>> {
+  const store = getStore();
+  // Where on its page a supporting phrase is, as a box; null when it cannot be pinned down. A page's elements are read once for all its fields and results.
+  const contexts = new Map<string, ReturnType<typeof store.pages.findGroundingContext>>();
   const locate = async (pageId: string, snippet: string) => {
-    const context = await store.pages.findGroundingContext(userId, pageId);
-    const box = context
-      ? groundSnippet(snippet, context.elements, context.imageWidth, context.imageHeight)
-      : { bbox_x0: null, bbox_y0: null, bbox_x1: null, bbox_y1: null };
-    return box.bbox_x0 === null || box.bbox_y0 === null || box.bbox_x1 === null || box.bbox_y1 === null
-      ? null
-      : { x0: box.bbox_x0, y0: box.bbox_y0, x1: box.bbox_x1, y1: box.bbox_y1 };
+    if (!contexts.has(pageId)) contexts.set(pageId, store.pages.findGroundingContext(userId, pageId));
+    const context = await contexts.get(pageId)!;
+    return context ? snippetBox(snippet, context.elements, context.imageWidth, context.imageHeight) : null;
   };
 
-  // Grounded before any write, so a caller's transaction holds only store calls.
   const fields = await Promise.all(
     extraction.fields.map(async (field): Promise<NewExtractedField> => {
       const page = pageFor(pages, field.page_number);
@@ -307,7 +314,7 @@ export async function readDocument(
       };
     }),
   );
-  return { extraction, fields, measurements };
+  return { fields, measurements };
 }
 
 /**
@@ -330,7 +337,10 @@ async function shortPagesReadAgain(
   const better = new Map<number, ExtractionResult['measurements']>();
   await Promise.all(short.map(async number => {
     const had = extraction.measurements.filter(m => m.page_number === number).length;
-    const [read] = await readAlone(pages.find(p => p.page_number === number)!).catch(() => []);
+    const [read] = await readAlone(pages.find(p => p.page_number === number)!).catch((err: unknown) => {
+      logger.warn('a page read short could not be asked about again', { documentId, error: describeError(err) });
+      return [];
+    });
     if (read && read !== EXTRACTION_FALLBACK && read.measurements.length > had) {
       better.set(number, read.measurements.map(m => ({ ...m, page_number: number })));
     }
@@ -406,9 +416,7 @@ async function readExisting(userId: string, documentId: string, run: ReadingRun,
   if (!doc) return null;
 
   // Pages the owner set aside are not read: that is what hiding one is for.
-  const pages = (await store.pages.listForSourceFile(userId, doc.source_file_id)).filter(
-    p => p.page_number >= doc.page_start && p.page_number <= doc.page_end && !p.hidden,
-  );
+  const pages = pagesOf(doc, await store.pages.listForSourceFile(userId, doc.source_file_id)).filter(p => !p.hidden);
   if (pages.length === 0) return null;
 
   try {
@@ -552,7 +560,8 @@ export async function readDocumentsOrWait(
 
   const again: Array<{ index: number; id: string; first: Unread }> = [];
   const read = await mapLimit(documentIds, llmConcurrency(), async (id, index) => {
-    const reading = await ask(id);
+    // Once the model could not be asked about one, the rest are not asked either: they wait with it, without a call each that fails the same way.
+    const reading = wait ? null : await ask(id);
     if (reading && 'failed' in reading) {
       again.push({ index, id, first: reading }); // counted when its second try ends
       return false;

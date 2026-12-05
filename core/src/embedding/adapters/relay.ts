@@ -19,8 +19,10 @@ export const createRelayEmbedder: EmbedderFactory = (config: EmbedderConfig) => 
       const out: Float32Array[] = [];
       for (let i = 0; i < texts.length; i += BATCH) {
         const res = await postToRelay(endpoint, '/v1/embed', { texts: texts.slice(i, i + BATCH), kind });
-        const { vectors } = (await res.json()) as { vectors: number[][] };
-        for (const v of vectors) {
+        const answer = (await res.json()) as { vectors?: unknown } | null;
+        // An answer of another shape (a proxy's page, a relay of another version) says so, not "vectors is not iterable".
+        if (!Array.isArray(answer?.vectors)) throw new Error('the embedding service answered without vectors');
+        for (const v of answer.vectors as unknown[]) {
           if (!Array.isArray(v) || v.length !== dims || !v.every(x => typeof x === 'number' && Number.isFinite(x))) throw new Error(`the embedding service returned ${Array.isArray(v) ? v.length : 'no'} values, expected ${dims}`);
           out.push(Float32Array.from(v));
         }

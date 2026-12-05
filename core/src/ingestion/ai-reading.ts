@@ -2,12 +2,14 @@ import { isReadingUpload } from './read-upload.js';
 import { readsByModel } from '../file-kind.js';
 import { getStore } from '../store/index.js';
 import { getModelParser, getParser } from '../parser/index.js';
+import { rawTextOf } from '../parser/types.js';
 import { rereadDocuments } from './document-reading.js';
 import { llmConcurrency } from '../config.js';
 import { mapLimit } from '../concurrency.js';
 import type { Page, UnstructuredElement } from '../types.js';
 import { describeError } from '../failure.js';
 import { logger } from '../logger.js';
+import { documentsOfUpload, holds } from './upload-documents.js';
 
 /**
  * Reading chosen pages of an upload with the model, then re-extracting the documents
@@ -119,7 +121,7 @@ async function run(userId: string, sourceFileId: string, pageIds: string[], job:
       if (!read) throw new Error(`page ${page.page_number} could not be read`);
       // Nothing read where something was before: the earlier reading is better than none.
       if (read.extraction_source === 'unread' && (page.raw_text ?? '').trim()) continue;
-      readings.push({ pageId: page.id, rawText: read.elements.map(e => e.text).join('\n'), elements: read.elements, source: read.extraction_source });
+      readings.push({ pageId: page.id, rawText: rawTextOf(read.elements), elements: read.elements, source: read.extraction_source });
     }
     job.pages_read = readings.length;
     job.progress = 70;
@@ -143,7 +145,7 @@ async function run(userId: string, sourceFileId: string, pageIds: string[], job:
       done += 1;
       job.pages_read = done;
       job.progress = Math.floor((done / pages.length) * 70);
-      return { pageId: page.id, rawText: read.elements.map(e => e.text).join('\n'), elements: read.elements, source: 'multimodal' as const };
+      return { pageId: page.id, rawText: rawTextOf(read.elements), elements: read.elements, source: 'multimodal' as const };
     });
   }
 
@@ -157,8 +159,8 @@ async function run(userId: string, sourceFileId: string, pageIds: string[], job:
 
   // Only the documents that contain a page that was read.
   const numbers = pages.map(p => p.page_number);
-  const documents = (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0 }))
-    .filter(d => numbers.some(n => n >= d.page_start && n <= d.page_end));
+  const documents = (await documentsOfUpload(store, userId, sourceFileId, 'shown', false))
+    .filter(d => numbers.some(n => holds(d, n)));
 
   job.step = documents.length === 1 ? 'extracting the document again' : `extracting ${documents.length} documents again`;
   job.progress = 75;

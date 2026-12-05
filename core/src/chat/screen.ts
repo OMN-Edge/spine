@@ -1,6 +1,7 @@
 import { getStore } from '../store/index.js';
 import type { ChatRecord } from '../llm/types.js';
 import type { Document, MeasurementFlag, SourceFile } from '../types.js';
+import { clip } from './text.js';
 
 /**
  * Where a value stands, as the model is told it: a phrase it puts in the reader's language, not a bare "high" or "low" it would quote in
@@ -121,8 +122,6 @@ export interface ResolvedScreen {
   /** Plain lines about the screen that are not documents (an upload's state, a doctor, the selection). */
   facts: string[];
 }
-
-const clip = (value: string, n: number) => (value.length > n ? `${value.slice(0, n)}…` : value);
 
 export async function resolveScreen(userId: string, screen: ScreenContext | null): Promise<ResolvedScreen | null> {
   if (!screen) return null;

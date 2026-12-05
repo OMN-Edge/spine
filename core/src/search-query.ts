@@ -10,9 +10,14 @@ import { TITLES } from './doctors.js';
  * so "dr. popescu" must find "Popescu". A search for the title by itself is still a search.
  */
 export function ftsQuery(text: string): string | null {
-  const all = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const all = wordsOf(text);
   const isTitle = (word: string) => TITLES.has(word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
   const named = all.filter(word => !isTitle(word));
   const words = named.length ? named : all;
   return words.length ? words.map(word => `"${word}"*`).join(' ') : null;
+}
+
+/** The runs of letters and digits in what was typed, as typed: the words a search or a question is cut into. */
+export function wordsOf(text: string): string[] {
+  return text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
 }

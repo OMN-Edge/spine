@@ -1,6 +1,7 @@
 import { sha256Hex } from '../digest.js';
 import type { Store } from '../store/index.js';
 import type { Document } from '../types.js';
+import { clip, headParts } from '../chat/text.js';
 
 /**
  * What a document is embedded as: a short card of what a person would say about it, not its pages. Titles, type, date,
@@ -21,7 +22,6 @@ const ABOUT = [
   'recommended_tests', 'recommended_medication', 'current_treatment', 'follow_up', 'drug', 'vaccine', 'modality', 'body_part', 'summary',
 ];
 
-const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
 const words = (label: string) => label.replace(/_+/g, ' ');
 
 export async function cardOf(store: Store, userId: string, doc: Document): Promise<string> {
@@ -31,7 +31,7 @@ export async function cardOf(store: Store, userId: string, doc: Document): Promi
     store.doctors.forDocument(userId, doc.id),
   ]);
   const lines: string[] = [];
-  const head = [doc.title, doc.doc_type ? words(doc.doc_type) : null, doc.provider, doc.doc_date].filter(Boolean).join(' · ');
+  const head = headParts(doc);
   if (head) lines.push(head);
   if (doc.ai_summary) lines.push(clip(doc.ai_summary, 700));
   if (doctors.length > 0) lines.push(doctors.slice(0, 6).map(d => [d.name, d.specialty].filter(Boolean).join(', ')).join('; '));
