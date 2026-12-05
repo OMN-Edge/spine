@@ -39,10 +39,19 @@ const unread = (message: string, body: { finish?: string; longest?: unknown }): 
  * still coming is the service not answering, as a failed fetch is.
  */
 async function answerOf<T>(res: Response, signal?: AbortSignal): Promise<T> {
-  const body = (await res.json().catch((err: unknown) => {
-    if (signal?.aborted || err instanceof SyntaxError) throw err;
-    throw new ModelUnreachableError(err);
-  })) as T & { error?: string; code?: string; status?: number; finish?: string; longest?: unknown };
+  // Read as the streamed answers are (`chunksOf`): the relay sends a space every few seconds while it holds such a call, so a minute with nothing is a
+  // connection lost, not a slow model. Waiting on the whole body at once left a call dropped without a reset (a phone's network) waiting for ever,
+  // and the uploads behind it with it.
+  let text = '';
+  const decoder = new TextDecoder();
+  for await (const part of chunksOf(res.body, signal)) text += decoder.decode(part, { stream: true });
+  text += decoder.decode();
+  const body = (() => {
+    try { return JSON.parse(text) as unknown; } catch (err) {
+      if (signal?.aborted || err instanceof SyntaxError) throw err;
+      throw new ModelUnreachableError(err);
+    }
+  })() as T & { error?: string; code?: string; status?: number; finish?: string; longest?: unknown };
   if (body && typeof body.error === 'string' && typeof body.status === 'number') {
     if (body.code === 'blocked') throw new LlmBlockedError(body.error);
     // The model answered, but not in a form that could be read: the same parse failure the device has always handled (asked once more, then degraded), not a service to wait for.
@@ -144,7 +153,8 @@ class RelayAgent extends BaseChatModel<AgentOptions> {
   }
 
   async _generate(messages: BaseMessage[], options: this['ParsedCallOptions']): Promise<ChatResult> {
-    const { message } = await answerOf<{ message: Parameters<typeof mapStoredMessagesToChatMessages>[0][number] }>(await this.request(messages, options, false), options.signal);
+    // The relay answers such a call, or starts its answer, within its keep-alive (`holdOpen`): silence past a minute is a lost connection.
+    const { message } = await answerOf<{ message: Parameters<typeof mapStoredMessagesToChatMessages>[0][number] }>(await heard(this.request(messages, options, false), hooks.silentMs ?? SILENT_MS), options.signal);
     const [ai] = mapStoredMessagesToChatMessages([message]);
     return { generations: [{ text: typeof ai.content === 'string' ? ai.content : '', message: ai }] };
   }
@@ -182,7 +192,7 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
     // The relay's adapter bound the schema and the token cap; the answer comes back parsed. A call that needs less than the cap says so (`max_tokens`).
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
       const maxTokens = options?.configurable?.maxTokens;
-      const res = await postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)), ...(maxTokens ? { max_tokens: Math.max(256, Math.floor(maxTokens)) } : {}) }, options?.signal, options?.configurable);
+      const res = await heard(postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)), ...(maxTokens ? { max_tokens: Math.max(256, Math.floor(maxTokens)) } : {}) }, options?.signal, options?.configurable), hooks.silentMs ?? SILENT_MS);
       const { result, receipt } = await answerOf<{ result: unknown; receipt?: unknown }>(res, options?.signal);
       if (receipt !== undefined) options?.configurable?.receipt?.take(receipt, result);
       return result;

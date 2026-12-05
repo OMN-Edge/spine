@@ -1,6 +1,7 @@
 import { sha256Hex } from '../digest.js';
 import { z } from 'zod';
 import { DOC_TYPES } from '../llm/types.js';
+import { validWhen } from '../ingestion/measurements.js';
 
 /**
  * The manifest in an export (`manifest.json` at the top of the zip). It names the files in the zip and
@@ -22,7 +23,7 @@ export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 
 const text = (max: number) => z.string().max(max);
 /** A date as the app writes it: a day, or only a month. */
-const when = z.string().regex(/^\d{4}-\d{2}(-\d{2})?$/).nullable();
+const when = z.string().refine(v => validWhen(v) !== null, 'a real day (YYYY-MM-DD) or month (YYYY-MM)').nullable();
 const fraction = z.number().min(0).max(1);
 const box = z.object({ x0: fraction, y0: fraction, x1: fraction, y1: fraction });
 const pixelBox = z.object({ x0: z.number(), y0: z.number(), x1: z.number(), y1: z.number() });

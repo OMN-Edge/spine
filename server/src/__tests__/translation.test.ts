@@ -508,6 +508,18 @@ describe('the routes', () => {
     expect(calls).toHaveLength(2);
   });
 
+  it('the share list records no language on a document that had none: a share\'s reader writes nothing, so what it keeps is made as the owner would make it', async () => {
+    const d = await romanian();
+    await getStore().documents.update(OWNER_ID, d.id, { language: null });
+    answer = bundle => ({ ...mark(bundle), source_language: 'ro' });
+    const { id: shareId } = await link('document_ids', [d.id]);
+    await get(`/api/share/${shareId}/documents?lang=en`, null);
+    await settle(async () => ((await get(`/api/share/${shareId}/documents?lang=en`, null)).json() as Array<{ translation_pending: boolean }>)[0].translation_pending === false);
+    // The list asked again once the translation was kept: that is when it used to record the language the model named.
+    expect(((await get(`/api/share/${shareId}/documents?lang=en`, null)).json() as Array<{ translation: { title: string } }>)[0].translation).toMatchObject({ title: 'EN[Buletin de analize]' });
+    expect((await getStore().documents.findFor(OWNER_ID, d.id))!.language).toBeNull();
+  });
+
   it('the share list shows a document that could not be translated in its original, and stops saying it is translating', async () => {
     const d = await romanian();
     const { id: shareId } = await link('document_ids', [d.id]);

@@ -106,6 +106,16 @@ beforeAll(async () => {
   await createTestUser();
 });
 
+describe('pipeline — a failure outside its own handling', () => {
+  it('ends the job as failed when the upload is not there, rather than leaving it processing', async () => {
+    const id = uuidv4();
+    startIngestionJob(id, OWNER_ID);
+    const job = await waitForJob(id);
+    expect(job).toMatchObject({ status: 'error', step: 'failed' });
+    expect(job.error).toContain(id);
+  });
+});
+
 describe('pipeline — single page document', () => {
   it('creates one document from one page', async () => {
     const id = uuidv4();

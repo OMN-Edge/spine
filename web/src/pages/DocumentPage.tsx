@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
 import { useReadingOnly } from '../profiles';
@@ -167,15 +167,21 @@ export default function DocumentPage() {
   // came to check (the Review queue opens it to edit, a link points at a part of what was read). From the medium width up both are side by side.
   const [phoneView, setPhoneView] = useState<PhoneView>(() => (params.get('edit') || params.get('section') ? 'read' : 'paper'));
 
+  // The document the page is on now: an answer for one left since (a link followed to another before it came) is not shown over it.
+  const showing = useRef(id);
+  showing.current = id;
   const load = useCallback(async () => {
     if (!id) return;
     const loaded = await api.documents.get(id);
+    if (showing.current !== id) return;
     setDoc(loaded);
     return loaded;
   }, [id]);
 
   useEffect(() => {
-    // A different document: nothing of the last one (its draft, notice, page, the phone's tab) carries over.
+    // A different document: nothing of the last one (the document itself, its draft, notice, page, the phone's tab) carries over, and the page
+    // says it is loading until this one comes, as on a first visit (it went on showing the last one, and told the assistant it was on screen).
+    setDoc(null); setLoading(true);
     setDraft(null); setNotice(''); setError(''); setSelectedField(null); setCurrentPageIdx(0); setView('scan');
     setPhoneView(params.get('edit') || params.get('section') ? 'read' : 'paper');
     load()
@@ -186,7 +192,7 @@ export default function DocumentPage() {
         const at = loaded.pages?.findIndex(p => p.page_number === Number(params.get('page'))) ?? -1;
         if (at >= 0) setCurrentPageIdx(at);
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (showing.current === id) setLoading(false); });
     // Only the first load of a document decides the starting mode.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);

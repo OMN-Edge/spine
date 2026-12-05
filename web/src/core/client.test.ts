@@ -1,23 +1,29 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { appFetch, device, reader, readingShare, SAVE_STATE_CHANGED, UnsavedChangesError } from './client';
+import { appFetch, device, deviceFetch, reader, readingShare, SAVE_STATE_CHANGED, UnsavedChangesError } from './client';
 
 /** A stand-in for the core's worker: it answers what the page sends, and refuses to lock while it says it has unsaved changes. */
 class FakeWorker {
   static last: FakeWorker;
   static refuseLock = true;
   static failLockWith: { name: string; message: string; code?: string } | null = null;
+  /** A worker whose script could not be loaded: it says so with an error, never with 'loaded'. */
+  static failsToLoad = false;
+  /** Requests for records are answered by the test, as a stream. */
+  static holdRequests = false;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   terminated = false;
   sent: Array<Record<string, unknown>> = [];
   constructor() {
     FakeWorker.last = this;
-    queueMicrotask(() => this.say({ id: 0, trace: 'loaded' }));
+    if (FakeWorker.failsToLoad) queueMicrotask(() => this.onerror?.({ message: 'the script could not be loaded' } as ErrorEvent));
+    else queueMicrotask(() => this.say({ id: 0, trace: 'loaded' }));
   }
   say(data: unknown) { this.onmessage?.({ data } as MessageEvent); }
   postMessage(message: Record<string, unknown>) {
     this.sent.push(message);
     const id = message.id as number;
+    if (message.type === 'request' && FakeWorker.holdRequests) return;
     queueMicrotask(() => {
       if (message.type === 'lock' && FakeWorker.failLockWith) this.say({ id, ok: false, error: FakeWorker.failLockWith });
       else if (message.type === 'lock' && FakeWorker.refuseLock && !message.force) this.say({ id, ok: false, error: { name: 'Error', message: 'some changes are not saved yet', code: 'unsaved' } });
@@ -30,6 +36,8 @@ class FakeWorker {
 beforeEach(() => {
   FakeWorker.refuseLock = true;
   FakeWorker.failLockWith = null;
+  FakeWorker.failsToLoad = false;
+  FakeWorker.holdRequests = false;
   vi.stubGlobal('Worker', FakeWorker);
   vi.stubGlobal('window', new EventTarget());
 });
@@ -62,6 +70,17 @@ describe('locking the device’s core from the page', () => {
     expect(worker.terminated).toBe(true);
   });
 
+  it('refuses what is asked of a worker that never started, and still signs out, rather than waiting for ever', async () => {
+    FakeWorker.failsToLoad = true;
+    await expect(device.unlock(new Uint8Array(32))).rejects.toThrow('the script could not be loaded');
+    const worker = FakeWorker.last;
+    // Asked after the failure was said: before, this waited on a start that would never come.
+    await expect(device.profiles()).rejects.toThrow('the script could not be loaded');
+    await device.lock();
+    expect(worker.terminated).toBe(true);
+    expect(device.isOpen()).toBe(false);
+  });
+
   it('still lets go of a worker that is gone, which has nothing left to save', async () => {
     FakeWorker.failLockWith = { name: 'CoreError', message: 'the core could not start' };
     await device.unlock(new Uint8Array(32));
@@ -69,6 +88,24 @@ describe('locking the device’s core from the page', () => {
     await device.lock();
     expect(worker.terminated).toBe(true);
     expect(device.isOpen()).toBe(false);
+  });
+});
+
+describe('a streamed reply from the core', () => {
+  it('ends in an error where it broke off, not as a whole reply', async () => {
+    await device.unlock(new Uint8Array(32));
+    const worker = FakeWorker.last;
+    FakeWorker.holdRequests = true;
+    const asked = deviceFetch('/api/chat/ask', { method: 'POST', body: '{}' });
+    await new Promise(r => setTimeout(r, 0));
+    const id = worker.sent.at(-1)!.id as number;
+    // A streamed reply comes as its head, then its pieces, then its end.
+    worker.say({ id, ok: true, status: 200, headers: { 'content-type': 'application/x-ndjson' }, stream: true });
+    const res = await asked;
+    const reading = res.text();
+    worker.say({ id, chunk: new TextEncoder().encode('{"type":"step"}\n').buffer });
+    worker.say({ id, end: true, error: 'the model service answered 500' });
+    await expect(reading).rejects.toThrow('the model service answered 500');
   });
 });
 

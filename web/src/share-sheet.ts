@@ -92,7 +92,7 @@ export async function makeShareSheet(input: SheetInput, fonts: PaperFonts): Prom
   y -= 32;
   page.drawLine({ start: { x: M, y }, end: { x: M + width, y }, thickness: 1, color: PAPER.pine });
   y -= 22;
-  write(input.by ? w.titleBy.replace('{name}', input.by) : w.title, 24, display, PAPER.ink, 6);
+  write(input.by ? w.titleBy.replace('{name}', () => input.by!) /* a function: a name with $& in it is written as it is */ : w.title, 24, display, PAPER.ink, 6);
   if (input.note) write(input.note, 12, face, PAPER.muted, 0);
   y -= 22;
 

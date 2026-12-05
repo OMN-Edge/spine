@@ -114,7 +114,8 @@ describe('normalising what a model read off a lab sheet', () => {
   });
   it('checks a day is a real one', () => {
     expect(validDay('2026-02-28')).toBe('2026-02-28');
-    for (const bad of ['2026-02-30x', '2026-13-01', 'x', '', null, undefined]) expect(validDay(bad as string | null)).toBeNull();
+    expect(validDay('2024-02-29')).toBe('2024-02-29');
+    for (const bad of ['2026-02-30x', '2026-02-31', '2025-02-29', '2026-04-31', '2026-13-01', 'x', '', null, undefined]) expect(validDay(bad as string | null)).toBeNull();
   });
 });
 

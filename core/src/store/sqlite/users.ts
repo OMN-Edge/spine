@@ -5,6 +5,44 @@ import type { NewUser, PasskeyRecord, TotpRecord, UserRecord, UserRepository, Us
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
 import { STARTER_TAGS } from '../../tags.js';
 
+/**
+ * The records tables a user's deletion or wipe empties: children before parents, because foreign keys are enforced (the FTS triggers on documents
+ * keep the search index in step). Every table of `REPLICATED` is here (`users.test.ts` holds the two together): one missing failed the delete on a foreign key.
+ */
+export const RECORD_TABLES = [
+  'share_link_keys',
+  'match_decisions',
+  'share_link_events',
+  'share_link_access_log',
+  'share_access_requests',
+  'share_links',
+  'document_tags',
+  'extracted_fields',
+  'measurements',
+  'measurement_aliases',
+  'document_doctors',
+  'document_translations',
+  'term_translations',
+  'document_embeddings',
+  'chat_messages',
+  'chat_conversations',
+  'document_links',
+  'episode_documents',
+  'episodes',
+  'removed_readings',
+  'reminders',
+  'documents',
+  'doctors',
+  'pages',
+  'emergency_scans',
+  'emergency_cards',
+  'regroup_plans',
+  'source_files',
+  'tags',
+  'guide_marks',
+  'vault_files',
+];
+
 export function userRepository(db: Database): UserRepository {
   const insert = db.prepare(`
     INSERT INTO users (id, email, password_hash, created_at, email_verified_at, approved, health_consent_at, health_consent_version, terms_accepted_at, terms_version, language)
@@ -122,38 +160,6 @@ export function userRepository(db: Database): UserRepository {
     if (insertTag && user.starterTags !== false) for (const name of STARTER_TAGS) insertTag.run(starterTagId(user.id, name), user.id, name);
   });
 
-  // Children before parents, because foreign keys are enforced. The FTS triggers
-  // on documents keep the search index in step.
-  const RECORD_TABLES = [
-    'share_link_keys',
-    'match_decisions',
-    'share_link_events',
-    'share_link_access_log',
-    'share_access_requests',
-    'share_links',
-    'document_tags',
-    'extracted_fields',
-    'measurements',
-    'measurement_aliases',
-    'document_doctors',
-    'document_translations',
-    'term_translations',
-    'document_embeddings',
-    'chat_messages',
-    'chat_conversations',
-    'document_links',
-    'episode_documents',
-    'episodes',
-    'removed_readings',
-    'documents',
-    'doctors',
-    'pages',
-    'emergency_scans',
-    'emergency_cards',
-    'regroup_plans',
-    'source_files',
-    'tags',
-  ];
   const emptying = (names: readonly string[]) => names.filter(table => tables.has(table)).map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`));
   const deleteFrom = emptying([...RECORD_TABLES, ...ACCOUNT_TABLES]);
   // Grants and invitations name the account as the owner or as the delegate, not as `user_id`.

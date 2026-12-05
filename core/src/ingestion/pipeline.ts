@@ -55,8 +55,15 @@ export function startIngestionJob(sourceFileId: string, userId: string, options:
   const job = beginJob(sourceFileId);
   if (!job) return;
 
-  // Fire-and-forget; errors are captured in the job record
-  runQueued(() => runPipeline(sourceFileId, userId, job, options)).catch(() => {});
+  // Fire-and-forget: the pipeline records its own failures on the upload; one that escapes it (the upload gone, a claim or a write that failed in its
+  // own handling) is logged and ends the job, so it never stays "processing" with nothing said (S9).
+  runQueued(() => runPipeline(sourceFileId, userId, job, options)).catch(err => {
+    const msg = describeError(err);
+    logger.error('an upload stopped', { sourceFileId, error: msg });
+    job.status = 'error';
+    job.step = 'failed';
+    job.error = msg;
+  });
 }
 
 async function runPipeline(

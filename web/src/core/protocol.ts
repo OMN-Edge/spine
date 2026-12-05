@@ -51,5 +51,6 @@ export type FromWorker =
   | { id: number; ok: true; status?: number; headers?: Record<string, string>; body?: ArrayBuffer; stream?: boolean }
   /** A piece of a streamed reply, in the order written, and its end. */
   | { id: number; chunk: ArrayBuffer }
-  | { id: number; end: true }
+  /** The end of a streamed reply; `error`: it broke off there, which the page's reader is told rather than taking it for a whole reply. */
+  | { id: number; end: true; error?: string }
   | { id: number; ok: false; error: { name: string; message: string; status?: number; code?: string } };

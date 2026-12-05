@@ -324,11 +324,15 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const post = (r: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(r, transfer);
         post({ id: m.id, ok: true, status: res.statusCode, headers: res.headers, stream: true });
         streaming.set(m.id, () => res.close?.());
+        let broke: string | undefined;
         try {
           for await (const chunk of res.stream) { const copy = chunk.slice().buffer as ArrayBuffer; post({ id: m.id, chunk: copy }, [copy]); }
+        } catch (err) {
+          // Said with the end: the page had its answer to the request already, and an error sent as one was dropped, so a reply cut off read as a whole one.
+          broke = (err as { message?: string })?.message ?? String(err);
         } finally {
           streaming.delete(m.id);
-          post({ id: m.id, end: true });
+          post({ id: m.id, end: true, ...(broke === undefined ? {} : { error: broke }) });
         }
         return;
       }

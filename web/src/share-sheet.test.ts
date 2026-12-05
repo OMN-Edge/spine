@@ -84,6 +84,11 @@ describe('the share sheet', () => {
     expect(sheetLanguage(undefined, undefined)).toBe('en');
   });
 
+  it('writes the name as it was typed, even one with a sign that a text replacement reads as an instruction', async () => {
+    const { text } = await textOf(await makeShareSheet(input({ by: "Ana $& O'Exemplu" }), { regular: font, bold }));
+    expect(text).toContain("Ana $& O'Exemplu shared medical records with you");
+  });
+
   it('is written in Italian for an Italian link', async () => {
     const { text } = await textOf(await makeShareSheet(input({ language: 'it', by: 'Ana Exemplu' }), { regular: font, bold }));
     expect(text).toContain('Ana Exemplu ha condiviso documenti medici con Lei');

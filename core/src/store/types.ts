@@ -532,7 +532,7 @@ export interface DocumentRepository {
   /** The headline columns (title, doc_date, provider, doc_type, ai_summary) the owner has set, and `tags` or `doctors` where the owner changed the document's tags or doctors: a new reading leaves them alone. */
   editedColumns(userId: string, id: string): Promise<string[]>;
   setEditedColumns(userId: string, id: string, columns: string[]): Promise<void>;
-  /** Each provider name used on the user's documents, with how many documents. */
+  /** Each provider name used on the user's shown documents, with how many (one set aside is neither listed nor counted, as the timeline's filter counts and S-142 asks of what a model is given). */
   providers(userId: string): Promise<Array<{ name: string; document_count: number }>>;
   /** Every document of the user whose provider is `from` gets `to` (null clears it). How many changed. */
   renameProvider(userId: string, from: string, to: string | null): Promise<number>;

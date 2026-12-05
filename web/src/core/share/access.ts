@@ -28,6 +28,29 @@ function takeKeyFromAddress(): string | null {
   return /^[A-Za-z0-9_-]{43}$/.test(hash) ? hash : null;
 }
 
+/**
+ * Asks at `url` what became of a visitor's request, every few seconds, until it has an answer or `live` says the page has gone (null).
+ * A request that fails (the network gone for a moment, a phone waking) is asked again at the next turn: one such once stopped the waiting
+ * for good, and the visitor stayed on "waiting" after the owner had approved.
+ */
+export async function waitForAnswer(
+  url: string,
+  live: () => boolean,
+  { fetcher = fetch, pause = () => new Promise<void>(r => setTimeout(r, 3000)) }: { fetcher?: typeof fetch; pause?: () => Promise<void> } = {},
+): Promise<{ status: 'gone' | 'unknown' | 'denied' } | { status: 'approved'; wrappedKey: string } | null> {
+  for (;;) {
+    if (!live()) return null;
+    const res = await fetcher(url).catch(() => null);
+    if (res && (res.status === 410 || res.status === 404)) return { status: res.status === 410 ? 'gone' : 'unknown' };
+    if (res?.ok) {
+      const answer = (await res.json().catch(() => null)) as { status: 'pending' | 'approved' | 'denied'; wrapped_key: string | null } | null;
+      if (answer?.status === 'denied') return { status: 'denied' };
+      if (answer?.status === 'approved' && answer.wrapped_key) return { status: 'approved', wrappedKey: answer.wrapped_key };
+    }
+    await pause();
+  }
+}
+
 export function useShareAccess(shareId: string | undefined): { state: ShareAccess; ask: (note: string) => Promise<void>; error: string; code: string } {
   const [state, setState] = useState<ShareAccess>('checking');
   const [error, setError] = useState('');
@@ -57,23 +80,13 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     if (!stored) return;
     const request = JSON.parse(stored) as { rid: string; publicKey: string; privateKey: string };
     void visitorCode(request.publicKey).then(c => { if (live.current) setCode(c); });
-    for (;;) {
-      if (!live.current) return;
-      const res = await fetch(`/api/shared/${encodeURIComponent(id)}/access-request/${encodeURIComponent(request.rid)}`);
-      if (res.status === 410 || res.status === 404) { setState(res.status === 410 ? 'gone' : 'unknown'); return; }
-      if (res.ok) {
-        const answer = (await res.json()) as { status: 'pending' | 'approved' | 'denied'; wrapped_key: string | null };
-        if (answer.status === 'denied') { setState('denied'); return; }
-        if (answer.status === 'approved' && answer.wrapped_key) {
-          const key = await unwrapShareKey(answer.wrapped_key, request);
-          if (!key) { setState('broken'); return; }
-          // The request is kept: when the key changes, this browser finds the new one there, or that it was not given it (SECURITY.md S-92).
-          await open(id, key);
-          return;
-        }
-      }
-      await new Promise(r => setTimeout(r, 3000));
-    }
+    const answer = await waitForAnswer(`/api/shared/${encodeURIComponent(id)}/access-request/${encodeURIComponent(request.rid)}`, () => live.current);
+    if (!answer || !live.current) return;
+    if (answer.status !== 'approved') { setState(answer.status); return; }
+    const key = await unwrapShareKey(answer.wrappedKey, request);
+    if (!key) { if (live.current) setState('broken'); return; }
+    // The request is kept: when the key changes, this browser finds the new one there, or that it was not given it (SECURITY.md S-92).
+    await open(id, key);
   }, [open]);
 
   useEffect(() => {

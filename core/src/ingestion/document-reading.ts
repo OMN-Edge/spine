@@ -543,7 +543,10 @@ export async function readDocumentsOrWait(
   const partsRead = new Map<string, PartsRead>();
   const partsOf = (id: string): PartsRead => partsRead.get(id) ?? partsRead.set(id, new Map()).get(id)!;
   const ask = (id: string) => readExisting(userId, id, { slot, parts: partsOf(id) }, model, fresh).catch((err: unknown) => {
-    wait ??= err;
+    // Only the model being away is a wait (`readExisting` throws nothing else of the model's); any other fault, the store's, is said
+    // here and the document stays unread, to be read at the next start, since a wait the caller cannot take is dropped with nothing said (S9).
+    if (modelWait(err)) wait ??= err;
+    else logger.error('a document could not be read', { documentId: id, error: describeError(err) });
     return null;
   });
 

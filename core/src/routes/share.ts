@@ -235,6 +235,14 @@ async function sharedDocumentIds(userId: string, link: { id: string; scope: stri
   return docs.map(d => d.id);
 }
 
+const LABEL_ERROR = 'label must be text of at most 80 characters';
+/** A link's own name, as the owner gave it when making or editing it: trimmed text of at most 80 characters, none for empty; undefined for anything else. */
+function readLabel(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.length > 80) return undefined;
+  return value.trim() || null;
+}
+
 export async function shareRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
   // A share is sealed and sent by the owner's device. A process with no share host (the server) cannot make, change or revoke one.
@@ -337,6 +345,8 @@ export async function shareRoutes(app: HttpApp) {
     const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody } = req.body ?? {};
     const said = readOverview(overviewBody);
     if ('error' in said) return reply.status(400).send({ error: said.error });
+    const named = readLabel(label);
+    if (named === undefined) return reply.status(400).send({ error: LABEL_ERROR });
 
     if (!scope) return reply.status(400).send({ error: 'scope required' });
     const lifetime = lifetimeMs(req.body ?? {});
@@ -365,7 +375,7 @@ export async function shareRoutes(app: HttpApp) {
 
     await getStore().shareLinks.create(req.userId, {
       id,
-      label: label ?? null,
+      label: named,
       scope: resolved.scope,
       scopeValue: serializeScopeValue(resolved),
       createdAt: now.toISOString(),
@@ -510,8 +520,9 @@ export async function shareRoutes(app: HttpApp) {
 
     const patch: ShareLinkPatch = {};
     if (body.label !== undefined) {
-      if (body.label !== null && (typeof body.label !== 'string' || body.label.length > 80)) return reply.status(400).send({ error: 'label must be text of at most 80 characters' });
-      patch.label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
+      const named = readLabel(body.label);
+      if (named === undefined) return reply.status(400).send({ error: LABEL_ERROR });
+      patch.label = named;
     }
     if (body.overview !== undefined) {
       const said = readOverview(body.overview);

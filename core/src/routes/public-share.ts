@@ -63,7 +63,8 @@ export async function publicShareRoutes(app: HttpApp) {
     const missing: string[] = [];
     const withTranslation = [];
     for (const doc of documents) {
-      const done = await translateDocument(link.userId, doc.id, language, { cachedOnly: true });
+      // A reader records nothing (as the document's own route and the warming): a language written here would make what this page keeps differ from what the owner would ask, and the owner could not take it in (M-56).
+      const done = await translateDocument(link.userId, doc.id, language, { cachedOnly: true, persistLanguage: false });
       if (done === null || done === 'not_found') {
         missing.push(doc.id);
         withTranslation.push({ ...doc, translation: null, translation_pending: true });

@@ -108,9 +108,9 @@ export function documentRepository(db: Database): DocumentRepository {
       AND d.user_id = me.user_id AND d.id <> me.id AND d.provider = me.provider AND ${VISIBLE}
   `);
   const providerCounts = db.prepare(`
-    SELECT provider AS name, COUNT(*) AS document_count FROM documents
-    WHERE user_id = ? AND provider IS NOT NULL AND provider <> ''
-    GROUP BY provider ORDER BY provider COLLATE NOCASE
+    SELECT d.provider AS name, COUNT(*) AS document_count FROM documents d
+    WHERE d.user_id = ? AND d.provider IS NOT NULL AND d.provider <> '' AND ${VISIBLE}
+    GROUP BY d.provider ORDER BY d.provider COLLATE NOCASE
   `);
   // Through UPDATE on `documents`, so the search index follows by its own trigger.
   const renameProviderStmt = db.prepare('UPDATE documents SET provider = ? WHERE user_id = ? AND provider = ?');

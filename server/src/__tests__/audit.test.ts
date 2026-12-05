@@ -76,6 +76,8 @@ describe('a manifest is data we were given', () => {
 
   it.each([
     ['a date that is not a date', { doc_date: '1 March' }],
+    ['a day that does not exist', { doc_date: '2026-02-31' }],
+    ['a month that does not exist', { measurements: [{ ...base().files[0].documents[0].measurements[0], taken_on: '2026-13' }] }],
     ['text where a month or day belongs', { measurements: [{ ...base().files[0].documents[0].measurements[0], taken_on: '<script>' }] }],
     ['too many tags on a document', { tags: Array.from({ length: 51 }, (_, i) => `t${i}`) }],
     ['a box outside the page', { fields: [{ label: 'a', value: 'b', group_no: null, page: 1, source_snippet: null, bbox: { x0: 0, y0: 0, x1: 9, y1: 1 }, confidence: 1 }] }],

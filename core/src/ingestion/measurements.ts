@@ -64,8 +64,9 @@ export function canonicalName(canonical: string | null | undefined, name: string
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A day that exists, as YYYY-MM-DD: `Date.parse` takes 31 February and moves it into March, so the day is read back and compared. */
 export const validDay = (text: string | null | undefined): string | null =>
-  text && ISO_DAY.test(text) && !Number.isNaN(Date.parse(text)) ? text : null;
+  text && ISO_DAY.test(text) && !Number.isNaN(Date.parse(text)) && new Date(`${text}T00:00:00Z`).toISOString().slice(0, 10) === text ? text : null;
 
 /** A month alone ("03.2026" on a report): `YYYY-MM`. Charted at the start of that month. */
 const ISO_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;

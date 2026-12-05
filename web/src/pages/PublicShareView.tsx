@@ -130,6 +130,11 @@ export function readerFailure(err: unknown, t: (s: string) => string): string {
   return t('This link is not available just now. Try again later.');
 }
 
+/** A part of the link that could not be read: the link's end said as the list says it, anything else in the page's own words. */
+export function shownFailure(err: unknown, t: (s: string) => string, otherwise: string): string {
+  return (err as { status?: number } | null)?.status === 410 ? readerFailure(err, t) : otherwise;
+}
+
 /**
  * What a recipient sees: the timeline and the document page of the archive, read-only. The list groups what was
  * shared by year, and opening a document (`?d=<id>`, so Back works) shows its details beside its scans when the owner
@@ -357,8 +362,8 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
   const [showOriginal, setShowOriginal] = useState(false);
   // A detail chosen in the list, shown where it was read on its page: with the scans, as on the owner's document page.
   const [selected, setSelected] = useState<Highlight | null>(null);
-  // On a phone the document is two views, the paper and what was read, as on the owner's own page; it opens on the paper.
-  // A link's reader came for what the papers say, often translated: it opens on what was read, the paper a tab away.
+  // On a phone the document is two views, what was read and the paper, as on the owner's own page. A link's reader came for what the
+  // papers say, often translated: it opens on what was read, the paper a tab away.
   const [phoneView, setPhoneView] = useState<PhoneView>('read');
   const tr = useTranslation(translating ? id : null, (lang: string, part: 'head' | 'full'): Promise<TranslatedDocument> => api.publicShare.translation(shareId, id, lang, part));
 
@@ -367,7 +372,10 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
     setError('');
     setPageIdx(0);
     setSelected(null);
-    api.publicShare.document(shareId, id).then(setData).catch(err => setError(err.message ?? t('Could not open this document.')));
+    // An answer for a document left since is not shown over the next one; a failure is said in the reader's words, never the server's (T-62).
+    let live = true;
+    api.publicShare.document(shareId, id).then(d => { if (live) setData(d); }).catch(err => { if (live) setError(shownFailure(err, t, t('Could not open this document.'))); });
+    return () => { live = false; };
   }, [shareId, id, t]);
 
   // A link from the assistant's answer can point at a part of the page: ?section=results scrolls there and lights it briefly.
@@ -594,7 +602,9 @@ function SharedTrends({ shareId, names, name, translate, titleOf }: { shareId: s
   useEffect(() => {
     setSeries(null);
     setError('');
-    if (name) api.publicShare.trendSeries(shareId, name).then(setSeries).catch(err => setError(err.message ?? t('Could not load')));
+    let live = true;
+    if (name) api.publicShare.trendSeries(shareId, name).then(s => { if (live) setSeries(s); }).catch(err => { if (live) setError(shownFailure(err, t, t('Could not load'))); });
+    return () => { live = false; };
   }, [shareId, name, t]);
 
   if (!name) return <TestList names={names} hrefFor={canonical => `?view=trends&name=${encodeURIComponent(canonical)}`} label={words.test} showOriginal />;
