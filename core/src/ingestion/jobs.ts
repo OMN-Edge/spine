@@ -1,4 +1,5 @@
 import type { JobStatus } from '../types.js';
+import { limiter } from '../concurrency.js';
 
 /**
  * Progress of the work on an upload, by upload id: reading it (`pipeline.ts`) or restoring it from an export
@@ -17,19 +18,8 @@ export function getJobStatus(sourceFileId: string): JobStatus | null {
  * where two at once were enough, on a phone, for the tab to be ended and every file started over at the next load.
  */
 const CONCURRENT_JOBS = 1;
-let running = 0;
-const waiting: Array<() => void> = [];
 
-export async function runQueued<T>(work: () => Promise<T>): Promise<T> {
-  if (running >= CONCURRENT_JOBS) await new Promise<void>(resolve => waiting.push(resolve));
-  running += 1;
-  try {
-    return await work();
-  } finally {
-    running -= 1;
-    waiting.shift()?.();
-  }
-}
+export const runQueued = limiter(CONCURRENT_JOBS);
 
 /** A new job, running. Null if one already is: the caller must not start a second. */
 export function beginJob(sourceFileId: string): JobStatus | null {

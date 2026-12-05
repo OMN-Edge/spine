@@ -1,3 +1,5 @@
+import { dot } from '../similarity/scoring.js';
+
 /**
  * What can be told about a page from its text alone, with no model: its words (weighted by how few pages share them), the
  * reference numbers and dates printed on it, and a "page 2 of 4" marker if it has one. From these `similarityMatrix` says how likely
@@ -7,6 +9,23 @@
  * similarities fall so they can be tuned, and the model validates every group before anything is proposed.
  */
 export interface PageInput { id: string; page_number: number; raw_text: string | null }
+
+/** Words alone run low between two pages of one document (a table and a signature page share little): their cosine is scaled up by this. */
+const WORDS_SCALE = 1.6;
+/** With embeddings, the words count this much and the meaning the rest. */
+const WORDS_SHARE = 0.45;
+const MEANING_SHARE = 0.55;
+/** A reference number counts only when at most this many pages carry it; more is a letterhead. */
+const REF_PAGES_MAX = 4;
+/** One shared reference number adds this, each more a little, up to the cap. */
+const REF_FIRST = 0.25;
+const REF_EACH_MORE = 0.05;
+const REF_MAX = 0.35;
+/** A date printed on both pages. */
+const SHARED_DATE = 0.08;
+/** Page markers: of different totals (two documents, probably), or of one total and different numbers (pages of one). */
+const MARKER_CLASH = 0.15;
+const MARKER_FIT = 0.2;
 
 export interface PageFeatures {
   id: string;
@@ -78,12 +97,6 @@ export function featuresOf(page: PageInput): PageFeatures {
   return { id: page.id, number: page.page_number, text, terms: termsIn(text), refs: refsIn(text), dates: datesIn(text), marker: markerIn(text) };
 }
 
-/** Cosine of two unit vectors (or any vectors of one length). */
-export function dot(a: Float32Array, b: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
-}
 
 export interface SimilarityOptions {
   /** One unit vector per page, in the same order, when embeddings are on. */
@@ -118,18 +131,18 @@ export function similarityMatrix(features: PageFeatures[], options: SimilarityOp
       for (const [t, x] of small.v) { const y = large.v.get(t); if (y) cos += x * y; }
       cos /= vectors[i].norm * vectors[j].norm;
       // Words alone run low between two pages of one document (a table and a signature page share little); scale them up.
-      let s = Math.min(1, cos * 1.6);
-      if (options.embeddings) s = 0.45 * s + 0.55 * Math.max(0, dot(options.embeddings[i], options.embeddings[j]));
+      let s = Math.min(1, cos * WORDS_SCALE);
+      if (options.embeddings) s = WORDS_SHARE * s + MEANING_SHARE * Math.max(0, dot(options.embeddings[i], options.embeddings[j]));
 
       const a = features[i]; const b = features[j];
       // A reference number carried by only a few pages ties them together; one on every page is a letterhead.
-      const sharedRefs = [...a.refs].filter(r => b.refs.has(r) && (refPages.get(r) ?? 0) <= 4).length;
-      if (sharedRefs > 0) s += Math.min(0.35, 0.25 + 0.05 * (sharedRefs - 1));
-      if ([...a.dates].some(d => b.dates.has(d))) s += 0.08;
+      const sharedRefs = [...a.refs].filter(r => b.refs.has(r) && (refPages.get(r) ?? 0) <= REF_PAGES_MAX).length;
+      if (sharedRefs > 0) s += Math.min(REF_MAX, REF_FIRST + REF_EACH_MORE * (sharedRefs - 1));
+      if ([...a.dates].some(d => b.dates.has(d))) s += SHARED_DATE;
       if (a.marker && b.marker) {
-        if (a.marker.total !== b.marker.total) s -= 0.15;
+        if (a.marker.total !== b.marker.total) s -= MARKER_CLASH;
         else if (a.marker.index === b.marker.index) s = -1; // the same page number of the same document twice: two documents
-        else s += 0.2;
+        else s += MARKER_FIT;
       }
       sim[i][j] = sim[j][i] = Math.max(-1, Math.min(1, s));
     }

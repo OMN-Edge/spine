@@ -6,12 +6,16 @@ import { describeError } from '../failure.js';
 import { cardOf } from '../similarity/card.js';
 import { reduceLinks } from './reduce.js';
 import { scheduleEpisodes } from '../episodes/index.js';
+import { dayOf } from '../episodes/cluster.js';
+import { perUserDebounce } from '../concurrency.js';
+import { LINK_WEIGHTS, meaningPoints, relatednessScore } from '../similarity/scoring.js';
+import { ownerNotesLine } from '../chat/text.js';
 import { buildWhy, parseWhy, serializeWhy, type LinkWhy } from './why.js';
-import { similarTo, similarityEnabled } from '../similarity/index.js';
+import { similarTo, similarityEnabled, type Scored } from '../similarity/index.js';
 import { copiesOf, isLaterCopy } from './copies.js';
 import type { Store } from '../store/index.js';
 import type { Document, DocType } from '../types.js';
-import type { LinkKind } from '../store/types.js';
+import type { LinkKind, RelatedSignal } from '../store/types.js';
 import type { LinkJudgement, LinkRelation } from '../llm/types.js';
 
 /**
@@ -25,40 +29,50 @@ import type { LinkJudgement, LinkRelation } from '../llm/types.js';
  */
 const MAX_CANDIDATES = 6;
 const MAX_TEMPORAL = 3;
-const NOTES_MAX = 600;
 const WINDOW_DAYS = 730;
 const NEAR_DAYS = 90;
 const MANY = 1_000_000;
-const DAY = 86_400_000;
 
 /** Documents that ask for or follow up things, and the ones that answer them. */
 const ASKS: ReadonlySet<DocType> = new Set(['consultation_note', 'prescription', 'discharge_note']);
 const ANSWERS: ReadonlySet<DocType> = new Set(['lab_result', 'imaging']);
 
-const dayOf = (date: string | null): number | null => {
-  if (!date) return null;
-  const t = Date.parse(`${date}T00:00:00Z`);
-  return Number.isNaN(t) ? null : Math.floor(t / DAY);
-};
-
 interface Candidate { doc: Document; score: number }
 
-/** Who in the archive might be linked to this document, best first. Pure reading; no model. */
-export async function candidatesFor(store: Store, userId: string, target: Document, visible: Document[]): Promise<Document[]> {
-  const others = new Map(visible.filter(d => d.id !== target.id).map(d => [d.id, d]));
-  const [signals, similar, dismissed] = await Promise.all([
+/** How many of the documents closest in meaning are scored as candidates, and how many are looked at for copies and for why. */
+const SIMILAR_CANDIDATES = 10;
+const SIMILAR_LOOKED_AT = 20;
+
+/** What is read once about a target and used by each step: what the data shares with each document, and the documents closest in meaning, best first. */
+interface Evidence { signals: RelatedSignal[]; similar: Scored[] }
+
+/** Reads the evidence about a target. A search by meaning that fails leaves the data's signals. */
+async function evidenceFor(store: Store, userId: string, target: Document): Promise<Evidence> {
+  const [signals, similar] = await Promise.all([
     store.documents.relatedSignals(userId, target.id),
-    similarityEnabled() ? similarTo(userId, target.id, 10).catch(() => []) : Promise.resolve([]),
-    store.links.dismissedPairs(userId, target.id),
+    similarityEnabled()
+      ? similarTo(userId, target.id, SIMILAR_LOOKED_AT).catch(err => { logger.warn('documents alike in meaning could not be found for links', { error: describeError(err) }); return []; })
+      : Promise.resolve([]),
   ]);
+  return { signals, similar };
+}
+
+/** Who in the archive might be linked to this document, best first. Pure reading; no model. `evidence` when the caller has read it already. */
+export async function candidatesFor(store: Store, userId: string, target: Document, visible: Document[], evidence?: Evidence): Promise<Document[]> {
+  evidence ??= await evidenceFor(store, userId, target);
+  const others = new Map(visible.filter(d => d.id !== target.id).map(d => [d.id, d]));
+  const { signals } = evidence;
+  const similar = evidence.similar.slice(0, SIMILAR_CANDIDATES);
+  const dismissed = await store.links.dismissedPairs(userId, target.id);
   const t0 = dayOf(target.doc_date);
   const scored = new Map<string, Candidate>();
   // A copy of the target is not a relative of it, and of several copies of one candidate only the earliest is offered.
   const scoreOf = new Map(similar.map(s => [s.id, s.score]));
   const copies = new Set(copiesOf(target, [...others.values()], scoreOf).map(d => d.id));
+  const notCopies = [...others.values()].filter(d => !copies.has(d.id));
   const add = (id: string, points: number) => {
     const doc = others.get(id);
-    if (!doc || dismissed.has(id) || copies.has(id) || isLaterCopy(doc, [...others.values()].filter(d => !copies.has(d.id)))) return;
+    if (!doc || dismissed.has(id) || copies.has(id) || isLaterCopy(doc, notCopies)) return;
     // Two dated documents far apart are not one chain.
     const d0 = dayOf(doc.doc_date);
     if (t0 !== null && d0 !== null && Math.abs(t0 - d0) > WINDOW_DAYS) return;
@@ -67,10 +81,8 @@ export async function candidatesFor(store: Store, userId: string, target: Docume
     scored.set(id, entry);
   };
 
-  for (const s of signals) {
-    add(s.document_id, Math.min(s.shared_tests.length, 3) + Math.min(s.shared_doctors.length, 2) * 0.8 + Math.min(s.shared_tags.length, 3) * 0.2);
-  }
-  for (const s of similar) add(s.id, (s.score - 0.5) * 6);
+  for (const s of signals) add(s.document_id, relatednessScore(s, LINK_WEIGHTS));
+  for (const s of similar) add(s.id, meaningPoints(s.score));
 
   // Nearest examinations after a consultation, or the consultation before an examination, whatever else is known.
   if (t0 !== null && target.doc_type) {
@@ -93,11 +105,7 @@ export async function candidatesFor(store: Store, userId: string, target: Docume
  * The signals behind each candidate, for the owner to see why it was suggested: what the data shares with the target, how far
  * apart in time they are, and how close in meaning when that search is on. Code, not the model.
  */
-export async function whyFor(store: Store, userId: string, target: Document, candidates: Document[]): Promise<Map<string, LinkWhy | null>> {
-  const [signals, similar] = await Promise.all([
-    store.documents.relatedSignals(userId, target.id),
-    similarityEnabled() ? similarTo(userId, target.id, 20).catch(() => []) : Promise.resolve([]),
-  ]);
+function whyFor(target: Document, candidates: Document[], { signals, similar }: Evidence): Map<string, LinkWhy | null> {
   const signalOf = new Map(signals.map(s => [s.document_id, s]));
   const scoreOf = new Map(similar.map(s => [s.id, s.score]));
   const t0 = dayOf(target.doc_date);
@@ -112,8 +120,7 @@ async function linkCard(store: Store, userId: string, doc: Document): Promise<st
   const [card, doctors] = await Promise.all([cardOf(store, userId, doc), store.doctors.forDocument(userId, doc.id)]);
   const roles = doctors.slice(0, 6).map(d => `${d.role}: ${d.name}`).join('; ');
   // The owner's own words about a document are the best hint of how it connects ("after the March visit"), so they go too.
-  const notes = doc.user_notes?.replace(/\s+/g, ' ').trim();
-  return [card, roles && `roles — ${roles}`, notes && `owner's notes: ${notes.length > NOTES_MAX ? `${notes.slice(0, NOTES_MAX)}…` : notes}`].filter(Boolean).join('\n');
+  return [card, roles && `roles — ${roles}`, ownerNotesLine(doc)].filter(Boolean).join('\n');
 }
 
 /** Turns a judgement into a link between the earlier and the later document, or nothing if the dates contradict it. */
@@ -138,18 +145,22 @@ export function linkFromRelation(relation: LinkRelation, target: Document, candi
  * Looks for the links of one document and records them as proposals, replacing the earlier proposals for the pairs it
  * judged again. Nothing is replaced if the model could not answer. Returns how many links were proposed.
  */
-export async function findLinks(userId: string, documentId: string): Promise<number> {
+export async function findLinks(userId: string, documentId: string, shown?: Document[]): Promise<number> {
   if (!linkingEnabled()) return 0;
   const store = getStore();
-  const visible = await store.documents.listFor(userId, { limit: MANY, offset: 0 });
+  // `shown`: the person's shown documents, listed once for several targets; a target not in it (confirmed since) has them listed again.
+  let visible = shown ?? await listShown(store, userId);
+  if (shown && !visible.some(d => d.id === documentId)) visible = await listShown(store, userId);
   const target = visible.find(d => d.id === documentId);
   if (!target) return 0;
 
+  const evidence = await evidenceFor(store, userId, target);
+
   // Of documents held twice only the earliest is looked at: the other would double every suggestion.
-  const scores = similarityEnabled() ? new Map((await similarTo(userId, target.id, 20).catch(() => [])).map(s => [s.id, s.score])) : new Map<string, number>();
+  const scores = new Map(evidence.similar.map(s => [s.id, s.score]));
   if (isLaterCopy(target, visible.filter(d => d.id !== target.id), scores)) return 0;
 
-  const candidates = await candidatesFor(store, userId, target, visible);
+  const candidates = await candidatesFor(store, userId, target, visible, evidence);
   // Nothing to judge: nothing is asked, and nothing already suggested or decided is touched.
   if (candidates.length === 0) return 0;
 
@@ -162,7 +173,7 @@ export async function findLinks(userId: string, documentId: string): Promise<num
   if (!judgements) return 0;
 
   const byLabel = new Map(labelled.map(c => [c.label, c.doc]));
-  const whyOf = await whyFor(store, userId, target, candidates);
+  const whyOf = whyFor(target, candidates, evidence);
   const now = new Date().toISOString();
   let proposed = 0;
   await store.transaction(async tx => {
@@ -192,57 +203,38 @@ export async function findLinks(userId: string, documentId: string): Promise<num
   return proposed;
 }
 
-const pending = new Map<string, Set<string>>();
-const running = new Set<string>();
-const timers = new Map<string, NodeJS.Timeout>();
+const listShown = (store: Store, userId: string): Promise<Document[]> => store.documents.listFor(userId, { limit: MANY, offset: 0 });
 
-async function drain(userId: string): Promise<void> {
-  running.add(userId);
-  try {
-    for (;;) {
-      const queue = pending.get(userId);
-      const next = queue?.values().next();
-      if (!queue || !next || next.done) break;
-      queue.delete(next.value);
-      try { await findLinks(userId, next.value); }
-      catch (err) { logger.warn('could not look for links', { error: describeError(err) }); }
-    }
-    await tidyLinks(userId).catch(err => logger.warn('could not tidy links', { error: describeError(err) }));
-    // New suggestions are new evidence for which documents belong together.
-    scheduleEpisodes(userId, 1000);
-  } finally {
-    pending.delete(userId);
-    running.delete(userId);
+/** One person's queued documents, looked at one at a time over one listing of their documents, then the links tidied and episodes looked for. */
+async function linkAll(userId: string, documentIds: string[]): Promise<void> {
+  const shown = await listShown(getStore(), userId);
+  for (const id of documentIds) {
+    try { await findLinks(userId, id, shown); }
+    catch (err) { logger.warn('could not look for links', { error: describeError(err) }); }
   }
+  await tidyLinks(userId).catch(err => logger.warn('could not tidy links', { error: describeError(err) }));
+  // New suggestions are new evidence for which documents belong together.
+  scheduleEpisodes(userId, 1000);
 }
+
+/** Many documents changed in a row are looked at once, this long after the last (unless the caller says another). */
+const LINKING_DELAY_MS = 3000;
+const linking = perUserDebounce<string>(linkAll, LINKING_DELAY_MS, err => logger.warn('could not look for links', { error: describeError(err) }));
 
 /**
  * Looks for links for these documents in the background, soon, one person's documents one at a time. Never throws and never
  * blocks the request that changed something; a failure is logged and the owner can ask again from the document.
  */
-export function scheduleLinking(userId: string, documentIds: string[], delayMs = 3000): void {
+export function scheduleLinking(userId: string, documentIds: string[], delayMs = LINKING_DELAY_MS): void {
   if (!linkingEnabled() || documentIds.length === 0) return;
-  const queue = pending.get(userId) ?? new Set<string>();
-  documentIds.forEach(id => queue.add(id));
-  pending.set(userId, queue);
-  clearTimeout(timers.get(userId));
-  timers.set(userId, setTimeout(() => {
-    timers.delete(userId);
-    if (!running.has(userId)) void drain(userId);
-  }, delayMs));
-  timers.get(userId)?.unref?.(); // a browser timer has no unref (this runs on the device too)
+  linking.schedule(userId, documentIds, delayMs);
 }
 
 /** Whether a person's documents are being looked at or waiting to be. */
-export const isLinking = (userId: string): boolean => running.has(userId) || pending.has(userId);
+export const isLinking = (userId: string): boolean => linking.isRunning(userId);
 
 /** Tests: waits for the work a schedule started. */
-export async function settleLinking(userId: string): Promise<void> {
-  clearTimeout(timers.get(userId));
-  timers.delete(userId);
-  while (running.has(userId)) await new Promise(r => setTimeout(r, 5));
-  if (pending.has(userId)) await drain(userId);
-}
+export const settleLinking = (userId: string): Promise<void> => linking.settle(userId);
 
 export interface ChainNode { id: string; title: string | null; doc_type: Document['doc_type']; doc_date: string | null; provider: string | null }
 export interface ChainEdge { from: string; to: string; kind: LinkKind; state: 'proposed' | 'confirmed'; source: 'auto' | 'owner'; why: LinkWhy | null }
