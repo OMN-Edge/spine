@@ -16,6 +16,7 @@ import GuideTip, { GetStarted, TryIt } from '../components/GuideTip';
 import { useGuide } from '../guide';
 import { namesListed, useListTitles, useTerms } from '../useListTitles';
 import KindFilter from '../components/KindFilter';
+import ChoiceRow from '../components/ChoiceRow';
 import { narrow, type Kind } from '../document-kinds';
 
 /** How many cards the timeline draws at first, and each time the end of them is reached. */
@@ -162,16 +163,20 @@ export default function Timeline() {
           <ListTranslationNote translating={translating} stopped={stopped} className="-mb-4" />
           <KindFilter types={types} subs={subs} kind={kind} total={all.length} onChange={setChosen} />
           {years.length > 1 && (
-            <div className="flex gap-1 overflow-x-auto sm:flex-wrap sm:overflow-visible" role="group" aria-label={t('Year')}>
-              {['', ...years.filter(y => y)].map(y => (
+            // On a phone the years keep to one line, newest first, and the rest wait behind a button that says how many: a line that slides gave no sign of them.
+            <ChoiceRow
+              key={years.join(' ')} label={t('Year')} chosen={zoom} lines={1} className="flex flex-wrap gap-1"
+              more="shrink-0 rounded-full border border-dashed border-gray-300 px-2.5 py-1 text-xs text-gray-600 hover:border-gray-400"
+              choices={['', ...years.filter(y => y)].map(y => ({ key: y }))}
+              draw={({ key: y }) => (
                 <button
-                  key={y || 'all'} type="button" aria-pressed={zoom === y} onClick={() => setZoom(y)}
+                  type="button" aria-pressed={zoom === y} onClick={() => setZoom(y)}
                   className={`shrink-0 text-xs px-2.5 py-1 rounded-full border ${zoom === y ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-gray-200 text-gray-600 hover:border-gray-300'}`}
                 >
                   {y || t('All years')}
                 </button>
-              ))}
-            </div>
+              )}
+            />
           )}
           {shownYears.filter(year => byYear[year].some(d => drawn.has(d.id))).map((year, i) => (
             <div key={year}>

@@ -217,11 +217,31 @@ try {
     check(await waitDemo('Radiografie pulmonară', 120000), 'and the demo shows the sample records (an invented archive of thirty-eight documents, in Romanian)');
     {
       // The specialties under Consultations are in the screen's language without leaving the page: their names are asked for again as the sample arrives (they were Romanian until the page was left and opened again).
-      const row = () => d.evaluate(() => [...document.querySelectorAll('[role=group]')].map(g => g.innerText.replace(/\s+/g, ' ')).find(x => /Cardiolog/.test(x)) ?? '');
+      // They are many, so they are a dropdown on the band: it is opened and its list read.
+      const row = async () => { await d.evaluate(() => { const c = document.querySelector('[role=group] [role=combobox]'); if (c?.getAttribute('aria-expanded') === 'false') c.click(); }); await pause(200); return d.evaluate(() => document.querySelector('[role=group] [role=listbox]')?.innerText.replace(/\s+/g, ' ') ?? ''); };
       let named = '';
       for (let t = 0; t < 60000 && !/Cardiology/.test(named); t += 500) { await d.evaluate(() => { const b = [...document.querySelectorAll('[role=group] button')].find(x => /^Consultations/.test(x.innerText.trim())); if (b?.getAttribute('aria-pressed') === 'false') b.click(); }); await pause(500); named = await row(); }
       check(/Cardiology/.test(named) && /Family medicine/.test(named) && !/Cardiologie|Medicină/.test(named), `the demo names the specialties in the screen\u2019s language (${named.slice(0, 90)})`);
       await d.evaluate(() => document.querySelector('[role=group] button')?.click());
+    }
+    {
+      // On a phone the years keep to one line and say how many more there are: a line that slid sideways gave no sign of the rest. The demo has few years, so the row is also made too narrow for them.
+      const wideAs = d.viewport();
+      const years = () => d.evaluate(() => { const g = document.querySelector('[role=group][aria-label="Year"]'); const b = g ? [...g.querySelectorAll('button')] : []; return { names: b.map(x => x.innerText.trim()), lines: new Set(b.map(x => x.offsetTop)).size, slides: g ? g.scrollWidth > g.clientWidth : false }; });
+      await d.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+      await pause(500);
+      const phone = await years();
+      check(phone.names.length > 2 && phone.lines === 1 && !phone.slides, `on a phone the years are one line that does not slide (${phone.names.join(' ')})`);
+      await d.setViewport({ width: 190, height: 844, deviceScaleFactor: 1 });
+      await pause(500);
+      const shut = await years();
+      check(shut.lines === 1 && !shut.slides && /^\+\d+$/.test(shut.names.at(-1) ?? ''), `and where they do not fit, the line ends in how many more there are (${shut.names.join(' ')})`);
+      await d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] button[aria-label="Show all"]')?.click());
+      await pause(300);
+      const all = await years();
+      check(all.names.length === phone.names.length && !all.names.some(n => n.startsWith('+')), `and that button shows the rest (${all.names.join(' ')})`);
+      await d.setViewport(wideAs);
+      await pause(300);
     }
     // Above the demo's timeline, in the place of an account's first steps: what to try, each line a way into something the demo does.
     check(await waitDemo('Open a blood test and see what was read from it') && !hasText(await said(), 'Get started'), 'the demo offers things to try where an account has its first steps');
@@ -831,7 +851,8 @@ try {
     await shot('kinds-share-wide');
     check(await pick('ECG') && (await wait(300), (await titles()).length === 1 && /electrocardiogram/i.test((await titles())[0])), `and to the ECGs among them (${(await titles()).length})`);
     await pick('Consultations'); await wait(300);
-    check(await g3.evaluate(() => /Cardiology/.test([...document.querySelectorAll('[role=group]')].map(x => x.innerText).join(' '))), 'and consultations to a specialty, in the reader’s language');
+    await g3.evaluate(() => { const c = document.querySelector('[role=group] [role=combobox]'); if (c?.getAttribute('aria-expanded') === 'false') c.click(); }); await wait(300);
+    check(await g3.evaluate(() => /Cardiology/.test(document.querySelector('[role=group] [role=listbox]')?.innerText ?? '')), 'and consultations to a specialty, from a dropdown on the band, in the reader’s language');
     await g3.evaluate(() => document.querySelector('[role=group] button')?.click());
     await wait(300);
     check((await titles()).length === all, 'and back to everything');
@@ -841,14 +862,19 @@ try {
     await g3.evaluate(() => document.querySelector('[role=group]')?.scrollIntoView({ block: 'center' })); await wait(400);
     await shot('kinds-share-phone');
     {
-      // On a phone a row keeps to a few lines and says how many more it has, so the documents stay on the first screen; what divides a type is words on a band, not a second row of the same buttons.
+      // On a phone the types keep to two lines and say how many more there are, and the specialties, which grow with the archive, are one dropdown on the band, so the documents stay on the first screen.
       await pick('Consultations'); await wait(500);
       await g3.evaluate(() => scrollTo(0, 0));
-      const seen = await g3.evaluate(() => { const rows = [...document.querySelectorAll('[role=group]')].filter(g => g.querySelector('[data-choice]')); return { first: Math.round(document.querySelector('a[href*="d="]')?.getBoundingClientRect().top ?? 9999), more: rows.map(g => [...g.querySelectorAll('button')].filter(b => /^\+\d+$/.test(b.innerText.trim())).length), pills: rows.map(g => !!g.querySelector('button.rounded-full[aria-pressed]')) }; });
-      check(seen.first < 760 && seen.more[1] === 1 && seen.pills[0] && seen.pills[1] === false, `on a phone the specialties keep to three lines and the first document is on the screen (its top at ${seen.first}; more: ${seen.more})`);
+      const seen = await g3.evaluate(() => { const groups = [...document.querySelectorAll('[role=group]')]; const band = groups.find(g => g.querySelector('[role=combobox]')); return { first: Math.round(document.querySelector('a[href*="d="]')?.getBoundingClientRect().top ?? 9999), band: !!band, height: Math.round(band?.getBoundingClientRect().height ?? 0), words: band ? band.querySelectorAll('[data-choice]').length : -1, more: [...(groups[0]?.querySelectorAll('button') ?? [])].filter(b => /^\+\d+$/.test(b.innerText.trim())).length }; });
+      check(seen.first < 640 && seen.band && seen.words === 0 && seen.height < 110 && seen.more === 1, `on a phone the specialties are one dropdown and the first document is on the screen (its top at ${seen.first}; the band ${seen.height} high)`);
       await shot('kinds-share-phone-consultations');
-      await g3.evaluate(() => [...document.querySelectorAll('[role=group]')].filter(g => g.querySelector('[data-choice]'))[1]?.querySelectorAll('button').forEach(b => { if (/^\+\d+$/.test(b.innerText.trim())) b.click(); })); await wait(300);
-      check(await g3.evaluate(() => /Urology/.test([...document.querySelectorAll('[role=group]')].map(x => x.innerText).join(' '))), 'and the button that says how many more shows them');
+      const docsBefore = (await titles()).length;
+      await g3.evaluate(() => { const c = document.querySelector('[role=group] [role=combobox]'); if (c?.getAttribute('aria-expanded') === 'false') c.click(); }); await wait(300);
+      await shot('kinds-share-phone-specialties');
+      const chose = await g3.evaluate(() => { const o = [...document.querySelectorAll('[role=group] [role=option]')].find(x => /^Urology/.test(x.innerText.trim())); o?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); return !!o; });
+      await wait(400);
+      const docsAfter = (await titles()).length;
+      check(chose && docsAfter > 0 && docsAfter < docsBefore, `and one chosen from it narrows the list (${docsBefore} to ${docsAfter})`);
       await pick('Investigations'); await wait(300);
     }
     await g3.setViewport({ width: 1280, height: 900 });
