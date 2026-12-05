@@ -9,7 +9,7 @@ import SpineLog from '../components/SpineLog';
 import { useI18n } from '../i18n';
 import { Combobox } from '../components/Combobox';
 import { useScreen } from '../components/ChatProvider';
-import DocumentFilters from '../components/DocumentFilters';
+import DocumentFilters, { withFilter } from '../components/DocumentFilters';
 import { DemoLink, SampleBanner, useSampleRecords } from '../components/SampleRecords';
 import { useAuth } from '../auth';
 import GuideTip, { GetStarted, TryIt } from '../components/GuideTip';
@@ -17,6 +17,7 @@ import { useGuide } from '../guide';
 import { namesListed, useListTitles, useTerms } from '../useListTitles';
 import KindFilter from '../components/KindFilter';
 import { narrow, type Kind } from '../document-kinds';
+import { useLoad } from '../components/useLoad';
 
 /** How many cards the timeline draws at first, and each time the end of them is reached. */
 const PAGE = 40;
@@ -35,14 +36,16 @@ function useMore(more: () => void, active: boolean) {
 
 export default function Timeline() {
   const { t, tn } = useI18n();
-  const [all, setDocs] = useState<Document[]>([]);
-  const [chosen, setChosen] = useState<Kind>({});
-  const terms = useTerms(namesListed(all));
-  const { types, subs, kind, shown: docs } = narrow(all, chosen, t, terms.specialty);
-  const [loading, setLoading] = useState(true);
   // An episode can be opened from its own page (`/?episode=…`).
   const [params] = useSearchParams();
   const [filter, setFilter] = useState<Record<string, string>>(() => { const start: Record<string, string> = {}; const episode = params.get('episode'); if (episode) start.episode = episode; return start; });
+  // The list for the filter chosen last: an answer for an earlier one, slower to come, is not shown over it. The list stays while the next comes.
+  const list = useLoad(() => api.documents.listAll(filter), [filter], { keep: true });
+  const all: Document[] = list.data ?? [];
+  const loading = list.loading;
+  const [chosen, setChosen] = useState<Kind>({});
+  const terms = useTerms(namesListed(all));
+  const { types, subs, kind, shown: docs } = narrow(all, chosen, t, terms.specialty);
   // Uploads whose pages wait for the owner to confirm the grouping: their documents are not in this list yet.
   const [waiting, setWaiting] = useState(0);
   // Uploads still being read (their pages, or their documents after the grouping was confirmed, or waiting to try the model again): their documents appear here as they are read.
@@ -60,15 +63,8 @@ export default function Timeline() {
       .catch(() => { setWaiting(0); setReading(0); });
   }, []);
 
-  useEffect(() => {
-    setLoading(true);
-    api.documents.listAll(filter)
-      .then(setDocs)
-      .finally(() => setLoading(false));
-  }, [filter]);
-
-  // A change made from the chat (a tag, a correction): the list is read again.
-  useOnDataChanged(() => { void api.documents.listAll(filter).then(setDocs).catch(() => undefined); });
+  // A change made from the chat (a tag, a correction): the list is read again, the one on screen staying until it comes.
+  useOnDataChanged(list.refresh);
 
   useScreen({ page: 'timeline', documentIds: docs.slice(0, 30).map(d => d.id), filters: Object.fromEntries(Object.entries({ ...filter, doc_type: Object.keys(kind).length === 1 ? Object.keys(kind)[0] : '' }).filter(([, v]) => v)) as Record<string, string> });
 
@@ -112,10 +108,10 @@ export default function Timeline() {
           {activeFilters > 0 ? t('Filter ({count})', { count: String(activeFilters) }) : t('Filter')}
         </button>
         <div id="timeline-filters" className={`${filtersOpen ? 'flex' : 'hidden'} w-full flex-col gap-2 md:flex md:w-auto md:flex-row md:flex-wrap`}>
-          <DocumentFilters value={filter} onChange={(key, v) => setFilter(f => ({ ...f, [key]: v || undefined! }))} wrapperClassName="relative w-40" />
+          <DocumentFilters value={filter} onChange={(key, v) => setFilter(f => withFilter(f, key, v))} wrapperClassName="relative w-40" />
           <Combobox
             ariaLabel={t('Reviewed or not')} wrapperClassName="relative w-44" value={filter.reviewed ?? ''}
-            onChange={v => setFilter(f => ({ ...f, reviewed: v || undefined! }))}
+            onChange={v => setFilter(f => withFilter(f, 'reviewed', v))}
             options={[{ value: '', label: t('Any review state') }, { value: 'false', label: t('Unreviewed') }, { value: 'true', label: t('Reviewed') }]}
           />
           <button type="button" onClick={() => setFiltersOpen(false)} className="md:hidden rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t('Apply')}</button>

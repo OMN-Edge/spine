@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import ListTranslationNote from '../components/ListTranslationNote';
 import { api, type Document } from '../api';
@@ -11,7 +11,7 @@ import { useScreen } from '../components/ChatProvider';
 import { Combobox } from '../components/Combobox';
 import { DateInput } from '../components/DateInput';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
-import DocumentFilters from '../components/DocumentFilters';
+import DocumentFilters, { withFilter } from '../components/DocumentFilters';
 
 /**
  * The line a word was found on, from at most four words before it, so on a phone the word itself is not cut off by a birth date and a
@@ -59,9 +59,9 @@ export default function Search() {
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [dateDraft, setDateDraft] = useState<Record<string, string>>({});
-  const [docs, setDocs] = useState<Array<Document & { via?: Array<'words' | 'meaning'> }> | null>(null);
+  const [docs, setFound] = useState<Array<Document & { via?: Array<'words' | 'meaning'> }> | null>(null);
   // How the results were found when the words themselves found nothing: by the start of the words, or by meaning.
-  const [fallback, setFallback] = useState<{ kind: 'ending' | 'meaning' | 'none'; query: string } | null>(null);
+  const [fallback, setHow] = useState<{ kind: 'ending' | 'meaning' | 'none'; query: string } | null>(null);
   const [loading, setLoading] = useState(false);
   // The filters behind one button on every width, so the answers come right under the box; and the order the answers are in, said and changeable.
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -80,13 +80,19 @@ export default function Search() {
 
   useScreen({ page: 'search', query: query.trim().slice(0, 300) || undefined, documentIds: (docs ?? []).slice(0, 30).map(d => d.id), filters: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)) as Record<string, string> });
 
+  // Each search is a new asking: only the latest one's answer is shown, so a slow answer to the last Enter never replaces the next one's.
+  const asked = useRef(0);
   const search = useCallback(async () => {
+    const mine = ++asked.current;
+    const latest = () => asked.current === mine;
+    const setDocs = (found: Array<Document & { via?: Array<'words' | 'meaning'> }>) => { if (latest()) setFound(found); };
+    const setFallback = (how: { kind: 'ending' | 'meaning' | 'none'; query: string } | null) => { if (latest()) setHow(how); };
     setLoading(true);
     setFallback(null);
     const q = query.trim();
     // By words and meaning together: the filters below are for the word search, so they are not offered with it.
     if (byMeaning && q) {
-      api.documents.hybrid(q, lang).then(setDocs).catch(() => setDocs([])).finally(() => setLoading(false));
+      api.documents.hybrid(q, lang).then(setDocs).catch(() => setDocs([])).finally(() => { if (latest()) setLoading(false); });
       return;
     }
     try {
@@ -110,7 +116,7 @@ export default function Search() {
       }
       setDocs([]); setFallback({ kind: 'none', query: q });
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
   }, [query, filters, byMeaning, canMeaning, lang]);
 
@@ -162,7 +168,7 @@ export default function Search() {
             {key === 'tag' || key === 'doc_type' ? (
               <Combobox
                 ariaLabel={t(label)} wrapperClassName="relative w-full sm:w-44" value={filters[key] ?? ''}
-                onChange={v => setFilters(f => ({ ...f, [key]: v || undefined! }))}
+                onChange={v => setFilters(f => withFilter(f, key, v))}
                 className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                 options={[
                   { value: '', label: key === 'tag' ? t('Any tag') : t('All types') },
@@ -173,13 +179,13 @@ export default function Search() {
               <DateInput
                 value={dateDraft[key] ?? filters[key] ?? ''} aria-label={t(label)} placeholder="YYYY-MM-DD"
                 // A filter takes a whole date, or none: what is half typed stays in the box until it is one.
-                onChange={v => { setDateDraft(d => ({ ...d, [key]: v })); if (!v || /^\d{4}-\d{2}-\d{2}$/.test(v)) setFilters(f => ({ ...f, [key]: v || undefined! })); }}
+                onChange={v => { setDateDraft(d => ({ ...d, [key]: v })); if (!v || /^\d{4}-\d{2}-\d{2}$/.test(v)) setFilters(f => withFilter(f, key, v)); }}
                 className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             )}
           </div>
         ))}
-        <DocumentFilters value={filters} onChange={(key, v) => setFilters(f => ({ ...f, [key]: v || undefined! }))} wrapperClassName="relative w-full sm:w-44"
+        <DocumentFilters value={filters} onChange={(key, v) => setFilters(f => withFilter(f, key, v))} wrapperClassName="relative w-full sm:w-44"
           className="w-full text-sm border border-gray-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500" />
       </div>
 

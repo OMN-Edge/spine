@@ -8,6 +8,7 @@ import { useI18n } from '../i18n';
 import { Combobox } from '../components/Combobox';
 import { useScreen } from '../components/ChatProvider';
 import GuideTip from '../components/GuideTip';
+import { useLoad } from '../components/useLoad';
 
 /** For a test written two ways by two labs: count this one as another, and remember it for later documents. */
 function MergeTest({ canonical, others, label }: { canonical: string; others: TrendName[]; label: (name: string) => string }) {
@@ -80,20 +81,16 @@ function Joined({ canonical, joined, label, onSeparated }: { canonical: string; 
 function Series({ canonical, others, listed }: { canonical: string; others: TrendName[]; listed?: TrendName }) {
   const { t, lang } = useI18n();
   const names = useTerms();
-  const [series, setSeries] = useState<TrendSeries | null>(null);
-  const [error, setError] = useState('');
+  // This test's values: another test's, slower to come, are not shown over them.
+  const loaded = useLoad(() => api.trends.series(canonical), [canonical]);
+  const series: TrendSeries | null = loaded.data ?? null;
+  const error = loaded.error ? (loaded.error instanceof Error ? loaded.error.message : t('Could not load')) : '';
   // The values' documents named in the screen's language, as the lists name them.
   const titles = useListTitles(useMemo(() => [...new Set((series?.points ?? []).map(p => p.document_id))], [series]));
 
-  const [loads, setLoads] = useState(0);
-  useEffect(() => {
-    setSeries(null); setError('');
-    api.trends.series(canonical).then(setSeries).catch(err => setError(err instanceof Error ? err.message : t('Could not load')));
-  }, [canonical, loads]);
-
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
   if (!series) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
-  return <SeriesBody documentTitle={(id, title) => { const shown = titles.titleOf({ id, title }); return shown && listTitle(shown, lang); }} series={listed ? { ...series, name: listed.name } : series} documentHref={id => `/documents/${id}`} after={<><Joined canonical={canonical} joined={series.joined ?? []} label={names.test} onSeparated={() => setLoads(n => n + 1)} /><MergeTest canonical={canonical} others={others} label={names.test} /></>} label={names.test} />;
+  return <SeriesBody documentTitle={(id, title) => { const shown = titles.titleOf({ id, title }); return shown && listTitle(shown, lang); }} series={listed ? { ...series, name: listed.name } : series} documentHref={id => `/documents/${id}`} after={<><Joined canonical={canonical} joined={series.joined ?? []} label={names.test} onSeparated={loaded.reload} /><MergeTest canonical={canonical} others={others} label={names.test} /></>} label={names.test} />;
 }
 
 export default function Trends() {
