@@ -3243,5 +3243,7 @@
  "MRI": "MRT",
  "Endoscopy": "Endoskopie",
  "device language": "Gerätesprache",
- "documents’ language": "Sprache der Dokumente"
+ "documents’ language": "Sprache der Dokumente",
+ "No specialty": "Ohne Fachgebiet",
+ "Show {n} document|Show {n} documents": "{n} Dokument anzeigen|{n} Dokumente anzeigen"
 }

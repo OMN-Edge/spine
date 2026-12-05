@@ -146,7 +146,7 @@ function SharedContent({ shareId }: { shareId: string }) {
   const [landingUrl, setLandingUrl] = useState<string | null>(null);
   const [chatOn, setChatOn] = useState(false);
   const [about, setAbout] = useState<{ overview: Awaited<ReturnType<typeof api.publicShare.meta>>['overview']; created_at: string | null; expires_at: string | null; download: boolean } | null>(null);
-  const [chosen, setChosen] = useState<Kind>({ type: '', sub: '' });
+  const [chosen, setChosen] = useState<Kind>({});
   const [query, setQuery] = useState('');
   const format = useFormat();
   const openId = params.get('d');
@@ -276,7 +276,7 @@ function SharedContent({ shareId }: { shareId: string }) {
                 type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label={t('Search these documents')} placeholder={t('Search')}
                 className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
-              <KindFilter types={types} subs={subs} kind={kind} total={found.length} onChange={setChosen} />
+              <KindFilter types={types} subs={subs} kind={kind} total={found.length} showing={shown.length} onChange={setChosen} />
             </div>
             {shown.length === 0 && <p className="text-sm text-gray-500 mb-4">{t('No document matches.')}</p>}
             <div className="space-y-8">

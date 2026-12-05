@@ -11,10 +11,10 @@ export function fitting(tops: number[], lines: number): number | null {
 }
 
 /**
- * Choices in a row that, on a phone, keeps to a few lines (`lines`): what does not fit waits behind a button that says how many, so the documents stay on the first screen. The chosen one is
+ * Choices in a row that, on a phone, keeps to a few lines (`lines`): what does not fit waits behind a button that says how many, so the documents stay on the first screen. The chosen ones are
  * always shown. `draw` makes a choice's button; the row measures them as they are laid out.
  */
-export default function ChoiceRow<C extends { key: string }>({ label, choices, chosen, className, lines, more, lead, draw }: { label: string; choices: C[]; chosen: string; className: string; lines: number; more: string; lead?: React.ReactNode; draw: (c: C) => React.ReactNode }) {
+export default function ChoiceRow<C extends { key: string }>({ label, choices, chosen, className, lines, more, lead, draw }: { label: string; choices: C[]; chosen: string[]; className: string; lines: number; more: string; lead?: React.ReactNode; draw: (c: C) => React.ReactNode }) {
   const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   // How many are shown: all of them until they are measured, and where the phone's lines hold them all.
@@ -34,7 +34,7 @@ export default function ChoiceRow<C extends { key: string }>({ label, choices, c
     window.addEventListener('resize', again);
     return () => window.removeEventListener('resize', again);
   }, []);
-  const hidden = open || fits === null ? [] : choices.slice(fits).filter(c => c.key !== chosen);
+  const hidden = open || fits === null ? [] : choices.slice(fits).filter(c => !chosen.includes(c.key));
   const shown = choices.filter(c => !hidden.includes(c));
   return (
     <div ref={box} role="group" aria-label={label} className={className}>

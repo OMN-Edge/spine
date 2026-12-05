@@ -3243,5 +3243,7 @@
  "MRI": "RMN",
  "Endoscopy": "Endoscopie",
  "device language": "limba dispozitivului",
- "documents’ language": "limba documentelor"
+ "documents’ language": "limba documentelor",
+ "No specialty": "Fără specialitate",
+ "Show {n} document|Show {n} documents": "Arată {n} document|Arată {n} documente|Arată {n} de documente"
 }

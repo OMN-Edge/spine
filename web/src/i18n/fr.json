@@ -3243,5 +3243,7 @@
  "MRI": "IRM",
  "Endoscopy": "Endoscopie",
  "device language": "langue de l’appareil",
- "documents’ language": "langue des documents"
+ "documents’ language": "langue des documents",
+ "No specialty": "Sans spécialité",
+ "Show {n} document|Show {n} documents": "Afficher {n} document|Afficher {n} documents"
 }

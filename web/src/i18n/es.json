@@ -311,5 +311,7 @@
  "documents’ language": "idioma de los documentos",
  "Done": "Listo",
  "Year": "Año",
- "All years": "Todos los años"
+ "All years": "Todos los años",
+ "No specialty": "Sin especialidad",
+ "Show {n} document|Show {n} documents": "Mostrar {n} documento|Mostrar {n} documentos"
 }

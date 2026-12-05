@@ -36,7 +36,7 @@ function useMore(more: () => void, active: boolean) {
 export default function Timeline() {
   const { t, tn } = useI18n();
   const [all, setDocs] = useState<Document[]>([]);
-  const [chosen, setChosen] = useState<Kind>({ type: '', sub: '' });
+  const [chosen, setChosen] = useState<Kind>({});
   const terms = useTerms(namesListed(all));
   const { types, subs, kind, shown: docs } = narrow(all, chosen, t, terms.specialty);
   const [loading, setLoading] = useState(true);
@@ -70,7 +70,7 @@ export default function Timeline() {
   // A change made from the chat (a tag, a correction): the list is read again.
   useOnDataChanged(() => { void api.documents.listAll(filter).then(setDocs).catch(() => undefined); });
 
-  useScreen({ page: 'timeline', documentIds: docs.slice(0, 30).map(d => d.id), filters: Object.fromEntries(Object.entries({ ...filter, doc_type: kind.type }).filter(([, v]) => v)) as Record<string, string> });
+  useScreen({ page: 'timeline', documentIds: docs.slice(0, 30).map(d => d.id), filters: Object.fromEntries(Object.entries({ ...filter, doc_type: Object.keys(kind).length === 1 ? Object.keys(kind)[0] : '' }).filter(([, v]) => v)) as Record<string, string> });
 
   // Group by year
   const byYear = docs.reduce<Record<string, Document[]>>((acc, doc) => {
@@ -160,7 +160,7 @@ export default function Timeline() {
       ) : (
         <div className="space-y-8">
           <ListTranslationNote translating={translating} stopped={stopped} className="-mb-4" />
-          <KindFilter types={types} subs={subs} kind={kind} total={all.length} onChange={setChosen} years={years} year={zoom !== '' && years.includes(zoom) ? zoom : ''} onYear={setZoom} />
+          <KindFilter types={types} subs={subs} kind={kind} total={all.length} showing={ordered.length} onChange={setChosen} years={years} year={zoom !== '' && years.includes(zoom) ? zoom : ''} onYear={setZoom} />
           {shownYears.filter(year => byYear[year].some(d => drawn.has(d.id))).map((year, i) => (
             <div key={year}>
               <h2 className="text-xs font-medium text-gray-500 uppercase tracking-[0.12em] mb-3">{year || t('Unknown date')}</h2>
