@@ -26,6 +26,7 @@ import { relaySettings, relayEnv } from './relay.js';
 import { windowLimiter } from '../rate-limit.js';
 import { chargeLink, linksRefuse } from '../plans/links.js';
 import { logFailure } from '../failure.js';
+import { utcDay } from '../plans/window.js';
 
 /** What a link answers when its owner's plan has used up the month's views or bytes. */
 const LINK_LIMIT = { error: 'this link has reached its limit for the month; it opens again next month', code: 'link_limit' } as const;
@@ -481,7 +482,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const doc = req.body?.document_id;
     if (doc !== undefined && doc !== null && (typeof doc !== 'string' || !DOC_ID.test(doc))) return reply.status(400).send({ error: 'document_id must be an id' });
     await getAccountsStore().shared.logOpen(bundle.id, new Date().toISOString(), await countryOf(req.ip ?? null), (doc as string | null | undefined) ?? null, typeof doc === 'string');
-    if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', new Date().toISOString().slice(0, 10)).catch(logFailure('counting a link opened'));
+    if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', utcDay(new Date())).catch(logFailure('counting a link opened'));
     if (bundle.kind === 'card' && typeof doc !== 'string') {
       // Every opening is logged (above); the owner is mailed the first in a while, so a card shown ten times at a desk is one mail.
       const last = cardMailed.get(bundle.id) ?? 0;

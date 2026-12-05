@@ -35,6 +35,7 @@ import { invoiceBrand } from '../billing/invoicing/brand.js';
 import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'spine-anaf/index.js';
 import { reasonOf } from '../failure.js';
 import { recipientOf } from '../mail/i18n.js';
+import { utcDay } from '../plans/window.js';
 
 /**
  * The operator's side, by job (SECURITY.md M-57; `staff/jobs.ts`): every route names the job it belongs to and whether it looks or changes, and the
@@ -276,7 +277,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     if (format !== 'csv' && format !== 'pdf') return reply.status(400).send({ error: 'the format is csv or pdf' });
     const made = await buildJournal(period);
     if (!made.ok) return reply.status(made.error.startsWith('the period') ? 400 : 409).send({ error: made.error });
-    if (periodBounds(period).from > new Date().toISOString().slice(0, 10)) return reply.status(400).send({ error: 'that period has not begun' });
+    if (periodBounds(period).from > utcDay(new Date())) return reply.status(400).send({ error: 'that period has not begun' });
     logger.info('the period\'s invoices were exported', { event: 'invoice_export', period, format, account: req.userId, rows: made.journal.rows.length });
     const name = `centralizator-facturi-${period}.${format}`;
     reply.header('Cache-Control', 'private, no-store').header('Content-Disposition', `attachment; filename="${name}"`);

@@ -5,6 +5,7 @@ import { ACCOUNT_FAMILIES, FAMILIES, costKey, type Family } from './plans/cost.j
 import { monthKey } from './plans/totals.js';
 import { monthlyCost } from './plans/budget.js';
 import { operatorSettings } from './operator-settings.js';
+import { utcDay, utcMonth } from './plans/window.js';
 
 /**
  * What the operator and the marketing role look at (the marketing plan's "Day-one metrics and dashboard"), and nothing that is a person: counts by day and by
@@ -38,7 +39,7 @@ const DONE_IN: Partial<Record<Family, 'pages' | 'messages' | 'translated'>> = { 
 /** An account counts as having imported once it has read this many pages: the server cannot see documents, so this stands for the plan's "5+ documents kept". */
 const IMPORTED_PAGES = 5;
 const DAY = 24 * 3600e3;
-const day = (d: Date) => d.toISOString().slice(0, 10);
+const day = utcDay;
 /** The Monday of the week a day is in. */
 const weekOf = (iso: string): string => { const d = new Date(iso); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return day(d); };
 
@@ -64,7 +65,7 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
   const sources = Object.fromEntries(Object.entries(days30).filter(([k]) => k.startsWith('signup_from_')).map(([k, v]) => [k.slice('signup_from_'.length), v]));
   const limits = Object.fromEntries(Object.entries(days30).filter(([k]) => k === 'fair_use' || k.startsWith('limit_')));
 
-  const month = now.toISOString().slice(0, 7);
+  const month = utcMonth(now);
   const byPlan: Record<string, number> = {};
   const euroByPlan: Record<string, number> = {};
   const weeks = new Map<string, { week: string; signups: number; read: number; asked: number; translated: number }>();

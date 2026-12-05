@@ -4,6 +4,7 @@ import { alertJob } from '../staff/notices.js';
 import { FAMILIES, costKey } from './cost.js';
 import { settingOf } from '../operator-settings.js';
 import { logFailure } from '../failure.js';
+import { utcDay, utcMonth } from './window.js';
 
 /**
  * The monthly AI budget (the marketing plan: "a monthly AI budget alert from day one"). The monthly AI budget (the admin page's setting, else `SPINE_AI_BUDGET_EUR`, `operator-settings.ts`) is what the operator is willing to spend on
@@ -26,14 +27,14 @@ export async function monthlyCost(store: AccountsStore, month: string): Promise<
 export async function watchBudget(store: AccountsStore, now: Date = new Date()): Promise<number[]> {
   const budget = await settingOf(store, 'ai.budget');
   if (budget === null) return [];
-  const month = now.toISOString().slice(0, 7);
+  const month = utcMonth(now);
   const spent = await monthlyCost(store, month);
   const told = new Set((await store.metrics.totals(`${month}-01`)).filter(t => t.total > 0).map(t => t.name));
   const said: number[] = [];
   for (const step of STEPS) {
     const name = `budget_alert_${step}`;
     if (spent < (budget * step) / 100 || told.has(name)) continue;
-    await store.metrics.bump(name, now.toISOString().slice(0, 10));
+    await store.metrics.bump(name, utcDay(now));
     said.push(step);
     logger.warn('the monthly AI budget is being used', { event: 'ai_budget', step, estimated_eur: spent.toFixed(2), budget_eur: budget, month });
     await alertJob('service', `${step}% of the monthly AI budget`, [`The estimated AI cost of ${month} is ${spent.toFixed(2)} EUR, ${Math.round((spent / budget) * 100)}% of the budget of ${budget} EUR.`, 'This is the relay’s estimate by the token, not an invoice.'], '/admin/service/ai', now).catch(logFailure('alerting of the AI budget', { step }));

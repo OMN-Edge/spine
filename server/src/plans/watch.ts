@@ -11,6 +11,7 @@ import { windowMonths } from './window.js';
 import type { Standing } from './seat.js';
 import { settingOf } from '../operator-settings.js';
 import { logFailure } from '../failure.js';
+import { utcMonth } from './window.js';
 
 /**
  * What the operator is told, and when (SECURITY.md **M-45**): an account whose AI use costs more than a set amount in a month, and one that reaches a set
@@ -46,7 +47,7 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
   const fair = fairUseOf(e.plan);
   const { fractionOfCeiling } = watchOf();
   const aiEurosPerMonth = (await settingOf(store, 'ai.account_alert')) ?? Infinity;
-  const month = now.toISOString().slice(0, 7);
+  const month = utcMonth(now);
   const pooled = !!e.memberCap;
   const holder = pooled ? standing.holder : userId;
   const used = (user: string, key: string) => store.usage.aiUsed(user, key);

@@ -3,6 +3,7 @@ import type { AccountsStore } from 'spine-core/store/types.js';
 import { subscriptionEntitles } from 'spine-core/billing/plans.js';
 import { addExtraPages } from './addons.js';
 import { logFailure } from '../failure.js';
+import { utcDay } from './window.js';
 
 /**
  * The invitation bonus (the marketing plan): a person invited by a link gets 10 more pages when they make an account, once, and the account that invited them gets 50
@@ -56,7 +57,7 @@ export async function grantInvitation(store: AccountsStore, token: unknown, invi
   await store.invitations.record(inviteeId, inviterId, now.toISOString());
   await addExtraPages(store, inviteeId, BONUS_PAGES);
   await store.usage.aiAdd(inviteeId, KEPT, BONUS_PAGES);
-  await store.metrics.bump('invitation_bonus', now.toISOString().slice(0, 10)).catch(logFailure('counting an invitation bonus'));
+  await store.metrics.bump('invitation_bonus', utcDay(now)).catch(logFailure('counting an invitation bonus'));
   return true;
 }
 
@@ -120,6 +121,6 @@ export async function rewardInviter(store: AccountsStore, buyerId: string, now: 
   if ((await store.usage.aiAdd(inviterId, REWARDED, 1)) > MAX_REWARDED) return false;
   await addExtraPages(store, inviterId, REWARD_PAGES);
   await store.usage.aiAdd(inviterId, KEPT, REWARD_PAGES);
-  await store.metrics.bump('invitation_reward', now.toISOString().slice(0, 10)).catch(logFailure('counting an invitation reward'));
+  await store.metrics.bump('invitation_reward', utcDay(now)).catch(logFailure('counting an invitation reward'));
   return true;
 }

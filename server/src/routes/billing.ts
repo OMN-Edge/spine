@@ -33,6 +33,7 @@ import { recipientLanguage, recipientOf } from '../mail/i18n.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck, type CodeProblem } from '../billing/codes.js';
 import { reasonOf } from '../failure.js';
+import { utcDay } from '../plans/window.js';
 
 /** The billing configuration with what the operator's catalog has on sale (`plans/products.ts`): what the pricing page shows and a checkout charges. */
 async function pricesConfig(): Promise<Priced | { enabled: false }> {
@@ -40,7 +41,7 @@ async function pricesConfig(): Promise<Priced | { enabled: false }> {
   return config.enabled ? withCatalog(config) : config;
 }
 
-const day = (now = new Date()) => now.toISOString().slice(0, 10);
+const day = (now = new Date()) => utcDay(now);
 
 /** Who is buying, for a provider that fills in its form and attaches a purchase to the customer it already has for the account. */
 async function buyerOf(userId: string): Promise<Buyer | undefined> {

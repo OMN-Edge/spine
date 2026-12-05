@@ -35,6 +35,7 @@ import { grantInvitation } from '../plans/invitations.js';
 import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { sendWelcome, stopLifecycleMail, userOfUnsubscribeToken } from '../lifecycle.js';
 import { logFailure, reasonOf } from '../failure.js';
+import { utcDay, utcMonth } from '../plans/window.js';
 
 /**
  * Signup, address verification and password recovery (SECURITY.md M-6, M-11).
@@ -88,7 +89,7 @@ const INVALID_LINK = { error: 'this link is invalid or has expired', code: 'inva
 const SIGNUP_REFS = new Set(['share', 'card', 'invite', 'doctors', 'reddit', 'hn', 'producthunt', 'linkedin', 'diaspora', 'youtube', 'partner']);
 async function countSignup(ref: unknown): Promise<void> {
   try {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = utcDay(new Date());
     await getAccountsStore().metrics.bump('signup', day);
     if (typeof ref === 'string' && SIGNUP_REFS.has(ref)) await getAccountsStore().metrics.bump(`signup_from_${ref}`, day);
   } catch {
@@ -139,7 +140,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
   const aiCeilingReached = async (): Promise<boolean> => {
     const limit = Number(process.env.SPINE_AI_CEILING_EUR);
     if (!(limit > 0)) return false;
-    const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(new Date().toISOString().slice(0, 7)));
+    const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(utcMonth(new Date())));
     return spent / 1e6 >= limit;
   };
 
