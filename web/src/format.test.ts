@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { currencySymbol, formatMonth, startsWithCapital, formatAmount, formatBytes, formatDate, formatDateTime, formatDayMonth, formatMoney, formatNumber, formatTime, readNumber } from './format';
+import { currencySymbol, formatMonth, startsWithCapital, formatAmount, formatBytes, formatDate, formatDateTime, formatDateOrAsIs, formatDayMonth, formatMoney, formatNumber, formatTime, readNumber } from './format';
 
 /** Dates, times, money and sizes in the language of the screens (T-05), and a check that no screen writes one with the browser's own. */
 /** The spaces Intl writes between a number and its sign are not ordinary ones. */
@@ -32,6 +32,15 @@ describe('a date', () => {
     expect(plain(formatTime(at, 'en'))).toMatch(/^5:05\s?pm$/i);
     expect(formatDateTime(at, 'ro')).toBe('17.09.2026, 17:05');
     expect(formatDateTime(at, 'ro')).not.toMatch(/AM|PM/i);
+  });
+});
+
+describe('a text that may be a date', () => {
+  it('is shown as the reader writes dates when it is a calendar day, and as it is otherwise', () => {
+    expect(formatDateOrAsIs('2025-09-16', 'ro')).toBe('16.09.2025');
+    expect(formatDateOrAsIs(' 2025-09-16 ', 'en')).toBe(formatDate('2025-09-16', 'en'));
+    expect(formatDateOrAsIs('16 Sept 2025, at noon', 'en')).toBe('16 Sept 2025, at noon');
+    expect(formatDateOrAsIs('2025-09', 'ro')).toBe('2025-09');
   });
 });
 
