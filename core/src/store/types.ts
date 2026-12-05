@@ -1967,8 +1967,9 @@ export interface LinkRepository {
   /**
    * Adds a link between two of the user's documents. A pair and kind that exist are left as they are, except that the owner
    * adding one confirms it, even after a dismissal. False if either document is not the user's, or they are the same.
+   * `asExported` writes a link as an export had it, source and state as they were: an owner's is not confirmed again (a restore).
    */
-  add(userId: string, link: Omit<DocumentLink, 'confidence'> & { confidence?: number | null }, createdAt: string): Promise<boolean>;
+  add(userId: string, link: Omit<DocumentLink, 'confidence'> & { confidence?: number | null }, createdAt: string, asExported?: boolean): Promise<boolean>;
   /** The owner's decision on a link. False if there is no such link. */
   setState(userId: string, fromDocumentId: string, toDocumentId: string, kind: LinkKind, state: 'confirmed' | 'dismissed'): Promise<boolean>;
   /**
@@ -1983,11 +1984,6 @@ export interface LinkRepository {
   dismissedPairs(userId: string, documentId: string): Promise<Set<string>>;
   /** Every link the user has, in any state, including those at a document that is set aside: for an export. */
   all(userId: string): Promise<DocumentLink[]>;
-  /**
-   * Writes a link as it was exported, source and state as they were (`add` would confirm an owner's, even a dismissed one).
-   * A pair and kind that exist are left as they are. False if either document is not the user's, or they are the same.
-   */
-  restore(userId: string, link: DocumentLink, createdAt: string): Promise<boolean>;
 }
 
 export interface MaintenanceRepository {

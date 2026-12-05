@@ -59,12 +59,12 @@ export function linkRepository(db: Database): LinkRepository {
       `).all(owner(userId), ...documentIds, ...documentIds) as DocumentLink[];
     },
 
-    async add(userId, link, createdAt) {
+    async add(userId, link, createdAt, asExported = false) {
       const uid = owner(userId);
       if (!exists.get(link.from_document_id, uid, link.to_document_id, uid)) return false;
       insert.run(uid, link.kind, link.source, link.state, link.reason, link.confidence ?? null, createdAt,
         link.from_document_id, uid, link.to_document_id, uid);
-      if (link.source === 'owner') confirmByOwner.run(uid, link.from_document_id, link.to_document_id, link.kind);
+      if (link.source === 'owner' && !asExported) confirmByOwner.run(uid, link.from_document_id, link.to_document_id, link.kind);
       return true;
     },
 
@@ -85,14 +85,6 @@ export function linkRepository(db: Database): LinkRepository {
 
     async all(userId) {
       return everything.all(owner(userId)) as DocumentLink[];
-    },
-
-    async restore(userId, link, createdAt) {
-      const uid = owner(userId);
-      if (!exists.get(link.from_document_id, uid, link.to_document_id, uid)) return false;
-      insert.run(uid, link.kind, link.source, link.state, link.reason, link.confidence ?? null, createdAt,
-        link.from_document_id, uid, link.to_document_id, uid);
-      return true;
     },
 
     async dismissedPairs(userId, documentId) {
