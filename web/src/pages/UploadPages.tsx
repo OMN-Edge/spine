@@ -18,6 +18,7 @@ import { useI18n } from '../i18n';
 import DeviceImg from '../components/DeviceImg';
 import { placeOn, useDragScroll } from '../drag-scroll';
 import { RegroupPreview, RegroupToolbar, SortButton, useRegroup } from '../components/AutoRegroup';
+import { useRegroupPending } from '../components/useRegroupPending';
 
 /**
  * One upload's pages, grouped into the documents they were read as, for fixing the
@@ -48,19 +49,12 @@ export default function UploadPages() {
   const [notice, setNotice] = useState<React.ReactNode>('');
   // Which page is open in the big preview, by its position in the upload.
   const [preview, setPreview] = useState<number | null>(null);
-  // Documents changed by a split or join and not yet read again. Kept for the tab, so a reload does not forget them.
-  const pendingKey = `spine.regroup.${id}`;
-  const [pending, setPending] = useState<string[]>(() => {
-    try { return JSON.parse(sessionStorage.getItem(pendingKey) ?? '[]') as string[]; } catch { return []; }
-  });
   // Before the grouping is confirmed nothing is read, so there is no “Read them again” to press: the server marks the documents it changes.
   const unconfirmed = layout?.grouping_confirmed === false;
+  // Documents changed by a split or join and not yet read again, this upload's.
+  const { pending, setPending, track } = useRegroupPending(id, unconfirmed);
   // While the grouping waits, the assistant offers to say what this page is, where to look first and whether anything is mixed up: where the plan has the assistant.
   useHelpOffer(unconfirmed && assistantInPlan(billing) && layout ? layout.id : null);
-  const track = (update: (prev: string[]) => string[]) => { if (!unconfirmed) setPending(update); };
-  useEffect(() => {
-    try { sessionStorage.setItem(pendingKey, JSON.stringify(pending)); } catch { /* the list still works without it */ }
-  }, [pendingKey, pending]);
   // A change that would replace what the owner already reviewed waits here for a yes.
   const [confirm, setConfirm] = useState<{ verb: string; button: string; run: () => void; titles: string[] } | null>(null);
   // Dragging a page: which one, and which place it is over.
