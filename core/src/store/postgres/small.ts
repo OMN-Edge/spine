@@ -2,8 +2,7 @@ import type { CookieSessionRepository, InvitationRepository, EnrolmentClaim, Enr
 import { owner } from '../owner.js';
 import { monthOfKey, usageKeysToForget } from '../months.js';
 import { changed, countOf, many, one, type Query } from './query.js';
-
-const SESSION_COLUMNS = 'id, created_at, last_seen_at, user_agent, address';
+import { ENROLMENT_COLUMNS as OFFER_COLUMNS, SESSION_COLUMNS } from '../account-rows.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function sessionRepository(q: Query): SessionRepository {
@@ -102,8 +101,6 @@ export function usageRepository(q: Query): UsageRepository {
     },
   };
 }
-
-const OFFER_COLUMNS = 'id, state, expires_at, requested_at, requester_agent, requester_country';
 
 /**
  * Every statement on the signed-in side filters by `user_id` (SECURITY.md P12). `request` and `claim` are the public side, scoped by the

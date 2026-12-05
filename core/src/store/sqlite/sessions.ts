@@ -2,8 +2,7 @@ import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { SessionRecord, SessionRepository } from '../types.js';
 import { countOf } from './sql.js';
-
-const COLUMNS = 'id, created_at, last_seen_at, user_agent, address';
+import { SESSION_COLUMNS as COLUMNS } from '../account-rows.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function sessionRepository(db: Database): SessionRepository {

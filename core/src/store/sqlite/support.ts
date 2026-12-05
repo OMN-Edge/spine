@@ -1,10 +1,9 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { SupportKind, SupportMessageRecord, SupportRepository, SupportRequestRecord } from '../types.js';
+import { SUPPORT_MESSAGE_COLUMNS as MESSAGE_COLUMNS, SUPPORT_REQUEST_COLUMNS as REQUEST_COLUMNS } from '../account-rows.js';
+import { personMessage } from '../account-rules.js';
 import { countOf } from './sql.js';
-
-const REQUEST_COLUMNS = 'id, user_id, key_id, wrapped_user, wrapped_support, context, state, opened_at, last_at, last_from, answered_by, closed_at, closed_by, person_seen_at, access';
-const MESSAGE_COLUMNS = 'request_id, user_id, seq, author, author_id, kind, body, at';
 
 /**
  * A person's requests for help (SECURITY.md M-58). The person's side filters by `user_id` (P12); the desk's side (`request`, `deskList`, `deskOf`,
@@ -32,13 +31,14 @@ export function supportRepository(db: Database): SupportRepository {
   const deskWaiting = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE state = 'waiting' ORDER BY last_at ASC LIMIT ? OFFSET ?`);
   const deskOther = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE state = ? ORDER BY last_at DESC LIMIT ? OFFSET ?`);
   const deskOf = db.prepare(`SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE user_id = ? ORDER BY opened_at ASC`);
-  const messagesOf = db.prepare(`SELECT ${MESSAGE_COLUMNS} FROM support_messages WHERE request_id = ? ORDER BY seq`);
+  // The person's messages, all requests at once: the desk shows them under their request.
+  const messagesOfPerson = db.prepare(`SELECT ${MESSAGE_COLUMNS} FROM support_messages WHERE user_id = ? ORDER BY request_id, seq`);
   const close = db.prepare("UPDATE support_requests SET state = 'closed', closed_at = ?, closed_by = ? WHERE id = ? AND state <> 'closed'");
   const reopen = db.prepare("UPDATE support_requests SET state = CASE WHEN last_from = 'support' THEN 'answered' ELSE 'waiting' END, closed_at = NULL, closed_by = NULL, last_at = ? WHERE id = ? AND state = 'closed'");
   const counts = db.prepare("SELECT SUM(CASE WHEN state = 'waiting' THEN 1 ELSE 0 END) AS waiting, SUM(CASE WHEN state = 'answered' THEN 1 ELSE 0 END) AS answered, MIN(CASE WHEN state = 'waiting' THEN last_at END) AS oldest FROM support_requests");
-  const old = db.prepare("SELECT id FROM support_requests WHERE state = 'closed' AND closed_at < ?");
-  const dropMessagesById = db.prepare('DELETE FROM support_messages WHERE request_id = ?');
-  const dropById = db.prepare('DELETE FROM support_requests WHERE id = ?');
+  const old = db.prepare("SELECT COUNT(*) AS n FROM support_requests WHERE state = 'closed' AND closed_at < ?");
+  const dropOldMessages = db.prepare("DELETE FROM support_messages WHERE request_id IN (SELECT id FROM support_requests WHERE state = 'closed' AND closed_at < ?)");
+  const dropOld = db.prepare("DELETE FROM support_requests WHERE state = 'closed' AND closed_at < ?");
 
   const add = (requestId: string, userId: string, author: 'person' | 'support', authorId: string | null, kind: SupportKind, body: string, at: string) => {
     const seq = countOf(nextSeq, requestId);
@@ -52,13 +52,11 @@ export function supportRepository(db: Database): SupportRepository {
     return 'ok';
   });
   const addFromPerson = db.transaction((userId: string, id: string, kind: SupportKind, body: string, at: string): number | null => {
-    const r = get.get(userId, id) as SupportRequestRecord | undefined;
-    if (!r || (kind === 'records_grant' && r.state === 'closed')) return null;
-    // A person's own text asks for an answer again; their yes or no to the records does not reopen a closed request.
-    if (kind === 'text') {
-      if (r.state === 'closed' && openOf.get(userId)) return null;
-      fromPerson.run(at, at, userId, id);
-    } else touchPerson.run(at, userId, id);
+    const r = (get.get(userId, id) as SupportRequestRecord | undefined) ?? null;
+    const step = personMessage(r, userId, kind, openOf.get(userId) !== undefined);
+    if (step === null) return null;
+    if (step === 'reopen') fromPerson.run(at, at, userId, id);
+    else touchPerson.run(at, userId, id);
     return add(id, userId, 'person', null, kind, body, at);
   });
   const addFromSupport = db.transaction((id: string, authorId: string, kind: SupportKind, body: string, at: string): number | null => {
@@ -81,9 +79,10 @@ export function supportRepository(db: Database): SupportRepository {
     return r;
   });
   const prune = db.transaction((before: string): number => {
-    const ids = (old.all(before) as Array<{ id: string }>).map(r => r.id);
-    for (const id of ids) { dropMessagesById.run(id); dropById.run(id); }
-    return ids.length;
+    const n = countOf(old, before);
+    dropOldMessages.run(before);
+    dropOld.run(before);
+    return n;
   });
   return {
     async open(userId, r, body) { return open(owner(userId), r, body); },
@@ -99,7 +98,8 @@ export function supportRepository(db: Database): SupportRepository {
     async request(id) { return (byId.get(id) as SupportRequestRecord | undefined) ?? null; },
     async deskList(state, limit, offset = 0) { return (state === 'waiting' ? deskWaiting.all(limit, offset) : deskOther.all(state, limit, offset)) as SupportRequestRecord[]; },
     async deskOf(userId) {
-      return (deskOf.all(userId) as SupportRequestRecord[]).map(r => ({ ...r, messages: messagesOf.all(r.id) as SupportMessageRecord[] }));
+      const messages = messagesOfPerson.all(userId) as SupportMessageRecord[];
+      return (deskOf.all(userId) as SupportRequestRecord[]).map(r => ({ ...r, messages: messages.filter(m => m.request_id === r.id) }));
     },
     async addFromSupport(id, authorId, kind, body, at) { return addFromSupport(id, authorId, kind, body, at); },
     async close(id, by, at) { return close.run(at, by, id).changes > 0; },

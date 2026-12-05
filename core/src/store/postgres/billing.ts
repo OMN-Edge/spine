@@ -1,47 +1,6 @@
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository, InvoiceIndex } from '../types.js';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository,} from '../types.js';
 import { changed, countOf, many, one, type Begin, type Query } from './query.js';
-
-const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
-
-const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
-  user_id: r.user_id as string,
-  provider: r.provider as SubscriptionRecord['provider'],
-  customer_id: (r.customer_id as string | null) ?? null,
-  subscription_id: (r.subscription_id as string | null) ?? null,
-  interval: (r.billing_interval as SubscriptionRecord['interval']) ?? null,
-  plan: r.plan === 'family' ? 'family' : r.plan === 'essential' ? 'essential' : 'premium',
-  status: r.status as string,
-  founding: r.founding === 1,
-  current_period_end: (r.current_period_end as string | null) ?? null,
-  cancel_scheduled: r.cancel_scheduled === 1,
-  updated_at: r.updated_at as string,
-  started_at: (r.started_at as string | null) ?? null,
-});
-
-const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor', 'issuer'];
-const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note, subscription_id';
-const asWithdrawal = (r: Record<string, unknown>): WithdrawalRecord => ({
-  id: r.id as string, user_id: r.user_id as string, state: r.state as WithdrawalRecord['state'], requested_at: r.requested_at as string, decided_at: (r.decided_at as string | null) ?? null,
-  refunded_minor: r.refunded_minor === null || r.refunded_minor === undefined ? null : Number(r.refunded_minor), note: (r.note as string | null) ?? null,
-  subscription_id: (r.subscription_id as string | null) ?? null,
-});
-const EFACTURA_FIELDS = ['xml', 'input', 'anaf_index', 'anaf_state', 'anaf_message', 'signed'];
-const EFACTURA_COLUMNS = 'draft_id, kind, series, number, issue_date, reverses, xml, input, anaf_index, anaf_state, anaf_message, signed, created_at, updated_at';
-const asDocument = (r: Record<string, unknown>): EfacturaDocument => ({
-  draft_id: r.draft_id as string, kind: r.kind as EfacturaDocument['kind'], series: r.series as string, number: Number(r.number), issue_date: r.issue_date as string,
-  reverses: (r.reverses as string | null) ?? null, xml: (r.xml as string | null) ?? null, input: (r.input as string | null) ?? null, anaf_index: (r.anaf_index as string | null) ?? null,
-  anaf_state: (r.anaf_state as EfacturaDocument['anaf_state']) ?? null, anaf_message: (r.anaf_message as string | null) ?? null, signed: (r.signed as string | null) ?? null,
-  created_at: r.created_at as string, updated_at: r.updated_at as string,
-});
-const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, issuer, created_at, updated_at';
-const asInvoice = (r: Record<string, unknown>): QueuedInvoice => ({
-  ref: r.ref as string, user_id: (r.user_id as string | null) ?? null, state: r.state as QueuedInvoice['state'], attempts: Number(r.attempts), next_attempt_at: r.next_attempt_at as string,
-  last_error: (r.last_error as string | null) ?? null, issuer_ref: (r.issuer_ref as string | null) ?? null, series: (r.series as string | null) ?? null, number: (r.number as string | null) ?? null,
-  resume: (r.resume as QueuedInvoice['resume']) ?? null, eu_minor: r.eu_minor === null || r.eu_minor === undefined ? null : Number(r.eu_minor),
-  refund_minor: r.refund_minor === null || r.refund_minor === undefined ? null : Number(r.refund_minor),
-  issuer: (r.issuer as string | null) ?? null,
-  created_at: r.created_at as string, updated_at: r.updated_at as string,
-});
+import { EFACTURA_COLUMNS, EFACTURA_FIELDS, INVOICE_COLUMNS, INVOICE_FIELDS, SUBSCRIPTION_COLUMNS as COLUMNS, WITHDRAWAL_COLUMNS, asEfacturaDocument as asDocument, asInvoice, asInvoiceIndex, asSubscription, asWithdrawal } from '../account-rows.js';
 
 export function billingRepository(q: Query, begin: Begin): BillingRepository {
   const find = async (where: string, key: string) => {
@@ -173,7 +132,7 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
       const documents = await many(q, `SELECT draft_id, kind, series, number, issue_date, anaf_state, anaf_message, input::json->'buyer'->>'name' AS buyer, input::json->>'reverses' AS reverses_number FROM efactura_documents`, []);
       const queued = await many(q, `SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, d.document::json->>'issueDate' AS issue_date, d.document::json->'buyer'->>'name' AS buyer, d.document::json->>'reverses' AS reverses_number
         FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`, []);
-      return { documents: documents.map(d => ({ ...d, number: Number((d as { number: unknown }).number) })), queued } as unknown as InvoiceIndex;
+      return asInvoiceIndex(documents, queued);
     },
     async efacturaDocumentsDatedBetween(from, to) {
       return (await many(q, 'SELECT draft_id, kind, series, number, issue_date, reverses, input, anaf_index, anaf_state FROM efactura_documents WHERE issue_date >= $1 AND issue_date < $2 ORDER BY issue_date, number', [from, to])) as Awaited<ReturnType<BillingRepository['efacturaDocumentsDatedBetween']>>;

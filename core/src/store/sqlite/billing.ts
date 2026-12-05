@@ -1,31 +1,12 @@
 import type { Database } from './driver.js';
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository, InvoiceIndex } from '../types.js';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository } from '../types.js';
 import { countOf } from './sql.js';
-
-const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
-
-const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
-  user_id: r.user_id as string,
-  provider: r.provider as SubscriptionRecord['provider'],
-  customer_id: (r.customer_id as string | null) ?? null,
-  subscription_id: (r.subscription_id as string | null) ?? null,
-  interval: (r.billing_interval as SubscriptionRecord['interval']) ?? null,
-  plan: r.plan === 'family' ? 'family' : r.plan === 'essential' ? 'essential' : 'premium',
-  status: r.status as string,
-  founding: r.founding === 1,
-  current_period_end: (r.current_period_end as string | null) ?? null,
-  cancel_scheduled: r.cancel_scheduled === 1,
-  updated_at: r.updated_at as string,
-  started_at: (r.started_at as string | null) ?? null,
-});
-
-const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor', 'issuer'];
-const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note, subscription_id';
-const EFACTURA_FIELDS = ['xml', 'input', 'anaf_index', 'anaf_state', 'anaf_message', 'signed'];
-const EFACTURA_COLUMNS = 'draft_id, kind, series, number, issue_date, reverses, xml, input, anaf_index, anaf_state, anaf_message, signed, created_at, updated_at';
-const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, issuer, created_at, updated_at';
+import { EFACTURA_COLUMNS, EFACTURA_FIELDS, INVOICE_COLUMNS, INVOICE_FIELDS, SUBSCRIPTION_COLUMNS as COLUMNS, WITHDRAWAL_COLUMNS, asEfacturaDocument, asInvoice, asInvoiceIndex, asSubscription, asWithdrawal } from '../account-rows.js';
 
 type EfacturaTokensRow = NonNullable<Awaited<ReturnType<BillingRepository['efacturaTokens']>>>;
+
+const rows = <T>(list: unknown[], as: (r: Record<string, unknown>) => T): T[] => (list as Array<Record<string, unknown>>).map(as);
+const maybe = <T>(row: unknown, as: (r: Record<string, unknown>) => T): T | null => (row ? as(row as Record<string, unknown>) : null);
 
 /** The account's own row is read with its id; the provider's side finds one by the provider's ids (store/types.ts, exceptions). */
 export function billingRepository(db: Database): BillingRepository {
@@ -86,12 +67,12 @@ export function billingRepository(db: Database): BillingRepository {
   const queuedIndex = db.prepare(`SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, json_extract(d.document, '$.issueDate') AS issue_date, json_extract(d.document, '$.buyer.name') AS buyer, json_extract(d.document, '$.reverses') AS reverses_number
     FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`);
   const reserve = db.transaction((draftId: string, kind: string, series: string, issueDate: string, at: string, reverses: string | null) => {
-    const existing = oneDocument.get(draftId) as EfacturaDocument | undefined;
-    if (existing) return existing;
+    const existing = oneDocument.get(draftId) as Record<string, unknown> | undefined;
+    if (existing) return asEfacturaDocument(existing);
     newSeries.run(series);
     const { n } = takeNumber.get(series) as { n: number };
     putDocument.run(draftId, kind, series, n, issueDate, reverses, at, at);
-    return oneDocument.get(draftId) as EfacturaDocument;
+    return asEfacturaDocument(oneDocument.get(draftId) as Record<string, unknown>);
   });
   const finish = db.transaction((state: string, now: string, maxAgeMs: number) => {
     const pending = takePending.get(state) as { created_at: string } | undefined;
@@ -118,17 +99,17 @@ export function billingRepository(db: Database): BillingRepository {
     async customerOf(userId) { return ((customer.get(userId) as { customer_id: string } | undefined)?.customer_id) ?? null; },
     async setCustomer(userId, customerId, at) { setCustomer.run(userId, customerId, at); },
     async requestWithdrawal(id, userId, at, subscriptionId = null) { return requestW.run(id, userId, at, subscriptionId).changes === 1; },
-    async withdrawals(state, limit, offset = 0) { return (state === null ? allW.all(limit, offset) : byStateW.all(state, limit, offset)) as WithdrawalRecord[]; },
+    async withdrawals(state, limit, offset = 0) { return ((state === null ? allW.all(limit, offset) : byStateW.all(state, limit, offset)) as Array<Record<string, unknown>>).map(asWithdrawal); },
     async refundedWithdrawalsOf(userId) { return countOf(refundedW, userId); },
     async withdrawalCount(state) { return state === null ? countOf(countW) : countOf(countByStateW, state); },
-    async withdrawal(id) { return (oneW.get(id) as WithdrawalRecord | undefined) ?? null; },
-    async openWithdrawalOf(userId) { return (openW.get(userId) as WithdrawalRecord | undefined) ?? null; },
+    async withdrawal(id) { return maybe(oneW.get(id), asWithdrawal); },
+    async openWithdrawalOf(userId) { return maybe(openW.get(userId), asWithdrawal); },
     async decideWithdrawal(id, d, at) { decideW.run(d.state, at, d.refundedMinor, d.note, id); },
-    async invoicesOf(userId) { return ofUser.all(userId) as QueuedInvoice[]; },
-    async invoicesMadeOf(userId, limit, offset = 0) { return made.all(userId, limit, offset) as QueuedInvoice[]; },
+    async invoicesOf(userId) { return rows(ofUser.all(userId), asInvoice); },
+    async invoicesMadeOf(userId, limit, offset = 0) { return rows(made.all(userId, limit, offset), asInvoice); },
     async invoicesMadeCountOf(userId) { return countOf(madeCount, userId); },
     async firstPaymentAt(userId) { return ((firstPay.get(userId) as { at: string | null }).at) ?? null; },
-    async invoicesStopped(limit, offset = 0) { return stopped.all(limit, offset) as QueuedInvoice[]; },
+    async invoicesStopped(limit, offset = 0) { return rows(stopped.all(limit, offset), asInvoice); },
     async invoiceCounts() {
       const counts: Record<string, number> = { pending: 0, issued: 0, done: 0, failed: 0, check: 0 };
       for (const r of countsByState.all() as Array<{ state: string; n: number }>) counts[r.state] = Number(r.n);
@@ -136,8 +117,8 @@ export function billingRepository(db: Database): BillingRepository {
     },
     async euSalesMinor(year) { return Number((euSales.get(`${year}-01-01`, `${year + 1}-01-01`) as { n: number | null }).n ?? 0); },
     async queueInvoice(ref, userId, at) { return queue.run(ref, userId, at, at, at).changes === 1; },
-    async invoicesDue(now, limit) { return due.all(now, limit) as QueuedInvoice[]; },
-    async invoice(ref) { return (oneInvoice.get(ref) as QueuedInvoice | undefined) ?? null; },
+    async invoicesDue(now, limit) { return rows(due.all(now, limit), asInvoice); },
+    async invoice(ref) { return maybe(oneInvoice.get(ref), asInvoice); },
     async keepInvoiceDocument(ref, document, at) { keepDocument.run(ref, document, at); },
     async invoiceDocument(ref) { return ((oneInvoiceDocument.get(ref) as { document: string } | undefined)?.document) ?? null; },
     async invoiceDocumentsMadeBetween(from, to) { return madeBetween.all(from, to) as Array<{ ref: string; document: string }>; },
@@ -153,13 +134,13 @@ export function billingRepository(db: Database): BillingRepository {
     async efacturaBeginAuthorisation(state, at) { beginAuth.run(state, at); },
     async efacturaFinishAuthorisation(state, now, maxAgeMs) { return finish(state, now, maxAgeMs); },
     async efacturaReserve(draftId, kind, series, issueDate, at, reverses) { return reserve(draftId, kind, series, issueDate, at, reverses); },
-    async efacturaDocument(draftId) { return (oneDocument.get(draftId) as EfacturaDocument | undefined) ?? null; },
+    async efacturaDocument(draftId) { return maybe(oneDocument.get(draftId), asEfacturaDocument); },
     async efacturaUpdateDocument(draftId, patch: EfacturaDocumentPatch, at) {
       const known = Object.entries(patch).filter(([k]) => EFACTURA_FIELDS.includes(k));
       if (known.length === 0) return;
       db.prepare(`UPDATE efactura_documents SET ${known.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE draft_id = ?`).run(...known.map(([, v]) => v as string | null), at, draftId);
     },
-    async invoiceIndex() { return { documents: documentIndex.all(), queued: queuedIndex.all() } as unknown as InvoiceIndex; },
+    async invoiceIndex() { return asInvoiceIndex(documentIndex.all() as Array<Record<string, unknown>>, queuedIndex.all() as Array<Record<string, unknown>>); },
     async efacturaDocumentsDatedBetween(from, to) { return datedBetween.all(from, to) as Awaited<ReturnType<BillingRepository['efacturaDocumentsDatedBetween']>>; },
   };
 }

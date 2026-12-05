@@ -1,10 +1,8 @@
 import { owner } from '../owner.js';
 import type { SupportKind, SupportMessageRecord, SupportRepository, SupportRequestRecord } from '../types.js';
+import { SUPPORT_MESSAGE_COLUMNS as MESSAGE_COLUMNS, SUPPORT_REQUEST_COLUMNS as REQUEST_COLUMNS, asSupportMessage as asMessage } from '../account-rows.js';
+import { personMessage } from '../account-rules.js';
 import { changed, countOf, many, one, type Begin, type Query } from './query.js';
-
-const REQUEST_COLUMNS = 'id, user_id, key_id, wrapped_user, wrapped_support, context, state, opened_at, last_at, last_from, answered_by, closed_at, closed_by, person_seen_at, access';
-const MESSAGE_COLUMNS = 'request_id, user_id, seq, author, author_id, kind, body, at';
-const asMessage = (r: SupportMessageRecord): SupportMessageRecord => ({ ...r, seq: Number(r.seq) });
 
 /** As `sqlite/support.ts`: the person's side filters by `user_id` (P12); the desk's side is exception 10 of store/types.ts. */
 export function supportRepository(q: Query, begin: Begin): SupportRepository {
@@ -35,11 +33,11 @@ export function supportRepository(q: Query, begin: Begin): SupportRepository {
       return begin(async run => {
         await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [uid]);
         const r = await lockRequest(run, id);
-        if (!r || r.user_id !== uid || (kind === 'records_grant' && r.state === 'closed')) return null;
-        if (kind === 'text') {
-          if (r.state === 'closed' && await one(run, "SELECT id FROM support_requests WHERE user_id = $1 AND state <> 'closed' LIMIT 1", [uid])) return null;
-          await run("UPDATE support_requests SET state = 'waiting', last_at = $1, last_from = 'person', closed_at = NULL, closed_by = NULL, person_seen_at = $1 WHERE user_id = $2 AND id = $3", [at, uid, id]);
-        } else await run('UPDATE support_requests SET person_seen_at = $1 WHERE user_id = $2 AND id = $3', [at, uid, id]);
+        const anotherOpen = (await one(run, "SELECT id FROM support_requests WHERE user_id = $1 AND state <> 'closed' LIMIT 1", [uid])) !== null;
+        const step = personMessage(r, uid, kind, anotherOpen);
+        if (step === null) return null;
+        if (step === 'reopen') await run("UPDATE support_requests SET state = 'waiting', last_at = $1, last_from = 'person', closed_at = NULL, closed_by = NULL, person_seen_at = $1 WHERE user_id = $2 AND id = $3", [at, uid, id]);
+        else await run('UPDATE support_requests SET person_seen_at = $1 WHERE user_id = $2 AND id = $3', [at, uid, id]);
         return add(run, id, uid, 'person', null, kind, body, at);
       });
     },
@@ -73,7 +71,9 @@ export function supportRepository(q: Query, begin: Begin): SupportRepository {
     },
     async deskOf(userId) {
       const rows = await many<SupportRequestRecord>(q, `SELECT ${REQUEST_COLUMNS} FROM support_requests WHERE user_id = $1 ORDER BY opened_at ASC`, [userId]);
-      return Promise.all(rows.map(async r => ({ ...r, messages: (await many<SupportMessageRecord>(q, `SELECT ${MESSAGE_COLUMNS} FROM support_messages WHERE request_id = $1 ORDER BY seq`, [r.id])).map(asMessage) })));
+      // The person's messages, all requests at once: the desk shows them under their request.
+      const messages = (await many<SupportMessageRecord>(q, `SELECT ${MESSAGE_COLUMNS} FROM support_messages WHERE user_id = $1 ORDER BY request_id, seq`, [userId])).map(asMessage);
+      return rows.map(r => ({ ...r, messages: messages.filter(m => m.request_id === r.id) }));
     },
     async addFromSupport(id, authorId, kind, body, at) {
       return begin(async run => {
@@ -93,11 +93,10 @@ export function supportRepository(q: Query, begin: Begin): SupportRepository {
     },
     async prune(before) {
       return begin(async run => {
-        const ids = (await many<{ id: string }>(run, "SELECT id FROM support_requests WHERE state = 'closed' AND closed_at < $1", [before])).map(r => r.id);
-        for (const id of ids) {
-          await run('DELETE FROM support_messages WHERE request_id = $1', [id]);
-          await run('DELETE FROM support_requests WHERE id = $1', [id]);
-        }
+        const ids = (await many<{ id: string }>(run, "SELECT id FROM support_requests WHERE state = 'closed' AND closed_at < $1 FOR UPDATE", [before])).map(r => r.id);
+        if (ids.length === 0) return 0;
+        await run('DELETE FROM support_messages WHERE request_id = ANY($1)', [ids]);
+        await run('DELETE FROM support_requests WHERE id = ANY($1)', [ids]);
         return ids.length;
       });
     },

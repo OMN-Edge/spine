@@ -1,13 +1,7 @@
 import type { Database } from './driver.js';
-import type { JobLevel, OperatorLogRecord, StaffRecord, StaffRepository, SupportHolderRecord, SupportKeyRecord } from '../types.js';
+import type { OperatorLogRecord, StaffRepository, SupportHolderRecord, SupportKeyRecord } from '../types.js';
 import { countOf } from './sql.js';
-
-const STAFF_COLUMNS = 'user_id, support, billing, marketing, given_by, given_at, notice_days, notice_from, notice_to, notice_mode, read_languages, morning_on, last_notice_at';
-const LOG_COLUMNS = 'id, at, actor_id, subject_id, kind, detail';
-const KEY_COLUMNS = 'id, public_key, made_by, made_at, retired_at';
-const HOLDER_COLUMNS = 'key_id, user_id, sealed, boxed, given_by, given_at';
-
-const asStaff = (r: Record<string, unknown>): StaffRecord => ({ ...(r as unknown as StaffRecord), support: r.support === 1, billing: r.billing as JobLevel, marketing: r.marketing as JobLevel });
+import { HOLDER_COLUMNS, LOG_COLUMNS, STAFF_COLUMNS, SUPPORT_KEY_COLUMNS as KEY_COLUMNS, asLogEntry, asStaff } from '../account-rows.js';
 
 /** The operator's side (store/types.ts, exception 10): reached only by routes that checked the job first. */
 export function staffRepository(db: Database): StaffRepository {
@@ -49,7 +43,7 @@ export function staffRepository(db: Database): StaffRepository {
     async claimMorning(userId, day) { return morning.run(day, userId, day).changes > 0; },
     async claimNotice(userId, at, notBefore) { return notice.run(at, userId, notBefore).changes > 0; },
     async log(e) { log.run(e.at, e.actor_id, e.subject_id, e.kind, e.detail); },
-    async logPage(limit, offset = 0) { return logPage.all(limit, offset) as OperatorLogRecord[]; },
+    async logPage(limit, offset = 0) { return (logPage.all(limit, offset) as OperatorLogRecord[]).map(asLogEntry); },
     async logCount() { return countOf(logCount); },
     async pruneLog(before) { return pruneLog.run(before).changes; },
     async supportKey() { return (current.get() as SupportKeyRecord | undefined) ?? null; },

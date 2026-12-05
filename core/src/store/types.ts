@@ -44,12 +44,14 @@ import type {
  *     the link's id, never from a session (P12).
  *  2. `shareLinks.logAccess` — the caller is an unauthenticated reader by
  *     definition (P7).
- *  3. `shared.get`, `shared.createRequest`/`getRequest`, `shared.logOpen` and `shared.expired` — the public side of a sealed share: scoped
+ *  3. `shared.get`, `shared.ownerOf`, `shared.createRequest`/`getRequest` and `shared.logOpen` — the public side of a sealed share: scoped
  *     by the bundle's id, which is random and in the link, and answering only what the link's holder may see (metadata and sealed bytes).
- *  4. `enrolments.request`, `enrolments.claim` — the unauthenticated side of letting a new device in (SECURITY.md **M-41**): scoped by the
- *     offer's id, which the one-time code makes and the server cannot reverse, and answering only whether the holder may go on.
- *  5. `maintenance.*` — boot-time operations across all rows, run by the
- *     process itself with no acting user.
+ *     `shared.take(callerId, …)` is scoped by the caller, and reaches another account's card only through a grant that made the caller its owner (M-51).
+ *  4. `enrolments.request`, `enrolments.claim` and `delegations.peekNote` — the unauthenticated side of letting a new device in (SECURITY.md
+ *     **M-41**) and of an invitation to share a profile: scoped by the offer's id, which the one-time code makes and the server cannot reverse,
+ *     and answering only whether the holder may go on (and the invitation's sealed note).
+ *  5. `maintenance.*` and the process's own jobs across all accounts, with no acting user: `shared.cardsToRemind`/`markReminded`/`endedWithFiles`/
+ *     `forgetEnded`, `usage.waitingAlerts`, `invitations.due`/`sweep`. Each answers ids and times, never a record.
  *  6. `users.*` — the identity layer. Login has to find a user by email before
  *     there is an acting user, and every request resolves its session to a user
  *     here.
@@ -60,7 +62,7 @@ import type {
  *     all accounts. Nothing here answers more than a plan.
  *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
- * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `close`, `reopen`, `counts`, `prune`) — the operator's side
+ * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
  *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
  *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times.
  */

@@ -1,8 +1,10 @@
 import type { FamilyRepository, SeatRefusal } from '../types.js';
 import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 import { owner } from '../owner.js';
+import { seatRefusal } from '../account-rules.js';
 
-const DAY_MS = 24 * 3600e3;
+/** The organizer's account and its members' (`$1` is the organizer): what a family plan's pool counts. */
+const POOL = '(user_id = $1 OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = $1))';
 
 /** Every statement names the acting account, as the organizer or as the member (SECURITY.md P12). */
 export function familyRepository(q: Query, begin: Begin): FamilyRepository {
@@ -15,14 +17,13 @@ export function familyRepository(q: Query, begin: Begin): FamilyRepository {
       return many<{ id: string; email: string; name: string | null; joined_at: string }>(q, 'SELECT m.member_id AS id, u.email AS email, u.display_name AS name, m.joined_at AS joined_at FROM family_members m JOIN users u ON u.id = m.member_id WHERE m.organizer_id = $1 ORDER BY m.joined_at, m.member_id', [owner(organizerId)]);
     },
     async profilesHeld(organizerId) {
-      const r = await one<{ n: number }>(q, `SELECT COUNT(*) AS n FROM vault_objects WHERE kind = 'profile' AND deleted = 0 AND (user_id = $1 OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = $1))`, [owner(organizerId)]);
-      return Number(r!.n);
+      return countOf(q, `SELECT COUNT(*) AS n FROM vault_objects WHERE kind = 'profile' AND deleted = 0 AND ${POOL}`, [owner(organizerId)]);
     },
     async pool(organizerId, now) {
       const id = owner(organizerId);
-      const bytes = await one<{ n: number }>(q, `SELECT COALESCE(SUM(size), 0) AS n FROM vault_objects WHERE deleted = 0 AND (user_id = $1 OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = $1))`, [id]);
-      const links = await one<{ n: number }>(q, `SELECT COUNT(*) AS n FROM shared_bundles WHERE kind = 'share' AND revoked_at IS NULL AND expires_at > $2 AND (user_id = $1 OR user_id IN (SELECT member_id FROM family_members WHERE organizer_id = $1))`, [id, now]);
-      return { bytes: Number(bytes!.n), links: Number(links!.n) };
+      const bytes = await countOf(q, `SELECT COALESCE(SUM(size), 0) AS n FROM vault_objects WHERE deleted = 0 AND ${POOL}`, [id]);
+      const links = await countOf(q, `SELECT COUNT(*) AS n FROM shared_bundles WHERE kind = 'share' AND revoked_at IS NULL AND expires_at > $2 AND ${POOL}`, [id, now]);
+      return { bytes, links };
     },
     async invites(organizerId, now) {
       return many<{ id: string; created_at: string; expires_at: string }>(q, "SELECT id, created_at, expires_at FROM family_invites WHERE organizer_id = $1 AND state = 'offered' AND expires_at > $2 ORDER BY created_at", [owner(organizerId), now]);
@@ -40,17 +41,19 @@ export function familyRepository(q: Query, begin: Begin): FamilyRepository {
     async join(userId, id, secretHash, now, rules) {
       const me = owner(userId);
       return begin(async run => {
-        const invite = await one(run, "SELECT organizer_id FROM family_invites WHERE id = $1 AND secret_hash = $2 AND state = 'offered' AND expires_at > $3 AND organizer_id <> $4 FOR UPDATE", [id, secretHash, now, me]);
+        const invite = await one<{ organizer_id: string }>(run, "SELECT organizer_id FROM family_invites WHERE id = $1 AND secret_hash = $2 AND state = 'offered' AND expires_at > $3 AND organizer_id <> $4 FOR UPDATE", [id, secretHash, now, me]);
         if (!invite) return 'invalid' as SeatRefusal;
-        const organizerId = invite.organizer_id as string;
+        const organizerId = invite.organizer_id;
         // The organizer's row is locked, so two people taking the last seat at once are taken one after the other.
         await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [organizerId]);
-        if (await one(run, 'SELECT 1 FROM family_members WHERE member_id = $1', [me])) return 'already_member' as SeatRefusal;
-        if (await one(run, 'SELECT 1 FROM family_members WHERE organizer_id = $1', [me])) return 'is_organizer' as SeatRefusal;
-        const gone = await one(run, 'SELECT organizer_id, left_at FROM family_left WHERE member_id = $1', [me]);
-        if (gone && gone.organizer_id !== organizerId && Date.parse(gone.left_at as string) + rules.cooldownDays * DAY_MS > Date.parse(now)) return 'cooldown' as SeatRefusal;
-        const used = await countOf(run, 'SELECT COUNT(*) AS n FROM family_members WHERE organizer_id = $1', [organizerId]);
-        if (used + 1 >= rules.seats) return 'full' as SeatRefusal;
+        const refusal = seatRefusal({
+          organizerId,
+          alreadyMember: (await one(run, 'SELECT 1 FROM family_members WHERE member_id = $1', [me])) !== null,
+          isOrganizer: (await one(run, 'SELECT 1 FROM family_members WHERE organizer_id = $1', [me])) !== null,
+          left: await one<{ organizer_id: string; left_at: string }>(run, 'SELECT organizer_id, left_at FROM family_left WHERE member_id = $1', [me]),
+          seatsTaken: await countOf(run, 'SELECT COUNT(*) AS n FROM family_members WHERE organizer_id = $1', [organizerId]),
+        }, now, rules);
+        if (refusal !== null) return refusal;
         if ((await changed(run, "UPDATE family_invites SET state = 'used' WHERE id = $1 AND state = 'offered'", [id])) !== 1) return 'invalid' as SeatRefusal;
         await run('INSERT INTO family_members (member_id, organizer_id, joined_at) VALUES ($1, $2, $3)', [me, organizerId, now]);
         await run('DELETE FROM family_left WHERE member_id = $1', [me]);

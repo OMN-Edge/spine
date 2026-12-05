@@ -1,22 +1,10 @@
 import type { Database } from './driver.js';
-import type { VaultKeys, VaultKeysRecord, VaultObjectMeta, VaultRepository } from '../types.js';
-
-const COLUMNS = 'id, profile_id, kind, seq, size, wrapped_key, deleted, created_at, updated_at';
-
-const asMeta = (r: Record<string, unknown>): VaultObjectMeta => ({
-  id: r.id as string,
-  profile_id: r.profile_id as string,
-  kind: r.kind as string,
-  seq: r.seq as number,
-  size: r.size as number,
-  wrapped_key: r.wrapped_key as string,
-  deleted: r.deleted === 1,
-  created_at: r.created_at as string,
-  updated_at: r.updated_at as string,
-});
+import { owner } from '../owner.js';
+import type { VaultKeys, VaultObjectMeta, VaultRepository } from '../types.js';
+import { VAULT_KEY_COLUMNS, VAULT_OBJECT_COLUMNS as COLUMNS, asVaultKeys, asVaultObject as asMeta } from '../account-rows.js';
 
 export function vaultRepository(db: Database): VaultRepository {
-  const getKeys = db.prepare('SELECT user_id, kdf_salt, kdf_params, wrapped_by_master, wrapped_by_recovery, public_key, wrapped_private_key, reset_verifier, seq, created_at, updated_at FROM vault_keys WHERE user_id = ?');
+  const getKeys = db.prepare(`SELECT ${VAULT_KEY_COLUMNS} FROM vault_keys WHERE user_id = ?`);
   const insertKeys = db.prepare(`
     INSERT OR IGNORE INTO vault_keys (user_id, kdf_salt, kdf_params, wrapped_by_master, wrapped_by_recovery, public_key, wrapped_private_key, reset_verifier, seq, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
@@ -100,53 +88,65 @@ export function vaultRepository(db: Database): VaultRepository {
 
   return {
     async getKeys(userId) {
-      return (getKeys.get(userId) as VaultKeysRecord | undefined) ?? null;
+      const uid = owner(userId);
+      const row = getKeys.get(uid) as Record<string, unknown> | undefined;
+      return row ? asVaultKeys(row) : null;
     },
 
     async putKeys(userId, k: VaultKeys, now) {
-      return insertKeys.run(userId, k.kdf_salt, k.kdf_params, k.wrapped_by_master, k.wrapped_by_recovery, k.public_key, k.wrapped_private_key, k.reset_verifier ?? null, now, now).changes === 1;
+      const uid = owner(userId);
+      return insertKeys.run(uid, k.kdf_salt, k.kdf_params, k.wrapped_by_master, k.wrapped_by_recovery, k.public_key, k.wrapped_private_key, k.reset_verifier ?? null, now, now).changes === 1;
     },
 
     async replaceKeys(userId, k: VaultKeys, now) {
-      return updateKeys.run(k.kdf_salt, k.kdf_params, k.wrapped_by_master, k.wrapped_by_recovery, k.public_key, k.wrapped_private_key, now, userId).changes === 1;
+      const uid = owner(userId);
+      return updateKeys.run(k.kdf_salt, k.kdf_params, k.wrapped_by_master, k.wrapped_by_recovery, k.public_key, k.wrapped_private_key, now, uid).changes === 1;
     },
 
     async list(userId, since) {
-      return (list.all(userId, since) as Array<Record<string, unknown>>).map(asMeta);
+      const uid = owner(userId);
+      return (list.all(uid, since) as Array<Record<string, unknown>>).map(asMeta);
     },
 
     async get(userId, id) {
-      const row = get.get(userId, id) as Record<string, unknown> | undefined;
+      const uid = owner(userId);
+      const row = get.get(uid, id) as Record<string, unknown> | undefined;
       return row ? asMeta(row) : null;
     },
 
     async put(userId, object, now, maxBytes) {
-      return putTx(userId, object, now, maxBytes);
+      const uid = owner(userId);
+      return putTx(uid, object, now, maxBytes);
     },
 
     async remove(userId, id, baseSeq, now) {
-      return removeTx(userId, id, baseSeq, now);
+      const uid = owner(userId);
+      return removeTx(uid, id, baseSeq, now);
     },
 
     async restore(userId, before, seq, now) {
-      return restoreTx(userId, before, seq, now);
+      const uid = owner(userId);
+      return restoreTx(uid, before, seq, now);
     },
 
     async usage(userId) {
-      return usage.get(userId) as { objects: number; bytes: number };
+      const uid = owner(userId);
+      return usage.get(uid) as { objects: number; bytes: number };
     },
 
     async rotateProfile(userId, profileId, update, now, before) {
-      if (!rotatable(userId, profileId, update.objects)) return null;
+      const uid = owner(userId);
+      if (!rotatable(uid, profileId, update.objects)) return null;
       // The new profile record is stored now, once the check has passed and before anything is changed.
       await before();
-      const done = rotateTx(userId, profileId, update, now);
+      const done = rotateTx(uid, profileId, update, now);
       if (!done) throw new Error('the vault changed during the rotation');
       return done;
     },
 
     async erase(userId) {
-      return eraseTx(userId);
+      const uid = owner(userId);
+      return eraseTx(uid);
     },
   };
 }
