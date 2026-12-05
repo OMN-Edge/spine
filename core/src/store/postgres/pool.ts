@@ -18,7 +18,8 @@ export interface PgQueryable {
 
 /** One connection taken from the pool: a transaction lives on one, so every statement of it goes through the same. */
 export interface PgClient extends PgQueryable {
-  release(): void;
+  /** Given an error, the connection is broken and the pool discards it instead of handing it to the next caller (as `pg` does). */
+  release(err?: Error | boolean): void;
 }
 
 export interface PgPool extends PgQueryable {
