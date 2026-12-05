@@ -515,6 +515,20 @@ try {
   await wait(2500);
   const sizes = await p.evaluate(() => [...document.querySelectorAll('img')].map(i => i.naturalWidth));
   check(sizes.some(w => w > 1000), 'its page image comes from the device');
+  // "Read again" says in a line what it replaces and keeps, and not where the pages go: the owner found two paragraphs too much (2026-12-05).
+  const readAgain = await p.evaluate(async () => {
+    const pressed = text => { const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim().startsWith(text)); b?.click(); return !!b; };
+    if (!pressed('Read again')) return null;
+    await new Promise(r => setTimeout(r, 300));
+    if (!pressed('Read whole document')) return null;
+    await new Promise(r => setTimeout(r, 300));
+    const panel = [...document.querySelectorAll('p')].find(x => x.innerText.trim() === 'Read whole document')?.parentElement;
+    const text = panel?.innerText ?? '';
+    [...(panel?.querySelectorAll('button') ?? [])].find(x => x.innerText.trim() === 'Cancel')?.click();
+    return text;
+  });
+  check(!!readAgain && readAgain.includes('Reads it again and replaces what you haven’t edited.') && !/relay|sent|send|\{where\}/i.test(readAgain) && readAgain.split(/\s+/).length < 40,
+    `reading a document again says in a line what it replaces and keeps (${(readAgain ?? 'no panel').replace(/\s+/g, ' ').slice(0, 120)})`);
   await wait(3000); // the save
   const sealedBefore = vaultGets.length;
   await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });

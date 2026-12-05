@@ -562,7 +562,6 @@ export default function DocumentPage() {
                   <ReadAgainMenu
                     page={currentPage}
                     pages={pages}
-                    reviewed={reviewed}
                   />
                 )}
               </div>
