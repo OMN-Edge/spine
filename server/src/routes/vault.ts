@@ -47,7 +47,7 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
       if (user && !keys) return reply.send({ vault: false });
       return reply.send({
         vault: true,
-        salt: keys?.kdf_salt ?? pretendSalt(address, process.env.SESSION_SECRET ?? ''),
+        salt: keys?.kdf_salt ?? pretendSalt(address),
         params: keys ? parseKdfParams(keys.kdf_params) : DEFAULT_KDF,
       });
     },

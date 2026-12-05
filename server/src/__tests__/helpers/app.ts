@@ -19,7 +19,7 @@ import { OWNER_EMAIL, TEST_PASSWORD, createTestUser } from './seed.js';
 import { testSecret } from './secrets.js';
 
 /** One for the whole run: a server that is restarted in a test (an app built again) has the same secret, as a real restart does. */
-const SESSION_FOR_THIS_RUN = testSecret('session');
+const SESSION_FOR_THIS_RUN = process.env.SESSION_SECRET || testSecret('session');
 
 /**
  * The share host a device would bring, as far as the routes can tell: it takes the copy and says nothing went wrong. What a real one

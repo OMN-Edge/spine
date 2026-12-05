@@ -1,4 +1,3 @@
-import { createHmac } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { documentOfDraft, renderInvoicePdf, vatTreatment, type UblDocument } from 'spine-anaf/index.js';
 import { bnrRate } from 'spine-billing/invoicing/bnr.js';
@@ -59,5 +58,3 @@ export async function ownPdf(ref: string): Promise<Buffer | null> {
   return renderInvoicePdf(JSON.parse(kept) as UblDocument, { brand: invoiceBrand() });
 }
 
-/** The key that signs the links to such a PDF: made from the server's session secret, so there is no new secret to keep. */
-export const pdfKeyOf = (sessionSecret: string): Buffer => createHmac('sha256', sessionSecret).update('spine-invoice-pdf-links').digest();

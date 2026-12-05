@@ -1,3 +1,4 @@
+import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { readBillingConfig, type BillingConfig } from './billing/config.js';
 import { readInvoicingConfig, type InvoicingConfig } from './billing/invoicing/config.js';
 import {
@@ -229,6 +230,62 @@ export const totpIssuer = (env: NodeJS.ProcessEnv = process.env): string => env.
 
 /** The relay's public keys a receipt may be signed with (`SPINE_RECEIPT_KEYS`), raw. */
 export const receiptKeysSetting = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.SPINE_RECEIPT_KEYS;
+
+/**
+ * The server's secret (`SESSION_SECRET`), which signs the session cookie and which every key and signed token below is made from. `loadConfig`
+ * refuses to start without it; the hourly job and the CLI never run that, so this refuses too, rather than sign a link with an empty key anyone
+ * could make.
+ */
+function serverSecret(env: NodeJS.ProcessEnv): string {
+  const secret = env.SESSION_SECRET;
+  if (!secret) throw new Error('SESSION_SECRET is not set');
+  return secret;
+}
+
+/**
+ * An HMAC-SHA256 under the server's secret of the parts joined by NUL. A signed token's first part names what it is for (`unsubscribe`,
+ * `invite`, `email-2fa`), so one made for one purpose is never good for another. Each purpose keeps the message it was made with when it had its
+ * own copy of this, so the links and codes already out stay good.
+ */
+export function serverMac(parts: string[], env: NodeJS.ProcessEnv = process.env): Buffer {
+  return createHmac('sha256', serverSecret(env)).update(parts.join('\0'), 'utf8').digest();
+}
+
+/** The keys made from the server's secret: the one TOTP secrets are sealed under (S-21), and the two that sign the links to an invoice's PDF. */
+export type ServerKeyPurpose = 'totp' | 'invoice-pdf-links' | 'invoice-links-without-efactura';
+
+/** A key made from the server's secret for one purpose; each is made as it was before there was one place for them, so nothing sealed or signed with one changes. */
+export function serverKey(purpose: ServerKeyPurpose, env: NodeJS.ProcessEnv = process.env): Buffer {
+  switch (purpose) {
+    case 'totp':
+      return Buffer.from(hkdfSync('sha256', serverSecret(env), 'spine', 'spine totp secret v1', 32));
+    case 'invoice-pdf-links':
+      return serverMac(['spine-invoice-pdf-links'], env);
+    case 'invoice-links-without-efactura':
+      return serverMac(['spine-invoice-links-without-efactura'], env);
+  }
+}
+
+/**
+ * A token that carries an account's id and a signature only this server can make, for one purpose: `make(id)` is `id.mac`, the first `hexLength`
+ * hex digits of `serverMac([purpose, id])`; `read(token)` is the id where the signature is right, else null (and for anything longer than
+ * `maxLength`). The unsubscribe link and the invitation link are made with it.
+ */
+export function signedId(purpose: string, hexLength: number, maxLength: number): { make: (id: string) => string; read: (token: unknown) => string | null } {
+  const mac = (id: string) => serverMac([purpose, id]).toString('hex').slice(0, hexLength);
+  return {
+    make: id => `${id}.${mac(id)}`,
+    read: token => {
+      if (typeof token !== 'string' || token.length > maxLength) return null;
+      const dot = token.lastIndexOf('.');
+      if (dot < 1) return null;
+      const id = token.slice(0, dot);
+      const given = Buffer.from(token.slice(dot + 1), 'utf8');
+      const expected = Buffer.from(mac(id), 'utf8');
+      return given.length === expected.length && timingSafeEqual(given, expected) ? id : null;
+    },
+  };
+}
 
 export interface SessionLimits {
   /** A sign-in unused for this long ends (`SPINE_SESSION_IDLE_HOURS`, default 24). */

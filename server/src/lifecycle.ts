@@ -1,4 +1,3 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { AccountsStore, UserRecord } from 'spine-core/store/types.js';
 import { PLANS, trialEnd } from 'spine-core/billing/plans.js';
 import { publicUrl } from 'spine-core/config.js';
@@ -11,6 +10,7 @@ import { standingOf } from './plans/seat.js';
 import { billingOn } from './billing/config.js';
 import { settingOf } from './operator-settings.js';
 import { reasonOf } from './failure.js';
+import { signedId } from './config.js';
 
 /**
  * The mail Spine sends on its own about using it (the marketing plan's "Automatic emails"): a welcome with the first step, a reminder now and then to add the
@@ -29,19 +29,10 @@ const DAY_MS = 24 * 3600e3;
 /** How long before the trial ends its mail is sent. */
 export const TRIAL_MAIL_DAYS = 14;
 
-const secret = () => process.env.SESSION_SECRET ?? '';
-const mac = (userId: string) => createHmac('sha256', secret()).update(`unsubscribe\0${userId}`, 'utf8').digest('hex').slice(0, 32);
+const unsubscribe = signedId('unsubscribe', 32, 200);
 /** What the link that stops these mails carries: the account and a signature only this server can make. In the footer's link it is in the address's fragment, which reaches no log; the mail program's own one-click unsubscribe (`oneClickUnsubscribe` in `mail/layout.ts`) posts it in the path, where a request log may keep it. It can only stop these mails. */
-export const unsubscribeToken = (userId: string): string => `${userId}.${mac(userId)}`;
-export function userOfUnsubscribeToken(token: unknown): string | null {
-  if (typeof token !== 'string' || token.length > 200) return null;
-  const dot = token.lastIndexOf('.');
-  if (dot < 1) return null;
-  const userId = token.slice(0, dot);
-  const given = Buffer.from(token.slice(dot + 1), 'utf8');
-  const expected = Buffer.from(mac(userId), 'utf8');
-  return given.length === expected.length && timingSafeEqual(given, expected) ? userId : null;
-}
+export const unsubscribeToken = (userId: string): string => unsubscribe.make(userId);
+export const userOfUnsubscribeToken = (token: unknown): string | null => unsubscribe.read(token);
 const unsubscribeLink = (userId: string) => publicUrl(`/unsubscribe#${unsubscribeToken(userId)}`);
 
 export function welcomeMail(to: Recipient): MailMessage {

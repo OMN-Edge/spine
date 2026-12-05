@@ -19,7 +19,7 @@ import { inviteToken, keptBonus, rewardsOnTheWay, MAX_REWARDED, BONUS_PAGES, REW
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
 import { contextFromSettings, efacturaFromSettings, invoiceNewPayment, reverseRefunded } from '../billing/invoicing/queue.js';
 import { linkIsValid, signedLink } from 'spine-anaf/index.js';
-import { ownPdf, pdfKeyOf } from '../billing/invoicing/own-pdf.js';
+import { ownPdf } from '../billing/invoicing/own-pdf.js';
 import { invoiceSummary } from '../billing/invoicing/summary.js';
 import { PDF_PATH } from 'spine-billing/invoicing/efactura.js';
 import { alertOperator } from '../billing/invoicing/alert.js';
@@ -34,6 +34,7 @@ import { pageInfo, pagingOf } from './paging.js';
 import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck, type CodeProblem } from '../billing/codes.js';
 import { reasonOf } from '../failure.js';
 import { utcDay } from '../plans/window.js';
+import { serverKey } from '../config.js';
 
 /** The billing configuration with what the operator's catalog has on sale (`plans/products.ts`): what the pricing page shows and a checkout charges. */
 async function pricesConfig(): Promise<Priced | { enabled: false }> {
@@ -296,7 +297,7 @@ export async function billingRoutes(app: FastifyInstance) {
       if (!ctx) return reply.status(404).send({ error: 'not found' });
       // An invoice a service issued is read in Spine's own PDF where its copy was kept (`billing/invoicing/own-pdf.ts`), the service's where not (made before a seller was saved).
       if (!efacturaFromSettings() && await getAccountsStore().billing.invoiceDocument(ref)) {
-        return reply.send({ url: `${PDF_PATH}/${encodeURIComponent(ref)}?t=${signedLink(pdfKeyOf(process.env.SESSION_SECRET ?? ''), ref, new Date())}` });
+        return reply.send({ url: `${PDF_PATH}/${encodeURIComponent(ref)}?t=${signedLink(serverKey('invoice-pdf-links'), ref, new Date())}` });
       }
       // The service that made it holds it, though the settings may name another since.
       const madeBy = !row.issuer || row.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(row.issuer) ?? null;
@@ -312,7 +313,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string }; Querystring: { t?: string } }>(`${PDF_PATH}/:id`, { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const efactura = efacturaFromSettings();
     const { id } = req.params;
-    const key = efactura?.pdfKey ?? pdfKeyOf(process.env.SESSION_SECRET ?? '');
+    const key = efactura?.pdfKey ?? serverKey('invoice-pdf-links');
     if (typeof req.query.t !== 'string' || !linkIsValid(key, id, req.query.t, new Date())) return reply.status(404).send({ error: 'not found' });
     if (!(await getAccountsStore().billing.invoicesOf(req.userId)).some(r => r.ref === id || r.issuer_ref === id)) return reply.status(404).send({ error: 'not found' });
     try {

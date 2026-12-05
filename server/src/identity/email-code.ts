@@ -1,7 +1,8 @@
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { randomInt, timingSafeEqual } from 'node:crypto';
 import { composeMail } from '../mail/layout.js';
 import { recipientLanguage, tm, type Recipient } from '../mail/i18n.js';
 import type { MailMessage } from '../mail/types.js';
+import { serverMac } from '../config.js';
 
 /**
  * The second step for an account with no authenticator, when the operator asks for one (`SPINE_EMAIL_2FA=required`): a six-digit code mailed to the
@@ -13,8 +14,7 @@ export const emailSecondFactorRequired = (env: NodeJS.ProcessEnv = process.env):
 
 export const newEmailCode = (): string => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
-const keyed = (userId: string, code: string): Buffer =>
-  createHmac('sha256', process.env.SESSION_SECRET ?? '').update(`email-2fa\0${userId}\0${code}`, 'utf8').digest();
+const keyed = (userId: string, code: string): Buffer => serverMac(['email-2fa', userId, code]);
 
 export const hashEmailCode = (userId: string, code: string): string => keyed(userId, code).toString('hex');
 

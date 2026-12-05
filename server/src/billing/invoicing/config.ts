@@ -1,6 +1,6 @@
-import { createHmac } from 'node:crypto';
 import { ConfigError } from 'spine-core/config.js';
 import type { BillingConfig } from '../config.js';
+import { serverKey } from '../../config.js';
 import { exemptMention } from 'spine-anaf/index.js';
 import type { ZeroVat } from 'spine-anaf/index.js';
 
@@ -104,11 +104,18 @@ export function loadInvoicingConfig(billing: BillingConfig, env: NodeJS.ProcessE
  * The settings of Spine's own numbering and, where `efactura` is on, of its link to ANAF: the application registered there, the key that seals its tokens and the series. Not who the seller is: that is saved on the admin page (`seller.ts`).
  * With e-Factura off nothing is sent and no ANAF setting is asked for; the series and the address for the links to a PDF are all it needs.
  */
+/** The key that signs the links to an invoice's PDF where e-Factura is off. Without the server's secret it is a problem, which `loadConfig` names once, beside its own. */
+function linksKey(env: NodeJS.ProcessEnv, problems: string[]): Buffer {
+  if (env.SESSION_SECRET) return serverKey('invoice-links-without-efactura', env);
+  if (!problems.includes('SESSION_SECRET is not set')) problems.push('SESSION_SECRET is not set');
+  return Buffer.alloc(32);
+}
+
 function readEfacturaConfig(env: NodeJS.ProcessEnv, efactura: boolean, zeroVat: ZeroVat, need: (name: string) => string, problems: string[]): EfacturaConfig {
   const series = (env.SPINE_INVOICING_SERIES ?? 'SPN').trim().toUpperCase();
   const publicUrl = `https://${need('SPINE_DOMAIN')}`;
   if (!efactura) {
-    return { mode: 'test', clientId: '', clientSecret: '', redirectUri: `${publicUrl}/api/admin/efactura/callback`, key: createHmac('sha256', env.SESSION_SECRET ?? '').update('spine-invoice-links-without-efactura').digest(), series, zeroVat, publicUrl };
+    return { mode: 'test', clientId: '', clientSecret: '', redirectUri: `${publicUrl}/api/admin/efactura/callback`, key: linksKey(env, problems), series, zeroVat, publicUrl };
   }
   const mode = (env.SPINE_EFACTURA_MODE ?? 'test').trim().toLowerCase();
   if (mode !== 'test' && mode !== 'prod') problems.push(`SPINE_EFACTURA_MODE is "${mode}"; expected test or prod`);
