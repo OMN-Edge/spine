@@ -124,6 +124,10 @@ describe('sealed shares on the server', () => {
     expect(meta.statusCode).toBe(410);
     expect((await get(`/api/shared/${share}/bundle`)).statusCode).toBe(410);
     expect((await publish(share, randomBytes(100))).statusCode).toBe(409);
+    // Every route of a reader says it ended in one answer, where some of them left `ended` out.
+    const ended = { error: 'this link is no longer active', ended: true };
+    for (const url of ['meta', 'bundle', 'blob/page-A_1', 'config', 'translations?lookup=x']) expect((await get(`/api/shared/${share}/${url}`)).json(), url).toEqual(ended);
+    for (const url of ['opened', 'relay-token', 'translations', 'access-request']) expect((await post(`/api/shared/${share}/${url}`, { check: 'c'.repeat(43) })).json(), url).toEqual(ended);
   });
 
   it('ends a share at its time, deletes the files, and the keys of any approval with them', async () => {
