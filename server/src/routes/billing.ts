@@ -382,7 +382,7 @@ export async function billingRoutes(app: FastifyInstance) {
       const [reading, checked, customer] = await Promise.all([provider.readPrice(purchase.price), codeFor(req.userId, req.query.code, provider, purchase.price), getAccountsStore().billing.customerOf(req.userId)]);
       const details = customer ? await provider.readBuyer(customer) : null;
       const code = checked?.ok ? checked.code : null;
-      const order = orderOf(Math.round(reading.amount * 100), purchase.interval, code);
+      const order = orderOf(reading.amountMinor, purchase.interval, code);
       const renewsOn = purchase.interval ? renewalDay(new Date(), purchase.interval) : null;
       return reply.header('Cache-Control', 'no-store').send({
         plan: purchase.plan, interval: purchase.interval, addon: purchase.addon, founding: purchase.founding, currency: reading.currency.toUpperCase(),

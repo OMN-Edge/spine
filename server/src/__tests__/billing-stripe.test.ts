@@ -237,11 +237,14 @@ describe('opening the portal', () => {
 describe('reading a price', () => {
   it('gives the amount in the major unit, the currency and how often it repeats', async () => {
     stripeApi({ json: { id: 'pri_year', active: true, unit_amount: 2490, currency: 'eur', recurring: { interval: 'year' }, product: 'prod_main' } });
-    expect(await provider.readPrice('pri_year')).toEqual({ amount: 24.9, currency: 'EUR', interval: 'year', productId: 'prod_main' });
+    expect(await provider.readPrice('pri_year')).toEqual({ amount: 24.9, amountMinor: 2490, currency: 'EUR', interval: 'year', productId: 'prod_main' });
     stripeApi({ json: { id: 'pri_topup', active: true, unit_amount: 1999, currency: 'eur', recurring: null } });
-    expect(await provider.readPrice('pri_topup')).toEqual({ amount: 19.99, currency: 'EUR', interval: null, productId: null });
+    expect(await provider.readPrice('pri_topup')).toEqual({ amount: 19.99, amountMinor: 1999, currency: 'EUR', interval: null, productId: null });
     stripeApi({ json: { id: 'pri_yen', active: true, unit_amount: 500, currency: 'jpy', recurring: null } });
-    expect(await provider.readPrice('pri_yen')).toMatchObject({ amount: 500, currency: 'JPY' });
+    expect(await provider.readPrice('pri_yen')).toMatchObject({ amount: 500, amountMinor: 500, currency: 'JPY' });
+    // The amount as Stripe counts it, never one made again from the major unit: three digits for a dinar, none for the yen.
+    stripeApi({ json: { id: 'pri_kwd', active: true, unit_amount: 12345, currency: 'kwd', recurring: null } });
+    expect(await provider.readPrice('pri_kwd')).toMatchObject({ amount: 12.345, amountMinor: 12345, currency: 'KWD' });
   });
 
   it('shows no price that is archived, has no single amount, or Stripe does not know', async () => {

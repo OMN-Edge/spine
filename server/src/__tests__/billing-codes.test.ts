@@ -168,6 +168,15 @@ describe('the checkout, with a code', () => {
     expect(renewalDay(new Date('2028-02-29T10:00:00Z'), 'year')).toBe('2029-02-28');
   });
 
+  it('says the price as the provider counts it, in a currency of no cents too', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/v1/prices/')) return new Response(JSON.stringify({ id: 'pri', unit_amount: 8900, currency: 'jpy', product: 'prod_family', recurring: { interval: 'year' } }));
+      return new Response(JSON.stringify({ id: 'cus_codes', name: 'Ana Test', email: 'a@spine.test', address: { country: 'RO', state: 'CJ', city: 'Cluj-Napoca', line1: 'Str. Test 1' }, metadata: {} }));
+    }));
+    // ¥8,900 is 8900 of the smallest unit: it was taken for 89.00 and made 890000 again.
+    expect((await preview('plan=family&interval=year')).json()).toMatchObject({ currency: 'JPY', price_minor: 8900, today_minor: 8900 });
+  });
+
   it('takes a code off today’s payment and names it, and says in its own words why a code cannot be used, without failing the preview', async () => {
     stripe();
     promos.push({ id: 'promo_s', code: 'SPRING30', active: true, times_redeemed: 0, promotion: { type: 'coupon', coupon: coupon(30) } });
