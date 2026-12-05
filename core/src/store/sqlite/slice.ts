@@ -29,9 +29,14 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
   const docs = named.filter(id => !stale.has(id));
   const inDocs = marks(docs.length);
   const rows = (sql: string, ...params: unknown[]) => source.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  // One statement for each table and set of columns, not one for each row.
+  const inserts = new Map<string, ReturnType<Database['prepare']>>();
   const insert = (table: string, row: Record<string, unknown>) => {
     const cols = Object.keys(row);
-    dest.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${marks(cols.length)})`).run(...cols.map(c => row[c]));
+    const key = `${table}|${cols.join(',')}`;
+    let statement = inserts.get(key);
+    if (!statement) inserts.set(key, statement = dest.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${marks(cols.length)})`));
+    statement.run(...cols.map(c => row[c]));
   };
   const cut = (table: Parameters<typeof sliceRow>[0], row: Record<string, unknown>, extra: Record<string, unknown> = {}) => sliceRow(table, row, { includeText: o.includeText, includeScans: o.includeScans }, extra);
 
@@ -53,8 +58,13 @@ export function copySlice(source: Database, dest: Database, o: SliceOptions): Sl
 
     // Only the pages a document covers, and only those the owner has not set aside.
     const pageIds = new Set<string>();
+    const pagesOf = new Map<string, Array<Record<string, unknown>>>();
+    for (const p of rows(`SELECT * FROM pages WHERE user_id = ? AND source_file_id IN (${marks(uploads.length)}) AND hidden = 0 ORDER BY source_file_id, page_number`, o.userId, ...uploads)) {
+      pagesOf.set(p.source_file_id as string, [...(pagesOf.get(p.source_file_id as string) ?? []), p]);
+    }
     for (const d of documents) {
-      for (const p of rows('SELECT * FROM pages WHERE user_id = ? AND source_file_id = ? AND page_number BETWEEN ? AND ? AND hidden = 0', o.userId, d.source_file_id, d.page_start, d.page_end)) {
+      const covered = (pagesOf.get(d.source_file_id as string) ?? []).filter(p => (p.page_number as number) >= (d.page_start as number) && (p.page_number as number) <= (d.page_end as number));
+      for (const p of covered) {
         if (pageIds.has(p.id as string)) continue;
         pageIds.add(p.id as string);
         const to = o.includeScans ? o.imagePathOf(p.id as string, p.image_path as string) : '';

@@ -22,18 +22,18 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
     },
 
     async claimDueReminders(today, at) {
+      // As the Postgres adapter's one statement: the account and whoever looks after the profile with it, a count each; then the dues are marked.
       const run = db.transaction((): Array<{ recipient: string; n: number }> => {
-        const due = db.prepare('SELECT user_id, profile_id FROM reminder_dues WHERE due_on <= ? AND mailed_on IS NULL').all(today) as Array<{ user_id: string; profile_id: string }>;
-        if (due.length === 0) return [];
-        const counts = new Map<string, number>();
-        const add = (who: string) => counts.set(who, (counts.get(who) ?? 0) + 1);
-        const looking = db.prepare("SELECT delegate_user_id FROM delegations WHERE owner_user_id = ? AND profile_id = ? AND state = 'active' AND role IN ('guardian', 'self')");
-        for (const d of due) {
-          add(d.user_id);
-          for (const g of looking.all(d.user_id, d.profile_id) as Array<{ delegate_user_id: string }>) add(g.delegate_user_id);
-        }
+        const counts = db.prepare(`
+          WITH claimed AS (SELECT user_id, profile_id FROM reminder_dues WHERE due_on <= ? AND mailed_on IS NULL)
+          SELECT recipient, COUNT(*) AS n FROM (
+            SELECT user_id AS recipient FROM claimed
+            UNION ALL
+            SELECT d.delegate_user_id AS recipient FROM claimed c JOIN delegations d ON d.owner_user_id = c.user_id AND d.profile_id = c.profile_id AND d.state = 'active' AND d.role IN ('guardian', 'self')
+          ) GROUP BY recipient`).all(today) as Array<{ recipient: string; n: number }>;
+        if (counts.length === 0) return [];
         db.prepare('UPDATE reminder_dues SET mailed_on = ? WHERE due_on <= ? AND mailed_on IS NULL').run(at, today);
-        return [...counts].map(([recipient, n]) => ({ recipient, n }));
+        return counts.map(r => ({ recipient: r.recipient, n: Number(r.n) }));
       });
       return run();
     },
