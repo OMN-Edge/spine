@@ -1,10 +1,12 @@
+import type { DelegationRole } from 'spine-core/store/types';
+
 /**
  * What an invitation says it is, on the page its link opens (signed out) and on the card that offers it (signed in): who invites, to whose
  * records, and what the one invited may do. `owner` is the name the one who invites goes by, with their address where it is known; `person`
  * is whose records, as the invitation's sealed note names them, or empty for an invitation that carries no names; `theirOwn` where the person
  * is the one who invites.
  */
-export function invitationText(t: (english: string, values?: Record<string, string>) => string, role: 'guardian' | 'viewer' | 'self', owner: string, person: string, theirOwn = false): string {
+export function invitationText(t: (english: string, values?: Record<string, string>) => string, role: DelegationRole, owner: string, person: string, theirOwn = false): string {
   if (role === 'self') return t('{owner} invites you into your own records, which they have kept until now. You will be able to read and change them.', { owner });
   if (!person) {
     return role === 'guardian'

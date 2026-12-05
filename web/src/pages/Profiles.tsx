@@ -17,6 +17,7 @@ import { invitationText, inviterName } from '../invitation-text';
 import { pendingInvite, forgetInvite, rememberJoined, recentlyJoined } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
+import type { DelegationRole } from 'spine-core/store/types';
 import { useFormat } from '../format';
 
 /**
@@ -36,11 +37,11 @@ export default function Profiles() {
   const [busy, setBusy] = useState(false);
   // An invitation followed from a link, or a code typed below: who it is from is looked up before anything is used.
   const [pending, setPending] = useState(pendingInvite() ?? '');
-  const [invitation, setInvitation] = useState<{ ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; expiresAt: string; names: InviteNote | null } | 'invalid' | null>(null);
+  const [invitation, setInvitation] = useState<{ ownerEmail: string; role: DelegationRole; expiresAt: string; names: InviteNote | null } | 'invalid' | null>(null);
   const [typed, setTyped] = useState('');
   const [joined, setJoined] = useState(recentlyJoined());
   // Invitations this account accepted whose owner has not yet confirmed the code its key makes: the code is read to them (SECURITY.md S-39).
-  const [waitingFor, setWaitingFor] = useState<Array<{ owner: string; shown?: string; code: string; grantId: string; role: 'guardian' | 'viewer' | 'self' }>>([]);
+  const [waitingFor, setWaitingFor] = useState<Array<{ owner: string; shown?: string; code: string; grantId: string; role: DelegationRole }>>([]);
   // Who else can open each of this account's own people, for the list's one line, and who is waiting for a code to be confirmed.
   const [access, setAccess] = useState<Delegations | null>(null);
   // Who was let in, by the name the invitation carried (opened with the key this account keeps for it).

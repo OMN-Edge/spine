@@ -5,6 +5,7 @@ import { fromB64, sodium, toB64 } from './sodium.js';
 import type { SealedCache } from './sealed-cache.js';
 import { checkKdfAnswer, type KdfAnswer } from './kdf-trust.js';
 import { sawKey } from './freshness.js';
+import type { DelegationRole, DelegationState as CoreDelegationState } from 'spine-core/store/types';
 import {
   createAccountKeys, listsAccess, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, openProfileRecord, sealObject, sealProfileRecord,
   unlockWithMaster, unlockWithPasskey, type KdfParams, type UnlockedKeys, type VaultKeyPayload,
@@ -40,13 +41,16 @@ function readRecord(plain: Uint8Array): Omit<ProfileSummary, 'id'> {
   return { name: typeof r.name === 'string' ? r.name : '', ...(r.kind === 'child' ? { kind: 'child' as const } : {}), ...(typeof r.born === 'string' ? { born: r.born } : {}), ...(r.self === true ? { self: true as const } : {}) };
 }
 
+/** Where an access stands, as the server lists it (core's `DelegationState`: one taken over at eighteen is no longer listed). */
+export type DelegationState = Exclude<CoreDelegationState, 'promoted'>;
+
 /** What `GET /api/delegations` answers (SECURITY.md M-49). */
 export interface Delegations {
-  owned: Array<{ id: string; profile_id: string; delegate_email: string; delegate_public_key: string | null; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; created_at: string; delegate_hello: string | null; owner_blob: string | null; delegate_pin: string | null; note?: string | null }>;
-  invites: Array<{ id: string; profile_id: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string; owner_blob?: string | null; note?: string | null }>;
+  owned: Array<{ id: string; profile_id: string; delegate_email: string; delegate_public_key: string | null; role: DelegationRole; state: DelegationState; created_at: string; delegate_hello: string | null; owner_blob: string | null; delegate_pin: string | null; note?: string | null }>;
+  invites: Array<{ id: string; profile_id: string; role: DelegationRole; expires_at: string; owner_blob?: string | null; note?: string | null }>;
   /** The profiles of this account someone was ever let in to; a server from before does not say. */
   ever_let_in?: string[];
-  received: Array<{ id: string; owner_email: string; owner_name?: string | null; owner_public_key: string | null; profile_id: string; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; wrapped_key: string | null; owner_pin: string | null; delegate_pinned: boolean; others: Array<{ id: string; role: 'guardian' | 'viewer' | 'self'; state: 'pending' | 'active' | 'paused' | 'revoked'; delegate_email: string; delegate_public_key: string | null }> }>;
+  received: Array<{ id: string; owner_email: string; owner_name?: string | null; owner_public_key: string | null; profile_id: string; role: DelegationRole; state: DelegationState; wrapped_key: string | null; owner_pin: string | null; delegate_pinned: boolean; others: Array<{ id: string; role: DelegationRole; state: DelegationState; delegate_email: string; delegate_public_key: string | null }> }>;
 }
 
 export interface ObjectList {
@@ -127,13 +131,13 @@ export async function prepareSignIn(
  * An invitation followed from its link, before signing in: what it allows, until when, and the names it carries, opened here with the code (the
  * server hands over a note it cannot read). Null if the code is not valid, used or ended.
  */
-export async function readInvitation(code: string, f: Fetch = defaultFetch): Promise<{ role: 'guardian' | 'viewer' | 'self'; expiresAt: string; names: InviteNote | null } | null> {
+export async function readInvitation(code: string, f: Fetch = defaultFetch): Promise<{ role: DelegationRole; expiresAt: string; names: InviteNote | null } | null> {
   const invite = await fromInviteCode(code);
   try {
     const res = await f('/api/delegations/invites/note', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: invite.id, proof: invite.proof }) });
     if (res.status === 404) return null;
     if (!res.ok) return fail(res);
-    const seen = (await res.json()) as { role: 'guardian' | 'viewer' | 'self'; expires_at: string; note: string | null };
+    const seen = (await res.json()) as { role: DelegationRole; expires_at: string; note: string | null };
     return { role: seen.role, expiresAt: seen.expires_at, names: await openInviteNote(invite.key, seen.note) };
   } finally {
     (await sodium()).memzero(invite.key);
@@ -453,7 +457,7 @@ export class VaultSession {
   }
 
   /** Makes an invitation to one of my profiles. The code is for the person to tell the other; it is not kept. */
-  async invite(profileId: string, role: 'guardian' | 'viewer' | 'self', names?: InviteNote): Promise<{ code: string; expiresAt: string }> {
+  async invite(profileId: string, role: DelegationRole, names?: InviteNote): Promise<{ code: string; expiresAt: string }> {
     // What the code opens holds this account's own public key, and the invitation's key is kept sealed under this account's key, so that the
     // other person's key reaches this account through the code and not through the server (SECURITY.md S-39, S-41).
     const made = await makeInvite(this.keyOf(profileId), this.unlocked.publicKey, this.unlocked.accountKey, names);
@@ -472,10 +476,10 @@ export class VaultSession {
   cancelInvite(id: string): Promise<unknown> { return this.json(`/api/delegations/invites/${encodeURIComponent(id)}`, 'DELETE'); }
 
   /** Who an invitation is from and what it lets this account do, without using it. Throws (404) if the code is not valid, used or ended. */
-  async previewInvite(code: string): Promise<{ ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; expiresAt: string; names: InviteNote | null }> {
+  async previewInvite(code: string): Promise<{ ownerEmail: string; role: DelegationRole; expiresAt: string; names: InviteNote | null }> {
     const invite = await fromInviteCode(code);
     try {
-      const seen = await this.json<{ owner_email: string; role: 'guardian' | 'viewer' | 'self'; expires_at: string; note?: string | null }>('/api/delegations/invites/preview', 'POST', { id: invite.id, proof: invite.proof });
+      const seen = await this.json<{ owner_email: string; role: DelegationRole; expires_at: string; note?: string | null }>('/api/delegations/invites/preview', 'POST', { id: invite.id, proof: invite.proof });
       return { ownerEmail: seen.owner_email, role: seen.role, expiresAt: seen.expires_at, names: await openInviteNote(invite.key, seen.note) };
     } finally {
       (await sodium()).memzero(invite.key);
@@ -494,11 +498,11 @@ export class VaultSession {
   }
 
   /** Takes up an invitation: opens the profile key with the code and seals it to this account's own key pair. Throws if the code is not valid. */
-  async accept(code: string): Promise<{ grantId: string; ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; waiting: boolean; code: string }> {
+  async accept(code: string): Promise<{ grantId: string; ownerEmail: string; role: DelegationRole; waiting: boolean; code: string }> {
     const invite = await fromInviteCode(code);
     const s = await sodium();
     try {
-      const claimed = await this.json<{ grant: { id: string; profile_id: string; role: 'guardian' | 'viewer' | 'self'; owner_email: string }; wrapped: string }>('/api/delegations/claim', 'POST', { id: invite.id, proof: invite.proof });
+      const claimed = await this.json<{ grant: { id: string; profile_id: string; role: DelegationRole; owner_email: string }; wrapped: string }>('/api/delegations/claim', 'POST', { id: invite.id, proof: invite.proof });
       const { profileKey, ownerPublicKey } = await openInvite(invite, claimed.wrapped);
       try {
         if (ownerPublicKey) {

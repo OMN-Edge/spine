@@ -17,19 +17,26 @@ import { VaultSession, type KeysResponse } from '../crypto/vault-client';
 import { deriveFromPassword } from '../crypto/keys';
 import { indexIdFor } from './persist';
 import { openSealedCache } from '../crypto/sealed-cache';
-import type { FromWorker, Part, ToWorker } from './protocol';
+import type { FromWorker, PasskeyUnlock, Part, Person, ToWorker } from './protocol';
+import { OWN_DEFAULT_NAME, realName } from '../own-name';
 
 /**
  * The core in a Web Worker: the page sends requests, the worker answers them from the database it holds. The vault is opened here, with
  * the master key the page handed over once at unlock, so the keys never sit in the page's own memory beyond that moment, and the
  * database never blocks the screen.
  */
+/** This worker's side of the channel to the page. */
+const port = self as unknown as Worker;
+const post = (r: FromWorker, transfer: Transferable[] = []) => port.postMessage(r, transfer);
+/** What every step that needs the records open answers while they are not. */
+const locked = () => Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
+
 // A worker's console is easy to miss; what the core logs as a problem is also said on the page's console (its own words, no records).
 for (const level of ['warn', 'error'] as const) {
   const original = console[level].bind(console);
   console[level] = (...args: unknown[]) => {
     original(...args);
-    (self as unknown as Worker).postMessage({ id: 0, trace: `${level}: ${args.map(a => (a instanceof Error ? a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ').slice(0, 400)}` } satisfies FromWorker);
+    post({ id: 0, trace: `${level}: ${args.map(a => (a instanceof Error ? a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ').slice(0, 400)}` });
   };
 }
 
@@ -45,7 +52,7 @@ const partOf = (p: Part): UploadPart =>
         return { type: 'file' as const, fieldname: p.fieldname, filename: p.filename, mimetype: p.mimetype, file };
       })();
 
-const trace = (step: string) => (self as unknown as Worker).postMessage({ id: 0, trace: step } satisfies FromWorker);
+const trace = (step: string) => post({ id: 0, trace: step });
 
 let currentProfile = '';
 /** The people of this account, opened once at start (a profile is read from the server only then) and added to when one is made. */
@@ -53,12 +60,17 @@ let knownProfiles: Person[] = [];
 /** The profiles other accounts let this one into, each read through its grant (id `grant:<grant>`; SECURITY.md M-49). */
 const grants = new Map<string, { session: VaultSession; profileId: string }>();
 
-interface Person { id: string; name: string; kind?: 'child'; born?: string; shared?: { owner: string; ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
+/** A listing of the vault's objects, as `VaultSession.list` gives it. */
+type Listing = Awaited<ReturnType<VaultSession['list']>>;
+/** How the person open now was let in, if another account let this one in: what they may do decides what is sent and through which pass. */
+const roleOf = (profileId: string) => knownProfiles.find(p => p.id === profileId)?.shared?.role;
+/** The grant behind one of those people, as the server's routes name it. */
+const grantOf = (profileId: string) => encodeURIComponent(profileId.replace(/^grant:/, ''));
 
 // Who is open, as the profile says: the card and a share link start from it, so a name is written once (core/src/identity.ts). "Me" is what an account calls its first records, not a name.
 useIdentity(() => {
   const person = knownProfiles.find(p => p.id === currentProfile);
-  return { name: person && person.name !== 'Me' ? person.name : '', born: person?.born ?? '' };
+  return { name: realName(person?.name), born: person?.born ?? '' };
 });
 
 /**
@@ -78,7 +90,7 @@ async function loadGrants(received: Awaited<ReturnType<VaultSession['delegations
       await view.takeKey(grant.profile_id, profileKey, grant.wrapped_key);
       const record = await view.profileRecord(grant.profile_id);
       // "Me" is what an account calls its own first records; to anyone let into them it means nothing, so the owner's address stands in.
-      people.push({ id, ...record, ...(record.name === 'Me' ? { name: grant.owner_name || grant.owner_email } : {}), shared: { owner: grant.owner_email, ownerName: grant.owner_name ?? null, role: grant.role } });
+      people.push({ id, ...record, ...(record.name === OWN_DEFAULT_NAME ? { name: grant.owner_name || grant.owner_email } : {}), shared: { owner: grant.owner_email, ownerName: grant.owner_name ?? null, role: grant.role } });
       next.set(id, { session: view, profileId: grant.profile_id });
     } catch { /* paused or ended meanwhile, or the key no longer opens it: left out */ }
   }
@@ -87,9 +99,7 @@ async function loadGrants(received: Awaited<ReturnType<VaultSession['delegations
   for (const [id, g] of next) grants.set(id, g);
   return people;
 }
-let cachedList: Awaited<ReturnType<VaultSession['list']>> | null = null;
-
-async function start(opening: Uint8Array | { prf: Uint8Array; credentialId: string; wrapped: string }, keys?: KeysResponse, preferred?: string): Promise<void> {
+async function start(opening: Uint8Array | PasskeyUnlock, keys?: KeysResponse, preferred?: string): Promise<void> {
   trace('opening the vault');
   session = opening instanceof Uint8Array ? await VaultSession.open(opening, undefined, keys) : await VaultSession.openWithPasskey(opening);
   trace('loading profiles');
@@ -104,23 +114,24 @@ async function start(opening: Uint8Array | { prf: Uint8Array; credentialId: stri
   const shared = await loadGrants(await received);
   knownProfiles = [...profiles, ...shared];
   // The person's own choice on this device, if it is still open to this account; else the first of this account's own.
-  const profileId = (preferred && knownProfiles.find(p => p.id === preferred)?.id) ?? profiles[0]?.id ?? (await session.createProfile('Me', { self: true }));
+  const profileId = (preferred && knownProfiles.find(p => p.id === preferred)?.id) ?? profiles[0]?.id ?? (await session.createProfile(OWN_DEFAULT_NAME, { self: true }));
   trace((await relay) ? 'relay configured' : 'no relay');
   await openProfile(profileId, grants.has(profileId) ? await grants.get(profileId)!.session.list(0) : listed);
   trace('ready');
 }
 
 /** Opens one person's records: their cached sealed objects, then the core over them. Used at start and when another person is chosen. */
-async function openProfile(profileId: string, listed: NonNullable<typeof cachedList>): Promise<void> {
+async function openProfile(profileId: string, listed: Listing): Promise<void> {
   const view = grants.get(profileId);
   const s = view ? view.session : session!;
   // The records are the profile's own; for one let in through a grant, its id at the owner's vault and the grant's session carry them.
   const records = view ? view.profileId : profileId;
   currentProfile = profileId;
   // Let in to read only: the vault takes no write of theirs, so the core sends none and changes nothing (web/src/core/read-only.ts).
-  const reading = !!view && knownProfiles.find(p => p.id === profileId)?.shared?.role === 'viewer';
+  const role = view ? roleOf(profileId) : undefined;
+  const reading = role === 'viewer';
   // What a guardian reads in a person's records is charged to the account that holds them (a viewer writes nothing, so asks with their own pass): the pass for the model service comes through the grant (server/src/routes/delegation.ts).
-  useTokenUrl(view && knownProfiles.find(p => p.id === profileId)?.shared?.role !== 'viewer' ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/relay-token` : '/api/relay/token');
+  useTokenUrl(view && !reading ? `/api/delegated/${grantOf(profileId)}/relay-token` : '/api/relay/token');
   // What was fetched before is read from this device, so a reload brings in only what changed (SECURITY.md M-43). None where the browser has no storage.
   s.useCache(await openSealedCache(profileId), listed);
   trace('starting the core');
@@ -144,15 +155,15 @@ async function openProfile(profileId: string, listed: NonNullable<typeof cachedL
       list: async since => { if (since === 0 && first) { const had = first; first = null; return had; } return s.list(since); },
     },
   }, {
-    onChanged: () => (self as unknown as Worker).postMessage({ id: 0, changed: true } satisfies FromWorker),
-    onSaveState: state => (self as unknown as Worker).postMessage({ id: 0, save: state } satisfies FromWorker),
+    onChanged: () => post({ id: 0, changed: true }),
+    onSaveState: state => post({ id: 0, save: state }),
     onPeople: () => void peopleChanged().catch(err => console.warn('the list of people could not be read again:', (err as Error)?.message)),
   }, {
     readOnly: reading,
     theirs: !!view,
     // The dates of this person's reminders go to the server for the day's mail: through the account's own route, or a guardian's through the grant (a viewer's do not).
-    reminders: view && knownProfiles.find(p => p.id === profileId)?.shared?.role === 'viewer' ? undefined : async items => {
-      const url = view ? `/api/delegated/${encodeURIComponent(profileId.replace(/^grant:/, ''))}/reminder-dates` : '/api/reminder-dates';
+    reminders: reading ? undefined : async items => {
+      const url = view ? `/api/delegated/${grantOf(profileId)}/reminder-dates` : '/api/reminder-dates';
       const res = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(view ? {} : { profile: records }), items: items.map(i => ({ id: i.id, due_on: i.dueOn })) }) });
       if (!res.ok) throw new Error(`the dates of the reminders were not taken (${res.status})`);
     },
@@ -185,11 +196,11 @@ async function rereadPeople(): Promise<void> {
       gone = taken ? null : whyGone(was ?? { id: currentProfile, name: '' }, received);
       await core?.close(true).catch(() => undefined);
       core = null;
-      const next = taken ?? own[0]?.id ?? (await session.createProfile('Me', { self: true }));
+      const next = taken ?? own[0]?.id ?? (await session.createProfile(OWN_DEFAULT_NAME, { self: true }));
       if (!own[0]) knownProfiles = [...(await session.loadProfiles()), ...knownProfiles];
       await openProfile(next, await session.list(0));
     }
-    (self as unknown as Worker).postMessage({ id: 0, people: { gone } } satisfies FromWorker);
+    post({ id: 0, people: { gone } });
   }
 }
 
@@ -239,28 +250,27 @@ const streaming = new Map<number, () => void>();
 
 self.onmessage = async (event: MessageEvent<ToWorker>) => {
   const m = event.data;
-  const reply = (r: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(r, transfer);
   try {
     if (m.type === 'start') {
       await start(m.masterKey, m.keys, m.profileId);
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'derive') {
       const { masterKey, authValue } = await deriveFromPassword(m.password, m.salt, m.params);
       const body = masterKey.buffer.slice(masterKey.byteOffset, masterKey.byteOffset + masterKey.byteLength) as ArrayBuffer;
-      reply({ id: m.id, ok: true, headers: { authValue }, body }, [body]);
+      post({ id: m.id, ok: true, headers: { authValue }, body }, [body]);
     } else if (m.type === 'startWithPasskey') {
       await start(m.passkey, undefined, m.profileId);
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'profiles') {
-      if (!session) throw Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
-      reply({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ profiles: knownProfiles, current: currentProfile })).buffer as ArrayBuffer });
+      if (!session) throw locked();
+      post({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ profiles: knownProfiles, current: currentProfile })).buffer as ArrayBuffer });
     } else if (m.type === 'reloadKeys') {
       // The page replaced a profile's key or changed who is let in: take the keys and the people as they now are, and stay on the same person.
-      if (!session) throw Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
+      if (!session) throw locked();
       await peopleChanged();
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'createProfile') {
-      if (!session) throw Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
+      if (!session) throw locked();
       const name = m.name.trim().slice(0, 60) || 'Someone';
       // A child's profile carries a birth date, sealed in its record: only a real date is kept.
       const born = m.kind === 'child' ? parseBorn(m.born ?? '') : null;
@@ -268,13 +278,13 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       const extra = m.kind === 'child' ? { kind: 'child' as const, born: born! } : {};
       const id = await session.createProfile(name, extra);
       knownProfiles = [...knownProfiles.filter(p => !p.shared), { id, name, ...extra }, ...knownProfiles.filter(p => p.shared)];
-      reply({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ id })).buffer as ArrayBuffer });
+      post({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ id })).buffer as ArrayBuffer });
     } else if (m.type === 'acceptOlder') {
-      if (!core) throw Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
+      if (!core) throw locked();
       if ('acceptOlder' in core) await core.acceptOlder();
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'switchProfile') {
-      if (!session || !core) throw Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
+      if (!session || !core) throw locked();
       if (m.profileId !== currentProfile && !knownProfiles.some(p => p.id === m.profileId)) throw Object.assign(new Error('not one of this account’s people'), { status: 404 });
       if (m.profileId !== currentProfile) {
         // Someone opening their own records, kept until now by another account: the records this account started with go, when they are its
@@ -294,34 +304,33 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
           knownProfiles = knownProfiles.filter(p => p.id !== drop);
         }
       }
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'startDemo') {
       const limits = await startDemo();
-      reply({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ limits })).buffer as ArrayBuffer });
+      post({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ limits })).buffer as ArrayBuffer });
     } else if (m.type === 'startShare') {
       // Reading a share: no vault, no account; the key is the access.
       core = await startShareCore(m.shareId, m.key);
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'planLimits') {
       usePlanLimits({ pages: m.pages });
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'lock') {
       // Refuses (code `unsaved`) rather than dropping what could not be saved; the page asks the person, and may say `force`.
       await core?.close(m.force);
       await session?.close();
       core = null; session = null; currentProfile = ''; knownProfiles = []; grants.clear();
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'save') {
       if (core && 'flush' in core) await core.flush();
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else if (m.type === 'abort') {
       streaming.get(m.target)?.();
-      reply({ id: m.id, ok: true });
+      post({ id: m.id, ok: true });
     } else {
-      if (!core) throw Object.assign(new Error('the vault is locked'), { status: 423, code: 'locked' });
+      if (!core) throw locked();
       const res = await core.inject({ method: m.method, url: m.url, headers: m.headers, payload: m.body, parts: m.parts?.map(partOf) });
       if (res.stream) {
-        const post = (r: FromWorker, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(r, transfer);
         post({ id: m.id, ok: true, status: res.statusCode, headers: res.headers, stream: true });
         streaming.set(m.id, () => res.close?.());
         let broke: string | undefined;
@@ -338,11 +347,11 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       const body = res.bytes ?? new TextEncoder().encode(res.body);
       const copy = body.slice().buffer as ArrayBuffer;
-      reply({ id: m.id, ok: true, status: res.statusCode, headers: res.headers, body: copy }, [copy]);
+      post({ id: m.id, ok: true, status: res.statusCode, headers: res.headers, body: copy }, [copy]);
     }
   } catch (err) {
     const e = err as { name?: string; message?: string; status?: number; code?: string };
-    reply({ id: m.id, ok: false, error: { name: e.name ?? 'Error', message: e.message ?? String(err), status: e.status, code: e.code } });
+    post({ id: m.id, ok: false, error: { name: e.name ?? 'Error', message: e.message ?? String(err), status: e.status, code: e.code } });
   }
 };
 

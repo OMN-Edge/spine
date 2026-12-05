@@ -8,6 +8,7 @@ import RecoveryKit from '../components/RecoveryKit';
 import Working from '../components/Working';
 import { useI18n } from '../i18n';
 import { checkPasswordPolicy } from '../crypto/password-policy';
+import { policyMessage } from '../crypto/password-words';
 import { createAccountKeys, resetProof, resetWithRecovery, type NewAccount, type VaultKeyPayload } from '../crypto/keys';
 import { OpenError } from '../crypto/seal';
 import { readRecoveryKey } from '../crypto/recovery-kit';
@@ -22,8 +23,7 @@ type ResetField = 'kit' | 'password' | 'again';
 function passwordProblem(t: Translate, password: string, again: string): { at: ResetField; text: string } | null {
   const problem = checkPasswordPolicy(password);
   if (problem) {
-    return { at: 'password', text: problem === 'short' ? t('The password must be at least 12 characters.') : problem === 'long' ? t('The password is too long.')
-      : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.') };
+    return { at: 'password', text: t(policyMessage(problem)) };
   }
   return password !== again ? { at: 'again', text: t('The two passwords do not match.') } : null;
 }

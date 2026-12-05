@@ -110,4 +110,12 @@ describe('changing the password', () => {
     const stored = bodyOf('/api/vault/keys/rewrap')!.keys as NewAccount['keys'];
     expect((await unlockWithRecovery(kit.recoveryKey, stored)).accountKey).toHaveLength(32);
   });
+  it('refuses a new password the policy refuses by its reason, for the page to say in the person\'s language, and sends nothing', async () => {
+    const { api, vaultState, VaultSession } = await page();
+    vaultState.setEmail(EMAIL);
+    vaultState.adopt(VaultSession.adopt(account.unlocked, account.keys));
+    sent.length = 0;
+    await expect(api.auth.changePassword(PASSWORD, 'short')).rejects.toMatchObject({ name: 'PasswordPolicyError', problem: 'short' });
+    expect(bodyOf('/api/vault/keys/rewrap')).toBeUndefined();
+  });
 });

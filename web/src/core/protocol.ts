@@ -1,6 +1,13 @@
 import type { Gone } from './person-gone';
-import type { KeysResponse } from '../crypto/vault-client';
+import type { KeysResponse, PasskeyUnlock, ProfileSummary } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
+import type { DelegationRole } from 'spine-core/store/types';
+
+export type { PasskeyUnlock };
+
+/** A person whose records the account may open: its own, a child's, or one another account let it into. */
+export interface Person extends ProfileSummary { shared?: { owner: string; /** The keeper's name, where their account has one (the address otherwise names them). */ ownerName?: string | null; role: DelegationRole } }
+
 /** What the page and the core's worker say to one another. */
 export type Part = { fieldname: string; filename?: string; mimetype?: string; data?: ArrayBuffer; value?: string };
 export type ToWorker =
@@ -8,7 +15,7 @@ export type ToWorker =
   | { id: number; type: 'start'; masterKey: Uint8Array; keys?: KeysResponse; profileId?: string }
   /** The master key from a password, here and not in the page: it takes a second or more and 64 MiB, and the page must keep moving meanwhile. Answers with the key as the body and the sign-in value in `headers.authValue`. */
   | { id: number; type: 'derive'; password: string; salt: string; params: KdfParams }
-  | { id: number; type: 'startWithPasskey'; passkey: { prf: Uint8Array; credentialId: string; wrapped: string }; profileId?: string }
+  | { id: number; type: 'startWithPasskey'; passkey: PasskeyUnlock; profileId?: string }
   /** The people (profiles) this account keeps records for, and the one open now. Answers with `{ profiles, current }` as the body. */
   | { id: number; type: 'profiles' }
   /** Makes another person's records, with a key of their own; answers with `{ id }`. The server refuses past what the plan allows. */

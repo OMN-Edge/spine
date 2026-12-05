@@ -6,6 +6,7 @@ import AuthCard, { buttonClass, Field, Notice, outlinedButtonClass } from '../co
 import { useI18n } from '../i18n';
 import RecoveryKit from '../components/RecoveryKit';
 import { checkPasswordPolicy } from '../crypto/password-policy';
+import { policyMessage } from '../crypto/password-words';
 import { prepareSignUp } from '../crypto/vault-client';
 import type { NewAccount } from '../crypto/keys';
 
@@ -59,10 +60,6 @@ export default function Register() {
   const [health, setHealth] = useState(false);
   const [terms, setTerms] = useState(false);
 
-  const policyMessage = (found: 'short' | 'long' | 'easy') =>
-    found === 'short' ? t('The password must be at least 12 characters.')
-      : found === 'long' ? t('The password is too long.')
-      : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.');
   const failed = (err: unknown) => setProblem({ at: 'form', text: requestError(t, err, t('The account could not be made just now. Try again in a moment.')) });
 
   const submit = async (e: React.FormEvent) => {
@@ -71,7 +68,7 @@ export default function Register() {
     // Said here and not after the recovery kit, where the server's refusal of the address would send the person back. The server still decides.
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setProblem({ at: 'email', text: t('That does not look like an email address.') });
     const weak = checkPasswordPolicy(password, { email });
-    if (weak) return setProblem({ at: 'password', text: policyMessage(weak) });
+    if (weak) return setProblem({ at: 'password', text: t(policyMessage(weak)) });
     if (password !== again) return setProblem({ at: 'again', text: t('The two passwords do not match.') });
     if (!health || !terms) return setProblem({ at: 'boxes', text: t('Tick both boxes to go on.') });
     setBusy(true);

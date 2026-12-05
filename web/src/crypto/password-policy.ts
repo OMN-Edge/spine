@@ -54,6 +54,14 @@ export interface PasswordContext {
 /** Null if the password is acceptable, otherwise why not (a code, so the page can say it in the person's language). */
 export type PasswordProblem = 'short' | 'long' | 'easy';
 
+/** A password the policy refuses, said by its reason: the page that shows it says `policyMessage(problem)` (`password-words.ts`) in the person's language. */
+export class PasswordPolicyError extends Error {
+  constructor(readonly problem: PasswordProblem) {
+    super(`the password is refused (${problem})`);
+    this.name = 'PasswordPolicyError';
+  }
+}
+
 export function checkPasswordPolicy(password: string, context: PasswordContext = {}): PasswordProblem | null {
   if (password.length < MIN_PASSWORD_LENGTH) {
     return 'short';

@@ -6,6 +6,8 @@ import { device } from '../core/client';
 import { personLabel } from '../profiles';
 import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import type { Person } from '../core/client';
+import { OWN_DEFAULT_NAME, realName } from '../own-name';
+import type { DelegationRole } from 'spine-core/store/types';
 import { mayHaveOwnAccount } from 'spine-core/family';
 import { buttonClass, Field, Notice, outlinedButtonClass } from './AuthCard';
 import { canShare, copyLink, shareLink } from '../share-link';
@@ -24,10 +26,10 @@ export default function ProfileAccess({ person }: { person: Person }) {
   // A child may have an account of their own from sixteen, with their guardian's consent: making the invitation is that consent.
   const ownAccount = person.kind !== 'child' || mayHaveOwnAccount(person.born);
   const [data, setData] = useState<Delegations | null>(null);
-  const [role, setRole] = useState<'guardian' | 'viewer' | 'self'>('viewer');
+  const [role, setRole] = useState<DelegationRole>('viewer');
   // Ending someone's access asks first, in place: it gives the records a new key and signs this account out of its other devices.
   const [ending, setEnding] = useState<string | null>(null);
-  const [code, setCode] = useState<{ code: string; expiresAt: string; guest: string; role: 'guardian' | 'viewer' | 'self' } | null>(null);
+  const [code, setCode] = useState<{ code: string; expiresAt: string; guest: string; role: DelegationRole } | null>(null);
   // The name she gives the one she lets in: it travels in the invitation, sealed, and names them in her list.
   const [guest, setGuest] = useState('');
   const [copied, setCopied] = useState(false);
@@ -84,7 +86,7 @@ export default function ProfileAccess({ person }: { person: Person }) {
   return (
     <div className="text-sm">
       {/* "Me" is what an account calls its own first records; the person marked as the account's own is "your records" too, whatever its name. */}
-      <h3 className="font-medium text-gray-800">{name === 'Me' || person.self ? t('Who else can open your records') : t('Who else can open {name}’s records', { name })}</h3>
+      <h3 className="font-medium text-gray-800">{name === OWN_DEFAULT_NAME || person.self ? t('Who else can open your records') : t('Who else can open {name}’s records', { name })}</h3>
       {mine.length === 0 && waiting.length === 0 && <p className="text-gray-500 mt-1">{t('No one else.')}</p>}
       <ul className="mt-1 divide-y divide-gray-100">
         {mine.map(g => VaultSession.needsConfirmation(g) ? (
@@ -158,14 +160,14 @@ export default function ProfileAccess({ person }: { person: Person }) {
           // The names go in the invitation, sealed under its code: whose records, the name this account goes by (its own person's), and theirs.
           const mine = await session.loadProfiles();
           const own = mine.find(p => p.self) ?? mine[0];
-          const named = (n?: string) => (n && n !== 'Me' ? n : null);
+          const named = (n?: string) => realName(n) || null;
           const made = await session.invite(profileId, role, { person: named(name) ?? '', owner: named(own?.name), guest: guest.trim() });
           setCode({ ...made, guest: guest.trim(), role });
         }, t('Could not make a code')); }}>
           <Field label={t('Their name')} hint={t('As you call them. They see it in the invitation.')} value={guest} maxLength={60} onChange={e => setGuest(e.target.value)} autoFocus />
           <fieldset className="mb-3">
             <legend className="mb-1 text-gray-700">{t('They may')}</legend>
-            {([['viewer', t('Read the records')], ['guardian', t('Read and change them')], ...(ownAccount ? [['self', t('Keep them as their own: these are their records')]] : [])] as Array<['guardian' | 'viewer' | 'self', string]>).map(([value, text]) => (
+            {([['viewer', t('Read the records')], ['guardian', t('Read and change them')], ...(ownAccount ? [['self', t('Keep them as their own: these are their records')]] : [])] as Array<[DelegationRole, string]>).map(([value, text]) => (
               <label key={value} className="flex items-start gap-2 py-1 text-gray-800">
                 <input type="radio" name={`role-${profileId}`} value={value} checked={role === value} onChange={() => setRole(value)} className="mt-1" />{text}
               </label>

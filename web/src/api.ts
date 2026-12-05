@@ -3,7 +3,7 @@ import { credentialFor, deriveKey, vaultState } from './crypto/vault-state';
 import { prepareSignIn, type PasskeyUnlock } from './crypto/vault-client';
 import { rememberKdf } from './crypto/kdf-trust';
 import { getWithPrf, prfSupported, saidItOpensRecords } from './crypto/passkey-prf';
-import { checkPasswordPolicy } from './crypto/password-policy';
+import { checkPasswordPolicy, PasswordPolicyError } from './crypto/password-policy';
 import { rewrapForPassword, wrapForPasskey, type KdfParams, type VaultKeyPayload } from './crypto/keys';
 import { startAuthentication, startRegistration, type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { appFetch } from './core/client';
@@ -1231,7 +1231,7 @@ export const api = {
       const session = await vaultState.unlock(current);
       await api.auth.reauth(current);
       const problem = checkPasswordPolicy(next, { email: vaultState.email() });
-      if (problem) throw new ApiError(problem === 'short' ? 'The password must be at least 12 characters.' : problem === 'long' ? 'The password is too long.' : 'That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.', 400);
+      if (problem) throw new PasswordPolicyError(problem);
       const change = await rewrapForPassword(session.unlocked, session.keys, next);
       const done = await api.auth.rewrap({ authValue: change.authValue, keys: change.keys });
       session.keys = change.keys;
