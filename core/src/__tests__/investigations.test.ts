@@ -35,4 +35,10 @@ describe('a specialty', () => {
     expect(['medic primar endocrinologie', 'medic specialist în neurologie', 'medic de familie', 'cardiologie', 'medic radiolog', 'Medic primar'].map(cleanSpecialty))
       .toEqual(['endocrinologie', 'neurologie', 'medicină de familie', 'cardiologie', 'medic radiolog', null]);
   });
+
+  // "Medic primar M.G." came back from the translation as "Primary care physician G.P." on the owner's shared link (2026-12-05).
+  it('writes out a stamp’s short forms, with or without a grade before them', () => {
+    expect(['Medic primar M.G.', 'MG', 'm.f.', 'medic specialist MF'].map(cleanSpecialty)).toEqual(['medicină generală', 'medicină generală', 'medicină de familie', 'medicină de familie']);
+    expect(cleanSpecialty('MG cardiologie'), 'only where it is the whole of it').toBe('MG cardiologie');
+  });
 });

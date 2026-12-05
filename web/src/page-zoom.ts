@@ -10,13 +10,20 @@ export function lockedViewport(content: string): string {
   return [...kept, 'maximum-scale=1', 'user-scalable=no'].join(', ');
 }
 
+/** Whether the page is held at its own size: in the installed app, and on any screen worked by touch (a phone or a tablet in a browser tab). */
+export function holdsPageZoom(installed: boolean, touch: boolean): boolean {
+  return installed || touch;
+}
+
 /**
- * In the installed app the page itself does not zoom, as an app's screens do not: a pinch zooms only a document's scan
- * (PageImageOverlay), which takes the gesture first. In a browser tab the page still zooms, for small print. iOS ignores
- * user-scalable=no in places, so its own pinch events are stopped too; they are what Safari zooms the page with.
+ * On a phone the page itself does not zoom, as an app's screens do not: a pinch zooms only a document's scan (PageImageOverlay), which takes the gesture first. It was so in the
+ * installed app alone, and a browser tab still zoomed, for small print; the owner found a zoomed page, pulled sideways, not what an app does (2026-12-05), so a tab on a touch
+ * screen is held too. The browser's own text size still works there (Safari's "aA"), and a computer's browser zooms as it always did. iOS ignores user-scalable=no in places, so
+ * its own pinch events are stopped too; they are what Safari zooms the page with.
  */
-export function lockPageZoomInInstalledApp(): void {
-  if (!isInstalledApp()) return;
+export function lockPageZoomOnTouch(): void {
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (!holdsPageZoom(isInstalledApp(), touch)) return;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
   if (meta) meta.content = lockedViewport(meta.content);
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {

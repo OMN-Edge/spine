@@ -3,6 +3,7 @@ import { getStore } from './store/index.js';
 import { getChatLlm } from './llm/index.js';
 import { KNOWN_FIELD_LABELS } from './llm/doc-types.js';
 import { STARTER_TAGS } from './tags.js';
+import { cleanSpecialty } from './doctors.js';
 import { LlmBlockedError, type TranslationBundle } from './llm/types.js';
 import { TASK_SCHEMAS } from './llm/tasks.js';
 import { translationOf } from './llm/chat-llm.js';
@@ -840,7 +841,11 @@ const termsFailedAt = new Map<string, number>();
 export async function keptTerms(userId: string, language: SupportedLanguage, only?: { tags: string[]; episodes: string[] }, options: { wait?: boolean } = {}): Promise<KeptTerms> {
   const store = getStore();
   const clean = (text: string | null | undefined) => (text ?? '').trim();
-  const specialties = new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean));
+  // A specialty is translated without the grade before it: "medic primar M.G." went to the model whole and came back "Primary care physician G.P.", a second name for one
+  // specialty, which the owner met as a choice of its own among the consultations (2026-12-05). It is kept by the cleaned text, and given back under each way it is written.
+  const written = [...new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean))];
+  const plain = (text: string) => cleanSpecialty(text) ?? text;
+  const specialties = new Set(written.map(plain));
   const tests = new Set((await store.measurements.names(userId)).map(n => clean(n.name)).filter(Boolean));
   // The words the owner wrote (a tag, an episode's title) are translated as terms too, so a doctor reading another language reads them in it. The tags the app starts an account
   // with are the interface's own words and are shown through it, so they are not asked of the model. A share names the tags and episodes of what it shares, never the whole archive's.
@@ -859,6 +864,7 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
     have.add(`${row.kind}\u0000${row.sourceText}`);
     if (row.translated !== row.sourceText) target[row.kind][row.sourceText] = row.translated;
   }
+  for (const text of written) if (plain(text) !== text && out.specialties[plain(text)]) out.specialties[text] = out.specialties[plain(text)];
   const missing = (Object.keys(sets) as Array<keyof typeof sets>).flatMap(kind => [...sets[kind]].filter(text => !have.has(`${kind}\u0000${text}`)).map(text => ({ kind, text })));
   const key = `${userId}:${language}`;
   const paused = Date.now() - (termsFailedAt.get(key) ?? 0) < FAILURE_PAUSE_MS;

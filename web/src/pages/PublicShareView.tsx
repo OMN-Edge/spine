@@ -229,12 +229,14 @@ function SharedContent({ shareId }: { shareId: string }) {
         </div>
       )}
       <div className={`mx-auto px-4 sm:px-6 pt-8 ${chatOn ? 'pb-24' : 'pb-8'} ${openId ? 'max-w-6xl' : 'max-w-3xl'}`}>
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-          <div className="min-w-0">
-            <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
-            <p className="text-sm text-gray-500 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
+        {/* The language and the theme stand at the end of the title's line at every width and in every language: beside the title and the line under it together they fitted in
+            some languages and not in others, and went under them where they did not. A long title breaks before they move. */}
+        <div className="mb-6">
+          <div className="flex items-start justify-between gap-x-4">
+            <h1 className="min-w-0 font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
+            <div data-share-controls className="flex shrink-0 items-center gap-2"><LanguageSwitcher list="all" documents={writtenIn ? writtenIn.split(' ') : undefined} /><ThemeSwitcher /></div>
           </div>
-          <div className="flex items-center gap-2"><LanguageSwitcher list="all" documents={writtenIn ? writtenIn.split(' ') : undefined} /><ThemeSwitcher /></div>
+          <p className="text-sm text-gray-500 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
         </div>
 
         {!openId && view === 'documents' && <ShareOverview overview={shownOverview} translated={shownOverview !== (about?.overview ?? null)} createdAt={about?.created_at} expiresAt={about?.expires_at} count={docs.length} years={dated.length > 0 ? [dated[0]!, dated[dated.length - 1]!] : null} />}

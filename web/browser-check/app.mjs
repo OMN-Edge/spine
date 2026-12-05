@@ -926,6 +926,12 @@ try {
       check(list.sheet && /^Show \d+ documents?$/.test(list.done) && chose && ticked.length === 2 && ticked.includes('Urology') && docsAfter > 1 && docsAfter < docsBefore && will === `Show ${docsAfter} documents` && /^Consultations: \S+ \+1/.test(says), `the specialties are a sheet from the bottom that leaves the page in sight; two ticked narrow the documents, its button says how many it will show, and the type\u2019s button the first and how many more (${docsBefore} to ${docsAfter}; ${will}; ${says})`);
       await shot('kinds-share-phone-chosen');
       {
+        // The language stands at the end of the title's line, above the line that says how many documents: it went under them in some languages, the owner found.
+        await g3.evaluate(() => scrollTo(0, 0));
+        const head = await g3.evaluate(() => { const c = document.querySelector('[data-share-controls]')?.getBoundingClientRect(); const h = document.querySelector('h1')?.getBoundingClientRect(); const p = document.querySelector('h1')?.parentElement?.nextElementSibling?.getBoundingClientRect(); return c && h && p ? { beside: c.left >= h.right - 1 && c.top < h.bottom, above: c.bottom <= p.bottom, inside: c.right <= innerWidth } : null; });
+        check(!!head && head.beside && head.above && head.inside, `on a phone the language and the theme are at the end of the title\u2019s line (${JSON.stringify(head)})`);
+      }
+      {
         const free = await g3.evaluate(() => { const wide = [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1).slice(0, 3).map(e => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 50)}`); return { locked: getComputedStyle(document.documentElement).overflowY === 'hidden', over: document.documentElement.scrollWidth - document.documentElement.clientWidth, wide }; });
         check(!free.locked && free.over <= 0 && free.wide.length === 0, `with the sheet closed the page moves again, up and down only (${free.over}; ${free.wide.join(' ') || 'nothing past the edges'})`);
       }
