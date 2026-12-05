@@ -84,6 +84,7 @@ function memoryStore(): ObjectStore & { keys(): string[] } {
     async put(key, bytes) { held.set(key, bytes); },
     async get(key) { return held.get(key) ?? null; },
     async stream() { return null; },
+    async size(key) { return held.get(key)?.length ?? null; },
     async remove(key) { held.delete(key); },
     async list(prefix) { return [...held.keys()].filter(k => k.startsWith(prefix)); },
     async removeAll() {},

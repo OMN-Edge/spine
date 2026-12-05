@@ -89,6 +89,16 @@ export function createGcsObjects(options: GcsOptions): ObjectStore {
       return { body: Readable.fromWeb(res.body as never), size };
     },
 
+    async size(key) {
+      // The object's metadata (the JSON API without `alt=media`), which says its size as a decimal string.
+      const res = await call('GET', `${base}/storage/v1/b/${bucket}/o/${encodeURIComponent(named(checkKey(key)))}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw failed('a look at an object', res);
+      const size = Number(((await res.json()) as { size?: unknown }).size);
+      if (!Number.isInteger(size) || size < 0) throw new Error('the object store did not say how large an object is');
+      return size;
+    },
+
     async remove(key) {
       const res = await call('DELETE', `${base}/storage/v1/b/${bucket}/o/${encodeURIComponent(named(checkKey(key)))}`);
       if (!res.ok && res.status !== 404) throw failed('a removal', res);

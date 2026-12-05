@@ -20,6 +20,8 @@ export interface ObjectStore {
    * reads it to the end or destroys it.
    */
   stream(key: string): Promise<{ body: Readable; size: number } | null>;
+  /** How many bytes the object holds, without reading it (a file's size, a bucket object's metadata); null when there is none. */
+  size(key: string): Promise<number | null>;
   /** Removes one object; none to remove is not an error. */
   remove(key: string): Promise<void>;
   /** The keys that start with the prefix (`dir/`, or `dir/name-` for the names in a directory that begin so), in no order. */

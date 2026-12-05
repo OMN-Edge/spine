@@ -13,7 +13,7 @@ declare module 'fastify' {
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { landingSetting, receiptKeysSetting, sharedLimits } from '../config.js';
 import { accountEntitlements, liveSharesFor } from '../plans/entitlements.js';
-import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, readBlob, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
+import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, blobSize, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
 import { createHash } from 'crypto';
 import { RECEIPT_TASKS, receiptKeys, receiptMessage, receiptSchema, signedBy } from 'spine-core/relay/receipt.js';
 import { readSlots } from '../read-slots.js';
@@ -308,12 +308,13 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!bundle) return reply.status(404).send({ error: 'not found' });
     if (!BLOB_NAME.test(name) || !Buffer.isBuffer(req.body) || req.body.length === 0) return reply.status(400).send({ error: 'a name and the sealed file are needed' });
     if (!(await spaceFor(req.body.length))) return noRoom(reply);
-    const old = await readBlob(bundle.id, name);
-    if (!old && bundle.blobs >= MAX_BLOBS) return reply.status(413).send({ error: 'a share holds at most 10,000 page images', code: 'full' });
+    // Only its size: an image sent again replaces the one before, which is counted out (a size, never read: it can be large).
+    const old = await blobSize(bundle.id, name);
+    if (old === null && bundle.blobs >= MAX_BLOBS) return reply.status(413).send({ error: 'a share holds at most 10,000 page images', code: 'full' });
     const used = await store.shared.usage(req.userId, new Date().toISOString());
-    if (used.bytes - (old?.length ?? 0) + req.body.length > limits.totalBytes) return reply.status(413).send({ error: 'the shares hold too much; revoke one first', code: 'full' });
+    if (used.bytes - (old ?? 0) + req.body.length > limits.totalBytes) return reply.status(413).send({ error: 'the shares hold too much; revoke one first', code: 'full' });
     await writeBlob(bundle.id, name, req.body);
-    if (old) await store.shared.removeBlob(req.userId, bundle.id, old.length);
+    if (old !== null) await store.shared.removeBlob(req.userId, bundle.id, old);
     await store.shared.addBlob(req.userId, bundle.id, req.body.length);
     return reply.status(201).send({ ok: true });
   });
@@ -335,9 +336,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     let removed = 0;
     for (const name of await blobNames(bundle.id)) {
       if (kept.has(name)) continue;
-      const bytes = await readBlob(bundle.id, name);
+      const size = await blobSize(bundle.id, name);
       await removeBlob(bundle.id, name);
-      if (bytes) await getAccountsStore().shared.removeBlob(req.userId, bundle.id, bytes.length);
+      if (size !== null) await getAccountsStore().shared.removeBlob(req.userId, bundle.id, size);
       removed++;
     }
     return reply.send({ removed });
