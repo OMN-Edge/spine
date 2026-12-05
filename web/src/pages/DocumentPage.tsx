@@ -9,6 +9,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { api, type Document, type DocumentTypeGuide, type ExtractedField, type Page } from '../api';
 import PageImageOverlay, { type Highlight } from '../components/PageImageOverlay';
 import PageStrip from '../components/PageStrip';
+import DocumentViews, { type PhoneView } from '../components/DocumentViews';
 import { DateInput } from '../components/DateInput';
 import { useEpisodeName } from '../components/episode';
 import AiLabel from '../components/AiLabel';
@@ -164,7 +165,7 @@ export default function DocumentPage() {
   const [view, setView] = useState<'scan' | 'text'>('scan');
   // On a phone the page has two views of one document: the paper, and what was read from it. It opens on the paper, except where the person
   // came to check (the Review queue opens it to edit, a link points at a part of what was read). From the medium width up both are side by side.
-  const [phoneView, setPhoneView] = useState<'paper' | 'read'>(() => (params.get('edit') || params.get('section') ? 'read' : 'paper'));
+  const [phoneView, setPhoneView] = useState<PhoneView>(() => (params.get('edit') || params.get('section') ? 'read' : 'paper'));
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -464,18 +465,10 @@ export default function DocumentPage() {
 
   return (
     <AiReadingProvider sourceFileId={doc.source_file_id} onFinished={() => { load(); }}>
-    {/* The two views' switch, on a phone only, kept under the head while scrolling. */}
-    <div role="tablist" aria-label={t('Views of this document')} className="md:hidden sticky top-0 z-10 -mx-4 mb-3 flex border-b border-gray-200 bg-gray-50/95 px-4 backdrop-blur">
-      {([['paper', t('The paper')], ['read', t('What was read')]] as const).map(([key, label]) => (
-        <button
-          key={key} type="button" role="tab" aria-selected={phoneView === key} onClick={() => setPhoneView(key)}
-          className={`flex-1 border-b-[3px] py-2.5 text-sm ${phoneView === key ? 'border-brand-600 font-semibold text-brand-700' : 'border-transparent text-gray-500'}`}
-        >{label}</button>
-      ))}
-    </div>
-    <div className="flex flex-col md:flex-row gap-6 md:h-[calc(100vh-8rem)]">
-      {/* Left panel: what was read (on a phone, its own view) */}
-      <div className={`w-full md:w-96 shrink-0 md:overflow-y-auto flex-col gap-4 ${phoneView === 'paper' ? 'hidden md:flex' : 'flex'}`}>
+    <DocumentViews
+      view={phoneView} onView={setPhoneView} heading="h1" scrolls className="md:h-[calc(100vh-8rem)]"
+      title={documentTitle({ ...doc, title }, t)} byline={documentByline(doc, t, format.date)}
+      read={<>
         <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
           <button onClick={() => navigate(-1)} className="text-xs text-gray-500 hover:text-gray-600 mb-3">← {t('Back')}</button>
 
@@ -776,14 +769,8 @@ export default function DocumentPage() {
             <button type="button" onClick={() => void downloadFromDevice(`/api/documents/${doc.id}/export`, 'spine-document.zip')} className="text-xs text-gray-500 hover:text-gray-600" title={t('This document and what was read from it, as a ZIP')}>{t('Export for Spine (ZIP)')}</button>
           </div>
         )}
-      </div>
-
-      {/* Right panel — page images (on a phone, its own view, under the document's name) */}
-      <div className={`flex-1 min-w-0 md:overflow-y-auto ${phoneView === 'read' ? 'hidden md:block' : ''}`}>
-        <div className="md:hidden mb-3">
-          <p className="text-xs text-gray-500">{documentByline(doc, t, format.date)}</p>
-          <h1 className="text-lg font-semibold text-gray-900 break-words">{documentTitle({ ...doc, title }, t)}</h1>
-        </div>
+      </>}
+      paper={<>
         {pages.length === 0 ? (
           <div className="flex items-center justify-center h-full text-gray-500">
             <p>{t('No page images available yet')}</p>
@@ -833,8 +820,8 @@ export default function DocumentPage() {
             )}
           </>
         )}
-      </div>
-    </div>
+      </>}
+    />
     </AiReadingProvider>
   );
 }

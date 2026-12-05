@@ -1,6 +1,8 @@
 import PageImageOverlay, { type Highlight } from '../components/PageImageOverlay';
+import PageStrip from '../components/PageStrip';
+import DocumentViews, { type PhoneView } from '../components/DocumentViews';
 import { episodeDates, episodeName } from '../components/episode';
-import { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { api, type SharedDocument, type SharedListDocument, type TranslatedDocument, type TrendName, type TrendSeries } from '../api';
 import { SeriesBody, TestList } from '../components/TrendViews';
@@ -355,6 +357,8 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
   const [showOriginal, setShowOriginal] = useState(false);
   // A detail chosen in the list, shown where it was read on its page: with the scans, as on the owner's document page.
   const [selected, setSelected] = useState<Highlight | null>(null);
+  // On a phone the document is two views, the paper and what was read, as on the owner's own page; it opens on the paper.
+  const [phoneView, setPhoneView] = useState<PhoneView>('paper');
   const tr = useTranslation(translating ? id : null, (lang: string, part: 'head' | 'full'): Promise<TranslatedDocument> => api.publicShare.translation(shareId, id, lang, part));
 
   useEffect(() => {
@@ -399,6 +403,7 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
   const single = fields.filter(f => f.group_no === null);
   const groups = [...new Set(fields.filter(f => f.group_no !== null).map(f => f.group_no as number))];
   const currentPage = pages[pageIdx];
+  const paper = !!data.scans && pages.length > 0;
   /** What a detail is shown with on the scan, or null when there is nothing to show it on. */
   const placeOf = (r: { id: string; page_id?: string; bbox_x0?: number | null; bbox_y0?: number | null; bbox_x1?: number | null; bbox_y1?: number | null }): Highlight | null =>
     data.scans && r.page_id && r.bbox_x0 != null && pages.some(p => p.id === r.page_id)
@@ -411,23 +416,33 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
     setPageIdx(pages.findIndex(p => p.id === place.page_id));
   };
 
+  /** On a phone the paper is the other view: a pressed detail shows the band of the page it was read from, under it. */
+  const band = (place: Highlight | null) => {
+    const onPage = place && selected?.id === place.id ? pages.find(p => p.id === place.page_id) : undefined;
+    return onPage ? <div className="md:hidden px-2 pb-2"><PageStrip page={onPage} highlight={place!} onSeePage={() => setPhoneView('paper')} src={`/api/share/${shareId}/pages/${onPage.id}/image`} /></div> : null;
+  };
+
   const field = (f: SharedDocument['fields'][number]) => {
     const place = placeOf(f);
     return (
+      <Fragment key={f.id}>
       <FieldRow
-        key={f.id} label={useIt?.fields[f.id]?.label ?? fieldName(f.label, t)} stored={f.label} value={listedField(f, t) ?? useIt?.fields[f.id]?.value ?? f.value}
+        label={useIt?.fields[f.id]?.label ?? fieldName(f.label, t)} stored={f.label} value={listedField(f, t) ?? useIt?.fields[f.id]?.value ?? f.value}
         original={!listedField(f, t) && useIt && useIt.fields[f.id] && useIt.fields[f.id].value !== f.value ? f.value : null}
         critical={!!useIt && isCriticalField(f.label)}
         onSelect={place ? () => choose(place) : undefined} selected={selected?.id === f.id}
       />
+      {band(place)}
+      </Fragment>
     );
   };
 
   return (
     <div>
       {back}
-      <div className="flex flex-col md:flex-row gap-6">
-        <div className={`w-full shrink-0 flex flex-col gap-4 ${data.scans && pages.length > 0 ? 'md:w-96' : 'md:max-w-2xl'}`}>
+      <DocumentViews
+        view={phoneView} onView={setPhoneView} title={documentTitle({ ...doc, title }, t)} byline={documentByline(doc, t, format.date)}
+        read={<>
           <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
             <h2 className="text-lg font-semibold text-gray-900 break-words">{documentTitle({ ...doc, title }, t)}</h2>
             <p className="text-sm text-gray-500">{documentByline(doc, t, format.date)}</p>
@@ -471,6 +486,7 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
               <MeasurementsList
                 plain items={measurements.map(m => ({ ...m, flag: m.flag as 'low' | 'high' | 'normal' | null, name: useIt?.measurements[m.id] ?? m.name }))}
                 selectedId={selected?.id} onSelect={measurements.some(m => placeOf(m)) ? m => choose(placeOf(m)) : undefined}
+                below={m => band(placeOf(m))}
               />
             </div>
           )}
@@ -491,10 +507,8 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
 
           <SharedConnections shareId={shareId} id={id} titleOf={titleOf} />
           <KeepACopy shareId={shareId} pages={data.scans ? pages.map(p => p.id) : []} title={documentTitle({ ...doc, title }, t)} allowed={download} by={by} />
-        </div>
-
-        {data.scans && pages.length > 0 && (
-          <div className="flex-1 min-w-0">
+        </>}
+        paper={!paper ? null : <>
             {pages.length > 1 && (
               <div className="flex flex-wrap gap-1 mb-3">
                 {pages.map((p, i) => (
@@ -513,9 +527,8 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
                 src={`/api/share/${shareId}/pages/${currentPage.id}/image`}
               />
             )}
-          </div>
-        )}
-      </div>
+        </>}
+      />
     </div>
   );
 }

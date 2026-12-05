@@ -1058,7 +1058,19 @@ try {
     await shot('share-chat-wide');
     await press('Close');
     await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    // On a phone a shared document is two views, as the owner's own page is: it opens on the paper, with the name above it, and what was read is the other tab.
+    await wait(800);
+    const views = await g3.evaluate(() => {
+      const tabs = [...document.querySelectorAll('[role=tab]')].map(b => ({ name: b.innerText.trim(), on: b.getAttribute('aria-selected') === 'true' }));
+      const scan = [...document.querySelectorAll('img')].some(i => i.getBoundingClientRect().width > 300 && i.naturalWidth > 0);
+      return { tabs, scan, details: document.body.innerText.includes('Impression') };
+    });
+    check(views.tabs.map(x => x.name).join() === 'The paper,What was read' && views.tabs[0].on && views.scan && !views.details,
+      `on a phone a shared document opens on its paper, with what was read in the other tab (${JSON.stringify(views)})`);
+    await shot('share-phone-paper');
+    await g3.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'What was read')?.click());
     await g3Wait('Impression', 20000);
+    await shot('share-phone-read');
     await wait(1000);
     const button = await g3.evaluate(() => { const b = document.querySelector('button[aria-label="Ask about these documents"]'); const r = b?.getBoundingClientRect(); return r && { w: r.width, h: r.height, round: parseFloat(getComputedStyle(b).borderRadius) >= r.width / 2 }; });
     check(!!button && Math.abs(button.w - button.h) < 2 && button.round, `on a phone the recipient's button is round (${JSON.stringify(button)})`);
