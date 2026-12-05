@@ -11,7 +11,7 @@ import type {
 import { expectInserted, owner } from '../owner.js';
 import { measurementKey } from '../reading-keys.js';
 import { testName } from '../../test-name.js';
-import { VISIBLE, onShownPage } from './visibility.js';
+import { NOT_SET_ASIDE, VISIBLE, onShownPage } from './visibility.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function measurementRepository(db: Database): MeasurementRepository {
@@ -75,6 +75,13 @@ export function measurementRepository(db: Database): MeasurementRepository {
   const hasTest = db.prepare('SELECT 1 FROM measurements WHERE user_id = ? AND canonical = ? LIMIT 1');
   // A joined value keeps where it was first (a test joined twice goes back to the test it was read as).
   const moveValues = db.prepare('UPDATE measurements SET merged_from = COALESCE(merged_from, canonical), canonical = ? WHERE user_id = ? AND canonical = ?');
+  // Two tests with values on one document that is not set aside, each pair once.
+  const together = db.prepare(`
+    SELECT DISTINCT a.canonical AS a, b.canonical AS b FROM measurements a
+    JOIN measurements b ON b.document_id = a.document_id AND b.user_id = a.user_id AND b.canonical > a.canonical
+    JOIN documents d ON d.id = a.document_id AND d.user_id = a.user_id
+    WHERE a.user_id = ? AND ${NOT_SET_ASIDE}
+  `);
   const joined = db.prepare(`
     SELECT m.merged_from AS canonical, m.name, COUNT(*) AS n FROM measurements m
     WHERE m.user_id = ? AND m.canonical = ? AND m.merged_from IS NOT NULL
@@ -234,6 +241,10 @@ export function measurementRepository(db: Database): MeasurementRepository {
 
     async separate(userId, canonical, part) {
       return separate(owner(userId), canonical, part);
+    },
+
+    async testsTogether(userId) {
+      return (together.all(owner(userId)) as Array<{ a: string; b: string }>).map(r => [r.a, r.b] as [string, string]);
     },
 
     async names(userId) {
