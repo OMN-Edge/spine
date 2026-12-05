@@ -14,7 +14,7 @@ import { normaliseLicenseCode, suggestDuplicates } from '../doctors.js';
 import { validWhen } from '../ingestion/measurements.js';
 import type { Document } from '../types.js';
 import type { RegroupPlan } from '../regroup/analyze.js';
-import { getRegroupJob } from '../regroup/jobs.js';
+import { arrangementOf, getRegroupJob } from '../regroup/jobs.js';
 import { parseWhy, whyText, type LinkWhy } from '../linking/why.js';
 import type { ChatProgress, ChatStep } from './index.js';
 import { MAX_BULK, MAX_GROUPS, MAX_PROPOSALS, MAX_SHARED_DOCUMENTS, proposal, refOf, type DetailChange, type DoctorEntry, type LibraryEntry, type Proposal, type ProposedCall, type TestEntry } from './proposals.js';
@@ -45,7 +45,6 @@ export interface ActionState {
     doctorRefs: Map<string, DoctorEntry>;
     suggestionRefs: Map<string, { from: string; to: string; kind: 'requests' | 'follow_up' | 'same_episode'; why: LinkWhy | null }>;
     uploadRefs: Map<string, { id: string; file_name: string | null; status: string; grouping_confirmed: boolean; uploaded_at: string }>;
-    groupRefs: Map<string, { upload: string; page_ids: string[]; page_numbers: number[]; title: string | null; confidence: number; status: 'validated' | 'uncertain' | 'unchecked'; reason: string; from_documents: string[] }>;
   };
   budget: { take(text: string): string };
   proposals: Proposal[];
@@ -192,7 +191,9 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     // Where the page-to-page step was least sure whether a page went on from the one before: what to look at first, with no model.
     const unsure = pages.filter(p => !p.hidden && p.page_number > 1 && p.continuation_confidence !== null).sort((a, b) => a.continuation_confidence! - b.continuation_confidence!).slice(0, 3)
       .map(p => `between pages ${p.page_number - 1} and ${p.page_number} (${p.continuation_confidence!.toFixed(2)}, ${p.is_continuation ? 'kept together' : 'cut there'})`);
-    const lines = docs.map(d => `${s.registry.label(d)}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pages.find(p => p.page_number >= d.page_start && p.page_number <= d.page_end && !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
+    // The numbers of the grouping page, which counts the documents set aside too.
+    const onScreen = (await store.documents.listFor(s.userId, { sourceFileId: held.id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).sort((a, b) => a.page_start - b.page_start).map(d => d.id);
+    const lines = docs.map(d => `${s.registry.label(d)}${held.grouping_confirmed ? '' : `, “Document ${onScreen.indexOf(d.id) + 1}” on their screen`}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pages.find(p => p.page_number >= d.page_start && p.page_number <= d.page_end && !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
     return s.budget.take([
       `${upload}: ${held.file_name ? `“${clip(held.file_name, 60)}”, ` : ''}${held.status}, ${pages.length} pages, ${held.grouping_confirmed ? 'grouping confirmed' : 'grouping NOT yet confirmed (its documents are out of the timeline and search until it is)'}`,
       lines.length ? `Documents:\n${lines.join('\n')}` : 'No documents.',
@@ -201,7 +202,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     ].join('\n'));
   }, {
     name: 'get_upload',
-    description: 'One upload with its documents (each gets a label such as D4 you can then open or change), their page ranges, types and dates, which pages had no text, and the places the grouping was least sure of. Use it to check what an upload became, and to say which documents to look at first.',
+    description: 'One upload with its documents (each gets a label such as D4 you can then open or change), their page ranges, types and dates, which pages had no text, and the places the grouping was least sure of. Use it to check what an upload became, and to say which documents to look at first. Numbers the person gives without a word (“merge 1, 4 and 11”) are the documents’ numbers on their screen, unless they say pages.',
     schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
   });
 
@@ -216,12 +217,12 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (job?.status === 'running') return `The analysis of ${upload} is still running (${job.step}). Tell the person it is not ready; they will get a message when it is.`;
     const saved = await store.regroupPlans.get(s.userId, held.id);
     if (!saved) return `There is no analysis of ${upload}. If the person wants the pages sorted out, propose one with propose_analyse_pages.`;
+    if ((saved.plan as { arrangement?: string }).arrangement !== (await arrangementOf(s.userId, held.id)).arrangement) return `The pages of ${upload} were moved since its analysis, so what it found no longer fits and is not shown. If the person wants the pages sorted, propose a new one with propose_analyse_pages.`;
     const plan = saved.plan as RegroupPlan;
     const docs = await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 });
     const docById = new Map(docs.map(d => [d.id, d]));
     const lines = plan.groups.map((g, i) => {
       const label = `G${i + 1}`;
-      s.registry.groupRefs.set(label, { upload: held.id, page_ids: g.page_ids, page_numbers: g.page_numbers, title: g.title, confidence: g.confidence, status: g.status, reason: g.reason, from_documents: g.from_documents });
       const from = g.from_documents.map(id => docById.get(id)).filter((d): d is Document => !!d).map(d => `${s.registry.label(d)} “${clip(named(d), 40)}”`).join(', ');
       return `${label}: pages ${g.page_numbers.join(', ')} — ${g.status}${g.status === 'unchecked' ? ' (the model gave no verdict)' : ` (${g.confidence})`}${g.title ? `, “${clip(g.title, 60)}”` : ''}; now in ${from || 'no document'}${g.reason ? `; ${clip(g.reason, 160)}` : ''}`;
     });
@@ -232,7 +233,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     ].join('\n'));
   }, {
     name: 'get_regroup_plan',
-    description: 'What the analysis of a mixed upload found: groups of pages (labels G1, G2…) that belong together, with the model’s verdict, a title and why, and the documents the pages are in now. Read it before proposing to regroup, and tell the person what you would change.',
+    description: 'What the analysis of a mixed upload found: groups of pages (labels G1, G2…) that belong together, with the model’s verdict, a title and why, and the documents the pages are in now. Use it to tell the person what was found and why. You cannot make the groups: the person looks at them, chooses and applies them on the upload’s own page, where they are shown.',
     schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
   });
 
@@ -655,43 +656,8 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     name: 'propose_analyse_pages',
     description:
       'Prepare an analysis of a mixed upload (a bulk export whose pages come from several documents, in no order) to find which pages belong together, for the person to confirm. It compares the pages\' text, then asks the AI model to check each candidate group. ' +
-      'It changes nothing and runs in the background; the person gets a message when the plan is ready. Use it when they say pages are mixed up or ask you to sort an upload out.',
+      'It changes nothing and runs in the background; when it is ready the suggestions are shown on the upload’s own page, where the person chooses and applies them, and a message says so. Use it when they say pages are mixed up or ask you to sort an upload out.',
     schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
-  });
-
-  const proposeRegroupGroups = tool(async ({ upload, groups }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const held = s.registry.uploadRefs.get(upload.trim().toUpperCase());
-    if (!held) return `There is no upload ${upload} in this conversation. Call list_uploads first.`;
-    const store = getStore();
-    const file = await store.sourceFiles.findFor(s.userId, held.id);
-    if (!file || file.status !== 'done') return 'That upload has not finished being read. Nothing was proposed.';
-    const chosen = groups.map(l => ({ label: l.trim().toUpperCase(), ref: s.registry.groupRefs.get(l.trim().toUpperCase()) }));
-    const missing = chosen.filter(c => !c.ref || c.ref.upload !== held.id).map(c => c.label);
-    if (missing.length > 0) return `No group ${missing.join(', ')} for ${upload}. Call get_regroup_plan and use its labels. Nothing was proposed.`;
-    if (chosen.length > MAX_GROUPS * 3) return 'Too many groups at once. Nothing was proposed.';
-    // The plan was made from the pages as they were: each page must still be in this upload, and no page in two groups.
-    const here = new Set((await store.pages.listForSourceFile(s.userId, held.id)).map(p => p.id));
-    const seen = new Set<string>();
-    for (const c of chosen) for (const id of c.ref!.page_ids) {
-      if (!here.has(id)) return 'The plan is out of date: its pages are not this upload’s any more. Propose a new analysis. Nothing was proposed.';
-      if (seen.has(id)) return 'A page is in two of those groups. Nothing was proposed.';
-      seen.add(id);
-    }
-    const docs = new Map((await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 })).map(d => [d.id, d]));
-    return record(s, proposal({
-      kind: 'regroup', upload: { id: held.id, file_name: held.file_name },
-      groups: chosen.map(c => ({
-        label: c.label, page_ids: c.ref!.page_ids, page_numbers: c.ref!.page_numbers, title: c.ref!.title, confidence: c.ref!.confidence, status: c.ref!.status, reason: c.ref!.reason,
-        from: c.ref!.from_documents.map(id => docs.get(id)).filter((d): d is Document => !!d).map(refOf),
-      })),
-    }));
-  }, {
-    name: 'propose_regroup',
-    description:
-      'Prepare regrouping an upload\'s pages into the groups of its analysis (labels from get_regroup_plan), for the person to confirm. The card shows each new document with its pages, the model\'s verdict and reason, and lets the person keep or drop each group and each page. ' +
-      'Include the groups the model validated unless the person says otherwise; include an uncertain or unchecked group only if they ask. Pages not in a group stay where they are. The documents that change are read again afterwards.',
-    schema: z.object({ upload: z.string().describe('an upload label such as U1'), groups: z.array(z.string()).min(1).max(MAX_GROUPS * 3).describe('group labels such as G1') }),
   });
 
   const proposeReread = tool(async ({ document, pages, whole }, runtime: ToolRuntime) => {
@@ -920,18 +886,24 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (!file || file.status !== 'done') return 'That upload has not finished being read. Nothing was proposed.';
     const docs = await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 });
     const keep = s.registry.get(into);
-    const gone = s.registry.get(from);
     if (!keep || !docs.some(d => d.id === keep.id)) return `${into} is not a document of ${upload}. Use labels from get_upload. Nothing was proposed.`;
-    if (!gone || !docs.some(d => d.id === gone.id)) return `${from} is not a document of ${upload}. Use labels from get_upload. Nothing was proposed.`;
-    if (keep.id === gone.id) return 'That is one document already. Nothing was proposed.';
-    const pages = (await store.pages.listForSourceFile(s.userId, held.id))
-      .filter(p => !p.hidden && p.page_number >= gone.page_start && p.page_number <= gone.page_end)
-      .sort((a, b) => a.page_number - b.page_number);
-    if (pages.length === 0) return `${from} has no pages shown. Nothing was proposed.`;
-    if (pages.length > MAX_MERGE_PAGES) return `${from} has more than ${MAX_MERGE_PAGES} pages; too many to move in one go. Nothing was proposed.`;
-    // Each page goes to the end of the kept document, in order, so they keep their order; the last move leaves the other document empty.
+    const all = await store.pages.listForSourceFile(s.userId, held.id);
+    const picturesOf = (doc: { page_start: number; page_end: number }) => all.filter(p => !p.hidden && p.page_number >= doc.page_start && p.page_number <= doc.page_end)
+      .sort((a, b) => a.page_number - b.page_number).map(p => ({ id: p.id, number: p.page_number }));
+    const gone: Document[] = [];
+    for (const label of from) {
+      const doc = s.registry.get(label);
+      if (!doc || !docs.some(d => d.id === doc.id)) return `${label} is not a document of ${upload}. Use labels from get_upload. Nothing was proposed.`;
+      if (doc.id === keep.id) return 'That is one document already. Nothing was proposed.';
+      if (gone.some(d => d.id === doc.id)) return `${label} is named twice. Nothing was proposed.`;
+      if (picturesOf(doc).length === 0) return `${label} has no pages shown. Nothing was proposed.`;
+      gone.push(doc);
+    }
+    const pages = gone.flatMap(picturesOf);
+    if (pages.length > MAX_MERGE_PAGES) return `Those have more than ${MAX_MERGE_PAGES} pages; too many to move in one go. Nothing was proposed.`;
+    // Each page goes to the end of the kept document, in order, so they keep their order; the last move of a document leaves it empty.
     return record(s, proposal({
-      kind: 'merge_documents', upload: { id: held.id, file_name: held.file_name }, into: refOf(keep), from: refOf(gone), page_numbers: pages.map(p => p.page_number),
+      kind: 'merge_documents', upload: { id: held.id, file_name: held.file_name }, into: refOf(keep), from: gone.map(refOf), pages: { into: picturesOf(keep), from: pages },
       calls: [
         ...pages.map(p => ({ method: 'POST' as const, path: `/api/pages/${p.id}/move`, body: { document_id: keep.id, before_page_id: null } })),
         // Then the combined document is read again once, as Done does after a regrouping; the person's edits are kept.
@@ -941,12 +913,12 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
   }, {
     name: 'propose_merge_documents',
     description:
-      'Prepare combining two documents of an upload into one, for the person to confirm: every page of `from` is moved to the end of `into` (they need not be next to each other), and the combined document is read again. ' +
-      'Use it when they say two documents are really one (a report and the page that closes it, a record and its continuation). The kept document keeps its title and the person\u2019s edits. Check with read_pages first if you are not sure.',
+      'Prepare combining two or more documents of an upload into one, for the person to confirm: every page of each document in `from` is moved to the end of `into`, in the order given (they need not be next to each other), and the combined document is read again. ' +
+      'Use it once, with all of them, when they say documents are really one (a report and the page that closes it, a record and its continuation). The kept document keeps its title and the person\u2019s edits. Check with read_pages first only if they did not say which ones.',
     schema: z.object({
       upload: z.string().describe('an upload label such as U1'),
-      into: z.string().describe('the document that stays, a label such as D1'),
-      from: z.string().describe('the document whose pages are moved into it, a label such as D3'),
+      into: z.string().describe('the document that stays, a label such as D1: the first one they named'),
+      from: z.array(z.string()).min(1).max(40).describe('the documents whose pages are moved into it, labels such as D3, in order'),
     }),
   });
 
@@ -1092,7 +1064,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
 
   return {
     read: [getFields, getResults, listShareLinks, getShareLink, listDoctors, listLibrary, listUploads, getUpload, getRegroupPlan, readPages, listSuggested],
-    action: [proposeMergeLibrary, proposeUpdateShare, proposeShare, proposeNote, proposeEdit, proposeTags, proposeReviewed, proposeLink, proposeMergeDoctors, proposeMergeTests, proposeConfirmGrouping, proposeAnalyse, proposeRegroupGroups, proposeMovePage, proposeRotatePage, proposeHidePage, proposeMergeDocuments, proposeDecideLinks, proposeReread, proposeRevoke],
+    action: [proposeMergeLibrary, proposeUpdateShare, proposeShare, proposeNote, proposeEdit, proposeTags, proposeReviewed, proposeLink, proposeMergeDoctors, proposeMergeTests, proposeConfirmGrouping, proposeAnalyse, proposeMovePage, proposeRotatePage, proposeHidePage, proposeMergeDocuments, proposeDecideLinks, proposeReread, proposeRevoke],
   };
 }
 

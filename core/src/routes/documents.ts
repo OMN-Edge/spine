@@ -670,33 +670,45 @@ export async function documentRoutes(app: HttpApp) {
     }
   });
 
+  // One turn of a page at a time: two at once would both turn the picture as it was, and count two turns.
+  const turning = new Map<string, Promise<void>>();
+
   // Turn a page image clockwise by 90, 180 or 270 degrees, for a scan that was fed in sideways. The image file is turned in
   // place, and the boxes drawn on it (the page's text elements, the fields and results read from it) move with it; what a
   // model reads next is the turned image. Nothing is read again by this.
   app.post<{ Params: { id: string }; Body: { degrees?: unknown } }>('/api/pages/:id/rotate', async (req, reply) => {
     const degrees = req.body?.degrees;
     if (!isTurn(degrees)) return reply.status(400).send({ error: 'degrees must be 90, 180 or 270' });
-
-    const store = getStore();
-    const imagePath = await store.pages.findImagePathFor(req.userId, req.params.id);
-    if (!imagePath) return reply.status(404).send({ error: 'not found' });
-    const sourceFileId = await store.pages.sourceFileOf(req.userId, req.params.id);
-    const upload = sourceFileId ? await store.sourceFiles.findFor(req.userId, sourceFileId) : null;
-    if ((sourceFileId && isReadingPages(sourceFileId)) || upload?.status === 'pending' || upload?.status === 'processing') {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
-    if (!fileSystem().existsSync(imagePath) || !fileSystem().statSync(imagePath).isFile()) return reply.status(404).send({ error: 'image not found on disk' });
-
-    // Written beside the image and moved over it, so a failure leaves the page as it was.
-    const staged = `${imagePath}.turning`;
+    const before = turning.get(req.params.id);
+    let over = () => {};
+    const mine = new Promise<void>(resolve => { over = resolve; });
+    turning.set(req.params.id, mine);
+    await before;
     try {
-      const info = await rotateImage(imagePath, staged, degrees);
-      fileSystem().renameSync(staged, imagePath);
-      await store.pages.rotate(req.userId, req.params.id, degrees, { width: info.width, height: info.height });
-      const [page] = (await store.pages.listForSourceFile(req.userId, sourceFileId!)).filter(p => p.id === req.params.id);
-      return reply.send({ rotation: page.rotation, image_width: info.width, image_height: info.height });
+      const store = getStore();
+      const imagePath = await store.pages.findImagePathFor(req.userId, req.params.id);
+      if (!imagePath) return reply.status(404).send({ error: 'not found' });
+      const sourceFileId = await store.pages.sourceFileOf(req.userId, req.params.id);
+      const upload = sourceFileId ? await store.sourceFiles.findFor(req.userId, sourceFileId) : null;
+      if ((sourceFileId && isReadingPages(sourceFileId)) || upload?.status === 'pending' || upload?.status === 'processing') {
+        return reply.status(409).send({ error: 'this file is still being processed' });
+      }
+      if (!fileSystem().existsSync(imagePath) || !fileSystem().statSync(imagePath).isFile()) return reply.status(404).send({ error: 'image not found on disk' });
+
+      // Written beside the image and moved over it, so a failure leaves the page as it was.
+      const staged = `${imagePath}.turning`;
+      try {
+        const info = await rotateImage(imagePath, staged, degrees);
+        fileSystem().renameSync(staged, imagePath);
+        await store.pages.rotate(req.userId, req.params.id, degrees, { width: info.width, height: info.height });
+        const [page] = (await store.pages.listForSourceFile(req.userId, sourceFileId!)).filter(p => p.id === req.params.id);
+        return reply.send({ rotation: page.rotation, image_width: info.width, image_height: info.height });
+      } finally {
+        fileSystem().rmSync(staged);
+      }
     } finally {
-      fileSystem().rmSync(staged);
+      over();
+      if (turning.get(req.params.id) === mine) turning.delete(req.params.id);
     }
   });
 

@@ -184,9 +184,9 @@ try {
   /** /admin at desktop and phone width; with ADMIN_ONLY=1 the only shots after the owner's sign-in. */
   const adminShots = async () => {
     for (const r of ['/admin', '/admin/subscriptions', '/admin/products', '/admin/invoices', '/admin/accounts', '/admin/ai', '/admin/settings']) { await h.go(r); await wait(2500); await h.shot(`adm-d-${r === '/admin' ? 'overview' : r.slice(7)}`); }
-    // The VAT switch ticked: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
+    // VAT answered Yes: the day invoices carry VAT from, the One Stop Shop box and Romania's rate appear.
     await h.go('/admin/invoices'); await wait(2000);
-    await p.evaluate(() => [...document.querySelectorAll('label')].find(l => l.textContent?.includes('The company is registered for VAT'))?.querySelector('input')?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
+    await p.evaluate(() => [...document.querySelectorAll('input[name=vat-registered]')].at(-1)?.click()); await wait(800); await h.shot('adm-d-invoices-vat');
     await p.setViewport(PHONE); for (const r of ['/admin', '/admin/accounts']) { await h.go(r); await wait(2000); await h.shot(`adm-m-${r === '/admin' ? 'overview' : r.slice(7)}`); } await p.setViewport(DESKTOP);
   };
   if (SECTIONS.has('acc')) for (const [tag, vp, lang] of [['d', DESKTOP, 'en'], ['m', PHONE, 'en'], ['ro', DESKTOP, 'ro']]) {

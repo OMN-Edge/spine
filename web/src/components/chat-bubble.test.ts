@@ -50,11 +50,13 @@ describe('the assistant’s button while a page is read on a phone', () => {
     expect(tuckAfter(300, 304)).toBeNull();
   });
 
-  it('steps aside in the demo too, whose button is its own (F-11: it sat on the timeline’s cards)', () => {
-    for (const file of ['DemoAsk.tsx', 'ChatPanel.tsx']) {
-      const source = fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');
-      expect(source, file).toContain('useTuckedWhileReading()');
-      expect(source, file).toContain('STEPPED_ASIDE');
+  it('is one button and one panel for the owner, the demo and a share’s reader, so what is put right on a phone is right in each (the share’s was square, and the page showed under its keyboard)', () => {
+    const read = (file: string) => fs.readFileSync(path.join(import.meta.dirname, file), 'utf8');
+    expect(read('chat-frame.tsx')).toContain('useTuckedWhileReading()');
+    expect(read('chat-frame.tsx')).toContain('STEPPED_ASIDE');
+    for (const file of ['ChatPanel.tsx', 'DemoAsk.tsx', 'SharedChat.tsx']) {
+      for (const part of ['<ChatButton', '<ChatFrame', 'useChatFrame(', 'useSteppedAside()', 'data-chat-scroll']) expect(read(file), file).toContain(part);
+      expect(read(file), file).not.toContain('<aside');
     }
   });
 });

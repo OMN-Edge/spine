@@ -226,7 +226,10 @@ export function createRelay(config: RelayConfig) {
         return true;
       }
       // Streamed: one JSON line a piece. Once the status is sent, a failure can only be said in a line.
+      // An empty line at once, and now and then until the first piece: a model that thinks sends nothing meanwhile, and a phone drops a connection that is silent.
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
+      res.write('\n');
+      const beat = setInterval(() => { if (!left && !res.destroyed) res.write('\n'); }, config.keepAliveMs ?? 8_000);
       let status = 200;
       let fromProvider: number | null = null;
       try {
@@ -243,6 +246,8 @@ export function createRelay(config: RelayConfig) {
         used.closed = left || signal.aborted;
         fromProvider = f.provider_status;
         if (!left) res.write(`${JSON.stringify({ error: f.error, code: f.code } satisfies StreamLine)}\n`);
+      } finally {
+        clearInterval(beat);
       }
       if (left && status === 200) return gone();
       res.end();

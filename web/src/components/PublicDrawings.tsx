@@ -186,7 +186,7 @@ export function ValueOverYears() {
 export function ShareSlip() {
   const { t, lang } = useI18n();
   const day = (iso: string) => formatDayMonth(iso, screensIn(lang));
-  const held = [t('Lab result'), t('Imaging'), t('Consultation')];
+  const held = [t('Lab result'), t('Investigation'), t('Consultation')];
   const left = [{ title: t('Blood test'), year: 2024 }, { title: t('Vaccinations'), year: 2020 }];
   const box = (picked: boolean) => (
     <span className={`grid h-[1.15rem] w-[1.15rem] shrink-0 place-items-center rounded-sm border-[1.5px] ${picked ? 'border-accent-stamp bg-accent-stamp' : 'border-sheet-ink/35'}`}>
@@ -283,7 +283,7 @@ export function FolderSplit() {
   const parts = [
     { title: t('Lab result'), from: 1, to: 3 },
     { title: t('Consultation'), from: 4, to: 9 },
-    { title: t('Imaging'), from: 10, to: 14 },
+    { title: t('Investigation'), from: 10, to: 14 },
   ];
   return (
     <div role="img" aria-label={t('One scan of 14 pages, parted into the three documents it holds: a lab result, a consultation and imaging, each with its pages.')} className="w-full max-w-[26rem]">

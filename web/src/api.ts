@@ -42,6 +42,10 @@ export interface Document {
   to_check?: number;
   /** What it is written in (a two-letter code), if known. */
   language: string | null;
+  /** An investigation's: what it was done with, as the paper says it. */
+  modality?: string | null;
+  /** A consultation's: the specialty of the doctor who wrote it. */
+  specialty?: string | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];
@@ -391,10 +395,9 @@ export type Proposal = { id: string } & (
   | { kind: 'rotate_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; degrees: 90 | 180 | 270; calls: ProposedCall[] }
   | { kind: 'hide_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; hidden: boolean; document: DocRef | null; calls: ProposedCall[] }
   | { kind: 'move_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; from: DocRef; to: DocRef | null; before_page: number | null; calls: ProposedCall[] }
-  | { kind: 'merge_documents'; upload: { id: string; file_name: string | null }; into: DocRef; from: DocRef; page_numbers: number[]; calls: ProposedCall[] }
+  | { kind: 'merge_documents'; upload: { id: string; file_name: string | null }; into: DocRef; from: DocRef[]; pages: Record<'into' | 'from', Array<{ id: string; number: number }>>; calls: ProposedCall[] }
   | { kind: 'decide_links'; items: Array<{ label: string; from: DocRef; to: DocRef; link_kind: LinkKind; decision: 'confirm' | 'dismiss'; why: LinkWhy | null }>; calls: ProposedCall[] }
   | { kind: 'analyse_pages'; upload: { id: string; file_name: string | null; uploaded_at: string }; pages: number; calls: ProposedCall[] }
-  | { kind: 'regroup'; upload: { id: string; file_name: string | null }; groups: Array<{ label: string; page_ids: string[]; page_numbers: number[]; title: string | null; confidence: number; status: 'validated' | 'uncertain' | 'unchecked'; reason: string; from: DocRef[] }> }
   | { kind: 'reread_pages'; document: DocRef; page_numbers: number[]; strategy: 'model' | 'configured'; sends_images: boolean; calls: ProposedCall[] }
   | { kind: 'merge_library'; library: 'tags' | 'providers'; groups: Array<{ keep: LibraryEntry; merge: LibraryEntry[]; final_name: string }> }
   | { kind: 'update_share'; link: { id: string; label: string | null; expires_at: string }; label: { from: string | null; to: string | null } | null; expires: { from: string; to_days: number } | null; added: DocRef[]; removed: DocRef[]; total_after: number | null; calls: ProposedCall[] }
@@ -792,9 +795,14 @@ export interface AdminAiPage {
 export interface FairUseSection { title: string; rows: Array<{ path: string; label: string; unit: 'count' | 'bytes' | 'multiple' | 'fraction' | 'euros'; value: number; builtin: number; source: 'admin' | 'file or default'; none?: true; plan?: { n: number; per: 'month' | 'trial' } }> }
 
 /** The operator's numbers (the server's `GET /api/admin/dashboard`). */
+/** One line of the operator's archive of invoices. `anaf` is null where a service sends them. */
+export interface ArchivedInvoice {
+  id: string; number: string; kind: 'invoice' | 'credit'; date: string; buyer: string | null; reverses: string | null; reversed_by: string[];
+  anaf: 'ok' | 'sent' | 'nok' | 'abroad' | 'waiting' | null; message: string | null; what: string | null; total_minor: number | null; currency: string | null; pdf: boolean;
+}
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
 export interface AdminChecklist {
-  steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null }>;
+  steps: Array<{ id: 'seller' | 'vat' | 'efactura' | 'catalog' | 'live_payments' | 'mail' | 'ai'; done: boolean; detail?: string | null; /** The service asked has not answered yet. */ checking?: boolean }>;
   issues: Array<{ id: 'settings' | 'prices_differ' | 'model_prices' | 'invoices_stopped' | 'efactura_rejected' | 'efactura_expiring' | 'withdrawals' | 'approvals' | 'vat_ceiling' | 'eu_threshold' | 'ai_above_alert' | 'ai_budget' | 'check_failed'; count?: number; detail?: string | null }>;
   can_act: boolean;
 }
@@ -965,7 +973,7 @@ export const api = {
       return res.blob();
     },
     /** Whether the company is registered for VAT (the server's `billing/invoicing/vat.ts`). */
-    vat: () => req<{ vat: InvoiceVat; issuer: string | null; seller_has_vat_id: boolean; romania_rate: number; oss_available: boolean; can_edit: boolean }>('/api/admin/vat'),
+    vat: () => req<{ vat: InvoiceVat; /** Whether anyone has said either way: until then `vat` is only what is assumed. */ chosen: boolean; issuer: string | null; seller_has_vat_id: boolean; romania_rate: number; oss_available: boolean; can_edit: boolean }>('/api/admin/vat'),
     saveVat: (vat: InvoiceVat) => put<{ vat: InvoiceVat }>('/api/admin/vat', vat),
     saveSeller: (seller: InvoiceSeller) => put<{ seller: InvoiceSeller | null }>('/api/admin/seller', seller),
     setSetting: (key: string, value: number | null) => put<{ settings: OperatorSetting[] }>('/api/admin/settings', { key, value }),
@@ -974,6 +982,8 @@ export const api = {
     codes: () => req<{ codes: AdminCode[]; products: Array<'essential' | 'premium' | 'family' | 'page_topup'> }>('/api/admin/codes'),
     makeCode: (code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months?: number | null; products: string[]; first_time_only: boolean; max_redemptions: number | null; expires_on: string | null }) =>
       post<{ code: AdminCode }>('/api/admin/codes', code),
+    /** Ends the plans of the people using a code that is free for as long as a plan runs. */
+    codeEnd: (id: string) => post<{ ended: number }>(`/api/admin/codes/${encodeURIComponent(id)}/end`, {}),
     codeOff: (id: string) => post<{ ok: true }>(`/api/admin/codes/${encodeURIComponent(id)}/off`, {}),
     /** Chooses the model of a provider (null: the environment's); saved only after the relay says the provider is configured and answers. */
     setAiModel: (provider: string, model: string | null) => put<AdminAiPage>('/api/admin/ai/model', { provider, model }),
@@ -982,6 +992,8 @@ export const api = {
     setAiPrice: (model: string, input: number | null, output?: number) => put<AdminAiPage>('/api/admin/ai/prices', { model, input, ...(output === undefined ? {} : { output }) }),
     fairUse: () => req<{ sections: FairUseSection[] }>('/api/admin/fair-use'),
     setFairUse: (path: string, value: number | null) => put<{ sections: FairUseSection[] }>('/api/admin/fair-use', { path, value }),
+    /** Every invoice and credit note that has a number, with its buyer (the server's `billing/invoicing/archive.ts`); each one's PDF is at `/api/admin/invoices/archive/:id/pdf`. */
+    invoiceArchive: (look: { search: string; month: string; anaf: string; page: number }) => post<Paged & { months: string[]; invoices: ArchivedInvoice[] }>('/api/admin/invoices/find', look),
     /** The invoices the operator owes: how many in each state, the ones that stopped and why, and the EU consumer sales against the yearly threshold (the server's `billing/invoicing/`). */
     invoices: (page = 1) => req<Paged & {
       counts: Record<'pending' | 'issued' | 'done' | 'failed' | 'check', number>;
@@ -991,11 +1003,10 @@ export const api = {
     /** Tries an invoice that stopped again, or settles it because it was made by hand. */
     mendInvoice: (ref: string, action: 'retry' | 'settle') => post<{ ok: boolean }>('/api/admin/invoices', { ref, action }),
     /** Spine's own e-Factura link (the server's `spine-anaf` package): whether ANAF has authorised it and until when, and the newest documents with ANAF's word on each. */
-    efactura: (page = 1) => req<Paged & {
+    efactura: () => req<{
       enabled: boolean; mode?: 'test' | 'prod'; series?: string; seller?: { name: string; cif: string } | null;
       authorised?: boolean; accessExpiresAt?: string | null; refreshExpiresAt?: string | null;
-      documents?: Array<{ id: string; number: string; kind: 'invoice' | 'credit'; date: string; state: 'sent' | 'ok' | 'nok' | 'abroad' | null; message: string | null }>;
-    }>(`/api/admin/efactura?page=${page}`).then(v => v as { enabled: false } | Required<Pick<typeof v, 'mode' | 'series' | 'seller' | 'authorised' | 'accessExpiresAt' | 'refreshExpiresAt' | 'documents' | 'total' | 'page' | 'limit'>> & { enabled: true }),
+    }>('/api/admin/efactura').then(v => v as { enabled: false } | Required<Pick<typeof v, 'mode' | 'series' | 'seller' | 'authorised' | 'accessExpiresAt' | 'refreshExpiresAt'>> & { enabled: true }),
     /** Asks ANAF's own test service whether the token is accepted, with nothing sent to e-Factura. */
     testEfactura: () => post<{ ok: boolean; status: number | null; message: string; certificateSeen: boolean }>('/api/admin/efactura/test', {}),
     /** Where to send the browser to sign in with the certificate at ANAF. */
@@ -1296,7 +1307,7 @@ export const api = {
       const allowed =
         (call.method === 'PATCH' && /^\/api\/documents\/[\w-]{1,64}$/.test(call.path)) ||
         (call.method === 'POST' && (call.path === '/api/document-links' || call.path === '/api/document-links/state')) ||
-        (call.method === 'POST' && /^\/api\/source-files\/[\w-]{1,64}\/(grouping\/confirm|ai-reading|regroup|regroup\/analyze|extract)$/.test(call.path)) ||
+        (call.method === 'POST' && /^\/api\/source-files\/[\w-]{1,64}\/(grouping\/confirm|ai-reading|regroup\/analyze|extract)$/.test(call.path)) ||
         (call.method === 'POST' && /^\/api\/pages\/[\w-]{1,64}\/(move|rotate)$/.test(call.path)) ||
         (call.method === 'PATCH' && /^\/api\/pages\/[\w-]{1,64}$/.test(call.path)) ||
         (call.method === 'POST' && /^\/api\/doctors\/[\w-]{1,64}\/merge$/.test(call.path)) ||
@@ -1403,7 +1414,9 @@ export const api = {
     get: (id: string) => req<UploadLayout>(`/api/source-files/${id}`),
     /** Sorting a mixed upload's pages automatically: start the analysis (nothing changes), see how it is going and the plan it found, and make the groups the owner chose. */
     regroupAnalyze: (id: string) => post<RegroupJobState>(`/api/source-files/${id}/regroup/analyze`, {}),
-    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null }>(`/api/source-files/${id}/regroup`),
+    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null; /** The pages are still as they were when it looked. */ current: boolean }>(`/api/source-files/${id}/regroup`),
+    /** What it suggested is not wanted: it is not shown again. */
+    regroupDismiss: (id: string) => del<{ ok: boolean }>(`/api/source-files/${id}/regroup`),
     /** The page is in front again: work that waits for the model to answer is tried now. */
     retryWaiting: (opts: { plan?: boolean } = {}) => post<{ retried: number }>('/api/source-files/retry-waiting', opts),
     regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(`/api/source-files/${id}/regroup`, { groups }),
@@ -1471,7 +1484,7 @@ export const api = {
     documents: (shareId: string, lang?: string) => req<SharedListDocument[]>(`/api/share/${shareId}/documents${lang ? `?lang=${lang}` : ''}`),
     document: (shareId: string, id: string) => req<SharedDocument>(`/api/share/${shareId}/documents/${id}`),
     /** The tags and episode titles of what the link shares, in the reader's language, as kept; `pending` says to ask again. */
-    terms: (shareId: string, lang: string) => req<{ tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
+    terms: (shareId: string, lang: string) => req<{ specialties?: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
     translation: (shareId: string, id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(`/api/share/${shareId}/documents/${id}/translation?lang=${lang}&part=${part}`),
     /** The language the owner started the page in, the ones it can offer, and whether translating is on. */
     /** The documents the owner linked to this one and those that read alike, each only if the link shares it too. */

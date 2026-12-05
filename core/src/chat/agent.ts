@@ -16,6 +16,8 @@ import { documentsForQuestion } from './retrieval.js';
 import { sharedTestNames } from './share-tests.js';
 import { HELP_TOPICS, helpText, helpTopic } from '../help.js';
 import { buildActionTools } from './actions.js';
+import { logger } from '../logger.js';
+import { describeError } from '../failure.js';
 import type { DoctorEntry, Proposal } from './proposals.js';
 import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import type { ChatProgress, ChatReply, ChatSource, ChatStep } from './index.js';
@@ -46,7 +48,6 @@ const PER_RESULT = 12_000;
 const TOTAL_BUDGET = 120_000;
 const SEARCH_LIMIT = 10;
 const SERIES_POINTS = 40;
-const DEADLINE_MS = 90_000;
 
 /** Every tool the agent has, and whether it only reads. Nothing here writes; a test holds that. */
 export const TOOL_KINDS = {
@@ -80,7 +81,6 @@ export const TOOL_KINDS = {
   propose_confirm_grouping: 'action',
   propose_reread_pages: 'action',
   propose_analyse_pages: 'action',
-  propose_regroup: 'action',
   propose_move_page: 'action',
   propose_rotate_page: 'action',
   propose_hide_page: 'action',
@@ -112,7 +112,6 @@ class Registry {
   readonly tagRefs = new Map<string, { id: number; name: string; count: number }>();
   readonly providerRefs = new Map<string, { name: string; count: number }>();
   /** Groups of a regrouping plan the model was shown (G1), by label. */
-  readonly groupRefs = new Map<string, { upload: string; page_ids: string[]; page_numbers: number[]; title: string | null; confidence: number; status: 'validated' | 'uncertain' | 'unchecked'; reason: string; from_documents: string[] }>();
   /** Suggested connections the model has been shown (K1), by label, so it can propose confirming or dismissing them. */
   readonly suggestionRefs = new Map<string, { from: string; to: string; kind: 'requests' | 'follow_up' | 'same_episode'; why: LinkWhy | null }>();
   readonly uploadRefs = new Map<string, { id: string; file_name: string | null; status: string; grouping_confirmed: boolean; uploaded_at: string }>();
@@ -485,7 +484,7 @@ export async function runHelpTools(model: BaseChatModel, messages: BaseMessage[]
   const registry = new Registry();
   const result = await graphFor(model, !!records, true, !!records).invoke(
     { messages, userId: records?.owner ?? '', registry, budget: new Budget(), looked: [], progress, scope, proposals: [], plans },
-    { recursionLimit: records ? MAX_ROUNDS * 2 + 6 : 10, signal: AbortSignal.any([AbortSignal.timeout(DEADLINE_MS), ...(progress.signal ? [progress.signal] : [])]) },
+    { recursionLimit: records ? MAX_ROUNDS * 2 + 6 : 10, signal: progress.signal },
   );
   // Labels a records answer cites become the documents' names, as a doctor's answer shows them; the bare label is dropped.
   const nameOf = (label: string) => { const doc = registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
@@ -561,7 +560,17 @@ export function uncited(given: Iterable<readonly [string, Document]>, cited: Cha
 /** Runs the graph and ties the answer's citations back to the documents the model was shown. */
 async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMessage[], init: RunInit): Promise<ChatReply | null> {
   const { registry, looked, progress } = init;
-  const result = await graphFor(model, shared).invoke({ messages, ...init }, { recursionLimit: MAX_ROUNDS * 2 + 6, signal: AbortSignal.any([AbortSignal.timeout(DEADLINE_MS), ...(progress.signal ? [progress.signal] : [])]) });
+  // No time limit of its own: an answer takes what it takes while it comes. A connection gone silent is noticed where it is read (`llm/adapters/relay.ts`), the rounds are counted, and the person can stop it.
+  let result: { messages: BaseMessage[] };
+  try {
+    result = await graphFor(model, shared).invoke({ messages, ...init }, { recursionLimit: MAX_ROUNDS * 2 + 6, signal: progress.signal });
+  } catch (err) {
+    // Stopped before its last words, with changes already prepared: they are the person's to confirm, and the answer says that there may be more to ask for.
+    if (init.proposals.length === 0 || progress.signal?.aborted) throw err;
+    progress.reset?.();
+    logger.warn('the chat agent failed after preparing a change', { error: describeError(err) });
+    return { answer: 'I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.', sources: uncited(registry.docs(), []), documents: registry.size, looked, proposals: init.proposals };
+  }
   // A change was prepared but the model said nothing: the card still stands, with a plain line over it.
   const nameOf = (label: string) => { const doc = init.registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
   const answer = withoutToolMarks(withoutBareLabels(toKnownSections(splitCitations(withDocumentLabels(textOf(result.messages.at(-1)).trim(), init.registry))), nameOf)) || (init.proposals.length > 0 ? 'I prepared this for you to confirm.' : '');

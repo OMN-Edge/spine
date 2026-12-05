@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type RegroupJobState, type UploadDocument, type UploadLayout } from '../api';
+import { useOnDataChanged } from '../dataChanged';
 import { useI18n } from '../i18n';
 import { documentTitle } from '../titles';
 import { previewOf, suggestionsOf, type Preview, type PreviewItem, type Suggestion } from '../regroup-preview';
@@ -13,6 +14,7 @@ import DeviceImg from './DeviceImg';
 const POLL_MS = 2000;
 
 export function useRegroup(uploadId: string) {
+  const { t } = useI18n();
   const [job, setJob] = useState<RegroupJobState | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   const [error, setError] = useState('');
@@ -23,34 +25,52 @@ export function useRegroup(uploadId: string) {
     stop();
     timer.current = window.setInterval(async () => {
       try {
-        const { job: now, plan } = await api.sourceFiles.regroupState(uploadId);
+        const { job: now, plan, current } = await api.sourceFiles.regroupState(uploadId);
         if (now.status === 'idle') { stop(); setJob(null); return; }
         setJob(now);
         if (now.status === 'running') return;
         stop();
-        if (now.status === 'done' && plan) setSuggestions(suggestionsOf(plan));
+        if (now.status !== 'done' || !plan) return;
+        if (current) setSuggestions(suggestionsOf(plan));
+        else { setJob(null); setError(t('The pages were moved while they were compared, so the suggestions no longer fit. Sort again when you are done moving them.')); }
       } catch {
         stop();
         setJob({ status: 'failed', step: 'failed', progress: 0, started_at: new Date().toISOString() });
       }
     }, POLL_MS);
-  }, [uploadId]);
-  useEffect(() => {
-    // One already running when the screen opens (started from the chat) is followed; a finished one is not shown again, since the pages may have changed since.
-    api.sourceFiles.regroupState(uploadId).then(({ job: now }) => { if (now.status === 'running') { setJob(now); follow(); } }).catch(() => undefined);
-    return stop;
+  }, [uploadId, t]);
+  /** One running (the chat starts it too) is followed, and what one found is shown until it is applied, cancelled, or the pages have moved. */
+  const look = useCallback(async (): Promise<'running' | 'shown' | 'none'> => {
+    try {
+      const { job: now, plan, current } = await api.sourceFiles.regroupState(uploadId);
+      if (now.status === 'running') {
+        setError(''); setSuggestions(null); setJob(now);
+        if (timer.current === null) follow();
+        return 'running';
+      }
+      if (plan && current && plan.groups.length > 0) {
+        // What the owner has ticked in the ones on show stays.
+        setSuggestions(prev => (prev && prev.length > 0 ? prev : suggestionsOf(plan)));
+        return 'shown';
+      }
+      setSuggestions(prev => (prev && prev.length > 0 ? null : prev));
+    } catch { /* looked at again on the next change */ }
+    return 'none';
   }, [uploadId, follow]);
+  useEffect(() => { void look(); return stop; }, [look]);
+  useOnDataChanged(() => void look());
 
   const start = async (fallback: string) => {
     setError(''); setSuggestions(null);
     try { setJob(await api.sourceFiles.regroupAnalyze(uploadId)); follow(); } catch (err) { setError(err instanceof Error ? err.message : fallback); }
   };
-  const close = () => { setSuggestions(null); setJob(null); setError(''); };
+  const clear = () => { setSuggestions(null); setJob(null); setError(''); };
+  const close = () => { clear(); void api.sourceFiles.regroupDismiss(uploadId).catch(() => undefined); };
   const apply = async (groups: string[][], fallback: string): Promise<string[] | null> => {
     setWorking(true); setError('');
-    try { const made = await api.sourceFiles.regroupApply(uploadId, groups); close(); return made.touched; } catch (err) { setError(err instanceof Error ? err.message : fallback); return null; } finally { setWorking(false); }
+    try { const made = await api.sourceFiles.regroupApply(uploadId, groups); clear(); return made.touched; } catch (err) { setError(err instanceof Error ? err.message : fallback); return null; } finally { setWorking(false); }
   };
-  return { job, suggestions, setSuggestions, error, working, start, close, apply, running: job?.status === 'running' };
+  return { job, suggestions, setSuggestions, error, working, start, close, apply, look, running: job?.status === 'running' };
 }
 export type Regroup = ReturnType<typeof useRegroup>;
 
@@ -148,7 +168,7 @@ export function RegroupPreview({ regroup, layout, onApplied }: { regroup: Regrou
   const current = layout.documents.map(doc => ({ kind: 'unchanged', doc, pages: layout.pages.filter(p => p.page_number >= doc.page_start && p.page_number <= doc.page_end) }) as PreviewItem);
 
   return (
-    <section aria-labelledby="suggestion" className="mb-6">
+    <section id="suggestions" aria-labelledby="suggestion" className="mb-6 scroll-mt-20">
       <div className="sticky top-0 z-10 mb-4 rounded-lg border border-brand-300 bg-brand-50 p-3 text-sm shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p id="suggestion" className="font-medium text-brand-900" role="status">

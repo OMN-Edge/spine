@@ -4,7 +4,7 @@ import { api, ApiError, type EmergencyView } from '../api';
 import { DETAIL_LABELS } from '../detailLabels';
 import { cardText, DETAIL_KINDS, EMPTY_CARD, publicCard, type CardContent, type CardDetail, type CardLanguage } from 'spine-core/emergency';
 import { BLOOD_TYPES, proposalsFrom, type Proposals } from '../emergency-fill';
-import PrintCard, { CardFitNotice, printCard } from '../components/PrintCard';
+import PrintCard, { CardFitNotice, CardPdfButtons } from '../components/PrintCard';
 import type { LeftOut } from '../card-fit';
 import LockScreen from '../components/LockScreen';
 import CardQr from '../components/CardQr';
@@ -241,12 +241,11 @@ export default function Emergency() {
             <p className="text-xs text-gray-500 break-all">{view.published.address} <button type="button" className="ml-1 text-brand-600 hover:underline" onClick={() => void copyLink(view.published!.address)}>{t('Copy')}</button></p>
             {view.reviewed_at && <p className="text-xs text-gray-500">{t('Last checked {when}', { when: format.date(view.reviewed_at) })}</p>}
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('home', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print at home (A4)')}</button>
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('shop', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print for a print shop')}</button>
+              <CardPdfButtons name={identity.name} online={true} />
               <button disabled={busy} className="text-red-600 hover:underline" onClick={() => void run(() => api.emergency.unpublish(), t('Could not turn the card off'))}>{t('Turn the card off')}</button>
             </div>
             <CardFitNotice left={left} card={view.card} online />
-            <p className="text-xs text-gray-500">{t('At home: one page with the steps and the card to cut out and fold. For a print shop: each side on its own page at the size of a bank card, with no lines, to save as a PDF and send to a shop that makes plastic cards.')}</p>
+            <p className="text-xs text-gray-500">{t('At home: one page with the card to cut out and fold. For a print shop: each side at the exact size of a bank card, for a shop that makes plastic cards.')}</p>
             <div className="border-t border-gray-100 pt-3 text-sm">
               <p className="font-medium text-gray-800">{t('Lost the card?')}</p>
               <p className="text-gray-500 mt-1">{t('Make a new code: the old one stops opening the card at once, and you print the new one. A code that holds the card itself (the one that works with no signal) cannot be replaced, so do not print that one if you might lose it.')}</p>
@@ -272,11 +271,10 @@ export default function Emergency() {
             {view.offline.omitted > 0 && <Notice kind="error">{tn(view.offline.omitted, '{n} item did not fit in the code and was left out.', '{n} items did not fit in the code and were left out.')}</Notice>}
             <p className="text-xs text-gray-500">{t('It shows what was last saved.')}</p>
             {!on && <span className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('home', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print at home (A4)')}</button>
-              <button className="text-brand-600 hover:underline" onClick={() => printCard('shop', identity.name ? t('Emergency card for {name}', { name: identity.name }) : t('Emergency card'))}>{t('Print for a print shop')}</button>
+              <CardPdfButtons name={identity.name} online={false} />
             </span>}
             {!on && <CardFitNotice left={left} card={view.card} online={false} />}
-            {!on && <p className="text-xs text-gray-500">{t('At home: one page with the steps and the card to cut out and fold. For a print shop: each side on its own page at the size of a bank card, with no lines, to save as a PDF and send to a shop that makes plastic cards.')}</p>}
+            {!on && <p className="text-xs text-gray-500">{t('At home: one page with the card to cut out and fold. For a print shop: each side at the exact size of a bank card, for a shop that makes plastic cards.')}</p>}
           </div>
         )}
       </section>

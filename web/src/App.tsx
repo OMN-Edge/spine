@@ -494,6 +494,8 @@ export default function App() {
         <Route path="/share/:id" element={<ShareRouter />} />
         <Route path="/demo" element={<DemoStart />} />
         <Route path="/" element={authenticated || demo ? <PrivateRoute><Timeline /></PrivateRoute> : <Landing />} />
+        {/* The front page for someone signed in, whose "/" is their records or the password that opens them: the logo leads here, and nothing is signed out or opened. */}
+        <Route path="/home" element={authenticated ? <Landing /> : <Navigate to="/" replace />} />
         <Route path="/upload" element={<PrivateRoute inDemo={!!demoUploads}><ReaderGuard><Upload /></ReaderGuard></PrivateRoute>} />
         <Route path="/uploads/:id" element={<PrivateRoute><UploadPages /></PrivateRoute>} />
         <Route path="/review" element={<PrivateRoute><ReaderGuard><ReviewQueue /></ReaderGuard></PrivateRoute>} />

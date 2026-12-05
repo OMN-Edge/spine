@@ -52,7 +52,6 @@ export interface DocumentStore {
   efacturaReserve(draftId: string, kind: DocumentKind, series: string, issueDate: string, at: string, reverses: string | null): Promise<StoredDocument>;
   efacturaDocument(draftId: string): Promise<StoredDocument | null>;
   efacturaUpdateDocument(draftId: string, patch: DocumentPatch, at: string): Promise<void>;
-  efacturaDocuments(limit: number): Promise<StoredDocument[]>;
 }
 
 export type AnafStore = TokenStore & DocumentStore;

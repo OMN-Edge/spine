@@ -161,12 +161,12 @@ const preparing = new Map<string, { done: number; total: number }>();
 const untranslated = new Map<string, number>();
 
 /** The pauses before a document that could not be translated is tried again, as a reading waits for the model; then it is counted. A test shortens them. */
-export const prepareTiming = { retryMs: [5_000, 20_000] as readonly number[] };
+export const prepareTiming = { retryMs: [5_000, 20_000, 60_000] as readonly number[] };
 
 /**
  * Translates a link's documents into its language and then seals its copy again, so the copy carries them (`carryTranslations`) and a reader
  * in that language neither waits nor translates them a second time on the owner's plan. One at a time for a link. A document that cannot be
- * translated is tried again after a pause, twice; one that still cannot is counted, and the link's row says so and offers to try again.
+ * translated is tried again after a pause, three times; one that still cannot is counted, and the link's row says so and offers to try again.
  */
 export async function prepareLink(userId: string, linkId: string): Promise<void> {
   const { retryMs } = prepareTiming;
@@ -185,7 +185,7 @@ export async function prepareLink(userId: string, linkId: string): Promise<void>
     for (let round = 0; todo.length > 0; round++) {
       const failed: string[] = [];
       await mapLimit(todo, 2, async id => {
-        const result = await translateDocument(userId, id, language, { persistLanguage: false }).catch(() => null);
+        const result = await translateDocument(userId, id, language, { persistLanguage: false, again: true }).catch(() => null);
         if (result === null) failed.push(id); else if (!kept.has(id)) progress.done++;
       });
       todo = failed;

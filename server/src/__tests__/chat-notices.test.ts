@@ -252,7 +252,7 @@ describe('reviewing an upload by talking', () => {
     expect(first).toContain('grouped into 2 documents');
     expect(first).toContain('The upload on screen is U1');
     // The documents of an upload still waiting for its grouping are readable here, and by label only.
-    expect(toolText(model)).toMatch(/D\d: pages .*Blood count/);
+    expect(toolText(model)).toMatch(/D\d.*: pages .*Blood count/);
     expect(toolText(model)).toContain('NO DATE');
     expect(toolText(model)).toContain('grouping NOT yet confirmed');
 
@@ -438,7 +438,7 @@ describe('looking at pages and moving one by talking', () => {
         { name: 'propose_move_page', args: { upload: 'U1', page: 3, to_document: 'D1' } },
         { name: 'propose_rotate_page', args: { upload: 'U1', page: 1, turn: 'left' } },
         { name: 'propose_hide_page', args: { upload: 'U1', page: 1, hidden: true } },
-        { name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: 'D2' } },
+        { name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: ['D2'] } },
         { name: 'propose_confirm_grouping', args: { upload: 'U1' } },
         { name: 'propose_reread_pages', args: { document: 'D1', pages: [1] } },
       ] },
@@ -561,12 +561,14 @@ describe('looking at pages and moving one by talking', () => {
     const { reply } = await talk([
       { tools: [{ name: 'list_uploads', args: {} }] },
       { tools: [{ name: 'get_upload', args: { upload: 'U1' } }] },
-      { tools: [{ name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: 'D3' } }] },
+      { tools: [{ name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: ['D3'] } }] },
       { say: 'I proposed adding the medical card to the history.' },
     ]);
     const [p] = reply.proposals!;
     expect(p.kind).toBe('merge_documents');
     expect(p.calls.map(c => c.path.replace(/[\w-]{20,}/g, ':id'))).toEqual(['/api/pages/:id/move', '/api/pages/:id/move', '/api/source-files/:id/extract']);
+    // The pages of both, for their pictures on the card: documents not read yet are all called the same.
+    expect((p as unknown as { pages: Record<string, Array<{ number: number }>> }).pages).toMatchObject({ into: [{ number: 1 }, { number: 2 }, { number: 3 }], from: [{ number: 6 }, { number: 7 }] });
     expect((await store.documents.findFor(OWNER_ID, 'doc-a'))!.page_end).toBe(3); // nothing moved yet
 
     for (const call of p.calls.slice(0, 2)) {
@@ -582,6 +584,27 @@ describe('looking at pages and moving one by talking', () => {
     expect(read.statusCode).toBe(200);
   });
 
+  it('combines several documents at once, in the order named, by the numbers on the person’s screen', async () => {
+    const upload = await seedSourceFile({ status: 'done' });
+    const store = getStore();
+    for (let n = 1; n <= 5; n++) await seedPage(upload, { pageNumber: n, rawText: `page ${n} text of the family record, long enough to be a page` });
+    for (let n = 1; n <= 5; n++) await store.documents.create(OWNER_ID, { id: `m-${n}`, sourceFileId: upload, pageStart: n, pageEnd: n });
+    await store.sourceFiles.setGroupingConfirmed(OWNER_ID, upload, false);
+    const { model, reply } = await talk([
+      { tools: [{ name: 'list_uploads', args: {} }] },
+      { tools: [{ name: 'get_upload', args: { upload: 'U1' } }] },
+      { tools: [{ name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: ['D4', 'D3'] } }] },
+      { say: 'Proposed.' },
+    ]);
+    expect(toolText(model)).toContain('D4, “Document 4” on their screen: pages 4-4');
+    const [p] = reply.proposals!;
+    for (const call of p.calls) expect((await app.inject({ method: 'POST', url: call.path, payload: call.body as object, headers: { cookie } })).statusCode).toBe(200);
+    const pages = (await store.pages.listForSourceFile(OWNER_ID, upload)).sort((a, b) => a.page_number - b.page_number);
+    expect(pages.map(x => Number(x.raw_text!.match(/page (\d)/)![1]))).toEqual([1, 4, 3, 2, 5]);
+    expect(await store.documents.findFor(OWNER_ID, 'm-1')).toMatchObject({ page_start: 1, page_end: 3 });
+    expect([await store.documents.findFor(OWNER_ID, 'm-3'), await store.documents.findFor(OWNER_ID, 'm-4')]).toEqual([null, null]);
+  });
+
   it('refuses to combine a document with itself or with one of another upload', async () => {
     await cutUpload();
     const other = await seedSourceFile({ status: 'done' });
@@ -590,8 +613,8 @@ describe('looking at pages and moving one by talking', () => {
       { tools: [{ name: 'list_uploads', args: {} }] },
       { tools: [{ name: 'get_upload', args: { upload: 'U1' } }] },
       { tools: [
-        { name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: 'D1' } },
-        { name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: 'D9' } },
+        { name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: ['D1'] } },
+        { name: 'propose_merge_documents', args: { upload: 'U1', into: 'D1', from: ['D9'] } },
       ] },
       { say: 'Nothing to propose.' },
     ]);

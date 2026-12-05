@@ -1,6 +1,7 @@
 import { getStore } from '../store/index.js';
 import { getChatLlm } from '../llm/index.js';
 import { llmContextChars } from '../config.js';
+import { ModelUnreachableError } from '../llm/availability.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { askAgent, askHelp, uncited } from './agent.js';
@@ -103,8 +104,14 @@ export async function askQuestion(userId: string, question: string, history: Cha
   // Every call of this question carries one random id, so the plan counts it as one message however many calls the assistant makes.
   const model = getChatLlm().agentModel?.(crypto.randomUUID()) ?? null;
   if (model) {
+    const ask = () => askAgent(model, userId, question, trimHistory(history), screen, progress, language);
     try {
-      return await askAgent(model, userId, question, trimHistory(history), screen, progress, language);
+      return await ask().catch(err => {
+        // The connection was lost (a phone drops it when its person looks at another app): asked once more, with the same tools.
+        if (!(err instanceof ModelUnreachableError) || progress.signal?.aborted) throw err;
+        progress.reset?.();
+        return ask();
+      });
     } catch (err) {
       // The person left: nothing to answer for.
       if (progress.signal?.aborted) throw err;

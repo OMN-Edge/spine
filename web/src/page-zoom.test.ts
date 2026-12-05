@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { clampZoom, lockedViewport, scrollForAnchor, ZOOM_MAX } from './page-zoom';
+import { clampZoom, holdsPageZoom, lockedViewport, scrollForAnchor, ZOOM_MAX } from './page-zoom';
 
-describe('the installed app does not zoom the page', () => {
+describe('the page does not zoom on a phone', () => {
+  // The owner could still zoom a page in a phone's browser tab, and pull it sideways (2026-12-05): only the installed app was held.
+  it('is held on a touch screen in a browser tab as in the installed app, and not on a computer', () => {
+    expect(holdsPageZoom(false, true)).toBe(true);
+    expect(holdsPageZoom(true, false)).toBe(true);
+    expect(holdsPageZoom(false, false)).toBe(false);
+  });
+
   it('holds the viewport at its own size, keeping what it said', () => {
     expect(lockedViewport('width=device-width, initial-scale=1.0')).toBe('width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no');
   });

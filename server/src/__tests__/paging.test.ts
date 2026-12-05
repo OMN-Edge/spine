@@ -94,11 +94,13 @@ describe('the pages of a list', () => {
 
     it('reaches every e-Factura document and every invoice that stopped, the oldest too, which a fixed newest-thirty never did', async () => {
       for (let i = 0; i < 45; i++) await store().billing.efacturaReserve(`d_page_${String(i).padStart(2, '0')}`, 'invoice', 'PAG', '2026-05-01', new Date(Date.UTC(2026, 4, 1, 0, i)).toISOString(), null);
-      expect(await store().billing.efacturaDocumentCount()).toBe(45);
-      const documents = [...(await store().billing.efacturaDocuments(20, 0)), ...(await store().billing.efacturaDocuments(20, 20)), ...(await store().billing.efacturaDocuments(20, 40))].map(d => d.draft_id);
-      expect(documents).toHaveLength(45);
-      expect(documents[0]).toBe('d_page_44');
-      expect(documents.at(-1)).toBe('d_page_00');
+      const seen: string[] = [];
+      for (let page = 1; page <= 5; page++) {
+        const found = (await app.inject({ method: 'POST', url: '/api/admin/invoices/find', headers: { cookie }, payload: { page, limit: 10 } })).json() as { total: number; invoices: Array<{ id: string }> };
+        expect(found.total).toBe(45);
+        seen.push(...found.invoices.map(i => i.id));
+      }
+      expect([seen.length, seen[0], seen.at(-1)]).toEqual([45, 'd_page_44', 'd_page_00']);
       for (let i = 0; i < 12; i++) {
         const ref = `cs_stopped_${String(i).padStart(2, '0')}`;
         const at = new Date(Date.UTC(2026, 5, 1, 0, i)).toISOString();

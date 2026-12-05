@@ -65,6 +65,11 @@ export function formatMoney(minor: number, currency: string, lang: ScreenLanguag
   return formatAmount(minor / 100, currency, lang);
 }
 
+/** An amount of a document, from minor units: always with its cents, so a column of them lines up ("€9.00" over "€2.90"). */
+export function formatCents(minor: number, currency: string, lang: ScreenLanguage): string {
+  return new Intl.NumberFormat(LOCALE[lang], { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
+}
+
 /** A size: "640 MB", "25 GB", "1.5 GB" ("1,5 GB"): one decimal only where there is one to show. */
 export function formatBytes(bytes: number, lang: ScreenLanguage): string {
   const unit = bytes >= 1024 ** 3 ? { size: 1024 ** 3, name: 'GB' } : { size: 1024 ** 2, name: 'MB' };
@@ -100,6 +105,7 @@ export function useFormat() {
     number: (n: number) => formatNumber(n, screens),
     amount: (n: number, currency: string) => formatAmount(n, currency, screens),
     money: (minor: number, currency: string) => formatMoney(minor, currency, screens),
+    cents: (minor: number, currency: string) => formatCents(minor, currency, screens),
     bytes: (n: number) => formatBytes(n, screens),
     symbol: (currency: string) => currencySymbol(currency, screens),
     /** A moment as a conversation says it: "today at 08:14", "yesterday at 21:40", else the date and the time. */

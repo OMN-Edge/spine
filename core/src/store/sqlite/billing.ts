@@ -1,5 +1,5 @@
 import type { Database } from './driver.js';
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository } from '../types.js';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository, InvoiceIndex } from '../types.js';
 
 const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
 
@@ -81,8 +81,9 @@ export function billingRepository(db: Database): BillingRepository {
   const newSeries = db.prepare('INSERT OR IGNORE INTO efactura_series (series, next_number) VALUES (?, 1)');
   const takeNumber = db.prepare('UPDATE efactura_series SET next_number = next_number + 1 WHERE series = ? RETURNING next_number - 1 AS n');
   const putDocument = db.prepare(`INSERT INTO efactura_documents (draft_id, kind, series, number, issue_date, reverses, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-  const newestDocuments = db.prepare(`SELECT ${EFACTURA_COLUMNS} FROM efactura_documents ORDER BY created_at DESC, number DESC LIMIT ? OFFSET ?`);
-  const countDocuments = db.prepare('SELECT COUNT(*) AS n FROM efactura_documents');
+  const documentIndex = db.prepare(`SELECT draft_id, kind, series, number, issue_date, anaf_state, anaf_message, json_extract(input, '$.buyer.name') AS buyer, json_extract(input, '$.reverses') AS reverses_number FROM efactura_documents`);
+  const queuedIndex = db.prepare(`SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, json_extract(d.document, '$.issueDate') AS issue_date, json_extract(d.document, '$.buyer.name') AS buyer, json_extract(d.document, '$.reverses') AS reverses_number
+    FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`);
   const reserve = db.transaction((draftId: string, kind: string, series: string, issueDate: string, at: string, reverses: string | null) => {
     const existing = oneDocument.get(draftId) as EfacturaDocument | undefined;
     if (existing) return existing;
@@ -157,9 +158,8 @@ export function billingRepository(db: Database): BillingRepository {
       if (known.length === 0) return;
       db.prepare(`UPDATE efactura_documents SET ${known.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE draft_id = ?`).run(...known.map(([, v]) => v as string | null), at, draftId);
     },
-    async efacturaDocuments(limit, offset = 0) { return newestDocuments.all(limit, offset) as EfacturaDocument[]; },
+    async invoiceIndex() { return { documents: documentIndex.all(), queued: queuedIndex.all() } as unknown as InvoiceIndex; },
     async efacturaDocumentsDatedBetween(from, to) { return datedBetween.all(from, to) as Awaited<ReturnType<BillingRepository['efacturaDocumentsDatedBetween']>>; },
-    async efacturaDocumentCount() { return Number((countDocuments.get() as { n: number }).n); },
   };
 }
 

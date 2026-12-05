@@ -507,12 +507,12 @@ describe('Spine’s own e-Factura link', () => {
       expect((await app.inject({ method: 'GET', url: '/api/legal/terms' })).json().markdown).toContain('- Omni Edge SRL');
     });
 
-    it('show the operator whether it is authorised and the newest documents, and nothing to anyone else', async () => {
+    it('show the operator whether it is authorised, and nothing to anyone else', async () => {
       expect((await app.inject({ method: 'GET', url: '/api/admin/efactura' })).statusCode).toBe(401);
       const other = await createTestUser('other-efactura@spine.test');
       expect((await app.inject({ method: 'GET', url: '/api/admin/efactura', headers: { cookie: await loginAs(app, other.email, other.password) } })).statusCode).toBe(403);
       const res = await app.inject({ method: 'GET', url: '/api/admin/efactura', headers: { cookie: await as(ADMIN) } });
-      expect(res.json()).toMatchObject({ enabled: true, mode: 'test', series: 'SPN', seller: { cif: '12345678' }, redirect_uri: ENV.SPINE_EFACTURA_REDIRECT_URI, documents: expect.any(Array) });
+      expect(res.json()).toMatchObject({ enabled: true, mode: 'test', series: 'SPN', seller: { cif: '12345678' }, redirect_uri: ENV.SPINE_EFACTURA_REDIRECT_URI });
       expect(JSON.stringify(res.json())).not.toMatch(/client-secret|eyJ|sealed/);
     });
 

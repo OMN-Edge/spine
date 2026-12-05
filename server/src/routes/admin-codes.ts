@@ -100,6 +100,25 @@ export async function adminCodesRoutes(app: FastifyInstance, look: (req: Fastify
     }
   });
 
+  // A code that makes a plan free for as long as it runs is ended for the people using it: their plan stops now and the account goes to the free plan, with its records. Only such a
+  // code: anyone else has paid for the period they are in. It is turned off first, so nobody joins meanwhile.
+  app.post<{ Params: { id: string } }>('/api/admin/codes/:id/end', { preHandler: [requireAuth, change, requireRecentAuth], config: { rateLimit: { max: 6, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const on = await enabled();
+    if (!on) return reply.status(404).send(unavailable);
+    try {
+      const code = (await on.codes.list()).find(c => c.id === req.params.id);
+      if (!code) return reply.status(404).send({ error: 'there is no such code' });
+      if (code.percentOff !== 100 || code.duration !== 'forever') return reply.status(409).send({ error: 'only a code that makes a plan free for as long as it runs can be ended for the people using it' });
+      if (code.active) await on.codes.deactivate(code.id);
+      const ended = await on.codes.endFor(code.id);
+      logger.info('a free code was ended for the people using it', { event: 'code_end', id: code.id, ended, account: req.userId });
+      return reply.send({ ended });
+    } catch (err) {
+      logger.warn('a code could not be ended for the people using it', { reason: err instanceof Error ? err.message : String(err) });
+      return reply.status(502).send({ error: 'the payment provider could not be reached; some plans may have ended: try again in a moment' });
+    }
+  });
+
   app.post<{ Params: { id: string } }>('/api/admin/codes/:id/off', { preHandler: [requireAuth, change, requireRecentAuth] }, async (req, reply) => {
     const on = await enabled();
     if (!on) return reply.status(404).send(unavailable);

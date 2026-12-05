@@ -63,3 +63,6 @@ export function takeTokenFromUrl(): string {
   if (token) window.history.replaceState(null, '', window.location.pathname);
   return token;
 }
+
+/** Where the logo of a page outside the records leads: the front page, which is not "/" for someone signed in (their records are). */
+export const frontPage = (authenticated: boolean): string => (authenticated ? '/home' : '/');

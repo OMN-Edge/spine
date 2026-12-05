@@ -27,10 +27,13 @@ export function doctorKey(name: string): string {
 
 /**
  * A specialty as it is kept: none where what was read is only a title ("Medic", "Doctor", "Medic primar", "Physician"). The reading prompt
- * says so and the model still returned it for two doctors of four (the review's sixty pages, 2026-11-26).
+ * says so and the model still returned it for two doctors of four (the review's sixty pages, 2026-11-26). A grade before it is not part of it: "medic primar endocrinologie" and
+ * "endocrinologie" are one specialty, and "medic de familie" is the one "medicină de familie" names. A stamp's "M.G." and "M.F." are written out.
  */
 export function cleanSpecialty(specialty: string | null | undefined): string | null {
-  const text = specialty?.trim();
+  const text = specialty?.trim().replace(/^medic\s+(primar|specialist|rezident)\s+((de|în|in)\s+)?(?=\S)/i, '').replace(/^medic\s+de\s+familie$/i, 'medicină de familie')
+    // A stamp's short forms: alone they are translated letter for letter ("G.P.").
+    .replace(/^m\.?\s?g\.?$/i, 'medicină generală').replace(/^m\.?\s?f\.?$/i, 'medicină de familie');
   if (!text) return null;
   const words = stripAccents(text).toLowerCase().split(/[^a-z]+/).filter(Boolean);
   return words.length > 0 && words.every(w => TITLES.has(w) || w === 'physician' || w === 'medical') ? null : text;

@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import Markdown from './Markdown';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { draftText, stepText } from './chatSteps';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, useGrowingBox, useSteppedAside } from './chat-frame';
 
 interface Turn { role: 'user' | 'assistant'; content: string; sources?: ChatSource[]; note?: 'none' | 'failed' | 'stopped' }
 
@@ -12,7 +13,7 @@ interface Turn { role: 'user' | 'assistant'; content: string; sources?: ChatSour
 const withoutCitations = (text: string) => text.replace(/\s*\[[DTCS]\d+(?:\.[a-z0-9_]+)?\]/g, '');
 
 /**
- * Where the panel scrolls: to the start of an answer that has just come, so it is read from its first line, and to the end while one is on its way
+ * Where the panel scrolls: to the question of an answer that has just come, so it is read from its first line, and to the end while one is on its way
  * or after a question (T-67: answers arrived scrolled to their last lines).
  */
 export const scrollTarget = (turns: Array<Pick<Turn, 'role' | 'note'>>, busy: boolean): 'answer' | 'end' => {
@@ -23,7 +24,7 @@ export const scrollTarget = (turns: Array<Pick<Turn, 'role' | 'note'>>, busy: bo
 /**
  * Questions from the recipient of a share link, about the documents it shares. Smaller than the owner's chat on purpose: the
  * conversation lives in this page and nowhere else (nothing is stored, a reload starts again), there is no history, and a
- * citation links to the shared document in this same page.
+ * citation links to the shared document in this same page. It is drawn in the same button, panel and box as the owner's (`chat-frame`).
  */
 export default function SharedChat({ shareId, openId, titleOf }: { shareId: string; openId: string | null; titleOf: (source: ChatSource) => string | null | undefined }) {
   const { t } = useI18n();
@@ -35,13 +36,25 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
   const [draft, setDraft] = useState<{ steps: ChatStep[]; text: string } | null>(null);
   const asking = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  const answer = useRef<HTMLDivElement>(null);
+  const question = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const frame = useChatFrame(open, input);
+  const aside = useSteppedAside();
+  useGrowingBox(input, text, open);
 
   useEffect(() => {
     if (!open) return;
-    if (scrollTarget(turns, busy) === 'answer') answer.current?.scrollIntoView({ block: 'start' });
+    if (scrollTarget(turns, busy) === 'answer') question.current?.scrollIntoView({ block: 'start' });
     else end.current?.scrollIntoView({ block: 'end' });
-  }, [open, turns, busy]);
+  }, [open, turns, busy, draft]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  const lastAsked = turns.map(x => x.role).lastIndexOf('user');
 
   const send = async () => {
     const question = text.trim();
@@ -75,30 +88,22 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
     }
   };
 
-  if (!open) {
-    return (
-      <button type="button" onClick={() => setOpen(true)} aria-label={t('Ask about these documents')}
-        className="fixed bottom-5 right-5 z-30 rounded border border-gray-200 bg-white py-2.5 px-4 text-sm text-gray-700 shadow-md hover:shadow-lg">
-        {t('Ask')}
-      </button>
-    );
-  }
+  if (!frame.mounted) return <ChatButton label={t('Ask about these documents')} aside={aside} onOpen={() => setOpen(true)} />;
 
   return (
-    <aside role="complementary" aria-label={t('Ask about these documents')}
-      className="fixed inset-0 z-40 flex flex-col bg-white sm:inset-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[25rem] sm:rounded-xl sm:border sm:border-gray-200 sm:shadow-xl">
+    <ChatFrame frame={frame} aria-label={t('Ask about these documents')}>
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
           <h2 className="text-[0.95rem] font-medium text-gray-900">{t('Ask about these documents')}</h2>
           <p className="mt-0.5 text-xs text-gray-500">{t('Only the documents in this share')}</p>
         </div>
-        <div className="flex shrink-0 gap-3 text-xs">
-          {turns.length > 0 && <button type="button" onClick={() => setTurns([])} className="text-gray-500 hover:text-gray-800">{t('Clear')}</button>}
-          <button type="button" onClick={() => setOpen(false)} aria-label={t('Close')} className="text-gray-500 hover:text-gray-800">{t('Close')}</button>
+        <div className="flex shrink-0 items-center">
+          {turns.length > 0 && <button type="button" onClick={() => setTurns([])} className="rounded-lg px-2 py-1.5 text-xs text-gray-500 transition hover:bg-gray-100 hover:text-gray-700">{t('Clear')}</button>}
+          <button type="button" onClick={() => setOpen(false)} title={t('Close')} aria-label={t('Close')} className={iconButton}><Icon d={ICONS.close} /></button>
         </div>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div data-chat-scroll className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
         {turns.length === 0 && (
           <div className="space-y-3">
             <p className="text-xs leading-relaxed text-gray-500">{t('Answers come only from the documents in this share, with links to where they came from. They are a reading of what the documents say, not medical advice.')}</p>
@@ -106,7 +111,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
           </div>
         )}
         {turns.map((turn, i) => turn.role === 'user' ? (
-          <div key={i} className="flex justify-end">
+          <div key={i} ref={i === lastAsked ? question : undefined} className="flex scroll-mt-2 justify-end">
             <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
           </div>
         ) : turn.note ? (
@@ -114,7 +119,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
             {turn.note === 'none' ? t('Nothing in this share matches this. Try other words.') : turn.note === 'stopped' ? t('Stopped.') : t('Could not answer just now. Try again.')}
           </p>
         ) : (
-          <div key={i} ref={i === turns.length - 1 ? answer : undefined} className="scroll-mt-2">
+          <div key={i}>
             <AnswerWithSources turn={turn} titleOf={titleOf} onOpen={() => { if (window.matchMedia('(max-width: 767px)').matches) setOpen(false); }} />
           </div>
         ))}
@@ -127,24 +132,21 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
             )}
             {draft?.text
               ? <div className="text-gray-900"><Markdown text={draftText(draft.text)} cite={() => null} /></div>
-              : <p className="text-gray-500">{draft?.steps.length ? '' : t('Reading the documents…')}</p>}
+              : <p className="flex items-center gap-2 text-gray-500"><Thinking />{draft?.steps.length ? '' : t('Reading the documents…')}</p>}
           </div>
         )}
         <div ref={end} />
       </div>
 
       <form onSubmit={e => { e.preventDefault(); void send(); }} className="px-3 pb-3 pt-1">
-        <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5">
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={1} maxLength={1000} aria-label={t('Your question')} placeholder={t('Ask about these documents…')}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-            className="max-h-32 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none" />
-          {busy
-            ? <button type="button" onClick={() => asking.current?.abort()} aria-label={t('Stop')} className="h-8 shrink-0 rounded-full bg-gray-800 px-3 text-sm text-white">{t('Stop')}</button>
-            : <button type="submit" disabled={!text.trim()} aria-label={t('Ask')} className="h-8 shrink-0 rounded-full bg-brand-600 px-3 text-sm text-white disabled:opacity-50">{t('Ask')}</button>}
+        <div className={askBox}>
+          <textarea ref={input} value={text} onChange={e => setText(e.target.value)} rows={1} maxLength={1000} aria-label={t('Your question')} placeholder={t('Ask about these documents…')}
+            onKeyDown={e => { if (sendsOn(e)) { e.preventDefault(); void send(); } }} className={askText} />
+          <SendButton busy={busy} disabled={!text.trim()} onStop={() => asking.current?.abort()} />
         </div>
       </form>
       <p className="px-4 pb-2 text-[11px] leading-snug text-gray-500">{t('Answers are written by an AI model from the shared documents and can be wrong: check what matters against the original. It does not say what a result means.')}</p>
-    </aside>
+    </ChatFrame>
   );
 }
 

@@ -8,7 +8,7 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
   lab_result: msg('Lab'),
   discharge_note: msg('Discharge'),
   vaccination: msg('Vaccine'),
-  imaging: msg('Imaging'),
+  imaging: msg('Investigation'),
   prescription: msg('Prescription'),
   consultation_note: msg('Consultation'),
   other: msg('Other'),

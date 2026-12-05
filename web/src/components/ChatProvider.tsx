@@ -5,6 +5,7 @@ import { useOnDataChanged } from '../dataChanged';
 import { inScreens, msg, screenWords, useI18n } from '../i18n';
 import { helpNames } from 'spine-core/help';
 import { describeControls, readControls } from '../screen-controls';
+import { forgetCards, withBeside, type Beside } from './card-state';
 
 /**
  * The chat is one conversation for the whole app: it lives here, above the pages, so it follows the person from page to page
@@ -42,7 +43,7 @@ export interface Turn {
   attachment?: AttachmentData;
   /** A question about Spine (the person's) or its fixed answer (the app's), drawn from core's help.ts. */
   help?: HelpData;
-  /** Changes the assistant prepared, waiting for the person. Not kept with the conversation: gone when it is reopened. */
+  /** Changes the assistant prepared, waiting for the person. Not stored with the conversation: kept until the page is loaded again. */
   proposals?: Proposal[];
   /** Answered without tools, because the assistant could not use them just now: it could not prepare a change. Not kept. */
   limited?: boolean;
@@ -177,6 +178,8 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
   const [draft, setDraft] = useState<Draft | null>(null);
   const [unread, setUnread] = useState(0);
   const asking = useRef<AbortController | null>(null);
+  // What this visit's answers had beside their words, by conversation (card-state.ts).
+  const beside = useRef(new Map<string, Beside<Proposal[]>[]>());
   const registered = useRef<ScreenInfo | null>(null);
   const path = useRef(location.pathname);
   path.current = location.pathname;
@@ -192,7 +195,7 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
     drop();
     try {
       const c = await api.chat.conversation(id);
-      setTurns(c.messages.map(toTurn)); setTitle(c.title); setOrigin(c.origin); setCurrentId(c.id); remember(c.id);
+      setTurns(withBeside(c.messages.map(toTurn), beside.current.get(id) ?? [])); setTitle(c.title); setOrigin(c.origin); setCurrentId(c.id); remember(c.id);
       // Opening a conversation the app started is reading it.
       if (c.unread) { void api.chat.markRead(c.id).catch(() => undefined); setUnread(n => Math.max(0, n - 1)); }
     } catch {
@@ -202,7 +205,7 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
   }, [drop]);
 
   useEffect(() => {
-    if (!authenticated) { drop(); setEnabled(null); setTurns([]); setTitle(null); setOrigin(null); setCurrentId(null); setConversations(null); setOpen(false); return; }
+    if (!authenticated) { drop(); beside.current.clear(); forgetCards(); setEnabled(null); setTurns([]); setTitle(null); setOrigin(null); setCurrentId(null); setConversations(null); setOpen(false); return; }
     api.chat.status().then(s => {
       setEnabled(s.enabled);
       const id = remembered();
@@ -271,6 +274,10 @@ export function ChatProvider({ authenticated, children }: { authenticated: boole
       }, controller.signal, languageRef.current);
       setCurrentId(reply.conversation.id); setTitle(reply.conversation.title); remember(reply.conversation.id);
       if (reply.conversation.id !== currentId) setOrigin(null);
+      if (reply.answer !== null && (reply.proposals?.length || reply.limited || reply.offerPerson)) {
+        const had = beside.current.get(reply.conversation.id) ?? [];
+        beside.current.set(reply.conversation.id, [...had, { content: reply.answer, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}), ...(reply.offerPerson ? { offerPerson: true } : {}) }]);
+      }
       setTurns(prev => [...prev, reply.answer === null
         ? { role: 'assistant', content: '', note: reply.empty ? 'empty' : reply.plans ? 'plans' : 'none' }
         : { role: 'assistant', content: reply.answer, sources: reply.sources, proposals: reply.proposals, ...(reply.limited ? { limited: true } : {}), ...(reply.offerPerson ? { offerPerson: true } : {}) }]);

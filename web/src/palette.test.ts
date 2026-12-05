@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HUES, contrast, dark, hex, light } from '../palette.js';
+import { LOCK_COLOURS } from './lock-picture';
 
 const v = (name: string) => (name.startsWith('--') ? name : `--c-${name}`);
 
@@ -130,6 +131,8 @@ describe('the palette', () => {
     expect(rule('.btn a')).toContain(d('--button-fg'));
     expect(rule('a.link')).toContain(d('brand-600'));
     expect(rule('a.stop')).toContain(d('gray-500'));
+    // The lock-screen picture, drawn on a canvas.
+    expect(LOCK_COLOURS).toEqual({ ground: d('gray-50'), card: d('white'), line: d('gray-200'), words: d('gray-900'), name: d('gray-950'), label: d('gray-500'), mark: d('brand-600'), alert: d('red-600') });
     expect(file('web/scripts/brand-images.mjs')).toContain(`const MARK_ON_DARK_MAIL = '${d('brand-600')}'`);
   });
 

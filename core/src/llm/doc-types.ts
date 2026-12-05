@@ -50,10 +50,11 @@ export const DOC_TYPE_GUIDES: Record<DocType, DocTypeGuide> = {
     doctors: 'the doctor or nurse who administered it (author)',
   },
   imaging: {
-    label: 'Imaging',
-    about: 'a radiology or ultrasound report (X-ray, CT, MRI, ultrasound, ECG)',
+    label: 'Investigation',
+    about:
+      'the report of an investigation done on the person that is not a laboratory test: X-ray, CT, MRI, ultrasound, ECG, Holter, EEG, endoscopy, spirometry, audiogram and the like, whoever signs it and even when it ends with a conclusion',
     fields: ['report_number', 'modality', 'body_part', 'findings', 'impression', 'comparison', 'recommendation'],
-    doctors: 'the reporting radiologist or sonographer (author) and the referring doctor (referrer)',
+    doctors: 'the doctor who reports it (author) and the referring doctor (referrer)',
   },
   discharge_note: {
     label: 'Discharge note',

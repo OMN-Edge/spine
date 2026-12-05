@@ -216,7 +216,7 @@ describe('the issuer’s PDF', () => {
   });
   const issuerWith = (row: StoredDocument, fetcher: typeof fetch) => {
     const store = {
-      efacturaReserve: async () => row, efacturaDocument: async () => row, efacturaUpdateDocument: async (_: string, __: DocumentPatch) => undefined, efacturaDocuments: async () => [row],
+      efacturaReserve: async () => row, efacturaDocument: async () => row, efacturaUpdateDocument: async (_: string, __: DocumentPatch) => undefined,
       efacturaTokens: async () => null, efacturaSaveTokens: async () => undefined, efacturaBeginAuthorisation: async () => undefined, efacturaFinishAuthorisation: async () => false,
     };
     const link = new AnafLink({ mode: 'test', clientId: 'id', clientSecret: 'secret', redirectUri: 'https://spine.example/cb', key: Buffer.alloc(32, 1), fetcher }, store);

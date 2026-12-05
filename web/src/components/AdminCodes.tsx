@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { api, type AdminCode } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -20,12 +20,21 @@ export default function AdminCodes() {
   useEffect(() => { api.admin.role().then(r => setCanChange(r.jobs.admin)).catch(() => setCanChange(false)); }, []);
   const load = () => api.admin.codes().then(r => { setCodes(r.codes); setProducts(r.products); setFailed(''); }).catch(err => setFailed(err instanceof Error ? err.message : t('Could not load the codes.')));
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return <CodesPanel codes={codes} products={products} failed={failed} canChange={canChange} onMade={() => void load()} onOff={async id => { await api.admin.codeOff(id); await load(); }} />;
+  return <CodesPanel codes={codes} products={products} failed={failed} canChange={canChange} onMade={() => void load()} onOff={async id => { await api.admin.codeOff(id); await load(); }} onEnd={async id => { const { ended } = await api.admin.codeEnd(id); await load(); return ended; }} />;
 }
 
-export function CodesPanel({ codes, products, failed, canChange = true, onMade, onOff }: { codes: AdminCode[] | null; products: Product[]; failed: string; canChange?: boolean; onMade: () => void; onOff: (id: string) => Promise<void> }) {
-  const { t } = useI18n();
+export function CodesPanel({ codes, products, failed, canChange = true, onMade, onOff, onEnd }: { codes: AdminCode[] | null; products: Product[]; failed: string; canChange?: boolean; onMade: () => void; onOff: (id: string) => Promise<void>; onEnd: (id: string) => Promise<number> }) {
+  const { t, tn } = useI18n();
   const format = useFormat();
+  // Ending a free code for the people using it: which one is asked about, and what came of it.
+  const [ending, setEnding] = useState<string | null>(null);
+  const [ended, setEnded] = useState<{ id: string; text: string; error: boolean } | null>(null);
+  const end = async (id: string) => {
+    setBusy(true);
+    try { const n = await onEnd(id); setEnded({ id, text: tn(n, 'Ended for {n} person.', 'Ended for {n} people.'), error: false }); } catch (err) {
+      setEnded({ id, text: err instanceof Error ? err.message : t('Could not save'), error: true });
+    } finally { setBusy(false); setEnding(null); }
+  };
   const [code, setCode] = useState('');
   const [pct, setPct] = useState('');
   const [duration, setDuration] = useState<Duration>('once');
@@ -86,7 +95,7 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
           <p className="text-xs text-gray-600">{t('None ticked: everything sold.')}</p>
         </fieldset>
         <label htmlFor="code-first" className="flex items-center gap-2 text-sm"><input id="code-first" type="checkbox" checked={firstOnly} onChange={e => setFirstOnly(e.target.checked)} />{t('Only for an account’s first purchase')}</label>
-        <p className="text-xs text-gray-600">{t('100% off for the first payment gives a free year on a yearly plan: a card is still asked for, and the plan renews at its price.')}</p>
+        <p className="text-xs text-gray-600">{t('100% off for the first payment gives a free year on a yearly plan: a card is still asked for, and the plan renews at its price.')} {t('100% for as long as the plan runs asks for no card, and can be ended for the people using it.')}</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" disabled={busy} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{busy ? t('Making…') : t('Make the code')}</button>
           {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
@@ -102,9 +111,11 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
             <tbody className="tabular-nums">
               {codes.map(c => {
                 const usedUp = c.maxRedemptions !== null && c.timesRedeemed >= c.maxRedemptions;
-                const ended = !!c.expiresAt && Date.parse(c.expiresAt) <= Date.now();
+                const past = !!c.expiresAt && Date.parse(c.expiresAt) <= Date.now();
+                const free = c.percentOff === 100 && c.duration === 'forever' && c.timesRedeemed > 0;
                 return (
-                  <tr key={c.id} className="border-b border-gray-200 last:border-0">
+                  <Fragment key={c.id}>
+                  <tr className={free && canChange ? '' : 'border-b border-gray-200 last:border-0'}>
                     <td className="whitespace-nowrap px-4 py-2.5"><code className="rounded bg-gray-100 px-1.5 py-0.5">{c.code}</code></td>
                     <td className="px-4 py-2.5">{c.percentOff}%</td>
                     <td className="px-4 py-2.5">{what(c)}</td>
@@ -114,10 +125,27 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
                       {!c.active ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Off')}</span>
                         : usedUp ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Used up')}</span>
-                        : ended ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Ended')}</span>
+                        : past ? <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{t('Ended')}</span>
                         : <span className="inline-flex items-center gap-3"><span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700">{t('On')}</span>{canChange && <button type="button" onClick={() => void onOff(c.id)} className="text-brand-700 underline underline-offset-2">{t('Turn off')}</button>}</span>}
                     </td>
                   </tr>
+                  {free && canChange && (
+                    <tr className="border-b border-gray-200 last:border-0">
+                      <td colSpan={7} className="px-4 pb-3 text-sm">
+                        {ending === c.id ? (
+                          <div role="alertdialog" aria-label={t('End {code} for everyone using it?', { code: c.code })} className="rounded-lg bg-red-50 px-3 py-2 text-red-900">
+                            <p>{t('The plan of everyone who has it free with {code} stops now, and the code is turned off. They go to the free plan and keep their records.', { code: c.code })}</p>
+                            <div className="mt-2 flex gap-4">
+                              <button type="button" disabled={busy} onClick={() => void end(c.id)} className="font-medium underline disabled:opacity-50">{busy ? t('Working…') : t('End it')}</button>
+                              <button type="button" disabled={busy} onClick={() => setEnding(null)} className="underline disabled:opacity-50">{t('Cancel')}</button>
+                            </div>
+                          </div>
+                        ) : <button type="button" onClick={() => { setEnded(null); setEnding(c.id); }} className="text-red-700 underline underline-offset-2">{t('End it for everyone using it')}</button>}
+                        {ended?.id === c.id && <p role="status" className={`mt-1 ${ended.error ? 'text-red-700' : 'text-green-700'}`}>{ended.text}</p>}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
             </tbody>

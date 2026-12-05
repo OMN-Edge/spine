@@ -1,4 +1,4 @@
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository } from '../types.js';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository, InvoiceIndex } from '../types.js';
 import { changed, many, one, type Begin, type Query } from './query.js';
 
 const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
@@ -168,13 +168,15 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
       if (known.length === 0) return;
       await q(`UPDATE efactura_documents SET ${known.map(([k], i) => `${k} = $${i + 1}`).join(', ')}, updated_at = $${known.length + 1} WHERE draft_id = $${known.length + 2}`, [...known.map(([, v]) => v), at, draftId]);
     },
-    async efacturaDocuments(limit, offset = 0) {
-      return (await many(q, `SELECT ${EFACTURA_COLUMNS} FROM efactura_documents ORDER BY created_at DESC, number DESC LIMIT $1 OFFSET $2`, [limit, offset])).map(asDocument);
+    async invoiceIndex() {
+      const documents = await many(q, `SELECT draft_id, kind, series, number, issue_date, anaf_state, anaf_message, input::json->'buyer'->>'name' AS buyer, input::json->>'reverses' AS reverses_number FROM efactura_documents`, []);
+      const queued = await many(q, `SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, d.document::json->>'issueDate' AS issue_date, d.document::json->'buyer'->>'name' AS buyer, d.document::json->>'reverses' AS reverses_number
+        FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`, []);
+      return { documents: documents.map(d => ({ ...d, number: Number((d as { number: unknown }).number) })), queued } as unknown as InvoiceIndex;
     },
     async efacturaDocumentsDatedBetween(from, to) {
       return (await many(q, 'SELECT draft_id, kind, series, number, issue_date, reverses, input, anaf_index, anaf_state FROM efactura_documents WHERE issue_date >= $1 AND issue_date < $2 ORDER BY issue_date, number', [from, to])) as Awaited<ReturnType<BillingRepository['efacturaDocumentsDatedBetween']>>;
     },
-    async efacturaDocumentCount() { return Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM efactura_documents', []))!.n); },
   };
 }
 

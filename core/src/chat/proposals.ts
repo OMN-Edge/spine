@@ -93,12 +93,13 @@ export type ProposalBody =
       calls: ProposedCall[];
     }
   | {
-      /** All of one document's pages to the end of another of the same upload, so two documents become one; the combined one is then read again. */
+      /** All the pages of one or more documents to the end of another of the same upload, in order, so they become one; the combined one is then read again. */
       kind: 'merge_documents';
       upload: { id: string; file_name: string | null };
       into: DocRef;
-      from: DocRef;
-      page_numbers: number[];
+      from: DocRef[];
+      /** The pages of each side, for their pictures: a document not read yet has no name to be known by. */
+      pages: Record<'into' | 'from', Array<{ id: string; number: number }>>;
       calls: ProposedCall[];
     }
   | {
@@ -108,12 +109,6 @@ export type ProposalBody =
       calls: ProposedCall[];
     }
   | { kind: 'analyse_pages'; upload: { id: string; file_name: string | null; uploaded_at: string }; pages: number; calls: ProposedCall[] }
-  | {
-      /** Groups of pages found to belong together, to be made into documents. The page builds the requests, from the groups the person keeps. */
-      kind: 'regroup';
-      upload: { id: string; file_name: string | null };
-      groups: Array<{ label: string; page_ids: string[]; page_numbers: number[]; title: string | null; confidence: number; status: 'validated' | 'uncertain' | 'unchecked'; reason: string; from: DocRef[] }>;
-    }
   | { kind: 'reread_pages'; document: DocRef; page_numbers: number[]; strategy: 'model' | 'configured'; sends_images: boolean; calls: ProposedCall[] }
   | {
       /** Tags, or providers (the clinic or laboratory on documents), written several ways, to become one. The page builds the requests, from the final name it shows. */

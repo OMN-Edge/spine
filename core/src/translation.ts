@@ -3,6 +3,7 @@ import { getStore } from './store/index.js';
 import { getChatLlm } from './llm/index.js';
 import { KNOWN_FIELD_LABELS } from './llm/doc-types.js';
 import { STARTER_TAGS } from './tags.js';
+import { cleanSpecialty } from './doctors.js';
 import { LlmBlockedError, type TranslationBundle } from './llm/types.js';
 import { TASK_SCHEMAS } from './llm/tasks.js';
 import { translationOf } from './llm/chat-llm.js';
@@ -14,7 +15,7 @@ import { mapLimit } from './concurrency.js';
 import { logger } from './logger.js';
 import { describeError } from './failure.js';
 import { failureKind } from './failure-kind.js';
-import { modelWait } from './llm/availability.js';
+import { ModelUnreachableError, modelWait } from './llm/availability.js';
 import { LANGUAGE_NAMES, isSupportedLanguage, type SupportedLanguage } from './languages.js';
 import { cleanLanguageCode } from './languages.js';
 import type { Document } from './types.js';
@@ -447,7 +448,10 @@ export async function adoptKeptCalls(userId: string, documentId: string, languag
 
 /** A document the model could not translate completely is not asked again for a while: each view would be another call. */
 const FAILURE_PAUSE_MS = 10 * 60_000;
-const failures = new Map<string, number>();
+/** A connection lost on the way (a phone drops its own when its person looks at another app) says nothing of the document or the service: asked again soon. */
+const LOST_PAUSE_MS = 15_000;
+/** `limit`: what is allowed is used up, which asking again would not change. */
+const failures = new Map<string, { until: number; limit?: boolean }>();
 
 /**
  * Why a person's translations into a language stopped, while the pause lasts: the plan does not include it (`plan`), a total or the hidden
@@ -481,13 +485,14 @@ const inFlight = new Map<string, Run>();
  * `same`: the document is already in that language. `off`: translation is switched off here, so the original
  * is what there is. `unavailable` (cached-only): it could not be translated a moment ago and is not asked for again
  * until the pause is over, so a list shows the original rather than waiting for it. `null` (not cached-only): the
- * model could not be reached or its answer was unusable.
+ * model could not be reached or its answer was unusable. `again`: asked on purpose (a link's own tries, or the person's
+ * "Try again"), so the pause after a failure does not hold, except where what is allowed is used up.
  */
 export async function translateDocument(
   userId: string,
   documentId: string,
   language: SupportedLanguage,
-  options: { cachedOnly?: boolean; part?: 'head' | 'full'; persistLanguage?: boolean; titlesOnly?: boolean } = {},
+  options: { cachedOnly?: boolean; part?: 'head' | 'full'; persistLanguage?: boolean; titlesOnly?: boolean; again?: boolean } = {},
 ): Promise<TranslatedDocument | null | 'not_found'> {
   const store = getStore();
   const document = await store.documents.findFor(userId, documentId);
@@ -562,8 +567,8 @@ export async function translateDocument(
   // One translation of a document into a language at a time, however many readers ask at once. A list's (`titlesOnly`: the title and the
   // summary, a short call the plan does not count as translated pages) is its own run, so a reader who opens the document gets the whole.
   const key = `${documentId}:${language}:${source.hash}${options.titlesOnly ? ':titles' : ''}`;
-  const failedAt = failures.get(key);
-  const paused = !!failedAt && Date.now() - failedAt < FAILURE_PAUSE_MS;
+  const failed = failures.get(key);
+  const paused = !!failed && Date.now() < failed.until && !(options.again && !failed.limit);
   if (options.cachedOnly) return keptPart() ?? (paused ? unchanged('unavailable') : null);
   if (paused) return keptPart();
   let run = inFlight.get(key);
@@ -625,7 +630,7 @@ export async function translateDocument(
         const headAnswer = isEmpty(headBundle) ? null : await ask(headBundle);
         // Nothing usable for any part (an outage throws instead, below): paused like a half answer, or each look asks again.
         if (!isEmpty(headBundle) && !headAnswer) {
-          failures.set(key, Date.now());
+          failures.set(key, { until: Date.now() + FAILURE_PAUSE_MS });
           return null;
         }
 
@@ -676,7 +681,7 @@ export async function translateDocument(
         if (!isEmpty(leftOver(current.bundle, merged))) {
           // What is usable is kept all the same, so the next view starts from it; what is missing reads as missing (`incomplete`) and is asked
           // for again, alone, once the pause has passed.
-          failures.set(key, Date.now());
+          failures.set(key, { until: Date.now() + FAILURE_PAUSE_MS });
           logger.warn('a document could only be translated in part', { documentId, language });
         }
         await store.translations.put(userId, documentId, language, current.hash, keep(current, merged), new Date().toISOString());
@@ -687,7 +692,10 @@ export async function translateDocument(
         const stopped = stopKind(err);
         if (stopped) stops.set(`${userId}:${language}:${options.titlesOnly ? 'list' : 'document'}`, { kind: stopped, at: Date.now() });
         // A limit or an outage (`llm/availability.ts`): asking again at every view of the page spends more of the quota, or waits again.
-        if (modelWait(err) || /status code 429/.test(describeError(err))) failures.set(key, Date.now());
+        const wait = modelWait(err);
+        if (wait || /status code 429/.test(describeError(err))) {
+          failures.set(key, { until: Date.now() + (err instanceof ModelUnreachableError ? LOST_PAUSE_MS : FAILURE_PAUSE_MS), limit: wait?.reason !== 'unavailable' });
+        }
         return null;
       } finally {
         resolveHead(null); // no effect if the head was already delivered
@@ -833,7 +841,11 @@ const termsFailedAt = new Map<string, number>();
 export async function keptTerms(userId: string, language: SupportedLanguage, only?: { tags: string[]; episodes: string[] }, options: { wait?: boolean } = {}): Promise<KeptTerms> {
   const store = getStore();
   const clean = (text: string | null | undefined) => (text ?? '').trim();
-  const specialties = new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean));
+  // A specialty is translated without the grade before it: "medic primar M.G." went to the model whole and came back "Primary care physician G.P.", a second name for one
+  // specialty, which the owner met as a choice of its own among the consultations (2026-12-05). It is kept by the cleaned text, and given back under each way it is written.
+  const written = [...new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean))];
+  const plain = (text: string) => cleanSpecialty(text) ?? text;
+  const specialties = new Set(written.map(plain));
   const tests = new Set((await store.measurements.names(userId)).map(n => clean(n.name)).filter(Boolean));
   // The words the owner wrote (a tag, an episode's title) are translated as terms too, so a doctor reading another language reads them in it. The tags the app starts an account
   // with are the interface's own words and are shown through it, so they are not asked of the model. A share names the tags and episodes of what it shares, never the whole archive's.
@@ -852,6 +864,7 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
     have.add(`${row.kind}\u0000${row.sourceText}`);
     if (row.translated !== row.sourceText) target[row.kind][row.sourceText] = row.translated;
   }
+  for (const text of written) if (plain(text) !== text && out.specialties[plain(text)]) out.specialties[text] = out.specialties[plain(text)];
   const missing = (Object.keys(sets) as Array<keyof typeof sets>).flatMap(kind => [...sets[kind]].filter(text => !have.has(`${kind}\u0000${text}`)).map(text => ({ kind, text })));
   const key = `${userId}:${language}`;
   const paused = Date.now() - (termsFailedAt.get(key) ?? 0) < FAILURE_PAUSE_MS;

@@ -26,6 +26,16 @@ export const getRegroupJob = (sourceFileId: string): RegroupJob | null => jobs.g
 export const isAnalysingPages = (sourceFileId: string): boolean => jobs.get(sourceFileId)?.status === 'running';
 export function resetRegroupJobs(): void { jobs.clear(); }
 
+/** The upload's documents with their pages, as they are now, and that arrangement in one string: a plan is about the one it was made from. */
+export async function arrangementOf(userId: string, sourceFileId: string) {
+  const store = getStore();
+  const pages = await store.pages.listForSourceFile(userId, sourceFileId);
+  const documents = (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0, includeHidden: true, includeUnconfirmed: true }))
+    .sort((a, b) => a.page_start - b.page_start)
+    .map(d => ({ id: d.id, page_ids: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id) }));
+  return { pages, documents, arrangement: documents.map(d => d.page_ids.join()).join('|') };
+}
+
 /** Embeddings of page text, in batches, or null when they are off. */
 async function embedPages(texts: string[]): Promise<Float32Array[]> {
   const embedder = getEmbedder();
@@ -43,10 +53,7 @@ export function startRegroupAnalysis(userId: string, sourceFileId: string, conve
   void (async () => {
     try {
       const store = getStore();
-      const pages = await store.pages.listForSourceFile(userId, sourceFileId);
-      const documents = (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0, includeHidden: true, includeUnconfirmed: true }))
-        .sort((a, b) => a.page_start - b.page_start)
-        .map(d => ({ id: d.id, page_ids: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id) }));
+      const { pages, documents, arrangement } = await arrangementOf(userId, sourceFileId);
       job.step = 'finding which pages belong together';
       const llm = getChatLlm();
       const plan: RegroupPlan = await planRegrouping(
@@ -60,7 +67,7 @@ export function startRegroupAnalysis(userId: string, sourceFileId: string, conve
           progress: (done, total) => { job.progress = Math.round((done / Math.max(1, total)) * 100); job.step = `checking groups (${done} of ${total})`; },
         },
       );
-      await store.regroupPlans.save(userId, sourceFileId, plan, plan.created_at);
+      await store.regroupPlans.save(userId, sourceFileId, { ...plan, arrangement }, plan.created_at);
       job.status = 'done'; job.progress = 100; job.step = 'ready'; job.finished_at = new Date().toISOString();
       // Counts only, no page text: tuning the thresholds is done from these.
       logger.info('regrouping analysed', { sourceFileId, pages: plan.pages_considered, unreadable: plan.pages_unreadable, proposed: plan.groups.length, unchanged: plan.unchanged_groups, calls: plan.model_calls, embeddings: plan.embeddings });

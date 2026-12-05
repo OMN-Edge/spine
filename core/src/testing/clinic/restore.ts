@@ -2,7 +2,7 @@ import type { ManifestDocument, ManifestFile } from '../../archive/manifest.js';
 import type { DemoArchive, DemoEpisode, DemoLanguage, DemoLink, DemoRecord, DemoTranslation } from '../../demo/archive.js';
 import type { Body, Page } from './render.js';
 import { DOCS, PROVIDERS, pageOf, type DocSpec, DOCTORS } from './specs.js';
-import { EPISODE_TITLES, SPECIALTY, TESTS, WORDS, type Quad } from './words.js';
+import { EPISODE_TITLES, MODALITY, SPECIALTY, TESTS, WORDS, type Quad } from './words.js';
 
 /**
  * The sample archive as the demo loads it: for each document what reading it would have found (written from the values the document was drawn from, so it is exactly right), its pages' text,
@@ -13,7 +13,7 @@ const LANGS = ['en', 'fr', 'de'] as const;
 const byId = new Map(DOCS.map(d => [d.id, d]));
 const ro = (iso: string) => iso.split('-').reverse().join('.');
 
-const TAGS: Record<string, string[]> = { thy1: ['thyroid'], thy2: ['thyroid'], thy3: ['thyroid'], eye: ['eye'], card1: ['heart'], card2: ['heart'], dental: ['dental'], pneu: ['lungs'], uro: ['urology'], derm: ['skin'], annual: ['check-up'] };
+const TAGS: Record<string, string[]> = { thy1: ['thyroid'], thy2: ['thyroid'], thy3: ['thyroid'], eye: ['eye'], card1: ['heart'], card2: ['heart'], dental: ['dental'], pneu: ['lungs'], uro: ['urology'], derm: ['skin'], back: ['back'], gast: ['stomach'], annual: ['check-up'] };
 const DOC_TYPE: Record<Body['kind'], ManifestDocument['doc_type']> = { letter: 'consultation_note', lab: 'lab_result', imaging: 'imaging', ecg: 'imaging', rx: 'prescription', discharge: 'discharge_note', sickleave: 'other', invoice: 'other' };
 
 /** The lines of each page, as the PDF prints them. */
@@ -42,7 +42,7 @@ const section = (b: Extract<Body, { sections: unknown }>, heading: string) => b.
 function factsOf(b: Body): Record<string, string> {
   switch (b.kind) {
     case 'letter': return { diagnosis: section(b, 'Diagnostic'), follow_up: section(b, 'Recomandări și plan') };
-    case 'imaging': case 'ecg': return { impression: section(b, 'Concluzie') };
+    case 'imaging': case 'ecg': return { modality: MODALITY[b.kind === 'ecg' ? 'ecg' : b.modality]![0], impression: section(b, 'Concluzie') };
     case 'discharge': {
       const all = b.pages.flat();
       return { diagnosis: all.find(s => s.heading === 'Diagnostic la externare')?.text ?? '', follow_up: all.find(s => s.heading === 'Recomandări la externare')?.text ?? '' };
@@ -94,7 +94,7 @@ function translationOf(d: DocSpec, doc: ManifestDocument, language: (typeof LANG
   const words = WORDS[d.id]!;
   const fields: Record<string, string> = {};
   for (const f of doc.fields) {
-    const t = words.facts?.[f.label];
+    const t = f.label === 'modality' ? Object.values(MODALITY).find(m => m[0] === f.value)?.slice(1) : words.facts?.[f.label];
     if (!t) throw new Error(`${d.id}: no translation of the fact "${f.label}"`);
     fields[f.value] = t[i - 1]!;
   }
@@ -123,13 +123,14 @@ const CONFIRMED: Array<[string, string, DemoLink['kind']]> = [
   ['pneu-gp-control', 'pneu-xray2', 'requests'], ['pneu-xray', 'pneu-xray2', 'follow_up'],
   ['uro-consult', 'uro-culture', 'requests'], ['uro-consult', 'uro-echo', 'requests'], ['uro-consult', 'uro-control', 'follow_up'], ['uro-control', 'uro-rx', 'same_episode'],
   ['derm-consult', 'derm-rx', 'same_episode'],
+  ['back-consult', 'back-mri', 'requests'], ['back-consult', 'back-control', 'follow_up'], ['gast-consult', 'gast-endoscopy', 'requests'],
 ];
 /** Left as suggestions, so the demo shows what a suggestion is and what confirming or dismissing it does. */
 const SUGGESTED: Array<[string, string, DemoLink['kind']]> = [['uro-consult', 'uro-claim', 'same_episode'], ['annual-lab', 'annual-gp', 'same_episode']];
 
 const EPISODES: Array<{ cycle: string; state: 'proposed' | 'confirmed' }> = [
   { cycle: 'thy1', state: 'confirmed' }, { cycle: 'thy2', state: 'confirmed' }, { cycle: 'thy3', state: 'confirmed' }, { cycle: 'eye', state: 'confirmed' },
-  { cycle: 'card1', state: 'confirmed' }, { cycle: 'card2', state: 'confirmed' }, { cycle: 'pneu', state: 'confirmed' }, { cycle: 'derm', state: 'confirmed' },
+  { cycle: 'card1', state: 'confirmed' }, { cycle: 'card2', state: 'confirmed' }, { cycle: 'pneu', state: 'confirmed' }, { cycle: 'derm', state: 'confirmed' }, { cycle: 'back', state: 'confirmed' }, { cycle: 'gast', state: 'confirmed' },
   { cycle: 'uro', state: 'proposed' }, { cycle: 'annual', state: 'proposed' },
 ];
 

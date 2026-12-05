@@ -23,6 +23,7 @@ export async function loadDemo(userId: string, lang: DemoLanguage): Promise<'loa
 
   const source = demoSource();
   const archive = await source.archive();
+  try { await keepTerms(userId, lang, archive); } catch (err) { logger.warn("the sample's names could not be written", { error: describeError(err) }); }
   const ids = new Map<string, string>(); // the archive's key of a document -> its id here
   let left = archive.records.length;
   let lastStamp = 0; // each file a millisecond after the last, so the files do not tie and their order does not depend on chance
@@ -66,28 +67,6 @@ async function finish(userId: string, lang: DemoLanguage, archive: DemoArchive, 
       if (!id) continue;
       for (const [language, t] of Object.entries(record.translations)) await storeTranslation(userId, id, language as 'en' | 'fr' | 'de', t);
     }
-    // The doctors' specialties and the tests' names are kept by their text too (`term_translations`), for the pages that list them across documents,
-    // from the same hand-written wording, so those pages show them in the reader's language with no model, as the documents are.
-    const terms = new Map<string, Map<string, { kind: 'specialty' | 'test' | 'tag' | 'episode'; sourceText: string; translated: string }>>();
-    for (const record of archive.records) {
-      for (const [language, t] of Object.entries(record.translations)) {
-        const held = terms.get(language) ?? new Map();
-        for (const [sourceText, translated] of Object.entries(t.doctors)) held.set(`specialty\u0000${sourceText}`, { kind: 'specialty', sourceText, translated });
-        for (const [sourceText, translated] of Object.entries(t.measurements)) held.set(`test\u0000${sourceText}`, { kind: 'test', sourceText, translated });
-        terms.set(language, held);
-      }
-    }
-    // The sample's tags and the titles of its episodes are the owner's words too, kept the same way, in the four languages of the screens.
-    const held = (language: string) => terms.get(language) ?? terms.set(language, new Map()).get(language)!;
-    for (const [tag, words] of Object.entries(DEMO_TAGS)) {
-      for (const language of Object.keys(words) as DemoLanguage[]) held(language).set(`tag\u0000${tag}`, { kind: 'tag', sourceText: tag, translated: words[language] });
-    }
-    for (const e of archive.episodes) {
-      const source = e.title?.[lang];
-      if (!source) continue;
-      for (const language of Object.keys(e.title!) as DemoLanguage[]) held(language).set(`episode\u0000${source}`, { kind: 'episode', sourceText: source, translated: e.title![language] });
-    }
-    for (const [language, held] of terms) await store.termTranslations.put(userId, language, [...held.values()], new Date().toISOString());
   });
 }
 
@@ -121,4 +100,33 @@ export async function removeDemo(userId: string): Promise<'removed' | 'busy' | '
     await store.sourceFiles.delete(userId, s.id);
   }
   return 'removed';
+}
+
+/**
+ * The names the lists show across documents (a doctor's specialty, a test, a tag, an episode's title), kept by their text (`term_translations`) from the same hand-written wording
+ * as the documents' translations, so those pages show them in the reader's language with no model. Written before the first document: a list drawn while the sample is still
+ * arriving asks for them once a new one appears, and nothing tells it later that they came.
+ */
+async function keepTerms(userId: string, lang: DemoLanguage, archive: DemoArchive): Promise<void> {
+  const store = getStore();
+  const terms = new Map<string, Map<string, { kind: 'specialty' | 'test' | 'tag' | 'episode'; sourceText: string; translated: string }>>();
+  for (const record of archive.records) {
+    for (const [language, t] of Object.entries(record.translations)) {
+      const held = terms.get(language) ?? new Map();
+      for (const [sourceText, translated] of Object.entries(t.doctors)) held.set(`specialty\u0000${sourceText}`, { kind: 'specialty', sourceText, translated });
+      for (const [sourceText, translated] of Object.entries(t.measurements)) held.set(`test\u0000${sourceText}`, { kind: 'test', sourceText, translated });
+      terms.set(language, held);
+    }
+  }
+  // The sample's tags and the titles of its episodes are the owner's words too, kept the same way, in the four languages of the screens.
+  const held = (language: string) => terms.get(language) ?? terms.set(language, new Map()).get(language)!;
+  for (const [tag, words] of Object.entries(DEMO_TAGS)) {
+    for (const language of Object.keys(words) as DemoLanguage[]) held(language).set(`tag\u0000${tag}`, { kind: 'tag', sourceText: tag, translated: words[language] });
+  }
+  for (const e of archive.episodes) {
+    const source = e.title?.[lang];
+    if (!source) continue;
+    for (const language of Object.keys(e.title!) as DemoLanguage[]) held(language).set(`episode\u0000${source}`, { kind: 'episode', sourceText: source, translated: e.title![language] });
+  }
+  for (const [language, held] of terms) await store.termTranslations.put(userId, language, [...held.values()], new Date().toISOString());
 }

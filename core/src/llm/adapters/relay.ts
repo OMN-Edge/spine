@@ -17,7 +17,7 @@ import { ModelUnreachableError } from '../availability.js';
  *
  * `endpoint` is the relay's host. A pass in place of a credential comes from `useRelayHooks`, set by the device.
  */
-export interface RelayHooks { tokenProvider?: () => Promise<string>; fetchImpl?: typeof fetch }
+export interface RelayHooks { tokenProvider?: () => Promise<string>; fetchImpl?: typeof fetch; /** Tests set it short. */ silentMs?: number }
 let hooks: RelayHooks = {};
 export function useRelayHooks(next: RelayHooks): void { hooks = next; }
 
@@ -102,17 +102,30 @@ type AgentOptions = BaseChatModelCallOptions & { tools?: unknown[] };
  * (Chrome's and Node's can), and on an iPhone every streamed call failed at once, which sent the owner's chat to its fallback and left a
  * share's recipient with no answer.
  */
-async function* chunksOf(body: ReadableStream<Uint8Array> | null): AsyncGenerator<Uint8Array> {
+/** The relay sends an empty line every few seconds while the model thinks, so a minute with nothing at all is a lost connection and not a slow answer. */
+export const SILENT_MS = 60_000;
+async function heard<T>(work: Promise<T>, silentMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, lost) => { timer = setTimeout(() => lost(new ModelUnreachableError(new Error('nothing was heard from the model service'))), silentMs); })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function* chunksOf(body: ReadableStream<Uint8Array> | null, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
   if (!body) return;
   const reader = body.getReader();
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      // A connection lost while the answer was coming is the service not answering, as a failed fetch is.
+      const { done, value } = await heard(reader.read(), hooks.silentMs ?? SILENT_MS).catch((err: unknown) => {
+        if (err instanceof ModelUnreachableError) void reader.cancel().catch(() => undefined);
+        throw signal?.aborted || err instanceof ModelUnreachableError ? err : new ModelUnreachableError(err);
+      });
       if (done) return;
       if (value) yield value;
     }
   } finally {
-    reader.releaseLock();
+    try { reader.releaseLock(); } catch { /* a read that never ended still holds it */ }
   }
 }
 
@@ -137,10 +150,10 @@ class RelayAgent extends BaseChatModel<AgentOptions> {
   }
 
   async *_streamResponseChunks(messages: BaseMessage[], options: this['ParsedCallOptions']): AsyncGenerator<ChatGenerationChunk> {
-    const res = await this.request(messages, options, true);
+    const res = await heard(this.request(messages, options, true), hooks.silentMs ?? SILENT_MS);
     const decoder = new TextDecoder();
     let pending = '';
-    for await (const part of chunksOf(res.body)) {
+    for await (const part of chunksOf(res.body, options.signal)) {
       pending += decoder.decode(part, { stream: true });
       let at: number;
       while ((at = pending.indexOf('\n')) >= 0) {

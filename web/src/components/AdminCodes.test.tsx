@@ -6,7 +6,7 @@ import { CodesPanel } from './AdminCodes';
 
 /** The Codes page of the admin, drawn: the form for a new code, and each code with what it is for, how often it was used, until when, and whether it is on. */
 const code = (over: Partial<AdminCode> = {}): AdminCode => ({ id: 'promo_1', code: 'SPRING30', percentOff: 30, duration: 'once', months: null, products: null, firstTimeOnly: true, maxRedemptions: 30, timesRedeemed: 12, expiresAt: '2099-03-31T23:59:59.000Z', active: true, ...over });
-const draw = (codes: AdminCode[] | null, failed = '', canChange = true) => renderToStaticMarkup(<I18nProvider><CodesPanel codes={codes} products={['essential', 'premium', 'family', 'page_topup']} failed={failed} canChange={canChange} onMade={() => undefined} onOff={async () => undefined} /></I18nProvider>);
+const draw = (codes: AdminCode[] | null, failed = '', canChange = true) => renderToStaticMarkup(<I18nProvider><CodesPanel codes={codes} products={['essential', 'premium', 'family', 'page_topup']} failed={failed} canChange={canChange} onMade={() => undefined} onOff={async () => undefined} onEnd={async () => 0} /></I18nProvider>);
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
 describe('the codes page', () => {
@@ -29,6 +29,13 @@ describe('the codes page', () => {
     expect(page).toContain('Off');
     expect(page).toContain('Ended');
     expect(page.match(/Turn off/g)).toHaveLength(1);
+  });
+
+  it('offers to end for the people using it only a code that is free for as long as a plan runs, and that someone used', () => {
+    const family = code({ id: 'p5', code: 'FAMILIE', percentOff: 100, duration: 'forever', active: false });
+    expect(text(draw([family]))).toContain('End it for everyone using it');
+    for (const other of [{ ...family, percentOff: 50 }, { ...family, duration: 'once' as const }, { ...family, timesRedeemed: 0 }]) expect(text(draw([other]))).not.toContain('End it for everyone');
+    expect(text(draw([family], '', false))).not.toContain('End it for everyone');
   });
 
   it('says why the codes could not be read', () => {

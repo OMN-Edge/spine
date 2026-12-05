@@ -180,6 +180,31 @@ export const WORDS: Record<string, DocWords> = {
     ['Rețetă: mometazonă și emolient', 'Prescription: mometasone and emollient', 'Ordonnance: mométasone et émollient', 'Rezept: Mometason und Pflegecreme'],
     ['Mometazonă 0,1% cremă o dată pe zi, 7 zile, și emolient cu uree 5% de două ori pe zi.', 'Mometasone 0.1% cream once a day for 7 days, and a 5% urea emollient twice a day.', 'Crème de mométasone 0,1 % une fois par jour pendant 7 jours, et émollient à l’urée 5 % deux fois par jour.', 'Mometason 0,1 % Creme einmal täglich für 7 Tage und Pflegecreme mit 5 % Harnstoff zweimal täglich.'],
     { instructions: ['Mometasone furoate 0.1% cream — thin layer once a day, 7 days, on the affected areas; urea 5% emollient — twice a day, on the whole body', 'Mométasone furoate 0,1 % crème — couche fine une fois par jour, 7 jours, sur les zones atteintes ; émollient à l’urée 5 % — deux fois par jour, sur tout le corps', 'Mometasonfuroat 0,1 % Creme — dünn einmal täglich, 7 Tage, auf die betroffenen Stellen; Pflegecreme mit 5 % Harnstoff — zweimal täglich, am ganzen Körper'] }),
+  // ——— the back ———
+  'back-consult': d(
+    ['Consultație neurologie: durere lombară', 'Neurology consultation: low back pain', 'Consultation de neurologie: lombalgie', 'Neurologische Konsultation: Kreuzschmerzen'],
+    ['Durere lombară de 6 săptămâni care coboară pe coapsa stângă; se cere RMN de coloană lombară.', 'Low back pain for 6 weeks, going down the left thigh; a lumbar spine MRI is requested.', 'Lombalgie depuis 6 semaines, irradiant dans la cuisse gauche ; une IRM du rachis lombaire est demandée.', 'Kreuzschmerzen seit 6 Wochen mit Ausstrahlung in den linken Oberschenkel; ein MRT der Lendenwirbelsäule wird angefordert.'],
+    { diagnosis: ['Left-sided sciatica. Lumbar disc disease suspected.', 'Lombosciatique gauche. Discopathie lombaire suspectée.', 'Linksseitige Lumboischialgie. Verdacht auf lumbale Bandscheibenerkrankung.'],
+      follow_up: ['Lumbar spine MRI. Return with the result.', 'IRM du rachis lombaire. Revenir avec le résultat.', 'MRT der Lendenwirbelsäule. Wiedervorstellung mit dem Befund.'] }),
+  'back-mri': d(
+    ['RMN coloană lombară: protruzie discală L4-L5', 'Lumbar spine MRI: L4-L5 disc protrusion', 'IRM du rachis lombaire: protrusion discale L4-L5', 'MRT der Lendenwirbelsäule: Bandscheibenprotrusion L4-L5'],
+    ['Protruzie discală posterioară L4-L5, fără compresie radiculară; corpi vertebrali normali.', 'Posterior L4-L5 disc protrusion with no nerve root compression; normal vertebral bodies.', 'Protrusion discale postérieure L4-L5 sans compression radiculaire ; corps vertébraux normaux.', 'Dorsale Bandscheibenprotrusion L4-L5 ohne Nervenwurzelkompression; unauffällige Wirbelkörper.'],
+    { impression: ['L4-L5 disc protrusion, no nerve root conflict.', 'Protrusion discale L4-L5, sans conflit radiculaire.', 'Bandscheibenprotrusion L4-L5 ohne Nervenwurzelkonflikt.'] }),
+  'back-control': d(
+    ['Control neurologie: kinetoterapie după RMN', 'Neurology follow-up: physiotherapy after the MRI', 'Contrôle de neurologie: kinésithérapie après l’IRM', 'Neurologische Kontrolle: Physiotherapie nach dem MRT'],
+    ['Durerea s-a redus, examenul neurologic este normal; se recomandă 10 ședințe de kinetoterapie.', 'The pain has eased and the neurological examination is normal; 10 physiotherapy sessions are recommended.', 'La douleur a diminué, l’examen neurologique est normal ; 10 séances de kinésithérapie sont recommandées.', 'Die Schmerzen haben nachgelassen, der neurologische Befund ist unauffällig; 10 Sitzungen Physiotherapie werden empfohlen.'],
+    { diagnosis: ['L4-L5 lumbar disc disease with no neurological deficit.', 'Discopathie lombaire L4-L5 sans déficit neurologique.', 'Lumbale Bandscheibenerkrankung L4-L5 ohne neurologisches Defizit.'],
+      follow_up: ['10 physiotherapy sessions. Avoid lifting weights.', '10 séances de kinésithérapie. Éviter de porter des charges.', '10 Sitzungen Physiotherapie. Kein schweres Heben.'] }),
+  // ——— the stomach ———
+  'gast-consult': d(
+    ['Consultație gastroenterologie: arsuri gastrice', 'Gastroenterology consultation: heartburn', 'Consultation de gastro-entérologie: brûlures d’estomac', 'Gastroenterologische Konsultation: Sodbrennen'],
+    ['Arsuri și disconfort epigastric de 3 luni; suspiciune de gastrită, se cere endoscopie.', 'Heartburn and upper abdominal discomfort for 3 months; gastritis suspected, an endoscopy is requested.', 'Brûlures et gêne épigastrique depuis 3 mois ; gastrite suspectée, une endoscopie est demandée.', 'Sodbrennen und Oberbauchbeschwerden seit 3 Monaten; Verdacht auf Gastritis, eine Endoskopie wird angefordert.'],
+    { diagnosis: ['Dyspepsia. Gastritis suspected.', 'Syndrome dyspeptique. Gastrite suspectée.', 'Dyspeptisches Syndrom. Verdacht auf Gastritis.'],
+      follow_up: ['Upper digestive endoscopy, on an empty stomach.', 'Endoscopie digestive haute, à jeun.', 'Obere Endoskopie, nüchtern.'] }),
+  'gast-endoscopy': d(
+    ['Endoscopie digestivă superioară: gastrită antrală', 'Upper digestive endoscopy: antral gastritis', 'Endoscopie digestive haute: gastrite antrale', 'Obere Endoskopie: Antrumgastritis'],
+    ['Mucoasa antrală înroșită, fără ulcerații; esofag și duoden normale.', 'Reddened antral lining with no ulcers; normal oesophagus and duodenum.', 'Muqueuse antrale rougie, sans ulcération ; œsophage et duodénum normaux.', 'Gerötete Antrumschleimhaut ohne Ulzera; Speiseröhre und Zwölffingerdarm unauffällig.'],
+    { impression: ['Erythematous antral gastritis, mild form.', 'Gastrite antrale érythémateuse, forme légère.', 'Erythematöse Antrumgastritis, leichte Form.'] }),
   // ——— the annual check-up ———
   'annual-lab': d(
     ['Analize control anual: hemoleucogramă și biochimie', 'Annual check-up tests: blood count and chemistry', 'Bilan du contrôle annuel: hémogramme et biochimie', 'Jahreskontrolle Laborwerte: Blutbild und Blutchemie'],
@@ -214,6 +239,15 @@ export const TESTS: Record<string, { canonical: string; en: string; fr: string; 
   'Trimetoprim-sulfametoxazol': { canonical: 'trimethoprim-sulfamethoxazole', en: 'Trimethoprim-sulfamethoxazole', fr: 'Triméthoprime-sulfaméthoxazole', de: 'Trimethoprim-Sulfamethoxazol' },
 };
 
+/** What an investigation was done with, as its paper says it, in each language. */
+export const MODALITY: Record<string, Quad> = {
+  ecg: ['EKG', 'ECG', 'ECG', 'EKG (Elektrokardiogramm)'],
+  xray: ['Radiografie', 'X-ray', 'Radiographie', 'Röntgen'],
+  echo: ['Ecografie', 'Ultrasound', 'Échographie', 'Ultraschall'],
+  mri: ['RMN', 'MRI', 'IRM', 'MRT'],
+  endoscopy: ['Endoscopie', 'Endoscopy', 'Endoscopie digestive', 'Endoskopie'],
+};
+
 /** A doctor's specialty, in each language. */
 export const SPECIALTY: Record<string, Quad> = {
   anghel: ['endocrinologie', 'endocrinology', 'endocrinologie', 'Endokrinologie'],
@@ -225,6 +259,8 @@ export const SPECIALTY: Record<string, Quad> = {
   dumitru: ['dermatovenerologie', 'dermatology', 'dermatologie', 'Dermatologie'],
   toma: ['radiologie', 'radiology', 'radiologie', 'Radiologie'],
   neagu: ['pneumologie', 'pulmonology', 'pneumologie', 'Pneumologie'],
+  sava: ['neurologie', 'neurology', 'neurologie', 'Neurologie'],
+  matei: ['gastroenterologie', 'gastroenterology', 'gastro-entérologie', 'Gastroenterologie'],
 };
 
 /** The episodes of the curated archive, as their owner would name them, in each language. */
@@ -238,5 +274,7 @@ export const EPISODE_TITLES: Record<string, Quad> = {
   pneu: ['Pneumonie — de la medicul de familie la spital și vindecare (septembrie–octombrie 2025)', 'Pneumonia — from the family doctor to hospital and recovery (September–October 2025)', 'Pneumonie — du médecin de famille à l’hôpital et la guérison (septembre–octobre 2025)', 'Lungenentzündung — vom Hausarzt über das Krankenhaus bis zur Genesung (September–Oktober 2025)'],
   uro: ['Infecție urinară — de la consultație la tratament (martie 2026)', 'Urinary infection — from consultation to treatment (March 2026)', 'Infection urinaire — de la consultation au traitement (mars 2026)', 'Harnwegsinfekt — von der Konsultation bis zur Behandlung (März 2026)'],
   derm: ['Dermatită atopică (aprilie 2026)', 'Atopic dermatitis (April 2026)', 'Dermatite atopique (avril 2026)', 'Atopische Dermatitis (April 2026)'],
+  back: ['Durere lombară — RMN și recuperare (mai 2026)', 'Low back pain — MRI and recovery (May 2026)', 'Lombalgie — IRM et rééducation (mai 2026)', 'Kreuzschmerzen — MRT und Rehabilitation (Mai 2026)'],
+  gast: ['Arsuri gastrice — consultație și endoscopie (iunie 2026)', 'Heartburn — consultation and endoscopy (June 2026)', 'Brûlures d’estomac — consultation et endoscopie (juin 2026)', 'Sodbrennen — Konsultation und Endoskopie (Juni 2026)'],
   annual: ['Control anual (decembrie 2025)', 'Annual check-up (December 2025)', 'Contrôle annuel (décembre 2025)', 'Jahreskontrolle (Dezember 2025)'],
 };
