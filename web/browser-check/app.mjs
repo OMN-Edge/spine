@@ -217,29 +217,36 @@ try {
     check(await waitDemo('Radiografie pulmonară', 120000), 'and the demo shows the sample records (an invented archive of thirty-eight documents, in Romanian)');
     {
       // The specialties under Consultations are in the screen's language without leaving the page: their names are asked for again as the sample arrives (they were Romanian until the page was left and opened again).
-      // They are many, so they are a dropdown on the band: it is opened and its list read.
-      const row = async () => { await d.evaluate(() => { const c = document.querySelector('[role=group] [role=combobox]'); if (c?.getAttribute('aria-expanded') === 'false') c.click(); }); await pause(200); return d.evaluate(() => document.querySelector('[role=group] [role=listbox]')?.innerText.replace(/\s+/g, ' ') ?? ''); };
+      // The button of a type that divides, pressed when it is already chosen, opens the list of what it divides into.
+      const row = async () => { await d.evaluate(() => { if (document.querySelector('[data-pick-list]')) return; [...document.querySelectorAll('[role=group] button')].find(x => /^Consultations/.test(x.innerText.trim()))?.click(); }); await pause(300); return d.evaluate(() => document.querySelector('[data-pick-list]')?.innerText.replace(/\s+/g, ' ') ?? ''); };
       let named = '';
       for (let t = 0; t < 60000 && !/Cardiology/.test(named); t += 500) { await d.evaluate(() => { const b = [...document.querySelectorAll('[role=group] button')].find(x => /^Consultations/.test(x.innerText.trim())); if (b?.getAttribute('aria-pressed') === 'false') b.click(); }); await pause(500); named = await row(); }
       check(/Cardiology/.test(named) && /Family medicine/.test(named) && !/Cardiologie|Medicină/.test(named), `the demo names the specialties in the screen\u2019s language (${named.slice(0, 90)})`);
+      await d.keyboard.press('Escape');
+      await pause(200);
       await d.evaluate(() => document.querySelector('[role=group] button')?.click());
     }
     {
-      // On a phone the years keep to one line and say how many more there are: a line that slid sideways gave no sign of the rest. The demo has few years, so the row is also made too narrow for them.
+      // The years are one button that opens a list, which on a phone covers the screen and stays until Done: a line of years that slid sideways gave no sign of the rest.
       const wideAs = d.viewport();
-      const years = () => d.evaluate(() => { const g = document.querySelector('[role=group][aria-label="Year"]'); const b = g ? [...g.querySelectorAll('button')] : []; return { names: b.map(x => x.innerText.trim()), lines: new Set(b.map(x => x.offsetTop)).size, slides: g ? g.scrollWidth > g.clientWidth : false }; });
       await d.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
       await pause(500);
-      const phone = await years();
-      check(phone.names.length > 2 && phone.lines === 1 && !phone.slides, `on a phone the years are one line that does not slide (${phone.names.join(' ')})`);
-      await d.setViewport({ width: 190, height: 844, deviceScaleFactor: 1 });
-      await pause(500);
-      const shut = await years();
-      check(shut.lines === 1 && !shut.slides && /^\+\d+$/.test(shut.names.at(-1) ?? ''), `and where they do not fit, the line ends in how many more there are (${shut.names.join(' ')})`);
-      await d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] button[aria-label="Show all"]')?.click());
+      const yearButton = () => d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] > button')?.innerText.trim() ?? '');
+      const inList = name => d.evaluate(n => { const o = [...document.querySelectorAll('[data-pick-list] [role=option] button')].find(x => x.innerText.trim().startsWith(n)); o?.click(); return !!o; }, name);
+      const done = () => d.evaluate(() => [...document.querySelectorAll('[data-pick-list] > button')].at(-1)?.click());
+      check(/^All years/.test(await yearButton()), `the years are one button (${await yearButton()})`);
+      await d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] > button')?.click());
       await pause(300);
-      const all = await years();
-      check(all.names.length === phone.names.length && !all.names.some(n => n.startsWith('+')), `and that button shows the rest (${all.names.join(' ')})`);
+      const list = await d.evaluate(() => { const l = document.querySelector('[data-pick-list]'); const r = l?.getBoundingClientRect(); return { covers: !!r && r.width >= innerWidth && r.height >= innerHeight, names: [...(l?.querySelectorAll('[role=option]') ?? [])].map(o => o.innerText.replace(/✓/, '').trim()), done: [...(l?.querySelectorAll(':scope > button') ?? [])].at(-1)?.innerText.trim() }; });
+      check(list.covers && list.names.length >= 3 && list.names[0] === 'All years' && list.done === 'Done', `on a phone its list covers the screen, a line a year, and ends in Done (${list.names.join(' ')})`);
+      const chosen = list.names.at(-1);
+      await inList(chosen); await pause(300);
+      const ticked = await d.evaluate(() => document.querySelector('[data-pick-list] [aria-selected=true]')?.innerText.replace(/\s+/g, ' ').trim() ?? '');
+      await done(); await pause(400);
+      const headings = await d.evaluate(() => [...document.querySelectorAll('h2')].map(x => x.innerText.trim()).filter(x => /^\d{4}$/.test(x)));
+      check(ticked.includes(chosen) && (await yearButton()).startsWith(chosen) && headings.length === 1 && headings[0] === chosen && !(await d.evaluate(() => !!document.querySelector('[data-pick-list]'))), `a year chosen is ticked, and after Done the list is of that year alone (${chosen})`);
+      await d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] > button')?.click()); await pause(300);
+      await inList('All years'); await done(); await pause(300);
       await d.setViewport(wideAs);
       await pause(300);
     }
@@ -843,16 +850,21 @@ try {
   check(await g3Wait('Chest X-ray: left lower lobe consolidation'), 'the recipient reads a link that includes scans');
   {
     // The list narrows to a type and, within investigations, to what they are (a doctor's feedback).
-    const pick = name => g3.evaluate(n => { const b = [...document.querySelectorAll('[role=group] button')].find(x => x.innerText.trim().replace(/\s+\d+$/, '') === n); b?.click(); return !!b; }, name);
+    // A type's button by its name, whatever it says after it (how many, the arrow, what was chosen within it).
+    const pick = name => g3.evaluate(n => { const b = [...document.querySelectorAll('[role=group] button')].find(x => { const said = x.innerText.replace(/\s+/g, ' ').trim().replace(/\s*▾$/, ''); return said.replace(/\s+\d+$/, '') === n || said.startsWith(`${n}:`); }); b?.click(); return !!b; }, name);
+    const inList = name => g3.evaluate(n => { const o = [...document.querySelectorAll('[data-pick-list] [role=option] button')].find(x => x.innerText.trim().startsWith(n)); o?.click(); return !!o; }, name);
     const titles = () => g3.evaluate(() => [...document.querySelectorAll('a[href*="d="]')].map(a => a.innerText.replace(/\s+/g, ' ')));
     const shot = async name => { if (process.env.SPINE_CHECK_PDF_DIR) await g3.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) }); };
     const all = (await titles()).length;
     check(await pick('Investigations') && (await wait(300), (await titles()).length < all), 'the recipient narrows the list to investigations');
     await shot('kinds-share-wide');
-    check(await pick('ECG') && (await wait(300), (await titles()).length === 1 && /electrocardiogram/i.test((await titles())[0])), `and to the ECGs among them (${(await titles()).length})`);
+    // Pressed again, the chosen type opens what it divides into: on a wide screen a small list under the row, which closes when one is chosen.
+    await pick('Investigations'); await wait(300);
+    check(await inList('ECG') && (await wait(300), (await titles()).length === 1 && /electrocardiogram/i.test((await titles())[0])) && !(await g3.evaluate(() => !!document.querySelector('[data-pick-list]'))), `and to the ECGs among them, from the list its button opens (${(await titles()).length})`);
     await pick('Consultations'); await wait(300);
-    await g3.evaluate(() => { const c = document.querySelector('[role=group] [role=combobox]'); if (c?.getAttribute('aria-expanded') === 'false') c.click(); }); await wait(300);
-    check(await g3.evaluate(() => /Cardiology/.test(document.querySelector('[role=group] [role=listbox]')?.innerText ?? '')), 'and consultations to a specialty, from a dropdown on the band, in the reader’s language');
+    await pick('Consultations'); await wait(300);
+    check(await g3.evaluate(() => /Cardiology/.test(document.querySelector('[data-pick-list]')?.innerText ?? '')), 'and consultations to a specialty, in the reader’s language');
+    await g3.keyboard.press('Escape'); await wait(200);
     await g3.evaluate(() => document.querySelector('[role=group] button')?.click());
     await wait(300);
     check((await titles()).length === all, 'and back to everything');
@@ -862,19 +874,23 @@ try {
     await g3.evaluate(() => document.querySelector('[role=group]')?.scrollIntoView({ block: 'center' })); await wait(400);
     await shot('kinds-share-phone');
     {
-      // On a phone the types keep to two lines and say how many more there are, and the specialties, which grow with the archive, are one dropdown on the band, so the documents stay on the first screen.
+      // On a phone the types keep to two lines and say how many more there are, and nothing stands under them: what a type divides into is a list that covers the screen, so the documents stay on the first one.
       await pick('Consultations'); await wait(500);
       await g3.evaluate(() => scrollTo(0, 0));
-      const seen = await g3.evaluate(() => { const groups = [...document.querySelectorAll('[role=group]')]; const band = groups.find(g => g.querySelector('[role=combobox]')); return { first: Math.round(document.querySelector('a[href*="d="]')?.getBoundingClientRect().top ?? 9999), band: !!band, height: Math.round(band?.getBoundingClientRect().height ?? 0), words: band ? band.querySelectorAll('[data-choice]').length : -1, more: [...(groups[0]?.querySelectorAll('button') ?? [])].filter(b => /^\+\d+$/.test(b.innerText.trim())).length }; });
-      check(seen.first < 640 && seen.band && seen.words === 0 && seen.height < 110 && seen.more === 1, `on a phone the specialties are one dropdown and the first document is on the screen (its top at ${seen.first}; the band ${seen.height} high)`);
+      const seen = await g3.evaluate(() => { const groups = [...document.querySelectorAll('[role=group]')].filter(g => g.querySelector('[data-choice]')); return { first: Math.round(document.querySelector('a[href*="d="]')?.getBoundingClientRect().top ?? 9999), rows: groups.length, more: [...(groups[0]?.querySelectorAll('button') ?? [])].filter(b => /^\+\d+$/.test(b.innerText.trim())).length, arrow: /▾/.test([...(groups[0]?.querySelectorAll('button[aria-pressed=true]') ?? [])][0]?.innerText ?? '') }; });
+      check(seen.first < 600 && seen.rows === 1 && seen.more === 1 && seen.arrow, `on a phone there is one row of types and the first document is on the screen (its top at ${seen.first})`);
       await shot('kinds-share-phone-consultations');
       const docsBefore = (await titles()).length;
-      await g3.evaluate(() => { const c = document.querySelector('[role=group] [role=combobox]'); if (c?.getAttribute('aria-expanded') === 'false') c.click(); }); await wait(300);
+      await pick('Consultations'); await wait(400);
       await shot('kinds-share-phone-specialties');
-      const chose = await g3.evaluate(() => { const o = [...document.querySelectorAll('[role=group] [role=option]')].find(x => /^Urology/.test(x.innerText.trim())); o?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); return !!o; });
-      await wait(400);
+      const list = await g3.evaluate(() => { const l = document.querySelector('[data-pick-list]'); const r = l?.getBoundingClientRect(); return { covers: !!r && r.width >= innerWidth && r.height >= innerHeight, done: [...(l?.querySelectorAll(':scope > button') ?? [])].at(-1)?.innerText.trim() }; });
+      const chose = await inList('Urology'); await wait(300);
+      const ticked = await g3.evaluate(() => document.querySelector('[data-pick-list] [aria-selected=true]')?.innerText ?? '');
+      await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] > button')].at(-1)?.click()); await wait(400);
       const docsAfter = (await titles()).length;
-      check(chose && docsAfter > 0 && docsAfter < docsBefore, `and one chosen from it narrows the list (${docsBefore} to ${docsAfter})`);
+      const says = await g3.evaluate(() => document.querySelector('[role=group] button[aria-pressed=true]')?.innerText.replace(/\s+/g, ' ').trim() ?? '');
+      check(list.covers && list.done === 'Done' && chose && /Urology/.test(ticked) && docsAfter > 0 && docsAfter < docsBefore && /^Consultations: Urology/.test(says), `the specialties are a list that covers the screen, and one chosen from it narrows the documents and is said on the button (${docsBefore} to ${docsAfter}; ${says})`);
+      await shot('kinds-share-phone-chosen');
       await pick('Investigations'); await wait(300);
     }
     await g3.setViewport({ width: 1280, height: 900 });

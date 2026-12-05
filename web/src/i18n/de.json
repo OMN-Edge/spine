@@ -3241,5 +3241,7 @@
  "X-ray": "Röntgen",
  "CT": "CT",
  "MRI": "MRT",
- "Endoscopy": "Endoskopie"
+ "Endoscopy": "Endoskopie",
+ "device language": "Gerätesprache",
+ "documents’ language": "Sprache der Dokumente"
 }

@@ -205,6 +205,8 @@ function SharedContent({ shareId }: { shareId: string }) {
   const pending = docs.some(d => d.translation_pending);
   const translated = docs.some(d => d.translation && d.translation.status !== 'same' && d.translation.status !== 'off' && d.translation.status !== 'unavailable');
   const found = docs.filter(d => matchesSearch(d, query, original, t));
+  // The languages the shared documents were written in, marked in the language list.
+  const writtenIn = [...new Set(docs.map(d => d.language).filter((l): l is string => !!l))].sort().join(' ');
   const { types, subs, kind, shown } = narrow(found, chosen, t, aboutWords.specialty);
   const dated = docs.map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
   const written = about?.overview ?? null;
@@ -232,7 +234,7 @@ function SharedContent({ shareId }: { shareId: string }) {
             <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
             <p className="text-sm text-gray-500 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
           </div>
-          <div className="flex items-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
+          <div className="flex items-center gap-2"><LanguageSwitcher list="all" documents={writtenIn ? writtenIn.split(' ') : undefined} /><ThemeSwitcher /></div>
         </div>
 
         {!openId && view === 'documents' && <ShareOverview overview={shownOverview} translated={shownOverview !== (about?.overview ?? null)} createdAt={about?.created_at} expiresAt={about?.expires_at} count={docs.length} years={dated.length > 0 ? [dated[0]!, dated[dated.length - 1]!] : null} />}

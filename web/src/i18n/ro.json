@@ -3241,5 +3241,7 @@
  "X-ray": "Radiografie",
  "CT": "CT",
  "MRI": "RMN",
- "Endoscopy": "Endoscopie"
+ "Endoscopy": "Endoscopie",
+ "device language": "limba dispozitivului",
+ "documents’ language": "limba documentelor"
 }

@@ -306,5 +306,10 @@
  "X-ray": "Radiografía",
  "CT": "TC",
  "MRI": "Resonancia magnética",
- "Endoscopy": "Endoscopia"
+ "Endoscopy": "Endoscopia",
+ "device language": "idioma del dispositivo",
+ "documents’ language": "idioma de los documentos",
+ "Done": "Listo",
+ "Year": "Año",
+ "All years": "Todos los años"
 }

@@ -3241,5 +3241,7 @@
  "X-ray": "Radiographie",
  "CT": "Scanner",
  "MRI": "IRM",
- "Endoscopy": "Endoscopie"
+ "Endoscopy": "Endoscopie",
+ "device language": "langue de l’appareil",
+ "documents’ language": "langue des documents"
 }

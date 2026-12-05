@@ -27,6 +27,12 @@ describe('narrowing a list of documents', () => {
     expect(types.find(c => c.key === 'imaging')?.short).toBeUndefined();
   });
 
+  it('says which types divide before one is chosen, so their buttons can show that they open a list', () => {
+    const { types } = of('');
+    // Two kinds of investigation; the consultations are of one specialty, and a lab result divides into nothing.
+    expect(types.map(c => [c.key, !!c.divides])).toEqual([['consultation_note', false], ['lab_result', false], ['imaging', true]]);
+  });
+
   it('divides investigations by what they are', () => {
     expect(of('imaging').subs.map(c => [c.label, c.count])).toEqual([['ECG', 2], ['MRI', 1]]);
     expect(of('imaging', 'mri').shown).toEqual([DOCS[0]]);
