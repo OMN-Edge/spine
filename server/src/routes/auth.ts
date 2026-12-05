@@ -13,9 +13,7 @@ import { mailAfter, newSignInMail, signInFrom } from '../identity/index.js';
 import { checkSecondFactor, hasSecondFactor, secondFactorMethod } from '../identity/index.js';
 import { emailSecondFactorRequired } from '../identity/index.js';
 import { consentNeeded } from '../legal.js';
-import { emailCodeMatches, hashEmailCode, newEmailCode, signInCodeMail } from '../identity/index.js';
-import { getMailer } from '../mail/index.js';
-import { reasonOf } from '../failure.js';
+import { emailCodeMatches, mailSignInCode } from '../identity/index.js';
 
 /**
  * SECURITY.md P5: every unauthenticated endpoint is rate limited. Login carries
@@ -152,19 +150,14 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
         (req as CodeRequest).codeFor = user.id;
         await codesMailed(req, reply);
         if (reply.sent) return reply;
-        const code = newEmailCode();
-        try {
-          await getMailer().send(signInCodeMail(user, code));
-        } catch (err) {
-          req.log.error({ userId: user.id, err: reasonOf(err) }, 'could not send the sign-in code');
-          return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
-        }
+        const emailCode = await mailSignInCode(req, reply, user);
+        if (emailCode === null) return reply;
         session.pending = {
           userId: user.id,
           authVersion: user.auth_version,
           expiresAt: Date.now() + PENDING_LOGIN_MS,
           failures: 0,
-          emailCode: hashEmailCode(user.id, code),
+          emailCode,
         };
         req.log.info({ ip: req.ip, userId: user.id }, 'password accepted, code sent by email');
         return reply.send({ second_factor_required: true, method: 'email' });
@@ -263,14 +256,9 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
       const resends = (pending.resends ?? 0) + 1;
       if (resends > EMAIL_CODE_RESENDS) return reply.status(429).send({ error: 'too many codes for this sign-in, sign in again', code: 'too_many_codes' });
 
-      const code = newEmailCode();
-      try {
-        await getMailer().send(signInCodeMail(user, code));
-      } catch (err) {
-        req.log.error({ userId: user.id, err: reasonOf(err) }, 'could not send the sign-in code');
-        return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
-      }
-      session.pending = { ...pending, expiresAt: Date.now() + PENDING_LOGIN_MS, emailCode: hashEmailCode(user.id, code), resends };
+      const emailCode = await mailSignInCode(req, reply, user);
+      if (emailCode === null) return reply;
+      session.pending = { ...pending, expiresAt: Date.now() + PENDING_LOGIN_MS, emailCode, resends };
       req.log.info({ ip: req.ip, userId: user.id, resends }, 'another sign-in code sent by email');
       return reply.send({ ok: true });
     },

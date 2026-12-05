@@ -144,6 +144,17 @@ describe('a code by mail as the second step (SPINE_EMAIL_2FA=required)', () => {
     expect((await post('/api/auth/login/second-factor', { code: '123456' }, cookie)).statusCode).toBe(401);
   });
 
+  it('says so when another code cannot be sent, and the one mailed before still opens it', async () => {
+    const { cookie } = await passwordStep();
+    const first = codeIn(sent[sent.length - 1]);
+    failMail = true;
+    const again = await post('/api/auth/login/resend-code', {}, cookie);
+    failMail = false;
+    expect(again.statusCode).toBe(503);
+    expect(again.json()).toMatchObject({ code: 'code_not_sent' });
+    expect((await post('/api/auth/login/second-factor', { code: first }, cookie)).statusCode).toBe(200);
+  });
+
   it('is replaced by the authenticator once one is enrolled: that is asked for, and no code is mailed', async () => {
     vi.stubEnv('SPINE_EMAIL_2FA', 'off');
     const enrolled = await loginAs(app);
@@ -213,6 +224,11 @@ describe('chosen by the owner', () => {
     expect((await get('/api/auth/me', cookie)).json()).toMatchObject({ second_factor: null, email_second_factor_required: false });
     expect((await put('/api/auth/email-2fa/start', cookie, { password: 'wrong' })).statusCode).toBe(401);
     expect(sent).toHaveLength(0);
+    failMail = true;
+    const unsent = await put('/api/auth/email-2fa/start', cookie, { password: TEST_PASSWORD });
+    failMail = false;
+    expect(unsent.statusCode).toBe(503);
+    expect(unsent.json()).toMatchObject({ code: 'code_not_sent' });
 
     await turnOn(cookie);
     expect((await get('/api/auth/email-2fa', cookie)).json()).toMatchObject({ enabled: true });

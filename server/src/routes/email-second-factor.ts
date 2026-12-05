@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
-import { emailCodeMatches, emailSecondFactorRequired, hashEmailCode, newEmailCode, signInCodeMail } from '../identity/index.js';
+import { emailCodeMatches, emailSecondFactorRequired, mailSignInCode } from '../identity/index.js';
 import { getMailer } from '../mail/index.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
@@ -9,7 +9,6 @@ import { hasSecondFactor, passwordIsRight } from '../identity/index.js';
 import { endOtherSessions } from '../identity/index.js';
 import { type SessionData } from '../identity/index.js';
 import { PENDING_LOGIN_MS, SECOND_FACTOR_ATTEMPTS } from './auth.js';
-import { reasonOf } from '../failure.js';
 
 /**
  * A code sent to the address as the account's second step, chosen by its owner (SECURITY.md S-20; `SPINE_EMAIL_2FA=required` makes it the floor for
@@ -46,14 +45,9 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     if (await hasSecondFactor(user.id)) return reply.status(409).send({ error: 'an authenticator app is on and is asked for instead; turn it off first', code: 'authenticator_on' });
     if (!getMailer().enabled) return reply.status(409).send({ error: 'this service sends no email', code: 'no_mailer' });
 
-    const code = newEmailCode();
-    try {
-      await getMailer().send(signInCodeMail(user, code));
-    } catch (err) {
-      req.log.error({ userId: user.id, err: reasonOf(err) }, 'could not send the code');
-      return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
-    }
-    (req.session as SessionData).emailEnrol = { hash: hashEmailCode(user.id, code), expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
+    const hash = await mailSignInCode(req, reply, user);
+    if (hash === null) return reply;
+    (req.session as SessionData).emailEnrol = { hash, expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
     return reply.send({ ok: true });
   });
 

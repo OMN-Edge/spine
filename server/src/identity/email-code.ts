@@ -2,6 +2,9 @@ import { randomInt, timingSafeEqual } from 'node:crypto';
 import { composeMail } from '../mail/layout.js';
 import { recipientLanguage, tm, type Recipient } from '../mail/i18n.js';
 import type { MailMessage } from '../mail/types.js';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { getMailer } from '../mail/index.js';
+import { reasonOf } from '../failure.js';
 import { serverMac } from '../config.js';
 
 /**
@@ -25,6 +28,22 @@ export function emailCodeMatches(userId: string, typed: string, hash: string): b
   const want = Buffer.from(hash, 'hex');
   const got = keyed(userId, digits);
   return want.length === got.length && timingSafeEqual(want, got);
+}
+
+/**
+ * Mails a new sign-in code to the account and answers the hash to keep for it; or, when the mail cannot go, answers 503 itself and returns null,
+ * since without the code there is no way in. Sent before the answer: the sign-in, a resend and turning the code on all wait on it.
+ */
+export async function mailSignInCode(req: FastifyRequest, reply: FastifyReply, user: Exclude<Recipient, string> & { id: string }): Promise<string | null> {
+  const code = newEmailCode();
+  try {
+    await getMailer().send(signInCodeMail(user, code));
+  } catch (err) {
+    req.log.error({ userId: user.id, err: reasonOf(err) }, 'could not send the sign-in code');
+    await reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
+    return null;
+  }
+  return hashEmailCode(user.id, code);
 }
 
 export function signInCodeMail(to: Recipient, code: string): MailMessage {
