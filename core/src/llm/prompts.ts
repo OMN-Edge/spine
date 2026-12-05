@@ -2,6 +2,7 @@ import { STARTER_TAGS } from '../tags.js';
 import { DOC_TYPES } from './types.js';
 import { guidesForPrompt } from './doc-types.js';
 import { LANGUAGE_NAMES, type SupportedLanguage } from '../languages.js';
+import { SPECIALTY_NAMES } from '../specialties.js';
 
 /**
  * Prompts live above the adapters: they are provider-agnostic, and keeping them
@@ -10,6 +11,14 @@ import { LANGUAGE_NAMES, type SupportedLanguage } from '../languages.js';
  * Nothing is shortened to save money or to send less. The one cap is the context window
  * (`contextChars`), so that a request is never refused for being too long.
  */
+
+/**
+ * What a consultation is filed under, apart from what its doctor's stamp says: the stamp and a doctor's specialty are kept as printed, and the consultation's own `specialty`
+ * field is a name of Spine's list, in English whatever the paper's language, so a list narrowed by specialty has one line for each however papers write it. The model chooses
+ * (a stamp can write a specialty any way, in any language); the list bounds what it can say. What is on no list is still given, as printed.
+ */
+const consultationSpecialtyRule = (): string =>
+  `- A consultation_note's "specialty" field is the medical specialty the visit was in, and it is not copied: its value is one of the names below, written exactly as here, whatever language or short form the document uses, judged from the department, the service, or the consulting doctor's title or stamp ("medic specialist cardiolog" and "Kardiologe" are "Cardiology", "ORL" and "HNO" are "Otolaryngology", "M.G." is "General medicine", "medic de familie" and "M.F." are "Family medicine"); its source_snippet is the words the document prints for it. The names: ${SPECIALTY_NAMES.join('; ')}. A grade or title ("medic primar", "medic specialist", "Facharzt für", "consultant") is not part of a specialty. Where a title joins a general specialty and a narrower one ("Innere Medizin und Kardiologie"), give the narrower. Only when the specialty printed is none of these, give it as printed, without the grade; when the document prints none, leave the field out. This is for the field alone: a doctor's own specialty in "doctors" stays as the document prints it`;
 
 /** Keeps `text` within `max` characters, from the end when the end is what matters. */
 const fit = (text: string, max: number, keep: 'start' | 'end') =>
@@ -384,6 +393,7 @@ Rules:
 - Numeric results go in measurements, not fields. The same test must get the same canonical name on every document (hemoglobin, glucose, creatinine, ldl cholesterol, blood pressure systolic, ...)
 - Fields that belong together (the drug, dose and frequency of one prescription line; one vaccine's name, lot and site) share a number in "group", a different number for each item; a field on its own has group null
 - A doctor is a person named on the document. A role printed with no name ("medic de familie", "medic curant", "medicul specialist") is not a doctor: leave it out of doctors (a referral by it can be a field). Never make a name from the words of a role, and never give a specialty the document does not print
+${consultationSpecialtyRule()}
 - Include only people acting in a clinical role in doctors, never the patient. A header that says who recommended the visit or sent the sample ("Recomandat de", "Trimis de", "Trimitor") names the referrer; the one who saw the patient ("Consultat de") or signed is the author
 - measurements are results of a test or a measurement taken of the person. A medicine's strength or dose, a quantity of boxes or a price (on a prescription, a receipt or a list of medicines: "Levotiroxină 50 µg", "Vitamina D3 2000 UI") is never a measurement; it goes in fields
 - measurements holds every numeric result the text prints, whatever the doc_type and however many there are. A table of results is read row by row, each row one measurement, on every page that has one: never a selection, a few examples or only the abnormal ones

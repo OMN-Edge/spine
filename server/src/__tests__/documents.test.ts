@@ -1,3 +1,4 @@
+import { cardOf } from 'spine-core/similarity/card.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { seedDocument, seedPage, seedSourceFile, seedShareLink, OWNER_ID } from './helpers/seed.js';
@@ -45,6 +46,17 @@ describe('GET /api/documents', () => {
     const listed = async (id: string) => ((await app.inject({ method: 'GET', url: '/api/documents?limit=200', headers: { cookie } })).json() as any[]).find(d => d.id === id);
     expect(await listed(scan.id)).toMatchObject({ modality: 'RMN', specialty: null });
     expect(await listed(visit.id)).toMatchObject({ modality: null, specialty: 'neurologie' });
+    // What the consultation is filed under is its own field, apart from its doctor's stamp, which stays as printed; an investigation has none.
+    expect(await listed(visit.id)).toMatchObject({ filed_under: null });
+    await store.fields.create(OWNER_ID, { ...field, documentId: visit.id, label: 'specialty', id: uuidv4(), pageId: visit.pageId!, value: 'Neurology' });
+    await store.fields.create(OWNER_ID, { ...field, label: 'specialty', id: uuidv4(), pageId: scan.pageId!, value: 'Radiology' });
+    expect(await listed(visit.id)).toMatchObject({ filed_under: 'Neurology', specialty: 'neurologie' });
+    expect(await listed(scan.id)).toMatchObject({ filed_under: null });
+    // What it is filed under is not what it is about: it stays off the card documents are compared by (with it, a real model linked two visits to one specialty as one story).
+    await store.fields.create(OWNER_ID, { ...field, documentId: visit.id, label: 'diagnosis', id: uuidv4(), pageId: visit.pageId!, value: 'migrenă fără aură' });
+    const card = await cardOf(store, OWNER_ID, (await store.documents.findFor(OWNER_ID, visit.id))!);
+    expect(card).toContain('diagnosis: migrenă fără aură');
+    expect(card).not.toContain('Neurology');
   });
 
   it('filters by reviewed=false', async () => {

@@ -44,8 +44,10 @@ export interface Document {
   language: string | null;
   /** An investigation's: what it was done with, as the paper says it. */
   modality?: string | null;
-  /** A consultation's: the specialty of the doctor who wrote it. */
+  /** A consultation's: the specialty of the doctor who wrote it, as their stamp prints it. */
   specialty?: string | null;
+  /** A consultation's: the specialty it is filed under (its own field, a name of the list where the reading placed it). */
+  filed_under?: string | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];

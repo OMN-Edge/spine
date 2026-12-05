@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
 import { useReadingOnly } from '../profiles';
+import { listedField } from '../document-kinds';
 import type { ReaderLanguage } from 'spine-core/languages';
 import { useOnDataChanged } from '../dataChanged';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -431,7 +432,7 @@ export default function DocumentPage() {
     const said = shown?.fields[field.id];
     const name = said?.label ?? fieldName(field.label, t);
     // A date the reading wrote as 2025-09-16 is shown as the screen writes dates; the stored value and the form keep it as it is.
-    const read = said?.value ?? field.value;
+    const read = listedField(field, t) ?? said?.value ?? field.value;
     const value = /^\d{4}-\d{2}-\d{2}$/.test(read.trim()) ? format.date(read.trim()) : read;
     if (isSection(value)) {
       const lines = valueLines(field.label, value);

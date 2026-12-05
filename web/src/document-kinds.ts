@@ -1,6 +1,8 @@
 import { cleanSpecialty } from 'spine-core/doctors';
+import { specialtyKey } from 'spine-core/specialties';
 import { INVESTIGATIONS, investigationsOf, type Investigation } from 'spine-core/investigations';
 import { msg } from './i18n';
+import { SPECIALTY_NAMES } from './specialty-names';
 
 /**
  * What a list of documents is narrowed to: each type chosen, with what is chosen within it (what an investigation is, the specialty a consultation was in); none within a type is all of
@@ -11,7 +13,7 @@ export type Kind = Record<string, string[]>;
 export const NO_SPECIALTY = '-';
 /** `short` is the name a phone has room for, where the full one is long. */
 export interface Choice { key: string; label: string; count: number; short?: string; /** Its documents are of more than one kind, so its button opens a list of them. */ divides?: boolean }
-export interface Kinded { doc_type: string | null; title: string | null; modality?: string | null; specialty?: string | null }
+export interface Kinded { doc_type: string | null; title: string | null; modality?: string | null; specialty?: string | null; filed_under?: string | null }
 
 /** Each type by its plural, in the order a reader looks for them. */
 const SHORT: Record<string, string> = { lab_result: msg('Lab') };
@@ -24,9 +26,25 @@ const INVESTIGATION_NAMES: Record<Investigation, string> = {
 };
 const fold = (text: string): string => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
-/** The specialties are told apart as they are shown, so "Cardiologie" on one paper and "cardiology" on another are one choice. */
+/**
+ * What a consultation is filed under: the specialty of Spine's list the reading placed it in (its own field), else the one its doctor's stamp is a wording of, else the words
+ * themselves as they are shown. The stamp is not changed by this: it is what the doctor's line says, and this is only what a list is narrowed by.
+ */
+const filedUnder = (doc: Kinded): string | null => specialtyKey(doc.filed_under) ?? specialtyKey(doc.specialty);
+const writtenAs = (doc: Kinded): string | null => doc.filed_under?.trim() || doc.specialty?.trim() || null;
 const subsOf = (doc: Kinded, specialtyOf: (s: string) => string): string[] =>
-  doc.doc_type === 'imaging' ? investigationsOf(doc) : doc.doc_type === 'consultation_note' ? [doc.specialty ? fold(specialtyOf(doc.specialty)) : NO_SPECIALTY] : [];
+  doc.doc_type === 'imaging' ? investigationsOf(doc)
+    : doc.doc_type === 'consultation_note' ? [filedUnder(doc) ?? (writtenAs(doc) ? fold(specialtyOf(writtenAs(doc)!)) : NO_SPECIALTY)]
+    : [];
+
+/**
+ * A consultation's `specialty` field as a page shows it: the interface's own name for it where the reading placed it on the list (it is kept in English, and is no
+ * translation's to make); null for any other field or value, which is shown as it is.
+ */
+export const listedField = (field: { label: string; value: string }, t: (s: string) => string): string | null => {
+  const key = field.label === 'specialty' ? specialtyKey(field.value) : null;
+  return key && SPECIALTY_NAMES[key] ? t(SPECIALTY_NAMES[key]) : null;
+};
 
 /** A type that does not divide, pressed: chosen, or no longer. */
 export function toggleType(kind: Kind, type: string): Kind {
@@ -59,7 +77,7 @@ export function narrow<D extends Kinded>(docs: D[], chosen: Kind, t: (s: string)
     const counts = new Map<string, number>();
     for (const d of docs) if (d.doc_type === type) for (const key of subsOf(d, specialtyOf)) {
       counts.set(key, (counts.get(key) ?? 0) + 1);
-      if (!names.has(key)) names.set(key, type === 'imaging' ? t(INVESTIGATION_NAMES[key as Investigation]) : key === NO_SPECIALTY ? t(msg('No specialty')) : specialtyOf(d.specialty!));
+      if (!names.has(key)) names.set(key, type === 'imaging' ? t(INVESTIGATION_NAMES[key as Investigation]) : key === NO_SPECIALTY ? t(msg('No specialty')) : SPECIALTY_NAMES[key] ? t(SPECIALTY_NAMES[key]) : specialtyOf(writtenAs(d)!));
     }
     // Investigations in their own order; specialties by name, with the consultations that have none last.
     const order = (key: string) => (type === 'imaging' ? INVESTIGATIONS.indexOf(key as Investigation) : key === NO_SPECIALTY ? 1 : 0);

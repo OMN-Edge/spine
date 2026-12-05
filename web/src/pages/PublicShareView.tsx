@@ -10,7 +10,7 @@ import { MeasurementsList } from '../components/MeasurementsPanel';
 import SpineLog from '../components/SpineLog';
 import SharedChat from '../components/SharedChat';
 import KindFilter from '../components/KindFilter';
-import { narrow, type Kind } from '../document-kinds';
+import { listedField, narrow, type Kind } from '../document-kinds';
 import SharedConnections from '../components/SharedConnections';
 import { useI18n } from '../i18n';
 import { useSharedTerms } from '../useListTitles';
@@ -415,8 +415,8 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
     const place = placeOf(f);
     return (
       <FieldRow
-        key={f.id} label={useIt?.fields[f.id]?.label ?? fieldName(f.label, t)} stored={f.label} value={useIt?.fields[f.id]?.value ?? f.value}
-        original={useIt && useIt.fields[f.id] && useIt.fields[f.id].value !== f.value ? f.value : null}
+        key={f.id} label={useIt?.fields[f.id]?.label ?? fieldName(f.label, t)} stored={f.label} value={listedField(f, t) ?? useIt?.fields[f.id]?.value ?? f.value}
+        original={!listedField(f, t) && useIt && useIt.fields[f.id] && useIt.fields[f.id].value !== f.value ? f.value : null}
         critical={!!useIt && isCriticalField(f.label)}
         onSelect={place ? () => choose(place) : undefined} selected={selected?.id === f.id}
       />

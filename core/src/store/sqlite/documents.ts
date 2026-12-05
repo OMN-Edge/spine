@@ -32,10 +32,12 @@ const COLUMNS =
   // Values to check: read with low confidence, in a document the owner has not reviewed, and not edited by them (FR-EXT-04).
   `CASE WHEN d.reviewed = 1 THEN 0 ELSE (SELECT COUNT(*) FROM extracted_fields f WHERE f.document_id = d.id AND f.user_id = d.user_id AND f.owner_edited = 0 AND f.confidence < ${LOW_CONFIDENCE}) + ` +
   `(SELECT COUNT(*) FROM measurements m WHERE m.document_id = d.id AND m.user_id = d.user_id AND m.owner_edited = 0 AND m.confidence < ${LOW_CONFIDENCE}) END AS to_check, ` +
-  // What a list is narrowed by within a type: what an investigation was done with, and the specialty of the doctor who wrote a consultation.
+  // What a list is narrowed by within a type: what an investigation was done with, and the specialty of the doctor who wrote a consultation (as their stamp prints it).
   `CASE WHEN d.doc_type = 'imaging' THEN (SELECT GROUP_CONCAT(f.value, ', ') FROM extracted_fields f WHERE f.document_id = d.id AND f.user_id = d.user_id AND f.label = 'modality' AND ${onShownPage('f')}) END AS modality, ` +
   `CASE WHEN d.doc_type = 'consultation_note' THEN (SELECT dr.specialty FROM document_doctors dd JOIN doctors dr ON dr.id = dd.doctor_id AND dr.user_id = dd.user_id ` +
-  `WHERE dd.document_id = d.id AND dd.user_id = d.user_id AND dd.role = 'author' AND dr.specialty <> '' ORDER BY dr.name LIMIT 1) END AS specialty`;
+  `WHERE dd.document_id = d.id AND dd.user_id = d.user_id AND dd.role = 'author' AND dr.specialty <> '' ORDER BY dr.name LIMIT 1) END AS specialty, ` +
+  // What the consultation itself is filed under (its `specialty` field, a name of the list where the reading placed it), apart from what its doctor's stamp says.
+  `CASE WHEN d.doc_type = 'consultation_note' THEN (SELECT f.value FROM extracted_fields f WHERE f.document_id = d.id AND f.user_id = d.user_id AND f.label = 'specialty' AND f.value <> '' AND ${onShownPage('f')} LIMIT 1) END AS filed_under`;
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function documentRepository(db: Database): DocumentRepository {

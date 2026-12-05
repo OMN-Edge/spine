@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { narrow, NO_SPECIALTY, toggleSub, toggleType, type Kind, type Kinded } from './document-kinds';
+import roWords from './i18n/ro.json';
+import { SPECIALTIES } from 'spine-core/specialties';
+import { SPECIALTY_NAMES } from './specialty-names';
+import { listedField, narrow, NO_SPECIALTY, toggleSub, toggleType, type Kind, type Kinded } from './document-kinds';
 
 const doc = (doc_type: string, more: Partial<Kinded> = {}): Kinded => ({ doc_type, title: null, ...more });
 const DOCS = [
@@ -8,6 +11,9 @@ const DOCS = [
   doc('lab_result'),
 ];
 const t = (s: string) => s;
+const RO: Record<string, string> = roWords;
+/** The Romanian screen's words. */
+const ro = (s: string) => RO[s] ?? s;
 /** As the screen's language shows them: the two ways the papers say it are one specialty. */
 const specialty = (s: string) => (/^cardiolog/i.test(s) ? 'Cardiologie' : s);
 const of = (kind: Kind = {}, docs = DOCS) => narrow(docs, kind, t, specialty);
@@ -36,8 +42,30 @@ describe('narrowing a list of documents', () => {
 
   it('divides consultations by specialty, one however the papers write it', () => {
     const docs = [...DOCS, doc('consultation_note', { specialty: 'neurologie' }), doc('consultation_note', { specialty: 'medic primar neurologie' })];
-    expect(said(of({}, docs).subs.consultation_note)).toEqual([['Cardiologie', 2], ['Neurologie', 2], ['No specialty', 1]]);
-    expect(of({ consultation_note: ['cardiologie'] }, docs).shown).toHaveLength(2);
+    expect(said(of({}, docs).subs.consultation_note)).toEqual([['Cardiology', 2], ['Neurology', 2], ['No specialty', 1]]);
+    expect(of({ consultation_note: ['cardiology'] }, docs).shown).toHaveLength(2);
+  });
+
+  // The owner found the specialties "too dynamic", a line for every way a stamp writes one, and wanted the stamp kept as printed with what a consultation
+  // is filed under apart from it (2026-12-05).
+  it('files a consultation under the specialty the reading placed it in, whatever its doctor\'s stamp says, and names the line from the list', () => {
+    const docs = [
+      doc('consultation_note', { filed_under: 'Cardiology', specialty: 'Medic primar boli interne' }),
+      doc('consultation_note', { filed_under: 'Cardiology' }),
+      doc('consultation_note', { specialty: 'medic specialist cardiolog' }), // read before the list: placed by its stamp's wording
+      doc('consultation_note', { specialty: 'O.R.L.' }),
+      doc('consultation_note', { filed_under: 'homeopatie' }), // on no list: as written
+      doc('lab_result'),
+    ];
+    const lines = narrow(docs, {}, ro, specialty).subs.consultation_note;
+    expect(lines.map(c => [c.key, c.label, c.count])).toEqual([['cardiology', 'Cardiologie', 3], ['homeopatie', 'Homeopatie', 1], ['otorhinolaryngology', 'Otorinolaringologie', 1]]);
+    expect(narrow(docs, { consultation_note: ['cardiology'] }, ro, specialty).shown).toHaveLength(3);
+  });
+
+  it('shows a consultation\'s specialty field by the list\'s name in the page\'s language, and leaves every other field and value alone', () => {
+    expect(listedField({ label: 'specialty', value: 'Cardiology' }, ro)).toBe('Cardiologie');
+    expect(listedField({ label: 'specialty', value: 'homeopatie' }, ro)).toBeNull();
+    expect(listedField({ label: 'diagnosis', value: 'Cardiology' }, ro)).toBeNull();
   });
 
   // The owner saw "All 5" above lines that added up to 4 (2026-12-05): the consultation no specialty was read from was in no line.
@@ -58,7 +86,7 @@ describe('narrowing a list of documents', () => {
     expect(of({ imaging: [], lab_result: [] }).shown).toHaveLength(4);
     expect(of({ imaging: ['mri'] }).shown).toEqual([DOCS[0]]);
     // The cardiology consultations with the MRI: neither the ECGs nor the consultation without a specialty.
-    expect(of({ imaging: ['mri'], consultation_note: ['cardiologie'] }).shown).toEqual([DOCS[0], DOCS[3], DOCS[4]]);
+    expect(of({ imaging: ['mri'], consultation_note: ['cardiology'] }).shown).toEqual([DOCS[0], DOCS[3], DOCS[4]]);
     expect(of({ imaging: ['mri', 'ecg'] }).kind, 'every kind of a type is the type whole').toEqual({ imaging: [] });
   });
 
@@ -93,5 +121,11 @@ describe('pressing a choice', () => {
     expect(toggleSub({ imaging: ['mri'] }, 'imaging', '', all)).toEqual({ imaging: [] });
     expect(toggleSub({ imaging: [] }, 'imaging', '', all)).toEqual({});
     expect(toggleSub({ imaging: [] }, 'imaging', 'mri', all)).toEqual({ imaging: ['mri'] });
+  });
+});
+
+describe('what the screens call the specialties', () => {
+  it('has a name for every specialty of the list and no other, the list\'s own English', () => {
+    expect(SPECIALTY_NAMES).toEqual(Object.fromEntries(SPECIALTIES.map(s => [s.key, s.en])));
   });
 });

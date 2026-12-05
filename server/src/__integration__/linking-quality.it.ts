@@ -1,3 +1,4 @@
+import { specialtyKey } from 'spine-core/specialties.js';
 import { expect, it } from 'vitest';
 import { describePipeline, describeTarget } from './support/live.js';
 import { OWNER_ID, startWorld, until } from './support/world.js';
@@ -106,7 +107,7 @@ describePipeline(`links and episodes on the clinic archive (${describeTarget()})
       if (got.doc_date === want.date) tally.date++; else misses.push(`${specId}: date ${got.doc_date} (wanted ${want.date})`);
       if (got.doc_type && want.types.includes(got.doc_type)) tally.type++; else misses.push(`${specId}: type ${got.doc_type} (wanted ${want.types.join(' or ')})`);
       if (want.investigation && String(investigationsOf(got)) !== want.investigation) kinds.push(`${specId}: ${investigationsOf(got)} from “${got.modality}”, “${got.title}” (wanted ${want.investigation})`);
-      if (got.doc_type === 'consultation_note') { if (got.specialty) specialties.add(got.specialty); else kinds.push(`${specId}: no specialty`); }
+      if (got.doc_type === 'consultation_note') { if (got.filed_under ?? got.specialty) specialties.add(got.filed_under ?? got.specialty!); else kinds.push(`${specId}: no specialty`); }
       if (want.providerWords.every(wd => fold(got.provider).includes(wd))) tally.provider++; else misses.push(`${specId}: provider "${got.provider}" (wanted ${want.providerWords.join(' ')})`);
       if (want.doctorSurname) {
         tally.doctors++;
@@ -205,6 +206,10 @@ describePipeline(`links and episodes on the clinic archive (${describeTarget()})
     expect(tally.flags / Math.max(1, tally.values), 'values flagged as printed').toBeGreaterThanOrEqual(0.9);
     expect(docOf.size, 'every document should be in the archive').toBeGreaterThanOrEqual(uploads.size);
     say(`specialties of the consultations: ${[...specialties].sort().join(' · ')}`);
+    // A consultation is filed under a name of Spine's list (its own field; its doctor's wording where it has none), so a list is not narrowed by a word for every way a stamp writes one (the owner, 2026-12-05).
+    const offList = [...specialties].filter(name => !specialtyKey(name));
+    say(`specialties not on the list: ${offList.join(' · ') || 'none'}`);
+    expect(offList, 'every specialty of the sample clinic is on the list').toEqual([]);
     expect(kinds, 'investigations and consultations a list can be narrowed to').toEqual([]);
     expect(violations, 'documents that only share a day, a clinic or a lab').toEqual([]);
     expect(falseLinks, 'links between different stories that are not follow-ups').toEqual([]);

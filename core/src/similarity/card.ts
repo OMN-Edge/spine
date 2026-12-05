@@ -39,6 +39,8 @@ export async function cardOf(store: Store, userId: string, doc: Document): Promi
   const rank = (label: string) => { const i = ABOUT.indexOf(label); return i === -1 ? ABOUT.length : i; };
   const seen = new Set<string>();
   for (const f of [...fields].sort((a, b) => rank(a.label) - rank(b.label))) {
+    // What a consultation is filed under is not what it is about: two visits to one specialty are not one story for it, and the doctors' line says it already.
+    if (f.label === 'specialty') continue;
     const line = `${words(f.label)}: ${clip(f.value.replace(/\s+/g, ' ').trim(), MAX_VALUE)}`;
     if (f.value.trim() && !seen.has(line)) { seen.add(line); lines.push(line); }
   }
