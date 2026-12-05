@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
@@ -32,10 +32,15 @@ export interface FamilyRouteOptions { perSource?: number; instanceWide?: number 
 export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOptions = {}) {
   const store = () => getAccountsStore();
   const off = () => !loadBillingConfig().enabled;
-  // With no plans there is no family to manage: every route answers so before anything else (signing in, limits). The account page's own
-  // question is the one exception, which is told plans are off.
-  app.addHook('onRequest', async (req, reply) => {
-    if (off() && !(req.method === 'GET' && req.routeOptions.url === '/api/family')) return reply.status(404).send({ error: 'this instance has no plans' });
+  // With no plans there is no family to manage: every route answers so, last of its checks, so that a request with no session is still refused
+  // as one (P1, isolation.test.ts) and counts against the limits as before. The account page's own question is the one exception, which is told
+  // plans are off.
+  const plansOn = async (_req: FastifyRequest, reply: FastifyReply) => {
+    if (off()) return reply.status(404).send({ error: 'this instance has no plans' });
+  };
+  app.addHook('onRoute', route => {
+    if (route.method === 'GET' && route.url === '/api/family') return;
+    route.preHandler = [...([] as preHandlerHookHandler[]).concat(route.preHandler ?? []), plansOn as preHandlerHookHandler];
   });
   const limits = [
     app.rateLimit({ max: opts.perSource ?? 10, timeWindow: '10 minutes' }),
