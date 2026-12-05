@@ -46,7 +46,7 @@ import { loadConfig, loadRegistrationMode, sessionLimits, vaultLimits, type Conf
 import { useLogger } from 'spine-core/logger.js';
 import { useAccountsStore } from './store.js';
 import { useSessionAuth } from './identity/index.js';
-import { asHttp } from './http-host.js';
+import { answerErrors, asHttp, rateLimitAnswer } from './http-host.js';
 import { contactWarning } from './legal.js';
 import { reasonOf } from './failure.js';
 
@@ -120,6 +120,8 @@ if (serverHeadersOn()) serverHeaders(app);
 else if (process.env.SPINE_TRUSTED_HOPS) app.log.warn('SPINE_TRUSTED_HOPS is set (the platform is the proxy) and SPINE_SERVER_HEADERS is not on: nothing sets the security headers');
 // A copy of the site at another address (a service's own run.app name, a www. name) is not indexed beside it (seo.ts).
 copyOfTheSite(app);
+// What a request that threw answers, the same for every route (http-host.ts): set before any is registered.
+answerErrors(app);
 // A request that changes something must come from the app's own origin (SECURITY.md S-50).
 app.addHook('onRequest', sameOriginOnly);
 await app.register(fastifyCookie);
@@ -137,6 +139,7 @@ await app.register(fastifySession, {
 
 await app.register(fastifyRateLimit, {
   global: false, // only apply where we explicitly enable it
+  errorResponseBuilder: rateLimitAnswer,
   // With more than one instance the count is in the database, so it is one count (limits.ts); otherwise the plugin's own, in the process.
   ...(limitsWhere() === 'store' ? { store: SharedRateLimitStore as never } : {}),
 });

@@ -52,6 +52,28 @@ export function asHttp(app: FastifyInstance): HttpApp {
   };
 }
 
+/**
+ * What a request that threw answers, in the one shape every route answers a refusal in: `{ error, code }`. A failure of the server's (5xx) is
+ * logged with what it said and answers `internal error`, never its own text, which can name a table, a file or a provider's answer. A
+ * refusal (4xx: a body that is not JSON, one too large, a plan's limit) says what it was, which is meant for the caller. Set on the root before
+ * any route is registered, so every plugin's routes have it.
+ */
+export function answerErrors(app: FastifyInstance): void {
+  app.setErrorHandler((err: { statusCode?: number; message?: string; code?: string }, req, reply) => {
+    const status = typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    if (status >= 500) {
+      req.log.error({ err }, 'a request failed');
+      return reply.status(status).send({ error: 'internal error' });
+    }
+    req.log.info({ status, code: err.code, reason: err.message }, 'a request was refused');
+    return reply.status(status).send({ error: err.message || 'request refused', ...(err.code ? { code: err.code } : {}) });
+  });
+}
+
+/** What `@fastify/rate-limit` throws when a route's limit is passed (the error handler above sends it): `{ error }`, as the per-key limiters answer (`rate-limit.ts`). */
+export const rateLimitAnswer = (_req: FastifyRequest, context: { statusCode: number }): Error & { statusCode: number } =>
+  Object.assign(new Error('too many requests, try again later'), { statusCode: context.statusCode });
+
 /** Core's routes, as a Fastify plugin: for the tests that run them on Fastify (the server itself registers none). */
 export const asPlugin = <O = undefined>(routes: (app: HttpApp, options: O) => Promise<void>): FastifyPluginAsync<O extends undefined ? Record<never, never> : O & object> =>
   async (app, options) => routes(asHttp(app), options as O);

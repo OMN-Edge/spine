@@ -12,7 +12,7 @@ import type { VaultRouteOptions } from '../../routes/vault.js';
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
 import { useSessionAuth } from '../../identity/index.js';
 import { sessionPersistence } from '../../session-store.js';
-import { asHttp, asPlugin } from '../../http-host.js';
+import { answerErrors, asHttp, asPlugin, rateLimitAnswer } from '../../http-host.js';
 import { useShareHost, type ShareHost } from 'spine-core/share-host.js';
 import { TRUSTED_PROXIES } from '../../trust-proxy.js';
 import { OWNER_EMAIL, TEST_PASSWORD, createTestUser } from './seed.js';
@@ -103,6 +103,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
     }
   });
   routesOf.set(app, routes);
+  answerErrors(app);
   app.addHook('onRequest', sameOriginOnly);
   await app.register(fastifyCookie);
   await app.register(fastifySession, {
@@ -112,7 +113,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   });
   await app.register(fastifyMultipart, { limits: { fileSize: 10 * 1024 * 1024 } });
   // Matches production: registered globally off, applied per route.
-  await app.register(fastifyRateLimit, { global: false });
+  await app.register(fastifyRateLimit, { global: false, errorResponseBuilder: rateLimitAnswer });
 
   // `npm run test:accounts` registers what the server does (index.ts) and no route of a record, on a database without their tables.
   const records = holdsRecordsInThisRun();
