@@ -63,7 +63,8 @@ const RECORDED = (n: number) =>
   'Do not say it is done. Say in a sentence or two what you proposed, and that they need to confirm it.';
 const UNKNOWN = (label: string) => `There is no document ${label} in this conversation. Search first, then use the labels it returns.`;
 
-export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState) {
+/** What every group of tools shares: the run's state, its steps, recording a proposal, and documents from their labels. */
+function toolKit(stateOf: (runtime: ToolRuntime) => ActionState) {
   const step = (s: ActionState, x: ChatStep) => s.progress?.step?.(x);
 
   /** Records a proposal if there is room; the text for the model either way. */
@@ -94,25 +95,33 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     return { docs: found.filter(d => allowed.has(d.id)), unknown: [...unknown, ...found.filter(d => !allowed.has(d.id)).map(d => s.registry.label(d))] };
   };
 
-  // --- reading what the proposals need -------------------------------------------------------------------------------
+  return { stateOf, step, record, resolve };
+}
+type ToolKit = ReturnType<typeof toolKit>;
 
-  const getFields = tool(async ({ label }, runtime: ToolRuntime) => {
+/** Share links: listing and reading them, and proposing one, a change to one, or its end. */
+function shareTools({ stateOf, step, record, resolve }: ToolKit) {
+  const getShareLink = tool(async ({ link }, runtime: ToolRuntime) => {
     const s = stateOf(runtime);
-    const doc = s.registry.get(label);
-    if (!doc) return UNKNOWN(label);
-    s.looked.push(`read the fields of ${s.registry.label(doc)}`);
-    step(s, { kind: 'fields', detail: named(doc) });
-    const fields = (await getStore().fields.listShown(s.userId, doc.id)).slice(0, 80);
-    if (fields.length === 0) return 'That document has no extracted fields.';
-    return s.budget.take(fields.map(f => {
-      const ref = [...s.registry.fieldRefs.entries()].find(([, v]) => v.id === f.id)?.[0] ?? `F${s.registry.fieldRefs.size + 1}`;
-      s.registry.fieldRefs.set(ref, { id: f.id, documentId: doc.id, label: f.label, value: f.value });
-      return `${ref}: ${f.label.replace(/_/g, ' ')}: ${clip(oneLine(f.value), 300)}`;
-    }).join('\n'));
+    const held = s.registry.linkRefs.get(link.trim().toUpperCase());
+    if (!held) return `There is no share link ${link} in this conversation. Call list_share_links first.`;
+    s.looked.push(`opened the share link ${link}`);
+    step(s, { kind: 'shares' });
+    const store = getStore();
+    const row = await store.shareLinks.findFor(s.userId, held.id);
+    if (!row) return `There is no share link ${link}.`;
+    let docs: Document[] = [];
+    try {
+      docs = await store.documents.listForShare({ id: row.id, userId: s.userId, scope: row.scope, scopeValue: row.scope_value, expiresAt: row.expires_at, includeScans: row.include_scans, language: row.language, requireApproval: row.require_approval, allowChat: row.allow_chat });
+    } catch { /* a scope that cannot be read shares nothing */ }
+    return s.budget.take([
+      `${link}: ${row.label ? `“${clip(oneLine(row.label), 80)}”, ` : ''}${row.revoked ? 'revoked' : new Date(row.expires_at).getTime() < Date.now() ? 'expired' : 'active'}, expires ${row.expires_at.slice(0, 10)}, ${row.view_count} views${row.include_scans ? ', with scans' : ''}${row.require_approval ? ', needs approval' : ''}${row.allow_chat ? ', recipient may ask questions' : ''}`,
+      docs.length ? `It shares:\n${docs.slice(0, 100).map(d => `${s.registry.label(d)}: ${named(d)}${d.doc_date ? ` (${d.doc_date})` : ''}`).join('\n')}` : 'It shares no documents.',
+    ].join('\n'));
   }, {
-    name: 'get_fields',
-    description: 'The extracted fields of a document you have a label for, each with a label such as F3. Use it before proposing to change or remove a field: you refer to a field by that label.',
-    schema: z.object({ label: z.string().describe('a document label such as D3') }),
+    name: 'get_share_link',
+    description: 'One share link: its settings and the documents it shares now, each with a label such as D4. Use it before proposing to change which documents a link shares.',
+    schema: z.object({ link: z.string().describe('a link label such as L2') }),
   });
 
   const listShareLinks = tool(async (_input, runtime: ToolRuntime) => {
@@ -138,174 +147,6 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     description: 'The share links the person has made, each with a label such as L2: what it shares, whether it is active, when it expires and how often it was opened. Use it to find a link to revoke.',
     schema: z.object({}),
   });
-
-  const listDoctors = tool(async (_input, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    s.looked.push('listed the doctors');
-    step(s, { kind: 'doctors' });
-    const doctors = (await getStore().doctors.listFor(s.userId)).slice(0, 200);
-    if (doctors.length === 0) return 'The directory has no doctors.';
-    const ref = new Map<string, string>();
-    doctors.forEach((d, i) => {
-      const label = `P${i + 1}`;
-      ref.set(d.id, label);
-      s.registry.doctorRefs.set(label, { id: d.id, name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code, document_count: d.document_count });
-    });
-    const lines = doctors.map(d => `${ref.get(d.id)}: ${d.name}${d.specialty ? `, ${d.specialty}` : ''}${d.clinic ? `, ${d.clinic}` : ''} — ${d.license_code ? `code ${d.license_code}` : 'no code'}, ${d.document_count} documents`);
-    // The app's own guess, from the names alone; the model may find more (a different capitalization, a missing code, an initial).
-    const guesses = suggestDuplicates(doctors).map(({ keep, other }) => `${ref.get(keep.id)} and ${ref.get(other.id)}`);
-    return s.budget.take(`${lines.join('\n')}${guesses.length > 0 ? `\n\nThe app thinks these may be one person: ${guesses.join('; ')}.` : ''}`);
-  }, {
-    name: 'list_doctors',
-    description: 'The doctors in the person’s directory, each with a label such as P3, their specialty, clinic, professional code and how many documents name them. Use it to find entries that are one person written several ways, before proposing to merge them.',
-    schema: z.object({}),
-  });
-
-  const listUploads = tool(async (_input, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    s.looked.push('listed the uploads');
-    step(s, { kind: 'uploads' });
-    const uploads = (await getStore().sourceFiles.listFor(s.userId)).slice(0, 10);
-    if (uploads.length === 0) return 'The person has made no uploads.';
-    return s.budget.take(uploads.map((u, i) => {
-      const label = `U${i + 1}`;
-      s.registry.uploadRefs.set(label, { id: u.id, file_name: u.original_filename, status: u.status, grouping_confirmed: u.grouping_confirmed, uploaded_at: u.uploaded_at });
-      return `${label}: ${u.original_filename ? `“${clip(u.original_filename, 60)}”, ` : ''}${u.uploaded_at.slice(0, 10)}, ${u.status}${u.status === 'done' ? (u.grouping_confirmed ? ', grouping confirmed' : ', grouping NOT yet confirmed') : ''}`;
-    }).join('\n'));
-  }, {
-    name: 'list_uploads',
-    description: 'The person’s recent uploads, each with a label such as U2, its date, whether it has been read and whether they have confirmed how its pages were grouped. Use it to find the upload they mean.',
-    schema: z.object({}),
-  });
-
-  const getUpload = tool(async ({ upload }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const held = s.registry.uploadRefs.get(upload.trim().toUpperCase());
-    if (!held) return `There is no upload ${upload} in this conversation. Call list_uploads first.`;
-    s.looked.push(`opened the upload ${upload}`);
-    step(s, { kind: 'uploads', detail: held.file_name ?? held.uploaded_at.slice(0, 10) });
-    const store = getStore();
-    // The one place the documents of an upload still waiting for its grouping to be confirmed reach the assistant: the person is
-    // checking exactly these, and asked about this upload.
-    const docs = (await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 })).sort((a, b) => a.page_start - b.page_start);
-    const pages = await store.pages.listForSourceFile(s.userId, held.id);
-    const unread = pages.filter(p => !p.hidden && !p.raw_text?.trim()).map(p => p.page_number);
-    // Where the page-to-page step was least sure whether a page went on from the one before: what to look at first, with no model.
-    const unsure = pages.filter(p => !p.hidden && p.page_number > 1 && p.continuation_confidence !== null).sort((a, b) => a.continuation_confidence! - b.continuation_confidence!).slice(0, 3)
-      .map(p => `between pages ${p.page_number - 1} and ${p.page_number} (${p.continuation_confidence!.toFixed(2)}, ${p.is_continuation ? 'kept together' : 'cut there'})`);
-    // The numbers of the grouping page, which counts the documents set aside too.
-    const onScreen = (await documentsOfUpload(store, s.userId, held.id, 'all')).map(d => d.id);
-    const lines = docs.map(d => `${s.registry.label(d)}${held.grouping_confirmed ? '' : `, “Document ${onScreen.indexOf(d.id) + 1}” on their screen`}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pagesOf(d, pages).find(p => !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
-    return s.budget.take([
-      `${upload}: ${held.file_name ? `“${clip(held.file_name, 60)}”, ` : ''}${held.status}, ${pages.length} pages, ${held.grouping_confirmed ? 'grouping confirmed' : 'grouping NOT yet confirmed (its documents are out of the timeline and search until it is)'}`,
-      lines.length ? `Documents:\n${lines.join('\n')}` : 'No documents.',
-      unread.length ? `Pages with no text read from them: ${unread.slice(0, 40).join(', ')}.` : 'Every page has text.',
-      ...(unsure.length ? [`Where the grouping was least sure (its own certainty, 0 to 1, from when the pages were first cut; the person may have moved pages since; for you to rank what to look at, never a number to tell the person): ${unsure.join('; ')}.`] : []),
-    ].join('\n'));
-  }, {
-    name: 'get_upload',
-    description: 'One upload with its documents (each gets a label such as D4 you can then open or change), their page ranges, types and dates, which pages had no text, and the places the grouping was least sure of. Use it to check what an upload became, and to say which documents to look at first. Numbers the person gives without a word (“merge 1, 4 and 11”) are the documents’ numbers on their screen, unless they say pages.',
-    schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
-  });
-
-  const getRegroupPlan = tool(async ({ upload }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const held = s.registry.uploadRefs.get(upload.trim().toUpperCase());
-    if (!held) return `There is no upload ${upload} in this conversation. Call list_uploads first.`;
-    s.looked.push(`read the regrouping plan of ${upload}`);
-    step(s, { kind: 'plan' });
-    const store = getStore();
-    const job = getRegroupJob(held.id);
-    if (job?.status === 'running') return `The analysis of ${upload} is still running (${job.step}). Tell the person it is not ready; they will get a message when it is.`;
-    const saved = await store.regroupPlans.get(s.userId, held.id);
-    if (!saved) return `There is no analysis of ${upload}. If the person wants the pages sorted out, propose one with propose_analyse_pages.`;
-    if ((saved.plan as { arrangement?: string }).arrangement !== (await arrangementOf(s.userId, held.id)).arrangement) return `The pages of ${upload} were moved since its analysis, so what it found no longer fits and is not shown. If the person wants the pages sorted, propose a new one with propose_analyse_pages.`;
-    const plan = saved.plan as RegroupPlan;
-    const docs = await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 });
-    const docById = new Map(docs.map(d => [d.id, d]));
-    const lines = plan.groups.map((g, i) => {
-      const label = `G${i + 1}`;
-      const from = g.from_documents.map(id => docById.get(id)).filter((d): d is Document => !!d).map(d => `${s.registry.label(d)} “${clip(named(d), 40)}”`).join(', ');
-      return `${label}: pages ${g.page_numbers.join(', ')} — ${g.status}${g.status === 'unchecked' ? ' (the model gave no verdict)' : ` (${g.confidence})`}${g.title ? `, “${clip(g.title, 60)}”` : ''}; now in ${from || 'no document'}${g.reason ? `; ${clip(g.reason, 160)}` : ''}`;
-    });
-    return s.budget.take([
-      `${upload}: analysed ${saved.created_at.slice(0, 16).replace('T', ' ')}: ${plan.pages_considered} pages with text, ${plan.pages_unreadable} without (left where they are); ${plan.groups.length} group(s) would change the grouping, ${plan.unchanged_groups} already hold together; ${plan.model_calls} model checks; embeddings ${plan.embeddings ? 'used' : 'not used'}.`,
-      lines.length ? lines.join('\n') : 'Nothing would change.',
-      'Pages not in a group stay where they are. A group the model validated holds together on its own evidence; an uncertain or unchecked one is a guess.',
-    ].join('\n'));
-  }, {
-    name: 'get_regroup_plan',
-    description: 'What the analysis of a mixed upload found: groups of pages (labels G1, G2…) that belong together, with the model’s verdict, a title and why, and the documents the pages are in now. Use it to tell the person what was found and why. You cannot make the groups: the person looks at them, chooses and applies them on the upload’s own page, where they are shown.',
-    schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
-  });
-
-  const getResults = tool(async ({ label }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const doc = s.registry.get(label);
-    if (!doc) return UNKNOWN(label);
-    s.looked.push(`read the results of ${s.registry.label(doc)}`);
-    step(s, { kind: 'fields', detail: named(doc) });
-    const results = (await getStore().measurements.listShown(s.userId, doc.id)).slice(0, 80);
-    if (results.length === 0) return 'That document has no results.';
-    return s.budget.take(results.map(m => {
-      const ref = [...s.registry.resultRefs.entries()].find(([, v]) => v.id === m.id)?.[0] ?? `M${s.registry.resultRefs.size + 1}`;
-      s.registry.resultRefs.set(ref, { id: m.id, documentId: doc.id, name: m.name, canonical: m.canonical, value_text: m.value_text, unit: m.unit, ref_low: m.ref_low, ref_high: m.ref_high, taken_on: m.taken_on });
-      return `${ref}: ${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
-    }).join('\n'));
-  }, {
-    name: 'get_results',
-    description: 'The results (tests with a value) of a document you have a label for, each with a label such as M3. Use it before proposing to change or remove a result: you refer to a result by that label.',
-    schema: z.object({ label: z.string().describe('a document label such as D3') }),
-  });
-
-  const getShareLink = tool(async ({ link }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const held = s.registry.linkRefs.get(link.trim().toUpperCase());
-    if (!held) return `There is no share link ${link} in this conversation. Call list_share_links first.`;
-    s.looked.push(`opened the share link ${link}`);
-    step(s, { kind: 'shares' });
-    const store = getStore();
-    const row = await store.shareLinks.findFor(s.userId, held.id);
-    if (!row) return `There is no share link ${link}.`;
-    let docs: Document[] = [];
-    try {
-      docs = await store.documents.listForShare({ id: row.id, userId: s.userId, scope: row.scope, scopeValue: row.scope_value, expiresAt: row.expires_at, includeScans: row.include_scans, language: row.language, requireApproval: row.require_approval, allowChat: row.allow_chat });
-    } catch { /* a scope that cannot be read shares nothing */ }
-    return s.budget.take([
-      `${link}: ${row.label ? `“${clip(oneLine(row.label), 80)}”, ` : ''}${row.revoked ? 'revoked' : new Date(row.expires_at).getTime() < Date.now() ? 'expired' : 'active'}, expires ${row.expires_at.slice(0, 10)}, ${row.view_count} views${row.include_scans ? ', with scans' : ''}${row.require_approval ? ', needs approval' : ''}${row.allow_chat ? ', recipient may ask questions' : ''}`,
-      docs.length ? `It shares:\n${docs.slice(0, 100).map(d => `${s.registry.label(d)}: ${named(d)}${d.doc_date ? ` (${d.doc_date})` : ''}`).join('\n')}` : 'It shares no documents.',
-    ].join('\n'));
-  }, {
-    name: 'get_share_link',
-    description: 'One share link: its settings and the documents it shares now, each with a label such as D4. Use it before proposing to change which documents a link shares.',
-    schema: z.object({ link: z.string().describe('a link label such as L2') }),
-  });
-
-  const listLibrary = tool(async (_input, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    s.looked.push('listed the tags and providers');
-    step(s, { kind: 'library' });
-    const store = getStore();
-    const tags = (await store.tags.listWithCounts(s.userId)).slice(0, 150);
-    const providers = (await store.documents.providers(s.userId)).slice(0, 150);
-    const tagLines = tags.map((t, i) => {
-      const label = `TG${i + 1}`;
-      s.registry.tagRefs.set(label, { id: t.id, name: t.name, count: t.document_count });
-      return `${label}: ${t.name} (${t.document_count})`;
-    });
-    const providerLines = providers.map((p, i) => {
-      const label = `PR${i + 1}`;
-      s.registry.providerRefs.set(label, { name: p.name, count: p.document_count });
-      return `${label}: ${p.name} (${p.document_count})`;
-    });
-    return s.budget.take([`Tags:\n${tagLines.join('\n') || '(none)'}`, `Providers (the clinic or laboratory on documents):\n${providerLines.join('\n') || '(none)'}`].join('\n\n'));
-  }, {
-    name: 'list_library',
-    description: 'The person’s tags (labels such as TG3) and providers (labels such as PR2), each with how many documents carry it. Use it to find entries that are one thing written several ways, before proposing to merge them.',
-    schema: z.object({}),
-  });
-
-  // --- proposing -----------------------------------------------------------------------------------------------------
 
   const proposeShare = tool(async ({ documents, label, expires_days, language }, runtime: ToolRuntime) => {
     const s = stateOf(runtime);
@@ -336,6 +177,118 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       expires_days: z.number().int().min(1).max(30).optional().describe('default 7'),
       language: z.enum(SUPPORTED_LANGUAGES as unknown as [string, ...string[]]).optional().describe('the language the recipient’s page opens in, if the person asked for one'),
     }),
+  });
+
+  const proposeUpdateShare = tool(async ({ link, label, expires_days, add_documents, remove_documents }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const held = s.registry.linkRefs.get(link.trim().toUpperCase());
+    if (!held) return `There is no share link ${link} in this conversation. Call list_share_links first.`;
+    const store = getStore();
+    const row = await store.shareLinks.findFor(s.userId, held.id);
+    if (!row) return `There is no share link ${link}.`;
+    if (row.revoked) return 'That link is revoked and cannot be changed. Nothing was proposed.';
+
+    const body: Record<string, unknown> = {};
+    let labelChange: { from: string | null; to: string | null } | null = null;
+    if (label !== undefined) {
+      const next = oneLine(label).slice(0, 80) || null;
+      if (next !== row.label) { body.label = next; labelChange = { from: row.label, to: next }; }
+    }
+    let expires: { from: string; to_days: number } | null = null;
+    if (expires_days !== undefined) { body.expires_days = expires_days; expires = { from: row.expires_at, to_days: expires_days }; }
+
+    let added: Document[] = []; let removed: Document[] = []; let totalAfter: number | null = null;
+    if ((add_documents ?? []).length + (remove_documents ?? []).length > 0) {
+      let current: Document[] = [];
+      try {
+        current = await store.documents.listForShare({ id: row.id, userId: s.userId, scope: row.scope, scopeValue: row.scope_value, expiresAt: row.expires_at, includeScans: row.include_scans, language: row.language, requireApproval: row.require_approval, allowChat: row.allow_chat });
+      } catch { /* a scope that cannot be read shares nothing, so there is nothing to remove */ }
+      const currentIds = new Set(current.map(d => d.id));
+      const add = await resolve(s, add_documents ?? [], true);
+      const gone = await resolve(s, remove_documents ?? []);
+      if (add.unknown.length + gone.unknown.length > 0) return `${[...add.unknown, ...gone.unknown].map(UNKNOWN).join('\n')}\nNothing was proposed.`;
+      added = add.docs.filter(d => !currentIds.has(d.id));
+      removed = gone.docs.filter(d => currentIds.has(d.id));
+      const next = [...current.filter(d => !removed.some(r => r.id === d.id)), ...added];
+      if (next.length === 0) return 'That would leave the link sharing nothing. Revoke it instead. Nothing was proposed.';
+      if (next.length > 100) return 'A link can share at most 100 documents here. Nothing was proposed.';
+      if (added.length + removed.length > 0) { body.scope = 'document_ids'; body.scope_value = next.map(d => d.id); totalAfter = next.length; }
+    }
+    if (Object.keys(body).length === 0) return 'Nothing would change.';
+    return record(s, proposal({
+      kind: 'update_share', link: { id: row.id, label: row.label, expires_at: row.expires_at },
+      label: labelChange, expires, added: added.map(refOf), removed: removed.map(refOf), total_after: totalAfter,
+      calls: [{ method: 'PATCH', path: `/api/share-links/${row.id}`, body }],
+    }));
+  }, {
+    name: 'propose_update_share',
+    description:
+      'Prepare a change to a share link that already exists, for the person to confirm: its name, how long it works (days from now), and which documents it shares (add or remove by document labels; read the current ones with get_share_link). ' +
+      'You cannot change what it exposes (scans, approval, recipient questions): the person does that on the link’s page. A revoked link cannot be changed.',
+    schema: z.object({
+      link: z.string().describe('a link label such as L2'),
+      label: z.string().max(80).optional(),
+      expires_days: z.number().int().min(1).max(30).optional().describe('works until this many days from now'),
+      add_documents: z.array(z.string()).max(50).optional(),
+      remove_documents: z.array(z.string()).max(50).optional(),
+    }),
+  });
+
+  const proposeRevoke = tool(async ({ link }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const held = s.registry.linkRefs.get(link.trim().toUpperCase());
+    if (!held) return `There is no share link ${link} in this conversation. Call list_share_links first.`;
+    return record(s, proposal({
+      kind: 'revoke_share', link: { id: held.id, label: held.label, expires_at: held.expires_at },
+      calls: [{ method: 'DELETE', path: `/api/share-links/${held.id}` }],
+    }));
+  }, {
+    name: 'propose_revoke_share',
+    description: 'Prepare revoking one of the person’s share links (it stops working at once), for them to confirm. Find its label with list_share_links.',
+    schema: z.object({ link: z.string().describe('a link label such as L2') }),
+  });
+
+  return { getShareLink, listShareLinks, proposeShare, proposeUpdateShare, proposeRevoke };
+}
+
+/** One document's details: reading its fields and results, and proposing a note, an edit, tags or that it is reviewed. */
+function documentTools({ stateOf, step, record, resolve }: ToolKit) {
+  const getFields = tool(async ({ label }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const doc = s.registry.get(label);
+    if (!doc) return UNKNOWN(label);
+    s.looked.push(`read the fields of ${s.registry.label(doc)}`);
+    step(s, { kind: 'fields', detail: named(doc) });
+    const fields = (await getStore().fields.listShown(s.userId, doc.id)).slice(0, 80);
+    if (fields.length === 0) return 'That document has no extracted fields.';
+    return s.budget.take(fields.map(f => {
+      const ref = [...s.registry.fieldRefs.entries()].find(([, v]) => v.id === f.id)?.[0] ?? `F${s.registry.fieldRefs.size + 1}`;
+      s.registry.fieldRefs.set(ref, { id: f.id, documentId: doc.id, label: f.label, value: f.value });
+      return `${ref}: ${f.label.replace(/_/g, ' ')}: ${clip(oneLine(f.value), 300)}`;
+    }).join('\n'));
+  }, {
+    name: 'get_fields',
+    description: 'The extracted fields of a document you have a label for, each with a label such as F3. Use it before proposing to change or remove a field: you refer to a field by that label.',
+    schema: z.object({ label: z.string().describe('a document label such as D3') }),
+  });
+
+  const getResults = tool(async ({ label }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const doc = s.registry.get(label);
+    if (!doc) return UNKNOWN(label);
+    s.looked.push(`read the results of ${s.registry.label(doc)}`);
+    step(s, { kind: 'fields', detail: named(doc) });
+    const results = (await getStore().measurements.listShown(s.userId, doc.id)).slice(0, 80);
+    if (results.length === 0) return 'That document has no results.';
+    return s.budget.take(results.map(m => {
+      const ref = [...s.registry.resultRefs.entries()].find(([, v]) => v.id === m.id)?.[0] ?? `M${s.registry.resultRefs.size + 1}`;
+      s.registry.resultRefs.set(ref, { id: m.id, documentId: doc.id, name: m.name, canonical: m.canonical, value_text: m.value_text, unit: m.unit, ref_low: m.ref_low, ref_high: m.ref_high, taken_on: m.taken_on });
+      return `${ref}: ${m.name}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
+    }).join('\n'));
+  }, {
+    name: 'get_results',
+    description: 'The results (tests with a value) of a document you have a label for, each with a label such as M3. Use it before proposing to change or remove a result: you refer to a result by that label.',
+    schema: z.object({ label: z.string().describe('a document label such as D3') }),
   });
 
   const proposeNote = tool(async ({ document, text }, runtime: ToolRuntime) => {
@@ -541,6 +494,57 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     schema: z.object({ documents: z.array(z.string()).min(1).max(MAX_BULK) }),
   });
 
+  return { getFields, getResults, proposeNote, proposeEdit, proposeTags, proposeReviewed };
+}
+
+/** The library of doctors, tests, tags and clinics: listing it, and proposing that entries written several ways are one. */
+function libraryTools({ stateOf, step, record }: ToolKit) {
+  const listDoctors = tool(async (_input, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    s.looked.push('listed the doctors');
+    step(s, { kind: 'doctors' });
+    const doctors = (await getStore().doctors.listFor(s.userId)).slice(0, 200);
+    if (doctors.length === 0) return 'The directory has no doctors.';
+    const ref = new Map<string, string>();
+    doctors.forEach((d, i) => {
+      const label = `P${i + 1}`;
+      ref.set(d.id, label);
+      s.registry.doctorRefs.set(label, { id: d.id, name: d.name, specialty: d.specialty, clinic: d.clinic, license_code: d.license_code, document_count: d.document_count });
+    });
+    const lines = doctors.map(d => `${ref.get(d.id)}: ${d.name}${d.specialty ? `, ${d.specialty}` : ''}${d.clinic ? `, ${d.clinic}` : ''} — ${d.license_code ? `code ${d.license_code}` : 'no code'}, ${d.document_count} documents`);
+    // The app's own guess, from the names alone; the model may find more (a different capitalization, a missing code, an initial).
+    const guesses = suggestDuplicates(doctors).map(({ keep, other }) => `${ref.get(keep.id)} and ${ref.get(other.id)}`);
+    return s.budget.take(`${lines.join('\n')}${guesses.length > 0 ? `\n\nThe app thinks these may be one person: ${guesses.join('; ')}.` : ''}`);
+  }, {
+    name: 'list_doctors',
+    description: 'The doctors in the person’s directory, each with a label such as P3, their specialty, clinic, professional code and how many documents name them. Use it to find entries that are one person written several ways, before proposing to merge them.',
+    schema: z.object({}),
+  });
+
+  const listLibrary = tool(async (_input, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    s.looked.push('listed the tags and providers');
+    step(s, { kind: 'library' });
+    const store = getStore();
+    const tags = (await store.tags.listWithCounts(s.userId)).slice(0, 150);
+    const providers = (await store.documents.providers(s.userId)).slice(0, 150);
+    const tagLines = tags.map((t, i) => {
+      const label = `TG${i + 1}`;
+      s.registry.tagRefs.set(label, { id: t.id, name: t.name, count: t.document_count });
+      return `${label}: ${t.name} (${t.document_count})`;
+    });
+    const providerLines = providers.map((p, i) => {
+      const label = `PR${i + 1}`;
+      s.registry.providerRefs.set(label, { name: p.name, count: p.document_count });
+      return `${label}: ${p.name} (${p.document_count})`;
+    });
+    return s.budget.take([`Tags:\n${tagLines.join('\n') || '(none)'}`, `Providers (the clinic or laboratory on documents):\n${providerLines.join('\n') || '(none)'}`].join('\n\n'));
+  }, {
+    name: 'list_library',
+    description: 'The person’s tags (labels such as TG3) and providers (labels such as PR2), each with how many documents carry it. Use it to find entries that are one thing written several ways, before proposing to merge them.',
+    schema: z.object({}),
+  });
+
   const proposeMergeDoctors = tool(async ({ groups }, runtime: ToolRuntime) => {
     const s = stateOf(runtime);
     if (groups.length > MAX_GROUPS) return `At most ${MAX_GROUPS} groups at a time. Nothing was proposed.`;
@@ -619,6 +623,126 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     }),
   });
 
+  const proposeMergeLibrary = tool(async ({ library, groups }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    if (groups.length > MAX_GROUPS) return `At most ${MAX_GROUPS} groups at a time. Nothing was proposed.`;
+    const used = new Set<string>();
+    const out: Array<{ keep: LibraryEntry; merge: LibraryEntry[]; final_name: string }> = [];
+    const entry = (label: string): LibraryEntry | null => {
+      const key = label.trim().toUpperCase();
+      if (library === 'tags') { const t = s.registry.tagRefs.get(key); return t ? { id: t.id, name: t.name, count: t.count } : null; }
+      const p = s.registry.providerRefs.get(key);
+      return p ? { id: null, name: p.name, count: p.count } : null;
+    };
+    for (const g of groups) {
+      const keep = entry(g.keep);
+      const merge = g.merge.map(entry);
+      if (!keep || merge.some(m => !m)) return `Some labels are unknown (${[g.keep, ...g.merge].join(', ')}). Call list_library first and use its labels. Nothing was proposed.`;
+      const all = [keep, ...(merge as LibraryEntry[])];
+      const keys = all.map(e => (library === 'tags' ? String(e.id) : e.name));
+      if (new Set(keys).size !== keys.length) return 'An entry is named twice in a group. Nothing was proposed.';
+      if (keys.some(k => used.has(k))) return 'An entry is in two groups. Nothing was proposed.';
+      keys.forEach(k => used.add(k));
+      const raw = (g.name?.trim() || keep.name).replace(/\s+/g, ' ');
+      const finalName = library === 'tags' ? cleanTag(raw) : raw;
+      if (!finalName || finalName.length > (library === 'tags' ? LIMITS.tag : LIMITS.provider)) return `A ${library === 'tags' ? 'tag' : 'provider'} name is not valid or too long. Nothing was proposed.`;
+      out.push({ keep, merge: merge as LibraryEntry[], final_name: finalName });
+    }
+    return record(s, proposal({ kind: 'merge_library', library, groups: out }));
+  }, {
+    name: 'propose_merge_library',
+    description:
+      'Prepare merging tags, or providers (the clinic or laboratory names on documents), that are one thing written several ways (capitalization, an abbreviation, a typo), for the person to confirm. Each group names the entry to keep and the entries folded into it by the labels from list_library, ' +
+      'and the final name written once. The documents keep everything else. Group only entries that mean the same.',
+    schema: z.object({
+      library: z.enum(['tags', 'providers']),
+      groups: z.array(z.object({ keep: z.string(), merge: z.array(z.string()).min(1).max(10), name: z.string().max(200).optional().describe('the final name; default: the kept entry’s') })).min(1).max(MAX_GROUPS),
+    }),
+  });
+
+  return { listDoctors, listLibrary, proposeMergeDoctors, proposeMergeTests, proposeMergeLibrary };
+}
+
+/** Uploads and their pages: reading an upload, its regrouping plan and its pages, and proposing a grouping confirmed, an analysis, a reading again, documents joined, and a page moved, turned or set aside. */
+function uploadTools({ stateOf, step, record, resolve }: ToolKit) {
+  const listUploads = tool(async (_input, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    s.looked.push('listed the uploads');
+    step(s, { kind: 'uploads' });
+    const uploads = (await getStore().sourceFiles.listFor(s.userId)).slice(0, 10);
+    if (uploads.length === 0) return 'The person has made no uploads.';
+    return s.budget.take(uploads.map((u, i) => {
+      const label = `U${i + 1}`;
+      s.registry.uploadRefs.set(label, { id: u.id, file_name: u.original_filename, status: u.status, grouping_confirmed: u.grouping_confirmed, uploaded_at: u.uploaded_at });
+      return `${label}: ${u.original_filename ? `“${clip(u.original_filename, 60)}”, ` : ''}${u.uploaded_at.slice(0, 10)}, ${u.status}${u.status === 'done' ? (u.grouping_confirmed ? ', grouping confirmed' : ', grouping NOT yet confirmed') : ''}`;
+    }).join('\n'));
+  }, {
+    name: 'list_uploads',
+    description: 'The person’s recent uploads, each with a label such as U2, its date, whether it has been read and whether they have confirmed how its pages were grouped. Use it to find the upload they mean.',
+    schema: z.object({}),
+  });
+
+  const getUpload = tool(async ({ upload }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const held = s.registry.uploadRefs.get(upload.trim().toUpperCase());
+    if (!held) return `There is no upload ${upload} in this conversation. Call list_uploads first.`;
+    s.looked.push(`opened the upload ${upload}`);
+    step(s, { kind: 'uploads', detail: held.file_name ?? held.uploaded_at.slice(0, 10) });
+    const store = getStore();
+    // The one place the documents of an upload still waiting for its grouping to be confirmed reach the assistant: the person is
+    // checking exactly these, and asked about this upload.
+    const docs = (await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 })).sort((a, b) => a.page_start - b.page_start);
+    const pages = await store.pages.listForSourceFile(s.userId, held.id);
+    const unread = pages.filter(p => !p.hidden && !p.raw_text?.trim()).map(p => p.page_number);
+    // Where the page-to-page step was least sure whether a page went on from the one before: what to look at first, with no model.
+    const unsure = pages.filter(p => !p.hidden && p.page_number > 1 && p.continuation_confidence !== null).sort((a, b) => a.continuation_confidence! - b.continuation_confidence!).slice(0, 3)
+      .map(p => `between pages ${p.page_number - 1} and ${p.page_number} (${p.continuation_confidence!.toFixed(2)}, ${p.is_continuation ? 'kept together' : 'cut there'})`);
+    // The numbers of the grouping page, which counts the documents set aside too.
+    const onScreen = (await documentsOfUpload(store, s.userId, held.id, 'all')).map(d => d.id);
+    const lines = docs.map(d => `${s.registry.label(d)}${held.grouping_confirmed ? '' : `, “Document ${onScreen.indexOf(d.id) + 1}” on their screen`}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pagesOf(d, pages).find(p => !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
+    return s.budget.take([
+      `${upload}: ${held.file_name ? `“${clip(held.file_name, 60)}”, ` : ''}${held.status}, ${pages.length} pages, ${held.grouping_confirmed ? 'grouping confirmed' : 'grouping NOT yet confirmed (its documents are out of the timeline and search until it is)'}`,
+      lines.length ? `Documents:\n${lines.join('\n')}` : 'No documents.',
+      unread.length ? `Pages with no text read from them: ${unread.slice(0, 40).join(', ')}.` : 'Every page has text.',
+      ...(unsure.length ? [`Where the grouping was least sure (its own certainty, 0 to 1, from when the pages were first cut; the person may have moved pages since; for you to rank what to look at, never a number to tell the person): ${unsure.join('; ')}.`] : []),
+    ].join('\n'));
+  }, {
+    name: 'get_upload',
+    description: 'One upload with its documents (each gets a label such as D4 you can then open or change), their page ranges, types and dates, which pages had no text, and the places the grouping was least sure of. Use it to check what an upload became, and to say which documents to look at first. Numbers the person gives without a word (“merge 1, 4 and 11”) are the documents’ numbers on their screen, unless they say pages.',
+    schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
+  });
+
+  const getRegroupPlan = tool(async ({ upload }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const held = s.registry.uploadRefs.get(upload.trim().toUpperCase());
+    if (!held) return `There is no upload ${upload} in this conversation. Call list_uploads first.`;
+    s.looked.push(`read the regrouping plan of ${upload}`);
+    step(s, { kind: 'plan' });
+    const store = getStore();
+    const job = getRegroupJob(held.id);
+    if (job?.status === 'running') return `The analysis of ${upload} is still running (${job.step}). Tell the person it is not ready; they will get a message when it is.`;
+    const saved = await store.regroupPlans.get(s.userId, held.id);
+    if (!saved) return `There is no analysis of ${upload}. If the person wants the pages sorted out, propose one with propose_analyse_pages.`;
+    if ((saved.plan as { arrangement?: string }).arrangement !== (await arrangementOf(s.userId, held.id)).arrangement) return `The pages of ${upload} were moved since its analysis, so what it found no longer fits and is not shown. If the person wants the pages sorted, propose a new one with propose_analyse_pages.`;
+    const plan = saved.plan as RegroupPlan;
+    const docs = await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 });
+    const docById = new Map(docs.map(d => [d.id, d]));
+    const lines = plan.groups.map((g, i) => {
+      const label = `G${i + 1}`;
+      const from = g.from_documents.map(id => docById.get(id)).filter((d): d is Document => !!d).map(d => `${s.registry.label(d)} “${clip(named(d), 40)}”`).join(', ');
+      return `${label}: pages ${g.page_numbers.join(', ')} — ${g.status}${g.status === 'unchecked' ? ' (the model gave no verdict)' : ` (${g.confidence})`}${g.title ? `, “${clip(g.title, 60)}”` : ''}; now in ${from || 'no document'}${g.reason ? `; ${clip(g.reason, 160)}` : ''}`;
+    });
+    return s.budget.take([
+      `${upload}: analysed ${saved.created_at.slice(0, 16).replace('T', ' ')}: ${plan.pages_considered} pages with text, ${plan.pages_unreadable} without (left where they are); ${plan.groups.length} group(s) would change the grouping, ${plan.unchanged_groups} already hold together; ${plan.model_calls} model checks; embeddings ${plan.embeddings ? 'used' : 'not used'}.`,
+      lines.length ? lines.join('\n') : 'Nothing would change.',
+      'Pages not in a group stay where they are. A group the model validated holds together on its own evidence; an uncertain or unchecked one is a guess.',
+    ].join('\n'));
+  }, {
+    name: 'get_regroup_plan',
+    description: 'What the analysis of a mixed upload found: groups of pages (labels G1, G2…) that belong together, with the model’s verdict, a title and why, and the documents the pages are in now. Use it to tell the person what was found and why. You cannot make the groups: the person looks at them, chooses and applies them on the upload’s own page, where they are shown.',
+    schema: z.object({ upload: z.string().describe('an upload label such as U1') }),
+  });
+
   const proposeConfirmGrouping = tool(async ({ upload }, runtime: ToolRuntime) => {
     const s = stateOf(runtime);
     const held = s.registry.uploadRefs.get(upload.trim().toUpperCase());
@@ -692,190 +816,6 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       document: z.string().describe('a document label such as D3'),
       pages: z.array(z.number().int().min(1)).max(50).optional().describe('page numbers of the file'),
       whole: z.boolean().optional(),
-    }),
-  });
-
-  const proposeMergeLibrary = tool(async ({ library, groups }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    if (groups.length > MAX_GROUPS) return `At most ${MAX_GROUPS} groups at a time. Nothing was proposed.`;
-    const used = new Set<string>();
-    const out: Array<{ keep: LibraryEntry; merge: LibraryEntry[]; final_name: string }> = [];
-    const entry = (label: string): LibraryEntry | null => {
-      const key = label.trim().toUpperCase();
-      if (library === 'tags') { const t = s.registry.tagRefs.get(key); return t ? { id: t.id, name: t.name, count: t.count } : null; }
-      const p = s.registry.providerRefs.get(key);
-      return p ? { id: null, name: p.name, count: p.count } : null;
-    };
-    for (const g of groups) {
-      const keep = entry(g.keep);
-      const merge = g.merge.map(entry);
-      if (!keep || merge.some(m => !m)) return `Some labels are unknown (${[g.keep, ...g.merge].join(', ')}). Call list_library first and use its labels. Nothing was proposed.`;
-      const all = [keep, ...(merge as LibraryEntry[])];
-      const keys = all.map(e => (library === 'tags' ? String(e.id) : e.name));
-      if (new Set(keys).size !== keys.length) return 'An entry is named twice in a group. Nothing was proposed.';
-      if (keys.some(k => used.has(k))) return 'An entry is in two groups. Nothing was proposed.';
-      keys.forEach(k => used.add(k));
-      const raw = (g.name?.trim() || keep.name).replace(/\s+/g, ' ');
-      const finalName = library === 'tags' ? cleanTag(raw) : raw;
-      if (!finalName || finalName.length > (library === 'tags' ? LIMITS.tag : LIMITS.provider)) return `A ${library === 'tags' ? 'tag' : 'provider'} name is not valid or too long. Nothing was proposed.`;
-      out.push({ keep, merge: merge as LibraryEntry[], final_name: finalName });
-    }
-    return record(s, proposal({ kind: 'merge_library', library, groups: out }));
-  }, {
-    name: 'propose_merge_library',
-    description:
-      'Prepare merging tags, or providers (the clinic or laboratory names on documents), that are one thing written several ways (capitalization, an abbreviation, a typo), for the person to confirm. Each group names the entry to keep and the entries folded into it by the labels from list_library, ' +
-      'and the final name written once. The documents keep everything else. Group only entries that mean the same.',
-    schema: z.object({
-      library: z.enum(['tags', 'providers']),
-      groups: z.array(z.object({ keep: z.string(), merge: z.array(z.string()).min(1).max(10), name: z.string().max(200).optional().describe('the final name; default: the kept entry’s') })).min(1).max(MAX_GROUPS),
-    }),
-  });
-
-  const proposeUpdateShare = tool(async ({ link, label, expires_days, add_documents, remove_documents }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const held = s.registry.linkRefs.get(link.trim().toUpperCase());
-    if (!held) return `There is no share link ${link} in this conversation. Call list_share_links first.`;
-    const store = getStore();
-    const row = await store.shareLinks.findFor(s.userId, held.id);
-    if (!row) return `There is no share link ${link}.`;
-    if (row.revoked) return 'That link is revoked and cannot be changed. Nothing was proposed.';
-
-    const body: Record<string, unknown> = {};
-    let labelChange: { from: string | null; to: string | null } | null = null;
-    if (label !== undefined) {
-      const next = oneLine(label).slice(0, 80) || null;
-      if (next !== row.label) { body.label = next; labelChange = { from: row.label, to: next }; }
-    }
-    let expires: { from: string; to_days: number } | null = null;
-    if (expires_days !== undefined) { body.expires_days = expires_days; expires = { from: row.expires_at, to_days: expires_days }; }
-
-    let added: Document[] = []; let removed: Document[] = []; let totalAfter: number | null = null;
-    if ((add_documents ?? []).length + (remove_documents ?? []).length > 0) {
-      let current: Document[] = [];
-      try {
-        current = await store.documents.listForShare({ id: row.id, userId: s.userId, scope: row.scope, scopeValue: row.scope_value, expiresAt: row.expires_at, includeScans: row.include_scans, language: row.language, requireApproval: row.require_approval, allowChat: row.allow_chat });
-      } catch { /* a scope that cannot be read shares nothing, so there is nothing to remove */ }
-      const currentIds = new Set(current.map(d => d.id));
-      const add = await resolve(s, add_documents ?? [], true);
-      const gone = await resolve(s, remove_documents ?? []);
-      if (add.unknown.length + gone.unknown.length > 0) return `${[...add.unknown, ...gone.unknown].map(UNKNOWN).join('\n')}\nNothing was proposed.`;
-      added = add.docs.filter(d => !currentIds.has(d.id));
-      removed = gone.docs.filter(d => currentIds.has(d.id));
-      const next = [...current.filter(d => !removed.some(r => r.id === d.id)), ...added];
-      if (next.length === 0) return 'That would leave the link sharing nothing. Revoke it instead. Nothing was proposed.';
-      if (next.length > 100) return 'A link can share at most 100 documents here. Nothing was proposed.';
-      if (added.length + removed.length > 0) { body.scope = 'document_ids'; body.scope_value = next.map(d => d.id); totalAfter = next.length; }
-    }
-    if (Object.keys(body).length === 0) return 'Nothing would change.';
-    return record(s, proposal({
-      kind: 'update_share', link: { id: row.id, label: row.label, expires_at: row.expires_at },
-      label: labelChange, expires, added: added.map(refOf), removed: removed.map(refOf), total_after: totalAfter,
-      calls: [{ method: 'PATCH', path: `/api/share-links/${row.id}`, body }],
-    }));
-  }, {
-    name: 'propose_update_share',
-    description:
-      'Prepare a change to a share link that already exists, for the person to confirm: its name, how long it works (days from now), and which documents it shares (add or remove by document labels; read the current ones with get_share_link). ' +
-      'You cannot change what it exposes (scans, approval, recipient questions): the person does that on the link’s page. A revoked link cannot be changed.',
-    schema: z.object({
-      link: z.string().describe('a link label such as L2'),
-      label: z.string().max(80).optional(),
-      expires_days: z.number().int().min(1).max(30).optional().describe('works until this many days from now'),
-      add_documents: z.array(z.string()).max(50).optional(),
-      remove_documents: z.array(z.string()).max(50).optional(),
-    }),
-  });
-
-  const proposeLink = tool(async ({ from, to, kind }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const { docs, unknown } = await resolve(s, [from, to]);
-    if (unknown.length > 0 || docs.length !== 2) return `Both documents must be ones you have labels for and that are different. ${unknown.map(UNKNOWN).join(' ')}`.trim();
-    const [a, b] = [s.registry.get(from)!, s.registry.get(to)!];
-    // Earlier to later, as the links are kept: a request or a follow-up that runs backwards in time is a mistake.
-    if (kind !== 'same_episode' && a.doc_date && b.doc_date && a.doc_date > b.doc_date) return `${from} is dated after ${to}: "from" is the earlier document (the one that asked, or the visit followed up). Swap them or check the dates. Nothing was proposed.`;
-    return record(s, proposal({
-      kind: 'link_documents', from: refOf(a), to: refOf(b), link_kind: kind,
-      calls: [{ method: 'POST', path: '/api/document-links', body: { from: a.id, to: b.id, kind } }],
-    }));
-  }, {
-    name: 'propose_link',
-    description: 'Prepare a connection between two documents for the person to confirm: `requests` (from is the consultation that asked for the tests in to), `follow_up` (to follows up from) or `same_episode`. From is the earlier one.',
-    schema: z.object({ from: z.string(), to: z.string(), kind: z.enum(['requests', 'follow_up', 'same_episode']) }),
-  });
-
-  const proposeRevoke = tool(async ({ link }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const held = s.registry.linkRefs.get(link.trim().toUpperCase());
-    if (!held) return `There is no share link ${link} in this conversation. Call list_share_links first.`;
-    return record(s, proposal({
-      kind: 'revoke_share', link: { id: held.id, label: held.label, expires_at: held.expires_at },
-      calls: [{ method: 'DELETE', path: `/api/share-links/${held.id}` }],
-    }));
-  }, {
-    name: 'propose_revoke_share',
-    description: 'Prepare revoking one of the person’s share links (it stops working at once), for them to confirm. Find its label with list_share_links.',
-    schema: z.object({ link: z.string().describe('a link label such as L2') }),
-  });
-
-
-  const MAX_SUGGESTIONS = 20;
-  // A suggestion is only that: the sentence says the two may be connected and names no relation, which nobody has confirmed (FR-ORG-08).
-  const sentenceOf = (from: string, to: string) => `${from} and ${to} may be connected`;
-
-  const listSuggested = tool(async (_input, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    s.looked.push('listed the suggested connections');
-    step(s, { kind: 'connections' });
-    const store = getStore();
-    // Only between documents that are shown (not set aside, grouping confirmed): the same rule as everywhere the owner's documents are listed.
-    const proposed = (await store.links.all(s.userId)).filter(l => l.state === 'proposed');
-    const shown = new Map((await store.documents.listShownByIds(s.userId, [...new Set(proposed.flatMap(l => [l.from_document_id, l.to_document_id]))])).map(d => [d.id, d]));
-    const waiting = proposed.filter(l => shown.has(l.from_document_id) && shown.has(l.to_document_id));
-    if (waiting.length === 0) return 'No suggested connections are waiting for the person: every connection the app found has been confirmed or dismissed.';
-    const lines = waiting.slice(0, MAX_SUGGESTIONS).map((l, i) => {
-      const label = `K${i + 1}`;
-      const parsed = parseWhy(l.reason);
-      const why = whyText(parsed);
-      s.registry.suggestionRefs.set(label, { from: l.from_document_id, to: l.to_document_id, kind: l.kind, why: parsed });
-      const a = shown.get(l.from_document_id)!; const b = shown.get(l.to_document_id)!;
-      const [la, lb] = [s.registry.label(a), s.registry.label(b)];
-      return `${label}: ${sentenceOf(la, lb)}. ${la}: ${named(a)}${a.doc_date ? `, ${a.doc_date}` : ''}. ${lb}: ${named(b)}${b.doc_date ? `, ${b.doc_date}` : ''}.${why ? ` What the two share, by the app's count: ${why}.` : ''}`;
-    });
-    return s.budget.take(`${waiting.length} suggested connection${waiting.length === 1 ? '' : 's'} waiting for the person${waiting.length > MAX_SUGGESTIONS ? ` (first ${MAX_SUGGESTIONS} shown)` : ''}:\n${lines.join('\n')}\n\nWhen you answer, cite the documents each connection joins with their D labels in square brackets, like [D3][D5]. The K labels are only handles for propose_decide_links: never write one in an answer.`);
-  }, {
-    name: 'list_suggested_links',
-    description: 'The connections between documents that the app found by itself and the person has not confirmed or dismissed yet ("new, unapproved connections"), each with a label such as K1, the two documents and the app\u2019s reason. Use it when they ask what connections are waiting, or to review them.',
-    schema: z.object({}),
-  });
-
-  const proposeDecideLinks = tool(async ({ links }, runtime: ToolRuntime) => {
-    const s = stateOf(runtime);
-    const store = getStore();
-    const items: Array<Extract<Proposal, { kind: 'decide_links' }>['items'][number]> = [];
-    for (const wanted of links) {
-      const label = wanted.label.trim().toUpperCase();
-      const held = s.registry.suggestionRefs.get(label);
-      if (!held) return `There is no suggested connection ${wanted.label} in this conversation. Call list_suggested_links first. Nothing was proposed.`;
-      const [a, b] = await Promise.all([store.documents.findFor(s.userId, held.from), store.documents.findFor(s.userId, held.to)]);
-      if (!a || !b) return `A document of ${label} is gone. Nothing was proposed.`;
-      // Still waiting: a connection answered since it was listed is not offered again.
-      const current = (await store.links.among(s.userId, [held.from, held.to])).find(l => l.from_document_id === held.from && l.to_document_id === held.to && l.kind === held.kind);
-      if (!current || current.state !== 'proposed') return `${label} has been answered since it was listed. Call list_suggested_links again. Nothing was proposed.`;
-      if (items.some(i => i.label === label)) continue;
-      items.push({ label, from: refOf(a), to: refOf(b), link_kind: held.kind, decision: wanted.decision, why: held.why });
-    }
-    return record(s, proposal({
-      kind: 'decide_links', items,
-      calls: items.map(i => ({ method: 'POST' as const, path: '/api/document-links/state', body: { from: i.from.id, to: i.to.id, kind: i.link_kind, state: i.decision === 'confirm' ? 'confirmed' : 'dismissed' } })),
-    }));
-  }, {
-    name: 'propose_decide_links',
-    description:
-      'Prepare confirming or dismissing suggested connections that list_suggested_links showed (by their labels, K1…), for the person to confirm. "confirm" keeps the connection; "dismiss" says the two are not related and it is not suggested again. ' +
-      'Propose only what the person asked for or what the documents clearly support; when unsure, leave it out and say so.',
-    schema: z.object({
-      links: z.array(z.object({ label: z.string().describe('a suggestion label such as K2'), decision: z.enum(['confirm', 'dismiss']) })).min(1).max(MAX_SUGGESTIONS),
     }),
   });
 
@@ -1064,6 +1004,99 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       hidden: z.boolean().describe('true to set it aside, false to bring it back'),
     }),
   });
+
+  return { listUploads, getUpload, getRegroupPlan, proposeConfirmGrouping, proposeAnalyse, proposeReread, proposeMergeDocuments, readPages, proposeMovePage, proposeRotatePage, proposeHidePage };
+}
+
+/** Connections between documents: proposing one, and listing the suggested ones and proposing what to do with them. */
+function linkTools({ stateOf, step, record, resolve }: ToolKit) {
+  const proposeLink = tool(async ({ from, to, kind }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const { docs, unknown } = await resolve(s, [from, to]);
+    if (unknown.length > 0 || docs.length !== 2) return `Both documents must be ones you have labels for and that are different. ${unknown.map(UNKNOWN).join(' ')}`.trim();
+    const [a, b] = [s.registry.get(from)!, s.registry.get(to)!];
+    // Earlier to later, as the links are kept: a request or a follow-up that runs backwards in time is a mistake.
+    if (kind !== 'same_episode' && a.doc_date && b.doc_date && a.doc_date > b.doc_date) return `${from} is dated after ${to}: "from" is the earlier document (the one that asked, or the visit followed up). Swap them or check the dates. Nothing was proposed.`;
+    return record(s, proposal({
+      kind: 'link_documents', from: refOf(a), to: refOf(b), link_kind: kind,
+      calls: [{ method: 'POST', path: '/api/document-links', body: { from: a.id, to: b.id, kind } }],
+    }));
+  }, {
+    name: 'propose_link',
+    description: 'Prepare a connection between two documents for the person to confirm: `requests` (from is the consultation that asked for the tests in to), `follow_up` (to follows up from) or `same_episode`. From is the earlier one.',
+    schema: z.object({ from: z.string(), to: z.string(), kind: z.enum(['requests', 'follow_up', 'same_episode']) }),
+  });
+
+  const MAX_SUGGESTIONS = 20;
+  // A suggestion is only that: the sentence says the two may be connected and names no relation, which nobody has confirmed (FR-ORG-08).
+  const sentenceOf = (from: string, to: string) => `${from} and ${to} may be connected`;
+
+  const listSuggested = tool(async (_input, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    s.looked.push('listed the suggested connections');
+    step(s, { kind: 'connections' });
+    const store = getStore();
+    // Only between documents that are shown (not set aside, grouping confirmed): the same rule as everywhere the owner's documents are listed.
+    const proposed = (await store.links.all(s.userId)).filter(l => l.state === 'proposed');
+    const shown = new Map((await store.documents.listShownByIds(s.userId, [...new Set(proposed.flatMap(l => [l.from_document_id, l.to_document_id]))])).map(d => [d.id, d]));
+    const waiting = proposed.filter(l => shown.has(l.from_document_id) && shown.has(l.to_document_id));
+    if (waiting.length === 0) return 'No suggested connections are waiting for the person: every connection the app found has been confirmed or dismissed.';
+    const lines = waiting.slice(0, MAX_SUGGESTIONS).map((l, i) => {
+      const label = `K${i + 1}`;
+      const parsed = parseWhy(l.reason);
+      const why = whyText(parsed);
+      s.registry.suggestionRefs.set(label, { from: l.from_document_id, to: l.to_document_id, kind: l.kind, why: parsed });
+      const a = shown.get(l.from_document_id)!; const b = shown.get(l.to_document_id)!;
+      const [la, lb] = [s.registry.label(a), s.registry.label(b)];
+      return `${label}: ${sentenceOf(la, lb)}. ${la}: ${named(a)}${a.doc_date ? `, ${a.doc_date}` : ''}. ${lb}: ${named(b)}${b.doc_date ? `, ${b.doc_date}` : ''}.${why ? ` What the two share, by the app's count: ${why}.` : ''}`;
+    });
+    return s.budget.take(`${waiting.length} suggested connection${waiting.length === 1 ? '' : 's'} waiting for the person${waiting.length > MAX_SUGGESTIONS ? ` (first ${MAX_SUGGESTIONS} shown)` : ''}:\n${lines.join('\n')}\n\nWhen you answer, cite the documents each connection joins with their D labels in square brackets, like [D3][D5]. The K labels are only handles for propose_decide_links: never write one in an answer.`);
+  }, {
+    name: 'list_suggested_links',
+    description: 'The connections between documents that the app found by itself and the person has not confirmed or dismissed yet ("new, unapproved connections"), each with a label such as K1, the two documents and the app\u2019s reason. Use it when they ask what connections are waiting, or to review them.',
+    schema: z.object({}),
+  });
+
+  const proposeDecideLinks = tool(async ({ links }, runtime: ToolRuntime) => {
+    const s = stateOf(runtime);
+    const store = getStore();
+    const items: Array<Extract<Proposal, { kind: 'decide_links' }>['items'][number]> = [];
+    for (const wanted of links) {
+      const label = wanted.label.trim().toUpperCase();
+      const held = s.registry.suggestionRefs.get(label);
+      if (!held) return `There is no suggested connection ${wanted.label} in this conversation. Call list_suggested_links first. Nothing was proposed.`;
+      const [a, b] = await Promise.all([store.documents.findFor(s.userId, held.from), store.documents.findFor(s.userId, held.to)]);
+      if (!a || !b) return `A document of ${label} is gone. Nothing was proposed.`;
+      // Still waiting: a connection answered since it was listed is not offered again.
+      const current = (await store.links.among(s.userId, [held.from, held.to])).find(l => l.from_document_id === held.from && l.to_document_id === held.to && l.kind === held.kind);
+      if (!current || current.state !== 'proposed') return `${label} has been answered since it was listed. Call list_suggested_links again. Nothing was proposed.`;
+      if (items.some(i => i.label === label)) continue;
+      items.push({ label, from: refOf(a), to: refOf(b), link_kind: held.kind, decision: wanted.decision, why: held.why });
+    }
+    return record(s, proposal({
+      kind: 'decide_links', items,
+      calls: items.map(i => ({ method: 'POST' as const, path: '/api/document-links/state', body: { from: i.from.id, to: i.to.id, kind: i.link_kind, state: i.decision === 'confirm' ? 'confirmed' : 'dismissed' } })),
+    }));
+  }, {
+    name: 'propose_decide_links',
+    description:
+      'Prepare confirming or dismissing suggested connections that list_suggested_links showed (by their labels, K1…), for the person to confirm. "confirm" keeps the connection; "dismiss" says the two are not related and it is not suggested again. ' +
+      'Propose only what the person asked for or what the documents clearly support; when unsure, leave it out and say so.',
+    schema: z.object({
+      links: z.array(z.object({ label: z.string().describe('a suggestion label such as K2'), decision: z.enum(['confirm', 'dismiss']) })).min(1).max(MAX_SUGGESTIONS),
+    }),
+  });
+
+  return { proposeLink, listSuggested, proposeDecideLinks };
+}
+
+export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState) {
+  const kit = toolKit(stateOf);
+  const { getShareLink, listShareLinks, proposeShare, proposeUpdateShare, proposeRevoke } = shareTools(kit);
+  const { getFields, getResults, proposeNote, proposeEdit, proposeTags, proposeReviewed } = documentTools(kit);
+  const { listDoctors, listLibrary, proposeMergeDoctors, proposeMergeTests, proposeMergeLibrary } = libraryTools(kit);
+  const { listUploads, getUpload, getRegroupPlan, proposeConfirmGrouping, proposeAnalyse, proposeReread, proposeMergeDocuments, readPages, proposeMovePage, proposeRotatePage, proposeHidePage } = uploadTools(kit);
+  const { proposeLink, listSuggested, proposeDecideLinks } = linkTools(kit);
 
   return {
     read: [getFields, getResults, listShareLinks, getShareLink, listDoctors, listLibrary, listUploads, getUpload, getRegroupPlan, readPages, listSuggested],
