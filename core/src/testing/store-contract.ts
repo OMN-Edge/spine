@@ -266,6 +266,21 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
       });
     });
 
+    describe('a share link', () => {
+      it('is live until its end and until it is revoked, by the time it is asked at, and its list says so in true and false', async () => {
+        const link = { id: uuid(), label: null, scope: 'all' as const, scopeValue: null, createdAt: '2026-01-01T00:00:00.000Z', expiresAt: '2026-02-01T00:00:00.000Z', includeScans: false, language: null, requireApproval: false, allowChat: false };
+        await store.shareLinks.create(A, link);
+        expect((await store.shareLinks.findLive(link.id, '2026-01-31T23:00:00.000Z'))?.userId).toBe(A);
+        expect(await store.shareLinks.findLive(link.id, '2026-02-01T01:00:00.000Z')).toBeNull();
+        expect((await store.shareLinks.listFor(A))[0]).toMatchObject({ revoked: false, include_scans: false, pending_requests: 0 });
+        expect(await store.shareLinks.revoke(B, link.id, '2026-01-10T00:00:00.000Z')).toBe(false);
+        expect(await store.shareLinks.revoke(A, link.id, '2026-01-10T00:00:00.000Z')).toBe(true);
+        expect(await store.shareLinks.findLive(link.id, '2026-01-11T00:00:00.000Z')).toBeNull();
+        expect((await store.shareLinks.listFor(A))[0]!.revoked).toBe(true);
+        expect((await store.shareLinks.eventsFor(A, link.id, 10)).map(e => [e.kind, e.at])).toContainEqual(['revoked', '2026-01-10T00:00:00.000Z']);
+      });
+    });
+
     describe('what a share holds', () => {
       const slice = (documentIds: string[], over: { includeText?: boolean; overview?: string } = {}) => store.slice({
         userId: A, documentIds, includeText: over.includeText ?? false, includeScans: false,

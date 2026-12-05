@@ -13,19 +13,33 @@ import type {
   ShareRequest,
 } from '../types.js';
 
+/**
+ * What the owner sees of a link. No token column, not even the digest: the owner's list view never showed it and there is no reason to
+ * hand a client a capability digest (S-8).
+ */
+const SUMMARY_COLUMNS = `id, label, scope, scope_value, created_at, expires_at, revoked,
+  view_count, last_accessed_at, include_scans, language, require_approval, allow_chat, allow_download, overview,
+  (SELECT COUNT(*) FROM share_access_requests r
+    WHERE r.share_link_id = share_links.id AND r.user_id = share_links.user_id AND r.status = 'pending') AS pending_requests`;
+
+/** SQLite keeps the flags as 0 or 1; the owner is given true or false, as the type says. */
+const asSummary = (r: Record<string, unknown>): ShareLinkSummary => ({
+  id: r.id as string, label: (r.label as string | null) ?? null, scope: r.scope as ShareLinkSummary['scope'], scope_value: (r.scope_value as string | null) ?? null,
+  created_at: r.created_at as string, expires_at: r.expires_at as string, revoked: !!r.revoked, view_count: Number(r.view_count),
+  last_accessed_at: (r.last_accessed_at as string | null) ?? null, include_scans: !!r.include_scans, language: (r.language as string | null) ?? null,
+  require_approval: !!r.require_approval, allow_chat: !!r.allow_chat, allow_download: !!r.allow_download, overview: (r.overview as string | null) ?? null,
+  pending_requests: Number(r.pending_requests),
+});
+
+const asRequest = (r: Record<string, unknown>): ShareRequest => ({
+  id: r.id as string, share_link_id: r.share_link_id as string, link_label: (r.link_label as string | null) ?? null, link_active: !!r.link_active,
+  status: r.status as ShareRequest['status'], note: (r.note as string | null) ?? null, ip_address: (r.ip_address as string | null) ?? null,
+  user_agent: (r.user_agent as string | null) ?? null, requested_at: r.requested_at as string, decided_at: (r.decided_at as string | null) ?? null,
+});
+
 /** Every owner-facing statement filters by `user_id` (SECURITY.md P12). */
 export function shareLinkRepository(db: Database): ShareLinkRepository {
-  // No token column, not even the digest: the owner's list view never showed it
-  // and there is no reason to hand a client a capability digest (S-8).
-  const list = db.prepare(`
-    SELECT id, label, scope, scope_value, created_at, expires_at, revoked,
-           view_count, last_accessed_at, include_scans, language, require_approval, allow_chat, allow_download, overview,
-           (SELECT COUNT(*) FROM share_access_requests r
-             WHERE r.share_link_id = share_links.id AND r.user_id = share_links.user_id AND r.status = 'pending') AS pending_requests
-    FROM share_links
-    WHERE user_id = ?
-    ORDER BY created_at DESC
-  `);
+  const list = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM share_links WHERE user_id = ? ORDER BY created_at DESC`);
 
   const insert = db.prepare(`
     INSERT INTO share_links (id, user_id, label, scope, scope_value, created_at, expires_at, include_scans, language, require_approval, allow_chat, allow_download, overview)
@@ -51,7 +65,7 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
 
   const accessLog = db.prepare(`
     SELECT accessed_at, ip_address, country, document_id FROM share_link_access_log
-    WHERE share_link_id = ? AND user_id = ? ORDER BY accessed_at
+    WHERE share_link_id = ? AND user_id = ? ORDER BY accessed_at LIMIT ?
   `);
 
   // The cap is inside the statement, so two requests arriving together cannot both pass the count.
@@ -82,11 +96,7 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
   const insertEvent = db.prepare('INSERT INTO share_link_events (id, user_id, share_link_id, at, kind, detail) VALUES (?, ?, ?, ?, ?, ?)');
   const event = { run: (...args: unknown[]) => insertEvent.run(orderedRowId(), ...args) };
   const events = db.prepare('SELECT at, kind, detail FROM share_link_events WHERE share_link_id = ? AND user_id = ? ORDER BY at DESC, id DESC LIMIT ?');
-  const one = db.prepare(`
-    SELECT id, label, scope, scope_value, created_at, expires_at, revoked, view_count, last_accessed_at, include_scans, language, require_approval, allow_chat, allow_download, overview,
-           (SELECT COUNT(*) FROM share_access_requests r WHERE r.share_link_id = share_links.id AND r.user_id = share_links.user_id AND r.status = 'pending') AS pending_requests
-    FROM share_links WHERE id = ? AND user_id = ?
-  `);
+  const one = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM share_links WHERE id = ? AND user_id = ?`);
   const current = db.prepare('SELECT label, scope, scope_value, expires_at, revoked, include_scans, language, require_approval, allow_chat, allow_download, overview FROM share_links WHERE id = ? AND user_id = ?');
   const write = db.prepare(`
     UPDATE share_links SET label = ?, scope = ?, scope_value = ?, expires_at = ?, include_scans = ?, language = ?, require_approval = ?, allow_chat = ?, allow_download = ?, overview = ?
@@ -145,18 +155,10 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
     WHERE r.user_id = ? AND r.id = ?
   `);
   const decide = db.prepare('UPDATE share_access_requests SET status = ?, decided_at = ? WHERE id = ? AND user_id = ?');
-  const toRequest = (row: Record<string, unknown>): ShareRequest => ({ ...(row as unknown as ShareRequest), link_active: !!row.link_active });
 
   return {
     async listFor(userId) {
-      // SQLite keeps the flags as 0 or 1.
-      return (list.all(owner(userId)) as Array<Omit<ShareLinkSummary, 'include_scans' | 'require_approval' | 'allow_chat' | 'allow_download'> & { include_scans: number; require_approval: number; allow_chat: number; allow_download: number }>).map(row => ({
-        ...row,
-        include_scans: !!row.include_scans,
-        require_approval: !!row.require_approval,
-        allow_chat: !!row.allow_chat,
-        allow_download: !!row.allow_download,
-      }));
+      return (list.all(owner(userId)) as Array<Record<string, unknown>>).map(asSummary);
     },
 
     async create(userId, link: NewShareLink) {
@@ -180,20 +182,20 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
       })();
     },
 
-    async revoke(userId, id) {
+    async revoke(userId, id, now) {
       return db.transaction(() => {
         const changed = revoke.run(id, owner(userId)).changes > 0;
-        if (changed) event.run(owner(userId), id, new Date().toISOString(), 'revoked', null);
+        if (changed) event.run(owner(userId), id, now, 'revoked', null);
         return changed;
       })();
     },
 
-    async findLive(id) {
+    async findLive(id, now) {
       const row = findLive.get(id) as
         | { id: string; user_id: string; label: string | null; scope: string; scope_value: string | null; created_at: string; expires_at: string; include_scans: number; language: string | null; require_approval: number; allow_chat: number; allow_download: number; overview: string | null }
         | undefined;
       if (!row) return null;
-      if (new Date(row.expires_at) < new Date()) return null;
+      if (Date.parse(row.expires_at) < Date.parse(now)) return null;
 
       const resolved: ResolvedShareLink = {
         id: row.id,
@@ -218,8 +220,8 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
       if (countView) bumpViewCount.run(accessedAt, linkId);
     },
 
-    async accessLogFor(userId, linkId) {
-      return accessLog.all(linkId, owner(userId)) as AccessLogEntry[];
+    async accessLogFor(userId, linkId, limit) {
+      return accessLog.all(linkId, owner(userId), limit) as AccessLogEntry[];
     },
 
     async createRequest(linkId, r, maxPending) {
@@ -228,12 +230,12 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
 
     async listRequests(userId, now, linkId) {
       const rows = linkId ? listRequestsOfLink.all(now, owner(userId), linkId) : listRequests.all(now, owner(userId));
-      return (rows as Array<Record<string, unknown>>).map(toRequest);
+      return (rows as Array<Record<string, unknown>>).map(asRequest);
     },
 
     async getRequest(userId, id, now) {
       const row = getRequest.get(now, owner(userId), id) as Record<string, unknown> | undefined;
-      return row ? toRequest(row) : null;
+      return row ? asRequest(row) : null;
     },
 
     async decideRequest(userId, id, status, at) {
@@ -246,8 +248,8 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
     },
 
     async findFor(userId, id) {
-      const row = one.get(id, owner(userId)) as (Omit<ShareLinkSummary, 'include_scans' | 'require_approval' | 'allow_chat' | 'allow_download' | 'revoked'> & { include_scans: number; require_approval: number; allow_chat: number; allow_download: number; revoked: number }) | undefined;
-      return row ? { ...row, include_scans: !!row.include_scans, require_approval: !!row.require_approval, allow_chat: !!row.allow_chat, allow_download: !!row.allow_download, revoked: !!row.revoked } : null;
+      const row = one.get(id, owner(userId)) as Record<string, unknown> | undefined;
+      return row ? asSummary(row) : null;
     },
 
     async keyFor(userId, linkId) {

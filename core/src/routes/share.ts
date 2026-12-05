@@ -277,7 +277,7 @@ export async function shareRoutes(app: HttpApp) {
         // A scope that cannot be trusted ends the link: its copy would otherwise go on being served as it was.
         if (err instanceof ScopeError) {
           // Ended at the server first: while that fails the link stays live here, so the next refresh tries again.
-          try { await host.revoke(link.id); await store.shareLinks.revoke(req.userId, link.id); } catch (e) {
+          try { await host.revoke(link.id); await store.shareLinks.revoke(req.userId, link.id, new Date().toISOString()); } catch (e) {
             logger.warn('a share whose scope cannot be trusted could not be ended at the server', { linkId: link.id, error: describeError(e) });
           }
           continue;
@@ -401,7 +401,7 @@ export async function shareRoutes(app: HttpApp) {
     } catch (err) {
       // Part of it may have arrived: nothing of a link that was not made is left at the server.
       await host.revoke(id).catch(() => undefined);
-      await getStore().shareLinks.revoke(req.userId, id);
+      await getStore().shareLinks.revoke(req.userId, id, new Date().toISOString());
       const status = (err as { status?: number }).status;
       return reply.status(status && status >= 400 && status < 500 ? status : 502).send({ error: (err as Error).message || 'the link could not be published', code: (err as { code?: string }).code });
     }
@@ -587,7 +587,7 @@ export async function shareRoutes(app: HttpApp) {
     // The server first: it deletes the sealed copy, so the link stops at once. While it cannot be told, the link is not shown as ended, and ending it
     // again tells it again, one already ended here too (SECURITY.md S-83).
     try { await shareHost()!.revoke(req.params.id); } catch (err) { return reply.status(502).send({ error: (err as Error).message || 'the server could not be told, so the link still works' }); }
-    await store.shareLinks.revoke(req.userId, req.params.id);
+    await store.shareLinks.revoke(req.userId, req.params.id, new Date().toISOString());
     return reply.send({ ok: true });
   });
 }

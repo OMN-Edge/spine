@@ -1556,17 +1556,17 @@ export interface TagRepository {
 export interface ShareLinkRepository {
   listFor(userId: string): Promise<ShareLinkSummary[]>;
   create(userId: string, link: NewShareLink): Promise<void>;
-  /** False if the link is not the user's (or does not exist). */
-  revoke(userId: string, id: string): Promise<boolean>;
-  /** A link that is not revoked, by its id. No user: the link is the identity, and the recipient's copy holds one. */
-  findLive(id: string): Promise<ResolvedShareLink | null>;
+  /** False if the link is not the user's (or does not exist). `now` is when, for the link's history. */
+  revoke(userId: string, id: string, now: string): Promise<boolean>;
+  /** A link that is not revoked and has not ended at `now`, by its id. No user: the link is the identity, and the recipient's copy holds one. */
+  findLive(id: string, now: string): Promise<ResolvedShareLink | null>;
   /** P7. The reader is unauthenticated by definition. */
   logAccess(linkId: string, accessedAt: string, ipAddress: string | null, countView: boolean, where?: { country?: string | null; documentId?: string | null }): Promise<void>;
   /**
-   * The audit trail for one of the owner's links. SECURITY.md's operational
+   * The audit trail for one of the owner's links, oldest first and at most `limit` reads. SECURITY.md's operational
    * response for a leaked link is to read this.
    */
-  accessLogFor(userId: string, linkId: string): Promise<AccessLogEntry[]>;
+  accessLogFor(userId: string, linkId: string, limit: number): Promise<AccessLogEntry[]>;
 
   /**
    * Approval of a visitor's browser (SECURITY.md M-19). `createRequest` is how the owner's device records a request the server held for

@@ -32,7 +32,7 @@ export async function publicShareRoutes(app: HttpApp) {
   // The documents the link shares, in a language if one is asked for.
   app.get<{ Params: { link: string }; Querystring: { lang?: string } }>('/api/share/:link/documents', async (req, reply) => {
     const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
+    const link = await store.shareLinks.findLive(req.params.link, new Date().toISOString());
 
     if (!link) return reply.status(410).send({ error: 'link expired or revoked' });
 
@@ -80,7 +80,7 @@ export async function publicShareRoutes(app: HttpApp) {
   // can offer, and whether translating is on. Logged, since it is a read of the link.
   app.get<{ Params: { link: string } }>('/api/share/:link/meta', async (req, reply) => {
     const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
+    const link = await store.shareLinks.findLive(req.params.link, new Date().toISOString());
     if (!link) return reply.status(410).send({ error: 'link expired or revoked' });
     return reply.header('Cache-Control', 'no-store').send({
       language: link.language, languages: SUPPORTED_LANGUAGES, translation: translationEnabled(), chat: link.allowChat && chatEnabled(), landing_url: landingUrl(),
@@ -100,7 +100,7 @@ export async function publicShareRoutes(app: HttpApp) {
     reply: HttpReply,
   ): Promise<{ link: ResolvedShareLink; store: Store } | null> {
     const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
+    const link = await store.shareLinks.findLive(req.params.link, new Date().toISOString());
     if (!link) { reply.status(410).send({ error: 'link expired or revoked' }); return null; }
     try {
       resolveStoredScope(link.scope, link.scopeValue);

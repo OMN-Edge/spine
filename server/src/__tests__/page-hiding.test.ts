@@ -315,9 +315,9 @@ describe('a database from before pages could be hidden', () => {
     expect((await store.documents.findFor('u1', 'd1'))?.title).toBe('Old report');
     // A link made before links could include scans does not, and the owner sees that.
     expect((await store.shareLinks.listFor('u1')).map(l => [l.id, l.include_scans])).toEqual([['l1', false]]);
-    expect((await store.shareLinks.findLive('l1'))?.includeScans).toBe(false);
+    expect((await store.shareLinks.findLive('l1', new Date().toISOString()))?.includeScans).toBe(false);
     // Neither a document nor a link had a language before, and that is allowed.
-    expect((await store.shareLinks.findLive('l1'))?.language).toBeNull();
+    expect((await store.shareLinks.findLive('l1', new Date().toISOString()))?.language).toBeNull();
     expect((await store.documents.findFor('u1', 'd1'))?.language).toBeNull();
     await store.close?.();
   });
