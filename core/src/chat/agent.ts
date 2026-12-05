@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { tool, type ToolRuntime } from '@langchain/core/tools';
 import { AIMessage, HumanMessage, SystemMessage, type AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
+import type { Runnable } from '@langchain/core/runnables';
 import { Annotation, StateGraph, MessagesAnnotation, START, END } from '@langchain/langgraph';
 import { ToolNode } from '@langchain/langgraph/prebuilt';
 import { getStore } from '../store/index.js';
@@ -363,7 +365,7 @@ function buildTools(shared: boolean, help = false, records = false) {
   // A recipient gets no care chain (links between documents are the owner's, and no share route returns one: M-16) and no tool
   // that proposes a change: they have nothing to change.
   if (shared) return [searchDocuments, getDocument, getTestSeries, listTests];
-  const actions = buildActionTools(runtime => stateOf(runtime) as never);
+  const actions = buildActionTools(runtime => stateOf(runtime));
   return [searchDocuments, getDocument, getTestSeries, listTests, connected, explain, offerPerson, ...actions.read, ...actions.action];
 }
 
@@ -428,7 +430,7 @@ export function splitCitations(answer: string): string {
  * for tools: then what was shown is taken back (`reset`), because it was a lead-in and not the answer. A model that cannot
  * stream still works: its whole reply is one piece.
  */
-async function callStreaming(model: BaseChatModel, messages: BaseMessage[], progress: ChatProgress): Promise<AIMessage> {
+async function callStreaming(model: Runnable<BaseLanguageModelInput, AIMessageChunk>, messages: BaseMessage[], progress: ChatProgress): Promise<AIMessage> {
   let whole: AIMessageChunk | AIMessage | undefined;
   let tooling = false;
   let shown = false;
@@ -447,7 +449,9 @@ const countRounds = (messages: BaseMessage[]) => messages.filter(m => AIMessage.
 /** The agent as a graph: built once for a model and reused, because nothing in it belongs to a question (that is in the state). */
 function buildGraph(model: BaseChatModel, shared: boolean, help = false, records = false) {
   const tools = buildTools(shared, help, records);
-  const bound = (model as unknown as { bindTools(t: unknown[]): BaseChatModel }).bindTools(tools);
+  // `toolModel` (llm/chat-llm.ts) gives only a model that can be given tools.
+  if (!model.bindTools) throw new Error('the chat model cannot be given tools');
+  const bound = model.bindTools(tools);
   return new StateGraph(AgentState)
     .addNode('agent', async state => ({ messages: [await callStreaming(bound, state.messages, state.progress)] }))
     .addNode('tools', new ToolNode(tools, { handleToolErrors: true }))

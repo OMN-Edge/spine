@@ -85,9 +85,9 @@ export function standInClients(results: Partial<Record<LlmTask, unknown>> = {}):
   const calls: StandInCall[] = [];
   const clients = {} as TaskClients;
   for (const task of Object.values(buildTaskSpecs(loadLlmConfig({})))) {
-    clients[task.name] = isProseTask(task.name)
-      ? new StandInAgent(calls) as unknown as TaskClients['agent']
-      : RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' || task.name === 'titles' ? translatedWords(input) : null) ?? valueFor(task.jsonSchema); });
+    const name = task.name;
+    if (isProseTask(name)) { clients[name] = new StandInAgent(calls) as unknown as TaskClients['agent']; continue; }
+    clients[name] = RunnableLambda.from(async (input: unknown) => { calls.push({ task: task.name, messages: input as BaseMessage[] }); if (task.name === 'grouping' && process.env.STAND_IN_GROUPING === 'off') throw new Error('no model judged this group'); return results[task.name] ?? (task.name === 'translation' || task.name === 'titles' ? translatedWords(input) : null) ?? valueFor(task.jsonSchema); });
   }
   return { clients, calls };
 }

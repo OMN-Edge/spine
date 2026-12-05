@@ -8,7 +8,7 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import type { ContinuationResult, ExtractionResult } from '../types.js';
 import { buildContinuationPrompt, buildChatPrompt, buildExtractionPrompt, buildGroupingPrompt, buildLinkingPrompt, buildPageReadingPrompt, buildStampReadingPrompt, buildSummaryPrompt, buildTranslationPrompt } from './prompts.js';
 import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
-import { TASK_SCHEMAS, type LlmTask, type TaskClients } from './tasks.js';
+import { TASK_SCHEMAS, type LlmTask, type ProseClient, type TaskClients } from './tasks.js';
 import { answerAllowance, ranAway } from './answer-room.js';
 import {
   AnswerCutError,
@@ -119,6 +119,21 @@ async function pageForModel(imagePath: string): Promise<{ mime: string; data: st
   }
 }
 
+/**
+ * A label the model wrote back, without the square brackets the prompt gives it in ("[P1]", "[ P1 ]" and "P1" are P1). Found by the first run against a
+ * real model, which proposed a correct link that was thrown away for its brackets.
+ */
+const unbracket = (written: string): string => written.trim().replace(/^\[|\]$/g, '').trim();
+
+/**
+ * The chat model of a prose task, ready to be given tools: for one question or piece of work (`work`) it carries that id, so what the questions cost is
+ * counted by question and not by call. A model that cannot be given tools is none: the caller answers without them.
+ */
+function toolModel(base: ProseClient | undefined, work?: string): BaseChatModel | null {
+  const model = work && typeof base?.forWork === 'function' ? base.forWork(work) : base;
+  return model && typeof (model as { bindTools?: unknown }).bindTools === 'function' ? model : null;
+}
+
 export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatLlm {
   const log = config.logger ?? logger;
 
@@ -182,10 +197,8 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       if (!validated) return null;
       const labels = new Set(candidates.map(c => c.id));
       // The prompt gives each label "in square brackets", and a model often writes it back that way ("[1]"): the label is what is inside.
-      // (Found by the first run against a real model, which proposed a correct link that was thrown away for its brackets.)
-      const labelOf = (written: string) => written.trim().replace(/^\[|\]$/g, '').trim();
       // A label the model made up is not an answer about any document we sent.
-      return validated.links.filter(l => labels.has(labelOf(l.candidate))).map(l => ({ ...l, candidate: labelOf(l.candidate) }));
+      return validated.links.filter(l => labels.has(unbracket(l.candidate))).map(l => ({ ...l, candidate: unbracket(l.candidate) }));
     },
 
     async judgeGrouping(pages): Promise<GroupingJudgement | null> {
@@ -193,7 +206,7 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       const validated = await invokeValidated(clients, config, log, 'grouping', buildGroupingPrompt(pages), TASK_SCHEMAS.grouping);
       if (!validated) return null;
       const known = new Set(pages.map(p => p.id));
-      const clean = (labels: string[]) => labels.map(l => l.trim().replace(/^\[|\]$/g, '')).filter(l => known.has(l));
+      const clean = (labels: string[]) => labels.map(unbracket).filter(l => known.has(l));
       const once = (labels: string[]) => [...new Set(labels)];
       // A label the model made up names no page we sent; a page it left out is put back so none is lost.
       const groups = validated.groups.map(g => once(clean(g))).filter(g => g.length > 0);
@@ -216,27 +229,17 @@ export function buildChatLlm(clients: TaskClients, config: ChatLlmConfig): ChatL
       // A section label (D1.results) is a record of its own; its document (D1) may be cited too.
       const labels = new Set(records.flatMap(r => [r.label, r.label.split('.')[0]]));
       // A label the model made up names no record we sent.
-      const sources = [...new Set(validated.sources.map(s => s.trim().replace(/^\[|\]$/g, '')))].filter(s => labels.has(s));
+      const sources = [...new Set(validated.sources.map(unbracket))].filter(s => labels.has(s));
       return { answer: validated.answer.trim(), sources };
     },
 
-    helpModel(work) {
-      const base = clients.help as unknown as (BaseChatModel & { forWork?: (id: string) => BaseChatModel }) | undefined;
-      const model = work && typeof base?.forWork === 'function' ? base.forWork(work) : base;
-      return model && typeof (model as { bindTools?: unknown }).bindTools === 'function' ? model : null;
-    },
+    helpModel: work => toolModel(clients.help, work),
 
     deskModel() {
-      return (clients.desk as unknown as BaseChatModel | undefined) ?? null;
+      return clients.desk ?? null;
     },
 
-    agentModel(work) {
-      const base = clients.agent as unknown as (BaseChatModel & { forWork?: (id: string) => BaseChatModel }) | undefined;
-      // The model for one question carries the question's id, so what the questions cost is counted by question and not by call.
-      const model = work && typeof base?.forWork === 'function' ? base.forWork(work) : base;
-      // A model that cannot be given tools is no agent: the caller answers without them.
-      return model && typeof (model as { bindTools?: unknown }).bindTools === 'function' ? model : null;
-    },
+    agentModel: work => toolModel(clients.agent, work),
 
     async readStamps(imagePaths): Promise<StampReading | null> {
       if (imagePaths.length === 0) return { doctors: [] };
