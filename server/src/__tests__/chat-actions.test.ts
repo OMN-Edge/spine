@@ -526,6 +526,17 @@ describe('reviewing the connections the app suggested', () => {
     expect(text).not.toContain('Held back');
   });
 
+  it('lists a suggestion between documents older than the newest thousand', async () => {
+    const visit = await doc('Old cardiology visit', 'Consultation', '2001-03-01', OWNER_ID, 'consultation_note');
+    const labs = await doc('Old lipid panel', 'Cholesterol', '2001-03-05');
+    await suggest(visit.id, labs.id);
+    const sourceFileId = labs.sourceFileId;
+    for (let i = 0; i < 1000; i++) await seedDocument({ userId: OWNER_ID, sourceFileId, docDate: '2026-02-01', withPage: false });
+    await run([{ tools: [{ name: 'list_suggested_links', args: {} }] }, { say: 'One is waiting.' }]);
+    expect(toolText()).toMatch(/1 suggested connection waiting/);
+    expect(toolText()).toContain('Old lipid panel');
+  }, 60_000);
+
   it('says so when nothing is waiting, and never shows another user’s suggestions', async () => {
     await doc('My only document', 'Something of mine', '2026-03-01');
     const theirs1 = await doc('Their visit', 'x', '2026-03-01', otherId, 'consultation_note');
