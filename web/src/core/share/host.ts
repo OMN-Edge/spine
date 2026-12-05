@@ -3,6 +3,7 @@ import type { Store } from 'spine-core/store/types';
 import type { ShareHost } from 'spine-core/share-host';
 import { adoptKeptCalls, carryTranslations, type KeptCall } from 'spine-core/translation';
 import { isSupportedLanguage } from 'spine-core/languages';
+import { mapLimit } from 'spine-core/concurrency';
 import { currentOverview, overviewTexts, parseOverview } from 'spine-core/share-overview';
 import { sodium } from '../../crypto/sodium';
 import { uprightJpeg } from '../native/image-ops';
@@ -20,14 +21,6 @@ const SENDING = 4;
  * that is brought down to it. A PNG of a scanned page is several times larger, and every one is sent to the server and to each reader.
  */
 const SHARE_IMAGE_SIDE = 2400;
-
-/** Runs `work` on every item, `width` at a time; the first failure stops the rest and is thrown. */
-async function eachAtOnce<T>(items: T[], width: number, work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => {
-    while (next < items.length) await work(items[next++]);
-  }));
-}
 
 async function call(method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; ok404?: boolean } = {}): Promise<Response> {
   const res = await fetch(url, { method, headers: init.headers, body: init.body });
@@ -123,7 +116,8 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       // A link that follows the records is only ever sent again: one the server does not hold was never published from here, whoever wrote it into them (S-105).
       if (unlessUnchanged && !known) return { key, published: false, digest };
       const wanted = [...new Map(result.images.map(i => [names.get(i.pageId)!, i.from])).entries()];
-      const sendImages = () => eachAtOnce(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
+      // The first image that fails stops the rest: the publish has failed, and the images left would be sealed and sent for nothing.
+      const sendImages = () => mapLimit(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
         const { jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 });
         await call('PUT', `${at}/blob/${name}`, { headers: { 'content-type': 'application/octet-stream' }, body: (await sealPart(key, link.id, `blob-${name}`, new Uint8Array(jpeg))) as BodyInit });
       });

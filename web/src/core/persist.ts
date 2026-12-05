@@ -1,5 +1,6 @@
 import { sodium, sodiumNow } from '../crypto/sodium';
 import { memory } from './shims/fs';
+import { limiter } from 'spine-core/concurrency';
 import type { Change, ChangeLog, FileRegistryRepository } from 'spine-core/store/types';
 
 /**
@@ -305,18 +306,7 @@ export class Persistence {
    * How many files this device fetches at once. A screen of page pictures asks for all of them together, and the server lets an account have a few reads open (SECURITY.md S-58,
    * eight unless the operator says more), refusing the rest: the device keeps its own asks fewer than that, so nothing is refused and the rest wait their turn.
    */
-  private static readonly FETCHES_AT_ONCE = 6;
-  private fetchesOpen = 0;
-  private fetchQueue: Array<() => void> = [];
-  private async takeFetchSlot(): Promise<void> {
-    if (this.fetchesOpen < Persistence.FETCHES_AT_ONCE) { this.fetchesOpen++; return; }
-    await new Promise<void>(resolve => this.fetchQueue.push(resolve)); // the slot is handed over, not freed and taken again
-  }
-  private giveFetchSlot(): void {
-    const next = this.fetchQueue.shift();
-    if (next) next();
-    else this.fetchesOpen--;
-  }
+  private readonly fetchSlot = limiter(6);
 
   /**
    * Brings a file in without stopping the core: fetched and opened the ordinary way, in parallel with others, and put where the file layer
@@ -331,9 +321,7 @@ export class Persistence {
     let run = this.fetching.get(path);
     if (!run) {
       run = (async () => {
-        await this.takeFetchSlot();
-        let plaintext: Uint8Array;
-        try { ({ plaintext } = await this.store.get(part.objectId, 'blob')); } finally { this.giveFetchSlot(); }
+        const { plaintext } = await this.fetchSlot(() => this.store.get(part.objectId, 'blob'));
         if ((await this.hash(plaintext)) !== part.hash) throw new Error('a file is not what was saved');
         memory.supply(path, plaintext);
       })().catch(() => undefined).finally(() => { this.fetching.delete(path); });

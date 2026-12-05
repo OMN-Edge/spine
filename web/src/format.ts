@@ -77,12 +77,12 @@ export function formatBytes(bytes: number, lang: ScreenLanguage): string {
   return `${new Intl.NumberFormat(LOCALE[lang], { maximumFractionDigits: 1 }).format(value)} ${unit.name}`;
 }
 
-/** The sign a currency is written with in the language ("€", "lei"), or its code where there is none. */
 /** A month and its year, spelled out ("November 2026", "noiembrie 2026"), for a choice of month. */
 export function formatMonth(month: string, lang: ScreenLanguage): string {
   return new Intl.DateTimeFormat(LOCALE[lang], { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${month}-01T00:00:00Z`));
 }
 
+/** The sign a currency is written with in the language ("€", "lei"), or its code where there is none. */
 export function currencySymbol(currency: string, lang: ScreenLanguage): string {
   return new Intl.NumberFormat(LOCALE[lang], { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find(p => p.type === 'currency')?.value ?? currency;
 }
