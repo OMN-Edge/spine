@@ -24,7 +24,7 @@ import {
 } from '../identity/index.js';
 import { hashUserToken } from '../identity/index.js';
 import { windowLimiter, type WindowLimit } from '../rate-limit.js';
-import { loadInstanceKind, loadRegistrationMode, type InstanceKind, type RegistrationMode } from '../config.js';
+import { loadInstanceKind, loadRegistrationMode, signupLimits, waitlistSettings, type InstanceKind, type RegistrationMode } from '../config.js';
 import { AUTH_VALUE, parseKdfParams, parseVaultKeys } from '../vault-keys.js';
 import type { VaultKeys } from 'spine-core/store/types.js';
 import { resetMessage, verifyResetProof } from '../reset-proof.js';
@@ -126,9 +126,9 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
   // In all, as login has: each source and each address is limited, but a spread of them made the instance send mail to as many strangers as
   // there were sources, at its provider's cost and reputation, and take as many sign-ups (S-51). The per-source limit runs first.
   const hour = 60 * 60 * 1000;
-  const whole = (raw: string | undefined, fallback: number) => (Number.isInteger(Number(raw)) && Number(raw) > 0 && (raw ?? '').trim() !== '' ? Number(raw) : fallback);
-  const mailCap = windowLimiter({ max: opts.mailPerHour ?? whole(process.env.SPINE_MAIL_MAX_PER_HOUR, 120), windowMs: hour }, () => 'instance', 'too many requests just now, try again later', 'account mail cap');
-  const signupCap = windowLimiter({ max: opts.signupsPerHour ?? whole(process.env.SPINE_SIGNUPS_MAX_PER_HOUR, 60), windowMs: hour }, () => 'instance', 'too many sign-ups just now, try again later', 'sign-up cap');
+  const limits = signupLimits();
+  const mailCap = windowLimiter({ max: opts.mailPerHour ?? limits.mailPerHour, windowMs: hour }, () => 'instance', 'too many requests just now, try again later', 'account mail cap');
+  const signupCap = windowLimiter({ max: opts.signupsPerHour ?? limits.signupsPerHour, windowMs: hour }, () => 'instance', 'too many sign-ups just now, try again later', 'sign-up cap');
 
   /**
    * After the response, so how long the mail provider takes does not depend on whether the address exists. A failure is logged (with a status,
@@ -138,7 +138,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
 
   /** Whether this month's estimated AI cost, all accounts together, has reached `SPINE_AI_CEILING_EUR` (unset: never). One count is read, and only after the limits on sign-ups have passed. */
   const aiCeilingReached = async (): Promise<boolean> => {
-    const limit = Number(process.env.SPINE_AI_CEILING_EUR);
+    const limit = signupLimits().aiCeilingEur;
     if (!(limit > 0)) return false;
     const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(utcMonth(new Date())));
     return spent / 1e6 >= limit;
@@ -146,7 +146,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
 
   // What the sign-in page needs to know before anyone is signed in.
   app.get('/api/auth/options', async (_req, reply) => {
-    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator(), contact: operatorContact() });
+    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: waitlistSettings().on, operator: await currentOperator(), contact: operatorContact() });
   });
 
   if (registration === 'open' || registration === 'approval') {

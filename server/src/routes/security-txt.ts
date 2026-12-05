@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { publicUrl } from 'spine-core/config.js';
+import { securityContactSettings } from '../config.js';
 
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -20,7 +21,8 @@ export function securityContact(raw: string | undefined): string | null {
 export async function securityTxtRoutes(app: FastifyInstance) {
   app.get('/.well-known/security.txt', async (_req, reply) => {
     // A contact of its own for vulnerabilities when the operator has one, else the contact for everything.
-    const contact = securityContact(process.env.SPINE_OPERATOR_SECURITY_CONTACT) ?? securityContact(process.env.SPINE_OPERATOR_CONTACT);
+    const set = securityContactSettings();
+    const contact = securityContact(set.security) ?? securityContact(set.operator);
     if (!contact) return reply.status(404).type('text/plain; charset=utf-8').send('not found\n');
     const expires = new Date(Date.now() + YEAR_MS).toISOString().replace(/\.\d{3}Z$/, 'Z');
     const body = [`Contact: ${contact}`, `Expires: ${expires}`, 'Preferred-Languages: en', `Canonical: ${publicUrl('/.well-known/security.txt')}`, ''].join('\n');

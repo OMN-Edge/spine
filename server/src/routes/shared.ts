@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'crypto';
 import type { FastifyInstance } from 'fastify';
 import { v4 as uuidv4 } from 'uuid';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { sharedLimits } from '../config.js';
+import { landingSetting, receiptKeysSetting, sharedLimits } from '../config.js';
 import { accountEntitlements, liveSharesFor } from '../plans/entitlements.js';
 import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, readBlob, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
 import { createHash } from 'crypto';
@@ -93,7 +93,7 @@ export async function relaySigned(raw: unknown, linkId: string, now = Date.now()
   const parsed = receiptSchema.safeParse(raw);
   if (!parsed.success) return false;
   const { sig, ...signed } = parsed.data;
-  const key = (await receiptKeys(process.env.SPINE_RECEIPT_KEYS)).get(signed.key);
+  const key = (await receiptKeys(receiptKeysSetting())).get(signed.key);
   if (!key || signed.subject !== `share:${linkId}` || !(RECEIPT_TASKS as readonly string[]).includes(signed.task)) return false;
   if (signed.at < now - KEPT_FRESH_MS || signed.at > now + 5 * 60_000) return false;
   return signedBy(key, receiptMessage(signed), sig);
@@ -502,7 +502,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
     const settings = relaySettings();
     // Where the footer leads is the operator's to name, relay or no relay: the recipient's core cannot read this process's environment.
-    const landing = (process.env.SPINE_LANDING_URL ?? '').trim();
+    const landing = landingSetting();
     return reply.header('Cache-Control', 'no-store').send({ env: { ...(landing ? { SPINE_LANDING_URL: landing } : {}), ...(settings ? relayEnv(settings) : {}) } });
   });
 

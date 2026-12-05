@@ -6,7 +6,7 @@ import { sendQuietly, type MailMessage } from '../mail/index.js';
 import { composeMail } from '../mail/layout.js';
 import { recipientLanguage, tm, tmn } from '../mail/i18n.js';
 import { mailMoment } from '../mail/when.js';
-import { adminEmails } from '../config.js';
+import { adminEmails, alertEmail } from '../config.js';
 import { DEFAULT_HOURS, localParts, within, type Hours } from './hours.js';
 import { jobsOf, may, type Job } from './jobs.js';
 import { supportEvents } from './events.js';
@@ -137,7 +137,7 @@ export function listenForRequests(admins: () => Set<string> = adminEmails): void
 export async function alertJob(job: Job, subject: string, lines: string[], path: string, now: Date = new Date(), admins: Set<string> = adminEmails()): Promise<number> {
   const store = getAccountsStore();
   const to = new Map<string, { email: string; language?: string | null; time_zone?: string | null; display_name?: string | null; hours: Hours }>();
-  const alert = process.env.SPINE_ALERT_EMAIL?.trim().toLowerCase();
+  const alert = alertEmail();
   if (alert) {
     const user = await store.users.findByEmail(alert);
     const row = user ? await store.staff.get(user.id) : null;

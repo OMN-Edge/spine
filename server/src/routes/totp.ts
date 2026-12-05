@@ -14,6 +14,7 @@ import {
   matchTotp,
   otpauthUri,
 } from '../identity/index.js';
+import { totpIssuer } from '../config.js';
 
 /**
  * Managing the second factor (SECURITY.md M-12). Every route needs a session, and the
@@ -35,7 +36,7 @@ export async function totpRoutes(app: FastifyInstance, opts: TotpRouteOptions = 
     windowLimiter({ max: opts.attempts ?? 10, windowMs: 10 * 60 * 1000 }, req => req.userId || null, 'too many requests, try again later', 'authenticator attempts'),
   ];
 
-  const issuer = () => process.env.SPINE_DOMAIN || 'Archive';
+  const issuer = () => totpIssuer();
 
   app.get('/api/auth/totp', { preHandler: [requireAuth] }, async (req, reply) => {
     const store = getAccountsStore();

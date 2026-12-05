@@ -11,6 +11,7 @@ import { MIN_SECRET_LENGTH } from './token.js';
 import { isProvider, resolveModel, storedModels } from './ai-models.js';
 import { checkProvider } from './provider-check.js';
 import { priceQuestion, readPrices } from './price-reader.js';
+import { envNumber } from '../config.js';
 
 /**
  * The relay service: what `main.ts` (and the check's `testing/stand-in-relay.ts`) start once they have registered a store and the providers
@@ -19,7 +20,7 @@ import { priceQuestion, readPrices } from './price-reader.js';
  * region and project must be stated and a Google API key is refused, as for the server's own calls). The daily allowance per user is counted in the store's `usage`.
  */
 /** A count of calls a day: a whole number, 0 for none; anything else gives the default. */
-const count = (raw: string | undefined, fallback: number) => (raw !== undefined && raw.trim() !== '' && Number.isInteger(Number(raw)) && Number(raw) >= 0 ? Number(raw) : fallback);
+const count = (raw: string | undefined, fallback: number) => envNumber(raw, fallback, { min: 0 });
 
 /**
  * The relay's daily allowances: one account (`SPINE_RELAY_DAILY_CALLS`, 500), one share link (`SPINE_RELAY_SHARE_DAILY_CALLS`, 200), one

@@ -1,11 +1,11 @@
+import { envNumber } from './config.js';
 /**
  * How many bytes of a share one source may read in an hour (SECURITY.md S-57). A share's id is in every address, and its sealed copy can be a
  * hundred megabytes; a limit on requests lets a source with the id pull the whole copy sixty times a minute, from a home connection, so the
  * limit is in bytes. `SPINE_SHARE_READ_MB_PER_HOUR`, default 2048; a bad value gives the default.
  */
 export function shareReadBytesPerHour(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number(env.SPINE_SHARE_READ_MB_PER_HOUR);
-  return Number.isInteger(n) && n >= 1 ? n * 1024 * 1024 : 2048 * 1024 * 1024;
+  return envNumber(env.SPINE_SHARE_READ_MB_PER_HOUR, 2048) * 1024 * 1024;
 }
 
 const MAX_KEYS = 100_000;
