@@ -1,6 +1,7 @@
 import { alert as alertOperator, log as logger, store as billingStore } from './host.js';
 import type { BillingStore, SubscriptionRecord } from './store.js';
 import type { ProviderEvent, ProviderId } from './provider.js';
+import { reasonOf } from './reason.js';
 
 const day = (now = new Date()) => now.toISOString().slice(0, 10);
 
@@ -115,7 +116,7 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
     await store.billing.put(next);
     await takeFoundingPlace(store, userId, next);
     if (plans.entitles(next, new Date(at))) await plans.bought?.(userId);
-    await plans.changed?.(userId, previous, next).catch(err => logger.warn('the application could not act on a changed subscription', { reason: err instanceof Error ? err.message : String(err) }));
+    await plans.changed?.(userId, previous, next).catch(err => logger.warn('the application could not act on a changed subscription', { reason: reasonOf(err) }));
     return 'applied';
   }
   // A purchase completed: link the account to the provider's customer and subscription at once, with a short placeholder end that the

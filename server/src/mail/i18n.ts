@@ -10,6 +10,10 @@ import { DICTIONARIES } from './translations.js';
  */
 export type Recipient = string | { email: string; language?: string | null; time_zone?: string | null; display_name?: string | null };
 
+/** An account as a mail is addressed to it: the address, the language and the clock it reads in, and the name it is greeted by; nothing else of the account. */
+export const recipientOf = (u: { email: string; language?: string | null; time_zone?: string | null; display_name?: string | null }): Exclude<Recipient, string> =>
+  ({ email: u.email, language: u.language, time_zone: u.time_zone, display_name: u.display_name });
+
 export const recipientEmail = (to: Recipient): string => (typeof to === 'string' ? to : to.email);
 
 /** The language a message to this recipient is written in: the account's if mail is written in it, else English. */

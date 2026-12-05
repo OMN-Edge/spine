@@ -1,6 +1,7 @@
 import { logger } from 'spine-core/logger.js';
 import { billingProvider } from './provider.js';
 import type { Priced } from '../plans/products.js';
+import { reasonOf } from '../failure.js';
 
 /** What a plan costs, in the major unit of one currency (euros, not cents). */
 export interface Amounts { year: number; month: number }
@@ -73,7 +74,7 @@ async function readPrices(config: Priced, now: number): Promise<Prices | null> {
     failedAt = 0;
     return prices;
   } catch (err) {
-    logger.warn('the prices could not be read from the payment provider', { reason: err instanceof Error ? err.message : String(err) });
+    logger.warn('the prices could not be read from the payment provider', { reason: reasonOf(err) });
     failedAt = now;
     return stale;
   }

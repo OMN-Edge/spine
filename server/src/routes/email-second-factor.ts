@@ -9,6 +9,7 @@ import { hasSecondFactor, passwordIsRight } from '../identity/index.js';
 import { endOtherSessions } from '../identity/index.js';
 import { type SessionData } from '../identity/index.js';
 import { PENDING_LOGIN_MS, SECOND_FACTOR_ATTEMPTS } from './auth.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * A code sent to the address as the account's second step, chosen by its owner (SECURITY.md S-20; `SPINE_EMAIL_2FA=required` makes it the floor for
@@ -49,7 +50,7 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     try {
       await getMailer().send(signInCodeMail(user, code));
     } catch (err) {
-      req.log.error({ userId: user.id, err: err instanceof Error ? err.message : String(err) }, 'could not send the code');
+      req.log.error({ userId: user.id, err: reasonOf(err) }, 'could not send the code');
       return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
     }
     (req.session as SessionData).emailEnrol = { hash: hashEmailCode(user.id, code), expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
@@ -83,7 +84,7 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     // Ends the user's other sessions, which were issued without the second step (P13).
     await endOtherSessions(req.userId, session);
     const account = await store.users.findById(req.userId);
-    if (account) mailAfter(req, req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
+    if (account) mailAfter(req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
     req.log.info({ userId: req.userId }, 'second step by email enabled');
     return reply.send({ ok: true });
   });
@@ -96,7 +97,7 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     if (!(await passwordIsRight(req.userId, req.body?.password))) return reply.status(401).send({ error: 'password is incorrect' });
 
     await store.users.setEmailSecondFactor(user.id, false);
-    mailAfter(req, user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
+    mailAfter(user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
     req.log.info({ userId: user.id }, 'second step by email disabled');
     return reply.send({ ok: true });
   });

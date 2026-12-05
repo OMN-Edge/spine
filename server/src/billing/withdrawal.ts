@@ -5,6 +5,7 @@ import { logger } from 'spine-core/logger.js';
 import { plansFor } from '../plans/mapping.js';
 import { loadBillingConfig } from './config.js';
 import { billingProvider } from './provider.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * Ends the plan a withdrawal is from, at once: the days kept from the refund are counted to the request, so the plan stops with it and does not renew while the operator
@@ -22,7 +23,7 @@ export async function endWithdrawnPlan(request: Pick<WithdrawalRecord, 'id' | 'u
     if (ended) await applyProviderEvent(provider.id, ended, await plansFor(config));
     return true;
   } catch (err) {
-    logger.warn('a plan being withdrawn from could not be ended; it is tried again', { reason: err instanceof Error ? err.message : String(err) });
+    logger.warn('a plan being withdrawn from could not be ended; it is tried again', { reason: reasonOf(err) });
     return false;
   }
 }

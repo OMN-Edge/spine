@@ -48,6 +48,7 @@ import { useAccountsStore } from './store.js';
 import { useSessionAuth } from './identity/index.js';
 import { asHttp } from './http-host.js';
 import { contactWarning } from './legal.js';
+import { reasonOf } from './failure.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -79,7 +80,7 @@ if (keepsFilesHere()) {
   console.log('keeps no file on this machine: the accounts are in Postgres and the sealed bytes in a bucket');
 }
 // A bad SPINE_OBJECTS stops the process here and not at the first upload.
-try { objects(); } catch (err) { console.error(err instanceof Error ? err.message : String(err)); process.exit(1); }
+try { objects(); } catch (err) { console.error(reasonOf(err)); process.exit(1); }
 // With open registration anyone can make accounts: say at start if the disk could not hold a handful of them at the quota (SECURITY.md S-56).
 const roomWarning = loadRegistrationMode() === 'open' ? quotaWarning(disk.free(), vaultLimits().accountBytes) : null;
 if (roomWarning) console.warn(`warning: ${roomWarning}`);
@@ -206,7 +207,7 @@ try {
   accounts = await getAccountsStore().users.list();
 } catch (err) {
   // e.g. a database from before multi-user: the message says what to do.
-  console.error(`Refusing to start — ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Refusing to start — ${reasonOf(err)}`);
   process.exit(1);
 }
 if (accounts.length === 0) {

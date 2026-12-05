@@ -1,6 +1,7 @@
 import { store as billingStore } from './host.js';
 import type { CatalogLink, CatalogPrice, CatalogProduct } from './store.js';
 import type { BillingProvider, ProviderCatalog } from './provider.js';
+import { reasonOf } from './reason.js';
 
 /**
  * The operator's product catalog: what is sold, each price as a version, and where each version is at the payment provider. **The application declares its products**
@@ -154,7 +155,7 @@ export async function publish(templates: ProductTemplate[], provider: BillingPro
       }
       reports.push({ product: view.id, state: sent ? 'published' : 'in_step', message: null });
     } catch (err) {
-      reports.push({ product: view.id, state: 'failed', message: err instanceof Error ? err.message : String(err) });
+      reports.push({ product: view.id, state: 'failed', message: reasonOf(err) });
     }
   }
   return reports;
@@ -236,7 +237,7 @@ export async function drift(templates: ProductTemplate[], provider: BillingProvi
         const found = Math.round(reading.amount * 10 ** digits);
         if (found !== price.current.amount_minor || reading.currency.toUpperCase() !== price.currency) out.push({ product: view.id, period: price.period, currency: price.currency, expectedMinor: price.current.amount_minor, foundMinor: found, message: null });
       } catch (err) {
-        out.push({ product: view.id, period: price.period, currency: price.currency, expectedMinor: price.current.amount_minor, foundMinor: null, message: err instanceof Error ? err.message : String(err) });
+        out.push({ product: view.id, period: price.period, currency: price.currency, expectedMinor: price.current.amount_minor, foundMinor: null, message: reasonOf(err) });
       }
     }
   }

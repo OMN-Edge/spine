@@ -8,7 +8,7 @@ import { staffRoutes } from './staff.js';
 import { supportRoutes } from './support.js';
 import { SETTING_JOB } from '../operator-settings.js';
 import { approvedMail, deleteAccount, signInLink } from '../identity/index.js';
-import { getMailer } from '../mail/index.js';
+import { getMailer, sendQuietly } from '../mail/index.js';
 import { claimWelcome } from '../lifecycle.js';
 import { dashboardOf, type Dashboard } from '../dashboard.js';
 import { checklistOf, forgetChecks } from '../admin-checklist.js';
@@ -33,6 +33,8 @@ import { buildJournal, periodBounds } from '../billing/invoicing/journal.js';
 import { changeVat, vatChosen, vatOf } from '../billing/invoicing/vat.js';
 import { invoiceBrand } from '../billing/invoicing/brand.js';
 import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'spine-anaf/index.js';
+import { reasonOf } from '../failure.js';
+import { recipientOf } from '../mail/i18n.js';
 
 /**
  * The operator's side, by job (SECURITY.md M-57; `staff/jobs.ts`): every route names the job it belongs to and whether it looks or changes, and the
@@ -161,7 +163,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       await efactura.link.complete(code, state);
       return back('ok');
     } catch (err) {
-      logger.warn('the ANAF authorisation was not completed', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('the ANAF authorisation was not completed', { reason: reasonOf(err) });
       return back('error');
     }
   });
@@ -210,7 +212,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const user = await store.users.findById(request.user_id);
     const at = new Date().toISOString();
     const mailer = getMailer();
-    const tell = async (message: ReturnType<typeof withdrawalAcceptedMail>) => { if (mailer.enabled) await mailer.send(message).catch(err => logger.warn('a withdrawal mail could not be sent', { reason: err instanceof Error ? err.message : String(err) })); };
+    const tell = async (message: ReturnType<typeof withdrawalAcceptedMail>) => { await sendQuietly(message, 'a withdrawal mail'); };
     const config = loadBillingConfig();
     const sub = await store.billing.get(request.user_id);
     // The one the request is for: the account may be gone, or have another since (SECURITY.md S-137).
@@ -221,10 +223,10 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       const paid = await billingProvider(config).withdraw({ subscriptionId, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}`, since });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));
-      if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, paid.refundedMinor, paid.currency));
+      if (user) await tell(withdrawalAcceptedMail(recipientOf(user), paid.refundedMinor, paid.currency));
       return reply.send({ ok: true, refunded: paid.refundedMinor / 100, currency: paid.currency });
     } catch (err) {
-      logger.warn('a withdrawal could not be paid back', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a withdrawal could not be paid back', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not do it; nothing is marked as decided, so it can be tried again' });
     }
   });
@@ -341,10 +343,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     if (user?.approved === 0 && !user.email_verified_at && getMailer().enabled) return reply.status(409).send({ error: 'the address is not confirmed yet: the person opens the link in their mail first', code: 'email_not_verified' });
     if (!user || !(await store.users.approve(user.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such account waiting for approval' });
     logger.info('an account was approved', { by: req.userId, userId: user.id });
-    const mailer = getMailer();
-    if (mailer.enabled) {
-      mailer.send(approvedMail(user, signInLink(), await claimWelcome(store, user.id))).catch(err => logger.error('could not send the approval mail', { err: err instanceof Error ? err.message : String(err) }));
-    }
+    if (getMailer().enabled) void sendQuietly(approvedMail(user, signInLink(), await claimWelcome(store, user.id)), 'the approval mail', { userId: user.id });
     return reply.send({ ok: true });
   });
 

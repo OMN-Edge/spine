@@ -103,7 +103,7 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
       if ([...kept, 'wrapped_private_key' as const].some(k => keys[k] !== held[k])) return reply.status(409).send({ error: 'the keys changed on another device; try again', code: 'conflict' });
       await changeCredential(req, req.userId, authValue ?? null, keys, true);
       const user = await getAccountsStore().users.findById(req.userId);
-      if (user) mailAfter(req, user.id, securityChangeMail(user, authValue ? 'passwordChanged' : 'recoveryKitReplaced', new Date().toISOString()), 'vault change');
+      if (user) mailAfter(user.id, securityChangeMail(user, authValue ? 'passwordChanged' : 'recoveryKitReplaced', new Date().toISOString()), 'vault change');
       req.log.info({ userId: req.userId }, 'vault keys rewrapped');
       return reply.send({ ok: true });
     },

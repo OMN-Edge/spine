@@ -47,7 +47,7 @@ export async function ownAccountRoutes(app: FastifyInstance) {
       return reply.status(409).send({ error: 'this vault has no reset verifier, so it cannot be recovered with the recovery kit alone', code: 'verifier_missing' });
     }
     await store.users.setEmailRecovery(req.userId, enabled);
-    mailAfter(req, user.id, securityChangeMail(user, enabled ? 'emailRecoveryOn' : 'emailRecoveryOff', new Date().toISOString()), 'email recovery setting');
+    mailAfter(user.id, securityChangeMail(user, enabled ? 'emailRecoveryOn' : 'emailRecoveryOff', new Date().toISOString()), 'email recovery setting');
     req.log.info({ userId: req.userId, enabled }, 'email recovery setting changed');
     return reply.send({ ok: true, email_recovery: enabled });
   });
@@ -106,7 +106,7 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     const farewell = accountDeletedMail(user, new Date().toISOString());
     const summary = await deleteAccount(req.userId);
     logger.info('an account was deleted by its owner', { objects: summary.objects });
-    mailAfter(req, req.userId, farewell, 'account deleted');
+    mailAfter(req.userId, farewell, 'account deleted');
     await req.session.destroy();
     return reply.send({ deleted: true, ...summary });
   });
@@ -122,7 +122,7 @@ export async function ownAccountRoutes(app: FastifyInstance) {
     }
     const summary = await wipeAccount(req.userId);
     logger.info('an account was wiped by its owner', { objects: summary.objects });
-    mailAfter(req, user.id, recordsErasedMail(user, 'wiped', new Date().toISOString()), 'wipe');
+    mailAfter(user.id, recordsErasedMail(user, 'wiped', new Date().toISOString()), 'wipe');
     await req.session.destroy();
     return reply.send({ wiped: true, ...summary });
   });

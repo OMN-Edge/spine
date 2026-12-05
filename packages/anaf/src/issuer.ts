@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { AnafError } from './error.js';
+import { AnafError, reasonOf } from './error.js';
 import type { InvoiceDraft, Issuer, IssuedInvoice, RefundPart } from './invoice.js';
 import type { DocumentStore, StoredDocument } from './store.js';
 import { AnafLink, pdfOf, type UploadResult } from './anaf.js';
@@ -158,7 +158,7 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
       let rate: number | undefined;
       if (taxed && draft.currency.toUpperCase() !== 'RON') {
         if (!settings.exchangeRate) throw new AnafError('an invoice with VAT in another currency needs the National Bank\'s rate', false);
-        try { rate = await settings.exchangeRate(draft.currency, doc.issue_date); } catch (err) { throw new AnafError(`the exchange rate could not be read: ${err instanceof Error ? err.message : String(err)}`, true); }
+        try { rate = await settings.exchangeRate(draft.currency, doc.issue_date); } catch (err) { throw new AnafError(`the exchange rate could not be read: ${reasonOf(err)}`, true); }
       }
       // No seller yet: the invoice is numbered and waits, and is made once an administrator has saved one.
       const seller = await settings.seller();

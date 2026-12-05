@@ -18,6 +18,8 @@ import { keepDocument } from './own-pdf.js';
 import { sellerOf } from './seller.js';
 import { vatOf } from './vat.js';
 import { vatTreatment } from 'spine-anaf/index.js';
+import { reasonOf } from '../../failure.js';
+import { recipientOf } from '../../mail/i18n.js';
 
 /**
  * The queue of invoices (`spine-billing`, `invoicing/queue.ts`) with Spine's settings: which provider the operator named, made once for the process, the context a pass runs in, and the
@@ -103,7 +105,7 @@ export async function invoiceNewPayment(ref: string, userId: string | null): Pro
     await store.billing.queueInvoice(ref, userId, new Date().toISOString());
     await processInvoice(ref, ctx);
   } catch (err) {
-    logger.error('an invoice could not be queued or tried', { ref, reason: err instanceof Error ? err.message : String(err) });
+    logger.error('an invoice could not be queued or tried', { ref, reason: reasonOf(err) });
   }
 }
 
@@ -144,9 +146,9 @@ async function tellOfInvoice(document: { ref: string; issuerRef: string; userId:
   const said = await invoiceSummary({ ref: document.ref, issuer_ref: document.issuerRef });
   const config = loadBillingConfig();
   const next = !document.credit && document.subscriptionId && config.enabled
-    ? await billingProvider(config).nextPayment(document.subscriptionId).catch(err => { logger.warn('a plan’s next payment could not be read for the mail', { reason: err instanceof Error ? err.message : String(err) }); return null; })
+    ? await billingProvider(config).nextPayment(document.subscriptionId).catch(err => { logger.warn('a plan’s next payment could not be read for the mail', { reason: reasonOf(err) }); return null; })
     : null;
-  await mailer.send(invoiceReadyMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, {
+  await mailer.send(invoiceReadyMail(recipientOf(user), {
     number: document.number, credit: document.credit, reason: document.reason,
     what: said?.what ?? null, totalMinor: said?.totalMinor ?? null, currency: said?.currency ?? null,
     renewal: next ? { at: next.at, minor: next.amountMinor, currency: next.currency } : null,

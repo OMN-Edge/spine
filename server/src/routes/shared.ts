@@ -19,12 +19,11 @@ const MAX_BLOBS = 10_000;
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import { countryOf } from '../geo.js';
 import { accessRequestMail, cardOpenedMail, cardReviewMail } from '../identity/index.js';
-import { getMailer } from '../mail/index.js';
+import { getMailer, sendQuietly } from '../mail/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { issueToken } from '../relay/token.js';
 import { relaySettings, relayEnv } from './relay.js';
 import { windowLimiter } from '../rate-limit.js';
-import { logger } from 'spine-core/logger.js';
 import { chargeLink, linksRefuse } from '../plans/links.js';
 import { logFailure } from '../failure.js';
 
@@ -116,7 +115,7 @@ export async function remindCardReviews(now = new Date()): Promise<number> {
     // Marked first: a mail that fails is not tried every hour, and the next year's reminder is the retry. Whoever marks it is the one that mails it,
     // so several instances running this pass at once send one mail, not one each.
     if (!(await store.shared.markReminded(due.id, now.toISOString(), year))) continue;
-    await mailer.send(cardReviewMail(owner)).then(() => { sent++; }, logFailure('mailing the owner to review a card', { account: owner.id }));
+    if (await sendQuietly(cardReviewMail(owner), 'the card-review mail', { account: owner.id })) sent++;
   }
   return sent;
 }
@@ -453,10 +452,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
         const again = (await getAccountsStore().shared.pendingRequests(bundle.userId)).find(r => r.bundleId === bundle.id && r.visitorKey === key);
         return reply.header('Cache-Control', 'no-store').send({ request_id: again?.id ?? null, status: again?.status ?? 'pending', known: true });
       }
-      const mailer = getMailer();
-      if (mailer.enabled) {
+      if (getMailer().enabled) {
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country)).catch(logFailure('mailing the owner about a request to open a share'));
+        if (owner) void sendQuietly(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country), 'the mail of a request to open a share', { account: owner.id });
       }
       return reply.status(202).header('Cache-Control', 'no-store').send({ request_id: id, status: 'pending' });
     },
@@ -487,11 +485,10 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (bundle.kind === 'card' && typeof doc !== 'string') {
       // Every opening is logged (above); the owner is mailed the first in a while, so a card shown ten times at a desk is one mail.
       const last = cardMailed.get(bundle.id) ?? 0;
-      const mailer = getMailer();
-      if (mailer.enabled && Date.now() - last > CARD_MAIL_EVERY_MS) {
+      if (getMailer().enabled && Date.now() - last > CARD_MAIL_EVERY_MS) {
         cardMailed.set(bundle.id, Date.now());
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null))).catch(logFailure('mailing the owner about a card being opened'));
+        if (owner) void sendQuietly(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null)), 'the mail of a card being opened', { account: owner.id });
       }
     }
     return reply.status(204).send();

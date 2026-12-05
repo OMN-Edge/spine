@@ -1,6 +1,7 @@
 import { logger } from 'spine-core/logger.js';
 import type { SubscriptionRecord } from 'spine-core/store/types.js';
 import { billingProvider, type Enabled } from './provider.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * What a plan's next payment will be, for the account page and the mail after a payment: **asked of the payment provider, never worked out from the price list**, because a
@@ -30,7 +31,7 @@ export async function renewalOf(config: Enabled, sub: SubscriptionRecord | null,
     renewal = next ? { minor: next.amountMinor, currency: next.currency } : null;
   } catch (err) {
     failed = true;
-    logger.warn('a subscription’s next payment could not be read', { reason: err instanceof Error ? err.message : String(err) });
+    logger.warn('a subscription’s next payment could not be read', { reason: reasonOf(err) });
   }
   if (kept.size >= MAX_KEPT) kept.clear();
   kept.set(sub.subscription_id, { at: now, stamp: sub.updated_at, renewal, failed });

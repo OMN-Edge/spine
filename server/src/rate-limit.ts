@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { countInStore, limitsWhere } from './limits.js';
+import { reasonOf } from './failure.js';
 
 /**
  * A fixed-window counter, keyed by whatever the caller chooses.
@@ -37,7 +38,7 @@ export function windowLimiter(
     const now = Date.now();
     if (shared) {
       // A count that cannot be made lets the request through and says so: the database is needed for the request itself, so the limiter is not what is down.
-      const count = await countInStore(name, key, limit.windowMs, now).catch(err => { req.log.error({ limiter: name, err: err instanceof Error ? err.message : String(err) }, 'a limit could not be counted'); return 0; });
+      const count = await countInStore(name, key, limit.windowMs, now).catch(err => { req.log.error({ limiter: name, err: reasonOf(err) }, 'a limit could not be counted'); return 0; });
       if (count > limit.max) {
         req.log.warn({ ip: req.ip, ...limit, limiter: name }, 'rate limit exceeded');
         return reply.status(429).send({ error: message });

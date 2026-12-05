@@ -6,6 +6,7 @@ import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { CODE_TEXT } from '../billing/codes.js';
 import { withCatalog, type Priced } from '../plans/products.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * The discount codes of the operator (`web/src/components/AdminCodes.tsx`), listed to whoever holds the marketing job, made or turned off by an administrator only: made here and kept at the payment provider, which applies them to what it
@@ -76,7 +77,7 @@ export async function adminCodesRoutes(app: FastifyInstance, look: (req: Fastify
       const named = (c: DiscountCode) => ({ ...c, products: c.productIds ? PRODUCTS.filter(p => ids[p] && c.productIds!.includes(ids[p]!)) : null });
       return reply.header('Cache-Control', 'no-store').send({ codes: codes.map(named), products: PRODUCTS.filter(p => ids[p]) });
     } catch (err) {
-      logger.warn('the codes could not be read', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('the codes could not be read', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -95,7 +96,7 @@ export async function adminCodesRoutes(app: FastifyInstance, look: (req: Fastify
       logger.info('a discount code was made', { event: 'code_made', code: made.code, account: req.userId });
       return reply.status(201).send({ code: { ...made, products: products.length > 0 ? products : null } });
     } catch (err) {
-      logger.warn('a code could not be made', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a code could not be made', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not make it; try again in a moment' });
     }
   });
@@ -114,7 +115,7 @@ export async function adminCodesRoutes(app: FastifyInstance, look: (req: Fastify
       logger.info('a free code was ended for the people using it', { event: 'code_end', id: code.id, ended, account: req.userId });
       return reply.send({ ended });
     } catch (err) {
-      logger.warn('a code could not be ended for the people using it', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a code could not be ended for the people using it', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; some plans may have ended: try again in a moment' });
     }
   });
@@ -128,7 +129,7 @@ export async function adminCodesRoutes(app: FastifyInstance, look: (req: Fastify
       logger.info('a discount code was turned off', { event: 'code_off', id: req.params.id, account: req.userId });
       return reply.send({ ok: true });
     } catch (err) {
-      logger.warn('a code could not be turned off', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a code could not be turned off', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });

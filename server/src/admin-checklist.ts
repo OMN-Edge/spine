@@ -14,6 +14,7 @@ import { differing, lastFetch } from './plans/price-watch.js';
 import { askRelay } from './relay/ask.js';
 import { getMailer } from './mail/index.js';
 import type { Dashboard } from './dashboard.js';
+import { reasonOf } from './failure.js';
 
 /**
  * The admin Overview's checklist (`GET /api/admin/checklist`, `web/src/components/AdminChecklist.tsx`): the setup steps left before Spine sells and invoices, and what needs the operator now.
@@ -60,7 +61,7 @@ async function within<T>(value: Promise<T>, ms: number): Promise<T | null> {
 /** Forgets the kept answers, all of them or one (`prices`, `ai`, `turnover`): after a publish, a model chosen, or the VAT saved. */
 export function forgetChecks(key?: 'prices' | 'ai' | 'turnover'): void { if (key) kept.delete(key); else kept.clear(); }
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const message = (err: unknown) => (reasonOf(err));
 
 export async function checklistOf(store: AccountsStore, dashboard: () => Promise<Dashboard>, now: Date = new Date()): Promise<Checklist> {
   const steps: Step[] = [];

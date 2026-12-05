@@ -188,7 +188,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
       supportEvents.emit('answered', { requestId: req.params.id });
       const r = await store().support.request(req.params.id);
       const user = r ? await store().users.findById(r.user_id) : null;
-      if (user) mailAfter(req, user.id, answerWaitsMail(user), 'support answer');
+      if (user) mailAfter(user.id, answerWaitsMail(user), 'support answer');
     }
     return reply.send({ seq });
   });

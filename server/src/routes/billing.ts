@@ -25,13 +25,14 @@ import { PDF_PATH } from 'spine-billing/invoicing/efactura.js';
 import { alertOperator } from '../billing/invoicing/alert.js';
 import { withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
 import { endWithdrawnPlan } from '../billing/withdrawal.js';
-import { getMailer } from '../mail/index.js';
+import { getMailer, sendQuietly } from '../mail/index.js';
 import { randomUUID } from 'node:crypto';
 import { grantOnce, mayBuy, takeBack, topupLeft, type Addon } from '../plans/addons.js';
 import { currentOperator } from '../operator.js';
-import { recipientLanguage } from '../mail/i18n.js';
+import { recipientLanguage, recipientOf } from '../mail/i18n.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck, type CodeProblem } from '../billing/codes.js';
+import { reasonOf } from '../failure.js';
 
 /** The billing configuration with what the operator's catalog has on sale (`plans/products.ts`): what the pricing page shows and a checkout charges. */
 async function pricesConfig(): Promise<Priced | { enabled: false }> {
@@ -219,7 +220,7 @@ export async function billingRoutes(app: FastifyInstance) {
     try {
       return reply.send({ required: true, details: customer ? await billingProvider(config).readBuyer(customer) : null });
     } catch (err) {
-      logger.warn('billing details could not be read', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('billing details could not be read', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -240,7 +241,7 @@ export async function billingRoutes(app: FastifyInstance) {
       await store.billing.setCustomer(req.userId, customerId, new Date().toISOString());
       return reply.send({ ok: true });
     } catch (err) {
-      logger.warn('billing details could not be saved', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('billing details could not be saved', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -262,7 +263,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const ended = await endWithdrawnPlan(request);
     // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
     const mailer = getMailer();
-    if (mailer.enabled) await mailer.send(withdrawalReceivedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, at)).catch(err => logger.warn('the withdrawal confirmation could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
+    await sendQuietly(withdrawalReceivedMail(recipientOf(user), at), 'the withdrawal confirmation');
     await alertOperator('a withdrawal request', [`Account ${req.userId} asked to withdraw from its purchase on ${at.slice(0, 10)}.`, ended ? 'The plan has ended.' : 'The plan could not be ended at the payment provider yet; it is tried again every hour.', 'A withdrawal within the fourteen days is not declined: pay back what the days not yet run are worth (or more), within 14 days, on /admin.']);
     return reply.send({ ok: true, requested_at: at });
   });
@@ -301,7 +302,7 @@ export async function billingRoutes(app: FastifyInstance) {
       if (!madeBy) return reply.status(404).send({ error: 'not found' });
       return reply.send({ url: await madeBy.pdfUrl({ id: row.issuer_ref }) });
     } catch (err) {
-      logger.warn('an invoice PDF could not be fetched', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('an invoice PDF could not be fetched', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the invoice could not be fetched; try again in a moment' });
     }
   });
@@ -318,7 +319,7 @@ export async function billingRoutes(app: FastifyInstance) {
       if (!pdf) return reply.status(404).send({ error: 'not found' });
       return reply.header('Cache-Control', 'private, no-store').header('Content-Type', 'application/pdf').header('Content-Disposition', 'inline; filename="invoice.pdf"').send(pdf);
     } catch (err) {
-      logger.warn('an invoice PDF could not be made', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('an invoice PDF could not be made', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the invoice could not be made; try again in a moment' });
     }
   });
@@ -389,7 +390,7 @@ export async function billingRoutes(app: FastifyInstance) {
         details,
       });
     } catch (err) {
-      logger.warn('a checkout could not be priced', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a checkout could not be priced', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -409,7 +410,7 @@ export async function billingRoutes(app: FastifyInstance) {
       if (checked) await getAccountsStore().metrics.bump('checkout_with_code', day());
       return reply.send({ url });
     } catch (err) {
-      logger.warn('a checkout could not be started', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a checkout could not be started', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -460,7 +461,7 @@ export async function billingRoutes(app: FastifyInstance) {
         founding_lost: change.founding_lost,
       });
     } catch (err) {
-      logger.warn('a change of plan could not be priced', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a change of plan could not be priced', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -491,7 +492,7 @@ export async function billingRoutes(app: FastifyInstance) {
       await getAccountsStore().metrics.bump(`plan_changed_${String(req.body?.plan)}`, day());
       return reply.send({ changed: true, plan: req.body?.plan, interval: req.body?.interval });
     } catch (err) {
-      logger.warn('a change of plan could not be made', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a change of plan could not be made', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; nothing was changed. Try again in a moment' });
     } finally {
       await usage.releaseWork(req.userId, CHANGE_CLAIM, claim, new Date().toISOString());
@@ -510,7 +511,7 @@ export async function billingRoutes(app: FastifyInstance) {
       logger.info('a failed payment was tried again', { event: 'payment_retry', outcome: outcome.status });
       return reply.send(outcome);
     } catch (err) {
-      logger.warn('a failed payment could not be tried again', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a failed payment could not be tried again', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -525,7 +526,7 @@ export async function billingRoutes(app: FastifyInstance) {
     try {
       return reply.send({ url: await billingProvider(config).manageUrl(sub.customer_id, sub.subscription_id, action as ManageAction) });
     } catch (err) {
-      logger.warn('a billing portal could not be opened', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a billing portal could not be opened', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not be reached; try again in a moment' });
     }
   });
@@ -571,7 +572,7 @@ export async function billingRoutes(app: FastifyInstance) {
         const buyer = event.userId;
         if (!buyer || !event.transactionId || !(await store.users.findById(buyer))) return reply.send({ ok: true });
         const granted = await grantOnce(store, buyer, addon, event.transactionId).catch(err => {
-          logger.error('a purchase could not be applied', { reason: err instanceof Error ? err.message : String(err) });
+          logger.error('a purchase could not be applied', { reason: reasonOf(err) });
           return null;
         });
         if (granted === null) return reply.status(409).send({ error: 'not applied yet' });
@@ -579,7 +580,7 @@ export async function billingRoutes(app: FastifyInstance) {
         return reply.send({ ok: true });
       }
       const outcome = await applyProviderEvent(provider.id, event, plans).catch(err => {
-        logger.error('a payment event could not be applied', { type: event.kind, reason: err instanceof Error ? err.message : String(err) });
+        logger.error('a payment event could not be applied', { type: event.kind, reason: reasonOf(err) });
         return 'unresolved' as Outcome;
       });
       // Not yet understood (a subscription message ahead of the purchase's): not acknowledged, so the provider sends it again.

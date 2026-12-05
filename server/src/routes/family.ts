@@ -87,7 +87,7 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
     const member = (await store().family.members(req.userId)).find(m => m.id === req.params.id);
     if (!member || !(await store().family.remove(req.userId, member.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     const [held, payer] = await Promise.all([store().users.findById(member.id), store().users.findById(req.userId)]);
-    if (held) mailAfter(req, member.id, accessMail(held, 'seatRemoved', { email: named(payer) }), 'seat removed');
+    if (held) mailAfter(member.id, accessMail(held, 'seatRemoved', { email: named(payer) }), 'seat removed');
     return reply.send({ ok: true });
   });
 
@@ -120,7 +120,7 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
       return reply.status(409).send({ error: REFUSALS[result], code: result });
     }
     const [organizer, me] = await Promise.all([store().users.findById(result.organizer_id), store().users.findById(req.userId)]);
-    if (organizer) mailAfter(req, organizer.id, accessMail(organizer, 'seatTaken', { email: named(me) }), 'seat taken');
+    if (organizer) mailAfter(organizer.id, accessMail(organizer, 'seatTaken', { email: named(me) }), 'seat taken');
     return reply.header('Cache-Control', 'no-store').send({ ok: true });
   });
 
@@ -130,7 +130,7 @@ export async function familyRoutes(app: FastifyInstance, opts: FamilyRouteOption
     const membership = await store().family.membership(req.userId);
     if (!membership || !(await store().family.leave(req.userId, new Date().toISOString()))) return reply.status(404).send({ error: 'there is no seat to give up' });
     const [organizer, me] = await Promise.all([store().users.findById(membership.organizer_id), store().users.findById(req.userId)]);
-    if (organizer) mailAfter(req, organizer.id, accessMail(organizer, 'seatLeft', { email: named(me) }), 'seat left');
+    if (organizer) mailAfter(organizer.id, accessMail(organizer, 'seatLeft', { email: named(me) }), 'seat left');
     return reply.send({ ok: true });
   });
 }

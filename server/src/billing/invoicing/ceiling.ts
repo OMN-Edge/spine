@@ -5,6 +5,7 @@ import { bnrRate } from 'spine-billing/invoicing/bnr.js';
 import { alertOperator } from './alert.js';
 import { buildJournal } from './journal.js';
 import { vatOf } from './vat.js';
+import { reasonOf } from '../../failure.js';
 
 /**
  * The ceiling that makes the company a VAT payer (art. 310 of the Fiscal Code, `VAT_CEILING_LEI`), watched as the EU threshold is (`spine-billing`, `threshold.ts`): the operator is told at 70%, 90% and
@@ -53,7 +54,7 @@ export async function watchVatCeiling(store: AccountsStore, now: () => Date = ()
           'Once registered, save the company’s VAT id with the seller and the day under "VAT on invoices" on /admin/billing/company: invoices dated from that day carry VAT, taken out of the price the buyer pays (the prices are VAT-inclusive, so the company keeps less of each sale unless the prices are raised).']
         : ['Past it the company must register for VAT. From then on VAT is taken out of the prices (they include it), so the company keeps less of each sale unless the prices are raised.']),
       ...(turnover.unconverted > 0 ? [`${turnover.unconverted} invoice(s) could not be converted to lei (the bank’s rate was not available) and are not counted.`] : []),
-    ]).catch(err => logger.warn('the VAT ceiling alert could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
+    ]).catch(err => logger.warn('the VAT ceiling alert could not be sent', { reason: reasonOf(err) }));
     return 1;
   }
   return 0;

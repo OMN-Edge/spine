@@ -5,11 +5,12 @@ import { publicUrl } from 'spine-core/config.js';
 import { logger } from 'spine-core/logger.js';
 import { composeMail } from './mail/layout.js';
 import { getMailer, type MailMessage } from './mail/index.js';
-import { recipientLanguage, recipientTimeZone, tm, tmn, type Recipient } from './mail/i18n.js';
+import { recipientLanguage, recipientOf, recipientTimeZone, tm, tmn, type Recipient } from './mail/i18n.js';
 import { mailDay } from './mail/when.js';
 import { standingOf } from './plans/seat.js';
 import { billingOn } from './billing/config.js';
 import { settingOf } from './operator-settings.js';
+import { reasonOf } from './failure.js';
 
 /**
  * The mail Spine sends on its own about using it (the marketing plan's "Automatic emails"): a welcome with the first step, a reminder now and then to add the
@@ -136,7 +137,7 @@ export async function sendWelcome(store: AccountsStore, userId: string): Promise
   if (!mailer.enabled) return false;
   const user = await store.users.findById(userId);
   if (!user || !reachable(user) || !(await claim(store, userId, WELCOME))) return false;
-  await mailer.send(welcomeMail({ email: user.email, language: user.language, display_name: user.display_name }));
+  await mailer.send(welcomeMail(recipientOf(user)));
   return true;
 }
 
@@ -155,7 +156,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
       if (!reachable(row) || (await optedOut(store, row.id))) continue;
       const user = await store.users.findById(row.id);
       if (!user) continue;
-      const to = { email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name };
+      const to = recipientOf(user);
 
       // Two weeks before the trial ends, once: what was done, and the plan that fits.
       if (billing) {
@@ -181,7 +182,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
         }
       }
     } catch (err) {
-      logger.warn('a lifecycle mail could not be sent', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a lifecycle mail could not be sent', { reason: reasonOf(err) });
     }
   }
   return sent;

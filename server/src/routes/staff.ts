@@ -78,7 +78,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
     if ((doors.secondStep ?? true) && !(await secondFactorMethod(user))) return reply.status(409).send({ error: 'a job is given only to an account with two-step sign-in on', code: 'needs_second_factor' });
     const before = await store().staff.get(user.id);
     await change(req, user.id, jobs, before && !none(before) ? 'job_changed' : 'job_given');
-    mailAfter(req, user.id, jobsMail(user, jobs), 'jobs');
+    mailAfter(user.id, jobsMail(user, jobs), 'jobs');
     return reply.send({ person: await personOf(user.id) });
   });
 
@@ -96,7 +96,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
       if ((doors.secondStep ?? true) && !(await secondFactorMethod(user))) return reply.status(409).send({ error: 'a job is given only to an account with two-step sign-in on', code: 'needs_second_factor' });
       await change(req, user.id, jobs, 'job_changed');
     }
-    mailAfter(req, user.id, jobsMail(user, jobs), 'jobs');
+    mailAfter(user.id, jobsMail(user, jobs), 'jobs');
     return reply.send({ person: none(jobs) ? null : await personOf(user.id) });
   });
 

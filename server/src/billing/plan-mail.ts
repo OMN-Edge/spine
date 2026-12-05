@@ -2,9 +2,8 @@ import { publicUrl } from 'spine-core/config.js';
 import type { AccountsStore, SubscriptionRecord } from 'spine-core/store/types.js';
 import { PLANS, trialEnd } from 'spine-core/billing/plans.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { logger } from 'spine-core/logger.js';
 import { composeMail } from '../mail/layout.js';
-import { getMailer, type MailMessage } from '../mail/index.js';
+import { getMailer, sendQuietly, type MailMessage } from '../mail/index.js';
 import { recipientLanguage, recipientTimeZone, tm, type Recipient } from '../mail/i18n.js';
 import { mailDay } from '../mail/when.js';
 import { standingOf } from '../plans/seat.js';
@@ -70,7 +69,7 @@ export async function tellOfPlanChange(userId: string, previous: SubscriptionRec
   if (!which || !mailer.enabled) return;
   const user = await getAccountsStore().users.findById(userId);
   if (!user) return;
-  await mailer.send(MAILS[which](user)).catch(err => logger.warn('a mail about a plan’s payment could not be sent', { which, reason: err instanceof Error ? err.message : String(err) }));
+  await sendQuietly(MAILS[which](user), 'a mail about a plan’s payment', { which });
 }
 
 const DAY_MS = 24 * 3600e3;
@@ -130,8 +129,7 @@ export async function sendPlanEndMail(store: AccountsStore, now: Date = new Date
       const user = await store.users.findById(sub.user_id);
       if (!user || !(await claim(store, user.id, `mail:planend:${sub.current_period_end!.slice(0, 10)}`))) continue;
       const trial = Date.parse(trialEnd(user));
-      await mailer.send(planEndsMail(user, sub.plan, sub.current_period_end!, trial > end ? new Date(trial).toISOString() : null))
-        .then(() => { sent++; }, err => logger.warn('a mail about a plan’s end could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
+      if (await sendQuietly(planEndsMail(user, sub.plan, sub.current_period_end!, trial > end ? new Date(trial).toISOString() : null), 'a mail about a plan’s end')) sent++;
     }
   }
   for (const row of await store.users.list()) {
@@ -141,8 +139,7 @@ export async function sendPlanEndMail(store: AccountsStore, now: Date = new Date
     const ended = Date.parse(trialEnd(user));
     if (!(ended <= now.getTime() && now.getTime() - ended <= TRIAL_ENDED_WINDOW_MS)) continue;
     if ((await standingOf(store, user.id, now))?.entitlements.plan !== 'free' || !(await claim(store, user.id, 'mail:trialended'))) continue;
-    await mailer.send(trialEndedMail(user))
-      .then(() => { sent++; }, err => logger.warn('a mail about a trial’s end could not be sent', { reason: err instanceof Error ? err.message : String(err) }));
+    if (await sendQuietly(trialEndedMail(user), 'a mail about a trial’s end')) sent++;
   }
   return sent;
 }
