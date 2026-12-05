@@ -25,6 +25,7 @@ import type { DoctorRole } from '../types.js';
 import { logger } from '../logger.js';
 import { LIMITS, text } from '../limits.js';
 import { oneOf } from '../one-of.js';
+import { keyedQueue } from '../keyed-queue.js';
 
 /** The columns a new reading would fill in, and that the owner can take over by setting them. */
 const HEADLINE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary'] as const;
@@ -657,7 +658,7 @@ export async function documentRoutes(app: HttpApp) {
   });
 
   // One turn of a page at a time: two at once would both turn the picture as it was, and count two turns.
-  const turning = new Map<string, Promise<void>>();
+  const turning = keyedQueue();
 
   // Turn a page image clockwise by 90, 180 or 270 degrees, for a scan that was fed in sideways. The image file is turned in
   // place, and the boxes drawn on it (the page's text elements, the fields and results read from it) move with it; what a
@@ -665,12 +666,7 @@ export async function documentRoutes(app: HttpApp) {
   app.post<{ Params: { id: string }; Body: { degrees?: unknown } }>('/api/pages/:id/rotate', async (req, reply) => {
     const degrees = req.body?.degrees;
     if (!isTurn(degrees)) return reply.status(400).send({ error: 'degrees must be 90, 180 or 270' });
-    const before = turning.get(req.params.id);
-    let over = () => {};
-    const mine = new Promise<void>(resolve => { over = resolve; });
-    turning.set(req.params.id, mine);
-    await before;
-    try {
+    return turning(req.params.id, async () => {
       const store = getStore();
       const imagePath = await store.pages.findImagePathFor(req.userId, req.params.id);
       if (!imagePath) return reply.status(404).send({ error: 'not found' });
@@ -685,15 +681,14 @@ export async function documentRoutes(app: HttpApp) {
         const info = await rotateImage(imagePath, staged, degrees);
         fileSystem().renameSync(staged, imagePath);
         await store.pages.rotate(req.userId, req.params.id, degrees, { width: info.width, height: info.height });
-        const [page] = (await store.pages.listForSourceFile(req.userId, sourceFileId!)).filter(p => p.id === req.params.id);
+        // The page has an image, so it has an upload; the turn it now has is read back from it.
+        const page = sourceFileId ? (await store.pages.listForSourceFile(req.userId, sourceFileId)).find(p => p.id === req.params.id) : undefined;
+        if (!page) return reply.status(404).send({ error: 'not found' });
         return reply.send({ rotation: page.rotation, image_width: info.width, image_height: info.height });
       } finally {
         fileSystem().rmSync(staged);
       }
-    } finally {
-      over();
-      if (turning.get(req.params.id) === mine) turning.delete(req.params.id);
-    }
+    });
   });
 
   // Set a whole document aside, or bring it back: every page of its range at once, however many there are.

@@ -16,6 +16,7 @@ import { scheduleSync } from '../similarity/index.js';
 import { aiReadingAllowed, getParser } from '../parser/index.js';
 import { getAiReading, startAiReading } from '../ingestion/ai-reading.js';
 import { activityOf, BUSY } from './upload-busy.js';
+import { isId } from './inputs.js';
 import { chatEnabled, linkingEnabled, loadLlmConfig, loadParserConfig, translationEnabled } from '../config.js';
 import { chooseModel, modelCallsPossible } from '../llm/index.js';
 import { requireAuth } from './middleware.js';
@@ -333,7 +334,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (BUSY.confirming(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
     // The conversation it was asked for in, if the chat sent one: the report is written there (and only if it is theirs).
     const asked = req.body?.conversation_id;
-    const conversationId = typeof asked === 'string' && asked.length > 0 && asked.length <= 64 ? asked : null;
+    const conversationId = isId(asked) ? asked : null;
     return reply.status(202).send(startRegroupAnalysis(req.userId, id, conversationId));
   });
 

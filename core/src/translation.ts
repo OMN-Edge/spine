@@ -725,6 +725,27 @@ export function warmTranslations(userId: string, documentIds: string[], language
 }
 
 /**
+ * What a list in a language shows at once: each document's kept translation, read without asking a model (null where none is ready), and the rest started in
+ * the background (`warmTranslations`, `titlesOnly` for a list that shows only titles), so the page asks again shortly. `persistLanguage` is the caller's: a share's
+ * reader records nothing on a document (M-56).
+ */
+export async function keptOrWarm(
+  userId: string,
+  documentIds: string[],
+  language: SupportedLanguage,
+  options: { persistLanguage?: boolean; titlesOnly?: boolean } = {},
+): Promise<Array<TranslatedDocument | null>> {
+  const kept: Array<TranslatedDocument | null> = [];
+  const missing: string[] = [];
+  for (const id of documentIds) {
+    const done = await translateDocument(userId, id, language, { cachedOnly: true, ...(options.persistLanguage === undefined ? {} : { persistLanguage: options.persistLanguage }) });
+    if (done === null || done === 'not_found') { missing.push(id); kept.push(null); } else kept.push(done);
+  }
+  if (missing.length > 0) warmTranslations(userId, missing, language, { titlesOnly: options.titlesOnly });
+  return kept;
+}
+
+/**
  * Into a share's copy (`SliceOptions.finish`): the translations the owner keeps of the documents it holds, so the reader is shown them at
  * once and no model is asked again for what was already translated. Only a translation still good for the owner's document is carried,
  * and only what of it the copy holds the original of: a field or result on a page the owner hid is in neither. It is kept under the
