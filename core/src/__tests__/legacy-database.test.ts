@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import Database from 'better-sqlite3';
-import { createStore } from '../store/index.js';
+import { createAccountsStore, createStore } from '../store/index.js';
 
 /**
  * `CREATE TABLE IF NOT EXISTS` cannot add a column to an existing table, so a
@@ -69,6 +69,16 @@ describe('opening a database from before multi-user', () => {
     expect(() => createStore({ adapter: 'sqlite', location: file })).toThrow(
       /earlier version.*safe to delete/s,
     );
+  });
+
+  it('refuses an accounts-only database that predates email verification with the same message, not a missing table', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'spine-prev-accounts-'));
+    const file = path.join(dir, 'spine.db');
+    const db = new Database(file);
+    db.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, password_hash TEXT, auth_version INTEGER, created_at TEXT);');
+    db.close();
+
+    expect(() => createAccountsStore({ adapter: 'sqlite', location: file })).toThrow(/earlier version.*0 uploads and 0 documents.*safe to delete/s);
   });
 
   it('refuses a database whose documents predate titles', () => {
