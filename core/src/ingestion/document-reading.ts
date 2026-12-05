@@ -255,6 +255,15 @@ export async function readDocument(
     extraction = { ...extraction, doc_date: asPrinted(extraction.doc_date), measurements: extraction.measurements.map(m => ({ ...m, date: asPrinted(m.date) })) };
   }
 
+  return { extraction, ...(await groundReading(userId, documentId, pages, extraction)) };
+}
+
+/**
+ * What a reading found, as rows to write: each field and result on the page the model names, with where on it its supporting phrase is.
+ * Grounded before any write, so a caller's transaction holds only store calls.
+ */
+async function groundReading(userId: string, documentId: string, pages: PageSummary[], extraction: ExtractionResult): Promise<Pick<DocumentReading, 'fields' | 'measurements'>> {
+  const store = getStore();
   // Where on its page a supporting phrase is, as a box; null when it cannot be pinned down. A page's elements are read once for all its fields and results.
   const contexts = new Map<string, ReturnType<typeof store.pages.findGroundingContext>>();
   const locate = async (pageId: string, snippet: string) => {
@@ -263,7 +272,6 @@ export async function readDocument(
     return context ? snippetBox(snippet, context.elements, context.imageWidth, context.imageHeight) : null;
   };
 
-  // Grounded before any write, so a caller's transaction holds only store calls.
   const fields = await Promise.all(
     extraction.fields.map(async (field): Promise<NewExtractedField> => {
       const page = pageFor(pages, field.page_number);
@@ -306,7 +314,7 @@ export async function readDocument(
       };
     }),
   );
-  return { extraction, fields, measurements };
+  return { fields, measurements };
 }
 
 /**

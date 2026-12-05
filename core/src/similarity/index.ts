@@ -16,6 +16,7 @@ import type { Document } from '../types.js';
  * all of one person's vectors, which for an archive of hundreds or thousands of documents takes milliseconds, so there is
  * no vector index to keep in step. Documents the owner set aside are neither embedded nor found.
  */
+/** Cards are embedded and stored this many at a time, so what was embedded before a failure is kept and the next sync starts after it (the embedder batches too, for its own calls). */
 const BATCH = 16;
 /** First guess for "this reads like that" on a cosine; tune from real archives. */
 const MEANING_MIN = 0.65;
