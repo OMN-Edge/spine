@@ -17,7 +17,7 @@ import { translateDocument } from '../translation.js';
 import { scheduleSync } from '../similarity/index.js';
 import { scheduleLinking } from '../linking/index.js';
 import { movePage, MoveError, type MoveTarget } from '../ingestion/move-page.js';
-import { isReadingPages } from '../ingestion/ai-reading.js';
+import { activityOf, BUSY } from './upload-busy.js';
 import { DOC_TYPES, DOCTOR_ROLES } from '../llm/types.js';
 import { canonicalName, flagFor, parseNumber, validWhen } from '../ingestion/measurements.js';
 import { isCalendarDay } from '../dates.js';
@@ -325,7 +325,7 @@ export async function documentRoutes(app: HttpApp) {
     return reply.send({
       ...doc, fields, tags, pages, measurements, doctors, grouping_confirmed: upload?.grouping_confirmed ?? true,
       // Its upload is being read now (after a confirm, or a one-page upload): the page waits for the details rather than showing none.
-      reading: isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing',
+      reading: BUSY.editing(activityOf(doc.source_file_id, upload)),
       // Not read yet because the model could not be asked: it is read by itself at `retry_at`.
       waiting: doc.needs_reading ? (getReadingJob(doc.source_file_id)?.waiting ?? getJobStatus(doc.source_file_id)?.waiting ?? null) : null,
       episode: episode ? { id: episode.id, title: episode.title, state: episode.state, first_date: episode.first_date, last_date: episode.last_date, provider: episode.provider, kinds: episode.kinds, papers: episode.papers } : null,
@@ -481,9 +481,7 @@ export async function documentRoutes(app: HttpApp) {
     if (model === null) return reply.status(400).send({ error: 'that model is not offered' });
 
     const upload = await store.sourceFiles.findFor(req.userId, doc.source_file_id);
-    if (isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing') {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.editing(activityOf(doc.source_file_id, upload))) return reply.status(409).send({ error: 'this file is still being processed' });
 
     const read = await rereadDocument(req.userId, doc.id, model);
     return reply.send({ reread: read ? 'done' : 'failed' });
@@ -502,9 +500,7 @@ export async function documentRoutes(app: HttpApp) {
     if (!doc) return reply.status(404).send({ error: 'not found' });
     // As a page move: nothing is regrouped while the upload is being read, or the reading would file what it read under a grouping that is gone.
     const upload = await store.sourceFiles.findFor(req.userId, doc.source_file_id);
-    if (isReadingPages(doc.source_file_id) || upload?.status === 'pending' || upload?.status === 'processing') {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.editing(activityOf(doc.source_file_id, upload))) return reply.status(409).send({ error: 'this file is still being processed' });
 
     // Regrouping changes what a document holds, so the documents it touches go back to review and are read
     // again (text only, as at upload; the pages' own text is never read again), now or, with `defer`, later. The new grouping is saved
@@ -648,9 +644,7 @@ export async function documentRoutes(app: HttpApp) {
     const sourceFileId = await store.pages.sourceFileOf(req.userId, req.params.id);
     if (!sourceFileId) return reply.status(404).send({ error: 'not found' });
     const upload = await store.sourceFiles.findFor(req.userId, sourceFileId);
-    if (isReadingPages(sourceFileId) || upload?.status === 'pending' || upload?.status === 'processing') {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.editing(activityOf(sourceFileId, upload))) return reply.status(409).send({ error: 'this file is still being processed' });
 
     try {
       return reply.send(await movePage(req.userId, req.params.id, target, uuidv4()));
@@ -682,9 +676,7 @@ export async function documentRoutes(app: HttpApp) {
       if (!imagePath) return reply.status(404).send({ error: 'not found' });
       const sourceFileId = await store.pages.sourceFileOf(req.userId, req.params.id);
       const upload = sourceFileId ? await store.sourceFiles.findFor(req.userId, sourceFileId) : null;
-      if ((sourceFileId && isReadingPages(sourceFileId)) || upload?.status === 'pending' || upload?.status === 'processing') {
-        return reply.status(409).send({ error: 'this file is still being processed' });
-      }
+      if (BUSY.editing(activityOf(sourceFileId, upload))) return reply.status(409).send({ error: 'this file is still being processed' });
       if (!fileSystem().existsSync(imagePath) || !fileSystem().statSync(imagePath).isFile()) return reply.status(404).send({ error: 'image not found on disk' });
 
       // Written beside the image and moved over it, so a failure leaves the page as it was.

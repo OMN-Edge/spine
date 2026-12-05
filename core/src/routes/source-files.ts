@@ -14,7 +14,8 @@ import { repairPageSizes } from '../ingestion/page-size-repair.js';
 import { scheduleLinking } from '../linking/index.js';
 import { scheduleSync } from '../similarity/index.js';
 import { aiReadingAllowed, getParser } from '../parser/index.js';
-import { getAiReading, isReadingPages, startAiReading } from '../ingestion/ai-reading.js';
+import { getAiReading, startAiReading } from '../ingestion/ai-reading.js';
+import { activityOf, BUSY } from './upload-busy.js';
 import { chatEnabled, linkingEnabled, loadLlmConfig, loadParserConfig, translationEnabled } from '../config.js';
 import { chooseModel, modelCallsPossible } from '../llm/index.js';
 import { requireAuth } from './middleware.js';
@@ -24,7 +25,7 @@ import { openQuestions } from '../matching/index.js';
 import { guessTitle } from '../ingestion/title-guess.js';
 import { getReadingJob, isReadingUpload, readLater, startReadingUpload } from '../ingestion/read-upload.js';
 import { forgetWaits, retryWaitingNow } from '../ingestion/model-wait.js';
-import { arrangementOf, getRegroupJob, isAnalysingPages, startRegroupAnalysis } from '../regroup/jobs.js';
+import { arrangementOf, getRegroupJob, startRegroupAnalysis } from '../regroup/jobs.js';
 import type { Document } from '../types.js';
 
 
@@ -126,9 +127,6 @@ export async function sourceFileRoutes(app: HttpApp) {
     return reply.status(202).send({ id: req.params.id, status: 'processing' });
   });
 
-  // Delete an upload and everything made from it: its documents, fields and measurements, the page
-  // images, the original and the backup mirror's copy. Not while it is being read, which would write rows
-  // for an upload that no longer exists.
   // The photos of a scan session as the camera gave them, before straightening and enhancing; owner only, like the page images.
   app.get<{ Params: { id: string; n: string } }>('/api/source-files/:id/originals/:n', async (req, reply) => {
     const upload = await getStore().sourceFiles.findFor(req.userId, req.params.id);
@@ -137,6 +135,9 @@ export async function sourceFileRoutes(app: HttpApp) {
     return reply.type(found.type).header('Cache-Control', 'private, no-store').send(fileSystem().readStream(found.file));
   });
 
+  // Delete an upload and everything made from it: its documents, fields and measurements, the page
+  // images, the original and the backup mirror's copy. Not while it is being read, which would write rows
+  // for an upload that no longer exists.
   app.delete<{ Params: { id: string } }>('/api/source-files/:id', async (req, reply) => {
     const { id } = req.params;
     const store = getStore();
@@ -144,7 +145,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (!file) return reply.status(404).send({ error: 'not found' });
     // Refused only while something is running on it. An upload that waits for the model (to read its pages, or its documents) is not:
     // its wait is forgotten with it, so nothing comes back for it.
-    if (getJobStatus(id)?.status === 'processing' || isReadingPages(id) || ((file.status === 'pending' || file.status === 'processing') && !getJobStatus(id)?.waiting)) {
+    if (BUSY.deleting(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is still being processed' });
     }
     forgetWaits(id);
@@ -164,7 +165,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     const file = await store.sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
+    if (BUSY.confirming(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is not ready to be confirmed' });
     }
     if (file.grouping_confirmed) return reply.send({ confirmed: true });
@@ -193,7 +194,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     const file = await store.sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id) || isReadingUpload(id)) {
+    if (BUSY.confirming(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is still being processed' });
     }
     const failed = (await store.documents.listFor(req.userId, { sourceFileId: id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).filter(d => d.needs_reading && d.read_failure);
@@ -216,9 +217,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || ids.some(x => typeof x !== 'string') || new Set(ids).size !== ids.length) {
       return reply.status(400).send({ error: 'document_ids must be 1 to 500 different document ids' });
     }
-    if (file.status === 'pending' || file.status === 'processing' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.reading(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
     for (const documentId of ids as string[]) {
       const doc = await store.documents.findFor(req.userId, documentId);
       if (!doc || doc.source_file_id !== id) return reply.status(404).send({ error: 'document not found in this upload' });
@@ -300,9 +299,7 @@ export async function sourceFileRoutes(app: HttpApp) {
       return reply.status(400).send({ error: 'a page is not part of this upload' });
     }
 
-    if (file.status === 'pending' || file.status === 'processing' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.reading(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
 
     return reply.status(202).send(startAiReading(req.userId, id, pageIds as string[], model, strategy, thinking && strategy === 'model'));
   });
@@ -333,9 +330,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     const { id } = req.params;
     const file = await getStore().sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.confirming(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
     // The conversation it was asked for in, if the chat sent one: the report is written there (and only if it is theirs).
     const asked = req.body?.conversation_id;
     const conversationId = typeof asked === 'string' && asked.length > 0 && asked.length <= 64 ? asked : null;
@@ -372,9 +367,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (!Array.isArray(groups) || groups.length === 0 || groups.length > 200 || !groups.every(g => Array.isArray(g) && g.length > 0 && g.length <= 500 && g.every(p => typeof p === 'string'))) {
       return reply.status(400).send({ error: 'groups must be lists of page ids' });
     }
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id) || isAnalysingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.regrouping(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
     try {
       return reply.send(await applyRegroup(req.userId, id, groups as string[][], uuidv4));
     } catch (err) {
