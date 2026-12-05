@@ -6,6 +6,7 @@ import { DocumentHead, TranslationLine } from './DocumentHead';
 import { FieldRow, FieldsSection } from './FieldRow';
 import PageTabs from './PageTabs';
 import ChainList from './ChainList';
+import DocumentViews from './DocumentViews';
 import { useDetailSelection } from './useDetailSelection';
 import type { useTranslation } from '../i18n/useTranslation';
 
@@ -123,5 +124,25 @@ describe('a detail chosen on a phone', () => {
     expect(own).toContain('page 2');
     expect(own).toContain('data-testid="page-strip"');
     expect(html(<Chosen src={id => `/api/share/s/pages/${id}/image`} />)).toContain('page-strip');
+  });
+});
+
+describe('the two views of a document on a phone', () => {
+  it('are tabs a screen reader knows: each names its panel, which is named by it, and only the chosen one is reached by Tab', () => {
+    const page = html(<DocumentViews view="read" onView={() => undefined} read={<p>read</p>} paper={<p>paper</p>} title="Blood count" byline="" />);
+    const tabs = [...page.matchAll(/<button[^>]*role="tab"[^>]*>/g)].map(m => m[0]);
+    expect(tabs).toHaveLength(2);
+    for (const [tab, key] of [[tabs[0]!, 'read'], [tabs[1]!, 'paper']] as const) {
+      const controls = /aria-controls="([^"]+)"/.exec(tab)![1];
+      const own = /id="([^"]+)"/.exec(tab)![1];
+      expect(controls.endsWith(key)).toBe(true);
+      expect(page).toMatch(new RegExp('id="' + controls + '" role="tabpanel" aria-labelledby="' + own + '"'));
+    }
+    expect(tabs[0]).toContain('tabindex="0"');
+    expect(tabs[1]).toContain('tabindex="-1"');
+  });
+
+  it('are no tabs where there is no paper to show', () => {
+    expect(html(<DocumentViews view="read" onView={() => undefined} read={<p>read</p>} paper={null} title="" byline="" />)).not.toContain('tabpanel');
   });
 });
