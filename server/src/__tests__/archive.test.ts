@@ -10,6 +10,7 @@ import { createTestUser, OWNER_ID, seedSourceFile } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
 import { ZipReader } from 'spine-core/archive/zip-read.js';
 import { documentFingerprint, manifestSchema, type Manifest } from 'spine-core/archive/manifest.js';
+import { LIMITS } from 'spine-core/limits.js';
 import { getJobStatus } from 'spine-core/ingestion/jobs.js';
 import { getReadingJob } from 'spine-core/ingestion/read-upload.js';
 import { pairKey } from 'spine-core/matching/index.js';
@@ -454,6 +455,15 @@ describe.skipIf(!hasPoppler)('links in the whole export', () => {
     const end = { file: 0, document: 0 };
     const bad = { ...manifest, links: [{ from: end, to: { file: 0, document: 5 }, kind: 'requests', source: 'auto', state: 'proposed', reason: null, confidence: null }] };
     expect(manifestSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('takes a tag as long as one is kept, and none longer', async () => {
+    const d = await archive(OWNER_ID, ' delta');
+    const { manifest, reader } = await unzip((await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload);
+    reader.close();
+    const withTag = (tag: string) => ({ ...manifest, tags: [tag], files: manifest.files.map(f => ({ ...f, documents: f.documents.map(doc => ({ ...doc, tags: [tag] })) })) });
+    expect(manifestSchema.safeParse(withTag('t'.repeat(LIMITS.tag))).success).toBe(true);
+    expect(manifestSchema.safeParse(withTag('t'.repeat(LIMITS.tag + 1))).success).toBe(false);
   });
 });
 

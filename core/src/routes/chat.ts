@@ -21,7 +21,7 @@ import { checkDeskAsk, deskAssist } from '../chat/desk.js';
 const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use', 'help_rests', 'desk_rests']);
 const MAX_TITLE = 60;
 /** The conversation the answers about Spine go into when the person is not in one. */
-export const GUIDE_TITLE = 'Getting started';
+const GUIDE_TITLE = 'Getting started';
 const LIST_LIMIT = 200;
 
 /** An answer's citations are labels that belong to the request that made them; in a later one they would point at nothing. */

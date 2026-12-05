@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser, seedDocument } from './helpers/seed.js';
 import { getStore } from 'spine-core/store/index.js';
+import { LIMITS } from 'spine-core/limits.js';
 
 /**
  * What the app extracted and the person reuses: tags, providers, tests. Managed by the person, each scoped to them.
@@ -70,6 +71,17 @@ describe('tags', () => {
     expect((await call('DELETE', `/api/tags/${into}`)).statusCode).toBe(404);
     expect((await call('PATCH', `/api/tags/${await tagId('lab')}`, cookie, { name: '   ' })).statusCode).toBe(400);
     expect((await call('PATCH', '/api/tags/abc', cookie, { name: 'x' })).statusCode).toBe(404);
+  });
+
+  it('are as long as a tag is kept, and every one of them can be shared', async () => {
+    await seedDocument({ tags: ['len-edge'] });
+    const longest = 'a'.repeat(LIMITS.tag);
+    // A name over the limit is refused, not cut short; space around it does not count.
+    expect((await call('PATCH', `/api/tags/${await tagId('len-edge')}`, cookie, { name: `${'b'.repeat(LIMITS.tag + 1)}` })).statusCode).toBe(400);
+    expect((await call('PATCH', `/api/tags/${await tagId('len-edge')}`, cookie, { name: `   ${longest}   ` })).json()).toEqual({ result: 'ok' });
+    expect((await tags()).find(t => t.name === longest)).toBeDefined();
+    expect((await call('POST', '/api/share-links', cookie, { scope: 'tag', scope_value: longest, expires_days: 7 })).statusCode).toBe(201);
+    expect((await call('POST', '/api/share-links', cookie, { scope: 'tag', scope_value: `${longest}a`, expires_days: 7 })).statusCode).toBe(400);
   });
 
   it('cannot be read, renamed, merged or removed by another user', async () => {

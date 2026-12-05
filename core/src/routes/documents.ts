@@ -23,6 +23,8 @@ import { canonicalName, flagFor, parseNumber, validWhen } from '../ingestion/mea
 import { isCalendarDay } from '../dates.js';
 import type { DoctorRole } from '../types.js';
 import { logger } from '../logger.js';
+import { LIMITS, text } from '../limits.js';
+import { oneOf } from '../one-of.js';
 
 /** The columns a new reading would fill in, and that the owner can take over by setting them. */
 const HEADLINE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary'] as const;
@@ -51,15 +53,9 @@ interface ValidFieldEdits {
   add: Array<{ label: string; value: string; page_id: string }>;
 }
 
-/** Exported for the chat's proposals, which are checked against the same limits as the route they will call. */
-export const LIMITS = {
-  title: 200, provider: 200, summary: 4000, notes: 10000, label: 80, value: 2000, tag: 60, tags: 30, fieldEdits: 200,
-  measurementValue: 60, unit: 30, doctors: 20, doctorName: 120, specialty: 80,
-};
-
-/** A string within a length, or null for "not that". */
-const text = (value: unknown, max: number): string | null =>
-  typeof value === 'string' && value.length <= max ? value : null;
+const isPatchable = oneOf(PATCHABLE_FIELDS);
+const isDocType = oneOf(DOC_TYPES);
+const isDoctorRole = oneOf(DOCTOR_ROLES);
 
 /**
  * Checks the details a client may set. An empty date, title or provider means "clear
@@ -77,7 +73,7 @@ export function checkDetails(patch: DocumentPatch): string | null {
   if (patch.doc_date !== undefined && patch.doc_date !== null && patch.doc_date !== '') {
     if (!isCalendarDay(patch.doc_date)) return 'date must be a real day as YYYY-MM-DD';
   }
-  if (patch.doc_type !== undefined && !(DOC_TYPES as readonly string[]).includes(String(patch.doc_type))) {
+  if (patch.doc_type !== undefined && !isDocType(patch.doc_type)) {
     return `type must be one of ${DOC_TYPES.join(', ')}`;
   }
   if (patch.reviewed !== undefined && typeof patch.reviewed !== 'boolean') return 'reviewed must be true or false';
@@ -174,9 +170,9 @@ function checkDoctors(doctors: unknown): ValidDoctor[] | string {
     if (name === null || name.trim() === '') return `a doctor's name is 1 to ${LIMITS.doctorName} characters`;
     const specialty = d.specialty == null || d.specialty === '' ? null : text(d.specialty, LIMITS.specialty);
     if (d.specialty != null && d.specialty !== '' && specialty === null) return `a specialty is at most ${LIMITS.specialty} characters`;
-    if (!(DOCTOR_ROLES as readonly string[]).includes(String(d.role))) return `a doctor's role must be one of ${DOCTOR_ROLES.join(', ')}`;
+    if (!isDoctorRole(d.role)) return `a doctor's role must be one of ${DOCTOR_ROLES.join(', ')}`;
     if (d.id != null && (typeof d.id !== 'string' || d.id.length > 64)) return 'a doctor id must be text';
-    out.push({ id: typeof d.id === 'string' ? d.id : null, new: d.new === true, name: name.trim(), specialty: specialty?.trim() || null, role: d.role as DoctorRole });
+    out.push({ id: typeof d.id === 'string' ? d.id : null, new: d.new === true, name: name.trim(), specialty: specialty?.trim() || null, role: d.role });
   }
   return out;
 }
@@ -354,9 +350,7 @@ export async function documentRoutes(app: HttpApp) {
     // The store takes a patch object and maps it to columns itself, so a
     // request key can never reach the SQL (S-12). Unknown keys are refused
     // here so a typo is a 400 rather than a silent no-op.
-    const unknown = Object.keys(patch).filter(
-      key => !(PATCHABLE_FIELDS as readonly string[]).includes(key),
-    );
+    const unknown = Object.keys(patch).filter(key => !isPatchable(key));
     if (unknown.length > 0) {
       return reply.status(400).send({ error: `unknown field(s): ${unknown.join(', ')}` });
     }

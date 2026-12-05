@@ -12,8 +12,10 @@
  */
 
 import { isCalendarDay } from './dates.js';
+import { LIMITS } from './limits.js';
+import { oneOf } from './one-of.js';
 
-export const SHARE_SCOPES = ['all', 'tag', 'document_ids', 'date_range', 'episode'] as const;
+const SHARE_SCOPES = ['all', 'tag', 'document_ids', 'date_range', 'episode'] as const;
 export type ShareScope = (typeof SHARE_SCOPES)[number];
 
 export type ResolvedScope =
@@ -31,15 +33,12 @@ export class ScopeError extends Error {
   }
 }
 
-const MAX_TAG_LENGTH = 100;
 /** Keeps the generated IN (...) well under SQLite's bound-parameter ceiling. */
 const MAX_DOCUMENT_IDS = 500;
 const MAX_EPISODE_IDS = 50;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function isShareScope(scope: unknown): scope is ShareScope {
-  return typeof scope === 'string' && (SHARE_SCOPES as readonly string[]).includes(scope);
-}
+const isShareScope = oneOf(SHARE_SCOPES);
 
 function requireCalendarDate(value: unknown, label: string): string {
   if (typeof value !== 'string' || !DATE_RE.test(value)) {
@@ -72,8 +71,9 @@ export function resolveScope(scope: unknown, scopeValue: unknown): ResolvedScope
       }
       const tag = scopeValue.trim();
       if (tag.length === 0) throw new ScopeError('scope "tag" requires a non-empty tag name');
-      if (tag.length > MAX_TAG_LENGTH) {
-        throw new ScopeError(`tag name exceeds ${MAX_TAG_LENGTH} characters`);
+      // A tag is kept no longer than this (`tags.ts`), so every tag that exists can be shared.
+      if (tag.length > LIMITS.tag) {
+        throw new ScopeError(`tag name exceeds ${LIMITS.tag} characters`);
       }
       return { scope: 'tag', tag };
     }

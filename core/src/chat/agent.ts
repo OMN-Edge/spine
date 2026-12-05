@@ -19,7 +19,7 @@ import { buildActionTools } from './actions.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import type { DoctorEntry, Proposal } from './proposals.js';
-import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { DOCUMENT_SECTIONS, isDocumentSection, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import type { ChatProgress, ChatReply, ChatSource, ChatStep } from './index.js';
 import type { LinkWhy } from '../linking/why.js';
 
@@ -582,7 +582,7 @@ async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMes
   for (const [, cited] of answer.matchAll(/\[(D\d+(?:\.[a-z]+)?)\]/g)) {
     const [base, section] = cited.split('.');
     const doc = registry.get(base);
-    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && registry.shown.has(cited) ? (section as DocumentSection) : undefined;
+    const known = isDocumentSection(section) && registry.shown.has(cited) ? section : undefined;
     if (!doc || (section && !known) || seen.has(cited)) continue;
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });

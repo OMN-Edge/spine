@@ -10,6 +10,9 @@ import { translationOf } from './llm/chat-llm.js';
 import { buildTranslationPrompt } from './llm/prompts.js';
 import { loadLlmConfig, settings } from './config.js';
 import { RECEIPT_TASKS, checkReceipt, receiptKeys, requestOf } from './relay/receipt.js';
+import { oneOf } from './one-of.js';
+
+const isReceiptTask = oneOf(RECEIPT_TASKS);
 import { translationEnabled, llmConcurrency } from './config.js';
 import { mapLimit } from './concurrency.js';
 import { logger } from './logger.js';
@@ -421,8 +424,8 @@ export async function adoptKeptCalls(userId: string, documentId: string, languag
   for (const call of calls) {
     if (call.document !== documentId || call.language !== language || call.target !== LANGUAGE_NAMES[language] || !call.piece || !asSpineAsks(call) || !sameTexts(call.piece, source.bundle)) continue;
     const task = (call.receipt as { task?: unknown } | null)?.task;
-    if (!(RECEIPT_TASKS as readonly unknown[]).includes(task)) continue;
-    const request = requestOf(task as string, model, [{ type: 'human', content: buildTranslationPrompt(call.piece, call.target, call.from) }]);
+    if (!isReceiptTask(task)) continue;
+    const request = requestOf(task, model, [{ type: 'human', content: buildTranslationPrompt(call.piece, call.target, call.from) }]);
     if (!(await checkReceipt(call.receipt, keys, { salt: call.salt, request, result: call.answer, subject })).ok) continue;
     const parsed = TASK_SCHEMAS.translation.safeParse(call.answer);
     if (!parsed.success) continue;

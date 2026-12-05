@@ -2,6 +2,7 @@ import { sha256Hex } from '../digest.js';
 import { z } from 'zod';
 import { DOC_TYPES } from '../llm/types.js';
 import { validWhen } from '../ingestion/measurements.js';
+import { LIMITS } from '../limits.js';
 
 /**
  * The manifest in an export (`manifest.json` at the top of the zip). It names the files in the zip and
@@ -104,7 +105,7 @@ const document = z.object({
   reviewed: z.boolean(),
   /** Its pages changed since it was read (one set aside, say): what the reading wrote is not shared until it has been read again. */
   needs_reading: z.boolean().default(false),
-  tags: z.array(text(100)).max(50),
+  tags: z.array(text(LIMITS.tag)).max(50),
   doctors: z.array(doctor).max(200),
   fields: z.array(field).max(10_000),
   measurements: z.array(measurement).max(10_000),
@@ -178,7 +179,7 @@ export const manifestSchema = z.object({
   /** The doctors' directory, those no document names included. Absent from version 1 and carried whole by an archive, trimmed to the document's own by a single document's. */
   people: z.array(person).max(50_000).default([]),
   /** Every tag, those no document carries included. */
-  tags: z.array(text(100)).max(10_000).default([]),
+  tags: z.array(text(LIMITS.tag)).max(10_000).default([]),
   /** Tests that were merged under another name: later documents filed under the old name land under the new one. */
   test_aliases: z.array(z.object({ alias: text(300), canonical: text(300) })).max(100_000).default([]),
   decisions: z.array(decision).max(100_000).default([]),

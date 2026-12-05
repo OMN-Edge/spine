@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import { LOW_CONFIDENCE } from '../../confidence.js';
 import { READ_FAILURES, type Document } from '../../types.js';
+import { oneOf } from '../../one-of.js';
 import type {
   DocumentFilter,
   DocumentPatch,
@@ -11,6 +12,8 @@ import type {
 import { expectInserted, owner } from '../owner.js';
 import { ftsQuery } from '../../search-query.js';
 import { NOT_SET_ASIDE, VISIBLE, onShownPage } from './visibility.js';
+
+const isReadFailure = oneOf(READ_FAILURES);
 
 /**
  * The only columns a client may write. The caller passes a patch object, never
@@ -240,7 +243,7 @@ export function documentRepository(db: Database): DocumentRepository {
       const values = columns.map(key =>
         key === 'reviewed' ? (patch.reviewed ? 1 : 0)
           : key === 'needs_reading' ? (patch.needs_reading ? 1 : 0)
-          : key === 'read_failure' ? ((READ_FAILURES as readonly string[]).includes(patch.read_failure ?? '') ? patch.read_failure! : null)
+          : key === 'read_failure' ? (isReadFailure(patch.read_failure) ? patch.read_failure : null)
           : (patch[key] as string | null),
       );
       const sets = columns.map(key => `${key} = ?`).join(', ');

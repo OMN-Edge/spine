@@ -1,6 +1,7 @@
 import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
+import { oneOf } from '../one-of.js';
 import { shareHost } from '../share-host.js';
 import { personIdentity } from '../identity.js';
 import { translateCardWords } from '../translation.js';
@@ -12,7 +13,7 @@ import { CARD_LANGUAGES, CardError, EMPTY_CARD, cardIsEmpty, cardText, normalise
  * of its own kind; the address and key stay in the owner's records, and the key never goes to the server.
  */
 /** A card not looked at for this long is asked about (and the owner is mailed once a year). */
-export const REVIEW_AFTER_MS = 365 * 24 * 60 * 60 * 1000;
+const REVIEW_AFTER_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** The day the owner last checked or changed the card, as the card that is sent and printed says it (T-55). */
 const checkedOn = (row: { updated_at: string; reviewed_at: string | null } | null): string => {
@@ -22,6 +23,8 @@ const checkedOn = (row: { updated_at: string; reviewed_at: string | null } | nul
 
 /** The card as others read it: the details turned on, the profile's name and birth date, and the day it was last checked. */
 const sent = (card: CardContent, row: Parameters<typeof checkedOn>[0]): CardContent => ({ ...publicCard(card, personIdentity()), checked_on: checkedOn(row) });
+
+const isCardLanguage = oneOf(CARD_LANGUAGES);
 
 export async function emergencyRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
@@ -52,10 +55,10 @@ export async function emergencyRoutes(app: HttpApp) {
   // The card's words in a second language, for the owner to read and correct before they are kept (nothing is saved here): the allergies, conditions, medicines and notes, in one short call.
   app.post<{ Body: { language?: unknown } }>('/api/emergency/translate', async (req, reply) => {
     const language = req.body?.language;
-    if (typeof language !== 'string' || !(CARD_LANGUAGES as string[]).includes(language)) return reply.status(400).send({ error: `language must be one of ${CARD_LANGUAGES.join(', ')}` });
+    if (!isCardLanguage(language)) return reply.status(400).send({ error: `language must be one of ${CARD_LANGUAGES.join(', ')}` });
     const row = await getStore().emergency.get(req.userId);
     const card = row ? normaliseCard(JSON.parse(row.content || '{}')) : EMPTY_CARD;
-    const done = await translateCardWords(req.userId, { allergies: card.allergies, conditions: card.conditions, medications: card.medications, notes: card.notes }, language as (typeof CARD_LANGUAGES)[number]);
+    const done = await translateCardWords(req.userId, { allergies: card.allergies, conditions: card.conditions, medications: card.medications, notes: card.notes }, language);
     if (done === 'off') return reply.status(409).send({ error: 'translation is switched off here', code: 'translation_off' });
     if (!done) return reply.status(502).send({ error: 'the card could not be translated right now' });
     const { missing, ...words } = done;

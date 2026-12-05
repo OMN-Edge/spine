@@ -56,7 +56,7 @@ export function doctorDisplayName(name: string): string {
  */
 /** What a doctor's fields may hold. They come from documents anyone can send you, so none is unbounded. */
 export const MAX_DOCTOR_TEXT = 120;
-export const MAX_CODE_LENGTH = 24;
+const MAX_CODE_LENGTH = 24;
 
 export function normaliseLicenseCode(code: string | null | undefined): string | null {
   // "Cod. X12345", "Cod parafa X12345": the label is not part of the code.

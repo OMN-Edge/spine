@@ -7,7 +7,7 @@ import { describeError } from '../failure.js';
 import { askAgent, askHelp, uncited } from './agent.js';
 import { cardOf } from '../similarity/card.js';
 import { documentsForQuestion } from './retrieval.js';
-import { DOCUMENT_SECTIONS, describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { isDocumentSection, describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import { chainOf } from '../linking/index.js';
 import type { ChatRecord, ChatTurn } from '../llm/types.js';
 import type { SupportedLanguage } from '../languages.js';
@@ -234,7 +234,7 @@ async function askWithoutTools(userId: string, question: string, history: ChatTu
     const [base, section] = cited.split('.');
     const doc = byLabel.get(base);
     // A section only if that document has one by that name among the records sent.
-    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && have.has(cited) ? (section as DocumentSection) : undefined;
+    const known = isDocumentSection(section) && have.has(cited) ? section : undefined;
     if (!doc || (section && !known) || seen.has(cited)) continue;
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });

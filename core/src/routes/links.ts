@@ -1,11 +1,12 @@
 import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
-import { LINK_KINDS, type LinkKind } from '../store/types.js';
+import { LINK_KINDS } from '../store/types.js';
+import { oneOf } from '../one-of.js';
 import { requireAuth } from './middleware.js';
 import { linkingEnabled } from '../config.js';
 import { chainOf, isLinking, scheduleLinking } from '../linking/index.js';
 
-const isKind = (v: unknown): v is LinkKind => typeof v === 'string' && (LINK_KINDS as readonly string[]).includes(v);
+const isKind = oneOf(LINK_KINDS);
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
 
 /** Care chains: the documents around one, and the owner's say over the links. Owner only; never on a share link. */
