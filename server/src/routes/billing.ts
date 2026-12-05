@@ -296,7 +296,10 @@ export async function billingRoutes(app: FastifyInstance) {
       if (!efacturaFromSettings() && await getAccountsStore().billing.invoiceDocument(ref)) {
         return reply.send({ url: `${PDF_PATH}/${encodeURIComponent(ref)}?t=${signedLink(pdfKeyOf(process.env.SESSION_SECRET ?? ''), ref, new Date())}` });
       }
-      return reply.send({ url: await ctx.issuer.pdfUrl({ id: row.issuer_ref }) });
+      // The service that made it holds it, though the settings may name another since.
+      const madeBy = !row.issuer || row.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(row.issuer) ?? null;
+      if (!madeBy) return reply.status(404).send({ error: 'not found' });
+      return reply.send({ url: await madeBy.pdfUrl({ id: row.issuer_ref }) });
     } catch (err) {
       logger.warn('an invoice PDF could not be fetched', { reason: err instanceof Error ? err.message : String(err) });
       return reply.status(502).send({ error: 'the invoice could not be fetched; try again in a moment' });

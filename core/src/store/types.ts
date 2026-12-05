@@ -1320,6 +1320,8 @@ export interface QueuedInvoice {
   eu_minor: number | null;
   /** For a storno of part of a payment: what it reverses, in minor units of the payment's currency, tax included; null for a whole invoice. */
   refund_minor: number | null;
+  /** The service that made the invoice (`InvoiceIssuer.id`; for a storno, the one that made the invoice it reverses): what reverses it, or sends it to e-Factura, though the settings name another since. Null for one queued before this was kept. */
+  issuer: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1340,7 +1342,7 @@ export interface WithdrawalRecord {
   subscription_id: string | null;
 }
 
-export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor'>>;
+export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor' | 'issuer'>>;
 
 /**
  * Letting another account see (and, for a guardian, write to) one profile of the owner's vault (FR-PRF-02, SECURITY.md **M-49**). The

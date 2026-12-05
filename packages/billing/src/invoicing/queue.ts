@@ -35,7 +35,13 @@ const POLLS = 24;
 const waitMs = (attempts: number): number => Math.min(2 ** attempts * 60_000, 6 * 3_600_000);
 
 export interface InvoicingContext {
+  /** The service the settings name: what makes a new invoice. */
   issuer: InvoiceIssuer;
+  /**
+   * A service by its id, where it is still set up, for an invoice another made (the settings named it then): its storno is made there and sent from there to e-Factura.
+   * Absent, or null for that id: such an invoice is left to the operator with the reason, never sent to a service that does not know it.
+   */
+  issuerNamed?: (id: string) => InvoiceIssuer | null;
   config: InvoicingSettings;
   /** The sale as the payment provider says it. */
   readSale: (ref: string) => Promise<Sale>;
@@ -83,6 +89,11 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     return r.state;
   };
 
+  // A storno, or an invoice to send to e-Factura, belongs with the service that made the invoice (`issuer`): the settings may name another since. One queued before
+  // that was kept is the settings' service's, as it always was.
+  const madeBy = row.issuer === null || row.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(row.issuer) ?? null;
+  if (!madeBy) return stop(row, 'failed', `the invoice was made by ${row.issuer}, which is no longer set up here: do this there, then settle it here`);
+
   let current = row;
   if (current.state === 'pending') {
     let issued: IssuedInvoice | null;
@@ -93,7 +104,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
         // A storno of an invoice that is made: its own refs are the original's until it is made, and the service's word that it was reversed already is the end of it.
         if (!current.issuer_ref) throw new InvoiceError('there is no invoice to reverse', false);
         const part = current.refund_minor === null || current.refund_minor === undefined ? undefined : { key: refundOf(ref), grossMinor: current.refund_minor };
-        issued = await ctx.issuer.reverse({ id: current.issuer_ref, series: current.series ?? '', number: current.number ?? '' }, part ? PART_REASON : STORNO_REASON, current.created_at, ...(part ? [part] as const : []));
+        issued = await madeBy.reverse({ id: current.issuer_ref, series: current.series ?? '', number: current.number ?? '' }, part ? PART_REASON : STORNO_REASON, current.created_at, ...(part ? [part] as const : []));
         if (!issued) {
           await store.billing.updateInvoice(ref, { state: 'done', last_error: 'the service had reversed it already' }, now().toISOString());
           return 'done';
@@ -106,31 +117,32 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
           const { percent } = await ctx.vat(sale.buyer.country, day);
           draft = { ...draft, lines: draft.lines.map(l => ({ ...l, vatPercent: percent })) };
         }
-        issued = await ctx.issuer.issue(draft);
+        issued = await madeBy.issue(draft);
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       if (!(err instanceof InvoiceError)) return later(current, reason);
       if (!err.retry) return stop(current, 'failed', reason);
       // No answer, or the service's own fault, and no way to ask whether it made the invoice anyway.
-      if (!ctx.issuer.repeatSafe && (err.status === null || err.status >= 500)) return stop(current, 'check', reason);
+      if (!madeBy.repeatSafe && (err.status === null || err.status >= 500)) return stop(current, 'check', reason);
       return later(current, reason);
     }
     const next: QueuedInvoice['state'] = ctx.config.efactura ? 'issued' : 'done';
     // What it counts for in the EU consumer threshold; a storno takes the original's, taken off (set where it is queued).
     const eu = sale ? await euMinorOf(sale) : undefined;
     // The claim stays: this pass goes on to send it.
-    await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
+    const by = madeBy.id;
+    await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, issuer: by, ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
     await store.metrics.bump('invoice_issued', now().toISOString().slice(0, 10));
     if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? reversedRef(ref) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: err instanceof Error ? err.message : String(err) }));
     if (ctx.config.mail && ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
     if (next === 'done') return 'done';
-    current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number };
+    current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number, issuer: by };
   }
 
   // Issued, and to be sent to e-Factura.
   try {
-    const sent = await ctx.issuer.sendToAnaf({ id: current.issuer_ref ?? '', series: current.series ?? '', number: current.number ?? '' });
+    const sent = await madeBy.sendToAnaf({ id: current.issuer_ref ?? '', series: current.series ?? '', number: current.number ?? '' });
     // Code 2 is the service's word that ANAF refused it; the operator mends the invoice or the company's data there, and sends it again from the service.
     if (sent.code === 2) return stop(current, 'failed', `e-Factura refused it: ${sent.text}`);
     // Code 3: it was sent and no answer came, so ANAF may have it: never sent again before someone has looked.
@@ -173,7 +185,9 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
       let reversed = await store.billing.partsReversed(ref);
       // Refunded in parts (or in one part, of less than was paid, or with a part reversed before): a storno for each part, of that part.
       const refunds = !parts ? [] : parts.refunds.length > 0 ? parts.refunds : full && reversed > 0 ? [{ id: refundId, minor: parts.paidMinor }] : [];
-      if (made && parts && refunds.length > 0 && (!full || refunds.length > 1 || reversed > 0) && ctx.issuer.reversesPart) {
+      // The service that made it is the one that reverses it (`processInvoice`), and whether it can reverse part of one is its own.
+      const madeBy = original.issuer === null || original.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(original.issuer) ?? null;
+      if (made && parts && refunds.length > 0 && (!full || refunds.length > 1 || reversed > 0) && (madeBy ?? ctx.issuer).reversesPart) {
         const paidBack = full ? parts.paidMinor : refunds.reduce((sum, r) => sum + r.minor, 0);
         for (const r of refunds) {
           const key = `storno:${ref}:${r.id}`;
@@ -181,7 +195,7 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
           if (minor > 0 && await store.billing.queueInvoice(key, original.user_id, at)) {
             // What it takes off the EU consumer threshold: the original's share, by what was paid back.
             const eu = original.eu_minor === null || parts.paidMinor <= 0 ? null : -Math.round((original.eu_minor * Math.min(minor, parts.paidMinor)) / parts.paidMinor);
-            await store.billing.updateInvoice(key, { issuer_ref: original.issuer_ref, series: original.series, number: original.number, refund_minor: minor, ...(eu === null ? {} : { eu_minor: eu }) }, at);
+            await store.billing.updateInvoice(key, { issuer_ref: original.issuer_ref, series: original.series, number: original.number, issuer: original.issuer, refund_minor: minor, ...(eu === null ? {} : { eu_minor: eu }) }, at);
             reversed += minor;
           }
           await processInvoice(key, ctx);
@@ -202,7 +216,7 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
       }
       const key = `storno:${ref}`;
       if (await store.billing.queueInvoice(key, original.user_id, at)) {
-        await store.billing.updateInvoice(key, { issuer_ref: original.issuer_ref, series: original.series, number: original.number, ...(original.eu_minor === null ? {} : { eu_minor: -original.eu_minor }) }, at);
+        await store.billing.updateInvoice(key, { issuer_ref: original.issuer_ref, series: original.series, number: original.number, issuer: original.issuer, ...(original.eu_minor === null ? {} : { eu_minor: -original.eu_minor }) }, at);
       }
       await processInvoice(key, ctx);
       return;

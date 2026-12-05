@@ -75,6 +75,7 @@ function addColumnsInPlace(db: Database): void {
   // A storno of part of a payment says the part (a withdrawal's refund): queues from before have none.
   const queue = columnsOf(db, 'invoice_queue');
   if (queue.length > 0 && !queue.includes('refund_minor')) db.exec('ALTER TABLE invoice_queue ADD COLUMN refund_minor BIGINT');
+  if (queue.length > 0 && !queue.includes('issuer')) db.exec('ALTER TABLE invoice_queue ADD COLUMN issuer TEXT');
   // When an invited account bought (S-79): links from before have none.
   const invitations = columnsOf(db, 'invitations');
   if (invitations.length > 0 && !invitations.includes('bought_at')) db.exec('ALTER TABLE invitations ADD COLUMN bought_at TEXT');

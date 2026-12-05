@@ -18,11 +18,11 @@ const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
   started_at: (r.started_at as string | null) ?? null,
 });
 
-const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor'];
+const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor', 'issuer'];
 const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note, subscription_id';
 const EFACTURA_FIELDS = ['xml', 'input', 'anaf_index', 'anaf_state', 'anaf_message', 'signed'];
 const EFACTURA_COLUMNS = 'draft_id, kind, series, number, issue_date, reverses, xml, input, anaf_index, anaf_state, anaf_message, signed, created_at, updated_at';
-const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, created_at, updated_at';
+const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, issuer, created_at, updated_at';
 
 type EfacturaTokensRow = NonNullable<Awaited<ReturnType<BillingRepository['efacturaTokens']>>>;
 

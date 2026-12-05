@@ -295,6 +295,7 @@ CREATE TABLE IF NOT EXISTS invoice_queue (
   eu_minor BIGINT,
   -- For a storno of part of a payment: the part it reverses (minor units, tax included); null for a whole invoice.
   refund_minor BIGINT,
+  issuer TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

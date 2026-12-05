@@ -267,10 +267,12 @@ CREATE TABLE IF NOT EXISTS invoice_queue (
   eu_minor BIGINT,
   -- For a storno of part of a payment: the part it reverses (minor units, tax included); null for a whole invoice.
   refund_minor BIGINT,
+  issuer TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 ALTER TABLE invoice_queue ADD COLUMN IF NOT EXISTS refund_minor BIGINT;
+ALTER TABLE invoice_queue ADD COLUMN IF NOT EXISTS issuer TEXT;
 ALTER TABLE invitations ADD COLUMN IF NOT EXISTS bought_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_invoice_queue_due ON invoice_queue(state, next_attempt_at);
 

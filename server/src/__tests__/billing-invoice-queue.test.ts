@@ -286,6 +286,33 @@ describe('the queue of invoices', () => {
     expect(await row(storno)).toMatchObject({ state: 'done', issuer_ref: 'storno_1', number: '00002' });
   });
 
+  it('reverses an invoice with the service that made it, though the settings name another since, and sends that storno to e-Factura from there', async () => {
+    // Made by the service named then; the settings now name another (Billyou, then Spine's own numbering: two payments of 4 Dec 2026 were refunded so).
+    const then = fake([MADE], { reverse: [{ id: 'storno_then', series: 'BY', number: '00007', link: null }], anaf: [{ sent: true, code: 1, text: '' }] });
+    then.issuer = { ...then.issuer, id: 'billyou' };
+    const ref = await queued();
+    await processInvoice(ref, ctx(then, T0));
+    expect(await row(ref)).toMatchObject({ issuer: 'billyou' });
+    const now = fake([]);
+    await reverseRefunded([ref], true, 're_1', ctx(now, T0, { issuerNamed: id => (id === 'billyou' ? then.issuer : null) }, { efactura: true }));
+    expect(now.reversed).toEqual([]);
+    expect(then.reversed).toEqual(['inv_1']);
+    expect(then.sent).toBe(1);
+    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'done', issuer: 'billyou', issuer_ref: 'storno_then', number: '00007' });
+  });
+
+  it('leaves to the operator, with the reason, a storno whose service is no longer set up, and sends nothing to the one the settings name', async () => {
+    const then = fake([MADE]);
+    then.issuer = { ...then.issuer, id: 'billyou' };
+    const ref = await queued();
+    await processInvoice(ref, ctx(then, T0));
+    const now = fake([], { reverse: [{ id: 'wrong', series: 'X', number: '1', link: null }] });
+    await reverseRefunded([ref], true, 're_2', ctx(now, T0));
+    expect(now.reversed).toEqual([]);
+    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'failed' });
+    expect((await row(`storno:${ref}`))!.last_error).toContain('made by billyou, which is no longer set up here');
+  });
+
   it('is done where the service says it was reversed already, and sends a storno to e-Factura when the operator asked', async () => {
     const store = getAccountsStore();
     const again = `storno:cs_again_${++n}`;

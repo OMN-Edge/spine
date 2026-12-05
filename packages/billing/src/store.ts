@@ -48,11 +48,13 @@ export interface QueuedInvoice {
   eu_minor: number | null;
   /** For a storno of part of a payment: what it reverses, in minor units of the payment's currency, tax included; null for a whole invoice. */
   refund_minor: number | null;
+  /** The service that made the invoice (`InvoiceIssuer.id`; for a storno, the one that made the invoice it reverses): what reverses it, or sends it to e-Factura, though the settings name another since. Null for one queued before this was kept. */
+  issuer: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor'>>;
+export type InvoicePatch = Partial<Pick<QueuedInvoice, 'state' | 'attempts' | 'next_attempt_at' | 'last_error' | 'issuer_ref' | 'series' | 'number' | 'resume' | 'eu_minor' | 'refund_minor' | 'issuer'>>;
 
 /** A thing the operator sells, as the application declared it (its `id`) and the operator named it. */
 export interface CatalogProduct { id: string; name: string; description: string | null; on_sale: number; updated_at: string }

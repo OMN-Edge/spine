@@ -75,7 +75,22 @@ export function contextFromSettings(env: NodeJS.ProcessEnv = process.env): Invoi
     if (!(await sellerOf(getAccountsStore()))) throw new InvoiceError('no seller is set: an administrator saves it on the invoices page', true);
     return vatTreatment(country, date, { ...(await vatOf(getAccountsStore())), oss: false }, { exemptNote: config.exemptNote, exemptNoteEn: config.exemptNoteEn });
   } : undefined;
-  return { issuer: issuerFor(config), config, readSale: ref => provider.readSale(ref), made: tellOfInvoice, keep: keepDocument(config), ...(vat ? { vat } : {}) };
+  return { issuer: issuerFor(config), issuerNamed: id => issuerNamed(id, config, env), config, readSale: ref => provider.readSale(ref), made: tellOfInvoice, keep: keepDocument(config), ...(vat ? { vat } : {}) };
+}
+
+/**
+ * A service the settings named once and no longer do, for the invoices it made: their stornos, their e-Factura and their PDFs are its. Billyou, where its key and series
+ * are still set; Spine's own numbering is not made again from settings that now name a service, so its invoices are then left to the operator. Null where it is not set up.
+ */
+let other: { key: string; issuer: InvoiceIssuer } | null = null;
+function issuerNamed(id: string, config: Active, env: NodeJS.ProcessEnv): InvoiceIssuer | null {
+  if (id === issuerFor(config).id) return issuerFor(config);
+  const apiKey = (env.BILLYOU_API_KEY ?? '').trim();
+  const seriesId = (env.BILLYOU_SERIES_ID ?? '').trim();
+  if (id !== 'billyou' || !apiKey || !seriesId) return null;
+  const key = JSON.stringify([apiKey, seriesId]);
+  if (other?.key !== key) other = { key, issuer: billyouIssuer({ apiKey, seriesId, exchangeRate: (currency, date) => bnrRate(currency, fetch, Date.now(), date), zeroVat: { taxCategory: 'O' } }) };
+  return other.issuer;
 }
 
 
