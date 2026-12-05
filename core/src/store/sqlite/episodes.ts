@@ -2,6 +2,7 @@ import type { Database } from './driver.js';
 import type { Episode, EpisodeRepository, EpisodeState } from '../types.js';
 import { owner } from '../owner.js';
 import { VISIBLE } from './visibility.js';
+import { marks } from './sql.js';
 
 interface Row { id: string; title: string; state: EpisodeState; source: 'auto' | 'owner'; created_at: string }
 
@@ -107,8 +108,8 @@ export function episodeRepository(db: Database): EpisodeRepository {
     async confirmedAmong(userId, ids) {
       if (ids.length === 0) return [];
       const uid = owner(userId);
-      const marks = ids.map(() => '?').join(',');
-      return (db.prepare(`SELECT id FROM episodes WHERE user_id = ? AND state = 'confirmed' AND id IN (${marks})`).all(uid, ...ids) as Array<{ id: string }>).map(r => r.id);
+      const list = marks(ids.length);
+      return (db.prepare(`SELECT id FROM episodes WHERE user_id = ? AND state = 'confirmed' AND id IN (${list})`).all(uid, ...ids) as Array<{ id: string }>).map(r => r.id);
     },
   };
 }

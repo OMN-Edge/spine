@@ -1,5 +1,6 @@
 import type { Database } from './driver.js';
 import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository, InvoiceIndex } from '../types.js';
+import { countOf } from './sql.js';
 
 const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
 
@@ -105,27 +106,27 @@ export function billingRepository(db: Database): BillingRepository {
   return {
     async get(userId) { return row(get, userId); },
     async subscriptions(limit, offset = 0) { return (all.all(limit, offset) as Array<Record<string, unknown>>).map(asSubscription); },
-    async subscriptionCount() { return Number((subscriptionCount.get() as { n: number }).n); },
+    async subscriptionCount() { return countOf(subscriptionCount); },
     async findBySubscription(id) { return row(bySubscription, id); },
     async findByCustomer(id) { return row(byCustomer, id); },
     async put(s) {
       put.run(s.user_id, s.provider, s.customer_id, s.subscription_id, s.interval, s.plan, s.status, s.founding ? 1 : 0, s.current_period_end, s.cancel_scheduled ? 1 : 0, s.updated_at, s.started_at ?? s.updated_at);
     },
-    async foundingHeld() { return Math.max((founding.get() as { n: number }).n, Number((taken.get() as { n: number }).n)); },
+    async foundingHeld() { return Math.max(countOf(founding), countOf(taken)); },
     async recordEvent(id, at) { return event.run(id, at).changes === 1; },
     async pruneEvents(before) { return prune.run(before).changes; },
     async customerOf(userId) { return ((customer.get(userId) as { customer_id: string } | undefined)?.customer_id) ?? null; },
     async setCustomer(userId, customerId, at) { setCustomer.run(userId, customerId, at); },
     async requestWithdrawal(id, userId, at, subscriptionId = null) { return requestW.run(id, userId, at, subscriptionId).changes === 1; },
     async withdrawals(state, limit, offset = 0) { return (state === null ? allW.all(limit, offset) : byStateW.all(state, limit, offset)) as WithdrawalRecord[]; },
-    async refundedWithdrawalsOf(userId) { return Number((refundedW.get(userId) as { n: number }).n); },
-    async withdrawalCount(state) { return Number(((state === null ? countW.get() : countByStateW.get(state)) as { n: number }).n); },
+    async refundedWithdrawalsOf(userId) { return countOf(refundedW, userId); },
+    async withdrawalCount(state) { return state === null ? countOf(countW) : countOf(countByStateW, state); },
     async withdrawal(id) { return (oneW.get(id) as WithdrawalRecord | undefined) ?? null; },
     async openWithdrawalOf(userId) { return (openW.get(userId) as WithdrawalRecord | undefined) ?? null; },
     async decideWithdrawal(id, d, at) { decideW.run(d.state, at, d.refundedMinor, d.note, id); },
     async invoicesOf(userId) { return ofUser.all(userId) as QueuedInvoice[]; },
     async invoicesMadeOf(userId, limit, offset = 0) { return made.all(userId, limit, offset) as QueuedInvoice[]; },
-    async invoicesMadeCountOf(userId) { return Number((madeCount.get(userId) as { n: number }).n); },
+    async invoicesMadeCountOf(userId) { return countOf(madeCount, userId); },
     async firstPaymentAt(userId) { return ((firstPay.get(userId) as { at: string | null }).at) ?? null; },
     async invoicesStopped(limit, offset = 0) { return stopped.all(limit, offset) as QueuedInvoice[]; },
     async invoiceCounts() {
@@ -146,7 +147,7 @@ export function billingRepository(db: Database): BillingRepository {
       db.prepare(`UPDATE invoice_queue SET ${known.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE ref = ?`).run(...known.map(([, v]) => v as string | number | null), at, ref);
     },
     async claimInvoice(ref, seen, until, at) { return claim.run(until, at, ref, seen).changes === 1; },
-    async partsReversed(ref) { const prefix = `storno:${ref}:`; return Number((parts.get(prefix, prefix) as { n: number }).n); },
+    async partsReversed(ref) { const prefix = `storno:${ref}:`; return countOf(parts, prefix, prefix); },
     async efacturaTokens() { return (tokens.get() as EfacturaTokensRow | undefined) ?? null; },
     async efacturaSaveTokens(t) { saveTokens.run(t.sealed, t.access_expires_at, t.refresh_expires_at, t.authorised_at, t.updated_at); },
     async efacturaBeginAuthorisation(state, at) { beginAuth.run(state, at); },
@@ -178,7 +179,7 @@ export function waitlistRepository(db: Database): WaitlistRepository {
   const remove = db.prepare('DELETE FROM waitlist WHERE email = ?');
   const count = db.prepare('SELECT COUNT(*) AS n FROM waitlist');
   return {
-    async count() { return (count.get() as { n: number }).n; },
+    async count() { return countOf(count); },
     async add(email, at, source) { return add.run(email, at, source).changes === 1; },
     async list() { return list.all() as Array<{ email: string; created_at: string; source: string | null }>; },
     async remove(email) { return remove.run(email).changes === 1; },

@@ -1,5 +1,5 @@
 import type { SharedBundle, SharedOpen, SharedRepository, SharedRequest } from '../types.js';
-import { changed, many, one, type Begin, type Query } from './query.js';
+import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 
 const bundleOf = (r: Record<string, unknown>): SharedBundle => ({
   id: r.id as string,
@@ -60,7 +60,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
           // A card for each person the account keeps records for, and no more than a plan could have people. The account's rows are locked so two cards cannot both take the last place.
           if (b.kind === 'card') {
             await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId]);
-            if (Number((await one<{ n: number }>(run, "SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = $1 AND kind = 'card' AND revoked_at IS NULL", [userId]))!.n) >= MAX_CARDS) return 'too_many_cards' as const;
+            if (await countOf(run, "SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = $1 AND kind = 'card' AND revoked_at IS NULL", [userId]) >= MAX_CARDS) return 'too_many_cards' as const;
           }
           await run('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)', [b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null]);
           return 'ok' as const;
@@ -87,7 +87,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
         if (b.user_id === callerId) return 'ok' as const;
         if (!(await one(run, "SELECT 1 FROM delegations WHERE owner_user_id = $1 AND delegate_user_id = $2 AND state = 'promoted' AND role = 'self'", [b.user_id, callerId]))) return 'not_found' as const;
         await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [callerId]);
-        if (Number((await one<{ n: number }>(run, "SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = $1 AND kind = 'card' AND revoked_at IS NULL", [callerId]))!.n) >= MAX_CARDS) return 'too_many' as const;
+        if (await countOf(run, "SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = $1 AND kind = 'card' AND revoked_at IS NULL", [callerId]) >= MAX_CARDS) return 'too_many' as const;
         for (const table of ['shared_bundles', 'shared_requests', 'shared_opens']) await run(`UPDATE ${table} SET user_id = $1 WHERE ${table === 'shared_bundles' ? 'id' : 'bundle_id'} = $2 AND user_id = $3`, [callerId, id, b.user_id]);
         await run('UPDATE shared_bundles SET reviewed_at = $1, reminded_at = NULL WHERE id = $2', [now, id]);
         return 'ok' as const;
@@ -176,7 +176,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
         // The bundle is locked so that two visitors cannot both take the last place under the ceiling.
         const have = await bundle(run, bundleId, true);
         if (await one(run, 'SELECT 1 FROM shared_requests WHERE bundle_id = $1 AND visitor_key = $2', [bundleId, r.visitorKey])) return 'known' as const;
-        const waiting = Number((await one<{ n: number }>(run, `SELECT COUNT(*) AS n FROM shared_requests WHERE bundle_id = $1 AND status = 'pending'`, [bundleId]))!.n);
+        const waiting = await countOf(run, `SELECT COUNT(*) AS n FROM shared_requests WHERE bundle_id = $1 AND status = 'pending'`, [bundleId]);
         if (waiting >= maxWaiting || !have) return 'waiting' as const;
         await run('INSERT INTO shared_requests (id, bundle_id, user_id, visitor_key, note, country, requested_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [r.id, bundleId, have.user_id, r.visitorKey, r.note, r.country, r.requestedAt]);
         return requestOf((await one(run, `SELECT ${REQUEST} FROM shared_requests WHERE id = $1`, [r.id]))!);
@@ -204,7 +204,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
     async logOpen(bundleId, at, country, documentId, countView) {
       const have = await bundle(q, bundleId);
       if (!have) return;
-      if (Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM shared_opens WHERE bundle_id = $1', [bundleId]))!.n) >= MAX_PENDING_OPENS) return;
+      if (await countOf(q, 'SELECT COUNT(*) AS n FROM shared_opens WHERE bundle_id = $1', [bundleId]) >= MAX_PENDING_OPENS) return;
       await q('INSERT INTO shared_opens (bundle_id, user_id, at, country, document_id, count_view) VALUES ($1, $2, $3, $4, $5, $6)', [bundleId, have.user_id, at, country, documentId, countView ? 1 : 0]);
     },
 

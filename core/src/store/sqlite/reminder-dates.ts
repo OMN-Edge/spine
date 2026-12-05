@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { ReminderDateRepository } from '../types.js';
+import { countOf } from './sql.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function reminderDateRepository(db: Database): ReminderDateRepository {
@@ -13,7 +14,7 @@ export function reminderDateRepository(db: Database): ReminderDateRepository {
   const replace = db.transaction((userId: string, profileId: string, items: Array<{ id: string; dueOn: string }>, max: number): 'ok' | 'too_many' => {
     const named = new Set(items.map(i => i.id));
     const gone = (held.all(userId, profileId) as Array<{ id: string }>).filter(r => !named.has(r.id));
-    const others = (total.get(userId) as { n: number }).n - gone.length - (held.all(userId, profileId) as Array<{ id: string }>).filter(r => named.has(r.id)).length;
+    const others = countOf(total, userId) - gone.length - (held.all(userId, profileId) as Array<{ id: string }>).filter(r => named.has(r.id)).length;
     if (others + items.length > max) return 'too_many';
     for (const r of gone) drop.run(userId, r.id);
     for (const i of items) put.run(userId, i.id, profileId, i.dueOn);
@@ -21,6 +22,6 @@ export function reminderDateRepository(db: Database): ReminderDateRepository {
   });
   return {
     async replace(userId, profileId, items, max) { return replace(owner(userId), profileId, items, max); },
-    async count(userId) { return (total.get(owner(userId)) as { n: number }).n; },
+    async count(userId) { return countOf(total, owner(userId)); },
   };
 }

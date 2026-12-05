@@ -1,5 +1,5 @@
 import type { ReminderDateRepository } from '../types.js';
-import { many, one, type Begin, type Query } from './query.js';
+import { countOf, many, one, type Begin, type Query } from './query.js';
 import { owner } from '../owner.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
@@ -12,7 +12,7 @@ export function reminderDateRepository(q: Query, begin: Begin): ReminderDateRepo
         await run('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [id]);
         const held = await many<{ id: string }>(run, 'SELECT id FROM reminder_dues WHERE user_id = $1 AND profile_id = $2', [id, profileId]);
         const named = new Set(items.map(i => i.id));
-        const total = Number((await one<{ n: number }>(run, 'SELECT COUNT(*) AS n FROM reminder_dues WHERE user_id = $1', [id]))!.n);
+        const total = await countOf(run, 'SELECT COUNT(*) AS n FROM reminder_dues WHERE user_id = $1', [id]);
         const others = total - held.length;
         if (others + items.length > max) return 'too_many' as const;
         for (const r of held) if (!named.has(r.id)) await run('DELETE FROM reminder_dues WHERE user_id = $1 AND id = $2', [id, r.id]);
@@ -23,6 +23,6 @@ export function reminderDateRepository(q: Query, begin: Begin): ReminderDateRepo
         return 'ok' as const;
       });
     },
-    async count(userId) { return Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM reminder_dues WHERE user_id = $1', [owner(userId)]))!.n); },
+    async count(userId) { return countOf(q, 'SELECT COUNT(*) AS n FROM reminder_dues WHERE user_id = $1', [owner(userId)]); },
   };
 }

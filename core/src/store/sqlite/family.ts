@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { FamilyRepository, SeatRefusal } from '../types.js';
+import { countOf } from './sql.js';
 
 const DAY_MS = 24 * 3600e3;
 
@@ -30,11 +31,11 @@ export function familyRepository(db: Database): FamilyRepository {
     if (!invite) return 'invalid';
     if (membership.get(userId)) return 'already_member';
     // An account others share cannot take a seat in another plan: they would be left on nothing.
-    if ((count.get(userId) as { n: number }).n > 0) return 'is_organizer';
+    if (countOf(count, userId) > 0) return 'is_organizer';
     const gone = left.get(userId) as { organizer_id: string; left_at: string } | undefined;
     if (gone && gone.organizer_id !== invite.organizer_id && Date.parse(gone.left_at) + rules.cooldownDays * DAY_MS > Date.parse(now)) return 'cooldown';
     // The organizer holds a seat too.
-    if ((count.get(invite.organizer_id) as { n: number }).n + 1 >= rules.seats) return 'full';
+    if (countOf(count, invite.organizer_id) + 1 >= rules.seats) return 'full';
     if (spend.run(id).changes !== 1) return 'invalid';
     add.run(userId, invite.organizer_id, now);
     forget.run(userId);
@@ -56,10 +57,10 @@ export function familyRepository(db: Database): FamilyRepository {
   return {
     async membership(userId) { return (membership.get(owner(userId)) as { organizer_id: string; joined_at: string } | undefined) ?? null; },
     async members(organizerId) { return members.all(owner(organizerId)) as Array<{ id: string; email: string; name: string | null; joined_at: string }>; },
-    async profilesHeld(organizerId) { const id = owner(organizerId); return (held.get(id, id) as { n: number }).n; },
+    async profilesHeld(organizerId) { const id = owner(organizerId); return countOf(held, id, id); },
     async pool(organizerId, now) {
       const id = owner(organizerId);
-      return { bytes: Number((poolBytes.get(id, id) as { n: number }).n), links: Number((poolLinks.get(now, id, id) as { n: number }).n) };
+      return { bytes: countOf(poolBytes, id, id), links: countOf(poolLinks, now, id, id) };
     },
     async invites(organizerId, now) { return invites.all(owner(organizerId), now) as Array<{ id: string; created_at: string; expires_at: string }>; },
     async invite(organizerId, i) { insertInvite.run(i.id, owner(organizerId), i.secretHash, i.now, i.expiresAt); },

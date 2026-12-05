@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import { sliceRow } from '../slice-policy.js';
 import type { SliceOptions, SliceResult } from '../types.js';
+import { marks } from './sql.js';
 
 export type { SliceOptions, SliceResult };
 
@@ -13,7 +14,6 @@ export type { SliceOptions, SliceResult };
  * documents, which pages) and has SQLite read and write them; the columns that leave are the policy's. Page images are copied only if the
  * owner allowed scans (`includeScans`), and then as the files named in the result, not here.
  */
-const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 
 export function copySlice(source: Database, dest: Database, o: SliceOptions): SliceResult {
   const named = [...new Set(o.documentIds)];

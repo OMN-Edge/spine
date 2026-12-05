@@ -1,7 +1,7 @@
 import type { CookieSessionRepository, InvitationRepository, EnrolmentClaim, EnrolmentOffer, EnrolmentRepository, SessionRecord, SessionRepository, UsageRepository } from '../types.js';
 import { owner } from '../owner.js';
 import { monthOfKey, usageKeysToForget } from '../months.js';
-import { changed, many, one, type Query } from './query.js';
+import { changed, countOf, many, one, type Query } from './query.js';
 
 const SESSION_COLUMNS = 'id, created_at, last_seen_at, user_agent, address';
 
@@ -18,7 +18,7 @@ export function sessionRepository(q: Query): SessionRepository {
     async rememberDevice(userId, deviceHash, at) {
       const id = owner(userId);
       if (await one(q, 'SELECT 1 FROM user_devices WHERE user_id = $1 AND device_hash = $2', [id, deviceHash])) return 'known';
-      const had = Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM user_devices WHERE user_id = $1', [id]))!.n) > 0;
+      const had = await countOf(q, 'SELECT COUNT(*) AS n FROM user_devices WHERE user_id = $1', [id]) > 0;
       await q('INSERT INTO user_devices (user_id, device_hash, first_seen_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, deviceHash, at]);
       return had ? 'new' : 'first';
     },
@@ -84,7 +84,7 @@ export function usageRepository(q: Query): UsageRepository {
 
     async aiUsedMany(userId, periods) {
       if (periods.length === 0) return 0;
-      return Number((await one<{ n: number }>(q, 'SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = $1 AND period = ANY($2)', [owner(userId), periods]))!.n);
+      return countOf(q, 'SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = $1 AND period = ANY($2)', [owner(userId), periods]);
     },
 
     async aiAdd(userId, period, amount) {

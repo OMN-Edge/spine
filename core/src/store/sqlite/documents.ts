@@ -11,6 +11,7 @@ import type {
 import { expectInserted, owner } from '../owner.js';
 import { ftsQuery } from '../../search-query.js';
 import { NOT_SET_ASIDE, VISIBLE, onShownPage } from './visibility.js';
+import { marks } from './sql.js';
 
 /**
  * The only columns a client may write. The caller passes a patch object, never
@@ -297,7 +298,7 @@ export function documentRepository(db: Database): DocumentRepository {
     async listShownByIds(userId, ids) {
       if (ids.length === 0) return [];
       const rows = db
-        .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${ids.map(() => '?').join(',')})`)
+        .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${marks(ids.length)})`)
         .all(owner(userId), ...ids) as Document[];
       const byId = new Map(rows.map(d => [d.id, d]));
       return ids.flatMap(id => (byId.has(id) ? [byId.get(id)!] : []));
@@ -307,7 +308,7 @@ export function documentRepository(db: Database): DocumentRepository {
       const uid = owner(userId);
       if (ids.length === 0) return [];
       const rows = db
-        .prepare(`SELECT id FROM documents WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')})`)
+        .prepare(`SELECT id FROM documents WHERE user_id = ? AND id IN (${marks(ids.length)})`)
         .all(uid, ...ids) as Array<{ id: string }>;
       return rows.map(row => row.id);
     },
@@ -334,7 +335,7 @@ export function documentRepository(db: Database): DocumentRepository {
           return db
             .prepare(
               `SELECT ${COLUMNS} FROM documents d
-               WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${ids.map(() => '?').join(',')}) ${ORDER}`,
+               WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${marks(ids.length)}) ${ORDER}`,
             )
             .all(uid, ...ids) as Document[];
         }
@@ -347,7 +348,7 @@ export function documentRepository(db: Database): DocumentRepository {
               `SELECT ${COLUMNS} FROM documents d
                WHERE d.user_id = ? AND ${VISIBLE}
                  AND d.id IN (SELECT ed.document_id FROM episode_documents ed JOIN episodes e ON e.id = ed.episode_id
-                              WHERE e.user_id = ? AND e.state = 'confirmed' AND e.id IN (${ids.map(() => '?').join(',')}))
+                              WHERE e.user_id = ? AND e.state = 'confirmed' AND e.id IN (${marks(ids.length)}))
                ${ORDER}`,
             )
             .all(uid, uid, ...ids) as Document[];

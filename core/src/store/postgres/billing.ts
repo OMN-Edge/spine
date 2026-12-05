@@ -1,5 +1,5 @@
 import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, EfacturaTokens, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository, InvoiceIndex } from '../types.js';
-import { changed, many, one, type Begin, type Query } from './query.js';
+import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 
 const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
 
@@ -51,7 +51,7 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
   return {
     get: userId => find('user_id', userId),
     subscriptions: async (limit, offset = 0) => (await many(q, `SELECT ${COLUMNS} FROM subscriptions ORDER BY updated_at DESC, user_id LIMIT $1 OFFSET $2`, [limit, offset])).map(asSubscription),
-    subscriptionCount: async () => Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM subscriptions', []))!.n),
+    subscriptionCount: async () => countOf(q, 'SELECT COUNT(*) AS n FROM subscriptions', []),
     findBySubscription: id => find('subscription_id', id),
     findByCustomer: id => find('customer_id', id),
     async put(s) {
@@ -62,9 +62,9 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
       [s.user_id, s.provider, s.customer_id, s.subscription_id, s.interval, s.plan, s.status, s.founding ? 1 : 0, s.current_period_end, s.cancel_scheduled ? 1 : 0, s.updated_at, s.started_at ?? s.updated_at]);
     },
     async foundingHeld() {
-      const rows = Number((await one<{ n: number }>(q, `SELECT COUNT(*) AS n FROM subscriptions WHERE founding = 1`, []))!.n);
+      const rows = await countOf(q, `SELECT COUNT(*) AS n FROM subscriptions WHERE founding = 1`, []);
       // Each founding place is also counted once, by the day, with no account in it, so a place stays taken when the account is deleted.
-      const taken = Number((await one<{ n: number }>(q, `SELECT COALESCE(SUM(n), 0) AS n FROM metrics WHERE name = 'founding_taken'`, []))!.n);
+      const taken = await countOf(q, `SELECT COALESCE(SUM(n), 0) AS n FROM metrics WHERE name = 'founding_taken'`, []);
       return Math.max(rows, taken);
     },
     async recordEvent(id, at) { return (await changed(q, 'INSERT INTO billing_events (id, at) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, at])) === 1; },
@@ -82,9 +82,9 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
         : await many(q, `SELECT ${WITHDRAWAL_COLUMNS} FROM withdrawal_requests WHERE state = $1 ORDER BY requested_at DESC, id LIMIT $2 OFFSET $3`, [state, limit, offset]);
       return rows.map(asWithdrawal);
     },
-    async refundedWithdrawalsOf(userId) { return Number((await one<{ n: number }>(q, `SELECT COUNT(*) AS n FROM withdrawal_requests WHERE user_id = $1 AND state = 'refunded'`, [userId]))!.n); },
+    async refundedWithdrawalsOf(userId) { return countOf(q, `SELECT COUNT(*) AS n FROM withdrawal_requests WHERE user_id = $1 AND state = 'refunded'`, [userId]); },
     async withdrawalCount(state) {
-      return Number((await one<{ n: number }>(q, state === null ? 'SELECT COUNT(*) AS n FROM withdrawal_requests' : 'SELECT COUNT(*) AS n FROM withdrawal_requests WHERE state = $1', state === null ? [] : [state]))!.n);
+      return countOf(q, state === null ? 'SELECT COUNT(*) AS n FROM withdrawal_requests' : 'SELECT COUNT(*) AS n FROM withdrawal_requests WHERE state = $1', state === null ? [] : [state]);
     },
     async withdrawal(id) { const r = await one(q, `SELECT ${WITHDRAWAL_COLUMNS} FROM withdrawal_requests WHERE id = $1`, [id]); return r ? asWithdrawal(r) : null; },
     async openWithdrawalOf(userId) { const r = await one(q, `SELECT ${WITHDRAWAL_COLUMNS} FROM withdrawal_requests WHERE user_id = $1 AND state = 'requested'`, [userId]); return r ? asWithdrawal(r) : null; },
@@ -94,7 +94,7 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
       return (await many(q, `SELECT ${INVOICE_COLUMNS} FROM invoice_queue WHERE user_id = $1 AND number IS NOT NULL AND number <> '' AND state IN ('done', 'issued') ORDER BY created_at DESC, ref LIMIT $2 OFFSET $3`, [userId, limit, offset])).map(asInvoice);
     },
     async invoicesMadeCountOf(userId) {
-      return Number((await one<{ n: number }>(q, `SELECT COUNT(*) AS n FROM invoice_queue WHERE user_id = $1 AND number IS NOT NULL AND number <> '' AND state IN ('done', 'issued')`, [userId]))!.n);
+      return countOf(q, `SELECT COUNT(*) AS n FROM invoice_queue WHERE user_id = $1 AND number IS NOT NULL AND number <> '' AND state IN ('done', 'issued')`, [userId]);
     },
     async firstPaymentAt(userId) { return (await one<{ at: string | null }>(q, `SELECT MIN(created_at) AS at FROM invoice_queue WHERE user_id = $1 AND ref NOT LIKE 'storno:%'`, [userId]))?.at ?? null; },
     async invoicesStopped(limit, offset = 0) {
@@ -130,7 +130,7 @@ export function billingRepository(q: Query, begin: Begin): BillingRepository {
       return (await changed(q, `UPDATE invoice_queue SET next_attempt_at = $1, updated_at = $2 WHERE ref = $3 AND next_attempt_at = $4 AND state IN ('pending', 'issued')`, [until, at, ref, seen])) === 1;
     },
     async partsReversed(ref) {
-      return Number((await one<{ n: number }>(q, 'SELECT COALESCE(SUM(refund_minor), 0) AS n FROM invoice_queue WHERE substr(ref, 1, length($1::text)) = $1::text', [`storno:${ref}:`]))!.n);
+      return countOf(q, 'SELECT COALESCE(SUM(refund_minor), 0) AS n FROM invoice_queue WHERE substr(ref, 1, length($1::text)) = $1::text', [`storno:${ref}:`]);
     },
     async efacturaTokens() {
       const r = await one<EfacturaTokens>(q, 'SELECT sealed, access_expires_at, refresh_expires_at, authorised_at, updated_at FROM efactura_auth WHERE id = 1');
@@ -190,7 +190,7 @@ export function metricsRepository(q: Query): MetricsRepository {
 
 export function waitlistRepository(q: Query): WaitlistRepository {
   return {
-    async count() { return Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM waitlist', []))!.n); },
+    async count() { return countOf(q, 'SELECT COUNT(*) AS n FROM waitlist', []); },
     async add(email, at, source) { return (await changed(q, 'INSERT INTO waitlist (email, created_at, source) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [email, at, source])) === 1; },
     async list() { return many<{ email: string; created_at: string; source: string | null }>(q, 'SELECT email, created_at, source FROM waitlist ORDER BY created_at, email'); },
     async remove(email) { return (await changed(q, 'DELETE FROM waitlist WHERE lower(email) = lower($1)', [email])) === 1; },

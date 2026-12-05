@@ -1,6 +1,6 @@
 import { owner } from '../owner.js';
 import type { SupportKind, SupportMessageRecord, SupportRepository, SupportRequestRecord } from '../types.js';
-import { changed, many, one, type Begin, type Query } from './query.js';
+import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 
 const REQUEST_COLUMNS = 'id, user_id, key_id, wrapped_user, wrapped_support, context, state, opened_at, last_at, last_from, answered_by, closed_at, closed_by, person_seen_at, access';
 const MESSAGE_COLUMNS = 'request_id, user_id, seq, author, author_id, kind, body, at';
@@ -9,7 +9,7 @@ const asMessage = (r: SupportMessageRecord): SupportMessageRecord => ({ ...r, se
 /** As `sqlite/support.ts`: the person's side filters by `user_id` (P12); the desk's side is exception 10 of store/types.ts. */
 export function supportRepository(q: Query, begin: Begin): SupportRepository {
   const add = async (run: Query, requestId: string, userId: string, author: 'person' | 'support', authorId: string | null, kind: SupportKind, body: string, at: string) => {
-    const seq = Number((await one<{ n: number }>(run, 'SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM support_messages WHERE request_id = $1', [requestId]))!.n);
+    const seq = await countOf(run, 'SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM support_messages WHERE request_id = $1', [requestId]);
     await run('INSERT INTO support_messages (request_id, user_id, seq, author, author_id, kind, body, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [requestId, userId, seq, author, authorId, kind, body, at]);
     return seq;
   };

@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { SupportKind, SupportMessageRecord, SupportRepository, SupportRequestRecord } from '../types.js';
+import { countOf } from './sql.js';
 
 const REQUEST_COLUMNS = 'id, user_id, key_id, wrapped_user, wrapped_support, context, state, opened_at, last_at, last_from, answered_by, closed_at, closed_by, person_seen_at, access';
 const MESSAGE_COLUMNS = 'request_id, user_id, seq, author, author_id, kind, body, at';
@@ -40,7 +41,7 @@ export function supportRepository(db: Database): SupportRepository {
   const dropById = db.prepare('DELETE FROM support_requests WHERE id = ?');
 
   const add = (requestId: string, userId: string, author: 'person' | 'support', authorId: string | null, kind: SupportKind, body: string, at: string) => {
-    const seq = (nextSeq.get(requestId) as { n: number }).n;
+    const seq = countOf(nextSeq, requestId);
     insertMessage.run(requestId, userId, seq, author, authorId, kind, body, at);
     return seq;
   };

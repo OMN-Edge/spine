@@ -1,6 +1,6 @@
 import type { NewUser, PasskeyRecord, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
-import { changed, many, one, type Begin, type Query } from './query.js';
+import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 
 const asPasskey = (r: Record<string, unknown>): PasskeyRecord => ({
   id: r.id as string, user_id: r.user_id as string, public_key: r.public_key as string, counter: Number(r.counter),
@@ -52,7 +52,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
     },
 
     async countWaiting() {
-      return Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM users WHERE approved = 0', []))!.n);
+      return countOf(q, 'SELECT COUNT(*) AS n FROM users WHERE approved = 0', []);
     },
 
     async setPassword(id, passwordHash) {
@@ -192,7 +192,7 @@ export function userRepository(q: Query, begin: Begin): UserRepository {
     },
 
     async countRecoveryCodes(userId) {
-      return Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL', [userId]))!.n);
+      return countOf(q, 'SELECT COUNT(*) AS n FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL', [userId]);
     },
 
     async disableTotp(userId) {

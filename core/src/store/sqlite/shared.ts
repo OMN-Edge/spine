@@ -1,5 +1,6 @@
 import type { Database } from './driver.js';
 import type { SharedBundle, SharedOpen, SharedRepository, SharedRequest } from '../types.js';
+import { countOf } from './sql.js';
 
 const bundleOf = (r: Record<string, unknown>): SharedBundle => ({
   id: r.id as string,
@@ -58,7 +59,7 @@ export function sharedRepository(db: Database): SharedRepository {
       // An address that ended is never used again: whoever kept an old link or card would be shown what someone else put there (S-90).
       if (db.prepare('SELECT 1 FROM ended_shares WHERE id = ?').get(b.id)) return 'revoked' as const;
       // A card for each person the account keeps records for, and no more than a plan could have people.
-      if (b.kind === 'card' && (cards.get(userId) as { n: number }).n >= MAX_CARDS) return 'too_many_cards' as const;
+      if (b.kind === 'card' && countOf(cards, userId) >= MAX_CARDS) return 'too_many_cards' as const;
       insert.run(b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.kind ?? 'share', b.kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null);
       return 'ok' as const;
     }
@@ -108,7 +109,7 @@ export function sharedRepository(db: Database): SharedRepository {
       if (!b) return 'not_found';
       if (b.user_id === callerId) return 'ok';
       if (!db.prepare("SELECT 1 FROM delegations WHERE owner_user_id = ? AND delegate_user_id = ? AND state = 'promoted' AND role = 'self'").get(b.user_id, callerId)) return 'not_found';
-      if ((cards.get(callerId) as { n: number }).n >= MAX_CARDS) return 'too_many';
+      if (countOf(cards, callerId) >= MAX_CARDS) return 'too_many';
       db.transaction(() => {
         for (const table of ['shared_bundles', 'shared_requests', 'shared_opens']) db.prepare(`UPDATE ${table} SET user_id = ? WHERE ${table === 'shared_bundles' ? 'id' : 'bundle_id'} = ? AND user_id = ?`).run(callerId, id, b.user_id);
         db.prepare('UPDATE shared_bundles SET reviewed_at = ?, reminded_at = NULL WHERE id = ?').run(now, id);
@@ -170,7 +171,7 @@ export function sharedRepository(db: Database): SharedRepository {
     async createRequest(bundleId, r, maxWaiting) {
       const known = byVisitor.get(bundleId, r.visitorKey) as Record<string, unknown> | undefined;
       if (known) return 'known';
-      if ((waiting.get(bundleId) as { n: number }).n >= maxWaiting) return 'waiting';
+      if (countOf(waiting, bundleId) >= maxWaiting) return 'waiting';
       const owner = (get.get(bundleId) as Record<string, unknown> | undefined)?.user_id as string | undefined;
       if (!owner) return 'waiting';
       db.prepare('INSERT INTO shared_requests (id, bundle_id, user_id, visitor_key, note, country, requested_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(r.id, bundleId, owner, r.visitorKey, r.note, r.country, r.requestedAt);
@@ -194,7 +195,7 @@ export function sharedRepository(db: Database): SharedRepository {
     async logOpen(bundleId, at, country, documentId, countView) {
       const owner = (get.get(bundleId) as Record<string, unknown> | undefined)?.user_id as string | undefined;
       if (!owner) return;
-      if ((db.prepare('SELECT COUNT(*) AS n FROM shared_opens WHERE bundle_id = ?').get(bundleId) as { n: number }).n >= MAX_PENDING_OPENS) return;
+      if (countOf(db.prepare('SELECT COUNT(*) AS n FROM shared_opens WHERE bundle_id = ?'), bundleId) >= MAX_PENDING_OPENS) return;
       db.prepare('INSERT INTO shared_opens (bundle_id, user_id, at, country, document_id, count_view) VALUES (?, ?, ?, ?, ?, ?)').run(bundleId, owner, at, country, documentId, countView ? 1 : 0);
     },
     async pendingOpens(userId, limit, profileId) {

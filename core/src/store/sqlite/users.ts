@@ -4,6 +4,7 @@ import type { NewUser, PasskeyRecord, TotpRecord, UserRecord, UserRepository, Us
 
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
 import { STARTER_TAGS } from '../../tags.js';
+import { countOf } from './sql.js';
 
 /**
  * The records tables a user's deletion or wipe empties: children before parents, because foreign keys are enforced (the FTS triggers on documents
@@ -260,7 +261,7 @@ export function userRepository(db: Database): UserRepository {
     },
 
     async countWaiting() {
-      return Number((waitingCount.get() as { n: number }).n);
+      return countOf(waitingCount);
     },
 
     async markVerified(id, at) {
@@ -351,7 +352,7 @@ export function userRepository(db: Database): UserRepository {
     },
 
     async countRecoveryCodes(userId) {
-      return (countCodes.get(userId) as { n: number }).n;
+      return countOf(countCodes, userId);
     },
 
     async disableTotp(userId) {

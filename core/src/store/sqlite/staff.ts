@@ -1,5 +1,6 @@
 import type { Database } from './driver.js';
 import type { JobLevel, OperatorLogRecord, StaffRecord, StaffRepository, SupportHolderRecord, SupportKeyRecord } from '../types.js';
+import { countOf } from './sql.js';
 
 const STAFF_COLUMNS = 'user_id, support, billing, marketing, given_by, given_at, notice_days, notice_from, notice_to, notice_mode, read_languages, morning_on, last_notice_at';
 const LOG_COLUMNS = 'id, at, actor_id, subject_id, kind, detail';
@@ -49,7 +50,7 @@ export function staffRepository(db: Database): StaffRepository {
     async claimNotice(userId, at, notBefore) { return notice.run(at, userId, notBefore).changes > 0; },
     async log(e) { log.run(e.at, e.actor_id, e.subject_id, e.kind, e.detail); },
     async logPage(limit, offset = 0) { return logPage.all(limit, offset) as OperatorLogRecord[]; },
-    async logCount() { return (logCount.get() as { n: number }).n; },
+    async logCount() { return countOf(logCount); },
     async pruneLog(before) { return pruneLog.run(before).changes; },
     async supportKey() { return (current.get() as SupportKeyRecord | undefined) ?? null; },
     async supportKeys() { return keys.all() as SupportKeyRecord[]; },

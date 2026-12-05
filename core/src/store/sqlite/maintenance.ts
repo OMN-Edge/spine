@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import type { MaintenanceRepository } from '../types.js';
 import { NOT_SET_ASIDE, UPLOAD_CONFIRMED } from './visibility.js';
+import { marks } from './sql.js';
 
 /**
  * Boot-time operations across all rows, run by the process itself. No acting
@@ -93,7 +94,7 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
         UPDATE source_files
         SET status = 'error',
             error_message = COALESCE(error_message, 'interrupted — the page was closed or reloaded during processing')
-        WHERE status IN ('pending', 'processing')${keep.length > 0 ? ` AND id NOT IN (${keep.map(() => '?').join(', ')})` : ''}
+        WHERE status IN ('pending', 'processing')${keep.length > 0 ? ` AND id NOT IN (${marks(keep.length)})` : ''}
       `).run(...keep).changes;
     },
   };

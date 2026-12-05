@@ -2,6 +2,7 @@ import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import { monthOfKey, usageKeysToForget } from '../months.js';
 import type { UsageRepository } from '../types.js';
+import { countOf, marks } from './sql.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function usageRepository(db: Database): UsageRepository {
@@ -65,8 +66,7 @@ export function usageRepository(db: Database): UsageRepository {
 
     async aiUsedMany(userId, periods) {
       if (periods.length === 0) return 0;
-      const marks = periods.map(() => '?').join(', ');
-      return Number((db.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = ? AND period IN (${marks})`).get(owner(userId), ...periods) as { n: number }).n);
+      return countOf(db.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = ? AND period IN (${marks(periods.length)})`), owner(userId), ...periods);
     },
 
     async aiAdd(userId, period, amount) {

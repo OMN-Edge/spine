@@ -2,6 +2,7 @@ import type { Database } from './driver.js';
 import type { DocumentLink, LinkRepository } from '../types.js';
 import { owner } from '../owner.js';
 import { VISIBLE } from './visibility.js';
+import { marks } from './sql.js';
 
 const COLUMNS = 'l.from_document_id, l.to_document_id, l.kind, l.source, l.state, l.reason, l.confidence';
 /** A link is shown only while both ends are documents the owner has not set aside. */
@@ -51,10 +52,10 @@ export function linkRepository(db: Database): LinkRepository {
 
     async among(userId, documentIds) {
       if (documentIds.length === 0) return [];
-      const marks = documentIds.map(() => '?').join(',');
+      const list = marks(documentIds.length);
       return db.prepare(`
         SELECT ${COLUMNS} FROM document_links l
-        WHERE l.user_id = ? AND l.from_document_id IN (${marks}) AND l.to_document_id IN (${marks}) AND ${BOTH_SHOWN}
+        WHERE l.user_id = ? AND l.from_document_id IN (${list}) AND l.to_document_id IN (${list}) AND ${BOTH_SHOWN}
       `).all(owner(userId), ...documentIds, ...documentIds) as DocumentLink[];
     },
 

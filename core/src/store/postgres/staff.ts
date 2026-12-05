@@ -1,5 +1,5 @@
 import type { JobLevel, OperatorLogRecord, StaffRecord, StaffRepository, SupportHolderRecord, SupportKeyRecord } from '../types.js';
-import { changed, many, one, type Begin, type Query } from './query.js';
+import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 
 const STAFF_COLUMNS = 'user_id, support, billing, marketing, given_by, given_at, notice_days, notice_from, notice_to, notice_mode, read_languages, morning_on, last_notice_at';
 const LOG_COLUMNS = 'id, at, actor_id, subject_id, kind, detail';
@@ -31,7 +31,7 @@ export function staffRepository(q: Query, begin: Begin): StaffRepository {
     async claimNotice(userId, at, notBefore) { return (await changed(q, 'UPDATE staff_roles SET last_notice_at = $1 WHERE user_id = $2 AND (last_notice_at IS NULL OR last_notice_at < $3)', [at, userId, notBefore])) > 0; },
     async log(e) { await q('INSERT INTO operator_log (at, actor_id, subject_id, kind, detail) VALUES ($1, $2, $3, $4, $5)', [e.at, e.actor_id, e.subject_id, e.kind, e.detail]); },
     async logPage(limit, offset = 0) { return (await many<OperatorLogRecord>(q, `SELECT ${LOG_COLUMNS} FROM operator_log ORDER BY at DESC, id DESC LIMIT $1 OFFSET $2`, [limit, offset])).map(r => ({ ...r, id: Number(r.id) })); },
-    async logCount() { return Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM operator_log'))!.n); },
+    async logCount() { return countOf(q, 'SELECT COUNT(*) AS n FROM operator_log'); },
     async pruneLog(before) { return changed(q, 'DELETE FROM operator_log WHERE at < $1', [before]); },
     async supportKey() { return one<SupportKeyRecord>(q, `SELECT ${KEY_COLUMNS} FROM support_keys WHERE retired_at IS NULL ORDER BY made_at DESC LIMIT 1`); },
     async supportKeys() { return many<SupportKeyRecord>(q, `SELECT ${KEY_COLUMNS} FROM support_keys ORDER BY made_at`); },

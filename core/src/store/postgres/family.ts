@@ -1,5 +1,5 @@
 import type { FamilyRepository, SeatRefusal } from '../types.js';
-import { many, one, changed, type Begin, type Query } from './query.js';
+import { changed, countOf, many, one, type Begin, type Query } from './query.js';
 import { owner } from '../owner.js';
 
 const DAY_MS = 24 * 3600e3;
@@ -49,7 +49,7 @@ export function familyRepository(q: Query, begin: Begin): FamilyRepository {
         if (await one(run, 'SELECT 1 FROM family_members WHERE organizer_id = $1', [me])) return 'is_organizer' as SeatRefusal;
         const gone = await one(run, 'SELECT organizer_id, left_at FROM family_left WHERE member_id = $1', [me]);
         if (gone && gone.organizer_id !== organizerId && Date.parse(gone.left_at as string) + rules.cooldownDays * DAY_MS > Date.parse(now)) return 'cooldown' as SeatRefusal;
-        const used = Number((await one<{ n: number }>(run, 'SELECT COUNT(*) AS n FROM family_members WHERE organizer_id = $1', [organizerId]))!.n);
+        const used = await countOf(run, 'SELECT COUNT(*) AS n FROM family_members WHERE organizer_id = $1', [organizerId]);
         if (used + 1 >= rules.seats) return 'full' as SeatRefusal;
         if ((await changed(run, "UPDATE family_invites SET state = 'used' WHERE id = $1 AND state = 'offered'", [id])) !== 1) return 'invalid' as SeatRefusal;
         await run('INSERT INTO family_members (member_id, organizer_id, joined_at) VALUES ($1, $2, $3)', [me, organizerId, now]);

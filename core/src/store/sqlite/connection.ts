@@ -1,6 +1,7 @@
 import type { Database, OpenDatabase } from './driver.js';
 import { accountsSchema } from './schema-accounts.js';
 import { recordsSchema } from './schema-records.js';
+import { countOf } from './sql.js';
 
 /**
  * Opening the database, applying the idempotent schema, and setting pragmas.
@@ -206,7 +207,7 @@ function refuseOutdatedDatabase(db: Database, location: string): void {
 
   // A table the database does not have holds nothing: an accounts-only database has no uploads and no documents.
   const count = (table: string, columns: string[]): number =>
-    columns.length === 0 ? 0 : (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    columns.length === 0 ? 0 : countOf(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`));
   const uploadsHeld = count('source_files', uploads);
   const documents = count('documents', documentColumns);
   const held = `${uploadsHeld} uploads and ${documents} documents`;

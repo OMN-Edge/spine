@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import type { Cell, ChangeLog } from '../types.js';
 import { createChangeLog, REPLICATED, type Clash, type Note, type Rows, type Stamp } from '../sync.js';
+import { countOf, marks } from './sql.js';
 
 /**
  * SQLite's part of syncing devices (the rules are in `../sync.ts`): every write to a records table is noted as a change of one row by a
@@ -117,7 +118,7 @@ function sqliteRows(db: Database): Rows {
         ...(row.o === null ? {} : { o: parse(row.o) }),
       }));
     },
-    hasNotes: () => (pending.get() as { n: number }).n > 0,
+    hasNotes: () => countOf(pending) > 0,
     clearNotes() { db.exec('DELETE FROM _log'); },
 
     stamp(table, key): Stamp | undefined {
@@ -160,7 +161,7 @@ function sqliteRows(db: Database): Rows {
         upserts.set(sql, statement);
       } else if (!statement) {
         const updates = columns.filter(c => !m.pk.includes(c)).map(c => `${quote(c)} = excluded.${quote(c)}`);
-        statement = db.prepare(`INSERT INTO ${table} (${columns.map(quote).join(', ')}) VALUES (${columns.map(() => '?').join(', ')}) ON CONFLICT (${m.pk.map(quote).join(', ')}) DO ${updates.length ? `UPDATE SET ${updates.join(', ')}` : 'NOTHING'}`);
+        statement = db.prepare(`INSERT INTO ${table} (${columns.map(quote).join(', ')}) VALUES (${marks(columns.length)}) ON CONFLICT (${m.pk.map(quote).join(', ')}) DO ${updates.length ? `UPDATE SET ${updates.join(', ')}` : 'NOTHING'}`);
         upserts.set(sql, statement);
       }
       const cell = (c: string) => (m.blob.has(c) && typeof row[c] === 'string' ? hexOf(row[c] as string) : row[c]);
@@ -216,7 +217,7 @@ function sqliteRows(db: Database): Rows {
       db.pragma('foreign_keys = OFF');
       db.exec('BEGIN');
       try {
-        const mark = (db.prepare('SELECT COALESCE(MAX(n), 0) AS n FROM _log').get() as { n: number }).n;
+        const mark = countOf(db.prepare('SELECT COALESCE(MAX(n), 0) AS n FROM _log'));
         const triggers = setAsideSearchTriggers();
         const touched = fn();
         sweep();
