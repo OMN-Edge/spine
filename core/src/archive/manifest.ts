@@ -23,6 +23,8 @@ export const MANIFEST_NAME = 'manifest.json';
 export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 
 const text = (max: number) => z.string().max(max);
+/** The headline columns an owner can take over from the reading, as `owner_edited` names them. */
+export const EDITABLE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'language'] as const;
 /** A date as the app writes it: a day, or only a month. */
 const when = z.string().refine(v => validWhen(v) !== null, 'a real day (YYYY-MM-DD) or month (YYYY-MM)').nullable();
 const fraction = z.number().min(0).max(1);
@@ -110,7 +112,7 @@ const document = z.object({
   fields: z.array(field).max(10_000),
   measurements: z.array(measurement).max(10_000),
   /** The headline columns the owner changed, which a new reading keeps. */
-  owner_edited: z.array(z.enum(['title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'language'])).max(7).default([]),
+  owner_edited: z.array(z.enum(EDITABLE_COLUMNS)).max(EDITABLE_COLUMNS.length).default([]),
   /** What the owner removed (`store/reading-keys.ts`), so a new reading does not bring it back. */
   removed_fields: z.array(text(100_500)).max(10_000).default([]),
   removed_measurements: z.array(text(1_000)).max(10_000).default([]),

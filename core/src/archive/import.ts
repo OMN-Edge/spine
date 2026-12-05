@@ -5,6 +5,7 @@ import { acceptFile, newUploadPath } from '../ingestion/accept-upload.js';
 import { detectFileKind, MIME_OF } from '../file-kind.js';
 import { logger } from '../logger.js';
 import { claimsToBeExport, documentFingerprint, READABLE_VERSIONS, MANIFEST_NAME, MAX_MANIFEST_BYTES, manifestSchema, type Manifest } from './manifest.js';
+import { ALL } from '../upload-documents.js';
 import { startRestore } from './import-file.js';
 import { LinkRestore } from './import-links.js';
 import { restoreDirectory } from './directory.js';
@@ -31,6 +32,17 @@ const MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
 const MAX_PLAIN_ENTRIES = 500;
 
 type Entry = Record<string, unknown>;
+
+/** Where a file from a zip is kept: a new upload's path, with its name's extension if it is a plain one (a few letters or digits), else `.bin`. */
+function uploadPathFor(userId: string, name: string) {
+  const ext = path.extname(name).toLowerCase().slice(0, 8);
+  return newUploadPath(userId, /^\.[a-z0-9]+$/.test(ext) ? ext : '.bin');
+}
+
+/** A document's fingerprint from its file's pages (`documentFingerprint`): the words of the pages it holds that are not set aside, in their order. */
+function fingerprintOf(pages: Array<{ number: number; hidden: boolean; raw_text: string | null }>, doc: { page_start: number; page_end: number }): string | null {
+  return documentFingerprint(pages.filter(p => !p.hidden && p.number >= doc.page_start && p.number <= doc.page_end).sort((a, b) => a.number - b.number).map(p => p.raw_text));
+}
 
 export async function importZip(userId: string, zipPath: string, filename: string | null): Promise<Entry[]> {
   let zip: ZipReader;
@@ -89,8 +101,7 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   let lastStamp = 0;
   for (const [fileIndex, file] of manifest.files.entries()) {
     summary.documents += file.documents.length;
-    const ext = path.extname(file.path).toLowerCase().slice(0, 8);
-    const { fileId, filePath } = newUploadPath(userId, /^\.[a-z0-9]+$/.test(ext) ? ext : '.bin');
+    const { fileId, filePath } = uploadPathFor(userId, file.path);
     let saved: { checksum: string; bytes: number };
     try {
       saved = await zip.extractTo(file.path, filePath, Math.min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - total));
@@ -120,7 +131,7 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     }
 
     // Documents whose words are already in the archive, from a file cut differently (one document exported on its own).
-    const prints = file.documents.map(d => documentFingerprint(file.pages.filter(p => !p.hidden && p.number >= d.page_start && p.number <= d.page_end).sort((a, b) => a.number - b.number).map(p => p.raw_text)));
+    const prints = file.documents.map(d => fingerprintOf(file.pages, d));
     const already = prints.map(p => (p ? known.get(p) ?? null : null));
     if (file.documents.length > 0 && already.every(a => a !== null)) {
       fileSystem().rmSync(filePath);
@@ -147,16 +158,17 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   return [{ zip: summary }, ...results];
 }
 
-/** Every document's fingerprint in the archive, to recognise a copy. */
+/** Every document's fingerprint in the archive, to recognise a copy. The documents are listed once for all the uploads; the pages, upload by upload. */
 async function knownFingerprints(userId: string): Promise<Map<string, { sourceFileId: string }>> {
   const store = getStore();
   const known = new Map<string, { sourceFileId: string }>();
+  const documents = await store.documents.listFor(userId, { includeHidden: true, limit: ALL, offset: 0 });
   for (const upload of await store.sourceFiles.listFor(userId)) {
     if (upload.status !== 'done') continue;
-    const pages = await store.pages.listForSourceFile(userId, upload.id);
-    const docs = await store.documents.listFor(userId, { sourceFileId: upload.id, includeHidden: true, limit: 1_000_000, offset: 0 });
-    for (const d of docs) {
-      const print = documentFingerprint(pages.filter(p => !p.hidden && p.page_number >= d.page_start && p.page_number <= d.page_end).sort((a, b) => a.page_number - b.page_number).map(p => p.raw_text));
+    const pages = (await store.pages.listForSourceFile(userId, upload.id)).map(p => ({ number: p.page_number, hidden: !!p.hidden, raw_text: p.raw_text }));
+    for (const d of documents) {
+      if (d.source_file_id !== upload.id) continue;
+      const print = fingerprintOf(pages, d);
       if (print) known.set(print, { sourceFileId: upload.id });
     }
   }
@@ -176,8 +188,7 @@ async function importPlain(userId: string, zip: ZipReader, filename: string | nu
   const held: string[] = [];
 
   for (const entry of candidates.slice(0, MAX_PLAIN_ENTRIES)) {
-    const ext = path.extname(entry.name).toLowerCase().slice(0, 8);
-    const { fileId, filePath } = newUploadPath(userId, /^\.[a-z0-9]+$/.test(ext) ? ext : '.bin');
+    const { fileId, filePath } = uploadPathFor(userId, entry.name);
     const shown = path.basename(entry.name);
     summary.files += 1;
     try {

@@ -5,6 +5,7 @@ import { proposeEpisodes } from '../episodes/index.js';
 import { linkingEnabled } from '../config.js';
 import { isLinking, scheduleLinking } from '../linking/index.js';
 import { requireAuth } from './middleware.js';
+import { ALL } from '../upload-documents.js';
 
 const MAX_TITLE = 120;
 const MAX_DOCUMENTS = 200;
@@ -83,7 +84,7 @@ export async function episodeRoutes(app: HttpApp) {
   // ends. What the owner confirmed or dismissed is never touched; the app's own suggestions that no longer hold are replaced. Where looking for links is off, only the episodes.
   app.post('/api/episodes/search', async (req, reply) => {
     if (!linkingEnabled()) return reply.send({ searching: false, documents: 0, proposed: await proposeEpisodes(req.userId) });
-    const documents = await getStore().documents.listFor(req.userId, { limit: 1_000_000, offset: 0 });
+    const documents = await getStore().documents.listFor(req.userId, { limit: ALL, offset: 0 });
     scheduleLinking(req.userId, documents.map(d => d.id), 0);
     return reply.status(202).send({ searching: true, documents: documents.length });
   });
