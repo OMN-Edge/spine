@@ -4,15 +4,16 @@ import { llmContextChars } from '../config.js';
 import { ModelUnreachableError } from '../llm/availability.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
-import { askAgent, askHelp, uncited } from './agent.js';
+import { askAgent, askHelp, citedSources, uncited } from './agent.js';
 import { cardOf } from '../similarity/card.js';
 import { documentsForQuestion } from './retrieval.js';
-import { DOCUMENT_SECTIONS, describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { describeScreen, rangeWords, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import { chainOf } from '../linking/index.js';
 import type { ChatRecord, ChatTurn } from '../llm/types.js';
 import type { SupportedLanguage } from '../languages.js';
 import type { Proposal } from './proposals.js';
 import type { Document, Measurement } from '../types.js';
+import { headline, ownerNotesLine } from './text.js';
 
 /**
  * Questions answered from the owner's own records. Retrieval is ours and the model only reads what it is handed:
@@ -33,7 +34,6 @@ const MAX_SERIES = 3;
 const SERIES_POINTS = 20;
 const SERIES_EXTRA_DOCS = 6;
 const MAX_RESULTS_PER_DOC = 40;
-const NOTES_MAX = 600;
 const SHORT_QUESTION_WORDS = 4;
 const SCREEN_LISTED = 8;
 
@@ -89,15 +89,9 @@ export function trimHistory(history: ChatTurn[]): ChatTurn[] {
   return history.slice(-MAX_TURNS).map(t => ({ role: t.role, content: t.content.slice(0, MAX_TURN) }));
 }
 
-const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
-
 function resultLine(m: Measurement): string {
   return `${m.name}${m.canonical && m.canonical !== m.name.toLowerCase() ? ` [${m.canonical}]` : ''}: ${m.value_text}${m.unit ? ` ${m.unit}` : ''}${rangeWords(m)}${m.taken_on ? `, ${m.taken_on}` : ''}`;
 }
-
-/** The headline alone, for a document that is there only because a result points at it or the budget ran out. */
-const headline = (doc: Document): string =>
-  [doc.title, doc.doc_type?.replace(/_/g, ' '), doc.provider, doc.doc_date].filter(Boolean).join(' · ') || 'document';
 
 export async function askQuestion(userId: string, question: string, history: ChatTurn[], screen: ScreenContext | null = null, progress: ChatProgress = {}, language?: SupportedLanguage): Promise<ChatReply | null> {
   // The agent decides what to look up; the fixed pipeline below is the fallback for a model that cannot use tools and for an agent that fails.
@@ -191,13 +185,13 @@ async function askWithoutTools(userId: string, question: string, history: ChatTu
       for (const record of await sectionRecords(userId, doc, label, labelOf)) { records.push(record); budget -= record.text.length; }
       continue;
     }
+    // The headline alone, for a document that is there only because a result points at it or the budget ran out.
     let text = headline(doc);
     if (budget > 0) {
       const [card, results] = await Promise.all([cardOf(store, userId, doc), store.measurements.listShown(userId, doc.id)]);
-      const notes = doc.user_notes?.replace(/\s+/g, ' ').trim();
       text = [
         card,
-        notes && `owner's notes: ${clip(notes, NOTES_MAX)}`,
+        ownerNotesLine(doc),
         results.length > 0 && `results:\n${results.slice(0, MAX_RESULTS_PER_DOC).map(resultLine).join('\n')}`,
       ].filter(Boolean).join('\n');
       budget -= text.length;
@@ -228,16 +222,7 @@ async function askWithoutTools(userId: string, question: string, history: ChatTu
 
   const byLabel = new Map([...docs.values()].map(d => [labelOf.get(d.id)!, d]));
   const have = new Set(records.map(r => r.label));
-  const sources: ChatSource[] = [];
-  const seen = new Set<string>();
-  for (const cited of answer.sources) {
-    const [base, section] = cited.split('.');
-    const doc = byLabel.get(base);
-    // A section only if that document has one by that name among the records sent.
-    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && have.has(cited) ? (section as DocumentSection) : undefined;
-    if (!doc || (section && !known) || seen.has(cited)) continue;
-    seen.add(cited);
-    sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
-  }
+  // A section only if that document has one by that name among the records sent.
+  const sources = citedSources(answer.sources, base => byLabel.get(base), cited => have.has(cited));
   return { answer: answer.answer, sources: [...sources, ...uncited([...docs.values()].map(d => [labelOf.get(d.id)!, d] as const), sources)], documents: docs.size };
 }

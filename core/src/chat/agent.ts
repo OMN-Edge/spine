@@ -22,6 +22,7 @@ import type { DoctorEntry, Proposal } from './proposals.js';
 import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import type { ChatProgress, ChatReply, ChatSource, ChatStep } from './index.js';
 import type { LinkWhy } from '../linking/why.js';
+import { clip, headline as head } from './text.js';
 
 /**
  * The chat as an agent (LangGraph): the model is given read-only tools and decides what to look up, instead of code deciding
@@ -140,7 +141,6 @@ class Budget {
   }
 }
 
-const head = (doc: Document) => [doc.title, doc.doc_type?.replace(/_/g, ' '), doc.provider, doc.doc_date].filter(Boolean).join(' · ') || 'document';
 
 /** How many documents a filter may hand the ranking: the most recent ones first, as the store lists them. */
 const FILTER_POOL = 500;
@@ -163,7 +163,6 @@ async function confirmedLinks(userId: string, doc: Document, registry: Registry)
   });
   return parts.length ? `. Linked: ${parts.join('; ')}` : '';
 }
-const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 /**
  * What belongs to one question, kept in the graph's state: the tools and the graph are built once and read it from there.
@@ -487,7 +486,7 @@ export async function runHelpTools(model: BaseChatModel, messages: BaseMessage[]
     { recursionLimit: records ? MAX_ROUNDS * 2 + 6 : 10, signal: progress.signal },
   );
   // Labels a records answer cites become the documents' names, as a doctor's answer shows them; the bare label is dropped.
-  const nameOf = (label: string) => { const doc = registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
+  const nameOf = namesIn(registry);
   const raw = withoutToolMarks(textOf(result.messages.at(-1)).trim());
   const text = records ? withoutBareLabels(splitCitations(raw), nameOf).replace(/\s*\[D\d+(?:\.[a-z]+)?\]/g, '') : raw;
   return { text, offered: (result.looked as string[] | undefined)?.includes(OFFERED_PERSON) ?? false, read: registry.size > 0 };
@@ -552,6 +551,30 @@ export async function askAgent(model: BaseChatModel, userId: string, question: s
 
 interface RunInit { userId: string; registry: Registry; budget: Budget; looked: string[]; progress: ChatProgress; scope: Scope | null; proposals: Proposal[]; plans: boolean }
 
+/**
+ * The sources an answer cites by label (`D3`, or `D3.results` for a section of it), each once, in the order cited: a label that names no document
+ * given is dropped, and so is a section that is not one or was not given (`given`).
+ */
+export function citedSources(labels: Iterable<string>, documentOf: (label: string) => Document | undefined, given: (cited: string) => boolean): ChatSource[] {
+  const sources: ChatSource[] = [];
+  const seen = new Set<string>();
+  for (const cited of labels) {
+    const [base, section] = cited.split('.');
+    const doc = documentOf(base);
+    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && given(cited) ? (section as DocumentSection) : undefined;
+    if (!doc || (section && !known) || seen.has(cited)) continue;
+    seen.add(cited);
+    sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
+  }
+  return sources;
+}
+
+/** A cited label as the document's name (its title, or its type, and its date), for an answer that shows names rather than labels; null for a label of nothing. */
+const namesIn = (registry: { get(label: string): Document | undefined }) => (label: string): string | null => {
+  const doc = registry.get(label);
+  return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null;
+};
+
 /** The documents given to the model that the answer does not cite, in the order they were given: what "Also read" lists. */
 export function uncited(given: Iterable<readonly [string, Document]>, cited: ChatSource[]): ChatSource[] {
   const ids = new Set(cited.map(s => s.id));
@@ -572,21 +595,12 @@ async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMes
     return { answer: 'I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.', sources: uncited(registry.docs(), []), documents: registry.size, looked, proposals: init.proposals };
   }
   // A change was prepared but the model said nothing: the card still stands, with a plain line over it.
-  const nameOf = (label: string) => { const doc = init.registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
+  const nameOf = namesIn(init.registry);
   const answer = withoutToolMarks(withoutBareLabels(toKnownSections(splitCitations(withDocumentLabels(textOf(result.messages.at(-1)).trim(), init.registry))), nameOf)) || (init.proposals.length > 0 ? 'I prepared this for you to confirm.' : '');
   if (!answer) return null;
 
   // Sources: the labels the answer cites, if they were shown to the model; a section only if that section was.
-  const sources: ChatSource[] = [];
-  const seen = new Set<string>();
-  for (const [, cited] of answer.matchAll(/\[(D\d+(?:\.[a-z]+)?)\]/g)) {
-    const [base, section] = cited.split('.');
-    const doc = registry.get(base);
-    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && registry.shown.has(cited) ? (section as DocumentSection) : undefined;
-    if (!doc || (section && !known) || seen.has(cited)) continue;
-    seen.add(cited);
-    sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
-  }
+  const sources = citedSources([...answer.matchAll(/\[(D\d+(?:\.[a-z]+)?)\]/g)].map(m => m[1]), base => registry.get(base), cited => registry.shown.has(cited));
   return { answer, sources: [...sources, ...uncited(registry.docs(), sources)], documents: registry.size, looked, ...(init.proposals.length > 0 ? { proposals: init.proposals } : {}), ...(looked.includes(OFFERED_PERSON) ? { offerPerson: true as const } : {}) };
 }
 

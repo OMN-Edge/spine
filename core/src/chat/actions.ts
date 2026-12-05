@@ -18,6 +18,8 @@ import { arrangementOf, getRegroupJob } from '../regroup/jobs.js';
 import { parseWhy, whyText, type LinkWhy } from '../linking/why.js';
 import type { ChatProgress, ChatStep } from './index.js';
 import { MAX_BULK, MAX_GROUPS, MAX_PROPOSALS, MAX_SHARED_DOCUMENTS, proposal, refOf, type DetailChange, type DoctorEntry, type LibraryEntry, type Proposal, type ProposedCall, type TestEntry } from './proposals.js';
+import { clip, headline } from './text.js';
+import { documentsOfUpload, holds, pagesOf } from '../ingestion/upload-documents.js';
 
 /**
  * The tools that prepare a change, and the two read tools they need (a document's fields, the owner's share links).
@@ -52,8 +54,8 @@ export interface ActionState {
   progress: ChatProgress;
 }
 
-const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
-const named = (d: Document) => d.title || [d.doc_type?.replace(/_/g, ' '), d.provider, d.doc_date].filter(Boolean).join(' · ') || 'document';
+/** A document by its title, or by its headline when it has none. */
+const named = (d: Document) => d.title || headline({ ...d, title: null });
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 const RECORDED = (n: number) =>
@@ -192,8 +194,8 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     const unsure = pages.filter(p => !p.hidden && p.page_number > 1 && p.continuation_confidence !== null).sort((a, b) => a.continuation_confidence! - b.continuation_confidence!).slice(0, 3)
       .map(p => `between pages ${p.page_number - 1} and ${p.page_number} (${p.continuation_confidence!.toFixed(2)}, ${p.is_continuation ? 'kept together' : 'cut there'})`);
     // The numbers of the grouping page, which counts the documents set aside too.
-    const onScreen = (await store.documents.listFor(s.userId, { sourceFileId: held.id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).sort((a, b) => a.page_start - b.page_start).map(d => d.id);
-    const lines = docs.map(d => `${s.registry.label(d)}${held.grouping_confirmed ? '' : `, “Document ${onScreen.indexOf(d.id) + 1}” on their screen`}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pages.find(p => p.page_number >= d.page_start && p.page_number <= d.page_end && !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
+    const onScreen = (await documentsOfUpload(store, s.userId, held.id, 'all')).map(d => d.id);
+    const lines = docs.map(d => `${s.registry.label(d)}${held.grouping_confirmed ? '' : `, “Document ${onScreen.indexOf(d.id) + 1}” on their screen`}: pages ${d.page_start}-${d.page_end}, ${d.needs_reading && !d.title ? `starts with “${guessTitle(pagesOf(d, pages).find(p => !p.hidden)?.raw_text) ?? '?'}”` : named(d)}${d.doc_type ? ` (${d.doc_type.replace(/_/g, ' ')})` : ''}${d.needs_reading && d.read_failure ? ', COULD NOT BE READ (the reading gave nothing that could be kept; the person can have it read again from the Upload page)' : d.needs_reading ? ', NOT READ YET (its title, date and details are read after the person confirms the grouping)' : d.doc_date ? `, ${d.doc_date}` : ', NO DATE'}${d.reviewed ? ', reviewed' : ''}`);
     return s.budget.take([
       `${upload}: ${held.file_name ? `“${clip(held.file_name, 60)}”, ` : ''}${held.status}, ${pages.length} pages, ${held.grouping_confirmed ? 'grouping confirmed' : 'grouping NOT yet confirmed (its documents are out of the timeline and search until it is)'}`,
       lines.length ? `Documents:\n${lines.join('\n')}` : 'No documents.',
@@ -819,7 +821,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
 
   const MAX_SUGGESTIONS = 20;
   // A suggestion is only that: the sentence says the two may be connected and names no relation, which nobody has confirmed (FR-ORG-08).
-  const sentenceOf = (_kind: 'requests' | 'follow_up' | 'same_episode', from: string, to: string) => `${from} and ${to} may be connected`;
+  const sentenceOf = (from: string, to: string) => `${from} and ${to} may be connected`;
 
   const listSuggested = tool(async (_input, runtime: ToolRuntime) => {
     const s = stateOf(runtime);
@@ -827,8 +829,9 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     step(s, { kind: 'connections' });
     const store = getStore();
     // Only between documents that are shown (not set aside, grouping confirmed): the same rule as everywhere the owner's documents are listed.
-    const shown = new Map((await store.documents.listFor(s.userId, { limit: 1000, offset: 0 })).map(d => [d.id, d]));
-    const waiting = (await store.links.all(s.userId)).filter(l => l.state === 'proposed' && shown.has(l.from_document_id) && shown.has(l.to_document_id));
+    const proposed = (await store.links.all(s.userId)).filter(l => l.state === 'proposed');
+    const shown = new Map((await store.documents.listShownByIds(s.userId, [...new Set(proposed.flatMap(l => [l.from_document_id, l.to_document_id]))])).map(d => [d.id, d]));
+    const waiting = proposed.filter(l => shown.has(l.from_document_id) && shown.has(l.to_document_id));
     if (waiting.length === 0) return 'No suggested connections are waiting for the person: every connection the app found has been confirmed or dismissed.';
     const lines = waiting.slice(0, MAX_SUGGESTIONS).map((l, i) => {
       const label = `K${i + 1}`;
@@ -837,7 +840,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       s.registry.suggestionRefs.set(label, { from: l.from_document_id, to: l.to_document_id, kind: l.kind, why: parsed });
       const a = shown.get(l.from_document_id)!; const b = shown.get(l.to_document_id)!;
       const [la, lb] = [s.registry.label(a), s.registry.label(b)];
-      return `${label}: ${sentenceOf(l.kind, la, lb)}. ${la}: ${named(a)}${a.doc_date ? `, ${a.doc_date}` : ''}. ${lb}: ${named(b)}${b.doc_date ? `, ${b.doc_date}` : ''}.${why ? ` What the two share, by the app's count: ${why}.` : ''}`;
+      return `${label}: ${sentenceOf(la, lb)}. ${la}: ${named(a)}${a.doc_date ? `, ${a.doc_date}` : ''}. ${lb}: ${named(b)}${b.doc_date ? `, ${b.doc_date}` : ''}.${why ? ` What the two share, by the app's count: ${why}.` : ''}`;
     });
     return s.budget.take(`${waiting.length} suggested connection${waiting.length === 1 ? '' : 's'} waiting for the person${waiting.length > MAX_SUGGESTIONS ? ` (first ${MAX_SUGGESTIONS} shown)` : ''}:\n${lines.join('\n')}\n\nWhen you answer, cite the documents each connection joins with their D labels in square brackets, like [D3][D5]. The K labels are only handles for propose_decide_links: never write one in an answer.`);
   }, {
@@ -888,7 +891,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     const keep = s.registry.get(into);
     if (!keep || !docs.some(d => d.id === keep.id)) return `${into} is not a document of ${upload}. Use labels from get_upload. Nothing was proposed.`;
     const all = await store.pages.listForSourceFile(s.userId, held.id);
-    const picturesOf = (doc: { page_start: number; page_end: number }) => all.filter(p => !p.hidden && p.page_number >= doc.page_start && p.page_number <= doc.page_end)
+    const picturesOf = (doc: { page_start: number; page_end: number }) => pagesOf(doc, all).filter(p => !p.hidden)
       .sort((a, b) => a.page_number - b.page_number).map(p => ({ id: p.id, number: p.page_number }));
     const gone: Document[] = [];
     for (const label of from) {
@@ -938,7 +941,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
       const page = all.find(p => p.page_number === n);
       if (!page) return `Page ${n}: not in this upload.`;
       if (page.hidden) return `Page ${n}: set aside by the person.`;
-      const owner = docs.find(d => n >= d.page_start && n <= d.page_end);
+      const owner = docs.find(d => holds(d, n));
       const text = (page.raw_text ?? '').trim();
       return `Page ${n}${owner ? ` (in ${s.registry.label(owner)}, ${named(owner)})` : ''}:\n${text ? clip(text, PAGE_CHARS) : 'No text was read from this page.'}`;
     });
@@ -965,7 +968,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     const moving = pages.find(p => p.page_number === page && !p.hidden);
     if (!moving) return `Page ${page} is not a page of ${upload} (or it is set aside). Nothing was proposed.`;
     const docs = (await store.documents.listFor(s.userId, { sourceFileId: held.id, includeUnconfirmed: true, limit: 200, offset: 0 })).sort((a, b) => a.page_start - b.page_start);
-    const from = docs.find(d => page >= d.page_start && page <= d.page_end);
+    const from = docs.find(d => holds(d, page));
     if (!from) return `Page ${page} belongs to no document of ${upload}. Nothing was proposed.`;
 
     let to: Document | null = null;
@@ -1045,7 +1048,7 @@ export function buildActionTools(stateOf: (runtime: ToolRuntime) => ActionState)
     if (typeof found === 'string') return found;
     if (!!found.target.hidden === hidden) return `Page ${page} is already ${hidden ? 'set aside' : 'shown'}. Nothing was proposed.`;
     const docs = await getStore().documents.listFor(s.userId, { sourceFileId: found.held.id, includeHidden: true, includeUnconfirmed: true, limit: 200, offset: 0 });
-    const holder = docs.find(d => page >= d.page_start && page <= d.page_end) ?? null;
+    const holder = docs.find(d => holds(d, page)) ?? null;
     return record(s, proposal({
       kind: 'hide_page', upload: { id: found.held.id, file_name: found.held.file_name }, page: { id: found.target.id, number: page }, hidden, document: holder ? refOf(holder) : null,
       calls: [{ method: 'PATCH', path: `/api/pages/${found.target.id}`, body: { hidden } }],
