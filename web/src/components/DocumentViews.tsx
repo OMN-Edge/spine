@@ -4,8 +4,8 @@ import { useI18n } from '../i18n';
 export type PhoneView = 'paper' | 'read';
 
 /**
- * A document's page, the owner's and a shared link's alike: what was read and the paper side by side from the medium width up, and on a phone two views, "The paper" and
- * "What was read", switched under the head and kept there while scrolling, the paper under the document's name and date. A page with no paper to show (a link without
+ * A document's page, the owner's and a shared link's alike: what was read and the paper side by side from the medium width up, and on a phone two views, "What was read" and
+ * "The paper" (in that order, as the two stand side by side), switched under the head and kept there while scrolling, the paper under the document's name and date. A page with no paper to show (a link without
  * scans) is what was read alone, with no switch. Each page keeps which view is open, so a detail pressed can send the reader to the paper.
  */
 export default function DocumentViews({ view, onView, read, paper, title, byline, heading = 'h2', className = '', scrolls = false }: {
@@ -30,7 +30,7 @@ export default function DocumentViews({ view, onView, read, paper, title, byline
     <>
       {paper !== null && (
         <div role="tablist" aria-label={t('Views of this document')} className="md:hidden sticky top-0 z-10 -mx-4 mb-3 flex border-b border-gray-200 bg-gray-50/95 px-4 backdrop-blur">
-          {([['paper', t('The paper')], ['read', t('What was read')]] as const).map(([key, name]) => (
+          {([['read', t('What was read')], ['paper', t('The paper')]] as const).map(([key, name]) => (
             <button
               key={key} type="button" role="tab" aria-selected={view === key} onClick={() => onView(key)}
               className={`flex-1 border-b-[3px] py-2.5 text-sm ${view === key ? 'border-brand-600 font-semibold text-brand-700' : 'border-transparent text-gray-500'}`}

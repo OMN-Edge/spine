@@ -358,7 +358,8 @@ function SharedDocumentView({ shareId, id, translating, original, download, by, 
   // A detail chosen in the list, shown where it was read on its page: with the scans, as on the owner's document page.
   const [selected, setSelected] = useState<Highlight | null>(null);
   // On a phone the document is two views, the paper and what was read, as on the owner's own page; it opens on the paper.
-  const [phoneView, setPhoneView] = useState<PhoneView>('paper');
+  // A link's reader came for what the papers say, often translated: it opens on what was read, the paper a tab away.
+  const [phoneView, setPhoneView] = useState<PhoneView>('read');
   const tr = useTranslation(translating ? id : null, (lang: string, part: 'head' | 'full'): Promise<TranslatedDocument> => api.publicShare.translation(shareId, id, lang, part));
 
   useEffect(() => {
