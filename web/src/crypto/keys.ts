@@ -314,6 +314,12 @@ export async function readProfileJson(profileKey: Uint8Array, profileId: string,
 /** A profile's record sealed as JSON under its key. */
 export const sealProfileJson = (profileKey: Uint8Array, profileId: string, record: Record<string, unknown>) => sealProfileRecord(profileKey, profileId, new TextEncoder().encode(JSON.stringify(record)));
 
+/** A mark of a profile's key: the same on every device that has it, different once it is replaced, and nothing of the key itself. */
+export async function keyMarkOf(key: Uint8Array): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_generichash(16, s.from_string('spine/v1/profile-key-mark'), key));
+}
+
 /** A random id for an object or a profile: 16 bytes, 22 characters. */
 export async function newId(): Promise<string> {
   const s = await sodium();
