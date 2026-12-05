@@ -10,45 +10,23 @@ import { appFetch } from './core/client';
 import { fromCode, makeOffer, readEnrolmentCode } from './crypto/enrolment';
 import { clearSealedCache } from './crypto/sealed-cache';
 import { jsonInit, responseError } from './http';
-/** Why a document the model was asked about was left unread (core's `READ_FAILURES`). */
-export type ReadFailure = 'runaway' | 'unreadable' | 'refused';
+import type { Document as CoreDocument, DocType, DoctorRole, ExtractedField as CoreField, MeasurementFlag, ReadFailure } from 'spine-core/types';
+import type { ShareScope } from 'spine-core/share-scope';
 
-export type DocType =
-  | 'lab_result'
-  | 'discharge_note'
-  | 'vaccination'
-  | 'imaging'
-  | 'prescription'
-  | 'consultation_note'
-  | 'other';
+/** Core's names for these, as the screens use them: why a document was left unread (`READ_FAILURES`), its kind, a doctor's part in it, a result's flag. */
+export type { DocType, DoctorRole, ReadFailure };
+export type Flag = MeasurementFlag;
 
 /** Why a list's translation stopped (core/src/translation.ts): the plan, a total or the account's ceiling, or the model away. */
 export type TranslationStop = 'plan' | 'allowance' | 'fair_use' | 'service';
 
-export interface Document {
-  /** Only on search results: the text around a match, each match between \u0001 and \u0002. */
-  snippet?: string;
-  id: string;
-  source_file_id: string;
-  page_start: number;
-  page_end: number;
-  title: string | null;
-  doc_date: string | null;
-  provider: string | null;
-  doc_type: DocType | null;
-  ai_summary: string | null;
-  user_notes: string | null;
-  reviewed: boolean;
+/**
+ * A document as the routes send it: core's, with what the document's own route adds. Three of core's fields are looser here, as they arrive: a share's
+ * copy leaves out the count of values to check and why a document was left unread, and the store sends its flags as SQLite keeps them (0 and 1).
+ */
+export interface Document extends Omit<CoreDocument, 'to_check' | 'needs_reading' | 'read_failure'> {
   /** Values read with low confidence and not yet confirmed or edited; 0 once the document is reviewed. */
   to_check?: number;
-  /** What it is written in (a two-letter code), if known. */
-  language: string | null;
-  /** An investigation's: what it was done with, as the paper says it. */
-  modality?: string | null;
-  /** A consultation's: the specialty of the doctor who wrote it, as their stamp prints it. */
-  specialty?: string | null;
-  /** A consultation's: the specialty it is filed under (its own field, a name of the list where the reading placed it). */
-  filed_under?: string | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];
@@ -71,8 +49,6 @@ export interface Document {
 /** Work that waits for the reading service (a daily limit, an outage) and is done by itself at `retry_at`. */
 export interface ModelWaiting { reason: 'limit' | 'plan' | 'fair_use' | 'unavailable'; retry_at: string }
 
-export type Flag = 'low' | 'high' | 'normal';
-export type DoctorRole = 'author' | 'prescriber' | 'referrer' | 'other';
 
 /** A numeric result: a lab value or a vital. */
 export interface Measurement {
@@ -319,22 +295,8 @@ export interface Page {
   reviewed: boolean;
 }
 
-export interface ExtractedField {
-  id: string;
-  document_id: string;
-  page_id: string;
-  label: string;
-  value: string;
-  /** Fields with the same number belong together (one prescription line). */
-  group_no: number | null;
-  source_snippet: string | null;
-  bbox_x0: number | null;
-  bbox_y0: number | null;
-  bbox_x1: number | null;
-  bbox_y1: number | null;
-  confidence: number | null;
-  needs_check?: boolean;
-}
+/** A value read from a document, as core keeps it; whether it is to be checked is left out where the owner's own copy is not what is sent. */
+export interface ExtractedField extends Omit<CoreField, 'needs_check'> { needs_check?: boolean }
 
 export type RelatedReason =
   | { kind: 'tests' | 'doctors' | 'tags'; names: string[] }
@@ -383,7 +345,8 @@ export type DetailChange =
   | { what: 'result_add'; name: string; to: string }
   | { what: 'result_remove'; name: string; from: string };
 export interface LibraryEntry { id: number | null; name: string; count: number }
-export interface DoctorEntry { id: string; name: string; specialty: string | null; clinic: string | null; license_code: string | null; document_count: number }
+/** A doctor as the assistant's library lists one (a proposal to join doctors names them so); the doctors' own list says more of each (`DoctorEntry`). */
+export interface LibraryDoctor { id: string; name: string; specialty: string | null; clinic: string | null; license_code: string | null; document_count: number }
 export interface TestEntry { canonical: string; name: string; count: number; units: string[] }
 export type Proposal = { id: string } & (
   | { kind: 'share_link'; documents: DocRef[]; label: string | null; expires_days: number; language: string | null; require_approval: boolean; include_scans: boolean; allow_chat: boolean; approval_mail: boolean }
@@ -392,7 +355,7 @@ export type Proposal = { id: string } & (
   | { kind: 'tag_documents'; items: Array<{ document: DocRef; add: string[]; remove: string[] }>; calls: ProposedCall[] }
   | { kind: 'mark_reviewed'; documents: DocRef[]; calls: ProposedCall[] }
   | { kind: 'link_documents'; from: DocRef; to: DocRef; link_kind: 'requests' | 'follow_up' | 'same_episode'; calls: ProposedCall[] }
-  | { kind: 'merge_doctors'; groups: Array<{ keep: DoctorEntry; merge: DoctorEntry[]; final: { name: string; specialty: string | null; clinic: string | null; license_code: string | null } }> }
+  | { kind: 'merge_doctors'; groups: Array<{ keep: LibraryDoctor; merge: LibraryDoctor[]; final: { name: string; specialty: string | null; clinic: string | null; license_code: string | null } }> }
   | { kind: 'merge_tests'; groups: Array<{ into: TestEntry; from: TestEntry[]; final_name: string }> }
   | { kind: 'confirm_grouping'; upload: { id: string; file_name: string | null; uploaded_at: string }; documents: DocRef[]; calls: ProposedCall[] }
   | { kind: 'rotate_page'; upload: { id: string; file_name: string | null }; page: { id: string; number: number }; degrees: 90 | 180 | 270; calls: ProposedCall[] }
@@ -468,7 +431,7 @@ export interface GuideState {
 export interface ShareLink {
   id: string;
   label: string | null;
-  scope: 'all' | 'tag' | 'document_ids' | 'date_range' | 'episode';
+  scope: ShareScope;
   scope_value: string | null;
   created_at: string;
   expires_at: string;
@@ -521,7 +484,7 @@ export interface ShareLinkDetail {
   requests: ShareRequest[];
   events: ShareLinkEvent[];
 }
-export interface ShareLinkChange { label?: string | null; expires_days?: number; expires_hours?: number; include_scans?: boolean; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; language?: string | null; scope?: string; scope_value?: unknown }
+export interface ShareLinkChange { label?: string | null; expires_days?: number; expires_hours?: number; include_scans?: boolean; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; language?: string | null; scope?: ShareScope; scope_value?: unknown }
 
 /** A document in the reader's language: the details and the owner's notes, translated and kept (see translation.ts). */
 export interface TranslatedDocument {
@@ -615,6 +578,13 @@ export interface AuthOptions { registration: 'operator' | 'open' | 'approval'; r
 
 /** Who runs this instance (the seller saved on the invoices page, where billing is on), for the footer; null where there is none. */
 export interface Operator { name: string; ids: string[]; address: string | null; contact: string | null }
+
+/**
+ * An address with every value put in it encoded, so an id, a name or a language can only ever be the one part it stands for, never another route or a
+ * part of the query: path`/api/doctors/${id}`. A query built elsewhere (`URLSearchParams`) is added to it, not put in it.
+ */
+export const path = (parts: TemplateStringsArray, ...values: Array<string | number>): string =>
+  parts.reduce((out, part, i) => out + part + (i < values.length ? encodeURIComponent(String(values[i])) : ''), '');
 
 /** A refusal as an `ApiError`: the server's words, else the status's own, with its status and code. */
 const apiError = async (res: Response): Promise<ApiError> => {
@@ -921,13 +891,13 @@ export const api = {
     /** A request to withdraw from the purchase, which the operator decides. */
     withdraw: () => post<{ ok: boolean; requested_at: string }>('/api/billing/withdraw', {}),
     /** The account's invoices, and the address of one's PDF (asked for when it is pressed, since it does not last). */
-    invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null }> } & Paged>(`/api/billing/invoices?page=${page}&limit=${limit}`),
+    invoices: (page = 1, limit = 20) => req<{ invoices: Array<{ ref: string; number: string; at: string; credit_note: boolean; what?: string | null; total_minor?: number | null; currency?: string | null }> } & Paged>(path`/api/billing/invoices?page=${page}&limit=${limit}`),
     invoicePdf: (ref: string) => post<{ url: string }>('/api/billing/invoices/pdf', { ref }),
     /** The thing bought once: 100 more pages. */
     addon: (addon: 'page_topup', code?: string) => post<{ url: string }>('/api/billing/checkout', { addon, ...(code ? { code } : {}) }),
     /** What changing the subscription to a higher plan, or to yearly, costs now (for what is left of the period) and renews at. `at` goes back with the change. */
     previewChange: (plan: 'essential' | 'premium' | 'family', interval: 'month' | 'year') =>
-      req<{ plan: string; interval: string; at: number; from: { plan: string; interval: string }; due_now: { minor: number; currency: string }; renews: { minor: number; currency: string; at: string | null }; founding_lost: boolean }>(`/api/billing/change?plan=${plan}&interval=${interval}`),
+      req<{ plan: string; interval: string; at: number; from: { plan: string; interval: string }; due_now: { minor: number; currency: string }; renews: { minor: number; currency: string; at: string | null }; founding_lost: boolean }>(path`/api/billing/change?plan=${plan}&interval=${interval}`),
     /** Makes the change, charged now to the saved card: done, or the provider's page where the payment is confirmed (nothing changes until it is). */
     change: (plan: 'essential' | 'premium' | 'family', interval: 'month' | 'year', at: number) =>
       post<{ changed: true; plan: string; interval: string } | { changed: false; confirm_url: string }>('/api/billing/change', { plan, interval, at }),
@@ -938,8 +908,8 @@ export const api = {
   family: {
     get: () => req<FamilyView>('/api/family'),
     invite: () => post<{ id: string; secret: string; expires_at: string }>('/api/family/invites', {}),
-    cancelInvite: (id: string) => del<{ ok: true }>(`/api/family/invites/${encodeURIComponent(id)}`),
-    remove: (memberId: string) => del<{ ok: true }>(`/api/family/members/${encodeURIComponent(memberId)}`),
+    cancelInvite: (id: string) => del<{ ok: true }>(path`/api/family/invites/${id}`),
+    remove: (memberId: string) => del<{ ok: true }>(path`/api/family/members/${memberId}`),
     preview: (id: string, secret: string) => post<{ organizer_email: string; organizer_name?: string | null; expires_at: string; cooldown_days: number }>('/api/family/preview', { id, secret }),
     join: (id: string, secret: string) => post<{ ok: true }>('/api/family/join', { id, secret }),
     leave: () => post<{ ok: true }>('/api/family/leave', {}),
@@ -955,12 +925,12 @@ export const api = {
     /** The people who hold a job, and the administrators the settings name (the server's `routes/staff.ts`). */
     people: () => req<{ people: StaffPerson[] }>('/api/admin/people'),
     addPerson: (email: string, jobs: Pick<StaffJobs, 'support' | 'billing' | 'marketing'>) => post<{ person: StaffPerson }>('/api/admin/people', { email, ...jobs }),
-    setJobs: (id: string, jobs: Pick<StaffJobs, 'support' | 'billing' | 'marketing'>) => put<{ person: StaffPerson | null }>(`/api/admin/people/${encodeURIComponent(id)}`, jobs),
-    log: (page = 1) => req<Paged & { lines: Array<{ at: string; kind: string; actor: string | null; subject: string | null; detail: Record<string, unknown> | null }> }>(`/api/admin/log?page=${page}`),
+    setJobs: (id: string, jobs: Pick<StaffJobs, 'support' | 'billing' | 'marketing'>) => put<{ person: StaffPerson | null }>(path`/api/admin/people/${id}`, jobs),
+    log: (page = 1) => req<Paged & { lines: Array<{ at: string; kind: string; actor: string | null; subject: string | null; detail: Record<string, unknown> | null }> }>(path`/api/admin/log?page=${page}`),
     notices: () => req<{ notices: StaffNotices; time_zone: string | null }>('/api/admin/notices'),
     saveNotices: (n: StaffNotices) => put<{ ok: boolean }>('/api/admin/notices', n),
     findAccounts: (q: string) => post<{ accounts: Array<{ id: string; email: string; name: string | null }> }>('/api/admin/accounts/find', { q }),
-    account: (id: string) => req<{ account: AccountView }>(`/api/admin/accounts/${encodeURIComponent(id)}/view`),
+    account: (id: string) => req<{ account: AccountView }>(path`/api/admin/accounts/${id}/view`),
     /** What the operator looks at: counts and the plans accounts are on, never a person (the server's `dashboard.ts`). */
     dashboard: () => req<AdminDashboard>('/api/admin/dashboard'),
     /** The Overview's checklist (the server's `admin-checklist.ts`): the setup steps and what needs the operator now, as ids and numbers; the page holds the words. */
@@ -971,7 +941,7 @@ export const api = {
     seller: () => req<{ seller: InvoiceSeller | null; issuer: string | null; series: string | null; can_edit: boolean }>('/api/admin/seller'),
     /** The invoices and credit notes of a month (`YYYY-MM`) or a quarter (`YYYY-Qn`) as a file for the accountant (the server's `routes/admin.ts`, `billing/invoicing/journal.ts`). */
     invoiceExport: async (period: string, format: 'csv' | 'pdf'): Promise<Blob> => {
-      const res = await appFetch(`/api/admin/invoices/export?period=${encodeURIComponent(period)}&format=${format}`);
+      const res = await appFetch(path`/api/admin/invoices/export?period=${period}&format=${format}`);
       if (!res.ok) throw await apiError(res);
       return res.blob();
     },
@@ -986,8 +956,8 @@ export const api = {
     makeCode: (code: { code: string; percent_off: number; duration: 'once' | 'repeating' | 'forever'; months?: number | null; products: string[]; first_time_only: boolean; max_redemptions: number | null; expires_on: string | null }) =>
       post<{ code: AdminCode }>('/api/admin/codes', code),
     /** Ends the plans of the people using a code that is free for as long as a plan runs. */
-    codeEnd: (id: string) => post<{ ended: number }>(`/api/admin/codes/${encodeURIComponent(id)}/end`, {}),
-    codeOff: (id: string) => post<{ ok: true }>(`/api/admin/codes/${encodeURIComponent(id)}/off`, {}),
+    codeEnd: (id: string) => post<{ ended: number }>(path`/api/admin/codes/${id}/end`, {}),
+    codeOff: (id: string) => post<{ ok: true }>(path`/api/admin/codes/${id}/off`, {}),
     /** Chooses the model of a provider (null: the environment's); saved only after the relay says the provider is configured and answers. */
     setAiModel: (provider: string, model: string | null) => put<AdminAiPage>('/api/admin/ai/model', { provider, model }),
     fetchAiPrices: () => post<AdminAiPage>('/api/admin/ai/prices/fetch', {}),
@@ -1002,7 +972,7 @@ export const api = {
       counts: Record<'pending' | 'issued' | 'done' | 'failed' | 'check', number>;
       stopped: Array<{ ref: string; state: 'failed' | 'check'; attempts: number; reason: string | null; invoice: string | null; at: string; can_retry: boolean }>;
       eu: { year: number; this_year: number; last_year: number; limit: number };
-    }>(`/api/admin/invoices?page=${page}`),
+    }>(path`/api/admin/invoices?page=${page}`),
     /** Tries an invoice that stopped again, or settles it because it was made by hand. */
     mendInvoice: (ref: string, action: 'retry' | 'settle') => post<{ ok: boolean }>('/api/admin/invoices', { ref, action }),
     /** Spine's own e-Factura link (the server's `spine-anaf` package): whether ANAF has authorised it and until when, and the newest documents with ANAF's word on each. */
@@ -1015,47 +985,47 @@ export const api = {
     /** Where to send the browser to sign in with the certificate at ANAF. */
     authoriseEfactura: () => post<{ url: string }>('/api/admin/efactura/authorise', {}),
     /** The buyers who asked to withdraw from a purchase, and the operator's decision: pay back (all, or an amount) and end the plan, or decline with a reason. */
-    withdrawals: (page = 1) => req<Paged & { requests: Array<{ id: string; email: string | null; plan: string | null; interval: string | null; requested_at: string; first_payment: string | null; used: { pages: number; questions: number; translated: number } | null; earlier_refunds: number; suggested: { refundMinor: number; keptMinor: number; currency: string; days: number; periodDays: number } | null }> }>(`/api/admin/withdrawals?page=${page}`),
+    withdrawals: (page = 1) => req<Paged & { requests: Array<{ id: string; email: string | null; plan: string | null; interval: string | null; requested_at: string; first_payment: string | null; used: { pages: number; questions: number; translated: number } | null; earlier_refunds: number; suggested: { refundMinor: number; keptMinor: number; currency: string; days: number; periodDays: number } | null }> }>(path`/api/admin/withdrawals?page=${page}`),
     /** What each account with a subscription has (the plan, who bills it, its state and end), for an administrator only. */
-    subscriptions: (page = 1) => req<Paged & { subscriptions: Array<{ email: string | null; plan: string; interval: string | null; provider: string; status: string; founding: boolean; until: string | null; ends: boolean }> }>(`/api/admin/subscriptions?page=${page}`),
+    subscriptions: (page = 1) => req<Paged & { subscriptions: Array<{ email: string | null; plan: string; interval: string | null; provider: string; status: string; founding: boolean; until: string | null; ends: boolean }> }>(path`/api/admin/subscriptions?page=${page}`),
     decideWithdrawal: (id: string, extra: { amount?: number } = {}) => post<{ ok: boolean }>('/api/admin/withdrawals', { id, action: 'refund', ...extra }),
     /** What is sold (the server's `billing/products.ts`): each product with its prices as versions, whether each has been sent to the payment provider, and the prices named in the environment that are not yet in it. */
     catalog: () => req<CatalogView>('/api/admin/catalog'),
-    saveProduct: (id: string, patch: { name?: string; description?: string | null; on_sale?: boolean }) => put<{ ok: boolean }>(`/api/admin/catalog/${encodeURIComponent(id)}`, patch),
-    setPrice: (id: string, period: string, amountMinor: number) => put<{ ok: boolean; version: number }>(`/api/admin/catalog/${encodeURIComponent(id)}/price`, { period, amount_minor: amountMinor }),
+    saveProduct: (id: string, patch: { name?: string; description?: string | null; on_sale?: boolean }) => put<{ ok: boolean }>(path`/api/admin/catalog/${id}`, patch),
+    setPrice: (id: string, period: string, amountMinor: number) => put<{ ok: boolean; version: number }>(path`/api/admin/catalog/${id}/price`, { period, amount_minor: amountMinor }),
     publishCatalog: () => post<{ reports: Array<{ product: string; state: 'in_step' | 'published' | 'failed'; message: string | null }> }>('/api/admin/catalog/publish', {}),
     checkCatalog: () => post<{ differences: Array<{ product: string; period: string; currency: string; expectedMinor: number; foundMinor: number | null; message: string | null }> }>('/api/admin/catalog/check', {}),
-    accounts: (page = 1) => req<Paged & { pending: Array<{ id: string; email: string; created_at: string; email_confirmed: boolean }> }>(`/api/admin/accounts?page=${page}`),
-    approve: (id: string) => post<{ ok: boolean }>(`/api/admin/accounts/${encodeURIComponent(id)}/approve`, {}),
-    refuse: (id: string) => post<{ ok: boolean }>(`/api/admin/accounts/${encodeURIComponent(id)}/refuse`, {}),
+    accounts: (page = 1) => req<Paged & { pending: Array<{ id: string; email: string; created_at: string; email_confirmed: boolean }> }>(path`/api/admin/accounts?page=${page}`),
+    approve: (id: string) => post<{ ok: boolean }>(path`/api/admin/accounts/${id}/approve`, {}),
+    refuse: (id: string) => post<{ ok: boolean }>(path`/api/admin/accounts/${id}/refuse`, {}),
   },
   /** A person's requests for help, sealed on this device (`crypto/support.ts`); the server carries the bytes (SECURITY.md M-58). */
   support: {
     key: () => req<{ key: { id: string; public_key: string } | null }>('/api/support/key'),
     /** Says which share holds the records opened to the one who asked, and until when (T-174); `end` takes it away. */
-    access: (id: string, link: string, until: string, by: string | null, ask: number) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`, { link, until, by, ask }),
-    endAccess: (id: string) => del<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/access`),
+    access: (id: string, link: string, until: string, by: string | null, ask: number) => post<{ ok: boolean }>(path`/api/support/requests/${id}/access`, { link, until, by, ask }),
+    endAccess: (id: string) => del<{ ok: boolean }>(path`/api/support/requests/${id}/access`),
     /** Whether someone who answers is within their hours now, and if not when the next one starts. */
     hours: () => req<{ now: boolean; next: string | null }>('/api/support/hours'),
     requests: () => req<{ requests: SupportRequestRow[] }>('/api/support/requests'),
     open: (r: { id: string; key_id: string; wrapped_user: string; wrapped_support: string; context: string; body: string }) => post<{ ok: boolean; opened_at: string }>('/api/support/requests', r),
-    write: (id: string, kind: SupportKind, body: string) => post<{ seq: number; at: string }>(`/api/support/requests/${encodeURIComponent(id)}/messages`, { kind, body }),
-    seen: (id: string) => post<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}/seen`, {}),
-    remove: (id: string) => del<{ ok: boolean }>(`/api/support/requests/${encodeURIComponent(id)}`),
+    write: (id: string, kind: SupportKind, body: string) => post<{ seq: number; at: string }>(path`/api/support/requests/${id}/messages`, { kind, body }),
+    seen: (id: string) => post<{ ok: boolean }>(path`/api/support/requests/${id}/seen`, {}),
+    remove: (id: string) => del<{ ok: boolean }>(path`/api/support/requests/${id}`),
   },
   /** The desk's model on this device (core's `chat/desk.ts`, the relay's `desk` task): a drafted reply, or an answer to the answerer's question. Nothing is kept or sent. */
   deskAssist: (body: { mode: 'draft' | 'ask' | 'translate'; person_language: string | null; answerer_language: string; conversation: Array<{ from: 'person' | 'support'; text: string; at: string }>; account: string[]; context: string[]; question?: string; draft?: string; text?: string; to?: string; names?: string }) =>
     post<{ answer: string | null; draft: string | null; read?: boolean; from?: string }>('/api/desk-assist', body),
   /** The desk: the requests and one person's whole thread, opened with the support key on this device. */
   desk: {
-    requests: (state: 'waiting' | 'answered' | 'closed', page = 1) => req<Paged & { requests: DeskRequestRow[]; counts: { waiting: number; answered: number; oldest_waiting_at: string | null } }>(`/api/desk/requests?state=${state}&page=${page}`),
-    person: (userId: string) => req<{ person: { id: string; email: string; name: string | null; language: string | null; time_zone: string | null }; requests: DeskThreadRequest[] }>(`/api/desk/people/${encodeURIComponent(userId)}`),
-    write: (id: string, kind: SupportKind, body: string) => post<{ seq: number }>(`/api/desk/requests/${encodeURIComponent(id)}/messages`, { kind, body }),
-    close: (id: string) => post<{ ok: boolean }>(`/api/desk/requests/${encodeURIComponent(id)}/close`, {}),
-    reopen: (id: string) => post<{ ok: boolean }>(`/api/desk/requests/${encodeURIComponent(id)}/reopen`, {}),
+    requests: (state: 'waiting' | 'answered' | 'closed', page = 1) => req<Paged & { requests: DeskRequestRow[]; counts: { waiting: number; answered: number; oldest_waiting_at: string | null } }>(path`/api/desk/requests?state=${state}&page=${page}`),
+    person: (userId: string) => req<{ person: { id: string; email: string; name: string | null; language: string | null; time_zone: string | null }; requests: DeskThreadRequest[] }>(path`/api/desk/people/${userId}`),
+    write: (id: string, kind: SupportKind, body: string) => post<{ seq: number }>(path`/api/desk/requests/${id}/messages`, { kind, body }),
+    close: (id: string) => post<{ ok: boolean }>(path`/api/desk/requests/${id}/close`, {}),
+    reopen: (id: string) => post<{ ok: boolean }>(path`/api/desk/requests/${id}/reopen`, {}),
     key: () => req<DeskKeyView>('/api/desk/key'),
     makeKey: (k: { id: string; public_key: string; sealed: string; replacing: string | null }) => post<{ ok: boolean }>('/api/desk/key', k),
-    receiver: (userId: string) => req<{ public_key: string }>(`/api/desk/key/receiver/${encodeURIComponent(userId)}`),
+    receiver: (userId: string) => req<{ public_key: string }>(path`/api/desk/key/receiver/${userId}`),
     give: (userId: string, keyId: string, boxed: string) => post<{ ok: boolean }>('/api/desk/key/holders', { user_id: userId, key_id: keyId, boxed }),
     keep: (keyId: string, sealed: string) => post<{ ok: boolean }>('/api/desk/key/sealed', { key_id: keyId, sealed }),
   },
@@ -1104,9 +1074,9 @@ export const api = {
     merge: (from: string, into: string) => post<{ ok: boolean; canonical: string }>('/api/measurements/merge', { from, into }),
     /** Takes a join back: the values that came from `part` are their own test again. */
     separate: (name: string, part: string) => post<{ moved: number; canonical: string }>('/api/measurements/separate', { name, part }),
-    series: (canonical: string) => req<TrendSeries>(`/api/measurements/series?name=${encodeURIComponent(canonical)}`),
+    series: (canonical: string) => req<TrendSeries>(path`/api/measurements/series?name=${canonical}`),
     rename: (from: string, to: string) => post<{ result: 'ok' | 'merged'; canonical: string }>('/api/measurements/rename', { from, to }),
-    remove: (canonical: string) => del<{ removed: number }>(`/api/measurements?name=${encodeURIComponent(canonical)}`),
+    remove: (canonical: string) => del<{ removed: number }>(path`/api/measurements?name=${canonical}`),
   },
 
 
@@ -1114,14 +1084,14 @@ export const api = {
     list: () => req<DoctorEntry[]>('/api/doctors'),
     /** Pairs of entries that are probably one person; `keep` is the fuller name. The owner confirms. */
     duplicates: () => req<Array<{ keep: DoctorSummary; other: DoctorSummary }>>('/api/doctors/duplicates'),
-    get: (id: string) => req<DoctorDetail>(`/api/doctors/${id}`),
+    get: (id: string) => req<DoctorDetail>(path`/api/doctors/${id}`),
     update: (id: string, change: { name?: string; specialty?: string | null; clinic?: string | null; license_code?: string | null }) =>
-      patch<{ ok: boolean }>(`/api/doctors/${id}`, change),
+      patch<{ ok: boolean }>(path`/api/doctors/${id}`, change),
     /** `from` is folded into `id` and removed. */
-    merge: (id: string, from: string) => post<{ ok: boolean }>(`/api/doctors/${id}/merge`, { from }),
+    merge: (id: string, from: string) => post<{ ok: boolean }>(path`/api/doctors/${id}/merge`, { from }),
     /** `evenIfNamed`: "Not a doctor", taken off the documents that name it too. */
     remove: async (id: string, evenIfNamed = false) => {
-      const res = await appFetch(`/api/doctors/${id}${evenIfNamed ? '?named=1' : ''}`, { method: 'DELETE' });
+      const res = await appFetch(path`/api/doctors/${id}` + (evenIfNamed ? '?named=1' : ''), { method: 'DELETE' });
       if (!res.ok) throw await apiError(res);
     },
   },
@@ -1189,8 +1159,8 @@ export const api = {
         // What the passkey's maker answered, for the account page to say at once: a passkey kept by a password manager often cannot open the records.
         return { saidItOpensRecords: saidItOpensRecords(response) };
       },
-      rename: (id: string, name: string) => patch<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, { name }),
-      remove: (id: string) => del<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}`),
+      rename: (id: string, name: string) => patch<{ ok: boolean }>(path`/api/auth/passkeys/${id}`, { name }),
+      remove: (id: string) => del<{ ok: boolean }>(path`/api/auth/passkeys/${id}`),
       /** `unlock` is there when this passkey opens the vault and the browser gave its PRF output: the records open without the password. */
       signIn: async (): Promise<{ ok: boolean; email: string; unlock: PasskeyUnlock | null }> => {
         const options = await post<PublicKeyCredentialRequestOptionsJSON>('/api/auth/passkey/options', {});
@@ -1207,9 +1177,9 @@ export const api = {
         const challenge = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         const { prf } = await getWithPrf({ challenge, allowCredentials: [{ id, type: 'public-key' }], userVerification: 'required' });
         if (!prf) throw new ApiError('This passkey cannot open your records on this device.', 0, 'passkey_no_prf');
-        return put<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}/vault-key`, { wrapped_key: await wrapForPasskey(session.unlocked, prf, id) });
+        return put<{ ok: boolean }>(path`/api/auth/passkeys/${id}/vault-key`, { wrapped_key: await wrapForPasskey(session.unlocked, prf, id) });
       },
-      disableVaultUnlock: (id: string) => put<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}/vault-key`, { wrapped_key: null }),
+      disableVaultUnlock: (id: string) => put<{ ok: boolean }>(path`/api/auth/passkeys/${id}/vault-key`, { wrapped_key: null }),
     },
     /** `waiting` is an address confirmed for an account that is not approved yet: there is no signing in to offer. */
     verify: (token: string) => post<{ ok: boolean; waiting?: boolean }>('/api/auth/verify', { token }),
@@ -1245,7 +1215,7 @@ export const api = {
     },
     sessions: {
       list: () => req<Array<{ id: string; created_at: string; last_seen_at: string; user_agent: string; address: string; current: boolean }>>('/api/auth/sessions'),
-      end: (id: string) => req<{ ok: boolean }>(`/api/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+      end: (id: string) => req<{ ok: boolean }>(path`/api/auth/sessions/${id}`, { method: 'DELETE' }),
       endOthers: () => post<{ ok: boolean; ended: number }>('/api/auth/sessions/end-others', {}),
     },
     totp: {
@@ -1276,7 +1246,7 @@ export const api = {
     ask: (question: string, conversationId: string | null, screen: Record<string, unknown> | undefined, handlers: ChatStreamHandlers, signal?: AbortSignal, language?: string): Promise<ChatReply> =>
       readReplyStream<ChatReply>('/api/chat', { question, conversation_id: conversationId ?? undefined, screen, language, stream: true }, handlers, signal),
     conversations: () => req<ConversationSummary[]>('/api/chat/conversations'),
-    conversation: (id: string) => req<ConversationSummary & { messages: StoredMessage[] }>(`/api/chat/conversations/${id}`),
+    conversation: (id: string) => req<ConversationSummary & { messages: StoredMessage[] }>(path`/api/chat/conversations/${id}`),
     unread: () => req<{ count: number }>('/api/chat/unread'),
     /** Attach files: the ordinary upload, tied to a conversation (a new one if none is named), which then hears what happens to them. */
     attach: async (files: File[], conversationId: string | null, scan?: { originals: File[] }): Promise<{ conversation: { id: string; title: string }; files: AttachedFile[] }> => {
@@ -1290,11 +1260,11 @@ export const api = {
       if (!res.ok) throw await apiError(res);
       return res.json();
     },
-    markRead: (id: string) => post<{ ok: boolean }>(`/api/chat/conversations/${id}/read`, undefined),
+    markRead: (id: string) => post<{ ok: boolean }>(path`/api/chat/conversations/${id}/read`, undefined),
     /** A question about Spine itself, answered with the fixed text (no model), in the conversation named or in Getting started. */
     help: (topic: string, conversationId: string | null) =>
       post<{ conversation: { id: string; title: string; origin: ConversationSummary['origin'] } }>('/api/chat/help', { topic, conversation_id: conversationId }),
-    deleteConversation: (id: string) => del<{ ok: boolean }>(`/api/chat/conversations/${id}`),
+    deleteConversation: (id: string) => del<{ ok: boolean }>(path`/api/chat/conversations/${id}`),
     deleteAllConversations: () => del<{ removed: number }>('/api/chat/conversations'),
     /**
      * Confirm: sends one request a proposal carries. Only the shapes the chat prepares are run, whatever a reply says, so a
@@ -1323,24 +1293,24 @@ export const api = {
   documents: {
     /** Documents that share a test or a doctor with this one, or read like it, and why. */
     /** Titles and summaries in a language for some of the owner's documents; `pending` while the rest are being translated (`warm: false` asks for what is kept and starts nothing). */
-    titles: (ids: string[], lang: string, warm = true) => req<{ titles: Record<string, string | null>; summaries?: Record<string, string>; pending: boolean; stopped?: TranslationStop }>(`/api/translations/titles?lang=${lang}&ids=${ids.map(encodeURIComponent).join(',')}${warm ? '' : '&warm=0'}`),
+    titles: (ids: string[], lang: string, warm = true) => req<{ titles: Record<string, string | null>; summaries?: Record<string, string>; pending: boolean; stopped?: TranslationStop }>(path`/api/translations/titles?lang=${lang}&ids=${ids.join(',')}` + (warm ? '' : '&warm=0')),
     /** Specialties and test names in a language, as kept; `pending` while the rest are being translated. */
-    terms: (lang: string) => req<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; reminders?: Record<string, string>; pending: boolean }>(`/api/translations/terms?lang=${lang}`),
-    related: (id: string, lang?: string) => req<{ related: RelatedDocument[]; translation_pending?: boolean; meaning: { enabled: boolean; ready: boolean } }>(`/api/documents/${id}/related${lang ? `?lang=${lang}` : ''}`),
+    terms: (lang: string) => req<{ specialties: Record<string, string>; tests: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; reminders?: Record<string, string>; pending: boolean }>(path`/api/translations/terms?lang=${lang}`),
+    related: (id: string, lang?: string) => req<{ related: RelatedDocument[]; translation_pending?: boolean; meaning: { enabled: boolean; ready: boolean } }>(path`/api/documents/${id}/related` + (lang ? path`?lang=${lang}` : '')),
     /** The documents around this one: what asked for it, what it asked for, what follows it up. */
-    chain: (id: string) => req<Chain>(`/api/documents/${id}/chain`),
+    chain: (id: string) => req<Chain>(path`/api/documents/${id}/chain`),
     /** Looks for links again, in the background. */
-    refreshChain: (id: string) => post<{ ok: boolean }>(`/api/documents/${id}/chain/refresh`, {}),
+    refreshChain: (id: string) => post<{ ok: boolean }>(path`/api/documents/${id}/chain/refresh`, {}),
     /** The owner adds a link; `from` is the earlier document. */
     addLink: (from: string, to: string, kind: LinkKind) => post<{ ok: boolean }>('/api/document-links', { from, to, kind }),
     decideLink: (from: string, to: string, kind: LinkKind, state: 'confirmed' | 'dismissed') => post<{ ok: boolean }>('/api/document-links/state', { from, to, kind, state }),
     /** Search by words and by meaning together. */
-    hybrid: (q: string, lang?: string) => req<Array<Document & { via: Array<'words' | 'meaning'> }>>(`/api/search/hybrid?q=${encodeURIComponent(q)}${lang ? `&lang=${lang}` : ''}`),
+    hybrid: (q: string, lang?: string) => req<Array<Document & { via: Array<'words' | 'meaning'> }>>(path`/api/search/hybrid?q=${q}` + (lang ? path`&lang=${lang}` : '')),
     /** The document in a language, translated on demand and kept. */
-    translation: (id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(`/api/documents/${id}/translation?lang=${lang}&part=${part}`),
+    translation: (id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(path`/api/documents/${id}/translation?lang=${lang}&part=${part}`),
     /** The translation if one is kept, else null: never asks a model, so the page can look before it shows that it is waiting. */
     translationKept: async (id: string, lang: string): Promise<TranslatedDocument | null> => {
-      const res = await appFetch(`/api/documents/${id}/translation?lang=${lang}&cached=1`);
+      const res = await appFetch(path`/api/documents/${id}/translation?lang=${lang}&cached=1`);
       if (res.status === 204) return null;
       if (!res.ok) throw await apiError(res);
       return res.json() as Promise<TranslatedDocument>;
@@ -1349,7 +1319,7 @@ export const api = {
       const qs = params ? '?' + new URLSearchParams(params).toString() : '';
       return req<Document[]>(`/api/documents${qs}`);
     },
-    get: (id: string) => req<Document>(`/api/documents/${id}`),
+    get: (id: string) => req<Document>(path`/api/documents/${id}`),
     /** Extract the details again from the page text already read. No image is sent. */
     /**
      * Every match, not just the first page: the server returns 50 by default and at most
@@ -1367,17 +1337,17 @@ export const api = {
       }
     },
     update: (id: string, body: DocumentEdit) =>
-      req(`/api/documents/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+      req(path`/api/documents/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     /** Set a whole document aside, or bring it back: every page of it at once. */
     setHidden: (id: string, hidden: boolean) =>
-      req<{ hidden: boolean; document_ids: string[] }>(`/api/documents/${id}/hidden`, { method: 'PATCH', body: JSON.stringify({ hidden }) }),
+      req<{ hidden: boolean; document_ids: string[] }>(path`/api/documents/${id}/hidden`, { method: 'PATCH', body: JSON.stringify({ hidden }) }),
     boundary: (id: string, body: ({ action: 'split'; at_page: number } | { action: 'merge'; with_document_id: string }) & { defer?: boolean }) =>
-      req(`/api/documents/${id}/boundary`, { method: 'POST', body: JSON.stringify(body) }),
+      req(path`/api/documents/${id}/boundary`, { method: 'POST', body: JSON.stringify(body) }),
   },
 
   matches: {
     /** The questions this upload left: what may be the same as something held, and codes that differ. Live: an answered one is not there. */
-    forUpload: (uploadId: string) => req<{ questions: MatchQuestion[] }>(`/api/source-files/${uploadId}/matches`),
+    forUpload: (uploadId: string) => req<{ questions: MatchQuestion[] }>(path`/api/source-files/${uploadId}/matches`),
     /** "No, they are different" / "keep the directory's code": remembered, so it is not asked again. */
     decide: (id: string, decision: 'different' | 'keep') => post<{ ok: boolean }>('/api/match-decisions', { id, decision }),
   },
@@ -1386,39 +1356,39 @@ export const api = {
     /** Every upload, newest first, with the documents it became. */
     list: () => req<UploadSummary[]>('/api/source-files'),
     /** The grouping is right: the upload's documents appear in the timeline and are looked at for links. */
-    confirmGrouping: (id: string) => post<{ confirmed: boolean; reading?: unknown }>(`/api/source-files/${id}/grouping/confirm`, {}),
+    confirmGrouping: (id: string) => post<{ confirmed: boolean; reading?: unknown }>(path`/api/source-files/${id}/grouping/confirm`, {}),
     /** What was read from one page, and how. */
     /** Move a page: into a document at a place (before a page of it, or last), or out into a document of its own. */
     movePage: (pageId: string, body: { document_id: string; before_page_id: string | null } | { new_document: true; before_document_id: string | null }) =>
-      req<{ moved: boolean; touched: string[]; deleted: string[]; created: string | null }>(`/api/pages/${pageId}/move`, { method: 'POST', body: JSON.stringify(body) }),
+      req<{ moved: boolean; touched: string[]; deleted: string[]; created: string | null }>(path`/api/pages/${pageId}/move`, { method: 'POST', body: JSON.stringify(body) }),
     /** Set a page aside, or bring it back. Returns the documents that hold it, which go back to review. */
     setPageHidden: (pageId: string, hidden: boolean) =>
-      req<{ hidden: boolean; document_ids: string[] }>(`/api/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ hidden }) }),
+      req<{ hidden: boolean; document_ids: string[] }>(path`/api/pages/${pageId}`, { method: 'PATCH', body: JSON.stringify({ hidden }) }),
     /** Turn a page image clockwise. Boxes drawn on it move with it; nothing is read again. */
     rotatePage: (pageId: string, degrees: 90 | 180 | 270) =>
-      req<{ rotation: number; image_width: number; image_height: number }>(`/api/pages/${pageId}/rotate`, { method: 'POST', body: JSON.stringify({ degrees }) }),
+      req<{ rotation: number; image_width: number; image_height: number }>(path`/api/pages/${pageId}/rotate`, { method: 'POST', body: JSON.stringify({ degrees }) }),
     pageText: (pageId: string) =>
-      req<{ id: string; page_number: number; raw_text: string | null; extraction_source: string | null }>(`/api/pages/${pageId}`),
+      req<{ id: string; page_number: number; raw_text: string | null; extraction_source: string | null }>(path`/api/pages/${pageId}`),
     /** Read chosen pages with the model, then extract the documents they belong to again. */
     /** `model`: each page image goes to a model. `configured`: read the pages the way an upload does. */
     startAiReading: (id: string, pageIds: string[], strategy: 'model' | 'configured' = 'model', thinking = false) =>
-      req<AiReadingJob>(`/api/source-files/${id}/ai-reading`, {
+      req<AiReadingJob>(path`/api/source-files/${id}/ai-reading`, {
         method: 'POST',
         body: JSON.stringify({ page_ids: pageIds, ...(strategy === 'configured' ? { strategy } : {}), ...(thinking ? { thinking } : {}) }),
       }),
-    aiReading: (id: string) => req<AiReadingJob | { status: 'idle' }>(`/api/source-files/${id}/ai-reading`),
+    aiReading: (id: string) => req<AiReadingJob | { status: 'idle' }>(path`/api/source-files/${id}/ai-reading`),
     /** One upload's pages and how they are grouped into documents. */
-    get: (id: string) => req<UploadLayout>(`/api/source-files/${id}`),
+    get: (id: string) => req<UploadLayout>(path`/api/source-files/${id}`),
     /** Sorting a mixed upload's pages automatically: start the analysis (nothing changes), see how it is going and the plan it found, and make the groups the owner chose. */
-    regroupAnalyze: (id: string) => post<RegroupJobState>(`/api/source-files/${id}/regroup/analyze`, {}),
-    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null; /** The pages are still as they were when it looked. */ current: boolean }>(`/api/source-files/${id}/regroup`),
+    regroupAnalyze: (id: string) => post<RegroupJobState>(path`/api/source-files/${id}/regroup/analyze`, {}),
+    regroupState: (id: string) => req<{ job: RegroupJobState | { status: 'idle' }; plan: RegroupPlanView | null; /** The pages are still as they were when it looked. */ current: boolean }>(path`/api/source-files/${id}/regroup`),
     /** What it suggested is not wanted: it is not shown again. */
-    regroupDismiss: (id: string) => del<{ ok: boolean }>(`/api/source-files/${id}/regroup`),
+    regroupDismiss: (id: string) => del<{ ok: boolean }>(path`/api/source-files/${id}/regroup`),
     /** The page is in front again: work that waits for the model to answer is tried now. */
     retryWaiting: (opts: { plan?: boolean } = {}) => post<{ retried: number }>('/api/source-files/retry-waiting', opts),
-    regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(`/api/source-files/${id}/regroup`, { groups }),
+    regroupApply: (id: string, groups: string[][]) => post<{ touched: string[] }>(path`/api/source-files/${id}/regroup`, { groups }),
     status: (id: string) =>
-      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(`/api/source-files/${id}/status`),
+      req<{ status: string; progress: number; step: string; error?: string; page_count?: number | null; original_filename?: string | null; grouping_confirmed?: boolean; reading?: boolean; reading_progress?: { read: number; documents: number } | null; waiting?: ModelWaiting | null; documents: UploadDocument[] }>(path`/api/source-files/${id}/status`),
     capabilities: () =>
       req<{
         /** `connected`: whether any model can be called here; false on a device whose server has no relay. */
@@ -1432,15 +1402,15 @@ export const api = {
       }>('/api/capabilities'),
     /** Extract the details of some of an upload's documents again, from the text already read. */
     extract: (id: string, documentIds: string[]) =>
-      req<{ results: Array<{ id: string; reread: 'done' | 'failed' | 'waiting' | 'skipped' | 'deferred' }> }>(`/api/source-files/${id}/extract`, {
+      req<{ results: Array<{ id: string; reread: 'done' | 'failed' | 'waiting' | 'skipped' | 'deferred' }> }>(path`/api/source-files/${id}/extract`, {
         method: 'POST', body: JSON.stringify({ document_ids: documentIds }),
       }),
     /** Delete an upload and everything made from it: documents, pages, the original and its backup copy. */
-    remove: (id: string) => req<{ deleted: true }>(`/api/source-files/${id}`, { method: 'DELETE' }),
+    remove: (id: string) => req<{ deleted: true }>(path`/api/source-files/${id}`, { method: 'DELETE' }),
     /** Have the documents of an upload that could not be read read again; they are read in the background. */
-    readAgain: (id: string) => req<{ documents: number; reading: unknown }>(`/api/source-files/${id}/read-again`, { method: 'POST' }),
+    readAgain: (id: string) => req<{ documents: number; reading: unknown }>(path`/api/source-files/${id}/read-again`, { method: 'POST' }),
     /** Run a failed upload again, as it was first read. */
-    retry: (id: string) => req<{ id: string; status: string }>(`/api/source-files/${id}/retry`, { method: 'POST' }),
+    retry: (id: string) => req<{ id: string; status: string }>(path`/api/source-files/${id}/retry`, { method: 'POST' }),
     upload: (files: FileList | File[]) => {
       const form = new FormData();
       for (const f of Array.from(files)) form.append('files', f);
@@ -1457,53 +1427,53 @@ export const api = {
 
   share: {
     list: () => req<ShareLink[]>('/api/share-links'),
-    create: (body: { label?: string; scope: string; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null }) =>
+    create: (body: { label?: string; scope: ShareScope; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null }) =>
       req<{ id: string; url: string; expires_at: string; approval_mail: boolean | null }>('/api/share-links', {
         method: 'POST',
         body: JSON.stringify(body),
       }),
     /** The documents a scope picks, as a link of that scope would share them, with nothing made (the file export takes exactly these). */
-    scopeDocuments: (scope: string, scopeValue: unknown) => req<Array<{ id: string; title: string | null; doc_date: string | null; provider: string | null; doc_type: string | null; ai_summary: string | null; language: string | null; page_start: number; page_end: number }>>('/api/share-links/scope-documents', { method: 'POST', body: JSON.stringify({ scope, scope_value: scopeValue }) }),
-    revoke: (id: string) => req(`/api/share-links/${id}`, { method: 'DELETE' }),
-    detail: (id: string) => req<ShareLinkDetail>(`/api/share-links/${id}`),
+    scopeDocuments: (scope: ShareScope, scopeValue: unknown) => req<Array<{ id: string; title: string | null; doc_date: string | null; provider: string | null; doc_type: string | null; ai_summary: string | null; language: string | null; page_start: number; page_end: number }>>('/api/share-links/scope-documents', { method: 'POST', body: JSON.stringify({ scope, scope_value: scopeValue }) }),
+    revoke: (id: string) => req(path`/api/share-links/${id}`, { method: 'DELETE' }),
+    detail: (id: string) => req<ShareLinkDetail>(path`/api/share-links/${id}`),
     /** A live link's address, made again on the device from the key it keeps, with whose records and the note, for its paper. */
     /** "Try again" on a link some of whose documents could not be translated. */
-    prepare: (id: string) => req<{ started: true }>(`/api/share-links/${id}/prepare`, { method: 'POST' }),
-    address: (id: string) => req<{ url: string; by: string | null; note: string | null }>(`/api/share-links/${id}/address`),
-    change: (id: string, change: ShareLinkChange) => req<{ ok: true }>(`/api/share-links/${id}`, { method: 'PATCH', body: JSON.stringify(change) }),
+    prepare: (id: string) => req<{ started: true }>(path`/api/share-links/${id}/prepare`, { method: 'POST' }),
+    address: (id: string) => req<{ url: string; by: string | null; note: string | null }>(path`/api/share-links/${id}/address`),
+    change: (id: string, change: ShareLinkChange) => req<{ ok: true }>(path`/api/share-links/${id}`, { method: 'PATCH', body: JSON.stringify(change) }),
     requests: () => req<ShareRequest[]>('/api/share-requests'),
-    request: (id: string) => req<ShareRequest>(`/api/share-requests/${id}`),
+    request: (id: string) => req<ShareRequest>(path`/api/share-requests/${id}`),
     decide: (id: string, decision: 'approve' | 'deny') =>
-      req<{ ok: true; status: 'approved' | 'denied' }>(`/api/share-requests/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
+      req<{ ok: true; status: 'approved' | 'denied' }>(path`/api/share-requests/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision }) }),
   },
 
   publicShare: {
-    documents: (shareId: string, lang?: string) => req<SharedListDocument[]>(`/api/share/${shareId}/documents${lang ? `?lang=${lang}` : ''}`),
-    document: (shareId: string, id: string) => req<SharedDocument>(`/api/share/${shareId}/documents/${id}`),
+    documents: (shareId: string, lang?: string) => req<SharedListDocument[]>(path`/api/share/${shareId}/documents` + (lang ? path`?lang=${lang}` : '')),
+    document: (shareId: string, id: string) => req<SharedDocument>(path`/api/share/${shareId}/documents/${id}`),
     /** The tags and episode titles of what the link shares, in the reader's language, as kept; `pending` says to ask again. */
-    terms: (shareId: string, lang: string) => req<{ specialties?: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(`/api/share/${shareId}/terms?lang=${lang}`),
-    translation: (shareId: string, id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(`/api/share/${shareId}/documents/${id}/translation?lang=${lang}&part=${part}`),
+    terms: (shareId: string, lang: string) => req<{ specialties?: Record<string, string>; tags: Record<string, string>; episodes: Record<string, string>; tests: Record<string, string>; overview?: Record<string, string>; pending: boolean }>(path`/api/share/${shareId}/terms?lang=${lang}`),
+    translation: (shareId: string, id: string, lang: string, part: 'head' | 'full' = 'full') => req<TranslatedDocument>(path`/api/share/${shareId}/documents/${id}/translation?lang=${lang}&part=${part}`),
     /** The language the owner started the page in, the ones it can offer, and whether translating is on. */
     /** The documents the owner linked to this one and those that read alike, each only if the link shares it too. */
-    connections: (shareId: string, id: string) => req<SharedConnections>(`/api/share/${shareId}/documents/${id}/connections`),
+    connections: (shareId: string, id: string) => req<SharedConnections>(path`/api/share/${shareId}/documents/${id}/connections`),
     /** Values over time, from the shared documents only. */
-    trends: (shareId: string) => req<TrendName[]>(`/api/share/${shareId}/trends`),
-    trendSeries: (shareId: string, canonical: string) => req<TrendSeries>(`/api/share/${shareId}/trends/series?name=${encodeURIComponent(canonical)}`),
-    meta: (shareId: string) => req<{ language: string | null; languages: string[]; translation: boolean; chat: boolean; landing_url: string | null; overview: import('spine-core/share-overview').ShareOverview | null; created_at: string | null; expires_at: string | null; download?: boolean }>(`/api/share/${shareId}/meta`),
+    trends: (shareId: string) => req<TrendName[]>(path`/api/share/${shareId}/trends`),
+    trendSeries: (shareId: string, canonical: string) => req<TrendSeries>(path`/api/share/${shareId}/trends/series?name=${canonical}`),
+    meta: (shareId: string) => req<{ language: string | null; languages: string[]; translation: boolean; chat: boolean; landing_url: string | null; overview: import('spine-core/share-overview').ShareOverview | null; created_at: string | null; expires_at: string | null; download?: boolean }>(path`/api/share/${shareId}/meta`),
     /** A recipient's question. `history` is the earlier turns of this page: nothing is stored on the server. */
     chat: (shareId: string, body: { question: string; history: Array<{ role: 'user' | 'assistant'; content: string }>; document_id?: string }, handlers: ChatStreamHandlers, signal?: AbortSignal) =>
-      readReplyStream<{ answer: string | null; sources: ChatSource[]; documents: number }>(`/api/share/${shareId}/chat`, { ...body, stream: true }, handlers, signal),
+      readReplyStream<{ answer: string | null; sources: ChatSource[]; documents: number }>(path`/api/share/${shareId}/chat`, { ...body, stream: true }, handlers, signal),
   },
 
   tags: {
     list: () => req<Array<{ id: number; name: string; document_count: number }>>('/api/tags'),
     /** A name another tag has makes the two one (`merged`). */
-    rename: (id: number, name: string) => patch<{ result: 'ok' | 'merged' }>(`/api/tags/${id}`, { name }),
-    remove: (id: number) => del<{ removed: boolean }>(`/api/tags/${id}`),
+    rename: (id: number, name: string) => patch<{ result: 'ok' | 'merged' }>(path`/api/tags/${id}`, { name }),
+    remove: (id: number) => del<{ removed: boolean }>(path`/api/tags/${id}`),
   },
 
   /** A legal text (the privacy notice, the terms, what Spine is for), public. */
-  legal: (doc: 'privacy' | 'terms' | 'purpose' | 'refunds') => req<{ doc: string; version: string; markdown: string }>(`/api/legal/${doc}`),
+  legal: (doc: 'privacy' | 'terms' | 'purpose' | 'refunds') => req<{ doc: string; version: string; markdown: string }>(path`/api/legal/${doc}`),
 
   account: {
     /** Agree to the use of health data and the terms, given apart. */
@@ -1528,8 +1498,8 @@ export const api = {
   /** What has been shown to help the person start, and how far they have got. */
   guide: {
     state: () => req<GuideState>('/api/guide'),
-    shown: (key: GuideKey) => post<{ ok: boolean }>(`/api/guide/${key}/shown`, undefined),
-    done: (key: GuideKey) => post<{ ok: boolean }>(`/api/guide/${key}/done`, undefined),
+    shown: (key: GuideKey) => post<{ ok: boolean }>(path`/api/guide/${key}/shown`, undefined),
+    done: (key: GuideKey) => post<{ ok: boolean }>(path`/api/guide/${key}/done`, undefined),
   },
 
   /** Sample records to explore before uploading anything real. */
@@ -1541,8 +1511,8 @@ export const api = {
 
   reminders: {
     list: () => req<{ reminders: Reminder[]; max: number }>('/api/reminders'),
-    update: (id: string, change: { status?: Reminder['status']; text?: string; due_on?: string }) => put<Reminder>(`/api/reminders/${encodeURIComponent(id)}`, change),
-    remove: (id: string) => del<{ ok: boolean }>(`/api/reminders/${encodeURIComponent(id)}`),
+    update: (id: string, change: { status?: Reminder['status']; text?: string; due_on?: string }) => put<Reminder>(path`/api/reminders/${id}`, change),
+    remove: (id: string) => del<{ ok: boolean }>(path`/api/reminders/${id}`),
   },
 
   episodes: {
@@ -1550,11 +1520,11 @@ export const api = {
     search: () => post<{ searching: boolean; documents: number; proposed?: number }>('/api/episodes/search', {}),
     searching: () => req<{ searching: boolean }>('/api/episodes/search'),
     /** Proposed and confirmed by default; `all` includes the ones the owner said are not episodes. */
-    list: (state?: 'proposed' | 'confirmed' | 'dismissed' | 'all') => req<Episode[]>(`/api/episodes${state ? `?state=${state}` : ''}`),
+    list: (state?: 'proposed' | 'confirmed' | 'dismissed' | 'all') => req<Episode[]>('/api/episodes' + (state ? path`?state=${state}` : '')),
     create: (title: string, documentIds: string[]) => post<Episode>('/api/episodes', { title, document_ids: documentIds }),
-    update: (id: string, change: { title?: string; document_ids?: string[] }) => patch<Episode>(`/api/episodes/${id}`, change),
-    setState: (id: string, state: 'confirmed' | 'dismissed') => post<{ ok: boolean }>(`/api/episodes/${id}/state`, { state }),
-    remove: (id: string) => del<{ ok: boolean }>(`/api/episodes/${id}`),
+    update: (id: string, change: { title?: string; document_ids?: string[] }) => patch<Episode>(path`/api/episodes/${id}`, change),
+    setState: (id: string, state: 'confirmed' | 'dismissed') => post<{ ok: boolean }>(path`/api/episodes/${id}/state`, { state }),
+    remove: (id: string) => del<{ ok: boolean }>(path`/api/episodes/${id}`),
     /** Look again at what could be grouped. */
     propose: () => post<{ proposed: number }>('/api/episodes/propose', {}),
   },
