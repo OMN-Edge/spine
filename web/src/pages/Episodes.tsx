@@ -8,8 +8,9 @@ import { Combobox } from '../components/Combobox';
 import { useEpisodeName } from '../components/episode';
 import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
+import { cardClass, Loading } from '../components/ui';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-4';
+const box = `${cardClass} p-4`;
 
 /** Episodes: documents that belong together. The app suggests them from the data; nothing counts until the owner confirms it. */
 export default function Episodes() {
@@ -60,7 +61,7 @@ export default function Episodes() {
     setLooking(false);
   };
 
-  if (!episodes) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!episodes) return <Loading />;
   const proposed = episodes.filter(e => e.state === 'proposed');
   const confirmed = episodes.filter(e => e.state === 'confirmed');
 

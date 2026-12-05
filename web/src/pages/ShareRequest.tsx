@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, type ShareRequest } from '../api';
 import ShareRequestCard from '../components/ShareRequestCard';
 import { useI18n } from '../i18n';
+import { Loading } from '../components/ui';
 
 /** What the mailed link opens (signed in first): one request, to approve or deny. Nothing changes until a button is pressed. */
 export default function ShareRequestPage() {
@@ -20,7 +21,7 @@ export default function ShareRequestPage() {
       <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-2">{t('Someone is waiting for your approval')}</h1>
       <p className="text-sm text-gray-500 mb-6">{t('They opened a link you shared. Nothing is shown to them until you approve, and only in the browser that asked.')}</p>
       {error ? <p className="text-sm text-red-600" role="alert">{error}</p>
-        : !request ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
+        : !request ? <Loading />
         : <ShareRequestCard request={request} onDecided={setRequest} />}
       <p className="mt-6 text-sm"><Link to="/share" className="text-brand-600">{t('All share links')}</Link></p>
     </div>

@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import Markdown from './Markdown';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { draftText, stepText } from './chatSteps';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, useGrowingBox, useSteppedAside } from './chat-frame';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
 
 interface Turn { role: 'user' | 'assistant'; content: string; sources?: ChatSource[]; note?: 'none' | 'failed' | 'stopped' }
 
@@ -112,7 +112,7 @@ export default function SharedChat({ shareId, openId, titleOf }: { shareId: stri
         )}
         {turns.map((turn, i) => turn.role === 'user' ? (
           <div key={i} ref={i === lastAsked ? question : undefined} className="flex scroll-mt-2 justify-end">
-            <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
+            <UserBubble>{turn.content}</UserBubble>
           </div>
         ) : turn.note ? (
           <p key={i} className={`text-sm ${turn.note === 'none' ? 'text-gray-500' : 'text-red-600'}`}>

@@ -186,6 +186,11 @@ export function SendButton({ busy, disabled, onStop }: { busy: boolean; disabled
   );
 }
 
+/** What the person asked, at the right in the brand's tint, its corner towards them: the owner's chat, a link's, the support conversation and the desk's assistant alike. */
+export function UserBubble({ children }: { children: ReactNode }) {
+  return <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{children}</p>;
+}
+
 export const Thinking = () => (
   <span className="flex gap-1" aria-hidden="true">
     {[0, 1, 2].map(d => <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-gray-300" style={{ animationDelay: `${d * 200}ms` }} />)}

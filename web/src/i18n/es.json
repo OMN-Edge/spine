@@ -377,5 +377,8 @@
  "What was read": "Lo que se leyó",
  "Views of this document": "Vistas de este documento",
  "As it is on the paper:": "Como está en la hoja:",
- "See the page": "Ver la página"
+ "See the page": "Ver la página",
+ "Only part of this document could be translated. The rest is shown in the original.": "Solo se ha podido traducir una parte de este documento. El resto se muestra en el original.",
+ "Could not translate this document. Showing the original.": "No se ha podido traducir este documento. Se muestra el original.",
+ "Page {n} of the file": "Página {n} del archivo"
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { normaliseCard } from 'spine-core/emergency';
-import { cardHalves } from './CardView';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CardBody, cardHalves } from './CardView';
 
 /** The card opens in its reader's language where it has one, and each half keeps its own notes (T-53). Invented card. */
 const card = normaliseCard({
@@ -32,5 +35,18 @@ describe('the age beside a birth date (T-55)', () => {
     expect(ageOn('1988-12-31', new Date('2026-11-26T12:00:00Z'))).toBe(37);
     expect(ageOn('1988', new Date('2026-11-26T12:00:00Z'))).toBeNull();
     expect(ageOn('not a date')).toBeNull();
+  });
+});
+
+describe('the preview of the card before it is turned on', () => {
+  it('is the card as whoever opens its address reads it, not the plain text the offline code holds (the owner saw the offline text there)', () => {
+    const preview = renderToStaticMarkup(<CardBody card={card} heading="h3" />);
+    expect(preview).toContain('<h3');
+    expect(preview).toContain('Ana Exemplu');
+    expect(preview).toContain('Penicillin (rash, swollen face)');
+    expect(preview).toContain('Emergency card');
+    const page = readFileSync(join(__dirname, 'Emergency.tsx'), 'utf8');
+    expect(page).toMatch(/function CardPreview[\s\S]*<CardBody card=\{card\}/);
+    expect(page).not.toContain('cardText(');
   });
 });

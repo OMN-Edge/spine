@@ -370,6 +370,21 @@ describe('the plans page', () => {
     for (const total of ['100', '50', '30']) expect(html).toContain(total);
   });
 
+  it('reads each plan’s numbers from the plans themselves and says them as it did when they were written by hand, in each language', () => {
+    const pricing = { enabled: true, prices, essential: true, family: true, founding_left: 478 };
+    const english = draw(pricing);
+    for (const shown of [
+      'Up to 50 pages kept', 'About 3 pages of AI reading a month, kept for up to three months', '1 GB of storage',
+      'About 10 pages of AI reading a month, kept for up to three months', '2 GB of storage, and no limit on the pages you keep',
+      'AI reading within fair use: about 30 pages a month, and what you do not use is kept for up to three months', '5 GB of storage, and no limit on the pages you keep',
+      'Shared by all: 25 GB of storage and 60 pages of AI reading a month, with each account held to 30',
+    ]) expect(english).toContain(shown);
+    const french = text(renderIn('fr', <PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));
+    for (const shown of ['Jusqu’à 50 pages conservées', '1 Go de stockage', '5 Go de stockage, sans limite sur les pages conservées', 'Partagés entre tous : 25 Go de stockage et 60 pages de lecture par IA par mois, chaque compte étant limité à 30']) expect(french).toContain(shown);
+    const romanian = text(renderIn('ro', <PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));
+    for (const shown of ['Până la 50 de pagini păstrate', 'Aproximativ 10 pagini de citire cu IA pe lună', 'aproximativ 30 de pagini pe lună']) expect(romanian).toContain(shown);
+  });
+
   it('goes from the headline straight to the closing when there are no prices, with no empty band between them', () => {
     for (const pricing of [{ enabled: true, essential: true, family: true, founding_left: 0 }, { enabled: false }] as PricingData[]) {
       const html = main(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing'));

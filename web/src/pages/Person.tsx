@@ -14,6 +14,7 @@ import { recentlyTookOver, rememberTookOver } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
 import { OWN_DEFAULT_NAME, realName } from '../own-name';
+import { Loading } from '../components/ui';
 
 /**
  * One person's page, opened from the list of people (`/people/:id`): opening their records, who else can open them and letting someone in,
@@ -34,7 +35,7 @@ export default function Person() {
   const [taking, setTaking] = useState(false);
   const [tookOver] = useState(recentlyTookOver());
 
-  if (!people) return <p className="text-gray-500">{t('Loading…')}</p>;
+  if (!people) return <Loading className="text-gray-500" />;
   const p = people.profiles.find(x => x.id === id);
   // Gone from this account (taken over, access ended, deleted elsewhere): the list, where the strip at the top says why.
   if (!p) return <Navigate to="/profiles" replace />;

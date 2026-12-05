@@ -12,6 +12,6 @@ describe('the owner’s date boxes', () => {
     const offenders = dirs.flatMap(dir => readdirSync(dir).filter(f => f.endsWith('.tsx') && !/test|Admin|DateInput/.test(f))
       .filter(f => readFileSync(join(dir, f), 'utf8').includes('type="date"')).map(f => f));
     expect(offenders).toEqual([]);
-    expect(readFileSync(join(__dirname, 'DocumentPage.tsx'), 'utf8')).toMatch(/<DateInput id="d-date"/);
+    expect(readFileSync(join(__dirname, '..', 'components', 'DocumentReviewForm.tsx'), 'utf8')).toMatch(/<DateInput id="d-date"/);
   });
 });

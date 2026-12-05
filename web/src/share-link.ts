@@ -1,3 +1,5 @@
+import { saveBlob } from './save-blob';
+
 /** What a button that copies or shares a link needs of the browser, so a test can give it one that is not there. */
 export interface LinkTools {
   clipboard?: { writeText: (text: string) => Promise<void> };
@@ -29,11 +31,7 @@ export interface PictureTools {
 const browserTools = (): PictureTools => ({
   phone: window.matchMedia?.('(pointer: coarse)').matches ?? false,
   ...(navigator.canShare ? { canShare: d => navigator.canShare(d), share: d => navigator.share(d) } : {}),
-  download: file => {
-    const href = URL.createObjectURL(file);
-    Object.assign(document.createElement('a'), { href, download: file.name }).click();
-    setTimeout(() => URL.revokeObjectURL(href), 60_000);
-  },
+  download: file => saveBlob(file, file.name),
 });
 
 /**

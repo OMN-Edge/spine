@@ -7,16 +7,20 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Closing, PublicPage, usePublicOptions, type PublicOptions } from '../components/PublicPage';
 import { FamilySpines } from '../components/PublicDrawings';
-import { TRIAL_TOTALS } from 'spine-core/billing/plans';
+import { PLANS, TRIAL_TOTALS } from 'spine-core/billing/plans';
 import { FOUNDING_PLACES, foundingStage } from '../founding';
 
 /**
  * What the plans are and cost, read before an account exists (CR-PAY-01: the price, the renewal and how to cancel are shown before any
  * purchase), in the public pages' look (`PublicPage`: paper and ink, Literata headings, the teal accent, the honey highlight). The amounts are
  * the payment provider's, read by the server from the prices the checkout charges, so the page and the checkout cannot disagree about what is on offer;
- * where the provider cannot say, the page shows none. The operator sells. What each plan includes is `core/src/billing/plans.ts`; change one only with the other.
+ * where the provider cannot say, the page shows none. The operator sells. What each plan includes is read from `core/src/billing/plans.ts` (`PLANS`), the one place a limit is written;
+ * the words around each number are the page's.
  */
 type Period = 'year' | 'month';
+
+/** A plan's storage in whole gigabytes, as the page writes it ("5 GB", "5 Go"): the plans give it in bytes. */
+const gigabytes = (bytes: number | null) => Math.round((bytes ?? 0) / 1024 ** 3);
 
 export default function Pricing() {
   const options = usePublicOptions();
@@ -80,9 +84,9 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                 features={[
                   [true, t('Your records, the timeline, search on your device and export')],
                   [true, t('The emergency card')],
-                  [true, t('Up to 50 pages kept')],
-                  [true, t('About 3 pages of AI reading a month, kept for up to three months')],
-                  [true, t('1 GB of storage')],
+                  [true, t('Up to {n} pages kept', { n: PLANS.free.keptPages ?? 0 })],
+                  [true, t('About {n} pages of AI reading a month, kept for up to three months', { n: PLANS.free.allowance.pages })],
+                  [true, t('{n} GB of storage', { n: gigabytes(PLANS.free.vaultBytes) })],
                   [true, t('One live share link, without translation')],
                   [true, t('The assistant helps you use Spine')],
                   [false, t('No questions about your records and no translation')],
@@ -92,11 +96,11 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                 <PlanCard
                   name={t('Essential')} tagline={t('To ask about a history that has grown')}
                   {...amounts(prices.essential, period, money, t)} cta={toPlan('essential', t('Choose Essential'))}
-                  bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: 150 }) : null}
+                  bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: PLANS.essential.allowance.import }) : null}
                   features={[
                     [true, t('The emergency card')],
-                    [true, t('About 10 pages of AI reading a month, kept for up to three months')],
-                    [true, t('2 GB of storage, and no limit on the pages you keep')],
+                    [true, t('About {n} pages of AI reading a month, kept for up to three months', { n: PLANS.essential.allowance.pages })],
+                    [true, t('{n} GB of storage, and no limit on the pages you keep', { n: gigabytes(PLANS.essential.vaultBytes) })],
                     [true, t('Questions about your records, connections between documents, and related documents')],
                     [true, t('Share links, and approving visitors before they see one: no monthly limit for normal use')],
                     [true, t('Your lists in your language: each document’s title and summary')],
@@ -107,14 +111,14 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
               <PlanCard
                 featured name={t('Premium')} tagline={t('For a doctor in another country')}
                 {...amounts(prices.premium, period, money, t)} cta={toPlan('premium', t('Choose Premium'))}
-                bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: 250 }) : null}
+                bonus={period === 'year' ? t('Includes {n} extra pages, once, to read your medical archive', { n: PLANS.premium.allowance.import }) : null}
                 note={period === 'year' && pricing.founding_left ? t('Founding members pay {price} a year', { price: money(prices.founding.year) }) : null}
                 features={[
                   [true, t('Translation of your documents and of what a doctor opens')],
-                  [true, t('AI reading within fair use: about 30 pages a month, and what you do not use is kept for up to three months')],
+                  [true, t('AI reading within fair use: about {n} pages a month, and what you do not use is kept for up to three months', { n: PLANS.premium.allowance.pages })],
                   [true, t('Questions about your records, connections between documents, and related documents')],
                   [true, t('The emergency card')],
-                  [true, t('5 GB of storage, and no limit on the pages you keep')],
+                  [true, t('{n} GB of storage, and no limit on the pages you keep', { n: gigabytes(PLANS.premium.vaultBytes) })],
                   [true, t('Share links, and approving visitors before they see one: no monthly limit for normal use')],
                 ]}
               />
@@ -137,8 +141,8 @@ export function PricingPage({ pricing, authenticated, options, initialPeriod = '
                   <ul className="mt-6 space-y-3">
                     <Check ok>{t('Every Premium feature, for each person')}</Check>
                     <Check ok>{t('Each person has their own account, records, password and emergency card')}</Check>
-                    <Check ok>{t('Shared by all: 25 GB of storage and 60 pages of AI reading a month, with each account held to 30')}</Check>
-                    {period === 'year' && <Check ok>{t('Includes {n} extra pages, once, to read your medical archive', { n: 500 })}</Check>}
+                    <Check ok>{t('Shared by all: {size} GB of storage and {pages} pages of AI reading a month, with each account held to {each}', { size: gigabytes(PLANS.family.vaultBytes), pages: PLANS.family.allowance.pages, each: PLANS.family.memberCap?.pages ?? PLANS.family.allowance.pages })}</Check>
+                    {period === 'year' && <Check ok>{t('Includes {n} extra pages, once, to read your medical archive', { n: PLANS.family.allowance.import })}</Check>}
                     <Check ok>{t('Records for children, kept by their guardians, with other guardians let in')}</Check>
                     <Check ok>{t('A teenager from sixteen can have an account of their own, and at eighteen the records can become theirs')}</Check>
                   </ul>

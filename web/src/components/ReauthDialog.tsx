@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { registerReauthAsker } from '../reauth';
 import { KdfRefusedError } from '../crypto/kdf-trust';
-import { buttonClass, inputClass, Notice } from './AuthCard';
+import { buttonClass, Notice } from './AuthCard';
 import { useI18n } from '../i18n';
+import Modal from './Modal';
+import PasswordConfirm from './PasswordConfirm';
 
 /** Asks for the password again (and a code, if two-factor is on) before something that could give away the whole archive. */
 export default function ReauthDialog() {
@@ -51,22 +53,17 @@ export default function ReauthDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" role="dialog" aria-modal="true">
-      <form onSubmit={submit} className="bg-white rounded-lg shadow-lg border border-gray-200 w-full max-w-sm p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-2">{t('Confirm it is you')}</h2>
+    <Modal onClose={() => close(false)} labelledBy="reauth-title" closable={!busy} className="w-[calc(100%-2rem)] max-w-sm rounded-lg border border-gray-200 bg-white p-6 shadow-lg">
+      <form onSubmit={submit}>
+        <h2 id="reauth-title" className="text-lg font-semibold text-gray-900 mb-2">{t('Confirm it is you')}</h2>
         <p className="text-sm text-gray-500 mb-4">{t('Type your password again to continue. This is asked before an account is deleted, a passkey is added or removed, or the password or recovery kit is changed.')}</p>
-        <input type="password" autoFocus placeholder={t('Password')} autoComplete="current-password"
-          value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
-        {needsCode && (
-          <input type="text" inputMode="numeric" placeholder={t('6-digit code')} autoComplete="one-time-code"
-            value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
-        )}
+        <PasswordConfirm password={password} onPassword={setPassword} passwordLabel={t('Password')} autoFocus code={code} onCode={setCode} withCode={needsCode && t('6-digit code')} />
         {error && <Notice kind="error">{error}</Notice>}
         <div className="flex gap-2">
           <button type="button" onClick={() => close(false)} className="flex-1 border border-gray-300 rounded px-4 py-2 text-gray-700 hover:bg-gray-50">{t('Cancel')}</button>
           <button type="submit" disabled={busy || !password} className={buttonClass}>{t('Continue')}</button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

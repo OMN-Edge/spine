@@ -9,6 +9,7 @@ import { loadRaster, PageTooSmallError, processPage, type Loaded, type PageFilte
 import { useChat } from '../components/ChatProvider';
 import { Combobox } from '../components/Combobox';
 import { useI18n } from '../i18n';
+import Modal from '../components/Modal';
 
 /**
  * Scanning with the camera (FR-ING-06, -08, -09, -10), all on one screen. The phone's camera takes a picture, the page is found in it and
@@ -242,7 +243,7 @@ export default function Scan() {
       )}
 
       {still && (
-        <div role="dialog" aria-modal="true" aria-label={t('Corners')} className="fixed inset-0 z-40 overflow-y-auto bg-gray-50 px-4 py-6">
+        <Modal onClose={() => { URL.revokeObjectURL(still.url); setStill(null); }} label={t('Corners')} closable={!busy} className="m-0 h-full max-h-none w-full max-w-none overflow-y-auto bg-gray-50 px-4 py-6">
           <div className="mx-auto max-w-3xl">
             <p className="text-sm text-gray-600 mb-2">{t('Drag each dot onto a corner of the page.')}</p>
             <CornerEditor src={still.url} width={still.loaded.width} height={still.loaded.height} quad={still.quad} onChange={quad => setStill(s => (s ? { ...s, quad } : s))} />
@@ -253,7 +254,7 @@ export default function Scan() {
             </div>
             {busy && <p className="text-sm text-gray-500 mt-3" role="status">{busy}</p>}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Notice } from './AuthCard';
+import { saveBlob } from '../save-blob';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 
@@ -38,11 +39,7 @@ export default function AdminInvoiceExport() {
     setBusy(true); setError('');
     try {
       const blob = await api.admin.invoiceExport(period, kind);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url; link.download = `centralizator-facturi-${period}.${kind}`;
-      document.body.appendChild(link); link.click(); link.remove();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, `centralizator-facturi-${period}.${kind}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('Could not make the summary'));
     } finally { setBusy(false); }

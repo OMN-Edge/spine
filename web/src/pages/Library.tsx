@@ -7,6 +7,7 @@ import { tagName } from '../titles';
 import { startsWithCapital } from '../format';
 import { useTerms } from '../useListTitles';
 import { useReadingOnly } from '../profiles';
+import { Loading } from '../components/ui';
 
 type Tab = 'tags' | 'providers' | 'tests';
 
@@ -65,7 +66,7 @@ export default function Library() {
         ))}
       </nav>
 
-      {tab === 'tags' && (tags === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
+      {tab === 'tags' && (tags === null ? <Loading /> : (
         <ManageList readOnly={reading}
           items={tagRows(tags, t, wording.tag, docs)}
           filterLabel={t('Filter tags…')} empty={t('No tags yet. They are added as documents are read.')} removeLabel={t('Remove tag')}
@@ -79,7 +80,7 @@ export default function Library() {
         />
       ))}
 
-      {tab === 'providers' && (providers === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
+      {tab === 'providers' && (providers === null ? <Loading /> : (
         <ManageList readOnly={reading}
           items={providers.map(x => ({ key: x.name, name: x.name, count: docs(x.document_count) }))}
           filterLabel={t('Filter providers…')} empty={t('No providers yet. They are read from documents.')} removeLabel={t('Clear provider')}
@@ -89,7 +90,7 @@ export default function Library() {
         />
       ))}
 
-      {tab === 'tests' && (tests === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
+      {tab === 'tests' && (tests === null ? <Loading /> : (
         <ManageList readOnly={reading}
           items={tests.map(x => ({ key: x.canonical, name: x.name, label: startsWithCapital(wording.test(x.name), screens), href: `/trends?name=${encodeURIComponent(x.canonical)}`, count: tn(x.count, '{n} value', '{n} values') })).sort((a, b) => a.label.localeCompare(b.label, lang, { sensitivity: 'base', numeric: true }))}
           filterLabel={t('Filter tests…')} empty={t('No measurements yet')} removeLabel={t('Delete values')}

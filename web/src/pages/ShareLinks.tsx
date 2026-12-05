@@ -14,8 +14,8 @@ import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import { documentByline, documentTitle, tagName } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import type { MadeLink } from './NewShareLink';
+import { cardFieldClass as input } from '../components/ui';
 
-const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
 
 /** What a link shares, in words: read from the stored scope, which is JSON for everything but `all`. */
 export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'], tn: ReturnType<typeof useI18n>['tn'], tag?: (text: string) => string): string {

@@ -2,6 +2,7 @@ import type { FromWorker, PasskeyUnlock, Part, Person, SaveState, ToWorker } fro
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 import { objectUrlCache } from './object-urls';
+import { saveBlob } from '../save-blob';
 import { jsonInit } from '../http';
 import type { Gone } from './person-gone';
 
@@ -319,9 +320,5 @@ export async function downloadFromDevice(url: string, filename: string): Promise
     throw new Error(`could not make the file (${res.status}${why ? `: ${why}` : ''})`);
   }
   const disposition = res.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1];
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(await res.blob());
-  link.download = disposition ?? filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  saveBlob(await res.blob(), disposition ?? filename);
 }

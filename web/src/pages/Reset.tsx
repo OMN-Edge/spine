@@ -12,6 +12,7 @@ import { policyMessage } from '../crypto/password-words';
 import { createAccountKeys, resetProof, resetWithRecovery, type NewAccount, type VaultKeyPayload } from '../crypto/keys';
 import { OpenError } from '../crypto/seal';
 import { readRecoveryKey } from '../crypto/recovery-kit';
+import { Loading } from '../components/ui';
 
 type Stored = Pick<VaultKeyPayload, 'wrapped_by_recovery' | 'public_key' | 'wrapped_private_key'>;
 type Mode = { kind: 'loading' } | { kind: 'legacy' } | { kind: 'vault'; stored: Stored } | { kind: 'bad'; text: string };
@@ -146,7 +147,7 @@ export default function Reset() {
       ) : mode.kind === 'bad' ? (
         <Notice kind="error">{mode.text}</Notice>
       ) : mode.kind === 'loading' ? (
-        <p className="text-gray-500">{t('Loading…')}</p>
+        <Loading className="text-gray-500" />
       ) : mode.kind === 'legacy' && !fresh ? (
         <form onSubmit={startOver}>
           {newPassword(true)}

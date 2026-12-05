@@ -16,13 +16,14 @@ import { useGuide } from '../guide';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
 import { bubbleHidden, STEPPED_ASIDE } from './chat-bubble';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, useGrowingBox, useSteppedAside } from './chat-frame';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
 import { allowRecordsAccess, stopRecordsAccess } from './support/stop-access';
 import { RecordsCards, SupportRow, SupportThread, WriteToPerson } from './support/SupportViews';
 import { sealForAnswerer } from '../crypto/support';
+import { Loading } from './ui';
 
 /** What the app itself says over a card, where the model said nothing (core's `chat/agent.ts`): shown in the person's language. */
 const APP_SAID = [msg('I prepared this for you to confirm.'), msg('I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.')];
@@ -215,7 +216,7 @@ export default function ChatPanel() {
             </ul>
           )}
           {conversations === null ? (
-            <p className="px-2 py-3 text-sm text-gray-500">{t('Loading…')}</p>
+            <Loading className="px-2 py-3 text-sm text-gray-500" />
           ) : conversations.length === 0 && !(support.requests ?? []).some(r => r.row.state === 'closed') ? (
             (support.requests ?? []).length === 0 && <p className="px-2 py-3 text-sm text-gray-500">{t('No conversations yet.')}</p>
           ) : (
@@ -293,7 +294,7 @@ export default function ChatPanel() {
                 })}
               />
             </SupportThread>
-          ) : <p className="px-4 py-4 text-sm text-gray-500">{t('Loading…')}</p>;
+          ) : <Loading className="px-4 py-4 text-sm text-gray-500" />;
         })()
       ) : (
         <div data-chat-scroll className="overscroll-contain flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -310,7 +311,7 @@ export default function ChatPanel() {
             <div key={i}><UploadNoticeMessage notice={turn.notice} busy={busy} onAsk={q => void chat.send(q)} onLeave={() => chat.setOpen(false)} /></div>
           ) : turn.role === 'user' ? (
             <div key={i} ref={i === lastAsked ? lastQuestion : undefined} className="flex justify-end scroll-mt-2">
-              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
+              <UserBubble>{turn.content}</UserBubble>
             </div>
           ) : (
             <div key={i} className="text-sm">

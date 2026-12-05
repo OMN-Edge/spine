@@ -7,6 +7,7 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Notice } from '../components/AuthCard';
 import { trialDaysLeft } from '../plan-offer';
+import { Loading } from '../components/ui';
 
 /**
  * The plans, inside the app: every way to a plan comes here (Buy on the pricing page after signing in, Change plan on the account, Compare in the dialog at a limit). The period is
@@ -21,7 +22,7 @@ const ORDER: PaidPlan[] = ['essential', 'premium', 'family'];
 export default function Plans() {
   const { t } = useI18n();
   const billing = useBilling();
-  if (!billing) return <p className="text-gray-500">{t('Loading…')}</p>;
+  if (!billing) return <Loading className="text-gray-500" />;
   if (!billing.enabled || !billing.prices) return <p className="text-gray-700">{t('Plans are not sold on this Spine.')}</p>;
   return <PlansBody billing={billing} prices={billing.prices} />;
 }

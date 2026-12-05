@@ -48,8 +48,9 @@ describe('the languages a place offers', () => {
   it('are every language at once for someone a share link or a card was sent to', () => {
     expect(opensOn('all')).toBe('long');
     expect(offersMore('all', 'long')).toBe(false);
-    for (const file of ['../pages/PublicShareView.tsx', '../pages/CardView.tsx']) {
-      expect(source(file)).toContain('<LanguageSwitcher list="all" />');
+    // The share's list and its ways in (a link that does not open, approval), and the card's page.
+    for (const file of ['../pages/PublicShareView.tsx', '../pages/CardView.tsx', './LinkUnavailable.tsx', './ShareApproval.tsx']) {
+      expect(source(file)).toMatch(/<LanguageSwitcher list="all"/);
       expect(source(file)).not.toMatch(/<LanguageSwitcher(?! list="all")/);
     }
   });

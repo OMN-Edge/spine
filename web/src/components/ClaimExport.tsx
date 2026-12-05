@@ -9,6 +9,7 @@ import { paperFonts } from '../pdf-style';
 import { useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
 import { pdfName } from '../page-pdf';
+import { saveBlob } from '../save-blob';
 
 /**
  * "Download as files" beside "Create link" (T-25): the documents the chosen scope picks, as one PDF for an insurer's portal or a doctor who wants files, with a cover that lists them. It takes the
@@ -44,13 +45,9 @@ export default function ClaimExport({ scope, scopeValue, ready, language, name }
         documents.push({ title: d.title, doc_date: d.doc_date, provider: d.provider, doc_type: d.doc_type, pages: d.page_end - d.page_start + 1, pdf, summary });
       }
       const bytes = await makeClaimPdf({ name, language: target, documents }, await paperFonts());
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
       // Named after whose documents and when, so a portal's list of files says what each is (T-69).
       const dated = docs.map(d => d.doc_date).filter((d): d is string => !!d).sort();
-      link.download = pdfName(['spine', name ?? '', dated[0]?.slice(0, 7) ?? '', dated.at(-1)?.slice(0, 7) ?? ''].filter(Boolean).join(' '));
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+      saveBlob(bytes, pdfName(['spine', name ?? '', dated[0]?.slice(0, 7) ?? '', dated.at(-1)?.slice(0, 7) ?? ''].filter(Boolean).join(' ')), 'application/pdf');
     } catch (err) {
       setError(err instanceof Error ? err.message : t('The PDF could not be made.'));
     } finally { setBusy(''); }

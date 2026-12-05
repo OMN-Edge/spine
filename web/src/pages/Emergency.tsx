@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, ApiError, type EmergencyView } from '../api';
 import { realName } from '../own-name';
 import { DETAIL_LABELS } from '../detailLabels';
-import { cardText, DETAIL_KINDS, EMPTY_CARD, publicCard, type CardContent, type CardDetail, type CardLanguage } from 'spine-core/emergency';
+import { DETAIL_KINDS, EMPTY_CARD, publicCard, type CardContent, type CardDetail, type CardLanguage } from 'spine-core/emergency';
 import { BLOOD_TYPES, proposalsFrom, type Proposals } from '../emergency-fill';
 import PrintCard, { CardFitNotice, CardPdfButtons } from '../components/PrintCard';
 import type { LeftOut } from '../card-fit';
@@ -17,6 +17,8 @@ import { copyLink } from '../share-link';
 import { changeProfile, useProfiles } from '../profiles';
 import { cardStillToTake } from '../card-takeover';
 import { useFormat } from '../format';
+import { CardBody } from './CardView';
+import { useRowKeys } from '../components/useRowKeys';
 
 /** One item to a line; the card keeps them as a list. */
 const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boolean);
@@ -122,6 +124,8 @@ export default function Emergency() {
     if (ok) setSaved(true);
   };
   const set = <K extends keyof CardContent>(key: K, value: CardContent[K]) => { setSaved(false); setCard(c => ({ ...c, [key]: value })); };
+  // The official details are rows that can be removed, each with a choice of its own: each keeps a key made with it.
+  const detailRows = useRowKeys(card.details.length);
   const setDetail = (n: number, change: Partial<CardDetail>) => set('details', card.details.map((d, i) => i === n ? { ...d, ...change } : d));
   const setContact = (n: number, key: 'name' | 'relation' | 'phone', value: string) => set('contacts', card.contacts.map((c, i) => i === n ? { ...c, [key]: value } : c));
 
@@ -193,7 +197,7 @@ export default function Emergency() {
           <legend className="text-sm text-gray-700 mb-1">{t('Official details')}</legend>
           <p className="text-xs text-gray-500 mb-2">{t('Numbers that identify you, such as a national identification number or health insurance. They are kept here, sealed with everything else, and are on the card only where you tick the box. Anyone who reads the card reads what is ticked.')}</p>
           {card.details.map((d, n) => (
-            <div key={n} className="mb-2 border border-gray-100 rounded-lg p-2 space-y-2">
+            <div key={detailRows.keys[n]} className="mb-2 border border-gray-100 rounded-lg p-2 space-y-2">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Combobox ariaLabel={t('What it is')} value={d.kind} onChange={v => setDetail(n, { kind: v as CardDetail['kind'] })} options={DETAIL_KINDS.map(k => ({ value: k, label: k === 'other' ? t('Something else') : t(DETAIL_LABELS[k]) }))} />
                 {d.kind === 'other'
@@ -203,11 +207,11 @@ export default function Emergency() {
               <input aria-label={t('Number or value')} placeholder={t('Number or value')} className={`${inputClass} text-sm`} value={d.value} maxLength={60} onChange={e => setDetail(n, { value: e.target.value })} />
               <div className="flex items-center justify-between">
                 <label className="flex items-center gap-2 text-sm text-gray-700"><input type="checkbox" checked={d.on_card} onChange={e => setDetail(n, { on_card: e.target.checked })} />{t('Put it on the card')}</label>
-                <button type="button" className="text-sm text-red-600 hover:underline" onClick={() => set('details', card.details.filter((_, i) => i !== n))}>{t('Remove')}</button>
+                <button type="button" className="text-sm text-red-600 hover:underline" onClick={() => { detailRows.removed(n); set('details', card.details.filter((_, i) => i !== n)); }}>{t('Remove')}</button>
               </div>
             </div>
           ))}
-          {card.details.length < 8 && <button type="button" className="text-sm text-brand-600 hover:underline" onClick={() => set('details', [...card.details, { kind: 'national_id', label: '', value: '', on_card: false }])}>{t('Add a detail')}</button>}
+          {card.details.length < 8 && <button type="button" className="text-sm text-brand-600 hover:underline" onClick={() => { detailRows.added(); set('details', [...card.details, { kind: 'national_id', label: '', value: '', on_card: false }]); }}>{t('Add a detail')}</button>}
         </fieldset>
         <fieldset className="rounded-lg border border-gray-200 p-3 space-y-3">
           <legend className="px-1 text-sm text-gray-700">{t('A second language')}</legend>
@@ -297,14 +301,17 @@ export default function Emergency() {
 }
 
 
-/** What anyone who opens the card will read, as the card says it, before it is turned on: the written text, with the details the owner chose to put on it and none they did not. */
+/**
+ * What anyone who opens the card will read, before it is turned on: the card as its page draws it for whoever has the address or scans the code (`CardBody`), with
+ * the details the owner chose to put on it and none they did not. It showed the text the offline code holds, which is shorter and plain, beside the words about
+ * turning the card on; the offline code has its own section.
+ */
 function CardPreview({ card }: { card: CardContent }) {
   const { t } = useI18n();
-  const { text } = cardText(card, 4000);
   return (
     <details className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
       <summary className="cursor-pointer text-brand-600">{t('Preview what they will read')}</summary>
-      <pre className="mt-2 whitespace-pre-wrap font-sans text-gray-800">{text}</pre>
+      <div className="mt-2"><CardBody card={card} heading="h3" /></div>
       <p className="mt-2 text-xs text-gray-500">{t('This is only a preview of what is written now. Nothing is turned on.')}</p>
     </details>
   );

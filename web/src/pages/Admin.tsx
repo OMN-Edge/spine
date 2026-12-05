@@ -26,6 +26,7 @@ import People from '../components/operator/People';
 import Notices from '../components/operator/Notices';
 import Desk from '../components/operator/Desk';
 import { useI18n } from '../i18n';
+import { Loading } from '../components/ui';
 
 /**
  * The operator's side, `/admin` and the pages under it (DESIGN-10 section 1): apart from the app (no records, outside the records' lock), under the app's own
@@ -119,7 +120,7 @@ export default function Admin() {
         </nav>
       )}
       <main className="px-4 py-6 sm:px-6 sm:py-8">
-        {state === 'loading' && <p className="text-gray-500">{t('Loading…')}</p>}
+        {state === 'loading' && <Loading className="text-gray-500" />}
         {state === 'forbidden' && <p className="text-lg text-gray-900">{t('This page is for the people who hold a job at Spine.')}</p>}
         {state === 'failed' && (jobs?.waitsForSecondFactor
           ? <p className="max-w-xl text-gray-800">{t('Your jobs here wait for two-step sign-in. Turn it on in your account, then come back.')} <Link to="/account" className="text-brand-700 underline">{t('Your account')}</Link></p>
@@ -147,7 +148,7 @@ export default function Admin() {
             </>}
             {jobs.marketing !== 'off' && <>
               <Route path="marketing" element={<Navigate to="/admin/marketing/numbers" replace />} />
-              <Route path="marketing/numbers" element={<Wide>{today?.numbers ? <AdminDashboardView data={today.numbers} /> : <p className="text-gray-500">{t('Loading…')}</p>}</Wide>} />
+              <Route path="marketing/numbers" element={<Wide>{today?.numbers ? <AdminDashboardView data={today.numbers} /> : <Loading className="text-gray-500" />}</Wide>} />
               <Route path="marketing/targets" element={<Wide><AdminSettings onChanged={() => undefined} prefixes={['target.']} title={t('Targets')} /></Wide>} />
               <Route path="marketing/codes" element={<Wide><AdminCodes /></Wide>} />
               <Route path="marketing/mail" element={<Wide><AdminSettings onChanged={() => undefined} prefixes={['mail.']} title={t('Mail to people')} /></Wide>} />
