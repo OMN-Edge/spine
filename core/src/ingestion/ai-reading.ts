@@ -8,6 +8,7 @@ import { mapLimit } from '../concurrency.js';
 import type { Page, UnstructuredElement } from '../types.js';
 import { describeError } from '../failure.js';
 import { logger } from '../logger.js';
+import { documentsOfUpload, holds } from './upload-documents.js';
 
 /**
  * Reading chosen pages of an upload with the model, then re-extracting the documents
@@ -157,8 +158,8 @@ async function run(userId: string, sourceFileId: string, pageIds: string[], job:
 
   // Only the documents that contain a page that was read.
   const numbers = pages.map(p => p.page_number);
-  const documents = (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0 }))
-    .filter(d => numbers.some(n => n >= d.page_start && n <= d.page_end));
+  const documents = (await documentsOfUpload(store, userId, sourceFileId, 'shown', false))
+    .filter(d => numbers.some(n => holds(d, n)));
 
   job.step = documents.length === 1 ? 'extracting the document again' : `extracting ${documents.length} documents again`;
   job.progress = 75;

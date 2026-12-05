@@ -1,6 +1,7 @@
 import { getStore } from '../store/index.js';
 import { unitKey } from '../units.js';
 import { doctorSuggestion, nameSuggestion, type Reason, type Suggestion } from './similar.js';
+import { documentsOfUpload } from '../ingestion/upload-documents.js';
 
 /**
  * What reading an upload introduced that may be the same as something the archive already has, put to the owner as questions. An entry
@@ -47,7 +48,7 @@ export async function openQuestions(userId: string, sourceFileId: string): Promi
   const store = getStore();
   const file = await store.sourceFiles.findFor(userId, sourceFileId);
   if (!file) return [];
-  const docs = await store.documents.listFor(userId, { sourceFileId, includeUnconfirmed: true, limit: 1000, offset: 0 });
+  const docs = await documentsOfUpload(store, userId, sourceFileId, 'unconfirmed', false);
   const out: MatchQuestion[] = [];
 
   // --- doctors -----------------------------------------------------------------------------------------------------------------

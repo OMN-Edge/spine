@@ -20,6 +20,7 @@ import { scheduleSync } from '../similarity/index.js';
 import { scheduleLinking } from '../linking/index.js';
 import type { ExtractionResult, ReadFailure } from '../types.js';
 import { fieldKey, fieldSlot, measurementKey, measurementSlot } from '../store/reading-keys.js';
+import { pagesOf } from './upload-documents.js';
 
 /**
  * Reading one logical document: its pages' text goes to `extractFields` (text only, the
@@ -406,9 +407,7 @@ async function readExisting(userId: string, documentId: string, run: ReadingRun,
   if (!doc) return null;
 
   // Pages the owner set aside are not read: that is what hiding one is for.
-  const pages = (await store.pages.listForSourceFile(userId, doc.source_file_id)).filter(
-    p => p.page_number >= doc.page_start && p.page_number <= doc.page_end && !p.hidden,
-  );
+  const pages = pagesOf(doc, await store.pages.listForSourceFile(userId, doc.source_file_id)).filter(p => !p.hidden);
   if (pages.length === 0) return null;
 
   try {

@@ -188,6 +188,30 @@ describe('the plan', () => {
     expect(failed.groups.length).toBeGreaterThan(0);
   });
 
+  it('stops, saying why, when the model cannot be asked, rather than showing every group unchecked', async () => {
+    const limit = Object.assign(new Error('the daily limit is reached'), { status: 429, code: 'daily_limit' });
+    const f = pages.map(featuresOf);
+    let asked = 0;
+    await expect(groupPages(f, similarityMatrix(f), async () => { asked++; throw limit; }, { concurrency: 1 })).rejects.toBe(limit);
+    expect(asked).toBe(1);
+    const plan = new Error('the plan is used up');
+    Object.assign(plan, { status: 402, code: 'plan' });
+    await expect(planRegrouping(pages, [doc('X', pages.map(p => p.id))], truthful(), async () => { throw plan; })).rejects.toBe(plan);
+  });
+
+  it('still draws a suggestion from the words when calls go unanswered (an outage), each such group unchecked', async () => {
+    // A 502 from the relay is one call the provider did not answer, not an allowance used up: stopping on it left the owner with "the search did not
+    // finish" and nothing to look at, where the words alone place the pages (check:sort, whose stand-in judges no group).
+    const outage = Object.assign(new Error('the provider did not answer'), { status: 502, code: 'upstream' });
+    const f = pages.map(featuresOf);
+    const { groups } = await groupPages(f, similarityMatrix(f), async () => { throw outage; }, { concurrency: 1 });
+    expect(groups.length).toBeGreaterThan(0);
+    expect(groups.filter(g => g.pages.length > 1).every(g => g.status === 'unchecked')).toBe(true);
+    const plan = await planRegrouping(pages, [doc('X', pages.map(p => p.id))], async () => { throw outage; }, async () => { throw outage; });
+    expect(plan.embeddings).toBe(false);
+    expect(plan.groups.length).toBeGreaterThan(0);
+  });
+
   it('hides hidden pages from the analysis', async () => {
     const plan = await planRegrouping(pages.map(p => (p.id === 'a3' ? { ...p, hidden: 1 } : p)), [doc('X', pages.map(p => p.id))], truthful(), null);
     expect(plan.groups.flatMap(g => g.page_ids)).not.toContain('a3');
