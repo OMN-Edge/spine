@@ -6,6 +6,7 @@ import { onUpgradeRequest, planChanged, type UpgradeRequest } from '../billing';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { buttonClass } from './AuthCard';
+import Modal from './Modal';
 
 /**
  * The one place a person moves to a plan that gives what they asked for, opened wherever a limit was met (`requestUpgrade`) or from the plan card. With a
@@ -110,8 +111,7 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
   const title = upgradeTitle(t, request, target, done);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" role="dialog" aria-modal="true" aria-labelledby="upgrade-title" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="w-full max-w-md rounded-lg border border-gray-200 bg-white p-5 shadow-lg">
+    <Modal onClose={onClose} labelledBy="upgrade-title" closable={!busy}>
         <h2 id="upgrade-title" className="font-display text-xl text-gray-900">{title}</h2>
         {!billing ? <p className="mt-3 text-sm text-gray-500">{t('Loading…')}</p> : done ? (
           <>
@@ -166,7 +166,6 @@ export default function UpgradeDialog({ request, onClose }: { request: UpgradeRe
           </>
         )}
         <p className="mt-4 text-xs"><Link to="/plans" onClick={onClose} className="text-brand-600 hover:underline">{t('Compare all plans')}</Link></p>
-      </div>
-    </div>
+    </Modal>
   );
 }
