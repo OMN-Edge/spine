@@ -2,6 +2,7 @@ import type { Database } from './driver.js';
 import type { SourceFile } from '../../types.js';
 import type { NewSourceFile, SourceFileRepository, SourceFileSummary } from '../types.js';
 import { owner } from '../owner.js';
+import { childDeletes } from './document-children.js';
 
 type RawUpload = Omit<SourceFile, 'grouping_confirmed' | 'photo_set' | 'sample' | 'from_export'> & { grouping_confirmed: number; photo_set: number; sample: number; from_export: number };
 const asUpload = (row: RawUpload): SourceFile => ({ ...row, grouping_confirmed: row.grouping_confirmed === 1, photo_set: row.photo_set === 1, sample: row.sample === 1, from_export: row.from_export === 1 });
@@ -31,59 +32,14 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
     'UPDATE source_files SET page_count = ? WHERE id = ? AND user_id = ?',
   );
 
-  // What ingestion made from one upload, children before parents. Every statement
-  // filters by user_id, so another user's upload id removes nothing.
-  const deleteFields = db.prepare(`
-    DELETE FROM extracted_fields WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  const deleteMeasurements = db.prepare(`
-    DELETE FROM measurements WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  // The doctors stay: they are the user's directory, and outlive any one reading.
-  const deleteDoctorLinks = db.prepare(`
-    DELETE FROM document_doctors WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  const deleteDocumentTags = db.prepare(`
-    DELETE FROM document_tags WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  const deleteTranslations = db.prepare(`
-    DELETE FROM document_translations WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  const deleteEmbeddings = db.prepare(`
-    DELETE FROM document_embeddings WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  const deleteLinks = db.prepare(`
-    DELETE FROM document_links WHERE user_id = ?
-      AND (from_document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-        OR to_document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?))
-  `);
-  const deleteReminders = db.prepare(`
-    DELETE FROM reminders WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
-  const deleteRemoved = db.prepare(`
-    DELETE FROM removed_readings WHERE user_id = ?
-      AND document_id IN (SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?)
-  `);
+  // What ingestion made from one upload, children before parents (`DOCUMENT_CHILDREN`). Every statement filters by user_id, so another
+  // user's upload id removes nothing. The doctors and tags stay: they are the user's directory, and outlive any one reading.
+  const deleteChildren = childDeletes(db, 'SELECT id FROM documents WHERE source_file_id = ? AND user_id = ?');
   const deletePlan = db.prepare('DELETE FROM regroup_plans WHERE source_file_id = ? AND user_id = ?');
   const deleteDocuments = db.prepare('DELETE FROM documents WHERE source_file_id = ? AND user_id = ?');
   const deletePages = db.prepare('DELETE FROM pages WHERE source_file_id = ? AND user_id = ?');
   const clearDerived = db.transaction((userId: string, id: string) => {
-    deleteFields.run(userId, id, userId);
-    deleteMeasurements.run(userId, id, userId);
-    deleteDoctorLinks.run(userId, id, userId);
-    deleteDocumentTags.run(userId, id, userId);
-    deleteTranslations.run(userId, id, userId);
-    deleteEmbeddings.run(userId, id, userId);
-    deleteLinks.run(userId, id, userId, id, userId);
-    deleteReminders.run(userId, id, userId);
-    deleteRemoved.run(userId, id, userId);
+    deleteChildren(userId, id, userId);
     deletePlan.run(id, userId);
     const removed = deleteDocuments.run(id, userId).changes;
     deletePages.run(id, userId);

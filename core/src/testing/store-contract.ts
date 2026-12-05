@@ -196,6 +196,36 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
       });
     });
 
+    describe('what a document holds', () => {
+      it('goes with it when it is deleted, whatever it holds', async () => {
+        const doc = await document(A, { tags: ['cardio'] });
+        await store.fields.create(A, { id: uuid(), documentId: doc.id, pageId: doc.pageIds[0]!, label: 'Patient', value: 'Example', sourceSnippet: null, bbox: null, confidence: 0.9 });
+        const doctor = (await store.doctors.upsert(A, { name: 'Dr. Example' }, new Date().toISOString()))!;
+        await store.doctors.link(A, doc.id, doctor, 'author');
+        await store.documents.delete(A, doc.id);
+        expect(await store.documents.findFor(A, doc.id)).toBeNull();
+        expect(await store.fields.listForDocument(A, doc.id)).toEqual([]);
+        expect(await store.tags.namesForDocument(A, doc.id)).toEqual([]);
+      });
+
+      it('moves what was read and its doctors when it is folded into another, and the rest goes with it', async () => {
+        const into = await document(A, { title: 'kept' });
+        const from = await document(A, { title: 'folded', tags: ['cardio'] });
+        await store.fields.create(A, { id: uuid(), documentId: from.id, pageId: from.pageIds[0]!, label: 'Patient', value: 'Example', sourceSnippet: null, bbox: null, confidence: 0.9 });
+        const doctor = (await store.doctors.upsert(A, { name: 'Dr. Example' }, new Date().toISOString()))!;
+        await store.doctors.link(A, from.id, doctor, 'author');
+        await store.documents.foldInto(A, from.id, into.id);
+        expect(await store.documents.findFor(A, from.id)).toBeNull();
+        expect((await store.fields.listForDocument(A, into.id)).map(f => f.label)).toEqual(['Patient']);
+        expect((await store.doctors.forDocument(A, into.id)).map(d => d.id)).toEqual([doctor]);
+        expect(await store.tags.namesForDocument(A, into.id)).toEqual([]);
+        // Another user's ids fold nothing.
+        const theirs = await document(B);
+        await store.documents.foldInto(A, theirs.id, into.id);
+        expect(await store.documents.findFor(B, theirs.id)).not.toBeNull();
+      });
+    });
+
     describe('tags', () => {
       it('renaming to a name that exists makes the two one, with no document carrying it twice', async () => {
         const x = await document(A, { tags: ['one'] });

@@ -137,11 +137,7 @@ export async function applyRegroup(userId: string, sourceFileId: string, named: 
     // A document no group kept is folded into where most of its pages went, as a join does, then removed.
     for (const id of plan.deleted) {
       const into = plan.foldInto.get(id)!;
-      await tx.fields.reassignDocument(userId, id, into);
-      await tx.measurements.reassignDocument(userId, id, into);
-      await tx.doctors.moveLinks(userId, id, into);
-      await tx.tags.removeAllForDocument(userId, id);
-      await tx.documents.delete(userId, id);
+      await tx.documents.foldInto(userId, id, into);
     }
 
     await tx.pages.renumber(userId, sourceFileId, plan.groups.flatMap(g => g.pageIds));

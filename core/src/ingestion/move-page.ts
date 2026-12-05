@@ -124,11 +124,7 @@ export async function movePage(userId: string, pageId: string, target: MoveTarge
     }
     // A document left with no pages is folded into where its page went, as a join does, then removed.
     if (plan.emptied) {
-      await tx.fields.reassignDocument(userId, plan.emptied, plan.destination);
-      await tx.measurements.reassignDocument(userId, plan.emptied, plan.destination);
-      await tx.doctors.moveLinks(userId, plan.emptied, plan.destination);
-      await tx.tags.removeAllForDocument(userId, plan.emptied);
-      await tx.documents.delete(userId, plan.emptied);
+      await tx.documents.foldInto(userId, plan.emptied, plan.destination);
     }
 
     await tx.pages.renumber(userId, sourceFileId, plan.groups.flatMap(g => g.pageIds));

@@ -525,7 +525,13 @@ export interface DocumentRepository {
   setPageEnd(userId: string, id: string, pageEnd: number): Promise<void>;
   /** After pages were moved: the page numbers the document now holds. */
   setRange(userId: string, id: string, pageStart: number, pageEnd: number): Promise<void>;
+  /** Removes the document and everything of its (`DOCUMENT_CHILDREN` of the SQLite adapter): what was read, its links, tags, translations, reminders. */
   delete(userId: string, id: string): Promise<void>;
+  /**
+   * Folds one document into another of the user's, in one transaction: what was read from `from` moves to `into`, its doctors are linked to
+   * `into` as well, and `from` is removed with the rest of what was its (its tags among them). What a join, a regrouping and a moved page do.
+   */
+  foldInto(userId: string, from: string, into: string): Promise<void>;
   /**
    * What each other document has in common with this one, from the data alone: tests (by canonical name), doctors, tags
    * and provider. Documents set aside are left out. For "related documents"; meaning is added by `similarity/`.
@@ -786,8 +792,6 @@ export interface DoctorRepository {
   /** Only the links made from the document's text, so reading the text again leaves what a stamp gave. */
   unlinkRead(userId: string, documentId: string): Promise<void>;
   forDocument(userId: string, documentId: string): Promise<DoctorOnDocument[]>;
-  /** Merging two documents: the second's doctors are named on the first. */
-  moveLinks(userId: string, fromDocumentId: string, toDocumentId: string): Promise<void>;
   /** Splitting a document: the new half names the same doctors. */
   copyLinks(userId: string, fromDocumentId: string, toDocumentId: string): Promise<void>;
   listFor(userId: string): Promise<DoctorWithCounts[]>;
