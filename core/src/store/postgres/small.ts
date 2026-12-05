@@ -1,6 +1,6 @@
 import type { CookieSessionRepository, InvitationRepository, EnrolmentClaim, EnrolmentOffer, EnrolmentRepository, SessionRecord, SessionRepository, UsageRepository } from '../types.js';
 import { owner } from '../owner.js';
-import { monthsBefore } from '../months.js';
+import { monthOfKey, usageKeysToForget } from '../months.js';
 import { changed, many, one, type Query } from './query.js';
 
 const SESSION_COLUMNS = 'id, created_at, last_seen_at, user_agent, address';
@@ -92,9 +92,12 @@ export function usageRepository(q: Query): UsageRepository {
       const row = await one<{ amount: number }>(q, `INSERT INTO ai_usage (user_id, period, amount) VALUES ($1, $2, $3)
         ON CONFLICT (user_id, period) DO UPDATE SET amount = ai_usage.amount + excluded.amount RETURNING amount`, [id, period, Math.max(0, Math.round(amount))]);
       // A count more than thirteen months old is forgotten, whichever meter or pool it was for (the key holds the month); the trial's total and a
-      // once-only allowance have no month and are kept. Thirteen, not twelve, so a yearly ceiling can sum the twelve months behind it.
-      const month = /\d{4}-\d{2}/.exec(period)?.[0];
-      if (month) await q(`DELETE FROM ai_usage WHERE user_id = $1 AND substring(period from '\\d{4}-\\d{2}') < $2`, [id, monthsBefore(month, 13)]);
+      // once-only allowance have no month and are kept. Which keys is decided by `usageKeysToForget`, the rule the SQLite adapter uses too.
+      const month = monthOfKey(period);
+      if (month) {
+        const forget = usageKeysToForget((await many<{ period: string }>(q, 'SELECT period FROM ai_usage WHERE user_id = $1', [id])).map(r => r.period), month);
+        if (forget.length > 0) await q('DELETE FROM ai_usage WHERE user_id = $1 AND period = ANY($2)', [id, forget]);
+      }
       return Number(row!.amount);
     },
   };
