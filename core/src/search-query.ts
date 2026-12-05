@@ -1,4 +1,5 @@
 import { TITLES } from './doctors.js';
+import { fold } from './text-fold.js';
 
 /**
  * What a person types into search, as a full-text query. Typed text is not query syntax: "dr. popescu",
@@ -11,7 +12,7 @@ import { TITLES } from './doctors.js';
  */
 export function ftsQuery(text: string): string | null {
   const all = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
-  const isTitle = (word: string) => TITLES.has(word.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+  const isTitle = (word: string) => TITLES.has(fold(word));
   const named = all.filter(word => !isTitle(word));
   const words = named.length ? named : all;
   return words.length ? words.map(word => `"${word}"*`).join(' ') : null;

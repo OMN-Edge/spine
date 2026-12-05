@@ -1,3 +1,4 @@
+import { fold } from 'spine-core/text-fold';
 import PageImageOverlay, { type Highlight } from '../components/PageImageOverlay';
 import PageStrip from '../components/PageStrip';
 import DocumentViews, { type PhoneView } from '../components/DocumentViews';
@@ -58,7 +59,6 @@ export function matchesSearch(doc: SharedListDocument, query: string, original: 
   const hay = fold([doc.title, doc.ai_summary, doc.user_notes, doc.provider, doc.doc_type ? t(DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type) : null, doc.doc_date, said?.title, said?.ai_summary, said?.user_notes].filter(Boolean).join(' '));
   return words.every(w => hay.includes(w));
 }
-const fold = (text: string): string => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 export default function PublicShareView() {
   const { id: shareId } = useParams<{ id: string }>();

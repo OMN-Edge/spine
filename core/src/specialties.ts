@@ -1,4 +1,5 @@
 import { cleanSpecialty } from './doctors.js';
+import { foldWords } from './text-fold.js';
 
 /**
  * The medical specialties Spine knows by name: the 58 of Romania's list (Ordinul 1509/2008), general medicine beside family medicine (a paper from a private clinic says the
@@ -75,7 +76,7 @@ export const SPECIALTIES: readonly Specialty[] = [
 
 /** A wording without what differs between two writings of one name: accents, capitals, punctuation, and the full stops of a short form ("O.R.L." is "orl"). */
 export const foldSpecialty = (text: string): string =>
-  text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\./g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  foldWords(text.replace(/\./g, ''));
 
 const BY_WORDING = new Map<string, string>();
 for (const s of SPECIALTIES) for (const wording of [s.key.replace(/_/g, ' '), s.en, ...s.also]) {

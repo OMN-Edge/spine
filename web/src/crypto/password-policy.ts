@@ -1,3 +1,5 @@
+import { stripAccents } from 'spine-core/text-fold';
+
 /**
  * The master password's policy, checked on the device because the server never sees the password (SECURITY.md M-34). It is the same
  * rule the server used to apply to the password it received: at least 12 characters, not a common word or pattern, not part of the
@@ -61,7 +63,7 @@ export function checkPasswordPolicy(password: string, context: PasswordContext =
   if (password.length > MAX_PASSWORD_LENGTH) {
     return 'long';
   }
-  const lowered = password.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  const lowered = stripAccents(password.toLowerCase().normalize('NFKD'));
   const local = context.email?.split('@')[0]?.toLowerCase();
   if (isSequenceOrRepeat(lowered) || isCommonShape(lowered) || (local && local.length >= 4 && lowered.includes(local))) {
     return 'easy';

@@ -1,3 +1,5 @@
+import { stripAccents } from './text-fold.js';
+
 /**
  * Who a doctor is, across documents. The same person is written "Dr. Popescu Ion", "Popescu Ion",
  * "Ion Popescu" and "POPESCU ION" on different documents, and the directory should hold one entry.
@@ -7,8 +9,6 @@ export const TITLES = new Set([
   'dr', 'doctor', 'prof', 'profesor', 'conf', 'asist', 'sef', 'medic', 'primar', 'specialist',
   'dna', 'dl', 'md', 'phd', 'univ', 'lector', 'rezident', 'dr.',
 ]);
-
-const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /**
  * The name with titles, accents, case, punctuation and word order removed. Two names with the same key are

@@ -1,3 +1,4 @@
+import { fold } from 'spine-core/text-fold';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 
@@ -11,7 +12,7 @@ export interface ComboOption {
 }
 
 /** Text as it is searched: without case or accents. */
-export const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export { fold };
 
 const FIELD = 'w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50 disabled:text-gray-500';
 

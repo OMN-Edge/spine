@@ -1,6 +1,7 @@
 import { couldBeSamePerson, doctorKey } from '../doctors.js';
 import { specialtyKey } from '../specialties.js';
 import { sameTestBySynonym } from './test-synonyms.js';
+import { stripAccents } from '../text-fold.js';
 
 /**
  * Could these two be the same thing written two ways? Judged from the names alone, with no model, so it is cheap to run on
@@ -11,7 +12,6 @@ import { sameTestBySynonym } from './test-synonyms.js';
 export type Reason = 'initial' | 'fuller_name' | 'punctuation' | 'legal_suffix' | 'contained' | 'spelling' | 'prefix' | 'synonym';
 export interface Suggestion { reason: Reason; strength: 'likely' | 'unsure' }
 
-const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '');
 const words = (text: string) => stripAccents(text).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const squash = (text: string) => words(text).join('');
 

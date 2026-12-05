@@ -20,6 +20,7 @@ import { scheduleSync } from '../similarity/index.js';
 import { scheduleLinking } from '../linking/index.js';
 import type { ExtractionResult, ReadFailure } from '../types.js';
 import { fieldKey, fieldSlot, measurementKey, measurementSlot } from '../store/reading-keys.js';
+import { fold } from '../text-fold.js';
 
 /**
  * Reading one logical document: its pages' text goes to `extractFields` (text only, the
@@ -477,7 +478,7 @@ const GENERIC_HEADING = /^(buletin(ul)? de analize( medicale)?|rezultat(e|ul)?( 
 export function distinguishedTitle(extraction: Pick<ExtractionResult, 'title' | 'measurements' | 'fields'>): string | null {
   const title = extraction.title?.trim() ?? '';
   if (!title) return null;
-  const plain = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[.:]+$/, '').replace(/\s+/g, ' ').trim();
+  const plain = fold(title).replace(/[.:]+$/, '').replace(/\s+/g, ' ').trim();
   if (!GENERIC_HEADING.test(plain)) return title;
   const tests = [...new Set(extraction.measurements.map(m => m.name.trim()).filter(Boolean))].slice(0, 3);
   const said = extraction.fields.find(f => /^(diagnosis|reason_for_visit|diagnostic)$/i.test(f.label) && f.value.trim())?.value.trim();

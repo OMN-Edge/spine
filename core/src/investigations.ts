@@ -1,3 +1,5 @@
+import { fold } from './text-fold.js';
+
 /**
  * What an investigation is, so a list can be narrowed to the ECGs or the MRIs: told from the words the paper uses for it (the `modality` read from it, or its title where none was),
  * in the languages papers come in. Nothing is stored and no model is asked: correcting the modality or the title on the document's page moves it.
@@ -17,7 +19,7 @@ const WORDS: Record<Exclude<Investigation, 'other'>, RegExp> = {
 /** The kinds an investigation is: usually one, two where one paper reports two (an ECG and an ultrasound of the heart), `other` where none is told. */
 export function investigationsOf(doc: { title?: string | null; modality?: string | null }): Investigation[] {
   const among = (text: string | null | undefined): Investigation[] => {
-    const plain = (text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const plain = fold(text ?? '');
     return (Object.keys(WORDS) as Array<keyof typeof WORDS>).filter(kind => WORDS[kind].test(plain));
   };
   const read = among(doc.modality);

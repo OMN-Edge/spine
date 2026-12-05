@@ -1,4 +1,5 @@
 import type { Document } from '../types.js';
+import { foldWords } from '../text-fold.js';
 
 /**
  * Whether two documents are one document held twice (a report scanned and sent again, a certificate on file from two visits): the same date (or both without one), kind, provider and title, and either read the same
@@ -10,7 +11,7 @@ const SAME_SCORE = 0.95;
 const SAME_WORDS = 0.7;
 
 const key = (s: string | null): string | null => {
-  const k = s?.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const k = s ? foldWords(s.normalize('NFKD')) : null;
   return k || null;
 };
 const words = (s: string | null): Set<string> => new Set((key(s) ?? '').split(' ').filter(w => w.length > 3));

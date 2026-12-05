@@ -1,3 +1,5 @@
+import { fold } from './text-fold.js';
+
 /**
  * Values that are words, not numbers: the susceptibility of an antibiogram (sensitive, intermediate, resistant) and the plain results of a test (positive, negative, absent, present). A lab prints
  * them in its own language, and a reader in another sees "Sensibil" in the middle of an English page; a small fixed map, not a model, says which word each is. The words are written without
@@ -16,12 +18,12 @@ const WORDS: Record<Qualitative, string[]> = {
   present: ['prezent', 'prezenta', 'present', 'presente', 'vorhanden'],
 };
 
-const fold = (text: string): string => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\.$/, '');
+const folded = (text: string): string => fold(text).trim().replace(/\.$/, '');
 const LOOKUP = new Map<string, Qualitative>(QUALITATIVE.flatMap(key => WORDS[key].map(word => [word, key] as const)));
 
 /** Which qualitative value a printed word is, in any of the four languages, or null. */
 export function qualitativeOf(text: string | null | undefined): Qualitative | null {
-  return text ? LOOKUP.get(fold(text)) ?? null : null;
+  return text ? LOOKUP.get(folded(text)) ?? null : null;
 }
 
 /** The three that make an antibiogram's result: a test whose values are these is a susceptibility test, not a trend. */

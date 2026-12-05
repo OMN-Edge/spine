@@ -3,6 +3,7 @@ import { searchByMeaning } from '../similarity/index.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import type { Document } from '../types.js';
+import { fold } from '../text-fold.js';
 
 /**
  * Which documents a question is about. Typed search needs every word to match, which suits a few keywords and fails a
@@ -30,14 +31,13 @@ const KEYWORDS = 8;
 const PER_KEYWORD = 20;
 const PER_KEYWORD_SHARED = 500;
 const K = 60;
-const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export function keywordsOf(question: string): string[] {
   const words = question.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const word of words) {
-    const key = stripAccents(word);
+    const key = fold(word);
     if (seen.has(key) || FILLER.has(key)) continue;
     // A one- or two-letter word matches too much; a number (a year, a value) is worth keeping.
     if (key.length < 3 && !/^\d+$/.test(key)) continue;

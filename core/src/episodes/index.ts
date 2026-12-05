@@ -5,6 +5,7 @@ import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { linkingEnabled } from '../config.js';
 import { clusterDocuments, type EpisodeLink } from './cluster.js';
+import { foldWords } from '../text-fold.js';
 
 /**
  * Proposing episodes (FR-ORG-01): which documents may belong together, from the data and from nothing else. No model is asked and no
@@ -24,7 +25,7 @@ const dayOf = (date: string | null): number | null => {
   return Number.isNaN(t) ? null : Math.floor(t / DAY);
 };
 const providerKey = (p: string | null): string | null => {
-  const key = p?.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const key = p ? foldWords(p.normalize('NFKD')) : null;
   return key || null;
 };
 

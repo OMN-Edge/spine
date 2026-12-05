@@ -1,3 +1,5 @@
+import { fold as plain } from '../text-fold.js';
+
 /**
  * A label for a document that has not been read yet (SECURITY.md M-29), taken from the text of its first page and nothing else: no
  * model, nothing stored, nothing sent. It exists so the grouping screen has something to recognise a group by ("Buletin de analize")
@@ -15,8 +17,6 @@ const TITLE_WORDS = [
   'rapport', 'résultat', 'resultat', 'ordonnance', 'certificat', 'compte rendu', 'lettre', 'consultation', 'sortie', 'analyses',
   'bericht', 'befund', 'arztbrief', 'entlassung', 'rezept', 'überweisung', 'ueberweisung', 'laborbefund', 'attest', 'zeugnis',
 ];
-
-const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 const NOISE = [
   /\b(tel|telefon|fax|e-?mail|www|http|iban|cif|cui|cnp|cod\s*fiscal|str\.?|strada|bd\.?|nr\.?\s*\d|jud\.?|sector|adresa|address)\b/i,
