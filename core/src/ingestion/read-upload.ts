@@ -11,7 +11,7 @@ import { scheduleEpisodes } from '../episodes/index.js';
 import { readDocumentsOrWait } from './document-reading.js';
 import { getAccountsStore, getStore } from '../store/index.js';
 import { modelAnswered, waitForModel, type ModelWaiting } from './model-wait.js';
-import { CLAIM_SECONDS, holdWork } from '../work.js';
+import { holdOrLookAgain } from './jobs.js';
 import { readDigitalSigners, readSignatures } from './signatures.js';
 import { documentsOfUpload } from './upload-documents.js';
 
@@ -87,10 +87,9 @@ function begin(sourceFileId: string, confirm: boolean): ReadingJob {
 
 async function run(userId: string, sourceFileId: string, confirm: boolean, job: ReadingJob): Promise<void> {
   // One device reads an upload's documents at a time (`work.ts`): one that finds them claimed waits, and looks again when the claim would have run out.
-  const held = await holdWork(`read:${sourceFileId}`);
+  const held = await holdOrLookAgain(`read:${sourceFileId}`, () => startReadingUpload(userId, sourceFileId, false));
   if (!held) {
     job.status = 'waiting'; job.step = 'being read on another device';
-    setTimeout(() => startReadingUpload(userId, sourceFileId, false), (CLAIM_SECONDS / 2) * 1000);
     return;
   }
   try { await runHeld(userId, sourceFileId, confirm, job); } finally { held.release(); }

@@ -338,6 +338,24 @@ describe('pipeline — error handling', () => {
     expect(row?.error_message).toMatch(/pdftoppm/);
   });
 
+  it('writes the pages and the documents together: a write that fails on the way leaves none of the pages', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+    mockRasterizePdf.mockResolvedValueOnce([1, 2].map(makePageImage));
+    mockParseDocument.mockResolvedValueOnce(makeParseResult(2));
+    mockCheckContinuation.mockResolvedValueOnce({ is_continuation: false, confidence: 0.9, reasoning: 'New doc' });
+    const store = getStore();
+    const transaction = store.transaction.bind(store);
+    const spy = vi.spyOn(store, 'transaction').mockImplementation(fn => transaction(tx => fn({ ...tx, documents: { ...tx.documents, create: async () => { throw new Error('the disk is full'); } } })));
+    try {
+      startIngestionJob(id, OWNER_ID);
+      const job = await waitForJob(id);
+      expect(job.status).toBe('error');
+    } finally { spy.mockRestore(); }
+    expect(await store.pages.listForSourceFile(OWNER_ID, id)).toEqual([]);
+    expect((await store.sourceFiles.findFor(OWNER_ID, id))?.status).toBe('error');
+  });
+
   it('does not start a second job if one is already running', async () => {
     const id = uuidv4();
     await insertSourceFile(id);

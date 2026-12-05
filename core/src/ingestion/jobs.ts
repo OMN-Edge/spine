@@ -1,5 +1,6 @@
 import type { JobStatus } from '../types.js';
 import { limiter } from '../concurrency.js';
+import { CLAIM_SECONDS, holdWork } from '../work.js';
 
 /**
  * Progress of the work on an upload, by upload id: reading it (`pipeline.ts`) or restoring it from an export
@@ -27,4 +28,14 @@ export function beginJob(sourceFileId: string): JobStatus | null {
   const job: JobStatus = { source_file_id: sourceFileId, status: 'processing', progress: 0, step: 'queued' };
   jobs.set(sourceFileId, job);
   return job;
+}
+
+/**
+ * One device works on an upload at a time (`work.ts`). The hold on `key`, or null when another device holds it: then `again` is planned for when
+ * that device's claim would have run out, so the work is looked at again and done by one device, which pays for it.
+ */
+export async function holdOrLookAgain(key: string, again: () => void): Promise<{ release(): void } | null> {
+  const held = await holdWork(key);
+  if (!held) setTimeout(again, (CLAIM_SECONDS / 2) * 1000);
+  return held;
 }
