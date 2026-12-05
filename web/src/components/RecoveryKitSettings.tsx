@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { inputClass, Notice, secondaryButtonClass } from './AuthCard';
+import { Notice, secondaryButtonClass } from './AuthCard';
 import RecoveryKit from './RecoveryKit';
 import { newRecoveryKit } from '../crypto/keys';
 import { vaultState } from '../crypto/vault-state';
 import { useAuth } from '../auth';
 import { useI18n } from '../i18n';
+import PasswordConfirm from './PasswordConfirm';
 
 /**
  * Making a new recovery kit. The old one stops working the moment the new one is stored, and the new one is shown before it is
@@ -67,8 +68,7 @@ export default function RecoveryKitSettings() {
         <button type="button" onClick={() => { setOpen(true); setDone(false); }} className="border border-gray-300 rounded px-4 py-2 text-gray-700 hover:bg-gray-50">{t('Make a new recovery kit')}</button>
       ) : (
         <form onSubmit={make}>
-          <input type="password" placeholder={t('Your password')} autoComplete="current-password"
-            value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
+          <PasswordConfirm password={password} onPassword={setPassword} />
           {error && <Notice kind="error">{error}</Notice>}
           <button type="submit" disabled={busy || !password} className={`${secondaryButtonClass} disabled:opacity-50`}>{busy ? t('Making your keys…') : t('Continue')}</button>
         </form>

@@ -135,7 +135,7 @@ export default function Search() {
           value={query}
           onChange={e => setQuery(e.target.value)}
           onKeyDown={onKey}
-          placeholder={t('Search documents, doctors, medicines, values…')}
+          placeholder={t('Search documents, doctors, medicines, values…')} aria-label={t('Search documents, doctors, medicines, values…')}
           className="flex-1 border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
           autoFocus
         />
