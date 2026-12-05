@@ -1,7 +1,8 @@
-import type { FromWorker, Part, SaveState, ToWorker } from './protocol';
+import type { FromWorker, PasskeyUnlock, Part, Person, SaveState, ToWorker } from './protocol';
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 import { objectUrlCache } from './object-urls';
+import { jsonInit } from '../http';
 import type { Gone } from './person-gone';
 
 /**
@@ -96,7 +97,7 @@ class CoreWorker {
   }
 
   /** The same with a passkey's PRF output: the worker opens the account key with it. Handed over, not copied. */
-  async unlockWithPasskey(passkey: { prf: Uint8Array; credentialId: string; wrapped: string }, profileId?: string): Promise<void> {
+  async unlockWithPasskey(passkey: PasskeyUnlock, profileId?: string): Promise<void> {
     await this.send({ type: 'startWithPasskey', passkey, profileId }, [passkey.prf.buffer]);
     this.ready = true;
   }
@@ -257,8 +258,7 @@ export class UnsavedChangesError extends Error {
   constructor() { super('some changes are not saved yet'); this.name = 'UnsavedChangesError'; }
 }
 
-/** A person whose records the account may open: its own, a child's, or one another account let it into. */
-export interface Person { id: string; name: string; kind?: 'child'; born?: string; /** The account holder's own person ("Me"). */ self?: true; shared?: { owner: string; /** The keeper's name, where their account has one (the address otherwise names them). */ ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
+export type { Person };
 
 /** The owner's core: their vault, opened with the master key. */
 export const device = new CoreWorker();
@@ -293,7 +293,7 @@ export async function appFetch(url: string, init?: RequestInit): Promise<Respons
     if (res.ok && reading && (asked || (init?.method ?? 'GET') === 'GET')) {
       const doc = /^\/api\/share\/[^/]+\/documents\/([^/?]+)$/.exec(url)?.[1];
       if (doc || asked || /^\/api\/share\/[^/]+\/documents(\?|$)/.test(url)) {
-        void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(doc ? { document_id: doc, check: reading.check } : { check: reading.check }) }).catch(() => undefined);
+        void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, jsonInit('POST', doc ? { document_id: doc, check: reading.check } : { check: reading.check })).catch(() => undefined);
       }
     }
     return res;

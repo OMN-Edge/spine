@@ -1,6 +1,7 @@
 import './shims/globals';
 import { LocalApp, type InjectRequest, type InjectResponse } from './local-app';
 import { openDeviceStore } from './device-store';
+import { jsonInit } from '../http';
 import { browserTools } from './native';
 import { useNativeTools } from 'spine-core/native-tools';
 import { READ_ONLY_REFUSAL, readerMay } from './read-only';
@@ -183,7 +184,7 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
     useSaveNow(() => flush());
     const device = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
     const ask = async (work: string, release: boolean): Promise<boolean> => {
-      const res = await fetch('/api/vault/work', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(release ? { work, device, release: true } : { work, device, seconds: CLAIM_SECONDS }) });
+      const res = await fetch('/api/vault/work', jsonInit('POST', release ? { work, device, release: true } : { work, device, seconds: CLAIM_SECONDS }));
       if (!res.ok) throw new Error(`the claim was not answered (${res.status})`);
       return ((await res.json()) as { held: boolean }).held;
     };

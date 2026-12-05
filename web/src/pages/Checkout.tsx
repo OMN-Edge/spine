@@ -6,6 +6,7 @@ import { planStanding, requestUpgrade, useBilling } from '../billing';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useProfiles } from '../profiles';
+import { realName } from '../own-name';
 import BillingDetailsForm from '../components/BillingDetailsForm';
 import { Notice } from '../components/AuthCard';
 
@@ -56,7 +57,7 @@ export default function Checkout() {
   const { people } = useProfiles(true);
   // Whose name the form starts from: the account's own first person, where they have written a name ("Me" is what a new account calls its records, and a child buys nothing).
   const own = people?.profiles.find(p => !p.shared);
-  const buyer = own && own.kind !== 'child' && own.name !== 'Me' ? own.name : '';
+  const buyer = own && own.kind !== 'child' ? realName(own.name) : '';
 
   const load = useCallback(async (withCode: string) => {
     if (!item) return;

@@ -101,3 +101,21 @@ export function footPages(doc: PDFDocument, faces: Faces, language: ReaderLangua
     if (opts.left) page.drawText(opts.left, { x: x + margin, y: baseline, size, font: faces.face, color: PAPER.muted });
   });
 }
+
+/** The languages a paper is written in: those of the reader's pages (T-64). */
+export type SheetLanguage = ReaderLanguage;
+
+/** A line broken into lines that fit a width, at spaces where there are any and anywhere for a long address. */
+export function wrap(text: string, face: PDFFont, size: number, width: number): string[] {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    let current = '';
+    for (const word of raw.split(/(\s+)/)) {
+      for (const piece of face.widthOfTextAtSize(word, size) > width ? word.match(new RegExp(`.{1,${Math.max(8, Math.floor(width / (face.widthOfTextAtSize('0', size) || 6)))}}`, 'g')) ?? [word] : [word]) {
+        if (current && face.widthOfTextAtSize((current + piece).trimEnd(), size) > width) { out.push(current.trimEnd()); current = piece.trimStart(); } else current += piece;
+      }
+    }
+    out.push(current.trimEnd());
+  }
+  return out;
+}

@@ -1,6 +1,7 @@
 import { PDFDocument, type PDFPage } from 'pdf-lib';
-import { A4, PAPER, drawBrand, drawVertebra, embedFaces, footPages, type PaperFonts } from './pdf-style';
-import { wrap, type SheetLanguage } from './share-sheet';
+import { A4, PAPER, drawBrand, drawVertebra, embedFaces, footPages, wrap, type PaperFonts, type SheetLanguage } from './pdf-style';
+import { LOCALE, formatDate } from './format-core';
+import { fill } from './i18n/fill';
 import { listTitle } from './titles';
 
 /**
@@ -33,9 +34,8 @@ const WORDS: Record<SheetLanguage, Words> = {
 };
 
 const M = 56;
-const fill = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (_, k: string) => String(values[k] ?? ''));
-const LOCALE: Record<SheetLanguage, string> = { en: 'en-GB', ro: 'ro-RO', fr: 'fr-FR', de: 'de-DE', it: 'it-IT', es: 'es-ES' };
-const day = (iso: string, language: SheetLanguage) => new Intl.DateTimeFormat(LOCALE[language], language === 'en' ? { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' } : { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));
+/** A document's day as the calendar has it, wherever the file is made. */
+const day = (iso: string, language: SheetLanguage) => formatDate(iso.slice(0, 10), language);
 
 /** The documents in date order, the oldest first as a file is read; those with no date last. */
 export const byDate = <T extends { doc_date: string | null }>(docs: T[]): T[] => [...docs].sort((a, b) => (a.doc_date ?? '9999').localeCompare(b.doc_date ?? '9999'));

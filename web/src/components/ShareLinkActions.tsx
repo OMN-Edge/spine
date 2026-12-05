@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, type ShareLink } from '../api';
 import { useI18n } from '../i18n';
 import { canShare, copyLink, shareLink } from '../share-link';
-import { makeShareSheet, sheetFonts, sheetLanguage } from '../share-sheet';
+import { makeShareSheet, sheetLanguage } from '../share-sheet';
+import { paperFonts } from '../pdf-style';
 import { pdfName } from '../page-pdf';
 
 export type LinkAddress = { url: string; by: string | null; note: string | null } | 'not_kept' | null;
@@ -41,7 +42,7 @@ export default function ShareLinkActions({ link, className = '' }: { link: Share
       const shared = (await api.share.detail(link.id).catch(() => null))?.documents ?? null;
       const years = (shared ?? []).map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
       const opens = shared ? { documents: shared.length, years: years.length ? (years[0] === years.at(-1) ? years[0]! : `${years[0]}–${years.at(-1)}`) : null } : null;
-      const pdf = await makeShareSheet({ url: a.url, language: sheetLanguage(link.language, lang), expiresAt: link.expires_at, by: a.by, note: a.note, needsApproval: link.require_approval, opens }, await sheetFonts());
+      const pdf = await makeShareSheet({ url: a.url, language: sheetLanguage(link.language, lang), expiresAt: link.expires_at, by: a.by, note: a.note, needsApproval: link.require_approval, opens }, await paperFonts());
       const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
       const anchor = Object.assign(document.createElement('a'), { href, download: pdfName(`spine link ${link.label ?? ''}`) });
       anchor.click();

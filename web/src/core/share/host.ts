@@ -3,8 +3,10 @@ import type { Store } from 'spine-core/store/types';
 import type { ShareHost } from 'spine-core/share-host';
 import { adoptKeptCalls, carryTranslations, type KeptCall } from 'spine-core/translation';
 import { isSupportedLanguage } from 'spine-core/languages';
+import { mapLimit } from 'spine-core/concurrency';
 import { currentOverview, overviewTexts, parseOverview } from 'spine-core/share-overview';
 import { sodium } from '../../crypto/sodium';
+import { jsonInit, responseError } from '../../http';
 import { uprightJpeg } from '../native/image-ops';
 import { newShareKey, openKept, sealPart, sharePassCheck, wrapShareKey } from './keys';
 
@@ -21,19 +23,11 @@ const SENDING = 4;
  */
 const SHARE_IMAGE_SIDE = 2400;
 
-/** Runs `work` on every item, `width` at a time; the first failure stops the rest and is thrown. */
-async function eachAtOnce<T>(items: T[], width: number, work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => {
-    while (next < items.length) await work(items[next++]);
-  }));
-}
-
-async function call(method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; ok404?: boolean } = {}): Promise<Response> {
-  const res = await fetch(url, { method, headers: init.headers, body: init.body });
+/** A request to the server; `json` is sent as JSON. A refusal throws, with the server's words, status and code; `ok404` takes "not found" as an answer. */
+async function call(method: string, url: string, init: { headers?: Record<string, string>; body?: BodyInit; json?: unknown; ok404?: boolean } = {}): Promise<Response> {
+  const res = await fetch(url, init.json === undefined ? { method, headers: init.headers, body: init.body } : jsonInit(method, init.json));
   if (res.ok || (init.ok404 && res.status === 404)) return res;
-  const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-  throw Object.assign(new Error(body.error ?? `the server answered ${res.status}`), { status: res.status, code: body.code });
+  throw await responseError(res);
 }
 
 /**
@@ -70,7 +64,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
         await adoptKeptCalls(userId, plain.document, plain.language, [{ ...plain, receipt: c.kept.receipt }], `share:${c.link}`, store).catch(() => 0);
       }
     }
-    if (calls.length > 0) await call('POST', '/api/shared/translations/inbox/ack', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taken: calls.map(c => ({ link: c.link, name: c.name })) }) });
+    if (calls.length > 0) await call('POST', '/api/shared/translations/inbox/ack', { json: { taken: calls.map(c => ({ link: c.link, name: c.name })) } });
   };
 
   return {
@@ -123,7 +117,8 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
       // A link that follows the records is only ever sent again: one the server does not hold was never published from here, whoever wrote it into them (S-105).
       if (unlessUnchanged && !known) return { key, published: false, digest };
       const wanted = [...new Map(result.images.map(i => [names.get(i.pageId)!, i.from])).entries()];
-      const sendImages = () => eachAtOnce(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
+      // The first image that fails stops the rest: the publish has failed, and the images left would be sealed and sent for nothing.
+      const sendImages = () => mapLimit(wanted.filter(([name]) => !known?.has(name)), SENDING, async ([name, from]) => {
         const { jpeg } = await uprightJpeg(from, { maxSide: SHARE_IMAGE_SIDE, maxPixels: 100_000_000 });
         await call('PUT', `${at}/blob/${name}`, { headers: { 'content-type': 'application/octet-stream' }, body: (await sealPart(key, link.id, `blob-${name}`, new Uint8Array(jpeg))) as BodyInit });
       });
@@ -133,7 +128,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
           // reader never has a copy that names an image the server does not have.
           await sendImages();
           await sendRecords();
-          await call('POST', `${at}/blobs/keep`, { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ names: wanted.map(([name]) => name) }) });
+          await call('POST', `${at}/blobs/keep`, { json: { names: wanted.map(([name]) => name) } });
         } else {
           // A new link has no address yet: the server takes images only for a copy it holds.
           await sendRecords();
@@ -146,10 +141,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
     },
 
     async update(link) {
-      await call('PATCH', `/api/shared/${encodeURIComponent(link.id)}`, {
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ expires_at: new Date(link.expiresAt).toISOString(), require_approval: link.requireApproval }),
-      });
+      await call('PATCH', `/api/shared/${encodeURIComponent(link.id)}`, { json: { expires_at: new Date(link.expiresAt).toISOString(), require_approval: link.requireApproval } });
     },
 
     async revoke(linkId) {
@@ -183,7 +175,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
         await store.shareLinks.logAccess(o.bundleId, o.at, null, o.countView, { country: o.country, documentId: o.documentId });
       }
       if (taken.requests.length > 0 || taken.opens.length > 0) {
-        await call('POST', '/api/shared/events/ack', { headers: { 'content-type': 'application/json' }, body: JSON.stringify(taken) });
+        await call('POST', '/api/shared/events/ack', { json: taken });
       }
       await takeKept(userId).catch(() => undefined);
     },
@@ -191,8 +183,7 @@ export function createShareHost(deps: { store: () => Store; mail: () => boolean;
     async answer(_userId, request, decision, shareKey) {
       const approved = decision === 'approve';
       await call('POST', `/api/shared/requests/${encodeURIComponent(request.id)}/decision`, {
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(approved ? { decision: 'approved', wrapped_key: await wrapShareKey(shareKey!, request.visitorKey) } : { decision: 'denied' }),
+        json: approved ? { decision: 'approved', wrapped_key: await wrapShareKey(shareKey!, request.visitorKey) } : { decision: 'denied' },
       });
     },
 

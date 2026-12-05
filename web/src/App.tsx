@@ -38,7 +38,8 @@ import Family from './pages/Family';
 import { pendingInvite } from './invite';
 import { usePageLimit } from './billing';
 import { pendingSeatInvite } from './seat';
-import { markSelf, personLabel, readingOnly, selfQuestion, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
+import { personLabel, readingOnly, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
+import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
@@ -56,8 +57,7 @@ import TopBar from './components/TopBar';
 import SaveStatus from './components/SaveStatus';
 import DemoBanner from './components/DemoBanner';
 import DemoCarryOver from './components/DemoCarryOver';
-import { goneStands } from './core/person-gone';
-import { PERSON_GONE, PROFILE_CHANGED, UnsavedChangesError, device, dismissPersonGone, personGone, type Gone } from './core/client';
+import { PROFILE_CHANGED, UnsavedChangesError, device } from './core/client';
 import PersonMenu from './components/PersonMenu';
 import Doctors from './pages/Doctors';
 import Library from './pages/Library';
@@ -111,32 +111,12 @@ function Layout({ children }: { children: React.ReactNode }) {
   usePageLimit(!demo);
   // Whose records are open, always shown, with the others to switch to and the page where people are added and let in.
   const { people } = useProfiles(!demo);
-  // The account holder's own person: an account made with one person, still named as it was made, is that person, marked once; any other is asked on the people page.
-  useEffect(() => {
-    const q = demo ? 'none' : selfQuestion(people?.profiles ?? null);
-    if (typeof q === 'object') void markSelf({ id: q.mark }).catch(() => undefined);
-  }, [demo, people]);
+  useSelfMark(demo, people);
   // Someone let in waits for this account to compare codes: every page says so until it is done (T-94).
   const waitingGuest = useWaitingGuest(!demo && !!people);
   useDueKeys(!demo && !!people);
-  // Signed in from an invitation's link: the invitation is the first thing shown, not empty records of one's own (T-94).
-  useEffect(() => {
-    if (!demo && people && pendingInvite() && location.pathname === '/') navigate('/profiles#invitations', { replace: true });
-  }, [demo, people, location.pathname, navigate]);
-  // The person whose records were open is not this account's to open any more (paused, ended, or taken over by them, SECURITY.md M-51): another
-  // person is open now, and the page says which of these it was.
-  const [gone, setGone] = useState<Gone | null>(personGone());
-  useEffect(() => {
-    const said = (e: Event) => setGone((e as CustomEvent<Gone>).detail);
-    window.addEventListener(PERSON_GONE, said);
-    return () => window.removeEventListener(PERSON_GONE, said);
-  }, []);
-  // A take-over's strip goes once People has been seen; a pause's or an end's waits for Dismiss.
-  const lastPath = useRef(location.pathname);
-  useEffect(() => {
-    if (gone && !goneStands(gone, lastPath.current, location.pathname)) { dismissPersonGone(); setGone(null); }
-    lastPath.current = location.pathname;
-  }, [gone, location.pathname]);
+  useInvitationFirst(demo, people);
+  const { gone, dismiss: dismissGone } = usePersonGone();
 
   // Signing out drops what is on this device, so it does not go ahead over changes the vault does not have: the person is asked.
   const [losing, setLosing] = useState(false);
@@ -274,7 +254,7 @@ function Layout({ children }: { children: React.ReactNode }) {
             : gone.why === 'ended' ? t('Your access to {name}’s records has ended.', { name: gone.name })
             : gone.name ? t('{name} took over their own records, so they are no longer in this account. Your access is paused until they let you back in.', { name: gone.name })
             : t('These records were taken over by the person they are of, so they are no longer in this account. Your access is paused until they let you back in.')}</span>
-          <button type="button" onClick={() => { dismissPersonGone(); setGone(null); }} className="shrink-0 underline">{t('Dismiss')}</button>
+          <button type="button" onClick={dismissGone} className="shrink-0 underline">{t('Dismiss')}</button>
         </div>
       )}
       {demo && <DemoBanner />}

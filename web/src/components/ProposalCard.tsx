@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Combobox } from './Combobox';
 import { LANGUAGES, languageChoice } from '../i18n';
-import { api, type DetailChange, type DocRef, type DoctorEntry, type LibraryEntry, type Proposal, type TestEntry } from '../api';
+import { api, type DetailChange, type DocRef, type LibraryDoctor, type LibraryEntry, type Proposal, type TestEntry } from '../api';
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -364,7 +364,7 @@ function MergeDoctorsCard({ proposal, state, setState, shell }: { proposal: Extr
   const [groups, setGroups] = useState(() => proposal.groups.map(g => ({ ...g, on: true, skip: new Set<string>(), final: { ...g.final, specialty: g.final.specialty ?? '', clinic: g.final.clinic ?? '', license_code: g.final.license_code ?? '' } })));
   const [error, setError] = useState('');
   const edit = (i: number, key: 'name' | 'specialty' | 'clinic' | 'license_code', value: string) => setGroups(prev => prev.map((g, n) => n === i ? { ...g, final: { ...g.final, [key]: value } } : g));
-  const variant = (d: DoctorEntry) => `${d.name}${d.specialty ? `, ${d.specialty}` : ''}${d.clinic ? `, ${d.clinic}` : ''} · ${d.license_code ?? t('no code')} · ${tn(d.document_count, '{n} document', '{n} documents')}`;
+  const variant = (d: LibraryDoctor) => `${d.name}${d.specialty ? `, ${d.specialty}` : ''}${d.clinic ? `, ${d.clinic}` : ''} · ${d.license_code ?? t('no code')} · ${tn(d.document_count, '{n} document', '{n} documents')}`;
 
   const confirm = async () => {
     setState('working'); setError('');

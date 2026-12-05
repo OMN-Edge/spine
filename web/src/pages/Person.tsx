@@ -13,6 +13,7 @@ import { vaultState } from '../crypto/vault-state';
 import { recentlyTookOver, rememberTookOver } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
+import { OWN_DEFAULT_NAME, realName } from '../own-name';
 
 /**
  * One person's page, opened from the list of people (`/people/:id`): opening their records, who else can open them and letting someone in,
@@ -162,12 +163,12 @@ export default function Person() {
               <h2 className="font-medium text-gray-800">{t('Name and birth date')}</h2>
               <p className="mt-1 text-gray-600">{label}{p.born ? ` · ${p.born}` : ''}</p>
             </div>
-            {!editing && <button type="button" className="text-brand-600 hover:underline" onClick={() => setEditing({ name: p.name === 'Me' ? '' : p.name, born: p.born ?? '' })}>{t('Change')}</button>}
+            {!editing && <button type="button" className="text-brand-600 hover:underline" onClick={() => setEditing({ name: realName(p.name), born: p.born ?? '' })}>{t('Change')}</button>}
           </div>
           {editing && (
             <form onSubmit={e => void saveEdit(e)} className="mt-3 space-y-2">
               <label className="block text-sm text-gray-700">{t('Name')}
-                <input className={inputClass} value={editing.name} maxLength={60} placeholder={p.name === 'Me' ? t('Your name') : undefined} onChange={e => setEditing({ ...editing, name: e.target.value })} />
+                <input className={inputClass} value={editing.name} maxLength={60} placeholder={p.name === OWN_DEFAULT_NAME ? t('Your name') : undefined} onChange={e => setEditing({ ...editing, name: e.target.value })} />
               </label>
               <label className="block text-sm text-gray-700">{p.kind === 'child' ? t('Born (year-month-day)') : t('Born (year-month-day), optional')}
                 <DateInput className={inputClass} value={editing.born} onChange={born => setEditing({ ...editing, born })} placeholder={p.kind === 'child' ? t('Born (year-month-day)') : t('Born (year-month-day), optional')} min="1900-01-01" max={new Date().toISOString().slice(0, 10)} />

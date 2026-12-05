@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { reader, readingShare } from '../client';
 import { newVisitorKeys, sharePassCheck, unwrapShareKey } from './keys';
 import { visitorCode } from 'spine-core/share-code';
+import { jsonInit } from '../../http';
 
-/** Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. */
-/** `limit`: the owner's plan has used up the month's views or bytes of its links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time. */
-/** `gone`: the link has ended (revoked or past its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). */
+/**
+ * Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. `gone`: the link has ended (revoked or past
+ * its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). `limit`: the owner's plan has used up the month's views or bytes of its
+ * links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time.
+ */
 export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'limit' | 'paused';
 
 
@@ -112,7 +115,7 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     if (!shareId) return;
     setError('');
     const keys = await newVisitorKeys();
-    const res = await fetch(`/api/shared/${encodeURIComponent(shareId)}/access-request`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: keys.publicKey, note }) });
+    const res = await fetch(`/api/shared/${encodeURIComponent(shareId)}/access-request`, jsonInit('POST', { key: keys.publicKey, note }));
     if (res.status === 410) { setState('gone'); return; }
     const body = (await res.json().catch(() => ({}))) as { request_id?: string; error?: string };
     if (!res.ok || !body.request_id) { setError(body.error ?? 'Could not send the request'); return; }

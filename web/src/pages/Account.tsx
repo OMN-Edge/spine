@@ -17,7 +17,8 @@ import RecoveryKitSettings from '../components/RecoveryKitSettings';
 import EmailRecovery from '../components/EmailRecovery';
 import AccountLanguage from '../components/AccountLanguage';
 import MailNotes from '../components/MailNotes';
-import { checkPasswordPolicy } from '../crypto/password-policy';
+import { checkPasswordPolicy, PasswordPolicyError } from '../crypto/password-policy';
+import { policyMessage } from '../crypto/password-words';
 import { useI18n } from '../i18n';
 
 export default function Account() {
@@ -35,13 +36,13 @@ export default function Account() {
     setDone(false);
     if (next !== again) return setError(t('The two new passwords do not match'));
     const problem = checkPasswordPolicy(next, { email });
-    if (problem) return setError(problem === 'short' ? t('The password must be at least 12 characters.') : problem === 'long' ? t('The password is too long.') : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.'));
+    if (problem) return setError(t(policyMessage(problem)));
     try {
       await api.auth.changePassword(current, next);
       setDone(true);
       setCurrent(''); setNext(''); setAgain('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not change the password'));
+      setError(err instanceof PasswordPolicyError ? t(policyMessage(err.problem)) : err instanceof Error ? err.message : t('Could not change the password'));
     }
   };
 

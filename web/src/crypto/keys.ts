@@ -1,5 +1,5 @@
-import { fromB64, sodium, sodiumNow, toB64 } from './sodium.js';
-import { open, openNow, randomKey, seal } from './seal.js';
+import { fromB64, sodium, sodiumNow, toB64, type Sodium } from './sodium.js';
+import { open, openWith, randomKey, seal } from './seal.js';
 
 /**
  * The key hierarchy (docs/key-hierarchy.md, docs/crypto-design.md), all of it on the device.
@@ -66,6 +66,21 @@ export async function deriveFromPassword(password: string, salt: string, params:
   return { masterKey, authValue };
 }
 
+/**
+ * A password's side of the keys: a new salt, the master key made from the password with it, and the account key sealed under that master key, which is
+ * wiped whatever happens. Made the same way for a new account, a new password, and a reset with the kit.
+ */
+async function sealUnderPassword(accountKey: Uint8Array, password: string, params: KdfParams): Promise<{ authValue: string; keys: Pick<VaultKeyPayload, 'kdf_salt' | 'kdf_params' | 'wrapped_by_master'> }> {
+  const s = await sodium();
+  const salt = toB64(s, s.randombytes_buf(16));
+  const { masterKey, authValue } = await deriveFromPassword(password, salt, params);
+  try {
+    return { authValue, keys: { kdf_salt: salt, kdf_params: params, wrapped_by_master: toB64(s, await seal(masterKey, accountKey, CTX.byMaster)) } };
+  } finally {
+    s.memzero(masterKey);
+  }
+}
+
 export interface NewAccount {
   /** Sent as the credential. */
   authValue: string;
@@ -77,25 +92,21 @@ export interface NewAccount {
 
 export async function createAccountKeys(password: string, params: KdfParams = DEFAULT_KDF): Promise<NewAccount> {
   const s = await sodium();
-  const salt = toB64(s, s.randombytes_buf(16));
-  const { masterKey, authValue } = await deriveFromPassword(password, salt, params);
   const accountKey = await randomKey();
+  const { authValue, keys: byPassword } = await sealUnderPassword(accountKey, password, params);
   const recoveryKey = s.randombytes_buf(32);
   const pair = s.crypto_box_keypair();
   const keys: VaultKeyPayload = {
-    kdf_salt: salt,
-    kdf_params: params,
-    wrapped_by_master: toB64(s, await seal(masterKey, accountKey, CTX.byMaster)),
+    ...byPassword,
     wrapped_by_recovery: toB64(s, await seal(recoveryKey, accountKey, CTX.byRecovery)),
     public_key: toB64(s, pair.publicKey),
     wrapped_private_key: toB64(s, await seal(accountKey, pair.privateKey, CTX.privateKey)),
     reset_verifier: await resetVerifierOf(accountKey),
   };
-  s.memzero(masterKey);
   return { authValue, keys, recoveryKey, unlocked: { accountKey, publicKey: pair.publicKey, privateKey: pair.privateKey } };
 }
 
-async function unlockWith(key: Uint8Array, context: string, wrapped: string, payload: VaultKeyPayload): Promise<UnlockedKeys> {
+async function unlockWith(key: Uint8Array, context: string, wrapped: string, payload: Pick<VaultKeyPayload, 'wrapped_private_key'>): Promise<UnlockedKeys> {
   const s = await sodium();
   const accountKey = await open(key, fromB64(s, wrapped), context);
   const privateKey = await open(accountKey, fromB64(s, payload.wrapped_private_key), CTX.privateKey);
@@ -109,7 +120,7 @@ export const unlockWithMaster = (masterKey: Uint8Array, payload: VaultKeyPayload
 
 /** Throws `OpenError` for a wrong recovery key. */
 export const unlockWithRecovery = (recoveryKey: Uint8Array, payload: Pick<VaultKeyPayload, 'wrapped_by_recovery' | 'wrapped_private_key' | 'public_key'>) =>
-  unlockWith(recoveryKey, CTX.byRecovery, payload.wrapped_by_recovery, payload as VaultKeyPayload);
+  unlockWith(recoveryKey, CTX.byRecovery, payload.wrapped_by_recovery, payload);
 
 /**
  * A passkey that opens the vault: its PRF output (32 bytes the authenticator derives from a fixed input and never shows anyone else) makes
@@ -145,12 +156,8 @@ export async function unlockWithPasskey(prf: Uint8Array, credentialId: string, w
 
 /** A new master password over the same account key: a new salt, a new master key, the recovery wrapping as it was. */
 export async function rewrapForPassword(unlocked: UnlockedKeys, current: VaultKeyPayload, newPassword: string, params: KdfParams = DEFAULT_KDF): Promise<{ authValue: string; keys: VaultKeyPayload }> {
-  const s = await sodium();
-  const salt = toB64(s, s.randombytes_buf(16));
-  const { masterKey, authValue } = await deriveFromPassword(newPassword, salt, params);
-  const keys: VaultKeyPayload = { ...current, kdf_salt: salt, kdf_params: params, wrapped_by_master: toB64(s, await seal(masterKey, unlocked.accountKey, CTX.byMaster)) };
-  s.memzero(masterKey);
-  return { authValue, keys };
+  const { authValue, keys } = await sealUnderPassword(unlocked.accountKey, newPassword, params);
+  return { authValue, keys: { ...current, ...keys } };
 }
 
 /** A new recovery kit: the account key sealed under a new recovery key, the old kit useless from then on. */
@@ -203,19 +210,14 @@ export async function resetWithRecovery(
   newPassword: string,
   params: KdfParams = DEFAULT_KDF,
 ): Promise<{ authValue: string; keys: VaultKeyPayload; unlocked: UnlockedKeys }> {
-  const s = await sodium();
   const unlocked = await unlockWithRecovery(recoveryKey, stored);
-  const salt = toB64(s, s.randombytes_buf(16));
-  const { masterKey, authValue } = await deriveFromPassword(newPassword, salt, params);
+  const { authValue, keys: byPassword } = await sealUnderPassword(unlocked.accountKey, newPassword, params);
   const keys: VaultKeyPayload = {
-    kdf_salt: salt,
-    kdf_params: params,
-    wrapped_by_master: toB64(s, await seal(masterKey, unlocked.accountKey, CTX.byMaster)),
+    ...byPassword,
     wrapped_by_recovery: stored.wrapped_by_recovery,
     public_key: stored.public_key,
     wrapped_private_key: stored.wrapped_private_key,
   };
-  s.memzero(masterKey);
   return { authValue, keys, unlocked };
 }
 
@@ -269,25 +271,23 @@ export async function sealObject(profileKey: Uint8Array, kind: string, id: strin
   return { body, wrappedKey };
 }
 
-export async function openObject(profileKey: Uint8Array, kind: string, id: string, body: Uint8Array, wrappedKey: string): Promise<Uint8Array> {
-  const s = await sodium();
-  const dataKey = await open(profileKey, fromB64(s, wrappedKey), CTX.dataKey(id));
+/** Opens an object with the library given: one body for `openObject` and `openObjectNow`, which differ only in how they come by it. */
+function openObjectWith(s: Sodium, profileKey: Uint8Array, kind: string, id: string, body: Uint8Array, wrappedKey: string): Uint8Array {
+  const dataKey = openWith(s, profileKey, fromB64(s, wrappedKey), CTX.dataKey(id));
   try {
-    return await open(dataKey, body, objectContext(kind, id));
+    return openWith(s, dataKey, body, objectContext(kind, id));
   } finally {
     s.memzero(dataKey);
   }
 }
 
+export async function openObject(profileKey: Uint8Array, kind: string, id: string, body: Uint8Array, wrappedKey: string): Promise<Uint8Array> {
+  return openObjectWith(await sodium(), profileKey, kind, id, body, wrappedKey);
+}
+
 /** `openObject` for a caller that cannot wait (the core's file system answers a read at once); libsodium must already be loaded. */
 export function openObjectNow(profileKey: Uint8Array, kind: string, id: string, body: Uint8Array, wrappedKey: string): Uint8Array {
-  const s = sodiumNow();
-  const dataKey = openNow(profileKey, fromB64(s, wrappedKey), CTX.dataKey(id));
-  try {
-    return openNow(dataKey, body, objectContext(kind, id));
-  } finally {
-    s.memzero(dataKey);
-  }
+  return openObjectWith(sodiumNow(), profileKey, kind, id, body, wrappedKey);
 }
 
 /** Forget the keys held in memory (signing out). */
@@ -303,6 +303,22 @@ export async function lock(unlocked: UnlockedKeys): Promise<void> {
  */
 export const sealProfileRecord = (profileKey: Uint8Array, profileId: string, plaintext: Uint8Array) => seal(profileKey, plaintext, objectContext('profile', profileId));
 export const openProfileRecord = (profileKey: Uint8Array, profileId: string, body: Uint8Array) => open(profileKey, body, objectContext('profile', profileId));
+
+/** A profile's record opened and read as what it is, an object of fields (what else it holds is kept as it is); anything else is refused, not taken for one. */
+export async function readProfileJson(profileKey: Uint8Array, profileId: string, body: Uint8Array): Promise<Record<string, unknown>> {
+  const record: unknown = JSON.parse(new TextDecoder().decode(await openProfileRecord(profileKey, profileId, body)));
+  if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error('a profile record that is not one');
+  return record as Record<string, unknown>;
+}
+
+/** A profile's record sealed as JSON under its key. */
+export const sealProfileJson = (profileKey: Uint8Array, profileId: string, record: Record<string, unknown>) => sealProfileRecord(profileKey, profileId, new TextEncoder().encode(JSON.stringify(record)));
+
+/** A mark of a profile's key: the same on every device that has it, different once it is replaced, and nothing of the key itself. */
+export async function keyMarkOf(key: Uint8Array): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_generichash(16, s.from_string('spine/v1/profile-key-mark'), key));
+}
 
 /** A random id for an object or a profile: 16 bytes, 22 characters. */
 export async function newId(): Promise<string> {

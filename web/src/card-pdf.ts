@@ -1,6 +1,5 @@
 import { PDFDocument, PrintScaling, degrees } from 'pdf-lib';
-import { A4, PAPER, drawBrand, embedFaces, type PaperFonts } from './pdf-style';
-import { wrap } from './share-sheet';
+import { A4, PAPER, drawBrand, embedFaces, wrap, type PaperFonts } from './pdf-style';
 
 /**
  * The emergency card as a PDF, made on the device: what a browser's own print gives differs by browser (Safari takes no page size, so a print shop's

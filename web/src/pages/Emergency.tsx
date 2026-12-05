@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, type EmergencyView } from '../api';
+import { realName } from '../own-name';
 import { DETAIL_LABELS } from '../detailLabels';
 import { cardText, DETAIL_KINDS, EMPTY_CARD, publicCard, type CardContent, type CardDetail, type CardLanguage } from 'spine-core/emergency';
 import { BLOOD_TYPES, proposalsFrom, type Proposals } from '../emergency-fill';
@@ -144,7 +145,7 @@ export default function Emergency() {
         {/* The name and birth date are the person's, changed in one place: their page under People (T-105). */}
         <div className="flex items-start justify-between gap-3 text-sm">
           <div>
-            <p className="font-medium text-gray-900">{identity.name && identity.name !== 'Me' ? identity.name : t('No name yet')}</p>
+            <p className="font-medium text-gray-900">{realName(identity.name) || t('No name yet')}</p>
             <p className="mt-0.5 text-gray-600">{identity.born ? t('Born {date}', { date: identity.born }) : t('No birth date')}</p>
           </div>
           {person && !person.shared && <Link to={`/people/${person.id}`} className="shrink-0 text-brand-600 hover:underline">{t('Change')}</Link>}
