@@ -9,6 +9,7 @@ import type {
   NewMeasurement,
 } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
+import { readingsOf } from './readings.js';
 import { measurementKey } from '../reading-keys.js';
 import { testName } from '../../test-name.js';
 import { VISIBLE, onShownPage } from './visibility.js';
@@ -39,32 +40,8 @@ export function measurementRepository(db: Database): MeasurementRepository {
   `);
   const removeOne = db.prepare('DELETE FROM measurements WHERE id = ? AND document_id = ? AND user_id = ?');
   const findOne = db.prepare('SELECT canonical, value_text, taken_on FROM measurements WHERE id = ? AND document_id = ? AND user_id = ?');
-  const remember = db.prepare("INSERT OR IGNORE INTO removed_readings (user_id, document_id, kind, key) VALUES (?, ?, 'measurement', ?)");
-  const removed = db.prepare("SELECT key FROM removed_readings WHERE document_id = ? AND user_id = ? AND kind = 'measurement'");
-  const deleteUnedited = db.prepare('DELETE FROM measurements WHERE document_id = ? AND user_id = ? AND owner_edited = 0');
-  const edited = db.prepare('SELECT id FROM measurements WHERE document_id = ? AND user_id = ? AND owner_edited = 1');
   const allAliases = db.prepare('SELECT alias, canonical FROM measurement_aliases WHERE user_id = ? ORDER BY alias');
   const keepAlias = db.prepare('INSERT OR IGNORE INTO measurement_aliases (user_id, alias, canonical) VALUES (?, ?, ?)');
-  const deleteForDocument = db.prepare('DELETE FROM measurements WHERE document_id = ? AND user_id = ?');
-  const reassign = db.prepare(`
-    UPDATE measurements SET document_id = ?
-    WHERE document_id = ? AND user_id = ?
-      AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND user_id = ?)
-  `);
-  const reassignFromPage = db.prepare(`
-    UPDATE measurements SET document_id = ?
-    WHERE document_id = ? AND user_id = ?
-      AND page_id IN (
-        SELECT p.id FROM pages p JOIN documents d ON d.source_file_id = p.source_file_id
-        WHERE d.id = ? AND d.user_id = ? AND p.user_id = ? AND p.page_number >= ?
-      )
-      AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND user_id = ?)
-  `);
-  const reassignPage = db.prepare(`
-    UPDATE measurements SET document_id = ?
-    WHERE page_id = ? AND user_id = ?
-      AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND user_id = ?)
-  `);
   const all = db.prepare(`
     SELECT m.canonical, m.name, m.unit, m.value_text, m.value_num, m.taken_on, m.flag
     FROM measurements m JOIN documents d ON d.id = m.document_id AND d.user_id = m.user_id
@@ -115,7 +92,11 @@ export function measurementRepository(db: Database): MeasurementRepository {
     ORDER BY m.taken_on IS NULL, m.taken_on, m.rowid
   `);
 
+  const readings = readingsOf(db, 'measurements', 'measurement');
+
   return {
+    ...readings.methods,
+
     async listForDocument(userId, documentId) {
       return listForDocument.all(documentId, owner(userId)) as Measurement[];
     },
@@ -146,21 +127,8 @@ export function measurementRepository(db: Database): MeasurementRepository {
       const uid = owner(userId);
       const row = findOne.get(id, documentId, uid) as { canonical: string; value_text: string; taken_on: string | null } | undefined;
       if (!row || removeOne.run(id, documentId, uid).changes !== 1) return false;
-      remember.run(uid, documentId, measurementKey(row.canonical, row.value_text, row.taken_on));
+      readings.remember(uid, documentId, measurementKey(row.canonical, row.value_text, row.taken_on));
       return true;
-    },
-
-    async deleteUnedited(userId, documentId) {
-      deleteUnedited.run(documentId, owner(userId));
-    },
-
-    async editedIds(userId, documentId) {
-      return new Set((edited.all(documentId, owner(userId)) as Array<{ id: string }>).map(r => r.id));
-    },
-
-    async rememberRemoved(userId, documentId, keys) {
-      const uid = owner(userId);
-      for (const key of keys) remember.run(uid, documentId, key);
     },
 
     async aliases(userId) {
@@ -169,29 +137,6 @@ export function measurementRepository(db: Database): MeasurementRepository {
 
     async addAlias(userId, alias, canonical) {
       keepAlias.run(owner(userId), alias, canonical);
-    },
-
-    async removedKeys(userId, documentId) {
-      return new Set((removed.all(documentId, owner(userId)) as Array<{ key: string }>).map(r => r.key));
-    },
-
-    async deleteForDocument(userId, documentId) {
-      deleteForDocument.run(documentId, owner(userId));
-    },
-
-    async reassignDocument(userId, fromDocumentId, toDocumentId) {
-      const uid = owner(userId);
-      reassign.run(toDocumentId, fromDocumentId, uid, toDocumentId, uid);
-    },
-
-    async reassignPage(userId, pageId, toDocumentId) {
-      const uid = owner(userId);
-      reassignPage.run(toDocumentId, pageId, uid, toDocumentId, uid);
-    },
-
-    async reassignFromPage(userId, fromDocumentId, toDocumentId, fromPageNumber) {
-      const uid = owner(userId);
-      reassignFromPage.run(toDocumentId, fromDocumentId, uid, fromDocumentId, uid, uid, fromPageNumber, toDocumentId, uid);
     },
 
     async resolveCanonical(userId, canonical) {
