@@ -5,6 +5,7 @@ import { api } from '../api';
 import { useOnDataChanged } from '../dataChanged';
 import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
+import { UserBubble } from './chat-frame';
 
 // A question is a link, an action a 4px rectangle (docs/design.md): no pill here, which is what a state or a filter looks like.
 const question = 'block text-left text-sm text-brand-700 hover:underline disabled:opacity-50';
@@ -116,7 +117,7 @@ export function HelpMessage({ topic, role }: { topic: string; role: 'user' | 'as
   if (role === 'user') {
     return (
       <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{t(found.question)}</p>
+        <UserBubble>{t(found.question)}</UserBubble>
       </div>
     );
   }

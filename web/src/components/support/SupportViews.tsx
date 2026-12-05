@@ -7,6 +7,7 @@ import ReceiptSpine from '../ReceiptSpine';
 import VertebraMark from '../VertebraMark';
 import { SupportKeyChanged, type OpenedSupportRequest, type SupportContext } from './useSupport';
 import { readingOnly, useProfiles } from '../../profiles';
+import { UserBubble } from '../chat-frame';
 
 /**
  * The person's side of a conversation with support, in the chat panel (DESIGN-10 section 4): the form that writes to a person, a request's conversation
@@ -100,7 +101,7 @@ export function SupportThread({ r, code, hours, onReply, children }: { r: Opened
       <div data-chat-scroll className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 text-sm">
         {!r.key && <p className="text-gray-600">{t('This conversation was sealed with a key this account no longer has. Support can still read it.')}</p>}
         {r.messages.filter(m => m.kind === 'text').map(m => m.author === 'person' ? (
-          <div key={m.seq} className="flex justify-end"><p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-gray-900">{m.text ?? '…'}</p></div>
+          <div key={m.seq} className="flex justify-end"><UserBubble>{m.text ?? '…'}</UserBubble></div>
         ) : (
           <div key={m.seq}>
             <div className="rounded-lg border border-gray-200 bg-white px-3.5 py-3">

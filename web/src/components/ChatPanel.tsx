@@ -16,7 +16,7 @@ import { useGuide } from '../guide';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
 import { bubbleHidden, STEPPED_ASIDE } from './chat-bubble';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, useGrowingBox, useSteppedAside } from './chat-frame';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
@@ -310,7 +310,7 @@ export default function ChatPanel() {
             <div key={i}><UploadNoticeMessage notice={turn.notice} busy={busy} onAsk={q => void chat.send(q)} onLeave={() => chat.setOpen(false)} /></div>
           ) : turn.role === 'user' ? (
             <div key={i} ref={i === lastAsked ? lastQuestion : undefined} className="flex justify-end scroll-mt-2">
-              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{turn.content}</p>
+              <UserBubble>{turn.content}</UserBubble>
             </div>
           ) : (
             <div key={i} className="text-sm">

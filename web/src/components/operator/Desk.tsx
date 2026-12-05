@@ -6,6 +6,7 @@ import { useFormat } from '../../format';
 import { keyCode, keyText, makeSupportKey, openContext, openForAnswerer, openMessage, requestKeyForSupport, sealMessage, type SupportKeyPair } from '../../crypto/support';
 import { helpNames } from 'spine-core/help';
 import Markdown from '../Markdown';
+import { askBox, askText, SendButton, sendsOn, Thinking, UserBubble } from '../chat-frame';
 import { appFetch, reader, readingShare } from '../../core/client';
 import { sharePassCheck } from '../../core/share/keys';
 import VertebraMark from '../VertebraMark';
@@ -429,7 +430,7 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
               <div className="rounded-xl border border-gray-200 bg-gray-50/60 px-3.5 py-2 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
                 <textarea value={reply} onChange={e => setReply(e.target.value)} rows={4} maxLength={4000} aria-label={t('Write a reply')} placeholder={draft === 'drafting' ? t('The assistant is writing a reply…') : t('Write a reply…')} className="block max-h-60 min-h-[5rem] w-full resize-y bg-transparent text-sm leading-relaxed text-gray-900 placeholder:text-gray-500 focus:outline-none" />
               </div>
-              {draft === 'drafting' && <p className="mt-1.5 flex items-center gap-2 px-1 text-xs text-gray-500"><span className="flex gap-1" aria-hidden="true">{[0, 1, 2].map(d => <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-gray-300" style={{ animationDelay: `${d * 200}ms` }} />)}</span>{t('The assistant is writing a reply…')}</p>}
+              {draft === 'drafting' && <p className="mt-1.5 flex items-center gap-2 px-1 text-xs text-gray-500"><Thinking />{t('The assistant is writing a reply…')}</p>}
               {draft === 'drafted' && <p className="mt-1.5 px-1 text-xs text-gray-600">{t('Written by the assistant from the help texts. Read it before you send.')}</p>}
               {draft === 'none' && <p className="mt-1.5 px-1 text-xs text-gray-600">{t('No draft: the assistant did not answer.')}</p>}
               {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
@@ -534,8 +535,7 @@ function DeskAssistant({ ask, onDraft, records }: { ask: (question: string) => P
   // As the chat panel does: a question waiting shows its end; an answer that came is read from its question.
   const lastQ = useRef<HTMLDivElement>(null);
   useEffect(() => { if (busy) end.current?.scrollIntoView({ block: 'end' }); else lastQ.current?.scrollIntoView({ block: 'start' }); }, [said, busy]);
-  const go = async (e: FormEvent) => {
-    e.preventDefault();
+  const go = async () => {
     const question = q.trim();
     if (!question) return;
     setBusy(true); setQ('');
@@ -556,21 +556,19 @@ function DeskAssistant({ ask, onDraft, records }: { ask: (question: string) => P
         {said.length === 0 && !busy && <p className="text-sm text-gray-500">{records ? t('For example: what do the March results say? Or: make the reply shorter.') : t('For example: was this account charged twice this month? Or: make the reply shorter.')}</p>}
         {said.map((x, i) => (
           <div key={i} ref={i === said.length - 1 ? lastQ : undefined} className="scroll-mt-2 space-y-2">
-            <div className="flex justify-end"><p className="max-w-[85%] whitespace-pre-wrap rounded-xl rounded-br-md bg-brand-50 px-3 py-1.5 text-gray-900">{x.q}</p></div>
+            <div className="flex justify-end"><UserBubble>{x.q}</UserBubble></div>
             <div className="leading-relaxed text-gray-800">{x.read && <p className="mb-1 text-xs text-gray-500">{t('From their records')}</p>}<Markdown text={x.a} cite={() => null} /></div>
           </div>
         ))}
-        {busy && <p className="flex items-center gap-2 text-gray-500"><span className="flex gap-1" aria-hidden="true">{[0, 1, 2].map(d => <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-gray-300" style={{ animationDelay: `${d * 200}ms` }} />)}</span>{t('Thinking…')}</p>}
+        {busy && <p className="flex items-center gap-2 text-gray-500"><Thinking />{t('Thinking…')}</p>}
         <div ref={end} />
       </div>
-      <form onSubmit={e => void go(e)} className="px-3 pb-3 pt-1">
-        <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
+      {/* The chat's own box: Enter sends from a keyboard, and on a touch screen, which has no Shift, it is a new line and the arrow sends. */}
+      <form onSubmit={e => { e.preventDefault(); void go(); }} className="px-3 pb-3 pt-1">
+        <div className={askBox}>
           <textarea value={q} onChange={e => setQ(e.target.value)} rows={1} maxLength={1000} aria-label={t('Ask about this account, or for another reply…')} placeholder={t('Ask about this account, or for another reply…')}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(e as unknown as FormEvent); } }}
-            className="max-h-32 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none" />
-          <button type="submit" disabled={busy || !q.trim()} title={t('Ask')} aria-label={t('Ask')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-500">
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
-          </button>
+            onKeyDown={e => { if (sendsOn(e)) { e.preventDefault(); void go(); } }} className={askText} />
+          <SendButton busy={false} disabled={busy || !q.trim()} onStop={() => undefined} />
         </div>
       </form>
     </div>
