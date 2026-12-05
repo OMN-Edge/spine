@@ -102,7 +102,12 @@ async function loadGrants(received: Awaited<ReturnType<VaultSession['delegations
 }
 async function start(opening: Uint8Array | PasskeyUnlock, keys?: KeysResponse, preferred?: string): Promise<void> {
   trace('opening the vault');
-  session = opening instanceof Uint8Array ? await VaultSession.open(opening, undefined, keys) : await VaultSession.openWithPasskey(opening);
+  // What opened the account's keys is not needed once they are open: zeroed here, whether they opened or not.
+  try {
+    session = opening instanceof Uint8Array ? await VaultSession.open(opening, undefined, keys) : await VaultSession.openWithPasskey(opening);
+  } finally {
+    (opening instanceof Uint8Array ? opening : opening.prf).fill(0);
+  }
   trace('loading profiles');
   // Each of these is a round trip to the server, so what does not depend on another is asked together: the model settings, the listing,
   // and, as soon as the listing names the profile, its index; the keys to open them are ready by the time they arrive.
@@ -258,6 +263,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
     } else if (m.type === 'derive') {
       const { masterKey, authValue } = await deriveFromPassword(m.password, m.salt, m.params);
       const body = masterKey.buffer.slice(masterKey.byteOffset, masterKey.byteOffset + masterKey.byteLength) as ArrayBuffer;
+      masterKey.fill(0); // the copy in `body` goes to the page; this one is not kept
       post({ id: m.id, ok: true, headers: { authValue }, body }, [body]);
     } else if (m.type === 'startWithPasskey') {
       await start(m.passkey, undefined, m.profileId);

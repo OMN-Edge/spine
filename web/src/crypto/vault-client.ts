@@ -8,7 +8,7 @@ import { sawKey } from './freshness.js';
 import { jsonInit, responseError } from '../http.js';
 import type { DelegationRole, DelegationState as CoreDelegationState } from 'spine-core/store/types';
 import {
-  createAccountKeys, listsAccess, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, openProfileRecord, sealObject, sealProfileRecord,
+  createAccountKeys, listsAccess, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, readProfileJson, sealObject, sealProfileJson,
   unlockWithMaster, unlockWithPasskey, type KdfParams, type UnlockedKeys, type VaultKeyPayload,
 } from './keys.js';
 import { fromInviteCode, helloFor, inviteKeyFromBlob, makeInvite, openAccess, openGrantKey, openInvite, openInviteNote, openPin, readHello, sealAccess, sealGrantKey, sealPin, type Access, type InviteNote } from './delegation.js';
@@ -37,8 +37,8 @@ export interface ObjectMeta {
  */
 export interface ProfileSummary { id: string; name: string; kind?: 'child'; born?: string; self?: true }
 
-function readRecord(plain: Uint8Array): Omit<ProfileSummary, 'id'> {
-  const r = JSON.parse(new TextDecoder().decode(plain)) as { name?: unknown; kind?: unknown; born?: unknown; self?: unknown };
+/** Who a profile's record says it is, from the record as `readProfileJson` gives it: only fields of the right kind are taken. */
+function summaryOf(r: Record<string, unknown>): Omit<ProfileSummary, 'id'> {
   return { name: typeof r.name === 'string' ? r.name : '', ...(r.kind === 'child' ? { kind: 'child' as const } : {}), ...(typeof r.born === 'string' ? { born: r.born } : {}), ...(r.self === true ? { self: true as const } : {}) };
 }
 
@@ -161,6 +161,13 @@ export type Derive = (password: string, salt: string, params: KdfParams) => Prom
 
 export interface PasskeyUnlock { prf: Uint8Array; credentialId: string; wrapped: string }
 
+/** `work` again from the start while another of the account's devices writes first (`ConflictError`), `tries` times in all. */
+async function onConflict<T>(work: () => Promise<T>, tries = 4): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try { return await work(); } catch (err) { if (!(err instanceof ConflictError) || attempt >= tries) throw err; }
+  }
+}
+
 /** Written once and never changed, so a copy kept on the device cannot be stale: everything but the index (`library`) and the profile. */
 const WRITTEN_ONCE = (kind: ObjectKind) => kind !== 'library' && kind !== 'profile';
 
@@ -207,9 +214,7 @@ export class VaultSession {
 
   /** The same step with a passkey's PRF output (`passkey-prf.ts`) in place of the master key. */
   static async openWithPasskey(unlock: PasskeyUnlock, f: Fetch = defaultFetch): Promise<VaultSession> {
-    const res = await f('/api/vault/keys');
-    if (!res.ok) return fail(res);
-    const payload = (await res.json()) as VaultKeyPayload & { seq: number };
+    const payload = await fetchKeys(f);
     const unlocked = await unlockWithPasskey(unlock.prf, unlock.credentialId, unlock.wrapped, payload);
     return new VaultSession(unlocked, payload, f);
   }
@@ -229,7 +234,7 @@ export class VaultSession {
   /** A profile's record, read with the key held for it (for a person let in: the owner's record of who it is). */
   async profileRecord(profileId: string): Promise<Omit<ProfileSummary, 'id'>> {
     const got = await this.fetchObject(profileId);
-    return readRecord(await openProfileRecord(this.keyOf(profileId), profileId, got.body));
+    return summaryOf(await readProfileJson(this.keyOf(profileId), profileId, got.body));
   }
 
   /**
@@ -240,9 +245,9 @@ export class VaultSession {
   async updateProfile(profileId: string, change: { name?: string; born?: string; self?: true }): Promise<void> {
     const got = await this.fetchObject(profileId);
     const key = this.sealingKeyOf(profileId);
-    const current = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as Record<string, unknown>;
+    const current = await readProfileJson(key, profileId, got.body);
     const next = { ...current, ...(change.name !== undefined ? { name: change.name } : {}), ...(change.born !== undefined ? { born: change.born } : {}), ...(change.self ? { self: true } : {}) };
-    await this.send(profileId, 'profile', profileId, await sealProfileRecord(key, profileId, new TextEncoder().encode(JSON.stringify(next))), got.wrappedKey, got.seq);
+    await this.send(profileId, 'profile', profileId, await sealProfileJson(key, profileId, next), got.wrappedKey, got.seq);
   }
 
   /** Right after sign-up, when the keys are already in memory. */
@@ -282,7 +287,7 @@ export class VaultSession {
       const got = await this.fetchObject(meta.id);
       const profileKey = await openProfileKey(this.unlocked, meta.id, got.wrappedKey);
       await this.takeKey(meta.id, profileKey, got.wrappedKey);
-      return { id: meta.id, ...readRecord(await openProfileRecord(profileKey, meta.id, got.body)) };
+      return { id: meta.id, ...summaryOf(await readProfileJson(profileKey, meta.id, got.body)) };
     }));
   }
 
@@ -299,7 +304,7 @@ export class VaultSession {
   async createProfile(name: string, extra: { kind?: 'child'; born?: string; self?: true } = {}): Promise<string> {
     const id = await newId();
     const { profileKey, wrapped } = await newProfileKey(this.unlocked, id);
-    const body = await sealProfileRecord(profileKey, id, new TextEncoder().encode(JSON.stringify({ name, ...extra })));
+    const body = await sealProfileJson(profileKey, id, { name, ...extra });
     await this.send(id, 'profile', id, body, wrapped, 0);
     this.profileKeys.set(id, profileKey);
     this.sealedKeys.set(id, wrapped);
@@ -568,7 +573,7 @@ export class VaultSession {
   /** Who is let in to a person, from their record; for a key made before the record said, also those whose confirmed keys the server holds sealed: a page from before lets someone in without writing it down. */
   private async accessOf(profileId: string, got: { body: Uint8Array; wrappedKey: string }, owned: Delegations['owned']): Promise<Access & { unsealed?: boolean }> {
     const key = this.keyOf(profileId);
-    const record = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as { access?: unknown };
+    const record = await readProfileJson(key, profileId, got.body);
     const held = await openAccess(this.unlocked.accountKey, profileId, await markOf(key), record.access);
     if (await listsAccess(this.unlocked, profileId, got.wrappedKey)) return held ?? { keys: {} };
     const s = await sodium();
@@ -581,21 +586,18 @@ export class VaultSession {
     return { ...held, keys, ...(unsealed ? { unsealed } : {}) };
   }
 
-  private async changeAccess(profileId: string, change: (access: Access) => Access): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        const got = await this.fetchObject(profileId);
-        // The record may be under a key replaced by another of the account's devices since.
-        await this.takeKey(profileId, await openProfileKey(this.unlocked, profileId, got.wrappedKey), got.wrappedKey);
-        const key = this.sealingKeyOf(profileId);
-        const record = JSON.parse(new TextDecoder().decode(await openProfileRecord(key, profileId, got.body))) as Record<string, unknown>;
-        const { unsealed: _first, ...held } = await this.accessOf(profileId, got, (await this.delegations()).owned);
-        const access = change(held);
-        const next = { ...record, access: await sealAccess(this.unlocked.accountKey, profileId, await markOf(key), access) };
-        await this.send(profileId, 'profile', profileId, await sealProfileRecord(key, profileId, new TextEncoder().encode(JSON.stringify(next))), got.wrappedKey, got.seq);
-        return;
-      } catch (err) { if (!(err instanceof ConflictError) || attempt >= 4) throw err; }
-    }
+  private changeAccess(profileId: string, change: (access: Access) => Access): Promise<void> {
+    return onConflict(async () => {
+      const got = await this.fetchObject(profileId);
+      // The record may be under a key replaced by another of the account's devices since.
+      await this.takeKey(profileId, await openProfileKey(this.unlocked, profileId, got.wrappedKey), got.wrappedKey);
+      const key = this.sealingKeyOf(profileId);
+      const record = await readProfileJson(key, profileId, got.body);
+      const { unsealed: _first, ...held } = await this.accessOf(profileId, got, (await this.delegations()).owned);
+      const access = change(held);
+      const next = { ...record, access: await sealAccess(this.unlocked.accountKey, profileId, await markOf(key), access) };
+      await this.send(profileId, 'profile', profileId, await sealProfileJson(key, profileId, next), got.wrappedKey, got.seq);
+    });
   }
 
   /**
@@ -603,10 +605,8 @@ export class VaultSession {
    * of. A new profile key is made under this account's key, every data key and the profile record are sealed under it, and it is sealed to
    * everyone else who had the profile, whose access then waits, paused, for the new owner's choice. One step at the server.
    */
-  async promote(entry: { grant: Delegations['received'][number]; profileKey: Uint8Array }): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try { return await this.promoteOnce(entry); } catch (err) { if (!(err instanceof ConflictError) || attempt >= 4) throw err; }
-    }
+  promote(entry: { grant: Delegations['received'][number]; profileKey: Uint8Array }): Promise<void> {
+    return onConflict(() => this.promoteOnce(entry));
   }
 
   private async promoteOnce({ grant, profileKey }: { grant: Delegations['received'][number]; profileKey: Uint8Array }): Promise<void> {
@@ -614,7 +614,7 @@ export class VaultSession {
     const view = VaultSession.delegated(this, grant.id, profileId, profileKey);
     const mine = (await view.list(0)).objects.filter(o => o.profile_id === profileId && !o.deleted);
     // The record is theirs now: no longer a child in someone's care, so it says so no more (the birth date stays).
-    const { kind: _child, access: _theirs, ...own } = JSON.parse(new TextDecoder().decode(await openProfileRecord(profileKey, profileId, (await view.fetchObject(profileId)).body))) as Record<string, unknown>;
+    const { kind: _child, access: _theirs, ...own } = await readProfileJson(profileKey, profileId, (await view.fetchObject(profileId)).body);
     const next = await newProfileKey(this.unlocked, profileId);
     const objects = await rewrapAll(profileKey, next.profileKey, mine);
     // The owner it came from is paused, holding the new key until let back in. The key it is sealed to is the one the code gave this account, not
@@ -624,7 +624,7 @@ export class VaultSession {
     const formerWrappedKey = await sealGrantKey(this.unlocked, ownerKey, next.profileKey);
     const formerGrant = crypto.randomUUID();
     const access = await sealAccess(this.unlocked.accountKey, profileId, await markOf(next.profileKey), { keys: { [formerGrant]: toB64(await sodium(), ownerKey) } });
-    const body = await sealProfileRecord(next.profileKey, profileId, new TextEncoder().encode(JSON.stringify({ ...own, access })));
+    const body = await sealProfileJson(next.profileKey, profileId, { ...own, access });
     // Everyone else who looked after the person ends here: this account never met them and has no way to know their keys, so a key sealed to what
     // the server lists for them would be the server's to take. The new owner invites them again, and that carries each side's key through a code.
     const grants: Array<{ id: string; wrapped_key: string | null }> = grant.others.map(other => ({ id: other.id, wrapped_key: null }));
@@ -661,12 +661,10 @@ export class VaultSession {
    * the new key sealed to each person still let in; sent as one step. Content someone already read cannot be recalled, but what they hold
    * opens nothing stored from now on. The account's other sign-ins end at the server, so no device goes on writing under the old key.
    */
-  async rotateProfile(profileId: string, without?: string): Promise<void> {
+  rotateProfile(profileId: string, without?: string): Promise<void> {
     // The account's own devices may write while this runs; a write that lands between the listing and the step makes the server answer that
     // the vault changed, and the whole step is done again with the new listing.
-    for (let attempt = 1; ; attempt++) {
-      try { return await this.rotateOnce(profileId, without); } catch (err) { if (!(err instanceof ConflictError) || attempt >= 4) throw err; }
-    }
+    return onConflict(() => this.rotateOnce(profileId, without));
   }
 
   private async rotateOnce(profileId: string, without?: string): Promise<void> {
@@ -675,7 +673,7 @@ export class VaultSession {
     // The key as it is now: another of the account's devices may have replaced it since this one took it.
     await this.takeKey(profileId, await openProfileKey(this.unlocked, profileId, got.wrappedKey), got.wrappedKey);
     const old = this.sealingKeyOf(profileId);
-    const record = JSON.parse(new TextDecoder().decode(await openProfileRecord(old, profileId, got.body))) as Record<string, unknown>;
+    const record = await readProfileJson(old, profileId, got.body);
     const next = await newProfileKey(this.unlocked, profileId);
     const objects = await rewrapAll(old, next.profileKey, mine);
     const s = await sodium();
@@ -694,7 +692,7 @@ export class VaultSession {
       grants.push({ id: g.id, wrapped_key: await sealGrantKey(this.unlocked, fromB64(s, key), next.profileKey) });
     }
     const access = await sealAccess(this.unlocked.accountKey, profileId, await markOf(next.profileKey), { keys: staying });
-    const body = await sealProfileRecord(next.profileKey, profileId, new TextEncoder().encode(JSON.stringify({ ...record, access })));
+    const body = await sealProfileJson(next.profileKey, profileId, { ...record, access });
     await this.json(`/api/vault/profiles/${encodeURIComponent(profileId)}/rotate`, 'POST', { profile_wrapped: next.wrapped, profile_body: toB64(s, body), objects, grants });
     s.memzero(old);
     await this.takeKey(profileId, next.profileKey, next.wrapped);

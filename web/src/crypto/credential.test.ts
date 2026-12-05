@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createAccountKeys, newRecoveryKit, unlockWithRecovery, type KdfParams, type NewAccount } from './keys';
+import { createAccountKeys, deriveFromPassword, newRecoveryKit, unlockWithRecovery, type KdfParams, type NewAccount } from './keys';
 
 vi.mock('../core/client', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -117,5 +117,58 @@ describe('changing the password', () => {
     sent.length = 0;
     await expect(api.auth.changePassword(PASSWORD, 'short')).rejects.toMatchObject({ name: 'PasswordPolicyError', problem: 'short' });
     expect(bodyOf('/api/vault/keys/rewrap')).toBeUndefined();
+  });
+});
+
+describe('the master key this page holds', () => {
+  it('is wiped once the records opened with it, and what was left of it is wiped when they are locked', async () => {
+    const { vaultState } = await page();
+    const left = new Uint8Array(32).fill(7);
+    vaultState.stashMaster(left);
+    await vaultState.lock();
+    expect(left.every(b => b === 0)).toBe(true);
+
+    const { vaultState: again } = await page();
+    const { masterKey } = await deriveFromPassword(PASSWORD, account.keys.kdf_salt, FAST);
+    again.stashMaster(masterKey);
+    expect(await again.openStashed()).toBe('open');
+    expect(masterKey.every(b => b === 0)).toBe(true);
+  });
+});
+
+describe('zeroing a copy of the master key on the page', () => {
+  it('zeroes one it holds, and leaves alone one handed to the worker, whose buffer is detached here', async () => {
+    const { wipe } = await import('./vault-state');
+    const held = new Uint8Array([1, 2, 3]);
+    wipe(held);
+    expect([...held]).toEqual([0, 0, 0]);
+    const sent = new Uint8Array([4, 5, 6]);
+    structuredClone(sent.buffer, { transfer: [sent.buffer] }); // what posting it to the worker with a transfer list does
+    // Writing to a detached buffer throws; it did, and after a reload the records did not open.
+    expect(() => wipe(sent)).not.toThrow();
+    expect(() => wipe(null)).not.toThrow();
+  });
+});
+
+describe('Try again after the records could not be opened', () => {
+  it('opens them with the key the sign-in left, though the page zeroed its own copy meanwhile', async () => {
+    const { vaultState } = await page();
+    const { device } = await import('../core/client');
+    const key = new Uint8Array(32).fill(7);
+    const given: number[][] = [];
+    const open = vi.spyOn(device, 'isOpen').mockReturnValue(false);
+    const unlock = vi.spyOn(device, 'unlock').mockImplementation(async (master: Uint8Array) => {
+      given.push([...master]);
+      // While the core tries, the page's own copy of the vault opens and lets go of the key it was left, as `openStashed` does: zeroed, then dropped.
+      if (given.length === 1) { key.fill(0); vaultState.stashMaster(null); }
+      if (given.length === 1) throw Object.assign(new Error('down'), { status: 503 });
+    });
+    try {
+      vaultState.stashMaster(key);
+      await expect(vaultState.startDevice()).rejects.toThrow('down');
+      expect(vaultState.openFailure()).not.toBeNull();
+      await vaultState.startDevice(); // Try again
+      expect(given[1]).toEqual(Array(32).fill(7));
+    } finally { unlock.mockRestore(); open.mockRestore(); }
   });
 });

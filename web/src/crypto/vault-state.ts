@@ -32,6 +32,13 @@ let retryMaster: Uint8Array | null = null;
  */
 let prefetched: { email: string; kdf: Promise<Awaited<ReturnType<typeof fetchKdf>> | null>; keys: Promise<KeysResponse | null> } | null = null;
 
+/**
+ * Zeroes a copy of a key this page holds once it is not needed. One handed to the worker was moved there and its buffer is detached here: there is
+ * nothing to zero, and writing to it throws (it did, and the records did not open after a reload), so it is left alone. It needs nothing loaded, since
+ * the page may never have loaded the library (the worker derives the key).
+ */
+export const wipe = (key: Uint8Array | null): void => { if (key && key.buffer.byteLength > 0) key.fill(0); };
+
 /** The master key for a password, made in the core's worker where there is one (so the screen keeps moving), else here. */
 export async function deriveKey(password: string, salt: string, params: KdfParams): Promise<{ masterKey: Uint8Array; authValue: string }> {
   try {
@@ -62,19 +69,26 @@ export const vaultState = {
    */
   async startDevice(): Promise<'open' | 'locked'> {
     if (device.isOpen()) return 'open';
-    const master = pendingMaster ?? retryMaster;
-    if (!master) return 'locked';
+    const held = pendingMaster ?? retryMaster;
+    if (!held) return 'locked';
+    // A copy of its own, taken now: `openStashed` zeroes `pendingMaster` once the page's copy of the vault is open, which can be while this waits,
+    // and Try again was then given a key of zeros (the app check: "Try again opens the records once the server answers").
+    const master = held.slice();
     try {
       await device.unlock(master.slice(), undefined, rememberedProfile(email));
     } catch (err) {
       // A key that does not open asks for the password again; anything else is not the password's doing, and the screen says so.
       const found = classifyOpenFailure(err, coreStep());
       failure = found.kind === 'key' ? null : found;
-      retryMaster = failure ? master.slice() : null;
+      if (retryMaster !== master) wipe(retryMaster);
+      retryMaster = failure ? master : null;
+      if (!failure) wipe(master);
       console.error('could not open the records', err);
       throw err;
     }
     failure = null;
+    wipe(master);
+    wipe(retryMaster);
     retryMaster = null;
     return 'open';
   },
@@ -87,6 +101,7 @@ export const vaultState = {
     if (!pendingMaster) return 'locked';
     try {
       session = await VaultSession.open(pendingMaster);
+      wipe(pendingMaster);
       pendingMaster = null;
       return 'open';
     } catch (err) {
@@ -120,32 +135,41 @@ export const vaultState = {
     const t1 = performance.now();
     const { masterKey, authValue } = await deriveKey(password, kdf.salt, kdf.params);
     const t2 = performance.now();
-    // Always opened from the key just made: that is what proves the password, even when a session is already held.
+    // Always opened from the key just made: that is what proves the password, even when a session is already held. Both copies are wiped at the end,
+    // the one handed to the worker being empty here by then.
     const forDevice = masterKey.slice();
-    let keys = (await ahead?.keys) ?? (await fetchKeys());
-    let opened: VaultSession;
+    let t3: number;
     try {
-      opened = await VaultSession.open(masterKey.slice(), undefined, keys);
-    } catch (err) {
-      if (!(err instanceof OpenError) || !ahead) throw err;
-      // The keys fetched ahead were changed since (a password changed on another device): the fresh ones decide.
-      keys = await fetchKeys();
-      opened = await VaultSession.open(masterKey, undefined, keys);
+      let keys = (await ahead?.keys) ?? (await fetchKeys());
+      let opened: VaultSession;
+      try {
+        opened = await VaultSession.open(masterKey, undefined, keys);
+      } catch (err) {
+        if (!(err instanceof OpenError) || !ahead) throw err;
+        // The keys fetched ahead were changed since (a password changed on another device): the fresh ones decide.
+        keys = await fetchKeys();
+        opened = await VaultSession.open(masterKey, undefined, keys);
+      }
+      t3 = performance.now();
+      await session?.close();
+      session = opened;
+      proven = authValue;
+      rememberKdf(email, kdf);
+      if (!device.isOpen()) await device.unlock(forDevice, keys, rememberedProfile(email));
+    } finally {
+      wipe(masterKey);
+      wipe(forDevice);
     }
-    const t3 = performance.now();
-    await session?.close();
-    session = opened;
-    proven = authValue;
-    rememberKdf(email, kdf);
-    if (!device.isOpen()) await device.unlock(forDevice, keys, rememberedProfile(email));
     // Where the time went, for whoever is finding out why opening is slow: milliseconds, never a key or a record.
     console.debug('[unlock]', { prefetched: !!ahead, kdfMs: Math.round(t1 - t0), deriveMs: Math.round(t2 - t1), keysMs: Math.round(t3 - t2), openMs: Math.round(performance.now() - t3), totalMs: Math.round(performance.now() - t0) });
-    return session;
+    return session!;
   },
 
   /** Opens it with a passkey's PRF output (a sign-in with a passkey that opens the vault). Throws `OpenError` if the sealed key does not open. */
   async unlockWithPasskey(unlock: PasskeyUnlock): Promise<VaultSession> {
-    const opened = await VaultSession.openWithPasskey({ ...unlock, prf: unlock.prf.slice() });
+    const prf = unlock.prf.slice();
+    let opened: VaultSession;
+    try { opened = await VaultSession.openWithPasskey({ ...unlock, prf }); } finally { wipe(prf); }
     await session?.close();
     session = opened;
     rememberVault(email);
@@ -167,7 +191,9 @@ export const vaultState = {
     forgetDeviceObjectUrls();
     await session?.close();
     session = null;
+    wipe(pendingMaster);
     pendingMaster = null;
+    wipe(retryMaster);
     retryMaster = null;
     failure = null;
     typed = null;
@@ -199,7 +225,7 @@ export async function credentialFor(password: string): Promise<string> {
 async function provenBy(password: string, keys: VaultKeyPayload): Promise<string | null> {
   checkKdfAnswer('', { vault: true, salt: keys.kdf_salt, params: keys.kdf_params });
   const { masterKey, authValue } = await deriveKey(password, keys.kdf_salt, keys.kdf_params);
-  try { await unlockWithMaster(masterKey, keys); return authValue; } catch (err) { if (err instanceof OpenError) return null; throw err; }
+  try { await unlockWithMaster(masterKey, keys); return authValue; } catch (err) { if (err instanceof OpenError) return null; throw err; } finally { wipe(masterKey); }
 }
 
 export { OpenError };

@@ -3,7 +3,7 @@ import { sodium, toB64 } from './sodium.js';
 import { OpenError, open, seal } from './seal.js';
 import {
   createAccountKeys, deriveFromPassword, lock, newProfileKey, newRecoveryKit, openObject, openProfileKey, resetWithRecovery, rewrapForPassword,
-  sealObject, unlockWithMaster, unlockWithPasskey, unlockWithRecovery, wrapForPasskey, type KdfParams,
+  readProfileJson, sealObject, sealProfileJson, sealProfileRecord, unlockWithMaster, unlockWithPasskey, unlockWithRecovery, wrapForPasskey, type KdfParams,
 } from './keys.js';
 import { newRecoveryKey, readRecoveryKey, writeRecoveryKey } from './recovery-kit.js';
 
@@ -164,6 +164,17 @@ describe('the key hierarchy', () => {
     const account = await createAccountKeys(PASSWORD, FAST);
     await lock(account.unlocked);
     expect([...account.unlocked.accountKey].every(b => b === 0)).toBe(true);
+  });
+});
+
+describe('a profile\'s record', () => {
+  it('reads back as the object it was sealed as, and one that is not an object is refused rather than read as an empty person', async () => {
+    const account = await createAccountKeys(PASSWORD, FAST);
+    const { profileKey } = await newProfileKey(account.unlocked, 'profile-0001');
+    expect(await readProfileJson(profileKey, 'profile-0001', await sealProfileJson(profileKey, 'profile-0001', { name: 'Ana', extra: [1] }))).toEqual({ name: 'Ana', extra: [1] });
+    for (const odd of ['[]', 'null', '"Ana"']) {
+      await expect(readProfileJson(profileKey, 'profile-0001', await sealProfileRecord(profileKey, 'profile-0001', bytes(odd)))).rejects.toThrow('not one');
+    }
   });
 });
 
