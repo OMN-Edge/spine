@@ -10,13 +10,12 @@ import { accessMail, mailAfter } from '../identity/index.js';
 import { named } from '../mail/i18n.js';
 import { removeShare } from '../shared-files.js';
 import { endOtherSessions } from '../identity/index.js';
-import { type SessionData } from '../identity/index.js';
 import { OBJECT_ID, readObject, removeObject, writeObject } from '../vault-files.js';
 import { sealed } from '../vault-keys.js';
 import { tellDates } from './reminders.js';
 import { PASS_MS, relaySettings } from './relay.js';
 import { issueToken } from '../relay/token.js';
-import { deleteObject, getObject, keepsPerson, listObjects, putObject, type ObjectReq, type ObjectScope } from './vault.js';
+import { deleteObject, getObject, keepsPerson, listObjects, putObject, type ObjectScope } from './vault.js';
 
 /**
  * Letting another account into one profile (FR-PRF-02, SECURITY.md **M-49**). The owner's device seals the profile key under a key a one-time
@@ -51,7 +50,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   // Ciphertext arrives as the request body, as it is, as for the vault's own routes.
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: vaultLimits().objectBytes }, (_req, body, done) => done(null, body));
   const repo = () => getAccountsStore().delegations;
-  const sessionOf = (req: FastifyRequest) => req.session as unknown as SessionData;
+  const sessionOf = (req: FastifyRequest) => req.session;
 
   // --- The owner ----------------------------------------------------------------------------------------------------------
 
@@ -245,17 +244,17 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   app.get<{ Params: { grant: string; id: string } }>('/api/delegated/:grant/objects/:id', { preHandler: gate }, async (req, reply) => {
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
-    return getObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+    return getObject(req, reply, s.ownerId, s.scope);
   });
   app.put<{ Params: { grant: string; id: string }; Body: Buffer }>('/api/delegated/:grant/objects/:id', { preHandler: gate }, async (req, reply) => {
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
-    return putObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+    return putObject(req, reply, s.ownerId, s.scope);
   });
   app.delete<{ Params: { grant: string; id: string }; Querystring: { base?: string } }>('/api/delegated/:grant/objects/:id', { preHandler: gate }, async (req, reply) => {
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
-    return deleteObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+    return deleteObject(req, reply, s.ownerId, s.scope);
   });
 
   // The pass to the relay for reading in this profile: in the name of the account that holds the profile, so what is read here is charged to the owner's plan and

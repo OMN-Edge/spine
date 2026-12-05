@@ -3,7 +3,6 @@ import { mailAfter, securityChangeMail } from '../identity/index.js';
 import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
-import { type SessionData } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { checkSecondFactor, newRecoveryCodes, passwordIsRight as passwordOk } from '../identity/index.js';
 import {
@@ -86,8 +85,8 @@ export async function totpRoutes(app: FastifyInstance, opts: TotpRouteOptions = 
     if (authVersion === null) return reply.status(409).send({ error: 'two-factor is already on' });
 
     // Ends the user's other sessions, which were issued without the factor (P13).
-    (req.session as SessionData).authVersion = authVersion;
-    await endOtherSessions(req.userId, req.session as SessionData);
+    req.session.authVersion = authVersion;
+    await endOtherSessions(req.userId, req.session);
     const account = await store.users.findById(req.userId);
     if (account) mailAfter(req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
     req.log.info({ userId: req.userId }, 'two-factor enabled');
@@ -102,8 +101,8 @@ export async function totpRoutes(app: FastifyInstance, opts: TotpRouteOptions = 
       if (!user) return;
 
       const authVersion = await getAccountsStore().users.disableTotp(user.id);
-      (req.session as SessionData).authVersion = authVersion;
-      await endOtherSessions(user.id, req.session as SessionData);
+      req.session.authVersion = authVersion;
+      await endOtherSessions(user.id, req.session);
       mailAfter(user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
       req.log.info({ userId: user.id }, 'two-factor disabled');
       return reply.send({ ok: true });

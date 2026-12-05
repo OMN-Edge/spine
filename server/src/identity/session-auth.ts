@@ -24,6 +24,10 @@ export interface PendingLogin {
   resends?: number;
 }
 
+/**
+ * What this server keeps in a session, declared once on `@fastify/session`'s own type (below), so `req.session` is read as it is and no
+ * route casts it.
+ */
 export interface SessionData {
   userId?: string;
   authVersion?: number;
@@ -36,6 +40,11 @@ export interface SessionData {
   emailEnrol?: { hash: string; expiresAt: number; failures: number };
   /** A passkey challenge the server made and the device has yet to sign: single use, short lived. */
   passkey?: { kind: 'register' | 'login'; challenge: string; expiresAt: number };
+}
+
+declare module 'fastify' {
+  // Declaration merging: the session plugin's own type gains these fields.
+  interface Session extends SessionData {}
 }
 
 /**
@@ -52,7 +61,7 @@ export const maySignIn = (user: Pick<UserRecord, 'email_verified_at' | 'approved
  * deleted user or a changed password (`auth_version`) ends the session at once.
  */
 export async function authenticate(req: FastifyRequest): Promise<UserRecord | null> {
-  const session = req.session as SessionData;
+  const session = req.session;
   if (!session.userId) return null;
 
   const user = await getAccountsStore().users.findById(session.userId);
@@ -73,7 +82,7 @@ export const sessionAuth: RequestAuth = {
   // The request a hook is given on this server is Fastify's, which has the session.
   user: req => authenticate(req as FastifyRequest),
   recent: req => {
-    const at = ((req as FastifyRequest).session as SessionData).reauthAt;
+    const at = (req as FastifyRequest).session.reauthAt;
     return typeof at === 'number' && Date.now() - at <= REAUTH_WINDOW_MS;
   },
 };

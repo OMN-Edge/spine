@@ -8,7 +8,7 @@ import { startSession } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { sealed } from '../vault-keys.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
-import { maySignIn, type SessionData } from '../identity/index.js';
+import { maySignIn } from '../identity/index.js';
 import { PENDING_LOGIN_MS } from './auth.js';
 
 /**
@@ -65,12 +65,12 @@ export async function passkeyRoutes(app: FastifyInstance, opts: PasskeyRouteOpti
       // Asks the authenticator to support the PRF extension, which is what lets this passkey open the vault; one that cannot just signs in.
       extensions: { prf: {} } as never,
     });
-    (req.session as SessionData).passkey = { kind: 'register', challenge: options.challenge, expiresAt: Date.now() + CHALLENGE_MS };
+    req.session.passkey = { kind: 'register', challenge: options.challenge, expiresAt: Date.now() + CHALLENGE_MS };
     return reply.header('Cache-Control', 'no-store').send(options);
   });
 
   app.post<{ Body: { response?: RegistrationResponseJSON; name?: unknown } }>('/api/auth/passkeys', { preHandler: [requireAuth, requireRecentAuth, app.rateLimit({ max: 20, timeWindow: '10 minutes' })] }, async (req, reply) => {
-    const session = req.session as SessionData;
+    const session = req.session;
     const held = session.passkey;
     delete session.passkey; // one challenge, one try
     if (!held || held.kind !== 'register' || held.expiresAt < Date.now()) return reply.status(400).send({ error: 'start again', code: 'passkey_expired' });
@@ -128,12 +128,12 @@ export async function passkeyRoutes(app: FastifyInstance, opts: PasskeyRouteOpti
     const rp = relyingParty();
     const options = await generateAuthenticationOptions({ rpID: rp.id, userVerification: 'required' });
     await req.session.regenerate();
-    (req.session as SessionData).passkey = { kind: 'login', challenge: options.challenge, expiresAt: Date.now() + CHALLENGE_MS };
+    req.session.passkey = { kind: 'login', challenge: options.challenge, expiresAt: Date.now() + CHALLENGE_MS };
     return reply.header('Cache-Control', 'no-store').send(options);
   });
 
   app.post<{ Body: { response?: AuthenticationResponseJSON } }>('/api/auth/passkey/login', { preHandler: perSource }, async (req, reply) => {
-    const session = req.session as SessionData;
+    const session = req.session;
     const held = session.passkey;
     delete session.passkey; // one challenge, one try
     if (!held || held.kind !== 'login' || held.expiresAt < Date.now()) return reply.status(401).send({ error: 'sign in again', code: 'login_expired' });

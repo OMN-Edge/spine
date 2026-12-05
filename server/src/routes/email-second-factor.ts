@@ -7,7 +7,6 @@ import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { hasSecondFactor, passwordIsRight } from '../identity/index.js';
 import { endOtherSessions } from '../identity/index.js';
-import { type SessionData } from '../identity/index.js';
 import { PENDING_LOGIN_MS, SECOND_FACTOR_ATTEMPTS } from './auth.js';
 
 /**
@@ -47,12 +46,12 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
 
     const hash = await mailSignInCode(req, reply, user);
     if (hash === null) return reply;
-    (req.session as SessionData).emailEnrol = { hash, expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
+    req.session.emailEnrol = { hash, expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
     return reply.send({ ok: true });
   });
 
   app.post<{ Body: { code?: string } }>('/api/auth/email-2fa/enable', { preHandler: limiters }, async (req, reply) => {
-    const session = req.session as SessionData;
+    const session = req.session;
     const pending = session.emailEnrol;
     if (!pending || pending.expiresAt < Date.now()) {
       delete session.emailEnrol;

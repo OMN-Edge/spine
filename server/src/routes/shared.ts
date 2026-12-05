@@ -327,7 +327,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!SHARE_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
     const found = await store.shared.get(req.params.id);
     const keeper = found?.profileId && found.userId !== req.userId && (await store.delegations.ownedBy(req.userId)).some(g => g.delegate_pin !== null && g.delegate_user_id === found.userId && g.profile_id === found.profileId) && (await keepsPerson(req.userId, found.userId, found.profileId));
-    const by = keeper ? found!.userId : req.userId;
+    const by = keeper && found ? found.userId : req.userId;
     if (!(await store.shared.revoke(by, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     await removeShare(req.params.id);
     return reply.send({ ok: true });

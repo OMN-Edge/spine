@@ -127,18 +127,18 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
 
   app.get<{ Querystring: { since?: string } }>('/api/vault/objects', { preHandler: requireAuth }, (req, reply) => listObjects(req, reply, req.userId));
 
-  app.get<{ Params: { id: string } }>('/api/vault/objects/:id', { preHandler: requireAuth }, (req, reply) => getObject(req as unknown as ObjectReq, reply, req.userId));
+  app.get<{ Params: { id: string } }>('/api/vault/objects/:id', { preHandler: requireAuth }, (req, reply) => getObject(req, reply, req.userId));
 
   app.put<{ Params: { id: string }; Body: Buffer }>(
     '/api/vault/objects/:id',
     { preHandler: [requireAuth, app.rateLimit({ max: 600, timeWindow: '1 minute' })] },
-    (req, reply) => putObject(req as unknown as ObjectReq, reply, req.userId),
+    (req, reply) => putObject(req, reply, req.userId),
   );
 
   app.delete<{ Params: { id: string }; Querystring: { base?: string } }>(
     '/api/vault/objects/:id',
     { preHandler: [requireAuth, app.rateLimit({ max: 600, timeWindow: '1 minute' })] },
-    (req, reply) => deleteObject(req as unknown as ObjectReq, reply, req.userId),
+    (req, reply) => deleteObject(req, reply, req.userId),
   );
 }
 
@@ -158,8 +158,10 @@ export async function keepsPerson(ownerId: string, otherId: string, profileId: s
   const live = (o: typeof own) => !!o && o.kind === 'profile' && !o.deleted;
   return live(own) && (!live(theirs) || own!.created_at < theirs!.created_at);
 }
-/** The request the object handlers read: Fastify's generics differ by route, so the routes hand them over as this. */
-export type ObjectReq = FastifyRequest<{ Params: { id: string }; Querystring: { since?: string; base?: string }; Body: Buffer }>;
+/** The requests the object handlers read, each typed on what it reads: a route with more in its address (a grant's) hands its own over as it is. */
+type ObjectRead = FastifyRequest<{ Params: { id: string } }>;
+type ObjectWrite = FastifyRequest<{ Params: { id: string }; Body: Buffer }>;
+type ObjectRemoval = FastifyRequest<{ Params: { id: string }; Querystring: { base?: string } }>;
 
 export async function listObjects(req: FastifyRequest<{ Querystring: { since?: string } }>, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   const since = req.query.since ?? '0';
@@ -170,7 +172,7 @@ export async function listObjects(req: FastifyRequest<{ Querystring: { since?: s
   return reply.send({ seq: keys?.seq ?? 0, usage: only ? { objects: 0, bytes: 0 } : usage, objects: only ? objects.filter(o => o.profile_id === only.profileId) : objects });
 }
 
-export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
+export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   if (!OBJECT_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
   const meta = await getAccountsStore().vault.get(ownerId, req.params.id);
   if (meta && only && meta.profile_id !== only.profileId) return reply.status(404).send({ error: 'not found' });
@@ -197,7 +199,7 @@ export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: st
     .send(opened.body);
 }
 
-export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
+export async function putObject(req: ObjectWrite, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   const { id } = req.params;
   const header = (name: string) => {
     const v = req.headers[name];
@@ -267,7 +269,7 @@ export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: st
   return reply.send({ seq: result.seq });
 }
 
-export async function deleteObject(req: ObjectReq, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
+export async function deleteObject(req: ObjectRemoval, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   const base = req.query.base ?? '';
   if (!OBJECT_ID.test(req.params.id) || !SEQ.test(base)) return reply.status(400).send({ error: 'an id and the sequence you last saw are needed' });
   const store = getAccountsStore();
@@ -287,7 +289,7 @@ export async function deleteObject(req: ObjectReq, reply: FastifyReply, ownerId:
  * one. Used by the vault's own routes and by a reset.
  */
 export async function changeCredential(
-  req: { session: unknown },
+  req: { session: SessionData },
   userId: string,
   authValue: string | null,
   keys: NonNullable<ReturnType<typeof parseVaultKeys>>,
@@ -299,7 +301,7 @@ export async function changeCredential(
   if (replace) await store.vault.replaceKeys(userId, keys, now);
   else await store.vault.putKeys(userId, keys, now);
   if (authValue) {
-    const session = req.session as SessionData;
+    const session = req.session;
     session.authVersion = (await store.users.findById(userId))?.auth_version ?? session.authVersion;
     await endOtherSessions(userId, session);
   }

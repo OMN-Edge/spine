@@ -6,7 +6,7 @@ import {
   verifyAgainstDummy,
   verifyPassword,
 } from '../identity/index.js';
-import { authenticate, maySignIn, type SessionData } from '../identity/index.js';
+import { authenticate, maySignIn } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { startSession } from '../identity/index.js';
 import { mailAfter, newSignInMail, signInFrom } from '../identity/index.js';
@@ -72,7 +72,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
   // The codes mailed to one account in ten minutes, the first of each sign-in and every resend alike: no more than two sign-ins' worth of resends.
   const codesMailed = windowLimiter(
     { max: 2 * EMAIL_CODE_RESENDS, windowMs: TEN_MINUTES_MS },
-    req => (req as CodeRequest).codeFor ?? (req.session as SessionData).pending?.userId ?? null,
+    req => (req as CodeRequest).codeFor ?? req.session.pending?.userId ?? null,
     'too many codes asked for, try again later',
     'sign-in code resends',
   );
@@ -127,7 +127,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       // A fresh session id on login, so one fixed before login is not carried over.
       await req.session.regenerate();
-      const session = req.session as SessionData;
+      const session = req.session;
 
       // The password alone is not enough for a user with a second factor (M-12). This
       // is the only place a session is issued, so it is the only place that checks.
@@ -179,7 +179,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
     app.rateLimit(perSource),
     windowLimiter(
       { max: opts.secondFactorAttempts ?? SECOND_FACTOR_ATTEMPTS, windowMs: TEN_MINUTES_MS },
-      req => (req.session as SessionData).pending?.userId ?? null,
+      req => req.session.pending?.userId ?? null,
       'too many attempts, try again later',
       'second factor attempts',
     ),
@@ -189,7 +189,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
     '/api/auth/login/second-factor',
     { preHandler: secondFactorLimiters },
     async (req, reply) => {
-      const session = req.session as SessionData;
+      const session = req.session;
       const pending = session.pending;
       const expired = { error: 'sign in again', code: 'login_expired' };
 
@@ -241,7 +241,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
     '/api/auth/login/resend-code',
     { preHandler: resendLimiters },
     async (req, reply) => {
-      const session = req.session as SessionData;
+      const session = req.session;
       const pending = session.pending;
       const expired = { error: 'sign in again', code: 'login_expired' };
       if (!pending || !pending.emailCode || pending.expiresAt < Date.now()) {
@@ -265,7 +265,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
   );
 
   app.post('/api/auth/logout', async (req, reply) => {
-    const { userId, sid } = req.session as SessionData;
+    const { userId, sid } = req.session;
     if (userId && sid) await getAccountsStore().sessions.revoke(userId, sid);
     await req.session.destroy();
     return reply.send({ ok: true });

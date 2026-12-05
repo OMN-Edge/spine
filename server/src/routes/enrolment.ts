@@ -6,7 +6,7 @@ import { countryOf } from '../geo.js';
 import { mailAfter, newSignInMail, securityChangeMail, signInFrom } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { cleanHeader, startSession } from '../identity/index.js';
-import { maySignIn, type SessionData } from '../identity/index.js';
+import { maySignIn } from '../identity/index.js';
 import { sealed } from '../vault-keys.js';
 
 /**
