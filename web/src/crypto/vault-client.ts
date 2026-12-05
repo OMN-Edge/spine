@@ -5,6 +5,7 @@ import { fromB64, sodium, toB64 } from './sodium.js';
 import type { SealedCache } from './sealed-cache.js';
 import { checkKdfAnswer, type KdfAnswer } from './kdf-trust.js';
 import { sawKey } from './freshness.js';
+import { jsonInit, responseError } from '../http.js';
 import type { DelegationRole, DelegationState as CoreDelegationState } from 'spine-core/store/types';
 import {
   createAccountKeys, listsAccess, rewrapObjectKey, deriveFromPassword, lock, newId, newProfileKey, openObject, openObjectNow, openProfileKey, openProfileRecord, sealObject, sealProfileRecord,
@@ -86,10 +87,10 @@ const defaultFetch: Fetch = async (input, init) => {
 };
 
 async function fail(res: Response): Promise<never> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-  if (res.status === 409 && body.code !== 'key_replaced') throw new ConflictError();
+  const err = await responseError(res, `request failed (${res.status})`);
+  if (res.status === 409 && err.code !== 'key_replaced') throw new ConflictError();
   if (res.status === 413) throw new VaultFullError();
-  throw Object.assign(new Error(body.error ?? `request failed (${res.status})`), { status: res.status, code: body.code });
+  throw err;
 }
 
 /**
@@ -100,11 +101,9 @@ const READ_RETRIES = 8;
 const readRetryDelay = (attempt: number): number => Math.min(3000, 200 * 2 ** attempt) * (0.5 + Math.random());
 const refusedForNow = (res: Response): boolean => res.status === 429;
 
-const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-
 /** What a sign-in needs from the server before it can start. */
 export async function fetchKdf(email: string, f: Fetch = defaultFetch): Promise<{ vault: false } | { vault: true; salt: string; params: KdfParams }> {
-  const res = await f('/api/auth/kdf', json({ email }));
+  const res = await f('/api/auth/kdf', jsonInit('POST', { email }));
   if (!res.ok) return fail(res);
   // The answer decides what is sent next, so it is not taken as it comes (kdf-trust.ts).
   return checkKdfAnswer(email, await res.json()) as Awaited<ReturnType<typeof fetchKdf>>;
@@ -134,7 +133,7 @@ export async function prepareSignIn(
 export async function readInvitation(code: string, f: Fetch = defaultFetch): Promise<{ role: DelegationRole; expiresAt: string; names: InviteNote | null } | null> {
   const invite = await fromInviteCode(code);
   try {
-    const res = await f('/api/delegations/invites/note', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: invite.id, proof: invite.proof }) });
+    const res = await f('/api/delegations/invites/note', jsonInit('POST', { id: invite.id, proof: invite.proof }));
     if (res.status === 404) return null;
     if (!res.ok) return fail(res);
     const seen = (await res.json()) as { role: DelegationRole; expires_at: string; note: string | null };
@@ -436,7 +435,7 @@ export class VaultSession {
   // --- Letting another account into a profile (SECURITY.md M-49) ------------------------------------------------------------
 
   private async json<T>(path: string, method = 'GET', body?: unknown, retried = false): Promise<T> {
-    const res = await this.f(path, { method, headers: body === undefined ? undefined : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await this.f(path, jsonInit(method, body));
     if (!res.ok) {
       // A sensitive step asks for the password again; once it is typed the same request is sent again (S-33).
       if (res.status === 403 && !retried && ((await res.clone().json().catch(() => ({}))) as { code?: string }).code === 'reauth_required' && (await askForPassword())) return this.json<T>(path, method, body, true);

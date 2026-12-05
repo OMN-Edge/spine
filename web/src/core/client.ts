@@ -2,6 +2,7 @@ import type { FromWorker, PasskeyUnlock, Part, Person, SaveState, ToWorker } fro
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 import { objectUrlCache } from './object-urls';
+import { jsonInit } from '../http';
 import type { Gone } from './person-gone';
 
 /**
@@ -292,7 +293,7 @@ export async function appFetch(url: string, init?: RequestInit): Promise<Respons
     if (res.ok && reading && (asked || (init?.method ?? 'GET') === 'GET')) {
       const doc = /^\/api\/share\/[^/]+\/documents\/([^/?]+)$/.exec(url)?.[1];
       if (doc || asked || /^\/api\/share\/[^/]+\/documents(\?|$)/.test(url)) {
-        void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(doc ? { document_id: doc, check: reading.check } : { check: reading.check }) }).catch(() => undefined);
+        void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, jsonInit('POST', doc ? { document_id: doc, check: reading.check } : { check: reading.check })).catch(() => undefined);
       }
     }
     return res;

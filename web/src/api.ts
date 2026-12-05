@@ -9,6 +9,7 @@ import { startAuthentication, startRegistration, type PublicKeyCredentialCreatio
 import { appFetch } from './core/client';
 import { fromCode, makeOffer, readEnrolmentCode } from './crypto/enrolment';
 import { clearSealedCache } from './crypto/sealed-cache';
+import { jsonInit, responseError } from './http';
 /** Why a document the model was asked about was left unread (core's `READ_FAILURES`). */
 export type ReadFailure = 'runaway' | 'unreadable' | 'refused';
 
@@ -615,6 +616,12 @@ export interface AuthOptions { registration: 'operator' | 'open' | 'approval'; r
 /** Who runs this instance (the seller saved on the invoices page, where billing is on), for the footer; null where there is none. */
 export interface Operator { name: string; ids: string[]; address: string | null; contact: string | null }
 
+/** A refusal as an `ApiError`: the server's words, else the status's own, with its status and code. */
+const apiError = async (res: Response): Promise<ApiError> => {
+  const err = await responseError(res, res.statusText);
+  return new ApiError(err.message, err.status, err.code);
+};
+
 async function req<T>(url: string, options?: RequestInit, retried = false): Promise<T> {
   const res = await appFetch(url, {
     // Only a request that sends JSON says so. Fastify refuses an empty body that claims to
@@ -624,15 +631,12 @@ async function req<T>(url: string, options?: RequestInit, retried = false): Prom
     ...options,
   });
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({ error: res.statusText }))) as {
-      error?: string;
-      code?: string;
-    };
+    const err = await apiError(res);
     // A sensitive action asks for the password again; once it is typed the same request goes through (S-33).
     if (res.status === 403 && err.code === 'reauth_required' && !retried && (await askForPassword())) {
       return req<T>(url, options, true);
     }
-    throw new ApiError(err.error ?? res.statusText, res.status, err.code);
+    throw err;
   }
   return res.json() as Promise<T>;
 }
@@ -643,11 +647,8 @@ async function req<T>(url: string, options?: RequestInit, retried = false): Prom
  * owner's chat and by a share recipient's.
  */
 async function readReplyStream<T>(url: string, body: unknown, handlers: ChatStreamHandlers, signal?: AbortSignal): Promise<T> {
-  const res = await appFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify(body) });
-  if (!res.ok || !res.body) {
-    const err = (await res.json().catch(() => ({ error: res.statusText }))) as { error?: string; code?: string };
-    throw new ApiError(err.error ?? res.statusText, res.status, err.code);
-  }
+  const res = await appFetch(url, { ...jsonInit('POST', body), signal });
+  if (!res.ok || !res.body) throw await apiError(res);
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -971,7 +972,7 @@ export const api = {
     /** The invoices and credit notes of a month (`YYYY-MM`) or a quarter (`YYYY-Qn`) as a file for the accountant (the server's `routes/admin.ts`, `billing/invoicing/journal.ts`). */
     invoiceExport: async (period: string, format: 'csv' | 'pdf'): Promise<Blob> => {
       const res = await appFetch(`/api/admin/invoices/export?period=${encodeURIComponent(period)}&format=${format}`);
-      if (!res.ok) throw new ApiError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText, res.status);
+      if (!res.ok) throw await apiError(res);
       return res.blob();
     },
     /** Whether the company is registered for VAT (the server's `billing/invoicing/vat.ts`). */
@@ -1121,10 +1122,7 @@ export const api = {
     /** `evenIfNamed`: "Not a doctor", taken off the documents that name it too. */
     remove: async (id: string, evenIfNamed = false) => {
       const res = await appFetch(`/api/doctors/${id}${evenIfNamed ? '?named=1' : ''}`, { method: 'DELETE' });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({ error: res.statusText }))) as { error?: string };
-        throw new ApiError(err.error ?? res.statusText, res.status);
-      }
+      if (!res.ok) throw await apiError(res);
     },
   },
 
@@ -1289,10 +1287,7 @@ export const api = {
       // A scanned document: the files are its pages, and the photos as taken follow as `originals`.
       for (const file of scan?.originals ?? []) form.append('originals', file, file.name);
       const res = await appFetch(scan ? '/api/chat/attachments?photos=1' : '/api/chat/attachments', { method: 'POST', body: form });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({ error: res.statusText }))) as { error?: string; code?: string };
-        throw new ApiError(err.error ?? res.statusText, res.status, err.code);
-      }
+      if (!res.ok) throw await apiError(res);
       return res.json();
     },
     markRead: (id: string) => post<{ ok: boolean }>(`/api/chat/conversations/${id}/read`, undefined),
@@ -1347,7 +1342,7 @@ export const api = {
     translationKept: async (id: string, lang: string): Promise<TranslatedDocument | null> => {
       const res = await appFetch(`/api/documents/${id}/translation?lang=${lang}&cached=1`);
       if (res.status === 204) return null;
-      if (!res.ok) throw new ApiError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText, res.status);
+      if (!res.ok) throw await apiError(res);
       return res.json() as Promise<TranslatedDocument>;
     },
     list: (params?: Record<string, string>) => {

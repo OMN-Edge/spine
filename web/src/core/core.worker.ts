@@ -19,6 +19,7 @@ import { indexIdFor } from './persist';
 import { openSealedCache } from '../crypto/sealed-cache';
 import type { FromWorker, PasskeyUnlock, Part, Person, ToWorker } from './protocol';
 import { OWN_DEFAULT_NAME, realName } from '../own-name';
+import { jsonInit, responseError } from '../http';
 
 /**
  * The core in a Web Worker: the page sends requests, the worker answers them from the database it holds. The vault is opened here, with
@@ -164,8 +165,8 @@ async function openProfile(profileId: string, listed: Listing): Promise<void> {
     // The dates of this person's reminders go to the server for the day's mail: through the account's own route, or a guardian's through the grant (a viewer's do not).
     reminders: reading ? undefined : async items => {
       const url = view ? `/api/delegated/${grantOf(profileId)}/reminder-dates` : '/api/reminder-dates';
-      const res = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...(view ? {} : { profile: records }), items: items.map(i => ({ id: i.id, due_on: i.dueOn })) }) });
-      if (!res.ok) throw new Error(`the dates of the reminders were not taken (${res.status})`);
+      const res = await fetch(url, jsonInit('PUT', { ...(view ? {} : { profile: records }), items: items.map(i => ({ id: i.id, due_on: i.dueOn })) }));
+      if (!res.ok) throw await responseError(res, `the dates of the reminders were not taken (${res.status})`);
     },
   });
 }
