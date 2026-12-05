@@ -7,7 +7,7 @@ import PickList from './PickList';
 /**
  * The types a list holds as one row of buttons that say how many, of which any number can be chosen. A type that does not divide is chosen when pressed and no longer when pressed
  * again. A type that divides (an investigation into ECG, MRI ...; a consultation into specialties) has an arrow and opens the list of what it divides into, each line with a box to
- * tick and "All" first; its button then says which ("Consultations: Cardiology") or, of several, how many. "All" at the start of the row takes every choice back. There is no second
+ * tick and "All" first; its button then says which ("Consultations: Cardiology"; of several, the first and how many more, "Cardiology +1"). "All" at the start of the row takes every choice back. There is no second
  * row: a band of words under the row, and a dropdown on it, were more controls than the owner could take in. The years, where the list is the owner's timeline, are one quiet button
  * that opens a list of which one is chosen.
  */
@@ -39,7 +39,9 @@ export default function KindFilter({ types, subs, kind, total, showing, onChange
               const picked = kind[c.key];
               const on = c.key === '' ? !any : !!picked;
               const list = subs[c.key];
-              const said = picked?.length === 1 ? list?.find(s => s.key === picked[0])?.label : picked && picked.length > 1 ? String(picked.length) : undefined;
+              // What is ticked within it: its name, and of several the first in the list with how many more ("Cardiology +1"). A bare number read as how many documents, beside the other buttons' counts.
+              const first = picked?.length ? list?.find(s => picked.includes(s.key))?.label : undefined;
+              const said = first && picked!.length > 1 ? `${first} +${picked!.length - 1}` : first;
               const name = c.short ? <><span className="sm:hidden">{c.short}</span><span className="hidden sm:inline">{c.label}</span></> : c.label;
               return (
                 <button

@@ -866,7 +866,7 @@ try {
     const second = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=false]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()).find(n => n !== 'All') ?? '');
     await inList(second); await wait(300);
     const two = (await titles()).length;
-    check(two > 1 && two < all && (await ticks()).length === 2 && /^Investigations: 2/.test(await says('Investigations')), `a second kind ticked is shown with the first, and the button says how many (${second}; ${two} documents; ${await says('Investigations')})`);
+    check(two > 1 && two < all && (await ticks()).length === 2 && /^Investigations: ECG \+1/.test(await says('Investigations')), `a second kind ticked is shown with the first, and the button says the first and how many more (${second}; ${two} documents; ${await says('Investigations')})`);
     await g3.keyboard.press('Escape'); await wait(200);
     // A type that does not divide is chosen beside it, and pressed again no longer.
     const plain = await g3.evaluate(() => [...document.querySelectorAll('[role=group] button[aria-pressed=false]:not([aria-haspopup])')].map(x => x.innerText.replace(/\s+/g, ' ').trim().replace(/\s+\d+$/, '')).find(n => n && n !== 'All' && !/^\+\d+$/.test(n)) ?? '');
@@ -907,17 +907,28 @@ try {
       await shot('kinds-share-phone-specialties');
       const sheet = () => g3.evaluate(() => { const l = document.querySelector('[data-pick-list]'); const r = l?.getBoundingClientRect(); return { sheet: !!r && r.width >= innerWidth && Math.round(r.bottom) >= innerHeight && r.top > 0, done: [...(l?.querySelectorAll(':scope > button') ?? [])].at(-1)?.innerText.trim() ?? '' }; });
       const list = await sheet();
+      {
+        // Under the sheet the page does not move, and neither then nor after is anything wider than the screen (the page could be pulled sideways, the owner found).
+        const held = await g3.evaluate(() => ({ locked: getComputedStyle(document.documentElement).overflowY === 'hidden', over: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+        check(held.locked && held.over <= 0, `the page is held still under the sheet, and nothing is wider than the screen (${held.over})`);
+      }
       const chose = await inList('Urology'); await wait(300);
       const second = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=false]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()).find(n => n !== 'All') ?? '');
       await inList(second); await wait(300);
       await shot('kinds-share-phone-two');
       const ticked = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=true]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()));
       const will = (await sheet()).done;
+      const tinted = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=false] button')].filter(x => getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)').length);
+      check(tinted === 0, `no line that is not ticked is tinted (${tinted})`);
       await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] > button')].at(-1)?.click()); await wait(400);
       const docsAfter = (await titles()).length;
       const says = await g3.evaluate(() => document.querySelector('[role=group] button[aria-pressed=true]')?.innerText.replace(/\s+/g, ' ').trim() ?? '');
-      check(list.sheet && /^Show \d+ documents?$/.test(list.done) && chose && ticked.length === 2 && ticked.includes('Urology') && docsAfter > 1 && docsAfter < docsBefore && will === `Show ${docsAfter} documents` && /^Consultations: 2/.test(says), `the specialties are a sheet from the bottom that leaves the page in sight; two ticked narrow the documents, its button says how many it will show, and the type\u2019s button how many are chosen (${docsBefore} to ${docsAfter}; ${will}; ${says})`);
+      check(list.sheet && /^Show \d+ documents?$/.test(list.done) && chose && ticked.length === 2 && ticked.includes('Urology') && docsAfter > 1 && docsAfter < docsBefore && will === `Show ${docsAfter} documents` && /^Consultations: \S+ \+1/.test(says), `the specialties are a sheet from the bottom that leaves the page in sight; two ticked narrow the documents, its button says how many it will show, and the type\u2019s button the first and how many more (${docsBefore} to ${docsAfter}; ${will}; ${says})`);
       await shot('kinds-share-phone-chosen');
+      {
+        const free = await g3.evaluate(() => { const wide = [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1).slice(0, 3).map(e => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 50)}`); return { locked: getComputedStyle(document.documentElement).overflowY === 'hidden', over: document.documentElement.scrollWidth - document.documentElement.clientWidth, wide }; });
+        check(!free.locked && free.over <= 0 && free.wide.length === 0, `with the sheet closed the page moves again, up and down only (${free.over}; ${free.wide.join(' ') || 'nothing past the edges'})`);
+      }
     }
     await g3.setViewport({ width: 1280, height: 900 });
     await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);

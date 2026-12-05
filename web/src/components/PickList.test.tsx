@@ -28,6 +28,12 @@ describe('a list a button opens', () => {
     expect(html).toMatch(/aria-hidden="true" class="[^"]*bg-black\/50[^"]*sm:hidden/);
   });
 
+  // On a phone a line that was touched stayed tinted, and the owner took it for chosen (2026-12-05).
+  it('tints a line under a pointer only where there is one', () => {
+    expect(draw()).toContain('[@media(hover:hover)]:hover:bg-brand-50');
+    expect(draw()).not.toMatch(/[" ]hover:bg-brand-50/);
+  });
+
   it('closes with a button that says what it will show, or Done', () => {
     expect(draw({ done: 'Show 4 documents' })).toContain('>Show 4 documents</button>');
     expect(draw()).toContain('>Done</button>');

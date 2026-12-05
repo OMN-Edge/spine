@@ -24,10 +24,10 @@ describe('the row of types', () => {
     expect(pressed(draw({ kind: { prescription: [], lab: [] } }))).toEqual(['Prescriptions 3', 'Lab results 2']);
   });
 
-  it('says on the button what was chosen within the type (of several, how many), and draws nothing under the row', () => {
+  it('says on the button what was chosen within the type (of several, the first in the list and how many more: a bare number read as a count of documents), and draws nothing under the row', () => {
     const one = draw({ kind: { consultation: ['urology'] } });
     expect(pressed(one)).toEqual(['Consultations: Urology▾']);
-    expect(pressed(draw({ kind: { consultation: ['urology', 'cardiology'], lab: [] } }))).toEqual(['Consultations: 2▾', 'Lab results 2']);
+    expect(pressed(draw({ kind: { consultation: ['urology', 'cardiology'], lab: [] } }))).toEqual(['Consultations: Cardiology +1▾', 'Lab results 2']);
     expect(pressed(draw({ kind: { consultation: [] } }))).toEqual(['Consultations 9▾']);
     expect(one).not.toContain('bg-tint');
     expect(one).not.toContain('role="combobox"');
