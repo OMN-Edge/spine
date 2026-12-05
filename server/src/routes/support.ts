@@ -12,6 +12,7 @@ import { answerWaitsMail } from '../staff/mail.js';
 import { SHARE_ID } from '../shared-files.js';
 import { endRecordsAccess, type RecordsAccess } from '../staff/records-access.js';
 import { mailAfter } from '../identity/index.js';
+import { logFailure } from '../failure.js';
 
 /**
  * A person's conversation with support, and the desk (SECURITY.md M-58). Everything said is sealed on the person's device or the desk's
@@ -209,7 +210,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
   // The records opened to support end with the request: closed on the desk, or deleted by the person (the sealed copy is removed here, at once).
   if (!listeningForEnds) {
     listeningForEnds = true;
-    const end = (e: { userId: string; requestId: string; access: string | null }) => { void endRecordsAccess({ id: e.requestId, user_id: e.userId, access: e.access }).catch(() => undefined); };
+    const end = (e: { userId: string; requestId: string; access: string | null }) => { void endRecordsAccess({ id: e.requestId, user_id: e.userId, access: e.access }).catch(logFailure('ending the records opened to support', { request: e.requestId })); };
     supportEvents.on('closed', end);
     supportEvents.on('deleted', end);
   }

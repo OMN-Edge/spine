@@ -26,14 +26,13 @@ import { relaySettings, relayEnv } from './relay.js';
 import { windowLimiter } from '../rate-limit.js';
 import { logger } from 'spine-core/logger.js';
 import { chargeLink, linksRefuse } from '../plans/links.js';
+import { logFailure } from '../failure.js';
 
 /** What a link answers when its owner's plan has used up the month's views or bytes. */
 const LINK_LIMIT = { error: 'this link has reached its limit for the month; it opens again next month', code: 'link_limit' } as const;
 /** What it answers past a hidden fair-use ceiling: neutral, and with no number or time. */
 const LINK_PAUSED = { error: 'this link is not available just now', code: 'fair_use' } as const;
 
-/** What a failure of something done after the answer, with nobody waiting on it, leaves: a line, with the reason and no content. */
-const later = (what: string) => (err: unknown) => logger.warn(`${what} failed`, { error: err instanceof Error ? err.message : String(err) });
 
 /**
  * The server's part of an encrypted share (SECURITY.md M-36, docs/crypto-design.md stage 4). A link is a sealed copy of what it
@@ -117,7 +116,7 @@ export async function remindCardReviews(now = new Date()): Promise<number> {
     // Marked first: a mail that fails is not tried every hour, and the next year's reminder is the retry. Whoever marks it is the one that mails it,
     // so several instances running this pass at once send one mail, not one each.
     if (!(await store.shared.markReminded(due.id, now.toISOString(), year))) continue;
-    await mailer.send(cardReviewMail(owner)).then(() => { sent++; }, () => undefined);
+    await mailer.send(cardReviewMail(owner)).then(() => { sent++; }, logFailure('mailing the owner to review a card', { account: owner.id }));
   }
   return sent;
 }
@@ -163,7 +162,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
       return reply.status(429).send({ error: 'this has been read a great deal from here; try again later', code: 'read_budget' });
     }
     // What a link sends is counted against the owner's plan (`plans/links.ts`), as it starts: a read that is cut short still cost what it sent.
-    if (counted) await chargeLink(counted.userId, opened.size, counted.view).catch(() => undefined);
+    if (counted) await chargeLink(counted.userId, opened.size, counted.view).catch(logFailure('counting what a link sent', { account: counted.userId }));
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a sealed copy could not be read to the end'));
     return reply.type('application/octet-stream').header('content-length', String(opened.size)).header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(opened.body);
@@ -175,7 +174,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!bundle) return null;
     if (bundle.revokedAt || Date.parse(bundle.expiresAt) <= Date.now()) {
       // Ended: nothing of it should be left on disk, whenever this is noticed.
-      if (bundle.size > 0 || bundle.blobs > 0) void sweepShares().catch(later('removing an ended share'));
+      if (bundle.size > 0 || bundle.blobs > 0) void sweepShares().catch(logFailure('removing an ended share'));
       return 'ended' as const;
     }
     return bundle;
@@ -457,7 +456,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
       const mailer = getMailer();
       if (mailer.enabled) {
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country)).catch(later('mailing the owner about a request to open a share'));
+        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country)).catch(logFailure('mailing the owner about a request to open a share'));
       }
       return reply.status(202).header('Cache-Control', 'no-store').send({ request_id: id, status: 'pending' });
     },
@@ -484,7 +483,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const doc = req.body?.document_id;
     if (doc !== undefined && doc !== null && (typeof doc !== 'string' || !DOC_ID.test(doc))) return reply.status(400).send({ error: 'document_id must be an id' });
     await getAccountsStore().shared.logOpen(bundle.id, new Date().toISOString(), await countryOf(req.ip ?? null), (doc as string | null | undefined) ?? null, typeof doc === 'string');
-    if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', new Date().toISOString().slice(0, 10)).catch(() => undefined);
+    if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', new Date().toISOString().slice(0, 10)).catch(logFailure('counting a link opened'));
     if (bundle.kind === 'card' && typeof doc !== 'string') {
       // Every opening is logged (above); the owner is mailed the first in a while, so a card shown ten times at a desk is one mail.
       const last = cardMailed.get(bundle.id) ?? 0;
@@ -492,7 +491,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
       if (mailer.enabled && Date.now() - last > CARD_MAIL_EVERY_MS) {
         cardMailed.set(bundle.id, Date.now());
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null))).catch(later('mailing the owner about a card being opened'));
+        if (owner) void mailer.send(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null))).catch(logFailure('mailing the owner about a card being opened'));
       }
     }
     return reply.status(204).send();

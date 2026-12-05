@@ -34,6 +34,7 @@ import { mailAfter, recordsErasedMail, securityChangeMail } from '../identity/in
 import { grantInvitation } from '../plans/invitations.js';
 import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { sendWelcome, stopLifecycleMail, userOfUnsubscribeToken } from '../lifecycle.js';
+import { logFailure } from '../failure.js';
 
 /**
  * Signup, address verification and password recovery (SECURITY.md M-6, M-11).
@@ -216,7 +217,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
             });
             await countSignup(req.body?.ref);
             // A link of an account that invited them: they get their pages, and who invited them is kept until they buy a plan (`plans/invitations.ts`).
-            if (req.body?.by !== undefined) await grantInvitation(store, req.body.by, id).catch(() => undefined);
+            if (req.body?.by !== undefined) await grantInvitation(store, req.body.by, id).catch(logFailure('granting an invitation\'s pages', { account: id }));
             if (verifyByMail) {
               const token = await issueUserToken(id, 'verify', VERIFY_TTL_MS);
               sendLater(req, id, verificationMail({ email: address, language }, verificationLink(token)), 'verification');

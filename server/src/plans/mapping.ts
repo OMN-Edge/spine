@@ -7,6 +7,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { noteInviteePurchase } from './invitations.js';
 import { catalogProducts } from './products.js';
 import { tellOfPlanChange } from '../billing/plan-mail.js';
+import { logFailure } from '../failure.js';
 
 /**
  * What Spine's prices are for: the plan a subscription's prices say it is (the family plan or Essential if one of its prices is there, else Premium), what a payment bought once
@@ -24,7 +25,7 @@ export function spinePlans(config: Enabled, catalog: Map<string, string> = new M
     // the row is one Spine's store gave, whose provider and plan are Spine's own names; the package types them as text
     entitles: (subscription, now) => subscriptionEntitles(subscription as SubscriptionRecord, now),
     // The first plan an invited account buys rewards whoever invited it (`invitations.ts`); asked again, there is nothing left to reward.
-    bought: async userId => { await noteInviteePurchase(getAccountsStore(), userId).catch(() => undefined); },
+    bought: async userId => { await noteInviteePurchase(getAccountsStore(), userId).catch(logFailure('rewarding an invitation', { account: userId })); },
     // A payment that failed, a plan paused after the last try, and one back once paid are told by mail (`billing/plan-mail.ts`).
     changed: (userId, previous, next) => tellOfPlanChange(userId, previous as SubscriptionRecord | null, next as SubscriptionRecord),
   };

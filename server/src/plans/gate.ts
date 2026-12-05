@@ -10,6 +10,7 @@ import { euroCeiling } from './ceiling.js';
 import { monthKey, totalKey } from './totals.js';
 import { topupLeft, useTopup } from './addons.js';
 import { settingOf } from '../operator-settings.js';
+import { logFailure } from '../failure.js';
 
 /** What is said when a hidden ceiling stops an action: neutral, and never with a number. */
 export const FAIR_USE_MESSAGE = 'This account has reached its fair-use limit, contact support';
@@ -200,7 +201,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
   /** A refusal is counted by the day and the kind, never by who: the dashboard shows where people meet a limit and how often a ceiling is met (a count, no person). */
   const hit = async (r: Refusal, task: RelayTask): Promise<void> => {
     const what = r.code === 'fair_use' ? 'fair_use' : r.code === 'allowance_used' ? `limit_${countOf(task) ?? 'other'}` : r.code === 'plan_required' && TASK_FEATURE[task] ? `limit_feature_${TASK_FEATURE[task]}` : null;
-    if (what) await store().metrics.bump(what, now().toISOString().slice(0, 10)).catch(() => undefined);
+    if (what) await store().metrics.bump(what, now().toISOString().slice(0, 10)).catch(logFailure('counting a refusal', { what }));
   };
 
   return {
@@ -270,7 +271,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       if (e.memberCap && !who.share) await store().usage.aiAdd(standing.holder, poolCostKey(month), micro);
       // And in one count for the instance: what the monthly ceiling on sign-ups reads (`SPINE_AI_CEILING_EUR`, routes/accounts.ts), without adding up every account.
       await store().usage.aiAdd(INSTANCE, instanceCostKey(month), micro);
-      void watchAccount(store(), who.userId, standing, now()).catch(() => undefined);
+      void watchAccount(store(), who.userId, standing, now()).catch(logFailure('watching an account\'s use', { account: who.userId }));
     },
   };
 }

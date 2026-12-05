@@ -14,6 +14,7 @@ import { endOtherSessions } from '../identity/index.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { type SessionData } from '../identity/index.js';
+import { logFailure } from '../failure.js';
 
 /**
  * The vault (SECURITY.md M-34, docs/crypto-design.md): keys wrapped on the device, and objects sealed on the device. Nothing here can
@@ -182,7 +183,7 @@ export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: st
   try { opened = await streamObject(ownerId, req.params.id); } catch (err) { release(); throw err; }
   if (!opened) { release(); return reply.status(404).send({ error: 'not found' }); }
   // What the owner's own devices read is counted with what their links send (plans/links.ts), and never refused.
-  if (!only) void chargeOwnRead(ownerId, opened.size).catch(() => undefined);
+  if (!only) void chargeOwnRead(ownerId, opened.size).catch(logFailure('counting an owner\'s read of the vault', { account: ownerId }));
   opened.body.once('close', release);
   opened.body.on('error', err => req.log.error({ err }, 'a sealed object could not be read to the end'));
   return reply
@@ -259,7 +260,7 @@ export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: st
     if (held && before) {
       // The row first: if another device has written since, the bytes there are its own.
       try { if (await store.vault.restore(ownerId, held, result.seq, now)) await writeObject(ownerId, id, before); } catch (e) { req.log.error({ err: e }, 'the earlier object could not be put back'); }
-    } else await store.vault.remove(ownerId, id, result.seq, now).catch(() => undefined);
+    } else await store.vault.remove(ownerId, id, result.seq, now).catch(logFailure('taking back the row of an object that was not stored', { account: ownerId }));
     req.log.error({ err }, 'a sealed object could not be stored');
     return reply.status(503).send({ error: 'the object could not be stored; try again', code: 'storage' });
   }
