@@ -216,14 +216,16 @@ if (accounts.length === 0) {
 const noContact = contactWarning();
 if (noContact) app.log.warn(noContact);
 
-// Work done on a clock (jobs.ts): at start and hourly, unless something outside runs it (`SPINE_JOBS=external`, a Cloud Run job).
+await app.listen({ port: config.port, host: config.host });
+
+// Work done on a clock (jobs.ts): at start and hourly, unless something outside runs it (`SPINE_JOBS=external`, a Cloud Run job). The first pass
+// starts once the server listens and is not waited for: it calls the price pages, the payment provider, ANAF and the GeoIP source, which can take
+// minutes, and a platform that waits for the port would take that for a server that failed to start. Each job logs its own failure.
 if (!jobsAreExternal()) {
   const hourly = () => runJobs((message, detail) => app.log.error(detail, message));
-  await hourly();
+  void hourly();
   setInterval(() => void hourly(), 60 * 60 * 1000).unref();
 }
-
-await app.listen({ port: config.port, host: config.host });
 
 // A platform that replaces instances without downtime says SIGTERM and waits a few seconds: stop taking new requests, finish those in flight, then end.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
