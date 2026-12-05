@@ -1,4 +1,5 @@
 import { dot } from '../similarity/scoring.js';
+import { stripAccents } from '../text-fold.js';
 
 /**
  * What can be told about a page from its text alone, with no model: its words (weighted by how few pages share them), the
@@ -43,8 +44,6 @@ export interface PageFeatures {
 
 /** A page with less text than this cannot be placed by its words; it stays where it is. */
 export const MIN_TEXT = 40;
-
-const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 const DATE = /\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b|\b(\d{4})-(\d{2})-(\d{2})\b/g;
 const pad = (n: string) => n.padStart(2, '0');

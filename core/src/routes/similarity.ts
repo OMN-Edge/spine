@@ -2,7 +2,7 @@ import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { isSupportedLanguage } from '../languages.js';
-import { keptTerms, keptTexts, translateDocument, translationStopped, warmTranslations } from '../translation.js';
+import { keptOrWarm, keptTerms, keptTexts, translationStopped, warmTranslations } from '../translation.js';
 import { embeddingStatus, hybridSearch, relatedTo, scheduleSync } from '../similarity/index.js';
 
 /** Related documents, and search by words and meaning together. Owner only; every call is scoped to the signed-in user. */
@@ -23,14 +23,12 @@ export async function similarityRoutes(app: HttpApp) {
     let pending = false;
     // with translation by a model off this still reads what is kept (the sample records'), and asks for nothing more
     if (isSupportedLanguage(language)) {
-      const missing: string[] = [];
-      titled = [];
-      for (const r of related) {
-        const done = await translateDocument(req.userId, r.id, language, { cachedOnly: true });
-        if (done === null || done === 'not_found') missing.push(r.id);
-        titled.push({ ...r, translated_title: done && done !== 'not_found' && done.status !== 'same' && done.status !== 'off' ? done.title : null });
-      }
-      if (missing.length > 0) { pending = true; warmTranslations(req.userId, missing, language, { titlesOnly: true }); }
+      const kept = await keptOrWarm(req.userId, related.map(r => r.id), language, { titlesOnly: true });
+      titled = related.map((r, i) => {
+        const done = kept[i];
+        return { ...r, translated_title: done && done.status !== 'same' && done.status !== 'off' ? done.title : null };
+      });
+      pending = kept.some(done => done === null);
     }
     return reply.header('Cache-Control', 'no-store').send({
       related: titled,

@@ -1,4 +1,5 @@
 import { cleanSpecialty } from 'spine-core/doctors';
+import { fold } from 'spine-core/text-fold';
 import { specialtyKey } from 'spine-core/specialties';
 import { INVESTIGATIONS, investigationsOf, type Investigation } from 'spine-core/investigations';
 import { msg } from './i18n';
@@ -24,7 +25,6 @@ const TYPES: Array<[string, string]> = [
 const INVESTIGATION_NAMES: Record<Investigation, string> = {
   ecg: msg('ECG'), ultrasound: msg('Ultrasound'), xray: msg('X-ray'), ct: msg('CT'), mri: msg('MRI'), endoscopy: msg('Endoscopy'), other: msg('Other'),
 };
-const fold = (text: string): string => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
 /**
  * What a consultation is filed under: the specialty of Spine's list the reading placed it in (its own field), else the one its doctor's stamp is a wording of, else the words

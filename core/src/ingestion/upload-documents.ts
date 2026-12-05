@@ -1,5 +1,5 @@
 import type { Document } from '../types.js';
-import type { Store } from '../store/types.js';
+import type { DocumentFilter, Store } from '../store/types.js';
 import type { PageGroup } from './move-page.js';
 
 /**
@@ -16,26 +16,25 @@ export function pagesOf<P extends { page_number: number }>(doc: { page_start: nu
 }
 
 /**
- * More documents than any upload has: an upload's documents are at most its pages, and a file of this many pages is not read in a browser tab.
- * A listing asks for a page of results; this is the page that holds them all.
+ * No page: every row. A listing that passes it asks for all of the documents on purpose (an upload's, the whole archive's for an export or a search for links),
+ * where a screen's list pages through them. Named, so a cap that is not meant as one cannot hide in a number.
  */
-const EVERY_DOCUMENT = 10_000;
+export const ALL = 1_000_000;
 
 /**
  * Which of an upload's documents: `all` (set aside too: the regrouping screen's, and anything that rewrites the grouping), `unconfirmed`
- * (also before the owner has confirmed the grouping, not the set-aside ones: the upload screens'), `shown` (what the timeline shows).
+ * (also before the owner has confirmed the grouping, not the set-aside ones: the upload screens'), `shown` (what the timeline shows), or the
+ * listing's own filter where a caller needs another mix.
  */
-export type UploadDocuments = 'all' | 'unconfirmed' | 'shown';
+export type UploadDocuments = 'all' | 'unconfirmed' | 'shown' | Pick<DocumentFilter, 'includeHidden' | 'includeUnconfirmed'>;
 
 /** Every document of the upload that `which` names, in the order of their pages (or, with `inPageOrder` false, the store's: newest document date first). */
-export async function documentsOfUpload(store: Store, userId: string, sourceFileId: string, which: UploadDocuments, inPageOrder = true): Promise<Document[]> {
-  const docs = await store.documents.listFor(userId, {
-    sourceFileId,
+export async function documentsOfUpload(store: Store, userId: string, sourceFileId: string, which: UploadDocuments = 'shown', inPageOrder = true): Promise<Document[]> {
+  const filter = typeof which === 'object' ? which : {
     includeHidden: which === 'all' || undefined,
     includeUnconfirmed: which === 'all' || which === 'unconfirmed' || undefined,
-    limit: EVERY_DOCUMENT,
-    offset: 0,
-  });
+  };
+  const docs = await store.documents.listFor(userId, { sourceFileId, ...filter, limit: ALL, offset: 0 });
   return inPageOrder ? docs.sort((a, b) => a.page_start - b.page_start) : docs;
 }
 

@@ -6,7 +6,8 @@ import { acceptParts, acceptPhotoParts, AttachRefused } from '../ingestion/accep
 import { chatEnabled } from '../config.js';
 import { getStore } from '../store/index.js';
 import { MAX_MESSAGES } from '../store/types.js';
-import { askHelpOnly, askQuestion, MAX_QUESTION, MAX_TURNS, type ChatProgress, type ChatReply } from '../chat/index.js';
+import { askHelpOnly, askQuestion, MAX_TURNS, type ChatProgress, type ChatReply } from '../chat/index.js';
+import { isId, QUESTION_ERROR, deskFailure, readQuestion } from './inputs.js';
 import { checkScreen, type ScreenContext } from '../chat/screen.js';
 import type { ChatTurn } from '../llm/types.js';
 import { isSupportedLanguage } from '../languages.js';
@@ -21,7 +22,7 @@ import { checkDeskAsk, deskAssist } from '../chat/desk.js';
 const PLAN_CODES = new Set(['allowance_used', 'plan_required', 'fair_use', 'help_rests', 'desk_rests']);
 const MAX_TITLE = 60;
 /** The conversation the answers about Spine go into when the person is not in one. */
-export const GUIDE_TITLE = 'Getting started';
+const GUIDE_TITLE = 'Getting started';
 const LIST_LIMIT = 200;
 
 /** An answer's citations are labels that belong to the request that made them; in a later one they would point at nothing. */
@@ -47,9 +48,8 @@ export async function chatRoutes(app: HttpApp) {
       const answered = await deskAssist(ask);
       return answered ? reply.header('Cache-Control', 'no-store').send(answered) : reply.status(503).send({ error: 'the assistant did not answer', code: 'unavailable' });
     } catch (err) {
-      logger.warn('the desk’s assistant did not answer', { error: describeError(err) });
-      const code = (err as { code?: unknown }).code;
-      return reply.status(typeof (err as { status?: unknown }).status === 'number' && (err as { status: number }).status === 403 ? 403 : 502).send({ error: 'the assistant did not answer', ...(typeof code === 'string' ? { code } : {}) });
+      const failed = deskFailure(err);
+      return reply.status(failed.status).send(failed.body);
     }
   });
 
@@ -82,7 +82,7 @@ export async function chatRoutes(app: HttpApp) {
         conversationFor: async fields => {
           const named = fields.conversation_id;
           if (named !== undefined) {
-            const found = named.length <= 64 ? await store.conversations.find(req.userId, named) : null;
+            const found = isId(named) ? await store.conversations.find(req.userId, named) : null;
             if (!found) throw new AttachRefused(404, 'not found');
             if (found.message_count >= MAX_MESSAGES) throw new AttachRefused(409, 'this conversation is full; start a new one');
             return (conversationId = found.id);
@@ -122,7 +122,7 @@ export async function chatRoutes(app: HttpApp) {
     const now = new Date().toISOString();
     await store.conversations.append(req.userId, conversationId, [{ id: uuidv4(), role: 'user', content, sources: [], note: null, createdAt: now, kind: 'attachment', data: { files } }]);
     const first = files.find(f => f.name)?.name;
-    if (startedHere && first) await store.conversations.rename(req.userId, conversationId, first.length > MAX_TITLE ? `${first.slice(0, MAX_TITLE - 1)}…` : first);
+    if (startedHere && first) await store.conversations.rename(req.userId, conversationId, titleOf(first));
     const conversation = await store.conversations.find(req.userId, conversationId);
     return reply.header('Cache-Control', 'no-store').send({ conversation: { id: conversationId, title: conversation?.title ?? 'Attached files' }, files });
   });
@@ -138,7 +138,7 @@ export async function chatRoutes(app: HttpApp) {
     const store = getStore();
     let conversation = null as Awaited<ReturnType<typeof store.conversations.find>>;
     if (named !== undefined && named !== null) {
-      if (typeof named !== 'string' || named.length > 64) return reply.status(400).send({ error: 'conversation_id must be an id' });
+      if (!isId(named)) return reply.status(400).send({ error: 'conversation_id must be an id' });
       conversation = await store.conversations.find(req.userId, named);
       if (!conversation) return reply.status(404).send({ error: 'not found' });
       if (conversation.message_count + 2 > MAX_MESSAGES) return reply.status(409).send({ error: 'this conversation is full; start a new one' });
@@ -198,9 +198,8 @@ export async function chatRoutes(app: HttpApp) {
     const { question, conversation_id: conversationId, screen, stream } = req.body ?? {};
     // The language the person reads in (one of the fixed list), so the answer follows it and not the records'; anything else is no language.
     const language = isSupportedLanguage(req.body?.language) ? req.body.language : undefined;
-    if (typeof question !== 'string' || !question.trim() || question.length > MAX_QUESTION) {
-      return reply.status(400).send({ error: `question is required, at most ${MAX_QUESTION} characters` });
-    }
+    const asked = readQuestion(question);
+    if (asked === null) return reply.status(400).send({ error: QUESTION_ERROR });
     let where: ScreenContext | null = null;
     if (screen !== undefined) {
       const checked = checkScreen(screen);
@@ -212,7 +211,7 @@ export async function chatRoutes(app: HttpApp) {
     let history: ChatTurn[] = [];
     let conversation = null as Awaited<ReturnType<typeof store.conversations.find>>;
     if (conversationId !== undefined) {
-      if (typeof conversationId !== 'string' || conversationId.length > 64) return reply.status(400).send({ error: 'conversation_id must be an id' });
+      if (!isId(conversationId)) return reply.status(400).send({ error: 'conversation_id must be an id' });
       conversation = await store.conversations.find(req.userId, conversationId);
       if (!conversation) return reply.status(404).send({ error: 'not found' });
       if (conversation.message_count >= MAX_MESSAGES) return reply.status(409).send({ error: 'this conversation is full; start a new one' });
@@ -237,10 +236,10 @@ export async function chatRoutes(app: HttpApp) {
           && (await store.sourceFiles.listFor(req.userId)).length === 0;
         // On an empty archive the help-only assistant answers (D13): the question may be about Spine itself, which a new person asks first; with no model for it, the app's own note.
         // A question about the records there is answered with that note too, never with the plans: there is nothing to read yet, whatever the plan includes (T-180).
-        const helped = nothing ? await askHelpOnly(question.trim(), history, where, progress, language) : null;
+        const helped = nothing ? await askHelpOnly(asked, history, where, progress, language) : null;
         answered = nothing
           ? (helped && !helped.plans ? helped : { answer: null, sources: [], documents: 0, empty: true })
-          : await askQuestion(req.userId, question.trim(), history, where, progress, language);
+          : await askQuestion(req.userId, asked, history, where, progress, language);
       } catch (err) {
         // The person went away: nothing to say and nothing to keep.
         if (progress.signal?.aborted) return null;
@@ -249,8 +248,8 @@ export async function chatRoutes(app: HttpApp) {
         // The relay's daily allowance for the account is used up: say so, rather than that the question failed.
         if (modelWait(err)?.reason === 'limit') return { status: 429, error: 'the daily allowance of model calls is used up; it starts again at midnight UTC', code: 'limit' };
         // The plan's own words (its total is used up) are the relay's and quote nothing: they reach the screen as they are, with the code the panel words them by (T-165).
-        const code = (err as { code?: unknown }).code as string;
-        if ((modelWait(err)?.reason === 'plan' || modelWait(err)?.reason === 'fair_use') && PLAN_CODES.has(code)) return { status: 402, error: err instanceof Error ? err.message : 'the plan’s AI processing is used up', code };
+        const code = (err as { code?: unknown }).code;
+        if ((modelWait(err)?.reason === 'plan' || modelWait(err)?.reason === 'fair_use') && typeof code === 'string' && PLAN_CODES.has(code)) return { status: 402, error: err instanceof Error ? err.message : 'the plan’s AI processing is used up', code };
         if (modelWait(err)?.reason === 'unavailable') return { status: 503, error: 'the model does not answer just now', code: 'unavailable' };
         return { status: 502, error: 'could not answer just now' };
       }
@@ -260,17 +259,17 @@ export async function chatRoutes(app: HttpApp) {
       const now = new Date().toISOString();
       if (!conversation) {
         const id = uuidv4();
-        await store.conversations.create(req.userId, { id, title: titleOf(question), createdAt: now });
+        await store.conversations.create(req.userId, { id, title: titleOf(asked), createdAt: now });
         conversation = await store.conversations.find(req.userId, id);
       }
       // The app's own thread of notices is called "Activity" until a question is asked in it: then it is named by the question, as any other.
       else if (conversation.origin === 'activity' && conversation.title === ACTIVITY_TITLE) {
-        await store.conversations.rename(req.userId, conversation.id, titleOf(question));
+        await store.conversations.rename(req.userId, conversation.id, titleOf(asked));
         conversation = await store.conversations.find(req.userId, conversation.id);
       }
       await store.conversations.markRead(req.userId, conversation!.id);
       await store.conversations.append(req.userId, conversation!.id, [
-        { id: uuidv4(), role: 'user', content: question.trim(), sources: [], note: null, createdAt: now },
+        { id: uuidv4(), role: 'user', content: asked, sources: [], note: null, createdAt: now },
         { id: uuidv4(), role: 'assistant', content: answered.answer ?? '', sources: answered.sources, note: answered.empty ? 'empty' : answered.plans ? 'plans' : answered.answer === null ? 'none' : null, createdAt: new Date().toISOString() },
       ]);
       return { status: 200, body: { ...answered, conversation: { id: conversation!.id, title: conversation!.title } } };

@@ -2,9 +2,8 @@ import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { normaliseLicenseCode, suggestDuplicates } from '../doctors.js';
+import { LIMITS, text } from '../limits.js';
 
-const LIMITS = { name: 120, specialty: 80, clinic: 120, licenseCode: 40 };
-const text = (value: unknown, max: number) => (typeof value === 'string' && value.length <= max ? value : null);
 
 /**
  * The doctors a user has met on their documents. The directory is built by reading documents;
@@ -39,8 +38,8 @@ export async function doctorRoutes(app: HttpApp) {
 
       const change: { name?: string; specialty?: string | null; clinic?: string | null; licenseCode?: string | null } = {};
       if (body.name !== undefined) {
-        const name = text(body.name, LIMITS.name);
-        if (name === null || name.trim() === '') return reply.status(400).send({ error: `a name is 1 to ${LIMITS.name} characters` });
+        const name = text(body.name, LIMITS.doctorName);
+        if (name === null || name.trim() === '') return reply.status(400).send({ error: `a name is 1 to ${LIMITS.doctorName} characters` });
         change.name = name.trim();
       }
       for (const key of ['specialty', 'clinic'] as const) {

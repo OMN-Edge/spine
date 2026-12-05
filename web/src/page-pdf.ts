@@ -1,3 +1,4 @@
+import { stripAccents } from 'spine-core/text-fold';
 import { PDFDocument } from 'pdf-lib';
 import type { ReaderLanguage } from 'spine-core/languages';
 import { embedFaces, footPages, type PaperFonts } from './pdf-style';
@@ -32,4 +33,4 @@ export async function withPaperFoot(pdf: Uint8Array, title: string, language: Re
 }
 
 /** A file name from a document's title: letters, digits and dashes, short. */
-export const pdfName = (title: string): string => `${title.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).toLowerCase() || 'document'}.pdf`;
+export const pdfName = (title: string): string => `${stripAccents(title.normalize('NFKD')).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).toLowerCase() || 'document'}.pdf`;

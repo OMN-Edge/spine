@@ -2,13 +2,14 @@ import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
 import { HELP_TOPICS } from '../help.js';
+import { oneOf } from '../one-of.js';
 
 /**
  * What helps a person start: the chat's welcome, a tip the first time something happens, and the "Get started" checklist. The page decides
  * when to show each; this keeps what was shown (so a tip is not repeated, a second device does not greet again, and a welcome ignored a few
  * times stops) and says how far the person has got, from their records. Owner only; nothing here reaches a model.
  */
-export const GUIDE_KEYS = ['welcome', 'tip.grouping', 'tip.read', 'tip.share', 'tip.results', 'tip.doctors', 'tip.connections', 'checklist'] as const;
+const GUIDE_KEYS = ['welcome', 'tip.grouping', 'tip.read', 'tip.share', 'tip.results', 'tip.doctors', 'tip.connections', 'checklist'] as const;
 
 export async function guideRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
@@ -35,7 +36,7 @@ export async function guideRoutes(app: HttpApp) {
     });
   });
 
-  const known = (key: string) => (GUIDE_KEYS as readonly string[]).includes(key);
+  const known = oneOf(GUIDE_KEYS);
 
   app.post<{ Params: { key: string } }>('/api/guide/:key/shown', async (req, reply) => {
     if (!known(req.params.key)) return reply.status(404).send({ error: 'not found' });

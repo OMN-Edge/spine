@@ -149,7 +149,7 @@ const addMonths = (iso: string, months: number): Date => {
 };
 
 /** The day an account's trial is counted from: the day it was made, or the day it was approved where it had to wait for that (the wait is not the person's). */
-export const trialStart = (account: { created_at: string; approved_at?: string | null }): string =>
+const trialStart = (account: { created_at: string; approved_at?: string | null }): string =>
   account.approved_at && account.approved_at > account.created_at ? account.approved_at : account.created_at;
 
 export const trialEnd = (account: { created_at: string; approved_at?: string | null }): string => addMonths(trialStart(account), TRIAL_MONTHS).toISOString();
@@ -181,7 +181,7 @@ export function entitlementsOf(account: { created_at: string; approved_at?: stri
 }
 
 /** The paid plans from the least to the most: a change up this list, made now, is an upgrade. */
-export const PAID_ORDER: readonly PaidPlan[] = ['essential', 'premium', 'family'];
+const PAID_ORDER: readonly PaidPlan[] = ['essential', 'premium', 'family'];
 const rank = (plan: PlanId): number => PAID_ORDER.indexOf(plan as PaidPlan);
 
 /**

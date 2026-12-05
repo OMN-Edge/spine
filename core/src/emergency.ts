@@ -14,7 +14,7 @@ const items = (max: number, count: number) => z.array(z.string().trim().max(max)
 export const DETAIL_KINDS = ['national_id', 'insurance_number', 'insurer', 'passport', 'donor', 'other'] as const;
 export type DetailKind = (typeof DETAIL_KINDS)[number];
 
-export const detailSchema = z.object({
+const detailSchema = z.object({
   kind: z.enum(DETAIL_KINDS).default('other'),
   /** For `other`: what the number is. */
   label: line(40),
@@ -91,7 +91,7 @@ export const cardDirection = (language: string): 'rtl' | 'ltr' => (RIGHT_TO_LEFT
  * The card's second language: what the owner wrote, in another, so a paramedic who does not read the first can read the card. Translated once by the model when the owner asks, shown to the owner
  * to correct, and kept as their words from then on. The headings are fixed (`CARD_LABELS`); the names and the phone numbers are not translated.
  */
-export const secondSchema = z.object({
+const secondSchema = z.object({
   language: z.enum(SUPPORTED_LANGUAGES),
   allergies: items(120, 20),
   conditions: items(120, 20),
@@ -161,7 +161,7 @@ export function withIdentity(c: CardContent, identity: PersonIdentity): CardCont
 }
 
 /** What an official detail is called: its kind's name, or the owner's own label. Said in English; the page translates the kinds. */
-export const DETAIL_NAMES: Record<Exclude<DetailKind, 'other'>, string> = {
+const DETAIL_NAMES: Record<Exclude<DetailKind, 'other'>, string> = {
   national_id: 'National identification number', insurance_number: 'Health insurance number', insurer: 'Health insurer', passport: 'Passport or ID card number', donor: 'Organ donor',
 };
 export const detailLabel = (d: CardDetail): string => (d.kind === 'other' ? d.label || 'Other' : DETAIL_NAMES[d.kind]);

@@ -6,6 +6,8 @@
  * The interface itself is written in `INTERFACE_LANGUAGES` only; in any other language of the list the screens are in English and the
  * documents are translated (the page says so).
  */
+import { oneOf } from './one-of.js';
+
 export const INTERFACE_LANGUAGES = ['en', 'ro', 'fr', 'de'] as const;
 
 export const SUPPORTED_LANGUAGES = [
@@ -22,16 +24,15 @@ export type InterfaceLanguage = (typeof INTERFACE_LANGUAGES)[number];
  */
 export const READER_LANGUAGES = [...INTERFACE_LANGUAGES, 'it', 'es'] as const;
 export type ReaderLanguage = (typeof READER_LANGUAGES)[number];
-export const isReaderLanguage = (value: unknown): value is ReaderLanguage =>
-  typeof value === 'string' && (READER_LANGUAGES as readonly string[]).includes(value);
+export const isReaderLanguage = oneOf(READER_LANGUAGES);
 
-/** Each language's name in English, as the model is told it. */
 /**
  * Each language's name in itself, written down rather than asked of the browser: a browser's language data can lack one (the render's Chrome named
  * Albanian only in English), and a list of languages to choose from should read the same everywhere.
  */
 export const OWN_LANGUAGE_NAMES: Record<SupportedLanguage, string> = { en: "English", ro: "Română", fr: "Français", de: "Deutsch", it: "Italiano", es: "Español", pt: "Português", nl: "Nederlands", pl: "Polski", cs: "Čeština", sk: "Slovenčina", hu: "Magyar", bg: "Български", el: "Ελληνικά", hr: "Hrvatski", sl: "Slovenščina", sr: "Српски", bs: "Bosanski", mk: "Македонски", sq: "Shqip", uk: "Українська", ru: "Русский", tr: "Türkçe", sv: "Svenska", da: "Dansk", nb: "Norsk bokmål", fi: "Suomi", et: "Eesti", lv: "Latviešu", lt: "Lietuvių", ca: "Català", ar: "العربية", he: "עברית", fa: "فارسی", hi: "हिन्दी", bn: "বাংলা", ur: "اردو", zh: "中文", ja: "日本語", ko: "한국어", vi: "Tiếng Việt", th: "ไทย", id: "Indonesia", ms: "Melayu", sw: "Kiswahili" };
 
+/** Each language's name in English, as the model is told it. */
 export const LANGUAGE_NAMES: Record<SupportedLanguage, string> = {
   en: 'English', ro: 'Romanian', fr: 'French', de: 'German',
   it: 'Italian', es: 'Spanish', pt: 'Portuguese', nl: 'Dutch', pl: 'Polish', cs: 'Czech', sk: 'Slovak', hu: 'Hungarian', bg: 'Bulgarian',
@@ -41,11 +42,9 @@ export const LANGUAGE_NAMES: Record<SupportedLanguage, string> = {
   zh: 'Chinese (Simplified)', ja: 'Japanese', ko: 'Korean', vi: 'Vietnamese', th: 'Thai', id: 'Indonesian', ms: 'Malay', sw: 'Swahili',
 };
 
-export const isSupportedLanguage = (value: unknown): value is SupportedLanguage =>
-  typeof value === 'string' && (SUPPORTED_LANGUAGES as readonly string[]).includes(value);
+export const isSupportedLanguage = oneOf(SUPPORTED_LANGUAGES);
 
-export const isInterfaceLanguage = (value: unknown): value is InterfaceLanguage =>
-  typeof value === 'string' && (INTERFACE_LANGUAGES as readonly string[]).includes(value);
+export const isInterfaceLanguage = oneOf(INTERFACE_LANGUAGES);
 
 /**
  * What a document is written in, as a lowercase two- or three-letter code, or null. A code outside the list

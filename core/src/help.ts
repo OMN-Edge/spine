@@ -201,7 +201,7 @@ export const helpNames = (): string[] => {
 
 /** The numbers the texts name, from the plans themselves, so a text follows a plan that changes. */
 export const HELP_VALUES = { trialMonths: TRIAL_MONTHS, familyPeople: PLANS.family.profiles } as const;
-export const fillHelp = (text: string): string => text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in HELP_VALUES ? String(HELP_VALUES[name as keyof typeof HELP_VALUES]) : whole));
+const fillHelp = (text: string): string => text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in HELP_VALUES ? String(HELP_VALUES[name as keyof typeof HELP_VALUES]) : whole));
 
 /** A topic as one text, for the assistant and for the stored message the model reads back: the paragraphs for an instance with plans or without. */
 export const helpText = (topic: HelpTopic, plans = true): string => `${topic.question}\n\n${(plans ? topic.paragraphs : topic.withoutPlans ?? topic.paragraphs).map(fillHelp).join('\n\n')}`;

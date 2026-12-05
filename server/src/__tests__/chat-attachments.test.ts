@@ -48,6 +48,11 @@ describe('attaching a file in the chat', () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.conversation.title).toBe('results-march.pdf');
+    // Named as a conversation named by a question is: one space between words, and a long name cut with an ellipsis.
+    const spaced = (await attach([{ file: { name: 'blood   count  march.pdf', content: pdf('spaced scan') } }])).json();
+    expect(spaced.conversation.title).toBe('blood count march.pdf');
+    const long = (await attach([{ file: { name: `${'a'.repeat(70)}.pdf`, content: pdf('long scan') } }])).json();
+    expect(long.conversation.title).toBe(`${'a'.repeat(59)}…`);
     expect(body.files).toEqual([expect.objectContaining({ name: 'results-march.pdf', state: 'reading', upload_id: expect.any(String) })]);
     expect(mockStartJob).toHaveBeenCalledWith(body.files[0].upload_id, OWNER_ID);
 

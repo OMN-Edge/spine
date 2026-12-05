@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, type SharedListDocument, type TrendName } from '../api';
+import { fold } from 'spine-core/text-fold';
 import DocumentCard, { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import SpineLog from '../components/SpineLog';
 import SharedChat from '../components/SharedChat';
@@ -44,7 +45,6 @@ export function matchesSearch(doc: SharedListDocument, query: string, original: 
   const hay = fold([doc.title, doc.ai_summary, doc.user_notes, doc.provider, doc.doc_type ? t(DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type) : null, doc.doc_date, said?.title, said?.ai_summary, said?.user_notes].filter(Boolean).join(' '));
   return words.every(w => hay.includes(w));
 }
-const fold = (text: string): string => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
  * A link the owner wants to approve is not opened until this browser is let in (SECURITY.md M-19). The page asks the

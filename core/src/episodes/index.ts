@@ -6,6 +6,7 @@ import { describeError } from '../failure.js';
 import { linkingEnabled } from '../config.js';
 import { clusterDocuments, dayOf, type EpisodeLink } from './cluster.js';
 import { perUserDebounce } from '../concurrency.js';
+import { foldWords } from '../text-fold.js';
 
 /**
  * Proposing episodes (FR-ORG-01): which documents may belong together, from the data and from nothing else. No model is asked and no
@@ -18,7 +19,7 @@ import { perUserDebounce } from '../concurrency.js';
  */
 const NEAR_DAYS = 14;
 const providerKey = (p: string | null): string | null => {
-  const key = p?.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const key = p ? foldWords(p.normalize('NFKD')) : null;
   return key || null;
 };
 

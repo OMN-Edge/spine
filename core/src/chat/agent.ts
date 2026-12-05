@@ -21,7 +21,7 @@ import { buildActionTools } from './actions.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import type { DoctorEntry, Proposal } from './proposals.js';
-import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { DOCUMENT_SECTIONS, isDocumentSection, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import type { ChatProgress, ChatReply, ChatSource, ChatStep } from './index.js';
 import type { LinkWhy } from '../linking/why.js';
 import { clip, headline as head } from './text.js';
@@ -565,7 +565,7 @@ export function citedSources(labels: Iterable<string>, documentOf: (label: strin
   for (const cited of labels) {
     const [base, section] = cited.split('.');
     const doc = documentOf(base);
-    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && given(cited) ? (section as DocumentSection) : undefined;
+    const known = isDocumentSection(section) && given(cited) ? section : undefined;
     if (!doc || (section && !known) || seen.has(cited)) continue;
     seen.add(cited);
     sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });

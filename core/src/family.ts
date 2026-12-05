@@ -1,3 +1,5 @@
+import { isCalendarDay } from './dates.js';
+
 /**
  * The ages that matter for a child's profile (CR-FAM-01, CR-FAM-02, GDPR Art. 8): sixteen is the age at which a person may have an account of
  * their own with their guardian's consent (Romania has not lowered it), and eighteen is when the records are theirs. A birth date is kept
@@ -6,17 +8,11 @@
 export const OWN_ACCOUNT_AGE = 16;
 export const ADULT_AGE = 18;
 
-const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
 /** A birth date as `YYYY-MM-DD`, if it is a real day between 1900 and today; null otherwise. */
 export function parseBorn(text: string, now = new Date()): string | null {
-  const m = DATE.exec(text.trim());
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const date = new Date(Date.UTC(y, mo - 1, d));
-  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
-  if (y < 1900 || date.getTime() > now.getTime()) return null;
-  return text.trim();
+  const day = text.trim();
+  if (!isCalendarDay(day) || day < '1900-01-01' || new Date(`${day}T00:00:00Z`).getTime() > now.getTime()) return null;
+  return day;
 }
 
 /** Whole years on the day `now` (UTC), or null if there is no valid birth date. */
