@@ -4,6 +4,7 @@ import ro from './ro.json';
 import { appWords, type AppWords } from '../screen-controls';
 import fr from './fr.json';
 import de from './de.json';
+import { fill } from './fill';
 import { INTERFACE_LANGUAGES, LANGUAGE_NAMES, OWN_LANGUAGE_NAMES, SUPPORTED_LANGUAGES, isInterfaceLanguage, isReaderLanguage, isSupportedLanguage, type InterfaceLanguage, type ReaderLanguage, type SupportedLanguage } from 'spine-core/languages';
 
 /**
@@ -111,9 +112,6 @@ export function screenWords(lang: LanguageCode): AppWords {
   }
   return found;
 }
-
-const fill = (text: string, values?: Record<string, string | number>) =>
-  values ? text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole)) : text;
 
 let chosenListener: ((lang: LanguageCode) => void) | null = null;
 /** Who is told when the person picks a language (the app, to keep it on the account while signed in); one listener, null to stop. */

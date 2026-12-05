@@ -1,11 +1,6 @@
 import { msg } from './i18n';
 
 /**
- * How a document is named everywhere in the UI: its title (printed on it, or generated
- * when it was read), or failing that its type and provider. Never the upload's file name,
- * which is usually a scanner's "scan_0042.pdf" and says nothing about the contents.
- */
-/**
  * What a field is called on screen. The stored label is the machine key the model was asked to use
  * (`reason_for_visit`), which search and grouping rely on; this is only how it is shown. A label that is
  * not here (the model may invent one, or the owner typed one) is shown as written, with underscores
@@ -89,6 +84,11 @@ export interface Nameable {
   provider?: string | null;
 }
 
+/**
+ * How a document is named everywhere in the UI: its title (printed on it, or generated
+ * when it was read), or failing that its type and provider. Never the upload's file name,
+ * which is usually a scanner's "scan_0042.pdf" and says nothing about the contents.
+ */
 export function documentTitle(doc: Nameable, t: Translate = asWritten): string {
   if (doc.title?.trim()) return doc.title.trim();
   const type = t((doc.doc_type && DOC_TYPE_NAMES[doc.doc_type]) || 'Document');

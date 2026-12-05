@@ -1,16 +1,15 @@
 import { PDFDocument, PDFName, PDFString, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { A4, PAPER, drawBrand, drawVertebra, embedFaces, paperFonts, type PaperFonts } from './pdf-style';
+import { A4, PAPER, drawBrand, drawVertebra, embedFaces, wrap, type PaperFonts, type SheetLanguage } from './pdf-style';
+import { formatDate } from './format-core';
+import { fill } from './i18n/fill';
 import QRCode from 'qrcode';
-import { isReaderLanguage, type ReaderLanguage } from 'spine-core/languages';
+import { isReaderLanguage } from 'spine-core/languages';
 
 /**
  * A sheet for a share link (the owner's request): one A4 page with a button that opens the link where the PDF is read on a screen, a code to scan where it is printed, who shared, why, until
  * when and what the reader can and cannot do, and the address in full last, for the owner to print or send. It is made on the device from the link the owner just made, in the language of the link (the doctor's) where it has one, else the owner's; nothing is sent anywhere. The
  * address carries the key after `#`, so the sheet is as private as the link is: whoever holds it can open the records, and it says so.
  */
-/** The languages a sheet is written in: those of the reader's pages (T-64). */
-export type SheetLanguage = ReaderLanguage;
-
 interface Words { title: string; titleBy: string; open: string; scan: string; address: string; until: string; readOnly: string; approval: string; anyone: string; footer: string; docs: string }
 
 const WORDS: Record<SheetLanguage, Words> = {
@@ -34,23 +33,6 @@ export interface SheetInput {
   needsApproval: boolean;
   /** What it opens: how many documents, and the years they are from (T-69). */
   opens?: { documents: number; years: string | null } | null;
-}
-
-const day = (iso: string, language: SheetLanguage) => new Intl.DateTimeFormat({ en: 'en-GB', ro: 'ro-RO', fr: 'fr-FR', de: 'de-DE', it: 'it-IT', es: 'es-ES' }[language], language === 'en' ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(iso));
-
-/** A line broken into lines that fit a width, at spaces where there are any and anywhere for a long address. */
-export function wrap(text: string, face: PDFFont, size: number, width: number): string[] {
-  const out: string[] = [];
-  for (const raw of text.split('\n')) {
-    let current = '';
-    for (const word of raw.split(/(\s+)/)) {
-      for (const piece of face.widthOfTextAtSize(word, size) > width ? word.match(new RegExp(`.{1,${Math.max(8, Math.floor(width / (face.widthOfTextAtSize('0', size) || 6)))}}`, 'g')) ?? [word] : [word]) {
-        if (current && face.widthOfTextAtSize((current + piece).trimEnd(), size) > width) { out.push(current.trimEnd()); current = piece.trimStart(); } else current += piece;
-      }
-    }
-    out.push(current.trimEnd());
-  }
-  return out;
 }
 
 /** Makes a part of the page open an address when it is clicked: the whole address, so a key after `#` is never cut where its text wraps. */
@@ -92,7 +74,7 @@ export async function makeShareSheet(input: SheetInput, fonts: PaperFonts): Prom
   y -= 32;
   page.drawLine({ start: { x: M, y }, end: { x: M + width, y }, thickness: 1, color: PAPER.pine });
   y -= 22;
-  write(input.by ? w.titleBy.replace('{name}', () => input.by!) /* a function: a name with $& in it is written as it is */ : w.title, 24, display, PAPER.ink, 6);
+  write(input.by ? fill(w.titleBy, { name: input.by }) : w.title, 24, display, PAPER.ink, 6);
   if (input.note) write(input.note, 12, face, PAPER.muted, 0);
   y -= 22;
 
@@ -110,7 +92,7 @@ export async function makeShareSheet(input: SheetInput, fonts: PaperFonts): Prom
   page.drawText(w.open, { x: left + (bw - bold.widthOfTextAtSize(w.open, 16)) / 2, y: bottom + bh / 2 - 5.6, size: 16, font: bold, color: WHITE });
   clickable(doc, page, input.url, left, bottom, bw, bh);
   const facts: Array<[string, string]> = [
-    [w.until.replace(/\s*\{date\}.*$/, ''), day(input.expiresAt, input.language)],
+    [w.until.replace(/\s*\{date\}.*$/, ''), formatDate(input.expiresAt, input.language)],
     ...(input.opens ? [[w.docs, `${input.opens.documents}${input.opens.years ? ` · ${input.opens.years}` : ''}`] as [string, string]] : []),
   ];
   const labelWidth = Math.max(...facts.map(([l]) => bold.widthOfTextAtSize(l, 9))) + 16;
@@ -157,6 +139,3 @@ export async function makeShareSheet(input: SheetInput, fonts: PaperFonts): Prom
 export function sheetLanguage(link: string | null | undefined, owner: string | null | undefined): SheetLanguage {
   return isReaderLanguage(link) ? link : isReaderLanguage(owner) ? owner : 'en';
 }
-
-/** The papers' typefaces (`paperFonts`): Inter for the text, Literata for titles. */
-export const sheetFonts = paperFonts;

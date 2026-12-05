@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { makeShareSheet, sheetFonts, sheetLanguage, type SheetInput } from './share-sheet';
+import { makeShareSheet, sheetLanguage, type SheetInput } from './share-sheet';
+import { paperFonts } from './pdf-style';
 
 /** The PDF sheet for a share link: the link as text and as a code, and what the reader needs to know (the owner's request). */
 const font = readFileSync(new URL('../public/fonts/Inter-Regular.ttf', import.meta.url));
@@ -20,7 +21,7 @@ describe('the share sheet', () => {
     const real = globalThis.fetch;
     globalThis.fetch = (async (url: string) => { asked.push(String(url)); return new Response(readFileSync(new URL(`../public/fonts/${String(url).split('/').pop()}`, import.meta.url))); }) as typeof fetch;
     try {
-      const fonts = await sheetFonts();
+      const fonts = await paperFonts();
       expect(asked.map(u => u.split('/').pop()).sort()).toEqual(['Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'Literata-Medium.ttf']);
       const pdf = await makeShareSheet(input({ language: 'ro', by: 'Ștefania Țăranu' }), fonts);
       expect((await textOf(pdf)).text).toContain('Ștefania Țăranu');
