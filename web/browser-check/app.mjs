@@ -562,10 +562,12 @@ try {
     const again = await inForm();
     check(again?.note === reviewNote && again.values.includes(reviewValue), `Review opens the form again with the note and the value saved in it (${JSON.stringify(again)?.slice(0, 160)})`);
     await p.type('#d-notes', ' and not kept');
-    await click('Discard changes');
-    const discarded = await p.waitForFunction(() => !document.querySelector('#d-notes'), { timeout: 10000 }).then(() => true, () => false);
+    // The button is waited for, as Done is: on a slower machine it is not there the moment the typing ends, and the general click would go looking in the menus.
+    const discard = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Discard changes' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
+    if (discard) await discard.click();
+    const discarded = !!discard && await p.waitForFunction(() => !document.querySelector('#d-notes'), { timeout: 10000 }).then(() => true, () => false);
     const afterDiscard = discarded ? await inForm() : null;
-    check(discarded && afterDiscard?.note === reviewNote, 'Discard changes closes the form and leaves what was saved');
+    check(discarded && afterDiscard?.note === reviewNote, `Discard changes closes the form and leaves what was saved (${JSON.stringify({ button: !!discard, discarded, note: afterDiscard?.note?.slice(0, 60) })})`);
     if (afterDiscard) await click('Discard changes');
     await go('/review');
     await wait(1500);
