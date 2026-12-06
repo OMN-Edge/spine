@@ -10,9 +10,8 @@ export const RELAY_ROLE = 'spine_relay';
 const MAY = [
   // Of an account, when its trial began; never its address or how it signs in.
   'SELECT (id, created_at, approved_at) ON users',
-  // Spine's copy of each account's plan is what the relay reads; billing's own `subscriptions` stays readable until every relay in service reads the copy (a relay of the release
-  // before, still running while the server of this one starts, reads it), and goes with the release after.
-  'SELECT ON plan_state, subscriptions, family_members, support_holders, operator_settings',
+  // Spine's copy of each account's plan; never billing's own tables (the payment provider's ids are there).
+  'SELECT ON plan_state, family_members, support_holders, operator_settings',
   // Whose link a reader's pass is for.
   'SELECT (id, user_id, revoked_at) ON shared_bundles',
   'SELECT, INSERT, UPDATE, DELETE ON ai_usage, ai_seen, model_usage',

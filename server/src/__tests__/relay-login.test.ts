@@ -80,7 +80,7 @@ describe('the relay’s own login to the database', () => {
     const pool = asRelay(db);
     for (const text of [
       'SELECT email FROM users', 'SELECT password_hash FROM users', 'SELECT * FROM users', "UPDATE users SET password_hash = 'x'", 'DELETE FROM users',
-      'SELECT * FROM user_sessions', 'SELECT * FROM cookie_sessions', 'SELECT * FROM user_tokens', 'SELECT * FROM user_totp', 'SELECT * FROM vault_keys', 'SELECT * FROM efactura_documents',
+      'SELECT * FROM user_sessions', 'SELECT * FROM cookie_sessions', 'SELECT * FROM user_tokens', 'SELECT * FROM user_totp', 'SELECT * FROM vault_keys', 'SELECT * FROM efactura_documents', 'SELECT customer_id, subscription_id FROM subscriptions', 'SELECT * FROM billing_customers',
       "UPDATE subscriptions SET plan = 'family'", "INSERT INTO operator_settings (key, value, updated_at) VALUES ('a', 'b', 'c')", "UPDATE operator_settings SET value = 'x'",
       'SELECT * FROM relay_alerts', 'SELECT * FROM shared_bundles', 'CREATE TABLE mine (id TEXT)', 'DROP TABLE users',
     ]) await expect(pool.query(text), text).rejects.toThrow(/permission denied|must be owner/);

@@ -76,10 +76,10 @@ export function ArchiveList({ view, filter, onFilter, onPage }: { view: View; fi
 
   const filtered = !!(filter.search || filter.month || filter.anaf);
   const total = (r: ArchivedInvoice) => (r.total_minor === null || !r.currency ? '–' : format.cents(r.total_minor, r.currency));
-  const link = '-mr-3 block px-3 py-1 font-medium text-brand-700 hover:underline';
-  // The PDF as the buyer has it, and under it ANAF's signed copy where ANAF has accepted one of Spine's own.
+  const link = 'px-2 py-2 font-medium text-brand-700 hover:underline';
+  // The PDF as the buyer has it, and beside it ANAF's signed copy where ANAF has accepted one of Spine's own: side by side, so a row on a phone keeps its height.
   const pdf = (r: ArchivedInvoice) => (r.pdf || r.signed) && (
-    <div className="-my-1 shrink-0 text-right">
+    <div className="-my-2 -mr-2 flex shrink-0 justify-end">
       {r.pdf && <a href={`/api/admin/invoices/archive/${encodeURIComponent(r.id)}/pdf`} target="_blank" rel="noopener" aria-label={t('Open the PDF of {number}', { number: r.number })} className={link}>PDF</a>}
       {r.signed && <a href={`/api/admin/invoices/archive/${encodeURIComponent(r.id)}/anaf.zip`} download aria-label={t('Download ANAF’s signed copy of {number}', { number: r.number })} title={t('Download ANAF’s signed copy of {number}', { number: r.number })} className={link}>ZIP</a>}
     </div>
