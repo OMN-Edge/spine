@@ -147,6 +147,9 @@ let staticFailed = false;
   staticFailed = !kept?.includes('immutable') || !shell?.includes('max-age=0');
 }
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: (process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean), defaultViewport: { width: 1280, height: 900 } });
+// SPINE_CHECK_SLOW=<n> runs every page n times slower (Chrome's CPU throttling), as a slower machine such as CI's would: a step that only passes on a fast laptop fails here too.
+const SLOW = Number(process.env.SPINE_CHECK_SLOW) || 0;
+if (SLOW > 1) browser.on('targetcreated', async target => { if (target.type() === 'page') await (await target.page())?.emulateCPUThrottling(SLOW).catch(() => undefined); });
 let failed = staticFailed;
 let seen = () => '';
 // What the page and the core's worker said that was wrong, and the server's own log: a failed step is explained by these, so the first
@@ -388,15 +391,18 @@ try {
     await (await p.waitForFunction(() => [...document.querySelectorAll('[role=menu] button')].find(b => b.innerText.trim() === 'Sign out'))).asElement().click();
   };
   // A page that is not in the top bar itself is under More, and Sign out under the account's menu: they are opened when what is asked for is not on the page.
+  // What is asked for is waited for on the page first (it may not be drawn yet), and only then looked for in the menus; never found, the step says what it looked for.
   const click = async label => {
-    const find = () => p.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase())) ?? null, label);
-    let h = (await find()).asElement();
+    const find = () => p.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase()) && !e.disabled) ?? null, label);
+    let h = await p.waitForFunction(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase()) && !e.disabled), { timeout: 5000 }, label).then(x => x.asElement(), () => null);
     for (const menu of ['nav button[aria-haspopup=menu]:not([title]):not([aria-label])', 'nav button[aria-label="Account and settings"]']) {
       if (h) break;
       await p.evaluate(sel => document.querySelector(sel)?.click(), menu);
-      h = (await find()).asElement();
+      h = await p.waitForFunction(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase()) && !e.disabled), { timeout: 2000 }, label).then(x => x.asElement(), () => null);
       if (!h) await p.keyboard.press('Escape');
     }
+    if (!h) h = (await find()).asElement();
+    if (!h) throw new Error(`no button or link "${label}" on the page or in its menus`);
     await h.click();
   };
   // Chooses in one of the app's dropdowns (a combobox): opens it, then picks the option with that text. `within` narrows to one part of the page.
@@ -554,10 +560,17 @@ try {
     // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
     const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
     check(saved, 'Done closes the form and marks the document reviewed');
+    // Review is pressed again where the form did not open: on a slower machine the press can land while the page is still drawn again after a save or a discard.
     const inForm = async () => {
-      await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
-      if (!await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => true, () => false)) return null;
-      return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const review = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
+        if (!review) return null;
+        await review.click();
+        if (await p.waitForSelector('#d-notes', { timeout: 7000 }).then(() => true, () => false)) {
+          return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+        }
+      }
+      return null;
     };
     const again = await inForm();
     check(again?.note === reviewNote && again.values.includes(reviewValue), `Review opens the form again with the note and the value saved in it (${JSON.stringify(again)?.slice(0, 160)})`);
@@ -1755,7 +1768,7 @@ try {
     check(await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Delete for good')?.disabled === true), 'and does not delete before it is');
     await p.type('[role=alert] input', 'Temporary');
     await click('Delete for good');
-    for (let t = 0; t < 4000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); break; } await wait(250); }
+    for (let t = 0; t < 10000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); break; } await wait(250); }
     let gone = false;
     for (let t = 0; t < 45000 && !gone; t += 500) { gone = !(await text()).includes('Temporary') && (await text()).includes('Add a person'); if (!gone) await wait(500); }
     check(gone, 'the person is deleted, with their records');
@@ -1927,7 +1940,8 @@ try {
       q.on('pageerror', e => qErrors.push(e.message));
       const qText = () => q.evaluate(() => document.body.innerText);
       const qWait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await qText(), what)) return true; await wait(250); } return false; };
-      const qClick = async label => { const h = await q.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase())), label); await h.asElement().click(); };
+      // What is pressed is waited for (a slower machine draws a confirmation later than a laptop); never there, the step says what it looked for.
+      const qClick = async label => { const h = await q.waitForFunction(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase()) && !e.disabled), { timeout: 20000 }, label).then(x => x.asElement(), () => null); if (!h) throw new Error(`no button or link "${label}" on the page`); await h.click(); };
       // The link, followed by someone with no session, leads to signing in; the account is new, so the vault is made on the way.
       await q.goto(inviteLink.replace(/^https?:\/\/[^/]+/, `http://localhost:${front}`), { waitUntil: 'networkidle0' });
       check(await qWait('You have been invited', 15000), 'the link says the person has been invited, before any sign-in');
@@ -2026,7 +2040,8 @@ try {
       q.on('console', m => { if (m.type() === 'warn' && /could not|failed/i.test(m.text())) console.log('     teenager console:', m.text().slice(0, 300)); });
       const qText = () => q.evaluate(() => document.body.innerText);
       const qWait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await qText(), what)) return true; await wait(250); } return false; };
-      const qClick = async label => { const h = await q.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase())), label); await h.asElement().click(); };
+      // What is pressed is waited for (a slower machine draws a confirmation later than a laptop); never there, the step says what it looked for.
+      const qClick = async label => { const h = await q.waitForFunction(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase()) && !e.disabled), { timeout: 20000 }, label).then(x => x.asElement(), () => null); if (!h) throw new Error(`no button or link "${label}" on the page`); await h.click(); };
       await q.goto(selfLink.replace(/^https?:\/\/[^/]+/, `http://localhost:${front}`), { waitUntil: 'networkidle0' });
       await qWait('You have been invited', 15000);
       check(await qWait('invites you into your own records', 15000), 'the link to their own records says so before any sign-in');
@@ -2056,12 +2071,23 @@ try {
       check(await qWait('You are 18: these records can be yours', 10000), 'at eighteen they are offered to take the records over, on their page');
       await qClick('Take over my records');
       await qClick('Yes, they are mine now');
-      for (let t = 0; t < 6000; t += 250) { if (await q.$('[role=dialog] input[type=password]')) { await q.type('[role=dialog] input[type=password]', TEEN_MASTER); await q.keyboard.press('Enter'); break; } await wait(250); }
-      check(await qWait('These records are yours now', 60000), 'taking them over works, and the page says what happens to the people who looked after them');
+      // The password is asked again only where the last sign-in is not recent, in a dialog a slower machine draws later: what comes first, the dialog or the result, is waited for.
+      let asked = false;
+      for (let t = 0; t < 30000; t += 250) {
+        if (await q.$('[role=dialog] input[type=password]')) { asked = true; await q.type('[role=dialog] input[type=password]', TEEN_MASTER); await q.keyboard.press('Enter'); break; }
+        if (hasText(await qText(), 'These records are yours now')) break;
+        await wait(250);
+      }
+      // Taking over seals the records again on the device: real work, which a slowed run (SPINE_CHECK_SLOW) is given more time for.
+      const tookOver = await qWait('These records are yours now', 60000 * Math.max(1, SLOW / 2));
+      if (!tookOver) console.log(`     the teenager's page says: ${(await qText()).replace(/\s+/g, ' ').slice(0, 400)} (password asked: ${asked})`);
+      check(tookOver, 'taking them over works, and the page says what happens to the people who looked after them');
       check(!(await qText()).includes('kept by Jane Example'), 'they are listed as their own records now, not as shared');
       await wait(3000);
       check(!(await qText()).includes('These records are older than the last time'), 'taking them over raises no alarm of an earlier state: the new account counts its own (T-91)');
-      check(/check@example\.com · can change them · paused/.test(await qText()), 'the parent who kept them is listed, paused, with the choice to let them back in');
+      let paused = false;
+      for (let t = 0; t < 30000 && !paused; t += 250) { paused = /check@example\.com · can change them · paused/.test(await qText()); if (!paused) await wait(250); }
+      check(paused, 'the parent who kept them is listed, paused, with the choice to let them back in');
       const lost = (await qText()).split('\n').find(l => l.includes('took over'));
       if (lost) console.log('     the teenager\'s page says:', lost);
       check(!lost, 'the young adult is not told that records were lost: they are theirs');
@@ -2145,7 +2171,8 @@ try {
       q.on('pageerror', e => qErrors.push(e.message));
       const qText = () => q.evaluate(() => document.body.innerText);
       const qWait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await qText(), what)) return true; await wait(250); } return false; };
-      const qClick = async label => { const h = await q.evaluateHandle(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase())), label); await h.asElement().click(); };
+      // What is pressed is waited for (a slower machine draws a confirmation later than a laptop); never there, the step says what it looked for.
+      const qClick = async label => { const h = await q.waitForFunction(l => [...document.querySelectorAll('button,a')].find(e => e.offsetParent && e.innerText.trim().toLowerCase().startsWith(l.toLowerCase()) && !e.disabled), { timeout: 20000 }, label).then(x => x.asElement(), () => null); if (!h) throw new Error(`no button or link "${label}" on the page`); await h.click(); };
       await q.goto(seatLink.replace(/^https?:\/\/[^/]+/, `http://localhost:${front}`), { waitUntil: 'networkidle0' });
       check(await qWait('You have been invited to a shared plan', 15000), 'the link says the person has been invited, before any sign-in');
       check(!asked.some(u => u.includes('/family') && u.includes('.')), 'and the secret was never in a request the browser made');
@@ -2197,7 +2224,7 @@ try {
     const cdp = await p.createCDPSession();
     await cdp.send('WebAuthn.enable');
     await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
-    const reauth = async () => { for (let t = 0; t < 4000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); return; } await wait(250); } };
+    const reauth = async () => { for (let t = 0; t < 10000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); return; } await wait(250); } };
     await openAccount();
     check(await waitFor('Add a passkey on this device'), 'the account page offers passkeys');
     check((await text()).includes('they lose access to them when this account is deleted'), 'deleting the account says that the people let into its records lose them');

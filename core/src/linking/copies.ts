@@ -23,6 +23,16 @@ function overlap(a: Set<string>, b: Set<string>): number {
   return shared / Math.min(a.size, b.size);
 }
 
+/**
+ * The same title, or one that says the same and then more: two readings of one document may name it shorter or longer ("Certificat de concediu
+ * medical", "Certificat de concediu medical: Pneumonie lobară"). The longer must go on from a word's end, so "Analize" is not "Analizele urinii".
+ */
+function sameTitle(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short === long || long.startsWith(`${short} `);
+}
+
 export function isCopy(a: Document, b: Document, similarity: number | null = null): boolean {
   if (a.id === b.id) return false;
   // the same date, or both undated (a form with no date on it): then only what they say can tell a copy from another document
@@ -30,8 +40,7 @@ export function isCopy(a: Document, b: Document, similarity: number | null = nul
   if (!a.doc_type || a.doc_type !== b.doc_type) return false;
   const provider = key(a.provider);
   if (!provider || provider !== key(b.provider)) return false;
-  const title = key(a.title);
-  if (!title || title !== key(b.title)) return false;
+  if (!sameTitle(key(a.title), key(b.title))) return false;
   if (similarity !== null) return similarity >= SAME_SCORE;
   // no embeddings: the summaries must say the same things (a document with no summary yet cannot be told from a copy, so it is not taken for one)
   return !!a.ai_summary && !!b.ai_summary && overlap(words(a.ai_summary), words(b.ai_summary)) >= SAME_WORDS;

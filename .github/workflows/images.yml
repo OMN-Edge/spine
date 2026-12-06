@@ -77,6 +77,12 @@ jobs:
           echo "server_digest=$(cat spine.digest)" >> "$GITHUB_OUTPUT"
           echo "relay=$repo-relay" >> "$GITHUB_OUTPUT"
           echo "relay_digest=$(cat spine-relay.digest)" >> "$GITHUB_OUTPUT"
+      # The attestation is pushed next to the image by Docker's own credentials, which skopeo's above are not: the same token, given to Docker.
+      - name: Sign in to the registry for the attestations
+        env:
+          REGISTRY_USER: '${{ github.actor }}'
+          REGISTRY_TOKEN: '${{ github.token }}'
+        run: echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ steps.push.outputs.server }}

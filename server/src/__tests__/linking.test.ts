@@ -389,6 +389,19 @@ describe('a document held twice', () => {
     expect((await linksOf(early.id)).some(l => [l.from_document_id, l.to_document_id].includes(consult.id))).toBe(true);
     expect(await linksOf(late.id)).toEqual([]);
   });
+
+  it('loses a suggestion made before it was known to be a copy, and keeps one the owner confirmed', async () => {
+    // The copy was read first and linked to its original before the original's reading was done (a real model, 2026-12-06): when links are
+    // looked for again, the two are one document, and the suggestion between them goes.
+    const { consult, early, late } = await withCopy();
+    const store = getStore();
+    const now = new Date().toISOString();
+    await store.links.add(OWNER_ID, { from_document_id: early.id, to_document_id: late.id, kind: 'same_episode', state: 'proposed', source: 'auto', reason: null }, now);
+    await store.links.add(OWNER_ID, { from_document_id: consult.id, to_document_id: late.id, kind: 'same_episode', state: 'confirmed', source: 'auto', reason: null }, now);
+    await findLinks(OWNER_ID, late.id);
+    const between = (await linksOf(late.id)).map(l => `${l.from_document_id === consult.id ? 'consult' : 'early'}:${l.state}`);
+    expect(between).toEqual(['consult:confirmed']);
+  });
 });
 
 describe('the chain', () => {
