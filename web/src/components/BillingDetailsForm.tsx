@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { BUCHAREST, COUNTRIES, RO_COUNTIES, billingDetailsSchema, type BillingDetails } from 'spine-core/billing/billing-details';
 import { api } from '../api';
 import { msg, useI18n } from '../i18n';
-import { buttonClass, fieldClass, Notice } from './AuthCard';
+import { fieldClass, Notice } from './AuthCard';
+import { buttonClass } from './buttons';
 
 /**
  * Who an invoice is made out to, asked before a purchase where the operator issues the invoices (docs/billing.md). A buyer in Romania also gives a county (and a

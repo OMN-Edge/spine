@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type InvoiceSeller } from '../api';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 /**
  * Who the invoices are made out by, on the admin page (the server's `billing/invoicing/seller.ts` checks it): what Spine's own PDF of an invoice a service issued shows, as it was when the invoice was made.
@@ -79,7 +80,7 @@ export default function AdminSeller() {
         {canEdit && accounts.length < 6 && <button type="button" onClick={() => setForm(f => ({ ...f, accounts: [...accounts, EMPTY_ACCOUNT] }))} className="mt-3 text-sm text-brand-700 hover:underline">{t('Add an account')}</button>}
         {canEdit && (
           <div className="mt-5 flex items-center gap-3">
-            <button type="submit" className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Save')}</button>
+            <button type="submit" className={action()}>{t('Save')}</button>
             {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
           </div>
         )}

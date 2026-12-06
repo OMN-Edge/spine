@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 export interface PickOption { value: string; label: string; /** Shown at the end of the line (a count). */ hint?: string }
 
@@ -57,7 +58,7 @@ export default function PickList({ title, options, values, several = false, done
             );
           })}
         </ul>
-        <button type="button" onClick={onClose} className="m-4 rounded bg-brand-600 px-4 py-2.5 text-base font-medium text-white hover:bg-brand-700 sm:hidden">{done ?? t('Done')}</button>
+        <button type="button" onClick={onClose} className={`${action({ size: 'lg' })} m-4 sm:hidden`}>{done ?? t('Done')}</button>
       </div>
     </>
   );

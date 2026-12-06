@@ -10,6 +10,7 @@ import { useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
 import { pdfName } from '../page-pdf';
 import { saveBlob } from '../save-blob';
+import { action } from './buttons';
 
 /**
  * "Download as files" beside "Create link" (T-25): the documents the chosen scope picks, as one PDF for an insurer's portal or a doctor who wants files, with a cover that lists them. It takes the
@@ -63,7 +64,7 @@ export default function ClaimExport({ scope, scopeValue, ready, language, name }
             <input type="checkbox" checked={summaries} onChange={e => setSummaries(e.target.checked)} className="mt-0.5" />
             <span>{t('Add a translated summary of each document in another language, in {language}', { language: languageName(target, lang) })}<span className="block text-xs text-gray-500">{t('A machine translation, marked as one. Off unless you tick it.')}</span></span>
           </label>
-          <button type="button" disabled={!ready || !!busy} onClick={() => void download()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{busy || t('Download as files')}</button>
+          <button type="button" disabled={!ready || !!busy} onClick={() => void download()} className={action({ kind: 'outlined' })}>{busy || t('Download as files')}</button>
         </>
       ) : <p className="text-sm text-gray-600" role="note">{t('Part of Premium')}</p>}
       {error && <p className="text-xs text-red-700" role="alert">{error}</p>}

@@ -4,6 +4,7 @@ import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import Pager, { usePage } from './Pager';
+import { action } from './buttons';
 
 type View = Awaited<ReturnType<typeof api.admin.invoices>>;
 
@@ -45,8 +46,8 @@ export default function AdminInvoices() {
                   {row.reason && <div className="text-xs text-gray-700 break-words">{row.reason}</div>}
                   <div className="text-xs text-gray-600">{t('Tried: {n}', { n: row.attempts })} · {format.dateTime(row.at)}</div>
                 </div>
-                {row.can_retry && <button type="button" onClick={() => void act(row.ref, 'retry')} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Try again')}</button>}
-                <button type="button" onClick={() => void act(row.ref, 'settle')} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Mark as done by hand')}</button>
+                {row.can_retry && <button type="button" onClick={() => void act(row.ref, 'retry')} className={action()}>{t('Try again')}</button>}
+                <button type="button" onClick={() => void act(row.ref, 'settle')} className={action({ kind: 'outlined' })}>{t('Mark as done by hand')}</button>
               </li>
             ))}
           </ul>

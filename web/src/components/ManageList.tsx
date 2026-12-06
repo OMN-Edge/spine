@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import { Combobox, fold, typedValue } from './Combobox';
+import { action } from './buttons';
 
 export interface ManagedItem {
   key: string;
@@ -100,7 +101,7 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
                       options={others(item)}
                       className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                     />
-                    <button type="submit" disabled={busy || editing.name.trim() === '' || editing.name === item.name || editing.name === said(item)} className="shrink-0 bg-brand-600 text-white rounded px-3 py-1.5 text-sm disabled:opacity-50">{t('Save')}</button>
+                    <button type="submit" disabled={busy || editing.name.trim() === '' || editing.name === item.name || editing.name === said(item)} className={`${action({ size: 'sm' })} shrink-0`}>{t('Save')}</button>
                     <button type="button" onClick={() => setEditing(null)} className="shrink-0 px-2 text-sm text-gray-500">{t('Cancel')}</button>
                   </div>
                   <p className="text-xs text-gray-500 mt-1">{t('A name that is already in the list merges the two.')}</p>
@@ -111,8 +112,8 @@ export default function ManageList({ items, filterLabel, removeLabel, removeWarn
                 <div role="alertdialog" aria-label={removeLabel} className="mt-3 bg-red-50 border border-red-200 rounded-lg p-3 text-xs">
                   <p className="text-red-900">{removeWarning(item)}</p>
                   <div className="flex gap-2 mt-3">
-                    <button type="button" disabled={busy} onClick={() => void run(() => onRemove(item))} className="bg-red-600 text-white rounded-lg px-3 py-1.5 hover:bg-red-700 disabled:opacity-50">{removeLabel}</button>
-                    <button type="button" onClick={() => setRemoving(null)} className="px-3 py-1.5 rounded-lg text-gray-600 border border-gray-300 hover:bg-white">{t('Cancel')}</button>
+                    <button type="button" disabled={busy} onClick={() => void run(() => onRemove(item))} className={action({ kind: 'danger', size: 'sm' })}>{removeLabel}</button>
+                    <button type="button" onClick={() => setRemoving(null)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Cancel')}</button>
                   </div>
                 </div>
               )}

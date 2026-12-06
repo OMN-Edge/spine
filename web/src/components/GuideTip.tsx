@@ -4,7 +4,8 @@ import { api, type GuideKey, type GuideState } from '../api';
 import { useAuth } from '../auth';
 import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
-import { fieldClass, outlinedButtonClass } from './AuthCard';
+import { fieldClass } from './AuthCard';
+import { outlinedButtonClass } from './buttons';
 import { useChat } from './ChatProvider';
 import { helpTopic, HELP_VALUES } from 'spine-core/help';
 import { changeProfile, useProfiles } from '../profiles';
@@ -82,7 +83,7 @@ function NameStep({ save }: { save: (name: string) => Promise<void> }) {
     <form onSubmit={submit} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
       <label htmlFor={id} className="text-gray-800">{t('Whose documents are these?')}</label>
       <input id={id} type="text" autoComplete="name" maxLength={60} placeholder={t('Your name')} value={name} onChange={e => setName(e.target.value)} className={`${fieldClass} min-w-0 flex-1 basis-40 !px-3 !py-1.5 text-sm`} />
-      <button type="submit" disabled={busy || !name.trim()} className={`${outlinedButtonClass} text-sm`}>{t('Save')}</button>
+      <button type="submit" disabled={busy || !name.trim()} className={outlinedButtonClass}>{t('Save')}</button>
       {failed && <p role="alert" className="w-full text-sm text-red-600">{t('The name could not be saved. Try again.')}</p>}
     </form>
   );

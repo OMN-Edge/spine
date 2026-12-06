@@ -6,6 +6,7 @@ import { makeShareSheet, sheetLanguage } from '../share-sheet';
 import { paperFonts } from '../pdf-style';
 import { pdfName } from '../page-pdf';
 import { saveBlob } from '../save-blob';
+import { action } from './buttons';
 
 export type LinkAddress = { url: string; by: string | null; note: string | null } | 'not_kept' | null;
 
@@ -64,7 +65,7 @@ export function LinkActionsView({ address, canSend, copied, shown, paperFailed, 
 }) {
   const { t } = useI18n();
   if (address === 'not_kept') return <p className={`text-xs text-gray-500 ${className}`}>{t('This link’s address was shown once and was not kept. Make a new one.')}</p>;
-  const filled = 'rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700';
+  const filled = action({ size: 'sm' });
   const quiet = 'text-sm text-brand-600 hover:underline';
   return (
     <div className={className}>

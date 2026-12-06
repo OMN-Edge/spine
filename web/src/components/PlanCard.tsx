@@ -5,7 +5,8 @@ import { api, ApiError } from '../api';
 import { openProviderPage, planChanged, useBilling } from '../billing';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { buttonClass, Notice } from './AuthCard';
+import { Notice } from './AuthCard';
+import { action, buttonClass } from './buttons';
 import ArchiveProgress from './ArchiveProgress';
 import BillingDetailsForm from './BillingDetailsForm';
 import InvoiceList, { type InvoiceRow } from './InvoiceList';
@@ -157,7 +158,7 @@ export default function PlanCard() {
           <p className="text-sm text-amber-700 mb-3">{t('Your paid plan is paused: its payment did not go through. Your records are all here; the free plan’s limits apply until the payment is made, and then your plan resumes as it was.')}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>
-            <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>
+            <button disabled={busy} onClick={() => void retry()} className={action({ kind: 'outlined' })}>{t('Try the payment again')}</button>
             <button disabled={busy} onClick={() => go(() => api.billing.portal('cancel'))} className="text-brand-600 hover:underline">{t('Cancel plan')}</button>
           </div>
         </div>
@@ -208,7 +209,7 @@ export default function PlanCard() {
       {/* Not while a withdrawal is being paid back: the checkout refuses until it is. */}
       {!paid && !withdrawn && prices && (
         <p className="mb-3 text-sm">
-          <Link to="/plans" className={offer ? `${buttonClass} inline-block w-auto text-center` : 'rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50'}>{t('Choose a plan')}</Link>
+          <Link to="/plans" className={offer ? `${action({ size: 'lg' })} inline-block text-center` : action({ kind: 'outlined' })}>{t('Choose a plan')}</Link>
         </p>
       )}
       {/* What is done with a subscription, shown while there is one: an account the provider knows from a plan that has ended has its invoices below and the plans above. */}
@@ -216,10 +217,10 @@ export default function PlanCard() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {/* A payment that did not go through comes first: the card is changed on the provider's page. */}
           {sub?.status === 'past_due' && <button disabled={busy} onClick={() => go(() => api.billing.portal('payment_method'))} className={buttonClass}>{t('Update payment method')}</button>}
-          {sub?.status === 'past_due' && retried !== 'paid' && <button disabled={busy} onClick={() => void retry()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Try the payment again')}</button>}
-          {paid && !withdrawn && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Change plan')}</Link>}
+          {sub?.status === 'past_due' && retried !== 'paid' && <button disabled={busy} onClick={() => void retry()} className={action({ kind: 'outlined' })}>{t('Try the payment again')}</button>}
+          {paid && !withdrawn && billing.seat !== 'member' && !sub?.ends_at && <Link to="/plans" className={action({ kind: 'outlined' })}>{t('Change plan')}</Link>}
           {/* A plan that was cancelled and has not ended yet is kept on the provider's page, where the renewal is put back. */}
-          {paid && !withdrawn && billing.seat !== 'member' && sub?.provider === 'stripe' && !!sub.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Keep {plan}', { plan: name })}</button>}
+          {paid && !withdrawn && billing.seat !== 'member' && sub?.provider === 'stripe' && !!sub.ends_at && <button disabled={busy} onClick={() => go(() => api.billing.portal())} className={action({ kind: 'outlined' })}>{t('Keep {plan}', { plan: name })}</button>}
           {/* An ending plan is not changed; the plans are still there to read, and to choose from when it ends. */}
           {paid && !withdrawn && billing.seat !== 'member' && !!sub?.ends_at && <Link to="/plans" className="text-brand-600 hover:underline">{t('See all plans')}</Link>}
           {/* Cancelling is done on the provider's page, opened on that step; its message to the server is what marks the plan as ending. */}
@@ -242,7 +243,7 @@ export default function PlanCard() {
           {billing.withdrawal?.until && <p className="text-xs text-gray-500">{t('You can ask until {date}.', { date: day(billing.withdrawal.until) })}</p>}
           <p className="text-xs text-gray-500">{t('Cancelling is something else: it stops the renewal and you keep the plan to the end of what you paid for, with nothing paid back.')}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button disabled={busy} onClick={() => void withdraw()} className="rounded border border-gray-300 px-4 py-1.5 text-gray-700 hover:bg-gray-50">{t('Withdraw and end my plan')}</button>
+            <button disabled={busy} onClick={() => void withdraw()} className={action({ kind: 'outlined' })}>{t('Withdraw and end my plan')}</button>
             <button type="button" disabled={busy} onClick={() => setWithdrawing(false)} className="text-sm text-brand-600 hover:underline">{t('Keep my plan')}</button>
           </div>
         </div>

@@ -6,6 +6,7 @@ import type { RegroupNotice, UploadNotice } from '../api';
 import { msg, useI18n } from '../i18n';
 import { documentTitle, pageRange } from '../titles';
 import { useListTitles } from '../useListTitles';
+import { action } from './buttons';
 
 /**
  * What the app said when an upload had been read, drawn here in the person's language from the facts it stored. The buttons are
@@ -90,8 +91,8 @@ function ConfirmGrouping({ uploadId, onLeave }: { uploadId: string; onLeave: () 
     <div className="mt-2 text-xs text-gray-600">
       <p>{t('The grouping is waiting for you to confirm it. Until then these documents are out of the timeline and search.')}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <Link to={`/uploads/${uploadId}`} onClick={onLeave} className="rounded border border-gray-200 px-3 py-1.5 text-gray-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">{t('Check the grouping')}</Link>
-        <button type="button" disabled={state === 'working'} onClick={() => void confirm()} className="rounded bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{state === 'working' ? t('Confirming the grouping') : t('Grouping is right')}</button>
+        <Link to={`/uploads/${uploadId}`} onClick={onLeave} className={action({ kind: 'outlined', size: 'sm' })}>{t('Check the grouping')}</Link>
+        <button type="button" disabled={state === 'working'} onClick={() => void confirm()} className={action({ size: 'sm' })}>{state === 'working' ? t('Confirming the grouping') : t('Grouping is right')}</button>
       </div>
       {state === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('Could not confirm the grouping')}</p>}
     </div>
@@ -108,7 +109,7 @@ export function RegroupNoticeMessage({ notice, onLeave }: { notice: RegroupNotic
   return (
     <div className="text-sm text-gray-900">
       <p>{tn(notice.groups_changed, 'I looked at the pages of “{name}” and have {n} suggestion for the grouping.', 'I looked at the pages of “{name}” and have {n} suggestions for the grouping.', { name })} {t('Nothing changes until you apply it.')}</p>
-      <p className="mt-3"><Link to={`/uploads/${notice.upload_id}?suggestions`} onClick={onLeave} className="inline-block rounded bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700">{t('See them on the page')}</Link></p>
+      <p className="mt-3"><Link to={`/uploads/${notice.upload_id}?suggestions`} onClick={onLeave} className={`${action({ size: 'sm' })} inline-block`}>{t('See them on the page')}</Link></p>
     </div>
   );
 }
@@ -175,8 +176,8 @@ function MatchQuestions({ uploadId }: { uploadId: string }) {
   };
 
   const label = (kind: MatchQuestion['kind']) => kind === 'doctor' ? t('doctor') : kind === 'test' ? t('test') : kind === 'tag' ? t('tag') : t('clinic or laboratory');
-  const btn = 'rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50';
-  const yes = 'rounded-full bg-brand-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50';
+  const btn = action({ kind: 'outlined', size: 'sm' });
+  const yes = action({ size: 'sm' });
 
   return (
     <section className="mt-3 rounded-lg border border-brand-100 bg-brand-50/40 p-2.5" aria-label={t('Please check these')}>

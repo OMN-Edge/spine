@@ -10,6 +10,7 @@ import { useScreen } from '../components/ChatProvider';
 import GuideTip from '../components/GuideTip';
 import { useLoad } from '../components/useLoad';
 import { Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 /** For a test written two ways by two labs: count this one as another, and remember it for later documents. */
 function MergeTest({ canonical, others, label }: { canonical: string; others: TrendName[]; label: (name: string) => string }) {
@@ -42,7 +43,7 @@ function MergeTest({ canonical, others, label }: { canonical: string; others: Tr
           ariaLabel={t('Count this test as')} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-1.5 bg-white" value={into} onChange={setInto} placeholder={t('Choose a test…')}
           options={others.map(o => ({ value: o.canonical, label: label(o.name), hint: String(o.count) })).sort((a, b) => a.label.localeCompare(b.label, lang, { sensitivity: 'base', numeric: true }))}
         />
-        <button onClick={merge} disabled={!into || busy} className="shrink-0 px-4 py-1.5 rounded text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
+        <button onClick={merge} disabled={!into || busy} className={`${action({ kind: 'outlined' })} shrink-0`}>{t('Merge')}</button>
       </div>
       {error && <p className="text-sm text-red-600 mt-2" role="alert">{error}</p>}
     </div>

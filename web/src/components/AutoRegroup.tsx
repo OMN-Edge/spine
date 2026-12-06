@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { documentTitle } from '../titles';
 import { previewOf, suggestionsOf, type Preview, type PreviewItem, type Suggestion } from '../regroup-preview';
 import DeviceImg from './DeviceImg';
+import { action } from './buttons';
 
 /**
  * "Sort automatically", for an upload that holds many documents mixed together. Spine compares the pages (words, reference numbers, dates, "page k of n",
@@ -185,10 +186,10 @@ export function RegroupPreview({ regroup, layout, onApplied }: { regroup: Regrou
                 </button>
               ))}
             </div>
-            <button type="button" disabled={regroup.working || changes === 0} onClick={() => void apply()} className="rounded-lg bg-brand-600 px-3 py-1.5 text-white hover:bg-brand-700 disabled:opacity-50">
+            <button type="button" disabled={regroup.working || changes === 0} onClick={() => void apply()} className={action({ size: 'sm' })}>
               {regroup.working ? t('Working…') : t('Apply the changes')}
             </button>
-            <button type="button" disabled={regroup.working} onClick={regroup.close} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-gray-700 hover:bg-gray-50">{t('Cancel')}</button>
+            <button type="button" disabled={regroup.working} onClick={regroup.close} className={action({ kind: 'outlined', size: 'sm' })}>{t('Cancel')}</button>
           </div>
         </div>
         <p className="mt-1 text-xs text-brand-800">{t('Spine compared the pages and asked the reading service which belong together. Untick a document, or press × on a page to leave it where it is. Nothing changes until you apply.')}</p>
@@ -250,7 +251,7 @@ export function RegroupPreview({ regroup, layout, onApplied }: { regroup: Regrou
                   <span>{s.title ?? t('A document of pages {pages}', { pages: pages.map(p => p.page_number).join(', ') })}</span>
                   <Sureness s={s} />
                   {pages.length > 0 && (
-                    <button type="button" disabled={regroup.working} onClick={() => edit(s.key, x => ({ ...x, on: true }))} className="ml-auto rounded-lg border border-brand-200 px-2.5 py-0.5 text-xs text-brand-700 hover:bg-brand-50">{t('Include')}</button>
+                    <button type="button" disabled={regroup.working} onClick={() => edit(s.key, x => ({ ...x, on: true }))} className={`${action({ kind: 'outlined', size: 'sm' })} ml-auto`}>{t('Include')}</button>
                   )}
                 </li>
               );

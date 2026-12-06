@@ -9,6 +9,7 @@ import { useEpisodeName } from '../components/episode';
 import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
 import { cardClass, Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 const box = `${cardClass} p-4`;
 
@@ -112,7 +113,7 @@ export default function Episodes() {
           <button
             type="button" disabled={drafting.ids.length === 0}
             onClick={() => { const d = drafting; setDrafting(null); void act(() => api.episodes.create(d.title.trim(), d.ids)); }}
-            className="bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50"
+            className={action()}
           >
             {t('Create the episode')}
           </button>

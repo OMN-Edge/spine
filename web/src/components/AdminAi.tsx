@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type AdminAiPage } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { action } from './buttons';
 
 /**
  * The AI page of the operator: which model each provider answers with, and what each model costs. A model is saved only once the relay has checked that its provider is
@@ -95,7 +96,7 @@ export function AiPanel({ page, working, message, onSetModel, onFetch, onApply, 
             <label className="sr-only" htmlFor={`ai-model-${active.id}`}>{t('Model of {provider}', { provider: active.label })}</label>
             <input id={`ai-model-${active.id}`} list={`ai-suggest-${active.id}`} value={draft} placeholder={t('a model id')} onChange={e => setDraft(e.target.value)} className="w-72 rounded-full border border-gray-300 bg-surface px-4 py-1.5 text-sm focus:border-brand-500" />
             <datalist id={`ai-suggest-${active.id}`}>{active.suggestions.map(s => <option key={s} value={s} />)}</datalist>
-            <button type="submit" disabled={!changed || working !== null} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{working === active.id ? t('Checking…') : t('Check and save')}</button>
+            <button type="submit" disabled={!changed || working !== null} className={action()}>{working === active.id ? t('Checking…') : t('Check and save')}</button>
             {active.model && <button type="button" disabled={working !== null} onClick={() => { setDraft(null); onSetModel(active.id, null); }} className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">{t('Use the environment’s model')}</button>}
           </form>
           {say(active.id)}
@@ -116,7 +117,7 @@ export function AiPanel({ page, working, message, onSetModel, onFetch, onApply, 
       )}
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
-        <button type="button" disabled={working !== null} onClick={() => onFetch()} className="rounded border border-gray-300 px-4 py-1.5 text-sm font-medium hover:bg-gray-100 disabled:opacity-40">{working === 'fetch' ? t('Reading…') : t('Fetch prices now')}</button>
+        <button type="button" disabled={working !== null} onClick={() => onFetch()} className={action({ kind: 'outlined' })}>{working === 'fetch' ? t('Reading…') : t('Fetch prices now')}</button>
         <span className="text-sm text-gray-600">{page.prices.fetched_at ? t('Last read {time}. They are read every day.', { time: format.dateTime(page.prices.fetched_at) }) : t('Not read yet. They are read every day.')}</span>
       </div>
       {say(w => w === 'fetch' || w.startsWith('price-'))}
@@ -134,7 +135,7 @@ export function AiPanel({ page, working, message, onSetModel, onFetch, onApply, 
                   <span>{t('{input} in, {output} out', { input: euro(p.inputPerMillionEur), output: euro(p.outputPerMillionEur) })}</span>
                   <span className="ml-2 text-xs text-gray-500">{t('{inputUsd} / {outputUsd} dollars at {rate} euros a dollar', { inputUsd: p.inputUsd, outputUsd: p.outputUsd, rate: p.rate })}</span>
                 </span>
-                <button type="button" disabled={working !== null} onClick={() => onApply(p.model)} className="rounded bg-brand-600 px-4 py-1 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Apply')}</button>
+                <button type="button" disabled={working !== null} onClick={() => onApply(p.model)} className={action()}>{t('Apply')}</button>
               </li>
             ))}
           </ul>

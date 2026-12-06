@@ -4,7 +4,8 @@ import { vaultState, OpenError } from '../../crypto/vault-state';
 import type { UnlockedKeys } from '../../crypto/keys';
 import { openSupportKey, receiveSupportKey, sealSupportKey, type SupportKeyPair } from '../../crypto/support';
 import { useI18n } from '../../i18n';
-import { buttonClass, Field } from '../AuthCard';
+import { Field } from '../AuthCard';
+import { buttonClass } from '../buttons';
 
 /**
  * The account's own keys on the operator's side, which stands outside the records' lock: the desk and the giving of the support key need them, the
@@ -52,7 +53,7 @@ export function PasswordPrompt({ unlock, text }: { unlock: (password: string) =>
       <p className="mb-4 text-sm text-gray-600">{text}</p>
       <Field label={t('Password')} type="password" autoFocus autoComplete="current-password" value={password} error={error}
         onChange={e => { setPassword(e.target.value); if (state !== 'busy') setState('idle'); }} />
-      <button type="submit" disabled={state === 'busy' || !password} className={`${buttonClass} mt-1 text-base`}>{state === 'busy' ? t('Opening…') : t('Open')}</button>
+      <button type="submit" disabled={state === 'busy' || !password} className={`${buttonClass} mt-1`}>{state === 'busy' ? t('Opening…') : t('Open')}</button>
     </form>
   );
 }

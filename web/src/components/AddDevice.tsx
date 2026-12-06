@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserOf } from 'spine-core/browser-name';
 import QRCode from 'qrcode';
 import { api, type EnrolmentOffer } from '../api';
-import { Notice, secondaryButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { action, secondaryButtonClass } from './buttons';
 import { useI18n } from '../i18n';
 import { vaultState } from '../crypto/vault-state';
 import { showCode } from '../crypto/enrolment';
@@ -88,8 +89,8 @@ export default function AddDevice() {
               <p className="text-xs text-gray-700 mt-1 mb-3">{t('Approve it only if you started this yourself, just now, on a device you hold.')}</p>
               {offer.state === 'requested' && (
                 <div className="flex gap-2">
-                  <button type="button" disabled={busy} onClick={() => void decide(true)} className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm font-medium hover:bg-brand-700">{t('Approve')}</button>
-                  <button type="button" disabled={busy} onClick={() => void decide(false)} className="border border-gray-300 rounded px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Refuse')}</button>
+                  <button type="button" disabled={busy} onClick={() => void decide(true)} className={action()}>{t('Approve')}</button>
+                  <button type="button" disabled={busy} onClick={() => void decide(false)} className={action({ kind: 'outlined' })}>{t('Refuse')}</button>
                 </div>
               )}
             </div>

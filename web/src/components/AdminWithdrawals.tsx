@@ -4,6 +4,7 @@ import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import Pager, { usePage } from './Pager';
+import { action } from './buttons';
 
 type Row = Awaited<ReturnType<typeof api.admin.withdrawals>>['requests'][number];
 
@@ -53,14 +54,14 @@ export default function AdminWithdrawals() {
                 return (
                   <div className="flex flex-wrap items-center gap-2 text-sm text-gray-900">
                     <span>{t('Suggested: pay back {amount} and keep {kept}, for {days} of {period} days.', { amount: money(sg.refundMinor), kept: money(sg.keptMinor), days: sg.days, period: sg.periodDays })}</span>
-                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, { amount: sg.refundMinor / 100 })} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Pay back the suggested amount and end the plan')}</button>}
+                    {sg.refundMinor > 0 && <button type="button" onClick={() => void decide(row.id, { amount: sg.refundMinor / 100 })} className={action()}>{t('Pay back the suggested amount and end the plan')}</button>}
                   </div>
                 );
               })()}
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void decide(row.id)} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Refund in full and end the plan')}</button>
+                <button type="button" onClick={() => void decide(row.id)} className={action()}>{t('Refund in full and end the plan')}</button>
                 <input aria-label={t('Amount')} inputMode="decimal" placeholder={t('Amount')} value={amounts[row.id] ?? ''} onChange={e => setAmounts(a => ({ ...a, [row.id]: e.target.value }))} className="w-24 rounded border border-gray-300 bg-surface px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
-                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, { amount })} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50">{t('Refund this amount and end the plan')}</button>
+                <button type="button" disabled={!(amount > 0)} onClick={() => void decide(row.id, { amount })} className={action({ kind: 'outlined' })}>{t('Refund this amount and end the plan')}</button>
               </div>
             </li>
           );

@@ -12,6 +12,7 @@ import { Combobox } from '../components/Combobox';
 import { DateInput } from '../components/DateInput';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import DocumentFilters, { withFilter } from '../components/DocumentFilters';
+import { action } from '../components/buttons';
 
 /**
  * The line a word was found on, from at most four words before it, so on a phone the word itself is not cut off by a birth date and a
@@ -141,7 +142,7 @@ export default function Search() {
         />
         <button
           onClick={search}
-          className="bg-brand-600 text-white rounded px-5 py-2 font-medium hover:bg-brand-700"
+          className={action()}
         >
           {t('Search')}
         </button>
@@ -156,7 +157,7 @@ export default function Search() {
 
       {byMeaning && <p className="mb-4 text-xs text-gray-500">{t('The filters work with a search by words only.')}</p>}
       {!byMeaning && (
-        <button type="button" onClick={() => setFiltersOpen(o => !o)} aria-expanded={filtersOpen} aria-controls="search-filters" className="mb-4 rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+        <button type="button" onClick={() => setFiltersOpen(o => !o)} aria-expanded={filtersOpen} aria-controls="search-filters" className={`${action({ kind: 'outlined' })} mb-4`}>
           {activeFilters > 0 ? t('Filter ({count})', { count: String(activeFilters) }) : t('Filter')}
         </button>
       )}

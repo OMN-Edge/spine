@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { writeRecoveryKey } from '../crypto/recovery-kit';
-import { buttonClass, Notice, outlinedButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { buttonClass, outlinedButtonClass } from './buttons';
 import { useI18n } from '../i18n';
 import { saveBlob } from '../save-blob';
 

@@ -20,6 +20,7 @@ import { placeOn, useDragScroll } from '../drag-scroll';
 import { RegroupPreview, RegroupToolbar, SortButton, useRegroup } from '../components/AutoRegroup';
 import { useRegroupPending } from '../components/useRegroupPending';
 import { Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 /**
  * One upload's pages, grouped into the documents they were read as, for fixing the
@@ -394,8 +395,8 @@ export default function UploadPages() {
               )}
             </p>
             {reading?.status !== 'running' && (pending.length > 0
-              ? <button type="button" disabled={blocked} onClick={finish} className="shrink-0 rounded-lg bg-brand-600 px-4 py-1.5 text-white hover:bg-brand-700 disabled:opacity-50">{t('Read them again')}</button>
-              : <button type="button" onClick={confirmGrouping} disabled={blocked || layout.documents.length === 0} className="shrink-0 rounded-lg bg-brand-600 px-4 py-1.5 text-white hover:bg-brand-700 disabled:opacity-50">{estimate && estimate.short > 0 ? t('Grouping is right, read what fits') : t('Grouping is right')}</button>)}
+              ? <button type="button" disabled={blocked} onClick={finish} className={`${action()} shrink-0`}>{t('Read them again')}</button>
+              : <button type="button" onClick={confirmGrouping} disabled={blocked || layout.documents.length === 0} className={`${action()} shrink-0`}>{estimate && estimate.short > 0 ? t('Grouping is right, read what fits') : t('Grouping is right')}</button>)}
           </div>
           {reading?.status === 'failed' && <p className="mt-1 text-red-600" role="alert">{t('The documents could not be read. Press “Grouping is right” to try again.')}</p>}
           {sorting.suggestions && sorting.suggestions.length > 0 && <p className="mt-1 text-xs text-gray-600">{t('Apply or cancel the suggestion below first.')}</p>}
@@ -412,10 +413,10 @@ export default function UploadPages() {
             })}
           </p>
           <div className="flex gap-2 mt-3">
-            <button type="button" onClick={confirm.run} className="bg-brand-600 text-white rounded px-3 py-1.5 text-sm hover:bg-brand-700">
+            <button type="button" onClick={confirm.run} className={action({ size: 'sm' })}>
               {confirm.button}
             </button>
-            <button type="button" onClick={() => setConfirm(null)} className="px-3 py-1.5 rounded-lg text-sm text-gray-600 border border-gray-300 hover:bg-white">{t('Cancel')}</button>
+            <button type="button" onClick={() => setConfirm(null)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Cancel')}</button>
           </div>
         </div>
       )}
@@ -485,7 +486,7 @@ export default function UploadPages() {
                     </p>
                     <button
                       type="button" disabled={blocked} onClick={() => setDocumentHidden(doc, false)}
-                      className="shrink-0 rounded-lg border border-gray-400 bg-white px-2.5 py-1 text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+                      className={`${action({ kind: 'outlined', size: 'sm' })} shrink-0`}
                     >
                       {t('Show all pages')}
                     </button>
@@ -506,7 +507,7 @@ export default function UploadPages() {
                       )}
                   </div>
                   {editing && !doc.hidden && (
-                    <button type="button" disabled={blocked} onClick={() => setDocumentHidden(doc, true)} className="shrink-0 rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Hide document')}</button>
+                    <button type="button" disabled={blocked} onClick={() => setDocumentHidden(doc, true)} className={`${action({ kind: 'outlined', size: 'sm' })} shrink-0`}>{t('Hide document')}</button>
                   )}
                 </div>
 
@@ -659,9 +660,9 @@ export default function UploadPages() {
                 {/* What is done to one page: turned, for a scan fed in sideways, or hidden, for a blank or a cover. */}
                 {editing && !blocked && (
                   <div className="grid grid-cols-3 gap-2 text-sm">
-                    <button type="button" disabled={turning} onClick={() => turnPage(page.id, 270)} aria-label={t('Turn page {n} anticlockwise', { n: page.page_number })} className="rounded-lg border border-white/30 px-3 py-1 hover:bg-white/10 disabled:animate-pulse disabled:opacity-50">↺ {t('Turn left')}</button>
-                    <button type="button" disabled={turning} onClick={() => turnPage(page.id, 90)} aria-label={t('Turn page {n} clockwise', { n: page.page_number })} className="rounded-lg border border-white/30 px-3 py-1 hover:bg-white/10 disabled:animate-pulse disabled:opacity-50">↻ {t('Turn right')}</button>
-                    {(() => { const hidden = !!layout.pages.find(p => p.id === page.id)?.hidden; return <button type="button" onClick={() => setHidden(page.id, !hidden)} className="rounded-lg border border-white/30 px-3 py-1 hover:bg-white/10">{hidden ? t('Show this page') : t('Hide this page')}</button>; })()}
+                    <button type="button" disabled={turning} onClick={() => turnPage(page.id, 270)} aria-label={t('Turn page {n} anticlockwise', { n: page.page_number })} className={`${action({ kind: 'onBand', size: 'sm' })} disabled:animate-pulse`}>↺ {t('Turn left')}</button>
+                    <button type="button" disabled={turning} onClick={() => turnPage(page.id, 90)} aria-label={t('Turn page {n} clockwise', { n: page.page_number })} className={`${action({ kind: 'onBand', size: 'sm' })} disabled:animate-pulse`}>↻ {t('Turn right')}</button>
+                    {(() => { const hidden = !!layout.pages.find(p => p.id === page.id)?.hidden; return <button type="button" onClick={() => setHidden(page.id, !hidden)} className={action({ kind: 'onBand', size: 'sm' })}>{hidden ? t('Show this page') : t('Hide this page')}</button>; })()}
                   </div>
                 )}
                 {/* Dragging does not work on a touch screen: this is the same move, chosen from a list. */}

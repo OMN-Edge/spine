@@ -5,7 +5,8 @@ import { device, UnsavedChangesError } from '../core/client';
 import { takeCardOver } from '../card-takeover';
 import { changeProfile, keeperOf, LastPersonError, openPerson, personLabel, removePerson, SelfPersonError, useProfiles } from '../profiles';
 import { askForPassword } from '../reauth';
-import { buttonClass, inputClass, Notice } from '../components/AuthCard';
+import { inputClass, Notice } from '../components/AuthCard';
+import { action, buttonClass } from '../components/buttons';
 import { DateInput } from '../components/DateInput';
 import ProfileAccess from '../components/ProfileAccess';
 import { YouMark } from '../components/YouMark';
@@ -143,7 +144,7 @@ export default function Person() {
           <p className="mt-1">{t('Taking them over moves them into your own account, under a new key of your own. {owner} keeps that key but is paused, and reads nothing, until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: keeperOf(p.shared) })}</p>
           {taking
             ? <span className="mt-3 flex flex-wrap items-center gap-4">
-                <button disabled={busy} className="rounded bg-brand-600 px-3 py-1.5 text-white" onClick={() => void takeOver()}>{t('Yes, they are mine now')}</button>
+                <button disabled={busy} className={action({ size: 'sm' })} onClick={() => void takeOver()}>{t('Yes, they are mine now')}</button>
                 <button disabled={busy} className="hover:underline" onClick={() => setTaking(false)}>{t('Not now')}</button>
               </span>
             : <button className={`mt-3 ${outlined}`} onClick={() => setTaking(true)}>{t('Take over my records')}</button>}
@@ -206,7 +207,7 @@ export default function Person() {
               <label className="mt-2 block">{t('Type {name} to confirm', { name: label })}
                 <input className={inputClass} value={removing} autoComplete="off" onChange={e => setRemoving(e.target.value)} />
               </label>
-              <button type="button" disabled={busy || removing.trim().toLowerCase() !== label.toLowerCase()} onClick={() => void erase()} className="mt-2 rounded bg-red-600 px-4 py-1.5 text-white hover:bg-red-700 disabled:opacity-50">{busy ? t('Deleting…') : t('Delete for good')}</button>
+              <button type="button" disabled={busy || removing.trim().toLowerCase() !== label.toLowerCase()} onClick={() => void erase()} className={`${action({ kind: 'danger' })} mt-2`}>{busy ? t('Deleting…') : t('Delete for good')}</button>
               <button type="button" disabled={busy} className="ml-3 text-gray-700 hover:underline" onClick={() => setRemoving(null)}>{t('Cancel')}</button>
             </div>
           ) : p.self

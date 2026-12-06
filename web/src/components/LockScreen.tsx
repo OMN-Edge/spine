@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { copyLink, savePicture } from '../share-link';
 import { drawLockPicture, LOCK_DEFAULT, lockLines, lockStamp, madeOf, type LockLine } from '../lock-picture';
+import { action } from './buttons';
 
 const TICKS_KEY = 'spine.lock-lines';
 const MADE_KEY = 'spine.lock-made';
@@ -66,7 +67,7 @@ export default function LockScreen({ card, text, code }: { card: CardContent; te
         {tick('allergies', t('Allergies'))}{tick('contact', t('Contact'))}{tick('code', t('The code that opens the card'), !code)}
         {tick('medications', t('Medications'))}{tick('conditions', t('Conditions'))}{tick('blood', t('Blood type'))}
       </div>
-      <button type="button" disabled={busy} onClick={() => void save()} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{t('Save the picture')}</button>
+      <button type="button" disabled={busy} onClick={() => void save()} className={`${action({ kind: 'outlined' })} mt-3`}>{t('Save the picture')}</button>
       {failed && <p role="alert" className="mt-2 text-xs text-red-700">{t('The picture could not be made. Try again.')}</p>}
       {made && made.stamp !== stamp && <p role="status" className="mt-2 text-xs text-amber-800">{t('Your lock-screen picture is from {date} and the card has changed since. Make it again.', { date: format.date(made.on) })}</p>}
       <ol className="mt-3 list-decimal pl-5 text-xs text-gray-600 space-y-0.5">

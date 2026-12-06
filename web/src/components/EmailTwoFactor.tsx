@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { Field, Notice, secondaryButtonClass } from './AuthCard';
+import { Field, Notice } from './AuthCard';
+import { secondaryButtonClass } from './buttons';
 import { useI18n } from '../i18n';
 import PasswordConfirm from './PasswordConfirm';
 

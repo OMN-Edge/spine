@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type InvoiceVat } from '../api';
 import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 /**
  * Whether the company is registered for VAT (the server's `billing/invoicing/vat.ts`, which says what each invoice carries because of it): the question, with neither answer marked until one is saved, the day invoices carry VAT from, and
@@ -56,7 +57,7 @@ export default function AdminVat() {
         )}
         {canEdit && (
           <div className="mt-5 flex items-center gap-3">
-            <button type="submit" disabled={!answered} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Save')}</button>
+            <button type="submit" disabled={!answered} className={action()}>{t('Save')}</button>
             {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
           </div>
         )}

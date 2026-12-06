@@ -37,6 +37,7 @@ import { useDetailSelection } from '../components/useDetailSelection';
 import { useDocument } from '../components/useDocument';
 import { useDocumentDraft } from '../components/useDocumentDraft';
 import { useSectionFlash } from '../components/useSectionFlash';
+import { action } from '../components/buttons';
 
 /**
  * A document, in two modes on the same page. Reading shows what was extracted next to the
@@ -57,7 +58,7 @@ function ReviewButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       disabled={busy}
       title={busy ? t('Wait for the reading to finish') : undefined}
-      className="flex-1 bg-brand-600 text-white rounded px-4 py-2.5 font-medium text-sm hover:bg-brand-700 disabled:opacity-50"
+      className={`${action({ size: 'lg' })} flex-1`}
     >
       {t('Review')}
     </button>
@@ -137,7 +138,7 @@ export default function DocumentPage() {
         <p className="text-gray-900 font-medium">{t('This document could not be read.')}</p>
         <p className="text-sm text-gray-500 mt-1">{t(UNREAD_REASON[unreadReason([doc])])}</p>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          {!reading && <button type="button" onClick={readAgain} className="rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Read again')}</button>}
+          {!reading && <button type="button" onClick={readAgain} className={action({ size: 'sm' })}>{t('Read again')}</button>}
           <Link to={`/uploads/${doc.source_file_id}`} className="text-brand-600 hover:underline">{t('Pages and grouping')}</Link>
         </div>
       </div>
@@ -327,13 +328,13 @@ export default function DocumentPage() {
             <div className="flex gap-2">
               <button
                 onClick={() => void edit.done(doc, load)} disabled={edit.saving}
-                className="flex-1 bg-brand-600 text-white rounded px-4 py-2.5 font-medium text-sm hover:bg-brand-700 disabled:opacity-50"
+                className={`${action({ size: 'lg' })} flex-1`}
               >
                 {edit.saving ? t('Saving…') : t('Done')}
               </button>
               <button
                 onClick={edit.discard} disabled={edit.saving}
-                className="px-4 py-2.5 rounded-lg text-sm text-gray-600 border border-gray-300 hover:bg-white disabled:opacity-50"
+                className={action({ kind: 'outlined', size: 'lg' })}
               >
                 {t('Discard changes')}
               </button>

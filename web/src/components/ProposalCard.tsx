@@ -12,6 +12,7 @@ import { useChat } from './ChatProvider';
 import LinkWhyLine from './LinkWhy';
 import DeviceImg from './DeviceImg';
 import { useKept } from './card-state';
+import { action } from './buttons';
 
 /**
  * A change the chat prepared, waiting for the person. The words are written here, from the proposal's data, in the person's
@@ -20,9 +21,8 @@ import { useKept } from './card-state';
  */
 type State = 'waiting' | 'working' | 'done' | 'cancelled';
 
-const button = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50';
-const primary = `${button} bg-brand-600 text-white hover:bg-brand-700`;
-const quiet = `${button} border border-gray-200 text-gray-700 hover:bg-gray-50`;
+const primary = action({ size: 'sm' });
+const quiet = action({ kind: 'outlined', size: 'sm' });
 const field = 'w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500';
 
 export default function ProposalCard({ proposal }: { proposal: Proposal }) {

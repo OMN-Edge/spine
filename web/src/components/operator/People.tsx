@@ -6,6 +6,7 @@ import { Notice } from '../AuthCard';
 import Pager, { usePage } from '../Pager';
 import { giveSupportKey, keyCode } from '../../crypto/support';
 import { openDeskKeys, PasswordPrompt, useUnlockedKeys } from './keys';
+import { action } from '../buttons';
 
 type Jobs = Pick<StaffPerson, 'support' | 'billing' | 'marketing'>;
 const hhmm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
@@ -129,8 +130,8 @@ function GiveKey({ person, keyView, email, onGiven }: { person: StaffPerson; key
           <p className="mt-2 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
           {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
           <div className="mt-3 flex gap-3">
-            <button type="button" disabled={!code} onClick={() => void give()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('The codes are the same: give')}</button>
-            <button type="button" onClick={() => setOpen(false)} className="rounded border border-gray-300 px-4 py-1.5 text-gray-800 hover:bg-gray-100">{t('Cancel')}</button>
+            <button type="button" disabled={!code} onClick={() => void give()} className={action()}>{t('The codes are the same: give')}</button>
+            <button type="button" onClick={() => setOpen(false)} className={action({ kind: 'outlined' })}>{t('Cancel')}</button>
           </div>
         </>
       )}
@@ -151,7 +152,7 @@ function AddPerson({ onAdd }: { onAdd: (email: string, jobs: Jobs) => Promise<vo
         <JobSelect label={t('Support')} value={jobs.support ? 'change' : 'off'} levels={['off', 'change']} onChange={v => setJobs({ ...jobs, support: v !== 'off' })} />
         <JobSelect label={t('Billing')} value={jobs.billing} levels={['off', 'look', 'change']} onChange={v => setJobs({ ...jobs, billing: v })} />
         <JobSelect label={t('Marketing')} value={jobs.marketing} levels={['off', 'look', 'change']} onChange={v => setJobs({ ...jobs, marketing: v })} />
-        <button type="submit" className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Add')}</button>
+        <button type="submit" className={action({ kind: 'outlined' })}>{t('Add')}</button>
       </div>
     </form>
   );

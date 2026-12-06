@@ -56,16 +56,6 @@ export const fieldClass =
 
 export const inputClass = `${fieldClass} mb-3`;
 
-export const buttonClass =
-  'w-full bg-brand-600 text-white rounded px-4 py-2 font-medium hover:bg-brand-700 disabled:opacity-50';
-
-/** A button that is not the one thing to do in its section: outlined, so a page of settings does not shout (T-23). */
-export const secondaryButtonClass =
-  'w-full border border-gray-300 text-gray-800 rounded px-4 py-2 font-medium hover:bg-gray-50 disabled:opacity-50';
-
-/** The same outline at its words' own width, for a row of small actions (the recovery kit's three). */
-export const outlinedButtonClass =
-  'border border-gray-300 text-gray-800 rounded px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-50';
 
 /**
  * A field with a name that stays: the label above it, what to know about it under it, and what is wrong with it under that, where a

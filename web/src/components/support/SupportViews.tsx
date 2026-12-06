@@ -8,6 +8,7 @@ import VertebraMark from '../VertebraMark';
 import { SupportKeyChanged, type OpenedSupportRequest, type SupportContext } from './useSupport';
 import { readingOnly, useProfiles } from '../../profiles';
 import { UserBubble } from '../chat-frame';
+import { action } from '../buttons';
 
 /**
  * The person's side of a conversation with support, in the chat panel (DESIGN-10 section 4): the form that writes to a person, a request's conversation
@@ -74,7 +75,7 @@ export function WriteToPerson({ initial, context, onSend, contact, onAcceptKey }
       )}
       {state === 'day' && <p role="alert" className="text-red-700">{t('You have written twenty messages today. Write again tomorrow.')}</p>}
       {state === 'failed' && <p role="alert" className="text-red-700">{t('Could not send. Check your connection and try again.')}</p>}
-      <button type="submit" disabled={state === 'busy' || !text.trim()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Send')}</button>
+      <button type="submit" disabled={state === 'busy' || !text.trim()} className={action()}>{t('Send')}</button>
       <p className="text-xs text-gray-500">{t('Sealed for Spine’s support. The server cannot read it.')}</p>
     </form>
   );
@@ -169,8 +170,8 @@ export function SupportRow({ r, current, onOpen, onDelete }: { r: OpenedSupportR
           <p className="mt-1">{t('Every message in it, yours and ours, is removed; database backups made earlier keep them, sealed, for a few days. When you write to support again, nobody there will be able to look back at it.')}</p>
           {r.row.state === 'waiting' && <p className="mt-1">{t('The question that waits is taken back with it, and nobody will answer it.')}</p>}
           <div className="mt-3 flex gap-2">
-            <button type="button" onClick={() => void onDelete()} className="rounded bg-red-600 px-3 py-1.5 font-medium text-white hover:bg-red-700">{t('Delete for good')}</button>
-            <button type="button" autoFocus onClick={() => setAsking(false)} className="rounded border border-gray-300 bg-white px-3 py-1.5 text-gray-800 hover:bg-gray-50">{t('Keep the conversation')}</button>
+            <button type="button" onClick={() => void onDelete()} className={action({ kind: 'danger', size: 'sm' })}>{t('Delete for good')}</button>
+            <button type="button" autoFocus onClick={() => setAsking(false)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Keep the conversation')}</button>
           </div>
         </div>
       )}
@@ -234,8 +235,8 @@ export function RecordsCards({ r, onAllow, onNo, onStop }: {
                 : t('If you allow it, {name} can read your documents for 24 hours. {name} cannot change anything, and you can stop it at any time.', { name: name ?? 'Spine' })}</p>
               {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
               <div className="mt-3 flex gap-2">
-                <button type="button" disabled={busy} onClick={() => void act(() => onAllow({ by: String(lastAsk.payload?.by ?? ''), name, person: open?.name ?? null, ask: lastAsk.seq }))} className="rounded bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Allow for 24 hours')}</button>
-                <button type="button" disabled={busy} onClick={() => void act(onNo)} className="rounded border border-gray-300 px-3.5 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-40">{t('No')}</button>
+                <button type="button" disabled={busy} onClick={() => void act(() => onAllow({ by: String(lastAsk.payload?.by ?? ''), name, person: open?.name ?? null, ask: lastAsk.seq }))} className={action({ size: 'sm' })}>{t('Allow for 24 hours')}</button>
+                <button type="button" disabled={busy} onClick={() => void act(onNo)} className={action({ kind: 'outlined', size: 'sm' })}>{t('No')}</button>
               </div>
             </>
           )}

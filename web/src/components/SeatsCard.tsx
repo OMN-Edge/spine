@@ -4,7 +4,8 @@ import { planChanged } from '../billing';
 import { seatLink, pendingSeatInvite, forgetSeatInvite } from '../seat';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { buttonClass, Notice, outlinedButtonClass, secondaryButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { action, outlinedButtonClass, secondaryButtonClass } from './buttons';
 import InviteLink from './InviteLink';
 
 /**
@@ -70,8 +71,8 @@ export default function SeatsCard() {
           <p>{t('You would have the features of their plan and share its AI reading. They would see that you hold a seat and how many people the plan has, and nothing you keep.')}</p>
           <p>{t('If you give the seat up, or it is ended, you can take a seat in another plan only after {days} days.', { days: offer.cooldown_days })}</p>
           <div className="flex gap-3 items-center">
-            <button disabled={busy} onClick={() => void take()} className={buttonClass.replace('w-full', 'flex-1')}>{t('Take the seat')}</button>
-            <button disabled={busy} onClick={decline} className={`${outlinedButtonClass} whitespace-nowrap text-sm`}>{t('Not now')}</button>
+            <button disabled={busy} onClick={() => void take()} className={`${action({ size: 'lg' })} flex-1`}>{t('Take the seat')}</button>
+            <button disabled={busy} onClick={decline} className={`${outlinedButtonClass} whitespace-nowrap`}>{t('Not now')}</button>
           </div>
         </div>
       )}

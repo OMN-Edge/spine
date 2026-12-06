@@ -3,6 +3,7 @@ import { api } from '../api';
 import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { action } from './buttons';
 
 type View = Awaited<ReturnType<typeof api.admin.efactura>>;
 
@@ -48,8 +49,8 @@ export default function AdminEfactura() {
               : t('Not authorised with ANAF yet. Plug in the certificate (or start its software) and sign in.')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void authorise()} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Sign in to ANAF with the certificate')}</button>
-            {view.authorised && <button type="button" disabled={testing} onClick={() => void test()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50">{t('Test the connection')}</button>}
+            <button type="button" onClick={() => void authorise()} className={action()}>{t('Sign in to ANAF with the certificate')}</button>
+            {view.authorised && <button type="button" disabled={testing} onClick={() => void test()} className={action({ kind: 'outlined' })}>{t('Test the connection')}</button>}
           </div>
           {tested && <Notice kind={tested.ok ? 'ok' : 'error'}>{tested.ok ? (tested.certificateSeen ? t('ANAF accepted the token and saw the certificate. Nothing was sent to e-Factura.') : t('ANAF accepted the token. Nothing was sent to e-Factura.')) : tested.message}</Notice>}
           <p className="text-xs text-gray-600 mt-3">{view.seller ? t('Series {series}, seller {name} ({cif}).', { series: view.series, name: view.seller.name, cif: view.seller.cif }) : t('Series {series}. No seller is saved yet: invoices wait until one is saved above.', { series: view.series })}</p>

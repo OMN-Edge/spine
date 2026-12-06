@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
 import { askForPassword } from '../reauth';
-import { buttonClass, inputClass, Notice } from './AuthCard';
+import { inputClass, Notice } from './AuthCard';
+import { action } from './buttons';
 import { msg, useI18n } from '../i18n';
 import { useBilling } from '../billing';
 import { downloadFromDevice } from '../core/client';
@@ -117,7 +118,7 @@ export default function YourData() {
       <p className="text-xs text-gray-600 mb-2">{t('Anyone you let into records, and anyone who let you into theirs, loses that access: they have to be invited again.')}</p>
       <input value={wipeConfirm} onChange={e => setWipeConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />
       {wipeError && <Notice kind="error">{wipeError}</Notice>}
-      <button type="button" onClick={wipe} disabled={!typed(wipeConfirm) || busy} className={`${buttonClass} bg-red-700 hover:bg-red-800 disabled:opacity-50 mb-5`}>{t('Wipe my records')}</button>
+      <button type="button" onClick={wipe} disabled={!typed(wipeConfirm) || busy} className={`${action({ kind: 'danger', size: 'lg', full: true })} mb-5`}>{t('Wipe my records')}</button>
 
       <h3 className="text-sm font-medium text-gray-900 mb-1">{t('Delete the account')}</h3>
       <p className="text-xs text-gray-600 mb-2">{t('This deletes the account {email}, its records and its files at once; their copies in the backups are gone within seven days. Database backups made earlier keep the account’s row, its wrapped keys and a list of its sealed objects, for a few days. Type your address to confirm.', { email })}</p>
@@ -125,7 +126,7 @@ export default function YourData() {
       {billing?.enabled && billing.seat === 'organizer' && <p className="text-xs text-gray-600 mb-2">{t('If other accounts hold a seat in your plan, their seats end when this account is deleted.')}</p>}
       <input value={confirm} onChange={e => setConfirm(e.target.value)} placeholder={email} aria-label={t('Email')} className={inputClass} />
       {error && <Notice kind="error">{error}</Notice>}
-      <button type="button" onClick={remove} disabled={!typed(confirm) || busy} className={`${buttonClass} bg-red-700 hover:bg-red-800 disabled:opacity-50`}>{t('Delete my account')}</button>
+      <button type="button" onClick={remove} disabled={!typed(confirm) || busy} className={action({ kind: 'danger', size: 'lg', full: true })}>{t('Delete my account')}</button>
       {busy && <Working text={erasing === 'account' ? t('Deleting your account…') : t('Erasing your records…')} />}
     </section>
   );

@@ -9,6 +9,7 @@ import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
 import GuideTip from './GuideTip';
 import ChainList from './ChainList';
+import { action } from './buttons';
 
 /** How many suggestions are listed before "Show all". */
 const SUGGESTED_SHOWN = 5;
@@ -213,7 +214,7 @@ function AddLink({ documentId, onDone }: { documentId: string; onDone: () => voi
         </>
       )}
       {error && <p className="text-xs text-red-600">{t('Something went wrong. Try again.')}</p>}
-      <button type="button" onClick={save} disabled={!picked} className="px-3 py-1.5 text-sm rounded bg-brand-600 text-white disabled:bg-gray-300">{t('Add link')}</button>
+      <button type="button" onClick={save} disabled={!picked} className={action({ size: 'sm' })}>{t('Add link')}</button>
     </div>
   );
 }

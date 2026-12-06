@@ -15,12 +15,13 @@ import { languageName } from '../i18n/useTranslation';
 import { documentTitle } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { describeScope, DocumentPicker } from './ShareLinks';
-import { button, cardClass, Loading } from '../components/ui';
+import { cardClass, Loading } from '../components/ui';
+import { action } from '../components/buttons';
 import LinkOptions from '../components/LinkOptions';
 
 const box = `${cardClass} p-5 mb-6`;
 const input = 'text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const primary = button();
+const primary = action();
 
 /**
  * One share link, to look into and to change after it was made: what it allows now, what it shares now, who has read it, who

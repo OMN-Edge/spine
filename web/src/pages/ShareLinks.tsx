@@ -15,6 +15,7 @@ import { documentByline, documentTitle, tagName } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import type { MadeLink } from './NewShareLink';
 import { cardFieldClass as input } from '../components/ui';
+import { action } from '../components/buttons';
 
 
 /** What a link shares, in words: read from the stored scope, which is JSON for everything but `all`. */
@@ -209,7 +210,7 @@ export default function ShareLinks() {
       {/* Once there are links, theirs is the filled button (Send): this one is outlined, beside the title. */}
       <div className="mb-5 flex items-center justify-between gap-4">
         <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Share')}</h1>
-        <Link to="/share-links/new" className={`shrink-0 rounded border px-4 py-2 text-sm font-medium ${!loading && live.length === 0 ? 'border-transparent bg-brand-600 text-white hover:bg-brand-700' : 'border-gray-300 text-gray-800 hover:bg-gray-50'}`}>{t('New link')}</Link>
+        <Link to="/share-links/new" className={`${!loading && live.length === 0 ? action() : action({ kind: 'outlined' })} shrink-0`}>{t('New link')}</Link>
       </div>
 
       {waiting.length > 0 && (

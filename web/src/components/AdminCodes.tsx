@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { api, type AdminCode } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { action } from './buttons';
 
 /**
  * The discount codes of the operator (`server/src/routes/admin-codes.ts`): a code is made here and kept at the payment provider, which applies it to what it charges; the checkout
@@ -97,7 +98,7 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
         <label htmlFor="code-first" className="flex items-center gap-2 text-sm"><input id="code-first" type="checkbox" checked={firstOnly} onChange={e => setFirstOnly(e.target.checked)} />{t('Only for an account’s first purchase')}</label>
         <p className="text-xs text-gray-600">{t('100% off for the first payment gives a free year on a yearly plan: a card is still asked for, and the plan renews at its price.')} {t('100% for as long as the plan runs asks for no card, and can be ended for the people using it.')}</p>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={busy} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{busy ? t('Making…') : t('Make the code')}</button>
+          <button type="submit" disabled={busy} className={action()}>{busy ? t('Making…') : t('Make the code')}</button>
           {message && <p role="status" className={`text-sm ${message.error ? 'text-red-700' : 'text-green-700'}`}>{message.text}</p>}
         </div>
       </form>}

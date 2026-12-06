@@ -9,7 +9,8 @@ import type { Person } from '../core/client';
 import { OWN_DEFAULT_NAME, realName } from '../own-name';
 import type { DelegationRole } from 'spine-core/store/types';
 import { mayHaveOwnAccount } from 'spine-core/family';
-import { buttonClass, Field, Notice, outlinedButtonClass } from './AuthCard';
+import { Field, Notice } from './AuthCard';
+import { action, outlinedButtonClass } from './buttons';
 import { canShare, copyLink, shareLink } from '../share-link';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -142,8 +143,8 @@ export default function ProfileAccess({ person }: { person: Person }) {
         <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
           <h4 className="font-medium text-gray-900">{code.role === 'viewer' ? t('An invitation for {guest} to read {name}’s records', { guest: code.guest, name: label }) : code.role === 'guardian' ? t('An invitation for {guest} to read and change {name}’s records', { guest: code.guest, name: label }) : t('An invitation for {guest} to keep their own records', { guest: code.guest })}</h4>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            {canShare() && <button type="button" className={buttonClass.replace('w-full', '')} onClick={() => void shareLink({ url: link, title: 'Spine' })}>{t('Send the link')}</button>}
-            <button type="button" className={canShare() ? outlinedButtonClass : buttonClass.replace('w-full', '')} onClick={() => void copyLink(link).then(ok => setCopied(ok))}>{copied ? t('Copied') : t('Copy the link')}</button>
+            {canShare() && <button type="button" className={action({ size: 'lg' })} onClick={() => void shareLink({ url: link, title: 'Spine' })}>{t('Send the link')}</button>}
+            <button type="button" className={canShare() ? outlinedButtonClass : action({ size: 'lg' })} onClick={() => void copyLink(link).then(ok => setCopied(ok))}>{copied ? t('Copied') : t('Copy the link')}</button>
           </div>
           <details className="mt-3">
             <summary className="cursor-pointer text-brand-700">{t('Or read them a code')}</summary>
@@ -174,7 +175,7 @@ export default function ProfileAccess({ person }: { person: Person }) {
             ))}
             {!ownAccount && <p className="mt-1 text-xs text-gray-500">{t('A child can have an account of their own from sixteen, with a guardian’s consent.')}</p>}
           </fieldset>
-          <button type="submit" disabled={busy || !guest.trim()} className={buttonClass.replace('w-full', '')}>{t('Make the invitation')}</button>
+          <button type="submit" disabled={busy || !guest.trim()} className={action({ size: 'lg' })}>{t('Make the invitation')}</button>
           <button type="button" className="ml-3 text-gray-500 hover:underline" onClick={() => { setInviting(false); setGuest(''); }}>{t('Cancel')}</button>
         </form>
       )}

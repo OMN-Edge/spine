@@ -79,6 +79,7 @@ import { leftPayment, wherePersonWas } from './safe-path';
 import { ScrollToHash } from './scroll-to-hash';
 import { AccountMenu, MORE_LINKS, MoreMenu, ReviewBadge, useReviewCount } from './components/TopBarMenus';
 import { UpgradeHost } from './components/UpgradeDialog';
+import { action } from './components/buttons';
 
 /** The pages in the bar itself, in the order of the work: what is kept, adding to it, checking it, showing it, finding in it. The rest are under More. */
 const NAV_LINKS = [
@@ -162,8 +163,8 @@ function Layout({ children }: { children: React.ReactNode }) {
           <div className="max-w-md rounded-lg bg-white p-5 shadow-lg">
             <p id="losing-text" className="text-sm text-gray-800">{t('Some of your latest changes are not saved yet. If you sign out now, they will be lost.')}</p>
             <div className="mt-4 flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => setLosing(false)} className="rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Keep this page open')}</button>
-              <button type="button" onClick={() => void logout(true)} className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Sign out and lose them')}</button>
+              <button type="button" autoFocus onClick={() => setLosing(false)} className={action({ size: 'sm' })}>{t('Keep this page open')}</button>
+              <button type="button" onClick={() => void logout(true)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Sign out and lose them')}</button>
             </div>
           </div>
         </div>

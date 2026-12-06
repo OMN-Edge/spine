@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { Notice, secondaryButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { action, secondaryButtonClass } from './buttons';
 import RecoveryKit from './RecoveryKit';
 import { newRecoveryKit } from '../crypto/keys';
 import { vaultState } from '../crypto/vault-state';
@@ -65,12 +66,12 @@ export default function RecoveryKitSettings() {
           {error && <Notice kind="error">{error}</Notice>}
         </>
       ) : !open ? (
-        <button type="button" onClick={() => { setOpen(true); setDone(false); }} className="border border-gray-300 rounded px-4 py-2 text-gray-700 hover:bg-gray-50">{t('Make a new recovery kit')}</button>
+        <button type="button" onClick={() => { setOpen(true); setDone(false); }} className={action({ kind: 'outlined' })}>{t('Make a new recovery kit')}</button>
       ) : (
         <form onSubmit={make}>
           <PasswordConfirm password={password} onPassword={setPassword} />
           {error && <Notice kind="error">{error}</Notice>}
-          <button type="submit" disabled={busy || !password} className={`${secondaryButtonClass} disabled:opacity-50`}>{busy ? t('Making your keys…') : t('Continue')}</button>
+          <button type="submit" disabled={busy || !password} className={secondaryButtonClass}>{busy ? t('Making your keys…') : t('Continue')}</button>
         </form>
       )}
     </div>

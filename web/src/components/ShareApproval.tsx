@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useI18n } from '../i18n';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { action } from './buttons';
 
 /**
  * A link the owner wants to approve is not opened until this browser is let in (SECURITY.md M-19): the reader asks the owner, waits while they decide (with the
@@ -21,7 +22,7 @@ export default function ShareApproval({ state, ask, error, code }: { state: 'nee
             <p className="text-gray-500 text-sm mb-4">{t('The person who shared this approves each browser before it opens. Send them a request.')}</p>
             <label htmlFor="req-note" className="block text-xs text-gray-500 text-left mb-1">{t('Who are you? (optional)')}</label>
             <input id="req-note" value={note} maxLength={120} onChange={e => setNote(e.target.value)} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mb-3" />
-            <button disabled={busy} onClick={() => void send()} className="w-full bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Ask for access')}</button>
+            <button disabled={busy} onClick={() => void send()} className={action({ full: true })}>{t('Ask for access')}</button>
             {error && <p className="text-xs text-red-600 mt-3" role="alert">{t('Could not send the request')}</p>}
           </>
         )}
@@ -41,7 +42,7 @@ export default function ShareApproval({ state, ask, error, code }: { state: 'nee
         {state === 'denied' && (
           <>
             <p className="text-gray-500 text-sm mb-4" role="alert">{t('The person who shared this did not approve this request. Ask them for a new link, or to approve again.')}</p>
-            <button disabled={busy} onClick={() => void send()} className="border border-gray-300 text-gray-800 rounded px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50">{t('Ask again')}</button>
+            <button disabled={busy} onClick={() => void send()} className={action({ kind: 'outlined' })}>{t('Ask again')}</button>
           </>
         )}
         <div className="mt-6 flex items-center justify-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>

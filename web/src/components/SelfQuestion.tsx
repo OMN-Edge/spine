@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../i18n';
 import { markSelf, personLabel, selfQuestion, type Person } from '../profiles';
+import { action } from './buttons';
 
 /**
  * Asked once of an account from before the account holder's own person was marked: which of the people is you. The one picked is "Me" from then on (renamed, never
@@ -15,7 +16,7 @@ export function SelfQuestionView({ people, busy, onPick }: { people: Person[]; b
       <h2 className="font-medium text-gray-900 mb-1">{t('Which of these is you?')}</h2>
       <p className="text-sm text-gray-500 mb-3">{t('Your name is shown to the people you invite and share a plan with, in place of your email address. The others’ names stay in your records only.')}</p>
       <div className="flex flex-wrap gap-2 mb-3">
-        {own.map(p => <button key={p.id} type="button" disabled={busy} onClick={() => onPick({ id: p.id })} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{personLabel(p.name, t)}</button>)}
+        {own.map(p => <button key={p.id} type="button" disabled={busy} onClick={() => onPick({ id: p.id })} className={action({ kind: 'outlined' })}>{personLabel(p.name, t)}</button>)}
       </div>
       <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (name.trim()) onPick({ add: name }); }}>
         <label className="text-sm text-gray-700" htmlFor="self-name">{t('Not on the list? Add yourself:')}</label>

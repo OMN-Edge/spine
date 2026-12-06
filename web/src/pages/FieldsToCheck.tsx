@@ -7,6 +7,7 @@ import { fieldName, documentTitle } from '../titles';
 import { useI18n } from '../i18n';
 import { inputClass } from '../components/AuthCard';
 import { Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 /** Documents looked through for flagged values at once; the rest come when these are done. */
 const LOOK_AT = 60;
@@ -67,9 +68,9 @@ export default function FieldsToCheck() {
             {error && <p className="text-xs text-red-700 mb-2" role="alert">{error}</p>}
             <div className="flex flex-wrap gap-2">
               {value.trim() === current.field.value.trim()
-                ? <button type="button" disabled={busy} onClick={() => void settle(current, current.field.value)} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Keep')}</button>
-                : <button type="button" disabled={busy || !value.trim()} onClick={() => void settle(current, value.trim())} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Save the correction')}</button>}
-              <button type="button" disabled={busy || queue.length < 2} onClick={skip} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Skip')}</button>
+                ? <button type="button" disabled={busy} onClick={() => void settle(current, current.field.value)} className={action()}>{t('Keep')}</button>
+                : <button type="button" disabled={busy || !value.trim()} onClick={() => void settle(current, value.trim())} className={action()}>{t('Save the correction')}</button>}
+              <button type="button" disabled={busy || queue.length < 2} onClick={skip} className={action({ kind: 'outlined' })}>{t('Skip')}</button>
             </div>
           </div>
           <div className="rounded-lg border border-gray-200 bg-white p-2">

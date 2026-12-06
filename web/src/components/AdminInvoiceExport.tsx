@@ -4,6 +4,7 @@ import { Notice } from './AuthCard';
 import { saveBlob } from '../save-blob';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
+import { action } from './buttons';
 
 /** The last four quarters that have ended and the one running, newest first, as `YYYY-Qn`: what a One Stop Shop declaration is made for. */
 export function recentQuarters(today: Date = new Date(), count = 5): string[] {
@@ -44,7 +45,7 @@ export default function AdminInvoiceExport() {
       setError(err instanceof Error ? err.message : t('Could not make the summary'));
     } finally { setBusy(false); }
   };
-  const button = 'rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50';
+  const button = action({ kind: 'outlined' });
   return (
     <section>
       <h2 className="text-lg font-semibold text-gray-900">{t('Monthly summary for the accountant')}</h2>

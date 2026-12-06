@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { requestError } from '../auth-errors';
-import AuthCard, { buttonClass, Field, Notice } from '../components/AuthCard';
+import AuthCard, { Field, Notice } from '../components/AuthCard';
+import { buttonClass } from '../components/buttons';
 import { useI18n } from '../i18n';
 
 export default function Forgot() {

@@ -11,7 +11,7 @@ import { appFetch, reader, readingShare } from '../../core/client';
 import { sharePassCheck } from '../../core/share/keys';
 import VertebraMark from '../VertebraMark';
 import { AccountFacts, useAccountLines } from './AccountPage';
-import { buttonClass } from '../AuthCard';
+import { action, buttonClass } from '../buttons';
 import { DeskCard, offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
 import type { UnlockedKeys } from '../../crypto/keys';
 import { Loading } from '../ui';
@@ -77,7 +77,7 @@ function NoKeyYet({ canMake, unlocked, onMade }: { canMake: boolean; unlocked: U
         <>
           <p>{t('Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.')}</p>
           {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
-          <button type="button" onClick={() => void make()} className={`${buttonClass} mt-5 text-base`}>{t('Make the support key')}</button>
+          <button type="button" onClick={() => void make()} className={`${buttonClass} mt-5`}>{t('Make the support key')}</button>
         </>
       ) : <p>{t('The support key is not made yet. The administrator makes it the first time they open Requests.')}</p>}
     </DeskCard>
@@ -105,7 +105,7 @@ function TakeKey({ pair, unlocked, onTaken }: { pair: SupportKeyPair; unlocked: 
       <p>{t('You were given the support key. Ask the administrator for its code, which their Requests page shows, and take the key only if it is this one:')}</p>
       <p className="mt-3 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
-      <button type="button" disabled={!code} onClick={() => void take()} className={`${buttonClass} mt-5 text-base`}>{t('The codes match')}</button>
+      <button type="button" disabled={!code} onClick={() => void take()} className={`${buttonClass} mt-5`}>{t('The codes match')}</button>
     </DeskCard>
   );
 }
@@ -385,7 +385,7 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
           <button type="button" onClick={() => navigate('/admin/support/requests')} className="text-sm text-gray-600 lg:hidden">‹ {t('Requests')}</button>
           <h1 className="text-lg font-semibold text-gray-900">{person?.name ?? person?.email ?? ''}</h1>
           {current && <span className="text-sm text-gray-600">{current.row.state === 'waiting' ? t('Waits since {when}.', { when: format.relative(current.row.last_at) }) : t('Answered. Waits for them.')}</span>}
-          <button type="button" onClick={() => setAssistantOpen(true)} className="ml-auto rounded border border-gray-300 px-3 py-1 text-sm text-gray-800 hover:bg-gray-100 lg:hidden">{t('Your assistant')}</button>
+          <button type="button" onClick={() => setAssistantOpen(true)} className={`${action({ kind: 'outlined', size: 'sm' })} ml-auto lg:hidden`}>{t('Your assistant')}</button>
         </header>
         <div ref={scroller} className="flex-1 space-y-4 overflow-y-auto overscroll-contain bg-gray-50 px-5 py-5">
           {gone && <p className="text-center text-sm text-gray-600">{t('The person deleted this conversation.')}</p>}
@@ -441,8 +441,8 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
                   <p className="mt-1 text-gray-700">{t('{name} sees it as closed. If it is not solved, they write in it again and it opens.', { name: who })}</p>
                   {current.row.access && <p className="mt-1 text-gray-700">{t('Your access to their records ends with it.')}</p>}
                   <div className="mt-3 flex gap-3">
-                    <button type="button" onClick={() => void close()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700">{t('Close it')}</button>
-                    <button type="button" autoFocus onClick={() => setAsking(null)} className="rounded border border-gray-300 px-4 py-1.5 text-gray-800 hover:bg-gray-100">{t('Keep it open')}</button>
+                    <button type="button" onClick={() => void close()} className={action()}>{t('Close it')}</button>
+                    <button type="button" autoFocus onClick={() => setAsking(null)} className={action({ kind: 'outlined' })}>{t('Keep it open')}</button>
                   </div>
                 </div>
               ) : asking === 'records' ? (
@@ -450,14 +450,14 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
                   <p id="records-q" className="font-medium text-gray-900">{t('Ask {name} to let you read their records?', { name: who })}</p>
                   <p className="mt-1 text-gray-700">{t('They get a card in this conversation, with “Allow for 24 hours” and “No”. Nothing opens unless they allow it.')}</p>
                   <div className="mt-3 flex gap-3">
-                    <button type="button" onClick={() => void askRecords()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700">{t('Send the request')}</button>
-                    <button type="button" autoFocus onClick={() => setAsking(null)} className="rounded border border-gray-300 px-4 py-1.5 text-gray-800 hover:bg-gray-100">{t('Cancel')}</button>
+                    <button type="button" onClick={() => void askRecords()} className={action()}>{t('Send the request')}</button>
+                    <button type="button" autoFocus onClick={() => setAsking(null)} className={action({ kind: 'outlined' })}>{t('Cancel')}</button>
                   </div>
                 </div>
               ) : (
                 <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <button type="submit" disabled={!reply.trim() || !current.key} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Send')}</button>
-                  <button type="button" onClick={() => setAsking('records')} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Ask to see the records')}</button>
+                  <button type="submit" disabled={!reply.trim() || !current.key} className={action()}>{t('Send')}</button>
+                  <button type="button" onClick={() => setAsking('records')} className={action({ kind: 'outlined' })}>{t('Ask to see the records')}</button>
                   <button type="button" onClick={() => setAsking('close')} className="ml-auto text-sm text-gray-600 hover:text-gray-900">{t('Close the request')}</button>
                 </div>
               )}

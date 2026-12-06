@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 /**
  * Sample records (FR-ACC-03): invented documents to explore before uploading anything real. An account looks at them in the demo, in a tab
@@ -26,7 +27,7 @@ export function DemoLink() {
   const { t } = useI18n();
   return (
     <div className="mt-6">
-      <a href="/demo" target="_blank" rel="noopener" className="inline-block rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:border-brand-300">{t('Look around the demo first')}</a>
+      <a href="/demo" target="_blank" rel="noopener" className={`${action({ kind: 'outlined' })} inline-block`}>{t('Look around the demo first')}</a>
       <p className="mt-2 text-xs text-gray-500">{t('It opens in a new tab with invented records. Nothing from it comes into your account.')}</p>
     </div>
   );

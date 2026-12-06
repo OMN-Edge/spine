@@ -8,7 +8,8 @@ import { YouMark } from '../components/YouMark';
 import SelfQuestion from '../components/SelfQuestion';
 import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, type FamilyView } from '../api';
-import { buttonClass, Field, inputClass, Notice, secondaryButtonClass } from '../components/AuthCard';
+import { Field, inputClass, Notice } from '../components/AuthCard';
+import { action, buttonClass, secondaryButtonClass } from '../components/buttons';
 import { DateInput } from '../components/DateInput';
 import { VaultSession, type Delegations } from '../crypto/vault-client';
 import { vaultState } from '../crypto/vault-state';
@@ -220,7 +221,7 @@ export default function Profiles() {
               <p className="text-sm text-gray-700">{invitationText(t, invitation.role, inviterName(invitation.names?.owner, invitation.ownerEmail, t('Someone')), invitation.names?.person ?? '', !!invitation.names?.person && invitation.names.person === invitation.names.owner)}</p>
               <p className="mt-1 text-xs text-gray-500">{t('It can be used until {when}.', { when: format.date(invitation.expiresAt) })}</p>
               <div className="mt-3 flex items-center gap-4">
-                <button disabled={busy} onClick={() => void accept()} className="rounded bg-brand-600 px-4 py-1.5 text-sm text-white hover:bg-brand-700 disabled:opacity-50">{t('Accept')}</button>
+                <button disabled={busy} onClick={() => void accept()} className={action()}>{t('Accept')}</button>
                 <button disabled={busy} onClick={decline} className="text-sm text-gray-500 hover:underline">{t('Decline')}</button>
               </div>
             </>

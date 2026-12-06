@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { registerReauthAsker } from '../reauth';
 import { KdfRefusedError } from '../crypto/kdf-trust';
-import { buttonClass, Notice } from './AuthCard';
+import { Notice } from './AuthCard';
+import { action, buttonClass } from './buttons';
 import { useI18n } from '../i18n';
 import Modal from './Modal';
 import PasswordConfirm from './PasswordConfirm';
@@ -60,7 +61,7 @@ export default function ReauthDialog() {
         <PasswordConfirm password={password} onPassword={setPassword} passwordLabel={t('Password')} autoFocus code={code} onCode={setCode} withCode={needsCode && t('6-digit code')} />
         {error && <Notice kind="error">{error}</Notice>}
         <div className="flex gap-2">
-          <button type="button" onClick={() => close(false)} className="flex-1 border border-gray-300 rounded px-4 py-2 text-gray-700 hover:bg-gray-50">{t('Cancel')}</button>
+          <button type="button" onClick={() => close(false)} className={`${action({ kind: 'outlined' })} flex-1`}>{t('Cancel')}</button>
           <button type="submit" disabled={busy || !password} className={buttonClass}>{t('Continue')}</button>
         </div>
       </form>

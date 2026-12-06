@@ -9,7 +9,8 @@ import PrintCard, { CardFitNotice, CardPdfButtons } from '../components/PrintCar
 import type { LeftOut } from '../card-fit';
 import LockScreen from '../components/LockScreen';
 import CardQr from '../components/CardQr';
-import { buttonClass, inputClass, Notice } from '../components/AuthCard';
+import { inputClass, Notice } from '../components/AuthCard';
+import { action, buttonClass } from '../components/buttons';
 import { Combobox } from '../components/Combobox';
 import { LANGUAGES, languageChoice, useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
@@ -219,7 +220,7 @@ export default function Emergency() {
           <div className="flex flex-wrap items-center gap-2">
             <Combobox ariaLabel={t('Second language')} wrapperClassName="relative w-48" value={second?.language ?? ''} onChange={v => { setSaved(false); setSecond(v ? { language: v, allergies: second?.allergies ?? '', conditions: second?.conditions ?? '', medications: second?.medications ?? '', notes: second?.notes ?? '' } : null); }}
               options={[{ value: '', label: t('None') }, ...LANGUAGES.filter(l => l.code !== card.language).map(l => ({ value: l.code, label: languageChoice(l.code, lang) }))]} />
-            {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{translating ? t('Translating…') : t('Translate the card')}</button>}
+            {second?.language && <button type="button" disabled={translating || busy} onClick={() => void translate()} className={action({ kind: 'outlined' })}>{translating ? t('Translating…') : t('Translate the card')}</button>}
           </div>
           {second?.language && (['allergies', 'medications', 'conditions'] as const).map(key => (
             <label key={key} className="block text-sm text-gray-700">{t('{what}, in {language}', { what: t(key === 'allergies' ? 'Allergies' : key === 'medications' ? 'Medications' : 'Conditions'), language: languageName(second.language, lang) })}
@@ -365,7 +366,7 @@ function FillFromRecords({ already, onAdd }: { already: { medications: string[];
               ))}
             </fieldset>
           ))}
-          <button type="button" disabled={ticked.size === 0} onClick={add} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{t('Add the ticked ones')}</button>
+          <button type="button" disabled={ticked.size === 0} onClick={add} className={action({ kind: 'outlined' })}>{t('Add the ticked ones')}</button>
         </div>
       )}
     </div>

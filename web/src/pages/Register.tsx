@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { requestError } from '../auth-errors';
-import AuthCard, { buttonClass, Field, Notice, outlinedButtonClass } from '../components/AuthCard';
+import AuthCard, { Field, Notice } from '../components/AuthCard';
+import { buttonClass, outlinedButtonClass } from '../components/buttons';
 import { useI18n } from '../i18n';
 import RecoveryKit from '../components/RecoveryKit';
 import { checkPasswordPolicy } from '../crypto/password-policy';
@@ -32,7 +33,7 @@ export function CheckYourMail({ email, approval, mailer, onResend, resent, probl
       </ol>
       {resent && <Notice kind="ok">{t('If that address can receive mail, a link is on its way. Nothing after a few minutes? Ask for another.')}</Notice>}
       {problem && <Notice kind="error">{problem}</Notice>}
-      <button type="button" onClick={onResend} className={`${outlinedButtonClass} text-sm`}>{t('Send the link again')}</button>
+      <button type="button" onClick={onResend} className={outlinedButtonClass}>{t('Send the link again')}</button>
     </>
   );
 }

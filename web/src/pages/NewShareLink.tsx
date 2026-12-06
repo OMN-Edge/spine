@@ -18,9 +18,10 @@ import { useListTitles, useTerms } from '../useListTitles';
 import { DocumentPicker } from './ShareLinks';
 import { useChat } from '../components/ChatProvider';
 import LinkOptions, { type LinkChoices } from '../components/LinkOptions';
-import { button, cardFieldClass as input, labelClass as label, Loading } from '../components/ui';
+import { cardFieldClass as input, labelClass as label, Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
-const primary = button();
+const primary = action();
 
 type What = '' | 'all' | 'date_range' | 'tag' | 'episode' | 'document_ids';
 

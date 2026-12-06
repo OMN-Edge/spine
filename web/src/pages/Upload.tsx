@@ -20,6 +20,7 @@ import GuideTip from '../components/GuideTip';
 import { requestUpgrade, useBilling } from '../billing';
 import { readingEstimate } from '../reading-estimate';
 import KeepOpen from '../components/KeepOpen';
+import { action } from '../components/buttons';
 
 export interface UploadResult {
   id?: string;
@@ -222,7 +223,7 @@ export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted 
       {state === 'check' ? (
         <div role="status" className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
           <span><strong className="font-semibold">{stateText(job, i18n)}.</strong> {t('These stay out of your timeline until you confirm how the pages are grouped.')}</span>
-          <Link to={`/uploads/${job.fileId}`} className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Check the grouping')}</Link>
+          <Link to={`/uploads/${job.fileId}`} className={`${action({ size: 'sm' })} shrink-0`}>{t('Check the grouping')}</Link>
         </div>
       ) : state === 'waiting' && job.waiting ? (
         <ModelWaitNote waiting={job.waiting} className="mt-2" />
@@ -232,7 +233,7 @@ export function UploadRow({ job, trial, anchor, onRetry, onReadAgain, onDeleted 
             {job.documents.length === 1 ? t('This document could not be read.') : tn(unread.length, '{n} document could not be read.', '{n} documents could not be read.')}{' '}
             {t(UNREAD_REASON[unreadReason(unread)])}
           </span>
-          <button type="button" onClick={onReadAgain} className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700">{t('Read again')}</button>
+          <button type="button" onClick={onReadAgain} className={`${action({ size: 'sm' })} shrink-0`}>{t('Read again')}</button>
         </div>
       ) : state === 'failed' ? (
         <p role="status" className="mt-1 text-xs text-red-700">
@@ -299,7 +300,7 @@ function DemoUploadNotice({ limits, used, agreed, agree }: { limits: { uploads: 
           <input type="checkbox" checked={ticked} onChange={e => setTicked(e.target.checked)} className="mt-0.5" />
           <span>{t('I agree to the health data in the files I add being processed this way, to try Spine.')} <Link to="/privacy" className="text-brand-600 hover:underline">{t('Privacy notice')}</Link></span>
         </label>
-        <button type="button" disabled={!ticked} onClick={agree} className="mt-4 rounded bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{t('Continue')}</button>
+        <button type="button" disabled={!ticked} onClick={agree} className={`${action()} mt-4`}>{t('Continue')}</button>
       </div>
     );
   }
@@ -487,7 +488,7 @@ export default function Upload() {
       )}
       {/* On a phone the camera is the way in: Scan finds the page, straightens it and saves the pages as one document. Where photos cannot be read there is no such button. */}
       {!demo && photos?.enabled && (
-        <Link to="/scan" className="mb-3 flex w-full items-center justify-center gap-2 rounded bg-brand-600 px-4 py-3 font-medium text-white hover:bg-brand-700 sm:hidden">
+        <Link to="/scan" className={`${action({ size: 'lg', full: true })} mb-3 flex items-center justify-center gap-2 sm:hidden`}>
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
           {t('Take a photo')}
         </Link>
@@ -509,7 +510,7 @@ export default function Upload() {
         </p>
         {/* The click is the zone's own: the button is what a keyboard reaches, and what says a file can be chosen and not only dragged. */}
         <div className="hidden sm:block">
-          <button type="button" className="rounded border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-800 hover:bg-gray-50">{t('Choose files')}</button>
+          <button type="button" className={action({ kind: 'outlined', size: 'sm' })}>{t('Choose files')}</button>
           <p className="mt-2 text-sm text-gray-500">{t('Up to 200 MB a file.')}</p>
         </div>
         {photos?.onDevice

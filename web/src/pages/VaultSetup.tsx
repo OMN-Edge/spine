@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
-import AuthCard, { buttonClass, Field, Notice } from '../components/AuthCard';
+import AuthCard, { Field, Notice } from '../components/AuthCard';
+import { buttonClass } from '../components/buttons';
 import RecoveryKit from '../components/RecoveryKit';
 import { checkPasswordPolicy } from '../crypto/password-policy';
 import { policyMessage } from '../crypto/password-words';

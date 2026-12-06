@@ -4,6 +4,7 @@ import { api, type AccountView } from '../../api';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import AdminAccounts from '../AdminAccounts';
+import { action } from '../buttons';
 
 /** What the server holds about one account, in lines: never a record, which the server does not have (T-160). Shared by the account's page, the desk's right column and what the desk's assistant is given. */
 export function AccountFacts({ a, compact = false }: { a: AccountView; compact?: boolean }) {
@@ -70,7 +71,7 @@ export default function AccountsPage({ canApprove }: { canApprove: boolean }) {
         <h1 className="text-xl font-semibold text-gray-900">{t('Accounts')}</h1>
         <form onSubmit={e => void find(e)} className="mt-4 flex max-w-xl gap-2">
           <input type="search" value={q} onChange={e => setQ(e.target.value)} aria-label={t('An address or a name')} placeholder={t('An address or a name')} className="min-w-0 flex-1 rounded border border-gray-300 px-3 py-1.5 text-sm" />
-          <button type="submit" className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Find')}</button>
+          <button type="submit" className={action({ kind: 'outlined' })}>{t('Find')}</button>
         </form>
         {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
         {found && (

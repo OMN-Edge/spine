@@ -24,6 +24,7 @@ import { allowRecordsAccess, stopRecordsAccess } from './support/stop-access';
 import { RecordsCards, SupportRow, SupportThread, WriteToPerson } from './support/SupportViews';
 import { sealForAnswerer } from '../crypto/support';
 import { Loading } from './ui';
+import { action } from './buttons';
 
 /** What the app itself says over a card, where the model said nothing (core's `chat/agent.ts`): shown in the person's language. */
 const APP_SAID = [msg('I prepared this for you to confirm.'), msg('I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.')];
@@ -377,7 +378,7 @@ export default function ChatPanel() {
                       <ShowMe answer={turn.content} question={turns.slice(0, i).reverse().find(x => x.role === 'user')?.content ?? ''} onLeave={() => { const phone = window.matchMedia('(max-width: 767px)').matches; if (phone) chat.setOpen(false); return phone; }} />
                       <AnswerSources sources={sources} also={alsoRead(turn.content, turn.sources ?? [])} hrefOf={hrefOf} onFollow={follow} owner />
                       {(turn.proposals ?? []).map(p => <ProposalCard key={p.id} proposal={p} />)}
-                      {turn.offerPerson && <button type="button" onClick={() => setView('write')} className="mt-3 rounded bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Write to a person')}</button>}
+                      {turn.offerPerson && <button type="button" onClick={() => setView('write')} className={`${action({ size: 'sm' })} mt-3`}>{t('Write to a person')}</button>}
                       {turn.limited && <p className="mt-2 text-xs text-amber-700">{t('I could not use my tools just now, so I answered from your documents only and could not prepare any change. Try again in a moment.')}</p>}
                     </>
                   );

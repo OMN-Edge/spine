@@ -5,7 +5,7 @@ import { api, ApiError, type BillingView } from '../api';
 import { onUpgradeRequest, planChanged, type UpgradeRequest } from '../billing';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { buttonClass } from './AuthCard';
+import { buttonClass } from './buttons';
 import Modal from './Modal';
 import { Loading } from './ui';
 

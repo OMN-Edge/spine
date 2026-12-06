@@ -4,6 +4,7 @@ import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { amountText, changesOf, providerName, stateOf, type CatalogProduct, type Draft, type Period } from './catalog-view';
+import { action } from './buttons';
 
 /**
  * What is sold and for how much (the server's `billing/products.ts`): an administrator edits what is commercial (the name, whether a product is on sale, each amount), publishes it to the
@@ -75,8 +76,8 @@ export default function AdminCatalog() {
   );
 }
 
-const pill = 'rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100 disabled:opacity-50 disabled:hover:bg-transparent';
-const primary = 'rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50';
+const pill = `${action({ kind: 'outlined' })} disabled:hover:bg-transparent`;
+const primary = action();
 
 /** The two things done with the whole catalog, each one word, and a line that says what they do. */
 export function CatalogActions({ provider, busy, publishable = true, onPublish, onCheck }: { provider: string; busy: boolean; publishable?: boolean; onPublish: () => void; onCheck: () => void }) {

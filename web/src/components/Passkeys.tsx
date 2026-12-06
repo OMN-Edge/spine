@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
-import { inputClass, Notice, secondaryButtonClass } from './AuthCard';
+import { inputClass, Notice } from './AuthCard';
+import { secondaryButtonClass } from './buttons';
 import { useFormat } from '../format';
 import { useI18n } from '../i18n';
 import { prfSupported } from '../crypto/passkey-prf';

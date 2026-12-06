@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { type Page } from '../api';
 import { useAiReading } from './AiReading';
 import { useI18n } from '../i18n';
+import { action as actionButton } from './buttons';
 
 /**
  * "Read again", beside Review: a menu with the two ways to read again, which are different things.
@@ -67,7 +68,7 @@ export default function ReadAgainMenu({
         <button
           type="button" disabled={busy} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}
           title={busy ? t('Wait for the reading to finish') : undefined}
-          className="inline-flex h-full items-center gap-1.5 rounded border border-gray-300 bg-white px-3.5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          className={`${actionButton({ kind: 'outlined', size: 'sm' })} inline-flex h-full items-center gap-1.5`}
         >
           {t('Read again')}
           <svg viewBox="0 0 20 20" className={`h-3.5 w-3.5 text-gray-500 transition-transform ${menu ? 'rotate-180' : ''}`} fill="currentColor" aria-hidden="true">
@@ -111,7 +112,7 @@ export default function ReadAgainMenu({
           <div className="mt-3 flex gap-2">
             <button
               type="button" onClick={confirm} disabled={busy}
-              className="rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+              className={actionButton({ size: 'sm' })}
             >
               {action === 'page' ? t('Send and read') : t('Read document')}
             </button>

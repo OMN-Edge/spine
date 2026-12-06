@@ -10,6 +10,7 @@ import { useAuth } from '../auth';
 import { useFormat } from '../format';
 import { Combobox } from '../components/Combobox';
 import { compactFieldClass as input, labelClass as label, Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 
 export default function DoctorPage() {
@@ -102,8 +103,8 @@ export default function DoctorPage() {
               <p className="text-xs text-gray-500 mt-1">{t('Signature stamps are pictures, so this is rarely read from a scan. Entering it here lets a later document with the same code join this entry whatever the name looks like.')}</p>
             </div>
             <div className="flex gap-2">
-              <button onClick={save} disabled={busy} className="bg-brand-600 text-white rounded px-4 py-1.5 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Save')}</button>
-              <button onClick={() => { setForm(null); setError(''); }} disabled={busy} className="px-4 py-1.5 rounded text-sm text-gray-600 border border-gray-300 hover:bg-gray-50">{t('Cancel')}</button>
+              <button onClick={save} disabled={busy} className={action()}>{t('Save')}</button>
+              <button onClick={() => { setForm(null); setError(''); }} disabled={busy} className={action({ kind: 'outlined' })}>{t('Cancel')}</button>
             </div>
           </div>
         )}
@@ -128,7 +129,7 @@ export default function DoctorPage() {
               ))}
             </ul>
             {news.documents.length > 10 && !demo && <p className="mt-2 text-xs text-gray-500">{t('Showing the newest {shown} of {count}. Share these takes all {count}.', { shown: 10, count: news.documents.length })}</p>}
-            {!demo && <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: news.documents.map(d => d.id) } })} className="mt-3 rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Share these')}</button>}
+            {!demo && <button type="button" onClick={() => navigate('/share-links/new', { state: { documentIds: news.documents.map(d => d.id) } })} className={`${action({ kind: 'outlined' })} mt-3`}>{t('Share these')}</button>}
           </div>
         );
       })()}
@@ -158,7 +159,7 @@ export default function DoctorPage() {
               ariaLabel={t('Merge this entry into this doctor')} className={input} value={mergeFrom} onChange={setMergeFrom} placeholder={t('Choose a doctor…')}
               options={others.map(o => ({ value: o.id, label: o.name, hint: [o.specialty, o.license_code].filter(Boolean).join(' · ') || undefined }))}
             />
-            <button onClick={merge} disabled={!mergeFrom || busy} className="shrink-0 px-4 py-1.5 rounded text-sm border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50">{t('Merge')}</button>
+            <button onClick={merge} disabled={!mergeFrom || busy} className={`${action({ kind: 'outlined' })} shrink-0`}>{t('Merge')}</button>
           </div>
         </div>
       )}
@@ -169,8 +170,8 @@ export default function DoctorPage() {
         <div className="bg-white border border-gray-200 rounded-lg p-4 space-y-3">
           <p className="text-sm text-gray-700">{t('Remove “{name}” from your doctors and from the documents that name it? The documents stay as they are.', { name: doctor.name })}</p>
           <div className="flex gap-2">
-            <button onClick={remove} disabled={busy} className="px-3 py-1.5 rounded-lg text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50">{t('Remove')}</button>
-            <button onClick={() => setNotDoctor(false)} disabled={busy} className="px-3 py-1.5 rounded-lg text-sm text-gray-600 border border-gray-300 hover:bg-white">{t('Cancel')}</button>
+            <button onClick={remove} disabled={busy} className={action({ kind: 'danger', size: 'sm' })}>{t('Remove')}</button>
+            <button onClick={() => setNotDoctor(false)} disabled={busy} className={action({ kind: 'outlined', size: 'sm' })}>{t('Cancel')}</button>
           </div>
         </div>
       ) : (
