@@ -1,3 +1,4 @@
+import { decimal, vatOfNet } from './format.js';
 /**
  * The invoice as ANAF's e-Factura takes it: UBL 2.1 in the Romanian profile CIUS-RO 1.0.1 (an Invoice, or a CreditNote for a storno). Written against the
  * Ministry of Finance's own artefacts, which are in `docs/reference/efactura/`: the Schematron 1.0.9 (`RO16931-rules.sch` and the EN 16931 model), its two
@@ -118,8 +119,6 @@ export class UblError extends Error {
 }
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** Minor units as the decimal ANAF counts (two places at most: BR-DEC-RO). */
-export const money = (minor: number): string => `${minor < 0 ? '-' : ''}${Math.floor(Math.abs(minor) / 100)}.${String(Math.abs(minor) % 100).padStart(2, '0')}`;
 /** A price or a quantity with up to six places and no trailing zeros ("12.5", "3"). */
 const plain = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(6).replace(/0+$/, '').replace(/\.$/, ''));
 const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
@@ -176,7 +175,7 @@ export function totalsOf(doc: Pick<UblDocument, 'lines' | 'zeroVat'>): { groups:
   }
   let vat = 0;
   for (const group of byKey.values()) {
-    group.vatMinor = group.percent === null ? 0 : Math.round((group.netMinor * group.percent) / 100);
+    group.vatMinor = group.percent === null ? 0 : vatOfNet(group.netMinor, group.percent);
     vat += group.vatMinor;
   }
   const net = [...byKey.values()].reduce((sum, g) => sum + g.netMinor, 0);
@@ -203,7 +202,7 @@ export function buildUbl(doc: UblDocument): string {
   const inRon = cur === 'RON';
   if (!inRon && t.vatMinor > 0 && !(doc.rate && doc.rate > 0)) throw new UblError('an invoice with VAT in a currency other than RON needs the rate of the day (BT-111)');
   const ron = (minor: number) => Math.round(minor * (doc.rate ?? 1));
-  const amount = (minor: number, c = cur) => `<cbc:__ currencyID="${c}">${money(minor)}</cbc:__>`;
+  const amount = (minor: number, c = cur) => `<cbc:__ currencyID="${c}">${decimal(minor)}</cbc:__>`;
   const el = (name: string, minor: number, c = cur) => amount(minor, c).replace(/__/g, name);
 
   const credit = doc.kind === 'credit';

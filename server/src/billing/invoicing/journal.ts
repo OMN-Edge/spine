@@ -1,6 +1,6 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { logger } from 'spine-core/logger.js';
-import { journalRowOf, type Journal, type JournalRow, type UblDocument } from 'spine-anaf/index.js';
+import { journalRowOf, romanianDate, type Journal, type JournalRow, type UblDocument } from 'spine-anaf/index.js';
 import { bnrRate } from 'spine-billing/invoicing/bnr.js';
 import { sellerOf } from './seller.js';
 import { reasonOf } from '../../failure.js';
@@ -21,7 +21,7 @@ export const periodBounds = (period: string): { from: string; to: string } => {
   const [y, m] = period.split('-').map(Number) as [number, number];
   return { from: first(y, m), to: first(y, m + 1) };
 };
-const day = (iso: string): string => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Bucharest' });
+const day = (iso: string): string => romanianDate(new Date(iso));
 const shifted = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString();
 
 export async function buildJournal(period: string, now: () => Date = () => new Date(), rateOf: typeof bnrRate = bnrRate): Promise<JournalAnswer> {
