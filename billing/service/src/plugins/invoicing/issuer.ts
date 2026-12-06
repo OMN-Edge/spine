@@ -82,8 +82,10 @@ export interface InvoiceIssuer {
   readonly decidesVat?: boolean;
   /** Whether it keeps each document's content itself (the company's own numbering does): billing then keeps no copy of its own. */
   readonly keepsDocuments?: boolean;
-  /** Whether it can reverse part of an invoice (`reverse` with `part`); where it cannot, a refund of part of a payment is left to the operator. */
+  /** Whether it can reverse part of an invoice (`reverse` with `part`); where it cannot, a refund of part of a payment is left to the operator, and `reverse` refuses a `part`. */
   readonly reversesPart?: boolean;
+  /** Whether it makes a credit note for an invoice it did not number, from billing's copy of it (`reverse` with `record`); where it cannot, such a reversal is refused. */
+  readonly reversesFromCopy?: boolean;
   /** Sends an invoice already issued to ANAF's e-Factura, where `issue` did not (or the first try failed): the issuer's own word for how far it got: `code` 0 is the authority still deciding (asked again later), 1 accepted, 2 refused, 3 sent with no answer (it may have it: never sent again by itself), -1 not applicable. */
   sendToAnaf(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>): Promise<{ sent: boolean; code: number; text: string }>;
 }

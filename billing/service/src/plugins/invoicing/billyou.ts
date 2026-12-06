@@ -150,7 +150,9 @@ export function billyouIssuer(settings: BillyouSettings): InvoiceIssuer {
       return url;
     },
 
-    async reverse(invoice, reason) {
+    async reverse(invoice, reason, _on, part) {
+      // Billyou's storno is of the whole invoice: a credit note for part of one is the operator's to make there (`reversesPart` is not declared, so the queue never asks).
+      if (part) throw new InvoiceError('Billyou reverses a whole invoice only: make the credit note for part of it in Billyou', false);
       let made: BillyouAnswer;
       try {
         made = await call('POST', `/invoices/${encodeURIComponent(invoice.id)}/storno`, { reason: reason.slice(0, 500) });

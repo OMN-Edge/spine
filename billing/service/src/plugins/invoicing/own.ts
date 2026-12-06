@@ -24,6 +24,7 @@ function asInvoiceIssuer(issuer: EfacturaIssuer): EfacturaForBilling['issuer'] {
     repeatSafe: issuer.repeatSafe,
     keepsDocuments: true,
     decidesVat: true,
+    reversesFromCopy: true,
     ...(issuer.reversesPart ? { reversesPart: true } : {}),
     issue: wrapped(issuer.issue.bind(issuer)),
     pdfUrl: wrapped(issuer.pdfUrl.bind(issuer)),

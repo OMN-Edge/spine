@@ -42,12 +42,12 @@ The rule Billyou taught: **billing always holds an invoice's content**; a provid
 
 ## Plugins
 
-Each kind is a strategy interface; a provider is one class behind it, one entry in the kind's registry and the schema of its settings. Every provider of a kind passes the same contract suite (`plugins/<kind>/contract.ts`), and `containment.test.ts` fails where anything outside `plugins/` names a provider or compares a provider id.
+Each kind is a strategy interface; a provider is one class behind it, one entry in the kind's registry and the schema of its settings. Every provider of a kind passes the same contract suite (`plugins/<kind>/contract.ts`), and `containment.test.ts` fails where anything outside `plugins/` names a provider or compares a provider id. The registries are `INVOICING` (`plugins/invoicing/index.ts`) and `PAYMENTS` (`plugins/payments/index.ts`). Invoicing's suite is written: an invoice issued once for a payment however often it is asked, a credit note for the whole, for part of it once per refund, and from billing's copy of an invoice another plugin numbered, the PDF's address, the tax authority's codes (0 deciding, 1 accepted, 2 refused, 3 sent with no answer, -1 not to be sent), and an answer lost on the way back never taken for success; what a plugin cannot do it declares (`reversesPart`, `reversesFromCopy`) and must refuse cleanly. It runs against the company's own numbering with a scripted ANAF and against Billyou with a scripted API (`__tests__/invoicing-contract.test.ts`); payments has one provider and no suite yet.
 
 | Kind | Interface | Providers |
 |---|---|---|
 | Payments | checkout, the provider's messages, sale, buyer, refund, plan change, catalog, codes, the customer's page | stripe |
-| Invoicing | issue, reverse (whole or part, from the original's content), PDF | own, billyou |
+| Invoicing | issue, reverse (whole or part, from the original's content), PDF, send to the tax authority | own (all of it), billyou (no part, no copy of another's invoice) |
 | Tax authority | send, ask, the signed answer, authorise | anaf, none |
 
 ## The app API

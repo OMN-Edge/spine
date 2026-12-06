@@ -21,6 +21,10 @@ const outside = walk(src).filter(f => !rel(f).startsWith('plugins/'));
 /** The code of a file without its comments, so prose that names a provider is not a use of one. */
 const code = (file: string) => fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/[^\n'"`]*$/gm, '');
 
+/** A provider's id written as a value; and a provider's own file, which only its kind's registry and interface may be reached by. */
+const NAMES = /['"`](stripe|billyou|efactura|anaf)['"`]/i;
+const PROVIDER_FILE = /^plugins\/(payments\/(?!index|provider)|invoicing\/(?!index|issuer))/;
+
 /** A file outside plugins/ that may still name a provider, and why. */
 const NAMES_A_PROVIDER: Record<string, string> = {
   // The providers' settings are read from the environment of the process until they are a company's connections in billing's database (step 2).
@@ -37,18 +41,27 @@ describe('only the plugins name a provider', () => {
     for (const file of outside) {
       for (const m of code(file).matchAll(/from\s+'([^']+)'/g)) {
         const target = path.relative(src, path.resolve(path.dirname(file), m[1]!)).replace(/\.js$/, '.ts');
-        if (/^plugins\/(payments\/(?!index|provider)|invoicing\/(?!index|issuer))/.test(target)) offenders.push(`${rel(file)} -> ${target}`);
+        if (PROVIDER_FILE.test(target)) offenders.push(`${rel(file)} -> ${target}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it('compares no provider’s id outside the plugins, but in the files listed with their reason', () => {
-    const offenders = outside.filter(f => /['"`](stripe|billyou|efactura|anaf)['"`]/i.test(code(f))).map(rel).filter(f => !NAMES_A_PROVIDER[f]);
+    const offenders = outside.filter(f => NAMES.test(code(f))).map(rel).filter(f => !NAMES_A_PROVIDER[f]);
     expect(offenders).toEqual([]);
   });
 
   it('keeps the list honest: every file on it still names one', () => {
-    for (const file of Object.keys(NAMES_A_PROVIDER)) expect(/['"`](stripe|billyou|efactura|anaf)['"`]/i.test(code(path.join(src, file))), file).toBe(true);
+    for (const file of Object.keys(NAMES_A_PROVIDER)) expect(NAMES.test(code(path.join(src, file))), file).toBe(true);
+  });
+
+  it('the checks above can fail: they see a provider\u2019s id compared and a provider\u2019s file imported, and not a comment that names one', () => {
+    expect(NAMES.test("if (issuer.id === 'billyou') return null;")).toBe(true);
+    expect(PROVIDER_FILE.test('plugins/invoicing/billyou.ts')).toBe(true);
+    expect(PROVIDER_FILE.test('plugins/payments/stripe.ts')).toBe(true);
+    expect(PROVIDER_FILE.test('plugins/invoicing/index.ts')).toBe(false);
+    const commented = path.join(src, 'domain/queue.ts');
+    expect(NAMES.test(code(commented))).toBe(false);
   });
 });

@@ -33,7 +33,8 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const TEST_PATH = /(^|\/)(__tests__|__integration__|testing)\/|\.test\.tsx?$/;
+/** Tests, and their support: the folders of tests, the helpers under `testing/`, and a plugin kind's contract suite in billing (`plugins/<kind>/contract.ts`, run by the tests and left out of the build). */
+const TEST_PATH = /(^|\/)(__tests__|__integration__|testing)\/|\.test\.tsx?$|^billing\/service\/src\/plugins\/[^/]+\/contract\.ts$/;
 const isTest = (file: string) => TEST_PATH.test(rel(file));
 /** The Node tools exist to run the whole app on Node in tests, so they are test support, not production. */
 const NODE_TOOLS = /^server\/src\/native\//;

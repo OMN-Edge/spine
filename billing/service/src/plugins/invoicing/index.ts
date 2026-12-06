@@ -19,24 +19,52 @@ export interface InvoicingPlugins {
   own: EfacturaForBilling | null;
 }
 
-/** What the plugins are given of billing's own: who the seller is and what VAT an invoice carries, read each time one is made, and what an invoice's header shows. */
-export interface PluginNeeds { seller: () => Promise<UblSeller | null>; vat: (country: string, onDate: string) => Promise<VatTreatment>; brand: DocumentBrand }
+/**
+ * What the plugins are given of billing's own: who the seller is and what VAT an invoice carries, read each time one is made, and what an invoice's header shows. `fetcher` and `now`
+ * are for the tests (a plugin reaches its outside service with the global `fetch` and the clock otherwise).
+ */
+export interface PluginNeeds { seller: () => Promise<UblSeller | null>; vat: (country: string, onDate: string) => Promise<VatTreatment>; brand: DocumentBrand; fetcher?: typeof fetch; now?: () => Date }
+
+type Id = Active['issuer'];
+type Store = Pick<BillingStore, 'billing'>;
+
+/** An invoicing plugin as the registry knows it: what its settings are, as one key (the same key, the same plugin), and how it is made. */
+interface Entry<K extends Id> {
+  key(settings: Extract<Active, { issuer: K }>): unknown;
+  make(settings: Extract<Active, { issuer: K }>, store: Store, needs: PluginNeeds): InvoicingPlugins;
+}
+
+/** The invoicing plugins by the id the settings give: the one place a provider of invoicing is named. A new one is an entry here and a file beside this, and passes `contract.ts`. */
+export const INVOICING: { [K in Id]: Entry<K> } = {
+  spine: {
+    key: settings => ({ ...settings.direct, key: settings.direct.key.toString('base64') }),
+    make: (settings, store, needs) => {
+      const own = openEfactura({ ...settings.direct, seller: needs.seller, vat: needs.vat }, store.billing, { brand: needs.brand, ...(needs.fetcher ? { fetcher: needs.fetcher } : {}), ...(needs.now ? { now: needs.now } : {}) });
+      return { issuer: own.issuer, own };
+    },
+  },
+  billyou: {
+    key: settings => settings.billyou,
+    make: (settings, _store, needs) => ({
+      issuer: billyouIssuer({
+        apiKey: settings.billyou.apiKey, seriesId: settings.billyou.seriesId, exchangeRate: (currency, date) => bnrRate(currency, fetch, Date.now(), date),
+        ...(settings.billyou.zeroVat ? { zeroVat: settings.billyou.zeroVat } : {}), ...(needs.fetcher ? { fetcher: needs.fetcher } : {}),
+      }),
+      own: null,
+    }),
+  },
+};
 
 /** Made once for a store and the same settings: a plugin keeps a token between calls. */
 const made = new WeakMap<object, { key: string; plugins: InvoicingPlugins }>();
 
-export function invoicingPlugins(store: Pick<BillingStore, 'billing'>, settings: Active, needs: PluginNeeds): InvoicingPlugins {
-  const key = JSON.stringify([settings.issuer, settings.issuer === 'billyou' ? settings.billyou : { ...settings.direct, key: settings.direct.key.toString('base64') }, settings.vatPercent]);
+export function invoicingPlugins(store: Store, settings: Active, needs: PluginNeeds): InvoicingPlugins {
+  // The entry the settings name, with the settings of that entry (the compiler cannot follow the id to the entry's own type).
+  const entry = INVOICING[settings.issuer] as Entry<Id>;
+  const key = JSON.stringify([settings.issuer, entry.key(settings as never), settings.vatPercent]);
   const had = made.get(store.billing);
   if (had?.key === key) return had.plugins;
-  let plugins: InvoicingPlugins;
-  if (settings.issuer === 'spine') {
-    const own = openEfactura({ ...settings.direct, seller: needs.seller, vat: needs.vat }, store.billing, { brand: needs.brand });
-    plugins = { issuer: own.issuer, own };
-  } else {
-    const issuer = billyouIssuer({ apiKey: settings.billyou.apiKey, seriesId: settings.billyou.seriesId, exchangeRate: (currency, date) => bnrRate(currency, fetch, Date.now(), date), ...(settings.billyou.zeroVat ? { zeroVat: settings.billyou.zeroVat } : {}) });
-    plugins = { issuer, own: null };
-  }
+  const plugins = entry.make(settings as never, store, needs);
   made.set(store.billing, { key, plugins });
   return plugins;
 }
