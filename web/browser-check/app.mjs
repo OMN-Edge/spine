@@ -1144,17 +1144,25 @@ try {
     await press('Close');
     await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     // On a phone a shared document is two views, as the owner's own page is, what was read first: a link's reader came for what the papers say, so it opens there, and the paper is the other tab.
-    await wait(800);
-    const views = await g3.evaluate(() => {
-      const tabs = [...document.querySelectorAll('[role=tab]')].map(b => ({ name: b.innerText.trim(), on: b.getAttribute('aria-selected') === 'true' }));
-      return { tabs, details: document.body.innerText.includes('Impression') };
-    });
+    // The page lays itself out again for the phone: it is waited for (a slower machine, as CI's, takes longer than a fixed pause), up to ten seconds.
+    let views = { tabs: [], details: false };
+    for (let t = 0; t < 10000; t += 250) {
+      await wait(250);
+      views = await g3.evaluate(() => {
+        const tabs = [...document.querySelectorAll('[role=tab]')].map(b => ({ name: b.innerText.trim(), on: b.getAttribute('aria-selected') === 'true' }));
+        return { tabs, details: document.body.innerText.includes('Impression') };
+      });
+      if (views.tabs.length > 0 && views.details) break;
+    }
     check(views.tabs.map(x => x.name).join() === 'What was read,The paper' && views.tabs[0].on && views.details,
       `on a phone a shared document opens on what was read, with the paper in the other tab (${JSON.stringify(views)})`);
     await shot('share-phone-read');
     await g3.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'The paper')?.click());
-    await wait(1500);
-    const scan = await g3.evaluate(() => [...document.querySelectorAll('img')].some(i => i.getBoundingClientRect().width > 300 && i.naturalWidth > 0));
+    let scan = false;
+    for (let t = 0; t < 15000 && !scan; t += 250) {
+      await wait(250);
+      scan = await g3.evaluate(() => [...document.querySelectorAll('img')].some(i => i.getBoundingClientRect().width > 300 && i.naturalWidth > 0));
+    }
     check(scan, 'on a phone a shared document\'s other tab is its paper, with the scan');
     await shot('share-phone-paper');
     await g3.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'What was read')?.click());
