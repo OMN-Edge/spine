@@ -12,6 +12,10 @@ import type {
 import { expectInserted, owner } from '../owner.js';
 import { ftsQuery } from '../../search-query.js';
 import { NOT_SET_ASIDE, VISIBLE, onShownPage } from './visibility.js';
+import { marks } from './sql.js';
+import { childDeletes } from './document-children.js';
+import { readingsOf } from './readings.js';
+import { copyDoctorLinks } from './doctors.js';
 
 const isReadFailure = oneOf(READ_FAILURES);
 
@@ -54,14 +58,25 @@ export function documentRepository(db: Database): DocumentRepository {
   `);
   const setPageEnd = db.prepare('UPDATE documents SET page_end = ? WHERE id = ? AND user_id = ?');
   const setRange = db.prepare('UPDATE documents SET page_start = ?, page_end = ? WHERE id = ? AND user_id = ?');
-  const dropTranslations = db.prepare('DELETE FROM document_translations WHERE document_id = ? AND user_id = ?');
-  const dropEmbeddings = db.prepare('DELETE FROM document_embeddings WHERE document_id = ? AND user_id = ?');
-  const dropLinks = db.prepare('DELETE FROM document_links WHERE (from_document_id = ? OR to_document_id = ?) AND user_id = ?');
-  const dropRemoved = db.prepare('DELETE FROM removed_readings WHERE document_id = ? AND user_id = ?');
-  const dropReminders = db.prepare('DELETE FROM reminders WHERE document_id = ? AND user_id = ?');
+  // Everything of the document's goes with it (`DOCUMENT_CHILDREN`), so no caller has to know the list.
+  const dropChildren = childDeletes(db, '?');
   const readEdited = db.prepare('SELECT owner_edited FROM documents WHERE id = ? AND user_id = ?');
   const writeEdited = db.prepare('UPDATE documents SET owner_edited = ? WHERE id = ? AND user_id = ?');
   const remove = db.prepare('DELETE FROM documents WHERE id = ? AND user_id = ?');
+  const deleteTx = db.transaction((userId: string, id: string) => {
+    dropChildren(userId, id);
+    remove.run(id, userId);
+  });
+  // Folding one document into another: what was read moves, the doctors are linked to it as well, and the rest goes with the document.
+  const fields = readingsOf(db, 'extracted_fields', 'field');
+  const measurements = readingsOf(db, 'measurements', 'measurement');
+  const doctorLinks = copyDoctorLinks(db);
+  const foldTx = db.transaction((userId: string, from: string, into: string) => {
+    fields.reassign(userId, from, into);
+    measurements.reassign(userId, from, into);
+    doctorLinks.run(into, from, userId, into, userId);
+    deleteTx(userId, from);
+  });
 
   // A document the owner set aside is not shared, whatever the link's scope says.
   const forShareAll = db.prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ? AND ${VISIBLE} ${ORDER}`);
@@ -255,13 +270,12 @@ export function documentRepository(db: Database): DocumentRepository {
     },
 
     async delete(userId, id) {
-      const uid = owner(userId);
-      dropTranslations.run(id, uid); // they reference the document
-      dropEmbeddings.run(id, uid);
-      dropLinks.run(id, id, uid);
-      dropRemoved.run(id, uid);
-      dropReminders.run(id, uid); // a reminder is a document's
-      remove.run(id, uid);
+      deleteTx(owner(userId), id);
+    },
+
+    async foldInto(userId, from, into) {
+      if (from === into) return;
+      foldTx(owner(userId), from, into);
     },
 
     async relatedSignals(userId, documentId) {
@@ -300,7 +314,7 @@ export function documentRepository(db: Database): DocumentRepository {
     async listShownByIds(userId, ids) {
       if (ids.length === 0) return [];
       const rows = db
-        .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${ids.map(() => '?').join(',')})`)
+        .prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${marks(ids.length)})`)
         .all(owner(userId), ...ids) as Document[];
       const byId = new Map(rows.map(d => [d.id, d]));
       return ids.flatMap(id => (byId.has(id) ? [byId.get(id)!] : []));
@@ -310,7 +324,7 @@ export function documentRepository(db: Database): DocumentRepository {
       const uid = owner(userId);
       if (ids.length === 0) return [];
       const rows = db
-        .prepare(`SELECT id FROM documents WHERE user_id = ? AND id IN (${ids.map(() => '?').join(',')})`)
+        .prepare(`SELECT id FROM documents WHERE user_id = ? AND id IN (${marks(ids.length)})`)
         .all(uid, ...ids) as Array<{ id: string }>;
       return rows.map(row => row.id);
     },
@@ -337,7 +351,7 @@ export function documentRepository(db: Database): DocumentRepository {
           return db
             .prepare(
               `SELECT ${COLUMNS} FROM documents d
-               WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${ids.map(() => '?').join(',')}) ${ORDER}`,
+               WHERE d.user_id = ? AND ${VISIBLE} AND d.id IN (${marks(ids.length)}) ${ORDER}`,
             )
             .all(uid, ...ids) as Document[];
         }
@@ -350,7 +364,7 @@ export function documentRepository(db: Database): DocumentRepository {
               `SELECT ${COLUMNS} FROM documents d
                WHERE d.user_id = ? AND ${VISIBLE}
                  AND d.id IN (SELECT ed.document_id FROM episode_documents ed JOIN episodes e ON e.id = ed.episode_id
-                              WHERE e.user_id = ? AND e.state = 'confirmed' AND e.id IN (${ids.map(() => '?').join(',')}))
+                              WHERE e.user_id = ? AND e.state = 'confirmed' AND e.id IN (${marks(ids.length)}))
                ${ORDER}`,
             )
             .all(uid, uid, ...ids) as Document[];

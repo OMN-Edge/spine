@@ -175,7 +175,7 @@ export async function seedShareLink(overrides: {
     allowChat: overrides.allowChat ?? false,
   });
 
-  if (overrides.revoked) await store.shareLinks.revoke(userId, id);
+  if (overrides.revoked) await store.shareLinks.revoke(userId, id, new Date().toISOString());
   return id;
 }
 

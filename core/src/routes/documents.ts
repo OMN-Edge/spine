@@ -586,11 +586,7 @@ export async function documentRoutes(app: HttpApp) {
       // that must not half-apply.
       await store.transaction(async tx => {
         await tx.documents.setPageEnd(req.userId, id, other.page_end);
-        await tx.fields.reassignDocument(req.userId, other.id, id);
-        await tx.measurements.reassignDocument(req.userId, other.id, id);
-        await tx.doctors.moveLinks(req.userId, other.id, id);
-        await tx.tags.removeAllForDocument(req.userId, other.id);
-        await tx.documents.delete(req.userId, other.id);
+        await tx.documents.foldInto(req.userId, other.id, id);
         await tx.documents.update(req.userId, id, { reviewed: false, needs_reading: true });
       });
 

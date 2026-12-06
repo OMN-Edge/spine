@@ -1,8 +1,7 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { EnrolmentClaim, EnrolmentOffer, EnrolmentRepository } from '../types.js';
-
-const OFFER_COLUMNS = 'id, state, expires_at, requested_at, requester_agent, requester_country';
+import { ENROLMENT_COLUMNS as OFFER_COLUMNS } from '../account-rows.js';
 
 /**
  * Every statement on the signed-in side filters by `user_id` (SECURITY.md P12). `request` and `claim` are the public side, scoped by the

@@ -321,5 +321,14 @@ describe('sealed shares on the server', () => {
     delete process.env.SPINE_SHARE_MAX_LIVE;
   });
 
+  it('refuses a call on the owner’s side of a share or the vault without an acting user, rather than matching nothing quietly (P12)', async () => {
+    const store = getAccountsStore();
+    await expect(store.shared.revoke('', id(), new Date().toISOString())).rejects.toThrow(/acting user/);
+    await expect(store.shared.pendingOpens('', 10)).rejects.toThrow(/acting user/);
+    await expect(store.shared.eraseFor('')).rejects.toThrow(/acting user/);
+    await expect(store.vault.getKeys('')).rejects.toThrow(/acting user/);
+    await expect(store.vault.list('', 0)).rejects.toThrow(/acting user/);
+  });
+
   afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 });

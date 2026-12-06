@@ -46,12 +46,14 @@ import type { AccountsStore, RecordsStore, Store, StoreConfig } from '../types.j
  * today; it is the first thing to revisit if one database had to serve many writers.
  */
 export function createSqliteStoreWith(config: StoreConfig, open: OpenDatabase, schema?: string): Store {
-  return recordsOver(openDatabase(config.location, open, schema, 'full'), 0, { open, schema });
+  const db = openDatabase(config.location, open, schema, 'full');
+  return recordsOver(db, 0, { open, schema }, { ...accountsOf(db), ...recordsOf(db) });
 }
 
 /** The server's store: the schema of accounts alone, so there is no table that could hold a record (SECURITY.md **M-37**). */
 export function createSqliteAccountsStoreWith(config: StoreConfig, open: OpenDatabase): AccountsStore {
-  return accountsOver(openDatabase(config.location, open, undefined, 'accounts'), 0);
+  const db = openDatabase(config.location, open, undefined, 'accounts');
+  return accountsOver(db, 0, accountsOf(db));
 }
 
 /**
@@ -82,7 +84,15 @@ async function inTransaction<S, T>(db: Database, depth: number, inner: () => S, 
   }
 }
 
-function accountsOver(db: Database, depth: number): AccountsStore {
+type AccountRepositories = Omit<AccountsStore, 'transaction' | 'close'>;
+type RecordRepositories = Omit<RecordsStore, 'slice'>;
+
+/**
+ * The repositories are made once for a connection, each preparing its statements then; a transaction's store is the same repositories
+ * with a deeper `transaction`, since the connection is the same. Making them again for each transaction prepared some hundreds of
+ * statements every time.
+ */
+function accountsOf(db: Database): AccountRepositories {
   return {
     users: userRepository(db),
     sessions: sessionRepository(db),
@@ -103,14 +113,20 @@ function accountsOver(db: Database, depth: number): AccountsStore {
     reminderDates: reminderDateRepository(db),
     staff: staffRepository(db),
     support: supportRepository(db),
-    transaction: fn => inTransaction(db, depth, () => accountsOver(db, depth + 1), fn),
+  };
+}
+
+function accountsOver(db: Database, depth: number, repositories: AccountRepositories): AccountsStore {
+  return {
+    ...repositories,
+    transaction: fn => inTransaction(db, depth, () => accountsOver(db, depth + 1, repositories), fn),
     async close() {
       db.close();
     },
   };
 }
 
-function recordsOf(db: Database): Omit<RecordsStore, "slice"> {
+function recordsOf(db: Database): RecordRepositories {
   return {
     sourceFiles: sourceFileRepository(db),
     pages: pageRepository(db),
@@ -139,14 +155,14 @@ function recordsOf(db: Database): Omit<RecordsStore, "slice"> {
 /** What a store needs to make another like itself: the driver and the schema it was opened with. */
 interface Opened { open: OpenDatabase; schema: string | undefined }
 
-function recordsOver(db: Database, depth: number, how: Opened): Store {
+function recordsOver(db: Database, depth: number, how: Opened, repositories: AccountRepositories & RecordRepositories): Store {
   return {
-    ...accountsOver(db, depth),
-    ...recordsOf(db),
+    ...accountsOver(db, depth, repositories),
+    ...repositories,
     async slice(options) {
       // The copy is built in a database of its own, with the change log watching, and leaves it as changes: the form in which records travel.
       const stagingDb = openDatabase(':memory:', how.open, how.schema, 'full');
-      const staging = recordsOver(stagingDb, 0, how);
+      const staging = recordsOver(stagingDb, 0, how, { ...accountsOf(stagingDb), ...recordsOf(stagingDb) });
       try {
         const result = copySlice(db, stagingDb, options);
         await options.finish?.(staging);
@@ -155,6 +171,6 @@ function recordsOver(db: Database, depth: number, how: Opened): Store {
         await staging.close();
       }
     },
-    transaction: fn => inTransaction(db, depth, () => recordsOver(db, depth + 1, how), fn),
+    transaction: fn => inTransaction(db, depth, () => recordsOver(db, depth + 1, how, repositories), fn),
   };
 }

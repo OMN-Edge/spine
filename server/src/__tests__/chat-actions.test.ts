@@ -22,7 +22,7 @@ afterAll(async () => { await app.close(); });
 beforeEach(async () => {
   for (const userId of [OWNER_ID, otherId]) for (const f of await getStore().sourceFiles.listFor(userId)) await getStore().sourceFiles.delete(userId, f.id);
   for (const dr of await getStore().doctors.listFor(OWNER_ID)) await getStore().doctors.remove(OWNER_ID, dr.id);
-  for (const l of await getStore().shareLinks.listFor(OWNER_ID)) await getStore().shareLinks.revoke(OWNER_ID, l.id);
+  for (const l of await getStore().shareLinks.listFor(OWNER_ID)) await getStore().shareLinks.revoke(OWNER_ID, l.id, new Date().toISOString());
 });
 afterEach(() => resetChatLlm());
 

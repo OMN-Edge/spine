@@ -79,7 +79,7 @@ export async function publicShareRoutes(app: HttpApp) {
     reply: HttpReply,
   ): Promise<{ link: ResolvedShareLink; store: Store } | null> {
     const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
+    const link = await store.shareLinks.findLive(req.params.link, new Date().toISOString());
     if (!link) { reply.status(410).send({ error: 'link expired or revoked' }); return null; }
     try {
       resolveStoredScope(link.scope, link.scopeValue);

@@ -2,6 +2,7 @@ import type { Database } from './driver.js';
 import type { DocumentLink, LinkRepository } from '../types.js';
 import { owner } from '../owner.js';
 import { VISIBLE } from './visibility.js';
+import { marks } from './sql.js';
 
 const COLUMNS = 'l.from_document_id, l.to_document_id, l.kind, l.source, l.state, l.reason, l.confidence';
 /** A link is shown only while both ends are documents the owner has not set aside. */
@@ -51,19 +52,19 @@ export function linkRepository(db: Database): LinkRepository {
 
     async among(userId, documentIds) {
       if (documentIds.length === 0) return [];
-      const marks = documentIds.map(() => '?').join(',');
+      const list = marks(documentIds.length);
       return db.prepare(`
         SELECT ${COLUMNS} FROM document_links l
-        WHERE l.user_id = ? AND l.from_document_id IN (${marks}) AND l.to_document_id IN (${marks}) AND ${BOTH_SHOWN}
+        WHERE l.user_id = ? AND l.from_document_id IN (${list}) AND l.to_document_id IN (${list}) AND ${BOTH_SHOWN}
       `).all(owner(userId), ...documentIds, ...documentIds) as DocumentLink[];
     },
 
-    async add(userId, link, createdAt) {
+    async add(userId, link, createdAt, asExported = false) {
       const uid = owner(userId);
       if (!exists.get(link.from_document_id, uid, link.to_document_id, uid)) return false;
       insert.run(uid, link.kind, link.source, link.state, link.reason, link.confidence ?? null, createdAt,
         link.from_document_id, uid, link.to_document_id, uid);
-      if (link.source === 'owner') confirmByOwner.run(uid, link.from_document_id, link.to_document_id, link.kind);
+      if (link.source === 'owner' && !asExported) confirmByOwner.run(uid, link.from_document_id, link.to_document_id, link.kind);
       return true;
     },
 
@@ -84,14 +85,6 @@ export function linkRepository(db: Database): LinkRepository {
 
     async all(userId) {
       return everything.all(owner(userId)) as DocumentLink[];
-    },
-
-    async restore(userId, link, createdAt) {
-      const uid = owner(userId);
-      if (!exists.get(link.from_document_id, uid, link.to_document_id, uid)) return false;
-      insert.run(uid, link.kind, link.source, link.state, link.reason, link.confidence ?? null, createdAt,
-        link.from_document_id, uid, link.to_document_id, uid);
-      return true;
     },
 
     async dismissedPairs(userId, documentId) {

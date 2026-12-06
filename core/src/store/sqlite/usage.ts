@@ -1,7 +1,8 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
-import { monthsBefore } from '../months.js';
+import { monthOfKey, usageKeysToForget } from '../months.js';
 import type { UsageRepository } from '../types.js';
+import { countOf, marks } from './sql.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function usageRepository(db: Database): UsageRepository {
@@ -12,8 +13,9 @@ export function usageRepository(db: Database): UsageRepository {
   const aiUsed = db.prepare('SELECT amount FROM ai_usage WHERE user_id = ? AND period = ?');
   const aiAdd = db.prepare('INSERT INTO ai_usage (user_id, period, amount) VALUES (?, ?, ?) ON CONFLICT (user_id, period) DO UPDATE SET amount = amount + excluded.amount');
   // A count more than thirteen months old is forgotten, whichever meter or pool it was for (the key holds the month); the trial's total and a once-only
-  // allowance have no month and are kept. Thirteen, not twelve, so a yearly ceiling can sum the twelve months behind it.
-  const aiForget = db.prepare("DELETE FROM ai_usage WHERE user_id = ? AND period GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]*' AND substr(period, instr(period, '20'), 7) < ?");
+  // allowance have no month and are kept. Which keys is decided by `usageKeysToForget`, the rule the Postgres adapter uses too.
+  const aiKeys = db.prepare("SELECT period FROM ai_usage WHERE user_id = ? AND period GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]*'");
+  const aiForget = db.prepare('DELETE FROM ai_usage WHERE user_id = ? AND period = ?');
 
   const seenRow = db.prepare('SELECT 1 AS yes FROM ai_seen WHERE user_id = ? AND key = ?');
   const claim = db.prepare(`INSERT INTO work_claims (user_id, work_id, device, until) VALUES (?, ?, ?, ?)
@@ -64,15 +66,14 @@ export function usageRepository(db: Database): UsageRepository {
 
     async aiUsedMany(userId, periods) {
       if (periods.length === 0) return 0;
-      const marks = periods.map(() => '?').join(', ');
-      return Number((db.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = ? AND period IN (${marks})`).get(owner(userId), ...periods) as { n: number }).n);
+      return countOf(db.prepare(`SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = ? AND period IN (${marks(periods.length)})`), owner(userId), ...periods);
     },
 
     async aiAdd(userId, period, amount) {
       const id = owner(userId);
       aiAdd.run(id, period, Math.max(0, Math.round(amount)));
-      const month = /\d{4}-\d{2}/.exec(period)?.[0];
-      if (month) aiForget.run(id, monthsBefore(month, 13));
+      const month = monthOfKey(period);
+      if (month) for (const key of usageKeysToForget((aiKeys.all(id) as Array<{ period: string }>).map(r => r.period), month)) aiForget.run(id, key);
       return (aiUsed.get(id, period) as { amount: number }).amount;
     },
   };

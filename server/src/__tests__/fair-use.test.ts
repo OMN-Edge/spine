@@ -316,6 +316,15 @@ describe('the hidden fair-use ceilings', () => {
       expect(await store().usage.aiUsed(user.id, '2025-11:messages')).toBe(0);
       expect(await store().usage.aiUsed(user.id, '2025-12:messages')).toBe(5);
     });
+
+    it('find the month a key holds by its date, not by the first "20" in it, on every engine', async () => {
+      const user = await account();
+      await add(user.id, 'pool-2001:2026-12:messages', 3); // a "20" before the date: read from there, it would be the year 2001
+      await add(user.id, 'x20y:2025-01:messages', 4); // and here a month long gone, which a "20" first would have kept
+      await add(user.id, '2027-01:messages', 1);
+      expect(await store().usage.aiUsed(user.id, 'pool-2001:2026-12:messages')).toBe(3);
+      expect(await store().usage.aiUsed(user.id, 'x20y:2025-01:messages')).toBe(0);
+    });
   });
 
   describe('for a household', () => {

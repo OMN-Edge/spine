@@ -12,6 +12,11 @@ export async function many<T = Record<string, unknown>>(q: Query, text: string, 
   return (await q(text, params)).rows as T[];
 }
 
+/** The number a statement selects as `n` (a `COUNT(*) AS n`, a `SUM`, a next number): Postgres hands a 64-bit one back as text. */
+export async function countOf(q: Query, text: string, params: unknown[] = []): Promise<number> {
+  return Number((await one<{ n: number | string }>(q, text, params))?.n ?? 0);
+}
+
 /** Rows a statement changed: what SQLite's `changes` is. */
 export async function changed(q: Query, text: string, params: unknown[] = []): Promise<number> {
   return (await q(text, params)).rowCount ?? 0;

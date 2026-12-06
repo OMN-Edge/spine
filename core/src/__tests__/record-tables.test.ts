@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { REPLICATED } from '../store/sync.js';
 import { RECORD_TABLES } from '../store/sqlite/users.js';
+import { DOCUMENT_CHILDREN } from '../store/sqlite/document-children.js';
 import { openDatabase } from '../store/sqlite/connection.js';
 import { openNative } from '../testing/driver-native.js';
 import { createSqliteStoreWith } from '../store/sqlite/store.js';
@@ -11,6 +12,16 @@ import { recordsSchema } from '../store/sqlite/schema-records.js';
 describe('the records a user’s deletion empties', () => {
   it('names every replicated table', () => {
     expect(REPLICATED.filter(t => !RECORD_TABLES.includes(t))).toEqual([]);
+  });
+
+  it('knows every table that holds rows of a document, so deleting one or clearing an upload leaves none behind', () => {
+    const db = openDatabase(':memory:', openNative, undefined, 'full');
+    const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(t => t.name);
+    const holding = tables.filter(t => (db.prepare(`SELECT "table", on_delete FROM pragma_foreign_key_list('${t}')`).all() as Array<{ table: string; on_delete: string }>)
+      .some(fk => fk.table === 'documents' && fk.on_delete !== 'CASCADE'));
+    expect(holding).toContain('extracted_fields');
+    expect(holding.filter(t => !DOCUMENT_CHILDREN.some(([table]) => table === t)).sort()).toEqual([]);
+    db.close();
   });
 
   it('deletes and wipes a user who has a reminder and a guide mark', async () => {

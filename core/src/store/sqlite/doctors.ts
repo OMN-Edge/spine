@@ -6,6 +6,16 @@ import { doctorDisplayName, doctorKey, MAX_DOCTOR_TEXT, normaliseLicenseCode } f
 import { owner } from '../owner.js';
 import { VISIBLE } from './visibility.js';
 
+/**
+ * Links one document's doctors to another of the user's as well (parameters: to, from, user, to, user); a link the target has already is
+ * kept as it is. Splitting a document copies them; folding one into another copies them before the first goes.
+ */
+export const copyDoctorLinks = (db: Database) => db.prepare(`
+  INSERT OR IGNORE INTO document_doctors (user_id, document_id, doctor_id, role, source)
+  SELECT user_id, ?, doctor_id, role, source FROM document_doctors
+  WHERE document_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND user_id = ?)
+`);
+
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function doctorRepository(db: Database): DoctorRepository {
   const COLUMNS = 'id, name, specialty, clinic, license_code, created_at'; // not `key` or `user_id`: S-8
@@ -49,11 +59,7 @@ export function doctorRepository(db: Database): DoctorRepository {
     FROM document_doctors l JOIN doctors k ON k.id = l.doctor_id AND k.user_id = l.user_id
     WHERE l.document_id = ? AND l.user_id = ? ORDER BY l.rowid
   `);
-  const moveLinks = db.prepare(`
-    INSERT OR IGNORE INTO document_doctors (user_id, document_id, doctor_id, role, source)
-    SELECT user_id, ?, doctor_id, role, source FROM document_doctors
-    WHERE document_id = ? AND user_id = ? AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND user_id = ?)
-  `);
+  const copyLinks = copyDoctorLinks(db);
   const list = db.prepare(`
     SELECT k.id, k.name, k.specialty, k.clinic, k.license_code, k.created_at,
            COUNT(DISTINCT d.id) AS document_count, MAX(d.doc_date) AS last_seen
@@ -169,15 +175,9 @@ export function doctorRepository(db: Database): DoctorRepository {
       return forDocument.all(documentId, owner(userId)) as DoctorOnDocument[];
     },
 
-    async moveLinks(userId, fromDocumentId, toDocumentId) {
-      const uid = owner(userId);
-      moveLinks.run(toDocumentId, fromDocumentId, uid, toDocumentId, uid);
-      unlinkAll.run(fromDocumentId, uid);
-    },
-
     async copyLinks(userId, fromDocumentId, toDocumentId) {
       const uid = owner(userId);
-      moveLinks.run(toDocumentId, fromDocumentId, uid, toDocumentId, uid);
+      copyLinks.run(toDocumentId, fromDocumentId, uid, toDocumentId, uid);
     },
 
     async listFor(userId) {

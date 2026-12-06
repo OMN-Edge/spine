@@ -401,8 +401,8 @@ describe('sharing (M-5, P12)', () => {
 
   it('keeps each owner’s access log to their own links', async () => {
     await getStore().shareLinks.logAccess(linkA, new Date().toISOString(), null, true);
-    expect(await getStore().shareLinks.accessLogFor(B.id, linkA)).toEqual([]);
-    expect((await getStore().shareLinks.accessLogFor(OWNER_ID, linkA)).length).toBeGreaterThan(0);
+    expect(await getStore().shareLinks.accessLogFor(B.id, linkA, 100)).toEqual([]);
+    expect((await getStore().shareLinks.accessLogFor(OWNER_ID, linkA, 100)).length).toBeGreaterThan(0);
   });
 });
 
@@ -442,7 +442,7 @@ describe('store — every method honours the acting user', () => {
     await store.fields.reassignDocument(B.id, docA, docB);
     await store.sourceFiles.setStatus(B.id, fileA, 'error', 'x');
     await store.sourceFiles.setPageCount(B.id, fileA, 99);
-    await store.shareLinks.revoke(B.id, linkA);
+    await store.shareLinks.revoke(B.id, linkA, new Date().toISOString());
     expect(await store.sourceFiles.clearDerived(B.id, fileA)).toBe(0);
     expect(await store.sourceFiles.delete(B.id, fileA)).toBe(false);
     expect(await store.pages.setHiddenForDocument(B.id, docA, true)).toBe(0);

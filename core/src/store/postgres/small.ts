@@ -1,9 +1,8 @@
 import type { CookieSessionRepository, InvitationRepository, EnrolmentClaim, EnrolmentOffer, EnrolmentRepository, SessionRecord, SessionRepository, UsageRepository } from '../types.js';
 import { owner } from '../owner.js';
-import { monthsBefore } from '../months.js';
-import { changed, many, one, type Query } from './query.js';
-
-const SESSION_COLUMNS = 'id, created_at, last_seen_at, user_agent, address';
+import { monthOfKey, usageKeysToForget } from '../months.js';
+import { changed, countOf, many, one, type Query } from './query.js';
+import { ENROLMENT_COLUMNS as OFFER_COLUMNS, SESSION_COLUMNS } from '../account-rows.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function sessionRepository(q: Query): SessionRepository {
@@ -18,7 +17,7 @@ export function sessionRepository(q: Query): SessionRepository {
     async rememberDevice(userId, deviceHash, at) {
       const id = owner(userId);
       if (await one(q, 'SELECT 1 FROM user_devices WHERE user_id = $1 AND device_hash = $2', [id, deviceHash])) return 'known';
-      const had = Number((await one<{ n: number }>(q, 'SELECT COUNT(*) AS n FROM user_devices WHERE user_id = $1', [id]))!.n) > 0;
+      const had = await countOf(q, 'SELECT COUNT(*) AS n FROM user_devices WHERE user_id = $1', [id]) > 0;
       await q('INSERT INTO user_devices (user_id, device_hash, first_seen_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [id, deviceHash, at]);
       return had ? 'new' : 'first';
     },
@@ -84,7 +83,7 @@ export function usageRepository(q: Query): UsageRepository {
 
     async aiUsedMany(userId, periods) {
       if (periods.length === 0) return 0;
-      return Number((await one<{ n: number }>(q, 'SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = $1 AND period = ANY($2)', [owner(userId), periods]))!.n);
+      return countOf(q, 'SELECT COALESCE(SUM(amount), 0) AS n FROM ai_usage WHERE user_id = $1 AND period = ANY($2)', [owner(userId), periods]);
     },
 
     async aiAdd(userId, period, amount) {
@@ -92,15 +91,16 @@ export function usageRepository(q: Query): UsageRepository {
       const row = await one<{ amount: number }>(q, `INSERT INTO ai_usage (user_id, period, amount) VALUES ($1, $2, $3)
         ON CONFLICT (user_id, period) DO UPDATE SET amount = ai_usage.amount + excluded.amount RETURNING amount`, [id, period, Math.max(0, Math.round(amount))]);
       // A count more than thirteen months old is forgotten, whichever meter or pool it was for (the key holds the month); the trial's total and a
-      // once-only allowance have no month and are kept. Thirteen, not twelve, so a yearly ceiling can sum the twelve months behind it.
-      const month = /\d{4}-\d{2}/.exec(period)?.[0];
-      if (month) await q(`DELETE FROM ai_usage WHERE user_id = $1 AND substring(period from '\\d{4}-\\d{2}') < $2`, [id, monthsBefore(month, 13)]);
+      // once-only allowance have no month and are kept. Which keys is decided by `usageKeysToForget`, the rule the SQLite adapter uses too.
+      const month = monthOfKey(period);
+      if (month) {
+        const forget = usageKeysToForget((await many<{ period: string }>(q, 'SELECT period FROM ai_usage WHERE user_id = $1', [id])).map(r => r.period), month);
+        if (forget.length > 0) await q('DELETE FROM ai_usage WHERE user_id = $1 AND period = ANY($2)', [id, forget]);
+      }
       return Number(row!.amount);
     },
   };
 }
-
-const OFFER_COLUMNS = 'id, state, expires_at, requested_at, requester_agent, requester_country';
 
 /**
  * Every statement on the signed-in side filters by `user_id` (SECURITY.md P12). `request` and `claim` are the public side, scoped by the

@@ -9,6 +9,7 @@ import type {
 } from '../types.js';
 import { expectInserted, owner } from '../owner.js';
 import { rotateBox, rotatePixelBox, type Turn } from '../../geometry.js';
+import { countOf } from './sql.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function pageRepository(db: Database): PageRepository {
@@ -163,7 +164,7 @@ export function pageRepository(db: Database): PageRepository {
 
     async count(userId) {
       // Every page of the person, not only those shown: the plan counts what is kept.
-      return (db.prepare('SELECT COUNT(*) AS n FROM pages WHERE user_id = ?').get(owner(userId)) as { n: number }).n;
+      return countOf(db.prepare('SELECT COUNT(*) AS n FROM pages WHERE user_id = ?'), owner(userId));
     },
 
     async listForDocument(userId, documentId) {
@@ -184,7 +185,7 @@ export function pageRepository(db: Database): PageRepository {
 
     async renumber(userId, sourceFileId, orderedPageIds) {
       const uid = owner(userId);
-      const total = (countFor.get(sourceFileId, uid) as { n: number }).n;
+      const total = countOf(countFor, sourceFileId, uid);
       if (total !== orderedPageIds.length || new Set(orderedPageIds).size !== total) {
         throw new Error('renumber must name every page of the upload exactly once');
       }

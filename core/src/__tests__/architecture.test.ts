@@ -119,7 +119,7 @@ describe('S2 — core is platform-neutral', () => {
   // The files that use it are listed so a new one is a decision, and the list can only shrink.
   const BUFFER_USERS = [
     'archive/export.ts', 'archive/zip-read.ts', 'archive/zip-write.ts', 'file-kind.ts', 'files.ts', 'ingestion/accept-upload.ts',
-    'ingestion/convert.ts', 'ingestion/photo-set.ts', 'native-tools.ts', 'similarity/index.ts', 'store/sqlite/embeddings.ts', 'store/types.ts',
+    'ingestion/convert.ts', 'ingestion/photo-set.ts', 'native-tools.ts', 'similarity/index.ts', 'store/sqlite/embeddings.ts', 'store/types/records.ts',
   ];
   it('uses the Buffer global only in the files on the list (E2)', () => {
     const users = production('core').filter(f => /\bBuffer\b/.test(fs.readFileSync(f, 'utf8'))).map(f => rel(f).replace(/^core\/src\//, '')).sort();

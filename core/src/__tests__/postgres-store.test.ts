@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createAccountsStore, createStore, STORE_ADAPTERS } from '../store/index.js';
 import { StoreConfigError, type AccountsStore } from '../store/types.js';
-import { usePool } from '../store/postgres/pool.js';
+import { usePool, type PgPool } from '../store/postgres/pool.js';
+import { createPostgresAccountsStoreWith } from '../store/postgres/store.js';
+import { RELAY_ROLE } from '../store/postgres/relay-role.js';
 import { openPglite } from '../testing/pglite-pool.js';
 import { readStoreConfig } from '../config.js';
 
@@ -129,5 +131,34 @@ describe('the store settings for Postgres', () => {
     const ok: string[] = [];
     expect(readStoreConfig({ SPINE_STORE: 'postgres', SPINE_DATABASE_URL: 'postgres://u:p@db:5432/spine?sslmode=require' }, ok)).toEqual({ adapter: 'postgres', location: 'postgres://u:p@db:5432/spine?sslmode=require' });
     expect(ok).toEqual([]);
+  });
+});
+
+describe('a Postgres transaction whose rollback fails', () => {
+  it('throws the work’s own error and hands the connection back as broken, so the pool discards it', async () => {
+    const released: unknown[] = [];
+    const statements: string[] = [];
+    const pool: PgPool = {
+      async query() { return { rows: [], rowCount: 0 }; },
+      async connect() {
+        return {
+          async query(text: string) {
+            statements.push(text);
+            if (text.includes('current_user')) return { rows: [{ me: RELAY_ROLE }], rowCount: 1 }; // the relay's login applies no schema
+            if (text === 'ROLLBACK') throw new Error('the connection was lost');
+            return { rows: [], rowCount: 0 };
+          },
+          release(err?: Error | boolean) { released.push(err); },
+        };
+      },
+      async end() {},
+    };
+    const store = createPostgresAccountsStoreWith({ adapter: 'postgres', location: 'postgres://fake/x' }, pool);
+    await expect(store.transaction(async () => { throw new Error('the work failed'); })).rejects.toThrow('the work failed');
+    expect(statements).toContain('ROLLBACK');
+    expect(released.at(-1)).toBeInstanceOf(Error);
+    // A transaction that commits hands its connection back whole.
+    await expect(store.transaction(async () => 1)).resolves.toBe(1);
+    expect(released.at(-1)).toBeUndefined();
   });
 });
