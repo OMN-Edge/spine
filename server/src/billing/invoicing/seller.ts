@@ -1,4 +1,4 @@
-import type { UblSeller } from 'spine-anaf/index.js';
+import type { UblSeller } from 'billing-service/plugins/tax/anaf/index.js';
 import type { AccountsStore } from 'spine-core/store/types.js';
 
 /**

@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
-import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, CheckoutCode, ChangePreview, RetryOutcome, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, SaleLine, SaleReason, WebhookRead } from '../provider.js';
+import type { BillingDetails, BillingProvider, Buyer, ChangeOutcome, CheckoutCode, ChangePreview, RetryOutcome, DiscountCode, NewDiscountCode, Enabled, ManageAction, Presentation, PriceReading, ProviderEvent, ProviderPriceInput, Sale, SaleLine, SaleReason, WebhookRead } from './provider.js';
 
 /** The API version every request asks for, so a change Stripe makes later cannot change what this code reads. A webhook endpoint pins its own (set it to this one). */
 export const STRIPE_VERSION = '2026-10-28.endive';

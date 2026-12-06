@@ -1,6 +1,6 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { logger } from 'spine-core/logger.js';
-import { useBillingHost } from 'spine-billing/host.js';
+import { useBillingHost } from 'billing-service/host.js';
 import { alertOperator } from './invoicing/alert.js';
 
 /**

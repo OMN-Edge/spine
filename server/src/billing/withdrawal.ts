@@ -1,6 +1,6 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { WithdrawalRecord } from 'spine-core/store/types.js';
-import { applyProviderEvent } from 'spine-billing/events.js';
+import { applyProviderEvent } from 'billing-service/domain/events.js';
 import { logger } from 'spine-core/logger.js';
 import { plansFor } from '../plans/mapping.js';
 import { loadBillingConfig } from './config.js';

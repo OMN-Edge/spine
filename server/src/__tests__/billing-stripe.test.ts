@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { useSettings } from 'spine-core/config.js';
 import { readBillingConfig } from '../billing/config.js';
 import { billingProvider, type Enabled } from '../billing/provider.js';
-import { STRIPE_VERSION, verifySignature } from 'spine-billing/providers/stripe.js';
+import { STRIPE_VERSION, verifySignature } from 'billing-service/plugins/payments/stripe.js';
 import { withdrawalConsent } from '../billing/provider.js';
 
 /**

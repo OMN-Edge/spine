@@ -1,7 +1,7 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { logger } from 'spine-core/logger.js';
-import { journalRowOf, romanianDate, type Journal, type JournalRow, type UblDocument } from 'spine-anaf/index.js';
-import { bnrRate } from 'spine-billing/invoicing/bnr.js';
+import { journalRowOf, romanianDate, type Journal, type JournalRow, type UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
+import { bnrRate } from 'billing-service/domain/bnr.js';
 import { sellerOf } from './seller.js';
 import { reasonOf } from '../../failure.js';
 

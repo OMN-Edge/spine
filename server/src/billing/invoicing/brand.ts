@@ -1,4 +1,4 @@
-import type { DocumentBrand } from 'spine-anaf/index.js';
+import type { DocumentBrand } from 'billing-service/plugins/tax/anaf/index.js';
 
 /** The four vertebral bodies of the mark, in its 32-unit box (the same geometry as `web/public/favicon.svg`), for the header of an invoice. */
 const MARK = [

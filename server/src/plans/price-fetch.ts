@@ -1,4 +1,4 @@
-import { bnrRate } from 'spine-billing/invoicing/bnr.js';
+import { bnrRate } from 'billing-service/domain/bnr.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
 

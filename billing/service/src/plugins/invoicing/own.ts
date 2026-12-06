@@ -1,7 +1,7 @@
-import type { AnafStore } from 'spine-anaf/index.js';
-import { AnafError, makeEfactura, type Efactura as AnafEfactura, type EfacturaIssuer, type AnafConfig } from 'spine-anaf/index.js';
-import type { DocumentBrand } from 'spine-anaf/index.js';
-import { bnrRate } from './bnr.js';
+import type { AnafStore } from '../tax/anaf/index.js';
+import { AnafError, makeEfactura, type Efactura as AnafEfactura, type EfacturaIssuer, type AnafConfig } from '../tax/anaf/index.js';
+import type { DocumentBrand } from '../tax/anaf/index.js';
+import { bnrRate } from '../../domain/bnr.js';
 import { InvoiceError, type InvoiceIssuer } from './issuer.js';
 
 /**

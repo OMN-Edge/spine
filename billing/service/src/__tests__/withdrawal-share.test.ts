@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { suggestedRefund } from '../withdrawal-share.js';
+import { suggestedRefund } from '../domain/withdrawal-share.js';
 
 const PAID = new Date('2026-11-01T10:00:00Z');
 const at = (days: number) => new Date(PAID.getTime() + days * 86_400_000);

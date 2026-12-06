@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { UblSeller } from 'spine-anaf/index.js';
+import type { UblSeller } from 'billing-service/plugins/tax/anaf/index.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from 'spine-core/consent.js';
 
 export { HEALTH_CONSENT_VERSION, TERMS_VERSION, consentCurrent, consentNeeded, type ConsentNeed } from 'spine-core/consent.js';

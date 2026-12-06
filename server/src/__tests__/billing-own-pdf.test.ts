@@ -9,7 +9,7 @@ import { loadInvoicingConfig } from '../billing/invoicing/config.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { keepDocument } from '../billing/invoicing/own-pdf.js';
 import { readSeller } from '../billing/invoicing/seller.js';
-import type { InvoiceIssuer, IssuedInvoice } from 'spine-billing/invoicing/issuer.js';
+import type { InvoiceIssuer, IssuedInvoice } from 'billing-service/plugins/invoicing/issuer.js';
 import type { Sale } from '../billing/provider.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';

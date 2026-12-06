@@ -1,5 +1,5 @@
 import { publicUrl } from 'spine-core/config.js';
-import type { SaleReason } from 'spine-billing/provider.js';
+import type { SaleReason } from 'billing-service/plugins/payments/provider.js';
 import { composeMail } from '../mail/layout.js';
 import type { MailMessage } from '../mail/index.js';
 import { recipientLanguage, recipientTimeZone, tm, type Recipient } from '../mail/i18n.js';

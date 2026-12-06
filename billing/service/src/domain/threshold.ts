@@ -1,6 +1,6 @@
 import { alert as alertOperator } from '../host.js';
-import type { Sale } from '../provider.js';
-import type { BillingStore } from '../store.js';
+import type { Sale } from '../plugins/payments/provider.js';
+import type { BillingStore } from '../store/port.js';
 import { bnrRate } from './bnr.js';
 
 /**

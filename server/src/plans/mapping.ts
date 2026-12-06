@@ -1,6 +1,6 @@
 import { subscriptionEntitles } from 'spine-core/billing/plans.js';
 import type { SubscriptionRecord } from 'spine-core/store/types.js';
-import type { PlanMapping } from 'spine-billing/events.js';
+import type { PlanMapping } from 'billing-service/domain/events.js';
 import type { Enabled } from '../billing/provider.js';
 import type { Addon } from './addons.js';
 import { getAccountsStore } from 'spine-core/store/index.js';

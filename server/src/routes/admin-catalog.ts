@@ -4,7 +4,7 @@ import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js'
 import { logger } from 'spine-core/logger.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
-import { CatalogError, drift, loadCatalog, publish, setPrice, setProduct, type Period } from 'spine-billing/products.js';
+import { CatalogError, drift, loadCatalog, publish, setPrice, setProduct, type Period } from 'billing-service/domain/products.js';
 import { CURRENCY, PROVIDER_PREFIX, SPINE_PRODUCTS } from '../plans/products.js';
 import { forgetChecks } from '../admin-checklist.js';
 

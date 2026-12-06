@@ -1,7 +1,7 @@
-import { store as billingStore } from './host.js';
-import type { CatalogLink, CatalogPrice, CatalogProduct } from './store.js';
-import type { BillingProvider, ProviderCatalog } from './provider.js';
-import { reasonOf } from './reason.js';
+import { store as billingStore } from '../host.js';
+import type { CatalogLink, CatalogPrice, CatalogProduct } from '../store/port.js';
+import type { BillingProvider, ProviderCatalog } from '../plugins/payments/provider.js';
+import { reasonOf } from '../reason.js';
 
 /**
  * The operator's product catalog: what is sold, each price as a version, and where each version is at the payment provider. **The application declares its products**

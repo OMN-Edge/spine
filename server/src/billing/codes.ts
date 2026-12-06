@@ -1,4 +1,4 @@
-import type { DiscountCode, ProviderCodes } from 'spine-billing/provider.js';
+import type { DiscountCode, ProviderCodes } from 'billing-service/plugins/payments/provider.js';
 
 /**
  * Discount codes on Spine's checkout (`routes/billing.ts`, the page `web/src/pages/Checkout.tsx`): the provider holds a code and applies it to what it charges; Spine checks

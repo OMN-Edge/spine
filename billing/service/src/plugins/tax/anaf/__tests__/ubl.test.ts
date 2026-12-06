@@ -16,7 +16,7 @@ const draft = (over: Partial<UblDocument> = {}): UblDocument => ({
   lines: [{ name: 'Spine Premium, lunar', quantity: 1, netMinor: 4900, vatPercent: 0 }], zeroVat: { category: 'O' }, paid: true, ...over,
 });
 
-const SCHEMAS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../docs/reference/efactura/ubl-2.1/maindoc');
+const SCHEMAS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../../../../docs/reference/efactura/ubl-2.1/maindoc');
 let hasXmllint = true;
 try { execFileSync('xmllint', ['--version'], { stdio: 'ignore' }); } catch { hasXmllint = false; }
 /** Validates against the OASIS UBL 2.1 schema for the document's root, with the system's xmllint: the element order and the types, which no rule of the Schematron repeats. */

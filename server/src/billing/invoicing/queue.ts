@@ -1,23 +1,23 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { logger } from 'spine-core/logger.js';
-import { billyouIssuer } from 'spine-billing/invoicing/billyou.js';
-import { bnrRate } from 'spine-billing/invoicing/bnr.js';
-import { openEfactura, type EfacturaForBilling as Efactura } from 'spine-billing/invoicing/efactura.js';
-import { InvoiceError, type InvoiceIssuer } from 'spine-billing/invoicing/issuer.js';
-import { processInvoice, reverseRefunded as reverse, type InvoicingContext, type RefundParts } from 'spine-billing/invoicing/queue.js';
+import { billyouIssuer } from 'billing-service/plugins/invoicing/billyou.js';
+import { bnrRate } from 'billing-service/domain/bnr.js';
+import { openEfactura, type EfacturaForBilling as Efactura } from 'billing-service/plugins/invoicing/own.js';
+import { InvoiceError, type InvoiceIssuer } from 'billing-service/plugins/invoicing/issuer.js';
+import { processInvoice, reverseRefunded as reverse, type InvoicingContext, type RefundParts } from 'billing-service/domain/queue.js';
 import { billingProvider, type Enabled } from '../provider.js';
 import { loadBillingConfig } from '../config.js';
 import '../host.js';
 import { invoiceBrand } from './brand.js';
 import { invoiceReadyMail } from '../invoice-mail.js';
 import { invoiceSummary } from './summary.js';
-import type { SaleReason } from 'spine-billing/provider.js';
+import type { SaleReason } from 'billing-service/plugins/payments/provider.js';
 import { getMailer } from '../../mail/index.js';
 import { invoicingSettings, type InvoicingConfig } from './config.js';
 import { keepDocument } from './own-pdf.js';
 import { sellerOf } from './seller.js';
 import { vatOf } from './vat.js';
-import { vatTreatment } from 'spine-anaf/index.js';
+import { vatTreatment } from 'billing-service/plugins/tax/anaf/index.js';
 import { reasonOf } from '../../failure.js';
 import { recipientOf } from '../../mail/i18n.js';
 
@@ -25,7 +25,7 @@ import { recipientOf } from '../../mail/i18n.js';
  * The queue of invoices (`spine-billing`, `invoicing/queue.ts`) with Spine's settings: which provider the operator named, made once for the process, the context a pass runs in, and the
  * entry points the payment route and the hourly job call. What the queue does with an invoice is the package's.
  */
-export * from 'spine-billing/invoicing/queue.js';
+export * from 'billing-service/domain/queue.js';
 type Active = Extract<InvoicingConfig, { enabled: true }>;
 
 /** The service the operator named, made once for the process (a token is kept between calls). */

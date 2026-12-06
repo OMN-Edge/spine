@@ -1,6 +1,6 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { COUNTS, FOUNDING_LIMIT, PAST_DUE_GRACE_DAYS, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count } from 'spine-core/billing/plans.js';
-import { awaitsProvider } from 'spine-billing/events.js';
+import { awaitsProvider } from 'billing-service/domain/events.js';
 import { loadPrices } from '../billing/catalog.js';
 import { needsDetails } from '../billing/config.js';
 import { renewalOf } from '../billing/renewal.js';

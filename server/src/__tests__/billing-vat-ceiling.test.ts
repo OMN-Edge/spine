@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { VAT_CEILING_LEI, type UblDocument } from 'spine-anaf/index.js';
+import { VAT_CEILING_LEI, type UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
 import { buildTestApp } from './helpers/app.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { changeVat } from '../billing/invoicing/vat.js';

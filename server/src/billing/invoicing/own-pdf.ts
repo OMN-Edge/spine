@@ -1,7 +1,7 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { documentOfDraft, renderInvoicePdf, vatTreatment, type UblDocument } from 'spine-anaf/index.js';
-import { bnrRate } from 'spine-billing/invoicing/bnr.js';
-import type { InvoicingContext } from 'spine-billing/invoicing/queue.js';
+import { documentOfDraft, renderInvoicePdf, vatTreatment, type UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
+import { bnrRate } from 'billing-service/domain/bnr.js';
+import type { InvoicingContext } from 'billing-service/domain/queue.js';
 import { logger } from 'spine-core/logger.js';
 import { invoiceBrand } from './brand.js';
 import { sellerOf } from './seller.js';

@@ -223,7 +223,7 @@ export interface CatalogPrice { id: string; product_id: string; period: 'month' 
 /** What a provider calls a price: where a version was sent, and when it was taken off sale there (`archived_at`; the provider keeps it for the subscribers who bought it). */
 export interface CatalogLink { price_id: string; provider: string; provider_product_id: string; provider_price_id: string; synced_at: string; archived_at: string | null }
 
-/** The operator's product catalog (`packages/billing/src/products.ts`): none of it belongs to a user. */
+/** The operator's product catalog (`billing/service/src/domain/products.ts`): none of it belongs to a user. */
 export interface CatalogRepository {
   products(): Promise<CatalogProduct[]>;
   /** Makes the product or changes what the operator may edit (name, description, whether it is on sale). */

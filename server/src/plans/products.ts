@@ -1,5 +1,5 @@
 import type { Enabled } from '../billing/provider.js';
-import { offSale, onSalePrices, productOfPrice, type Period, type ProductTemplate } from 'spine-billing/products.js';
+import { offSale, onSalePrices, productOfPrice, type Period, type ProductTemplate } from 'billing-service/domain/products.js';
 
 /**
  * What Spine sells, as the catalog's templates (`billing/products.ts`): which products there are and the periods and currency each is priced in. What each includes is `core/src/billing/plans.ts`;

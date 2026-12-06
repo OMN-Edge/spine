@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { logger } from 'spine-core/logger.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
-import type { DiscountCode } from 'spine-billing/provider.js';
+import type { DiscountCode } from 'billing-service/plugins/payments/provider.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { CODE_TEXT } from '../billing/codes.js';

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { forgetRates } from 'spine-billing/invoicing/bnr.js';
+import { forgetRates } from 'billing-service/domain/bnr.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import { changeVat } from '../billing/invoicing/vat.js';

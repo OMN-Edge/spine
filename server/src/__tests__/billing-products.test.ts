@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { adopt, CatalogError, drift, loadCatalog, offSale, onSalePrices, productOfPrice, publish, setPrice, setProduct, type ProductTemplate } from 'spine-billing/products.js';
+import { adopt, CatalogError, drift, loadCatalog, offSale, onSalePrices, productOfPrice, publish, setPrice, setProduct, type ProductTemplate } from 'billing-service/domain/products.js';
 import type { BillingProvider, ProviderPriceInput } from '../billing/provider.js';
 import { buildTestApp } from './helpers/app.js';
 

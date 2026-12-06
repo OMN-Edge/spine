@@ -5,22 +5,22 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { ZipFile } from 'yazl';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { AnafError } from 'spine-anaf/error.js';
-import { InvoiceError, type InvoiceDraft } from 'spine-billing/invoicing/issuer.js';
+import { AnafError } from 'billing-service/plugins/tax/anaf/error.js';
+import { InvoiceError, type InvoiceDraft } from 'billing-service/plugins/invoicing/issuer.js';
 import { processInvoice, reverseRefunded } from '../billing/invoicing/queue.js';
 import { changeSeller } from '../billing/invoicing/seller.js';
 import type { Sale } from '../billing/provider.js';
-import { efacturaIssuer, linkIsValid, signedLink } from 'spine-anaf/issuer.js';
-import { AnafLink, expiryOf } from 'spine-anaf/anaf.js';
-import { openText, sealText } from 'spine-anaf/seal.js';
-import { readZip } from 'spine-anaf/zip.js';
-import { openEfactura } from 'spine-billing/invoicing/efactura.js';
+import { efacturaIssuer, linkIsValid, signedLink } from 'billing-service/plugins/tax/anaf/issuer.js';
+import { AnafLink, expiryOf } from 'billing-service/plugins/tax/anaf/anaf.js';
+import { openText, sealText } from 'billing-service/plugins/tax/anaf/seal.js';
+import { readZip } from 'billing-service/plugins/tax/anaf/zip.js';
+import { openEfactura } from 'billing-service/plugins/invoicing/own.js';
 import { loadInvoicingConfig } from '../billing/invoicing/config.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
 
-/** Spine's own e-Factura link (`packages/anaf/`): the authorisation with ANAF, the numbered documents, what is sent and what ANAF says, with ANAF scripted. */
+/** Spine's own e-Factura link (`billing/service/src/plugins/tax/anaf/`): the authorisation with ANAF, the numbered documents, what is sent and what ANAF says, with ANAF scripted. */
 const KEY = Buffer.alloc(32, 7);
 const T0 = new Date('2026-11-16T10:00:00.000Z');
 const ADMIN = 'admin-efactura@spine.test';

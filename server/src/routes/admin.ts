@@ -21,9 +21,9 @@ import { ANAF_STATES, archivedPdf, archivedSigned, invoiceArchive } from '../bil
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { withdrawalAcceptedMail } from '../billing/withdrawal-mail.js';
-import { euSalesTotals } from 'spine-billing/invoicing/threshold.js';
+import { euSalesTotals } from 'billing-service/domain/threshold.js';
 import { usedSince } from '../usage-report.js';
-import { suggestedRefund } from 'spine-billing/withdrawal-share.js';
+import { suggestedRefund } from 'billing-service/domain/withdrawal-share.js';
 import { adminCatalogRoutes } from './admin-catalog.js';
 import { adminAiRoutes } from './admin-ai.js';
 import { adminCodesRoutes } from './admin-codes.js';
@@ -32,7 +32,7 @@ import { invoicingSettings, type InvoicingConfig } from '../billing/invoicing/co
 import { buildJournal, periodBounds } from '../billing/invoicing/journal.js';
 import { changeVat, vatChosen, vatOf } from '../billing/invoicing/vat.js';
 import { invoiceBrand } from '../billing/invoicing/brand.js';
-import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'spine-anaf/index.js';
+import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'billing-service/plugins/tax/anaf/index.js';
 import { reasonOf } from '../failure.js';
 import { recipientOf } from '../mail/i18n.js';
 import { utcDay } from '../plans/window.js';

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { forgetRates } from 'spine-billing/invoicing/bnr.js';
+import { forgetRates } from 'billing-service/domain/bnr.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
 import { testSecret } from './helpers/secrets.js';

@@ -504,7 +504,7 @@ CREATE TABLE IF NOT EXISTS operator_settings (
   updated_at TEXT NOT NULL
 );
 
--- The operator's product catalog (packages/billing/src/products.ts): what is sold, each price as a version that is never changed (a new amount is a new version), and the
+-- The operator's product catalog (billing/service/src/domain/products.ts): what is sold, each price as a version that is never changed (a new amount is a new version), and the
 -- provider's own ids for each version once it has been sent there. Not an account's data. A version a subscriber bought stays, so an old subscription still says what it was.
 CREATE TABLE IF NOT EXISTS catalog_products (
   id TEXT NOT NULL PRIMARY KEY,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { UblDocument } from 'spine-anaf/index.js';
+import type { UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
 import type { ArchiveRow } from '../billing/invoicing/archive.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { TEST_PASSWORD, createTestUser, giveJob } from './helpers/seed.js';

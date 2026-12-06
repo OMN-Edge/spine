@@ -10,12 +10,12 @@ import { fileURLToPath } from 'node:url';
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
-const ROOTS = ['server/src', 'packages/anaf/src', 'packages/billing/src'];
+const ROOTS = ['server/src', 'billing/service/src'];
 
 /** `file: the line's text, trimmed` → why swallowing is right there. */
 const ALLOWED: Record<string, string> = {
   // An error answer's body is read only to learn Stripe's code; a body that is not JSON has none, and the status is reported either way.
-  'packages/billing/src/providers/stripe.ts': 'res.json().then(b => (b as { error?: { code?: unknown } } | null)?.error?.code, () => undefined)',
+  'billing/service/src/plugins/payments/stripe.ts': 'res.json().then(b => (b as { error?: { code?: unknown } } | null)?.error?.code, () => undefined)',
 };
 
 const SILENT = /(?:\.catch\(\s*|,\s*)\(\s*\)\s*=>\s*(?:undefined|\{\s*\})\s*\)/;
@@ -33,7 +33,7 @@ function productionFiles(dir: string): string[] {
 }
 
 describe('no failure is swallowed in silence (S9)', () => {
-  it('production code of the server and the packages does not catch a rejection with () => undefined or () => {}, outside the reasoned list', () => {
+  it('production code of the server and the billing service does not catch a rejection with () => undefined or () => {}, outside the reasoned list', () => {
     const found: string[] = [];
     for (const root of ROOTS)
       for (const file of productionFiles(path.join(repo, root))) {

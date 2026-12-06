@@ -1,4 +1,4 @@
-import type { BillingStore } from './store.js';
+import type { BillingStore } from './store/port.js';
 
 /**
  * What the application gives this package once, at start-up: the store it keeps, where a line of the log goes, and how the operator is told of something only a person can mend.

@@ -1,6 +1,6 @@
 import type { AccountsStore, SubscriptionRecord } from 'spine-core/store/types.js';
 import { logger } from 'spine-core/logger.js';
-import { applyProviderEvent, awaitedSince, type Outcome } from 'spine-billing/events.js';
+import { applyProviderEvent, awaitedSince, type Outcome } from 'billing-service/domain/events.js';
 import { plansFor } from '../plans/mapping.js';
 import { billingProvider, type Enabled } from './provider.js';
 import { alertOperator } from './invoicing/alert.js';

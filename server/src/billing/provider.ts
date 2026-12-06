@@ -1,6 +1,6 @@
 import { publicUrl } from 'spine-core/config.js';
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
-import { billingProvider as providerFor, type BillingProvider, type Presentation } from 'spine-billing/provider.js';
+import { billingProvider as providerFor, type BillingProvider, type Presentation } from 'billing-service/plugins/payments/provider.js';
 import { recipientLanguage, tm } from '../mail/i18n.js';
 import type { BillingConfig } from './config.js';
 import './host.js';
@@ -9,7 +9,7 @@ import './host.js';
  * The payment provider as Spine uses it: the adapters, the events and the interface are `spine-billing` (`packages/billing/`); what is Spine's is given to them here: where the buyer comes
  * back to, the words next to the box the buyer ticks and the language of the provider's page, and what makes a customer's billing details complete (Romania's counties, a sector in Bucharest).
  */
-export * from 'spine-billing/provider.js';
+export * from 'billing-service/plugins/payments/provider.js';
 export type Enabled = Extract<BillingConfig, { enabled: true }>;
 
 /** The words next to the box the buyer ticks before paying: the service starts now, and the right of withdrawal ends once it is fully provided. */

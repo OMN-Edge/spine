@@ -1,7 +1,7 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { logger } from 'spine-core/logger.js';
-import { isEuCountry, VAT_CEILING_LEI } from 'spine-anaf/index.js';
-import { bnrRate } from 'spine-billing/invoicing/bnr.js';
+import { isEuCountry, VAT_CEILING_LEI } from 'billing-service/plugins/tax/anaf/index.js';
+import { bnrRate } from 'billing-service/domain/bnr.js';
 import { alertOperator } from './alert.js';
 import { buildJournal } from './journal.js';
 import { vatOf } from './vat.js';

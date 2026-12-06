@@ -1,5 +1,5 @@
-import type { VatSettings } from 'spine-anaf/index.js';
-import { NOT_REGISTERED } from 'spine-anaf/index.js';
+import type { VatSettings } from 'billing-service/plugins/tax/anaf/index.js';
+import { NOT_REGISTERED } from 'billing-service/plugins/tax/anaf/index.js';
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { sellerOf } from './seller.js';
 

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { DiscountCode, ProviderCodes } from 'spine-billing/provider.js';
+import type { DiscountCode, ProviderCodes } from 'billing-service/plugins/payments/provider.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
 import { checkCode, orderOf } from '../billing/codes.js';

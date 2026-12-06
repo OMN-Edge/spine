@@ -1,6 +1,6 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { EfacturaDocument } from 'spine-core/store/types.js';
-import { renderInvoicePdf, type UblDocument } from 'spine-anaf/index.js';
+import { renderInvoicePdf, type UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
 import { invoiceBrand } from './brand.js';
 import { summaryOf } from './summary.js';
 

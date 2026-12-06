@@ -15,7 +15,7 @@ import { confirmWaiting } from './billing/confirm.js';
 import { loadBillingConfig } from './billing/config.js';
 import { endWithdrawnPlans } from './billing/withdrawal.js';
 import { processDueInvoices } from './billing/invoicing/queue.js';
-import { watchEuThreshold } from 'spine-billing/invoicing/threshold.js';
+import { watchEuThreshold } from 'billing-service/domain/threshold.js';
 import { watchVatCeiling } from './billing/invoicing/ceiling.js';
 import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';

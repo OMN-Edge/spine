@@ -332,7 +332,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     // `retry` puts one that stopped back where it had got to; `settle` marks it done because it was made or mended by hand. References and the service's words, never a buyer.
     case 'invoices': {
       const { retryInvoice, settleInvoice } = await import('./billing/invoicing/queue.js');
-      const { euSalesTotals } = await import('spine-billing/invoicing/threshold.js');
+      const { euSalesTotals } = await import('billing-service/domain/threshold.js');
       const [action, ref] = positional;
       if (action === 'retry' || action === 'settle') {
         if (!ref) { io.err(`${action} needs the invoice's reference (the first column of the list)`); return 2; }

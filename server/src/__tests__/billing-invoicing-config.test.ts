@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readBillingConfig } from '../billing/config.js';
 import { readInvoicingConfig } from '../billing/invoicing/config.js';
 import { loadConfig } from '../config.js';
-import { bnrRate, forgetRates, parseRates } from 'spine-billing/invoicing/bnr.js';
+import { bnrRate, forgetRates, parseRates } from 'billing-service/domain/bnr.js';
 
 /**
  * The operator's invoicing settings: with billing on, Spine always issues the invoice. What is chosen is who numbers it and sends it to ANAF (`spine` or `billyou`), whether it is sent (`SPINE_EFACTURA`) and whether Spine tells the buyer

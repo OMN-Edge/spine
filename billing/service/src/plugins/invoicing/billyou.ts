@@ -1,6 +1,6 @@
 import type { InvoiceDraft, InvoiceIssuer, IssuedInvoice } from './issuer.js';
 import { InvoiceError } from './issuer.js';
-import { reasonOf } from '../reason.js';
+import { reasonOf } from '../../reason.js';
 
 /**
  * Billyou (billyou.ro, run by Billu SRL), a Romanian invoicing service with an API. What is used is Billyou's own API reference (`openapi-snapshot.json`, as the

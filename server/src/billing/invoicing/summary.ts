@@ -1,5 +1,5 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { journalRowOf, type UblDocument } from 'spine-anaf/index.js';
+import { journalRowOf, type UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
 
 /**
  * What an invoice or a credit note says in one line: what it is for (its first line's name) and its total, tax included, with the sign of its kind (a credit note's is below

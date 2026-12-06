@@ -1,8 +1,8 @@
 import { ConfigError } from 'spine-core/config.js';
 import { loadBillingConfig, type BillingConfig } from '../config.js';
 import { serverKey } from '../../config.js';
-import { exemptMention } from 'spine-anaf/index.js';
-import type { ZeroVat } from 'spine-anaf/index.js';
+import { exemptMention } from 'billing-service/plugins/tax/anaf/index.js';
+import type { ZeroVat } from 'billing-service/plugins/tax/anaf/index.js';
 
 /**
  * How the operator's invoices are made, when billing is on (Stripe takes the payment and the operator is the seller). Spine always issues the invoice: the document, its PDF, the copy kept and the mail to the buyer. What is chosen is who numbers it

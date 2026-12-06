@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { stripeProvider } from './providers/stripe.js';
+import { stripeProvider } from './stripe.js';
 
 export type ProviderId = 'stripe';
 
