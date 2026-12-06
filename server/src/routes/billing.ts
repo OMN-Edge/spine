@@ -12,7 +12,7 @@ import { plansFor } from '../plans/mapping.js';
 import { withCatalog, type Priced } from '../plans/products.js';
 import { standingOf } from '../plans/seat.js';
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
-import { contextFromSettings, efacturaFromSettings, invoiceNewPayment, reverseRefunded } from '../billing/invoicing/queue.js';
+import { contextFromSettings, efacturaFromSettings, invoiceNewPayment, issuerOf, reverseRefunded } from '../billing/invoicing/queue.js';
 import { linkIsValid, signedLink } from 'spine-anaf/index.js';
 import { ownPdf } from '../billing/invoicing/own-pdf.js';
 import { invoiceSummary } from '../billing/invoicing/summary.js';
@@ -180,7 +180,7 @@ export async function billingRoutes(app: FastifyInstance) {
         return reply.send({ url: `${PDF_PATH}/${encodeURIComponent(ref)}?t=${signedLink(serverKey('invoice-pdf-links'), ref, new Date())}` });
       }
       // The service that made it holds it, though the settings may name another since.
-      const madeBy = !row.issuer || row.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(row.issuer) ?? null;
+      const madeBy = issuerOf(row, ctx).issuer;
       if (!madeBy) return reply.status(404).send({ error: 'not found' });
       return reply.send({ url: await madeBy.pdfUrl({ id: row.issuer_ref }) });
     } catch (err) {

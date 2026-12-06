@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { draftOf, MAX_ATTEMPTS, processInvoice, reverseRefunded, type InvoicingContext } from '../billing/invoicing/queue.js';
+import { draftOf, issuerOf, MAX_ATTEMPTS, processInvoice, reverseRefunded, type InvoicingContext } from '../billing/invoicing/queue.js';
 import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice } from 'spine-billing/invoicing/issuer.js';
 import type { Sale } from '../billing/provider.js';
 import { buildTestApp } from './helpers/app.js';
@@ -299,6 +299,26 @@ describe('the queue of invoices', () => {
     expect(then.reversed).toEqual(['inv_1']);
     expect(then.sent).toBe(1);
     expect(await row(`storno:${ref}`)).toMatchObject({ state: 'done', issuer: 'billyou', issuer_ref: 'storno_then', number: '00007' });
+  });
+
+  it('reverses with Billyou an invoice of Billyou\'s from before the row said who made it, though the settings name Spine\'s own numbering', async () => {
+    // The live service, 6 Dec 2026: a refund of a payment invoiced by Billyou on 23 Nov went to its own numbering, which answered "there is no invoice".
+    const store = getAccountsStore();
+    const ref = `cs_before_${++n}`;
+    await store.billing.queueInvoice(ref, null, T0);
+    await store.billing.updateInvoice(ref, { state: 'done', issuer_ref: '6b048156ffa245944cd22dbe', series: 'BY', number: '00004' }, T0);
+    expect((await row(ref))!.issuer).toBeNull();
+    const billyou = fake([], { reverse: [{ id: 'storno_by', series: 'BY', number: '00005', link: null }] });
+    billyou.issuer = { ...billyou.issuer, id: 'billyou' };
+    const own = fake([]);
+    own.issuer = { ...own.issuer, id: 'spine' };
+    await reverseRefunded([ref], true, 're_3', ctx(own, T0, { issuerNamed: id => (id === 'billyou' ? billyou.issuer : null) }));
+    expect(own.reversed).toEqual([]);
+    expect(billyou.reversed).toEqual(['6b048156ffa245944cd22dbe']);
+    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'done', issuer_ref: 'storno_by' });
+    // One of the settings' own, from before as well, stays with it.
+    expect(issuerOf({ issuer: null, issuer_ref: 'cs_test_paid_1' }, { issuer: own.issuer }).name).toBe('spine');
+    expect(issuerOf({ issuer: 'spine', issuer_ref: '6b048156ffa245944cd22dbe' }, { issuer: own.issuer }).name).toBe('spine');
   });
 
   it('leaves to the operator, with the reason, a storno whose service is no longer set up, and sends nothing to the one the settings name', async () => {

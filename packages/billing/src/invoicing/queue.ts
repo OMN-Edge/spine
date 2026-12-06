@@ -56,6 +56,19 @@ export interface InvoicingContext {
 }
 
 /** An invoice's lines: what was paid for, with the VAT the operator charges in it. */
+/** Billyou's own id of an invoice: 24 hexadecimal characters. A service that numbers its own invoices here knows one by the payment it was made for. */
+const BILLYOU_ID = /^[0-9a-f]{24}$/;
+
+/**
+ * The service that made an invoice, which is the one that reverses it, sends it to e-Factura and holds its PDF: the row's `issuer`, or, on a row from before it was
+ * kept, Billyou where the invoice's id is one of Billyou's (the live service switched from Billyou to its own invoices, and its first refunds of Billyou's invoices
+ * were sent to the new one, which had never heard of them), else the settings' service. Null where it is no longer set up here.
+ */
+export function issuerOf(row: Pick<QueuedInvoice, 'issuer' | 'issuer_ref'>, ctx: Pick<InvoicingContext, 'issuer' | 'issuerNamed'>): { name: string; issuer: InvoiceIssuer | null } {
+  const name = row.issuer ?? (row.issuer_ref && BILLYOU_ID.test(row.issuer_ref) ? 'billyou' : ctx.issuer.id);
+  return { name, issuer: name === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(name) ?? null };
+}
+
 export function draftOf(ref: string, sale: Sale, config: InvoicingSettings): InvoiceDraft {
   return {
     id: ref, paidAt: sale.paidAt, currency: sale.currency, buyer: sale.buyer, sendEmail: false,
@@ -92,8 +105,8 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
 
   // A storno, or an invoice to send to e-Factura, belongs with the service that made the invoice (`issuer`): the settings may name another since. One queued before
   // that was kept is the settings' service's, as it always was.
-  const madeBy = row.issuer === null || row.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(row.issuer) ?? null;
-  if (!madeBy) return stop(row, 'failed', `the invoice was made by ${row.issuer}, which is no longer set up here: do this there, then settle it here`);
+  const { name: maker, issuer: madeBy } = issuerOf(row, ctx);
+  if (!madeBy) return stop(row, 'failed', `the invoice was made by ${maker}, which is no longer set up here: do this there, then settle it here`);
 
   let current = row;
   if (current.state === 'pending') {
@@ -187,7 +200,7 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
       // Refunded in parts (or in one part, of less than was paid, or with a part reversed before): a storno for each part, of that part.
       const refunds = !parts ? [] : parts.refunds.length > 0 ? parts.refunds : full && reversed > 0 ? [{ id: refundId, minor: parts.paidMinor }] : [];
       // The service that made it is the one that reverses it (`processInvoice`), and whether it can reverse part of one is its own.
-      const madeBy = original.issuer === null || original.issuer === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(original.issuer) ?? null;
+      const madeBy = issuerOf(original, ctx).issuer;
       if (made && parts && refunds.length > 0 && (!full || refunds.length > 1 || reversed > 0) && (madeBy ?? ctx.issuer).reversesPart) {
         const paidBack = full ? parts.paidMinor : refunds.reduce((sum, r) => sum + r.minor, 0);
         for (const r of refunds) {
