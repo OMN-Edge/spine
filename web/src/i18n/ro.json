@@ -971,6 +971,7 @@
  "That is not your password.": "Aceasta nu este parola ta.",
  "Opening…": "Se deschide…",
  "This address is incomplete or damaged. Ask the person who shared it for the whole link.": "Adresa este incompletă sau deteriorată. Cere persoanei care a trimis-o linkul întreg.",
+ "For safety, this page does not keep the link once its tab has been closed, and a copy of its address leaves the link out. Open the link again from the message you received it in.": "Din motive de siguranță, pagina nu păstrează linkul după ce fila ei a fost închisă, iar o copie a adresei nu îl conține. Deschide din nou linkul din mesajul în care l-ai primit.",
  "Reload": "Reîncarcă",
  "A passkey can also open your records without your password, if your device supports it. The records stay encrypted: the passkey makes the key on this device and only a sealed copy is kept for it.": "O cheie de acces poate deschide și documentele fără parolă, dacă dispozitivul o acceptă. Documentele rămân criptate: cheia de acces face cheia pe acest dispozitiv și pentru ea se păstrează doar o copie sigilată.",
  "opens your records": "deschide documentele",

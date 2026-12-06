@@ -971,6 +971,7 @@
  "That is not your password.": "Das ist nicht Ihr Passwort.",
  "Opening…": "Wird geöffnet…",
  "This address is incomplete or damaged. Ask the person who shared it for the whole link.": "Diese Adresse ist unvollständig oder beschädigt. Bitten Sie die Person, die sie geteilt hat, um den ganzen Link.",
+ "For safety, this page does not keep the link once its tab has been closed, and a copy of its address leaves the link out. Open the link again from the message you received it in.": "Aus Sicherheitsgründen behält diese Seite den Link nicht, wenn ihr Tab geschlossen wurde, und eine Kopie ihrer Adresse enthält ihn nicht. Öffnen Sie den Link erneut aus der Nachricht, in der Sie ihn erhalten haben.",
  "Reload": "Neu laden",
  "A passkey can also open your records without your password, if your device supports it. The records stay encrypted: the passkey makes the key on this device and only a sealed copy is kept for it.": "Ein Passkey kann Ihre Unterlagen auch ohne Ihr Passwort öffnen, wenn Ihr Gerät das unterstützt. Die Unterlagen bleiben verschlüsselt: Der Passkey erzeugt den Schlüssel auf diesem Gerät, und nur eine versiegelte Kopie wird für ihn aufbewahrt.",
  "opens your records": "öffnet Ihre Unterlagen",

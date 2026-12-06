@@ -39,6 +39,15 @@ describe('a share link whose owner’s plan has used up the month', () => {
     expect(render()).toContain('incomplete or damaged');
   });
 
+  it('says a tab that forgot the link\u2019s key was closed for safety, not that the address is damaged', () => {
+    // Reopened after a phone put the tab away, the key taken out of the address on the way in is gone with the tab's storage.
+    access.state = 'keyless';
+    const page = render();
+    expect(page).toContain('Link unavailable');
+    expect(page).toContain('Open the link again from the message you received it in.');
+    expect(page).not.toContain('incomplete or damaged');
+  });
+
   it('says whose page it is, and what to do, with the language to read it in, where a link no longer opens (F-31)', () => {
     access.state = 'gone';
     const page = render();

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { waitForAnswer } from './access';
+import { keyIn, onAddressChange, waitForAnswer } from './access';
 
 /** A visitor waiting for the owner's approval: asked every few seconds until there is an answer. */
 describe('waiting for the owner to answer a visitor', () => {
@@ -27,5 +27,32 @@ describe('waiting for the owner to answer a visitor', () => {
     expect(await waitForAnswer('/x', () => true, { fetcher: answers(new Response('', { status: 404 })).fetcher, pause })).toEqual({ status: 'unknown' });
     let turns = 0;
     expect(await waitForAnswer('/x', () => turns++ < 2, { fetcher: answers(json({ status: 'pending', wrapped_key: null })).fetcher, pause })).toBeNull();
+  });
+});
+
+/** What a link's address holds after its `#`: an address that never had a key, or whose key the tab has forgotten, is not called damaged. */
+describe('the key in a link’s address', () => {
+  const key = 'A'.repeat(42) + 'b';
+  it('is read when it is one', () => {
+    expect(keyIn(`#${key}`)).toEqual({ key, given: true });
+  });
+  it('tells an address with no key from one whose key is not one', () => {
+    expect(keyIn('')).toEqual({ key: null, given: false });
+    expect(keyIn('#')).toEqual({ key: null, given: false });
+    expect(keyIn('#abc')).toEqual({ key: null, given: true });
+  });
+});
+
+/** A phone's browser that brings back the tab already open on a link, with the key in its address and no reload (iPhone's Safari). */
+describe('a key that arrives in the address of a page already open', () => {
+  const key = '#' + 'A'.repeat(43);
+  it('opens the link again with it, where the page could not', () => {
+    expect(onAddressChange('keyless', key)).toBe('try-again');
+    expect(onAddressChange('broken', key)).toBe('try-again');
+    expect(onAddressChange('needed', key)).toBe('try-again');
+  });
+  it('is taken out of the bar where the link is open, and nothing is done for an address with no key', () => {
+    expect(onAddressChange('open', key)).toBe('take-out');
+    expect(onAddressChange('keyless', '')).toBe('nothing');
   });
 });

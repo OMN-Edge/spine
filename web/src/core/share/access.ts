@@ -7,9 +7,11 @@ import { jsonInit } from '../../http';
 /**
  * Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. `gone`: the link has ended (revoked or past
  * its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). `limit`: the owner's plan has used up the month's views or bytes of its
- * links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time.
+ * links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time. `broken`: the address carries a key that is not one.
+ * `keyless`: it carries none, and this tab holds none: the key was taken out of the address when the link was opened, and the tab's storage that kept it
+ * is gone (the tab closed, or a phone put it away), or the address was copied from the bar. Nothing is damaged: the link opens again from where it was sent.
  */
-export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'limit' | 'paused';
+export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'keyless' | 'limit' | 'paused';
 
 
 const keyName = (id: string) => `spine-share-key:${id}`;
@@ -23,12 +25,27 @@ const recall = (name: string): string | null => {
   try { return sessionStorage.getItem(name); } catch { return null; }
 };
 
+/** What the part of an address after the `#` holds: a link's key, something that is not one (`given` but no key), or nothing. */
+export function keyIn(hash: string): { key: string | null; given: boolean } {
+  const value = hash.replace(/^#/, '');
+  return { key: /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null, given: value !== '' };
+}
+
+/**
+ * What to do when the address's `#` changes while the page is open: a phone's browser that finds the link's page already open in a tab brings that tab
+ * back with the new address, a key in it, without loading the page again (iPhone's Safari does). A page not open yet tries again with it; an open one
+ * takes it out of the bar, as on the way in; an address with nothing after the `#` changes nothing.
+ */
+export function onAddressChange(state: ShareAccess, hash: string): 'try-again' | 'take-out' | 'nothing' {
+  if (!keyIn(hash).given) return 'nothing';
+  return state === 'open' ? 'take-out' : 'try-again';
+}
+
 /** The key in the address after the `#`: read once and taken out of the address bar, so it is not copied along with the page. */
-function takeKeyFromAddress(): string | null {
-  const hash = window.location.hash.replace(/^#/, '');
-  if (!hash) return null;
-  window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  return /^[A-Za-z0-9_-]{43}$/.test(hash) ? hash : null;
+function takeKeyFromAddress(): { key: string | null; given: boolean } {
+  const found = keyIn(window.location.hash);
+  if (found.given) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  return found;
 }
 
 /**
@@ -60,6 +77,19 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
   // The code this browser's key makes, which the visitor reads to the owner so the owner can tell the request is theirs (SECURITY.md S-40).
   const [code, setCode] = useState('');
   const live = useRef(true);
+  /** Raised when a key arrives in the address of a page already open (`onAddressChange`), so the link is opened again with it. */
+  const [attempt, setAttempt] = useState(0);
+  const stateNow = useRef<ShareAccess>('checking');
+  stateNow.current = state;
+  useEffect(() => {
+    const changed = () => {
+      const what = onAddressChange(stateNow.current, window.location.hash);
+      if (what === 'take-out') window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      if (what === 'try-again') { setState('checking'); setAttempt(n => n + 1); }
+    };
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
 
   /** Whether the key is the link's: false once it was changed (approval turned on, someone else's access withdrawn). */
   const open = useCallback(async (id: string, key: string): Promise<boolean> => {
@@ -102,14 +132,16 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
       if (!meta || meta.status === 404 || meta.status === 410) { setState(meta?.status === 410 ? 'gone' : 'unknown'); return; }
       if (!meta.ok) { setState('broken'); return; }
       const needsApproval = ((await meta.json()) as { approval: boolean }).approval;
-      const key = takeKeyFromAddress() ?? recall(keyName(id));
+      const address = takeKeyFromAddress();
+      const key = address.key ?? recall(keyName(id));
       if (key && ((await open(id, key)) || !needsApproval)) return;
-      if (!needsApproval) { setState('broken'); return; }
+      // An address with no key at all is not a damaged one: the tab that took the key out of it has forgotten it, or the address was copied from the bar.
+      if (!needsApproval) { setState(address.given ? 'broken' : 'keyless'); return; }
       if (recall(requestName(id))) { setState('pending'); await poll(id); return; }
       setState('needed');
     })();
     return () => { live.current = false; };
-  }, [shareId, open, poll]);
+  }, [shareId, open, poll, attempt]);
 
   const ask = useCallback(async (note: string) => {
     if (!shareId) return;

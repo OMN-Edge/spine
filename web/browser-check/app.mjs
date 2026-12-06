@@ -875,6 +875,22 @@ try {
   check(await guestWait('Impression', 20000), 'a shared document opens with its details');
   check(!asked.some(u => u.includes(key)), 'the key never went to the server');
   check(guestErrors.length === 0, `no errors on the recipient's page${guestErrors.length ? `: ${guestErrors[0]}` : ''}`);
+  // The same address with no key, as a tab a phone put away comes back (its storage gone, the key taken out of the bar on the way in), or as copied
+  // from the bar: it says the page does not keep the link and to open it again, not that the address is damaged.
+  {
+    const keylessContext = await browser.createBrowserContext();
+    const keyless = await keylessContext.newPage();
+    await keyless.goto(direct.split('#')[0], { waitUntil: 'load' });
+    let said = '';
+    for (let t = 0; t < 20000 && !said.includes('Link unavailable'); t += 250) { said = await keyless.evaluate(() => document.body.innerText); await wait(250); }
+    check(said.includes('Open the link again from the message you received it in.') && !said.includes('incomplete or damaged'), `the link without its key says to open it again, not that it is damaged (${said.replace(/\s+/g, ' ').slice(0, 120)})`);
+    // The link tapped again: iPhone's Safari brings back this same tab with the key in its address and no reload. The page opens the link with it.
+    await keyless.evaluate(k => { location.hash = k; }, key);
+    let reopened = false;
+    for (let t = 0; t < 30000 && !reopened; t += 250) { reopened = hasText(await keyless.evaluate(() => document.body.innerText), 'Chest X-ray: left lower lobe consolidation'); if (!reopened) await wait(250); }
+    check(reopened && !(await keyless.evaluate(() => location.hash)), 'the link tapped again in that same tab opens the records, and its key is taken out of the address');
+    await keylessContext.close();
+  }
 
   // The owner's device collects what the server noted: that it was opened, and where from.
   await click('Timeline');
