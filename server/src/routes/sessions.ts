@@ -4,7 +4,6 @@ import { verifyPassword, MAX_PASSWORD_LENGTH } from '../identity/index.js';
 import { checkSecondFactor, hasSecondFactor } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { recentlyAuthenticated, requireAuth } from 'spine-core/routes/middleware.js';
-import { type SessionData } from '../identity/index.js';
 import { endOtherSessions } from '../identity/index.js';
 
 const TEN_MINUTES_MS = 10 * 60 * 1000;
@@ -21,7 +20,7 @@ export interface SessionRouteOptions {
  */
 export async function sessionRoutes(app: FastifyInstance, opts: SessionRouteOptions = {}) {
   app.get('/api/auth/sessions', { preHandler: requireAuth }, async (req, reply) => {
-    const current = (req.session as SessionData).sid;
+    const current = req.session.sid;
     const rows = await getAccountsStore().sessions.list(req.userId);
     return reply.send(rows.map(row => ({ ...row, current: row.id === current })));
   });
@@ -33,7 +32,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRouteOpti
   });
 
   app.post('/api/auth/sessions/end-others', { preHandler: requireAuth }, async (req, reply) => {
-    const ended = await endOtherSessions(req.userId, req.session as SessionData);
+    const ended = await endOtherSessions(req.userId, req.session);
     return reply.send({ ok: true, ended });
   });
 
@@ -60,7 +59,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRouteOpti
       const user = await getAccountsStore().users.findById(req.userId);
       if (!user || !(await verifyPassword(user.password_hash, password))) {
         req.log.warn({ ip: req.ip, userId: req.userId }, 'wrong password when asked again');
-        return reply.status(401).send({ error: 'incorrect password' });
+        return reply.status(401).send({ error: 'password is incorrect' });
       }
       if (await hasSecondFactor(user.id)) {
         if (typeof code !== 'string' || !code || code.length > 64) {
@@ -68,7 +67,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRouteOpti
         }
         if (!(await checkSecondFactor(user, code))) return reply.status(401).send({ error: 'incorrect code' });
       }
-      (req.session as SessionData).reauthAt = Date.now();
+      req.session.reauthAt = Date.now();
       return reply.send({ ok: true });
     },
   );

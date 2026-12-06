@@ -3,13 +3,12 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { DiscountCode, ProviderCodes } from 'spine-billing/provider.js';
+import type { DiscountCode, ProviderCodes } from 'billing-service/plugins/payments/provider.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
-import { checkCode, orderOf } from '../billing/codes.js';
+import { checkCode, orderOf } from 'billing-service/domain/codes.js';
 import { renewalDay } from '../routes/billing.js';
-import { readBillingConfig } from '../billing/config.js';
-import { billingProvider, type Enabled } from '../billing/provider.js';
+import { paymentSettings, providerFor } from './helpers/billing-context.js';
 
 /** Discount codes: what one does to an order, when one cannot be used and what the person is told, the checkout's preview and the checkout itself, and what is asked of Stripe. */
 const code = (over: Partial<DiscountCode> = {}): DiscountCode => ({
@@ -35,7 +34,7 @@ describe('what a code does to an order', () => {
 });
 
 describe('whether a code can be used', () => {
-  const holding = (...held: DiscountCode[]): ProviderCodes => ({ create: async () => held[0]!, find: async typed => held.find(c => c.code.toLowerCase() === typed.toLowerCase()) ?? null, list: async () => held, deactivate: async () => undefined });
+  const holding = (...held: DiscountCode[]): ProviderCodes => ({ create: async () => held[0]!, find: async typed => held.find(c => c.code.toLowerCase() === typed.toLowerCase()) ?? null, list: async () => held, deactivate: async () => undefined, endFor: async () => 0 });
   const now = new Date('2026-11-23T10:00:00Z');
   const buy = { productId: 'prod_premium', paidBefore: false, now };
 
@@ -59,8 +58,7 @@ describe('whether a code can be used', () => {
 
 describe('what is asked of Stripe', () => {
   const KEY = ['sk', 'test', 'codes'].join('_');
-  const config = (() => { const problems: string[] = []; const c = readBillingConfig({ SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: 'whsec_codes' }, 'public', problems); return c as Enabled; })();
-  const provider = billingProvider(config);
+  const provider = providerFor(paymentSettings({ SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: 'whsec_codes' }));
   afterEach(() => { vi.unstubAllGlobals(); });
   const promo = { id: 'promo_9', code: 'SPRING30', active: true, max_redemptions: 30, times_redeemed: 2, expires_at: Math.floor(Date.parse('2027-03-31T00:00:00Z') / 1000), restrictions: { first_time_transaction: true },
     promotion: { type: 'coupon', coupon: { id: 'co_1', percent_off: 30, duration: 'repeating', duration_in_months: 6, valid: true, applies_to: { products: ['prod_premium'] } } } };
@@ -92,9 +90,26 @@ describe('what is asked of Stripe', () => {
     expect(await provider.codes!.find('spring30')).toMatchObject({ id: 'promo_9', active: true });
     expect(urls[0]).toContain('code=spring30');
     expect(urls[0]).toContain('expand%5B0%5D=data.promotion.coupon.applies_to');
-    await provider.createCheckout('pri_year', 'user-1', undefined, { customerId: 'cus_1', email: 'a@b.test', language: 'en', hasDetails: true }, 'promo_9');
+    await provider.createCheckout('pri_year', 'user-1', undefined, { customerId: 'cus_1', email: 'a@b.test', language: 'en', hasDetails: true }, { id: 'promo_9' });
     expect(forms.at(-1)!.get('discounts[0][promotion_code]')).toBe('promo_9');
+    // A free first payment renews, so a card is asked for; a plan free for as long as it runs has nothing to charge one for.
+    expect(forms.at(-1)!.get('payment_method_collection')).toBeNull();
+    await provider.createCheckout('pri_year', 'user-1', undefined, undefined, { id: 'promo_9', alwaysFree: true });
+    expect(forms.at(-1)!.get('payment_method_collection')).toBe('if_required');
     expect(forms.at(-1)!.get('allow_promotion_codes')).toBeNull();
+  });
+
+  it('ends what was bought with a code, on every page of the subscriptions, and no one else’s', async () => {
+    const calls: string[] = [];
+    const sub = (id: string, promo: string | null, paid = 0) => ({ id, discounts: promo ? [{ promotion_code: promo }] : [], latest_invoice: { amount_paid: paid } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { method?: string }) => {
+      calls.push(`${init.method} ${String(url).replace('https://api.stripe.com', '').split('?')[0]}`);
+      if (init.method === 'DELETE') return new Response('{}');
+      return new Response(JSON.stringify(String(url).includes('starting_after=sub_2')
+        ? { data: [sub('sub_3', 'promo_9')], has_more: false } : { data: [sub('sub_1', 'promo_9'), sub('sub_paying', 'promo_9', 4900), sub('sub_2', 'promo_other')], has_more: true }));
+    }));
+    expect(await provider.codes!.endFor('promo_9')).toBe(2);
+    expect(calls.filter(c => c.startsWith('DELETE'))).toEqual(['DELETE /v1/subscriptions/sub_1', 'DELETE /v1/subscriptions/sub_3']);
   });
 
   it('leaves out a code that is not a percentage off (one made by hand in Stripe for an amount)', async () => {
@@ -151,6 +166,15 @@ describe('the checkout, with a code', () => {
     expect(renewalDay(new Date('2028-02-29T10:00:00Z'), 'year')).toBe('2029-02-28');
   });
 
+  it('says the price as the provider counts it, in a currency of no cents too', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/v1/prices/')) return new Response(JSON.stringify({ id: 'pri', unit_amount: 8900, currency: 'jpy', product: 'prod_family', recurring: { interval: 'year' } }));
+      return new Response(JSON.stringify({ id: 'cus_codes', name: 'Ana Test', email: 'a@spine.test', address: { country: 'RO', state: 'CJ', city: 'Cluj-Napoca', line1: 'Str. Test 1' }, metadata: {} }));
+    }));
+    // ¥8,900 is 8900 of the smallest unit: it was taken for 89.00 and made 890000 again.
+    expect((await preview('plan=family&interval=year')).json()).toMatchObject({ currency: 'JPY', price_minor: 8900, today_minor: 8900 });
+  });
+
   it('takes a code off today’s payment and names it, and says in its own words why a code cannot be used, without failing the preview', async () => {
     stripe();
     promos.push({ id: 'promo_s', code: 'SPRING30', active: true, times_redeemed: 0, promotion: { type: 'coupon', coupon: coupon(30) } });
@@ -182,5 +206,12 @@ describe('the checkout, with a code', () => {
     expect(sessions).toHaveLength(1);
     await buy({ plan: 'family', interval: 'year' });
     expect(sessions[1]!.get('discounts[0][promotion_code]')).toBeNull();
+    // Free for as long as the plan runs, for everything sold or for the highest plan: nothing is ever charged, so no card. For another plan a move up is charged, and needs one.
+    const free = (id: string, code: string, products?: string[]) => promos.push({ id, code, active: true, times_redeemed: 0, promotion: { type: 'coupon', coupon: coupon(100, { duration: 'forever', ...(products ? { applies_to: { products } } : {}) }) } });
+    free('promo_all', 'FREEALL'); free('promo_fam', 'FREEFAM', ['prod_family']); free('promo_prem', 'FREEPREM', ['prod_premium']);
+    for (const [plan, typed, card] of [['premium', 'FREEALL', 'if_required'], ['family', 'FREEFAM', 'if_required'], ['premium', 'FREEPREM', null]] as const) {
+      expect((await buy({ plan, interval: 'year', code: typed })).statusCode, typed).toBe(200);
+      expect(sessions.at(-1)!.get('payment_method_collection'), typed).toBe(card);
+    }
   });
 });

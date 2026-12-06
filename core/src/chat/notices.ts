@@ -7,6 +7,7 @@ import { describeError } from '../failure.js';
 import { refOf, type DocRef } from './proposals.js';
 import { suggestDuplicates } from '../doctors.js';
 import { openQuestions, testsIntroduced } from '../matching/index.js';
+import { documentsOfUpload, pagesOf } from '../ingestion/upload-documents.js';
 
 /**
  * The app writes to the owner (in their Activity conversation, or the one a file was attached in) when something they are waiting for
@@ -61,7 +62,7 @@ export function rememberJoined(userId: string, sourceFileId: string, joined: Arr
 
 /** What an unread document looks like from its first page, for the notice: a guess, or nothing. */
 const firstLine = (d: { needs_reading?: unknown; title: string | null; page_start: number; page_end: number }, pages: Array<{ page_number: number; raw_text: string | null; hidden?: boolean | number }>) =>
-  d.needs_reading && !d.title ? guessTitle(pages.find(p => p.page_number >= d.page_start && p.page_number <= d.page_end && !p.hidden)?.raw_text) : null;
+  d.needs_reading && !d.title ? guessTitle(pagesOf(d, pages).find(p => !p.hidden)?.raw_text) : null;
 
 /**
  * `grouped`: the pages are read and grouped, nothing has been read from the documents yet. `read`: the documents have been read, which
@@ -75,7 +76,7 @@ export async function announceUpload(userId: string, sourceFileId: string, stage
 
   const pages = await store.pages.listForSourceFile(userId, sourceFileId);
   const held = file.status === 'done'
-    ? (await store.documents.listFor(userId, { sourceFileId, includeUnconfirmed: true, limit: 1000, offset: 0 })).sort((a, b) => a.page_start - b.page_start)
+    ? await documentsOfUpload(store, userId, sourceFileId, 'unconfirmed')
     : [];
   // A document given up on (`read_failure`) is not waiting to be read: it is counted, and left out of what was read.
   const failed = held.filter(d => d.needs_reading && d.read_failure);

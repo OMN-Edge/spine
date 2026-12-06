@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import { PROFILE_CHANGED, RECORDS_CHANGED } from '../core/client';
+import { action } from './buttons';
 
 /**
  * Someone saved changes to the same records: another device of this account's, or someone let into them (a guardian's device works in them too). They are already merged into this device's records (a row's newest change wins, so
@@ -24,7 +25,7 @@ export default function SyncNotice() {
       <p className="font-medium">{t('These records changed since you opened them')}</p>
       <p className="mt-1">{t('The changes are already on this device. Reload to see them.')}</p>
       <div className="mt-3">
-        <button type="button" onClick={() => window.location.reload()} className="rounded bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-700">{t('Reload')}</button>
+        <button type="button" onClick={() => window.location.reload()} className={action({ size: 'sm' })}>{t('Reload')}</button>
       </div>
     </div>
   );

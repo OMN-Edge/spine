@@ -12,6 +12,8 @@ import { answerWaitsMail } from '../staff/mail.js';
 import { SHARE_ID } from '../shared-files.js';
 import { endRecordsAccess, type RecordsAccess } from '../staff/records-access.js';
 import { mailAfter } from '../identity/index.js';
+import { logFailure } from '../failure.js';
+import { utcDay } from '../plans/window.js';
 
 /**
  * A person's conversation with support, and the desk (SECURITY.md M-58). Everything said is sealed on the person's device or the desk's
@@ -27,7 +29,7 @@ const PER_DAY = 20;
  * The day's count of what a person wrote, in a meter that deleting a request does not touch (the messages are deleted with it, so counting them let open, delete,
  * open go on without end: SECURITY.md S-77). Counted before the message is kept, in one step, so twenty sent at once cannot all pass.
  */
-const wroteToday = (userId: string) => getAccountsStore().usage.aiAdd(userId, `support:${new Date().toISOString().slice(0, 10)}`, 1);
+const wroteToday = (userId: string) => getAccountsStore().usage.aiAdd(userId, `support:${utcDay(new Date())}`, 1);
 const PERSON_KINDS: readonly SupportKind[] = ['text', 'records_grant', 'records_stop'];
 const SUPPORT_KINDS: readonly SupportKind[] = ['text', 'records_ask', 'records_open'];
 const STATES: readonly SupportState[] = ['waiting', 'answered', 'closed'];
@@ -187,7 +189,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
       supportEvents.emit('answered', { requestId: req.params.id });
       const r = await store().support.request(req.params.id);
       const user = r ? await store().users.findById(r.user_id) : null;
-      if (user) mailAfter(req, user.id, answerWaitsMail(user), 'support answer');
+      if (user) mailAfter(user.id, answerWaitsMail(user), 'support answer');
     }
     return reply.send({ seq });
   });
@@ -209,7 +211,7 @@ export async function supportRoutes(app: FastifyInstance, doors: Doors) {
   // The records opened to support end with the request: closed on the desk, or deleted by the person (the sealed copy is removed here, at once).
   if (!listeningForEnds) {
     listeningForEnds = true;
-    const end = (e: { userId: string; requestId: string; access: string | null }) => { void endRecordsAccess({ id: e.requestId, user_id: e.userId, access: e.access }).catch(() => undefined); };
+    const end = (e: { userId: string; requestId: string; access: string | null }) => { void endRecordsAccess({ id: e.requestId, user_id: e.userId, access: e.access }).catch(logFailure('ending the records opened to support', { request: e.requestId })); };
     supportEvents.on('closed', end);
     supportEvents.on('deleted', end);
   }

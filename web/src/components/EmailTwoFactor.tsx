@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { inputClass, Notice, secondaryButtonClass } from './AuthCard';
+import { Field, Notice } from './AuthCard';
+import { secondaryButtonClass } from './buttons';
 import { useI18n } from '../i18n';
+import PasswordConfirm from './PasswordConfirm';
 
 type Step =
   | { name: 'loading' }
@@ -80,8 +82,7 @@ export default function EmailTwoFactor({ onState }: { onState?: (on: boolean) =>
         <p className="text-sm text-gray-500 mb-4">
           {t('Off. With it on, signing in also needs a code we send to your email address, so a stolen password alone is not enough.')}
         </p>
-        <input type="password" placeholder={t('Your password')} autoComplete="current-password"
-          value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
+        <PasswordConfirm password={password} onPassword={setPassword} />
         {error && <Notice kind="error">{error}</Notice>}
         <button type="submit" className={secondaryButtonClass}>{t('Send me a code')}</button>
       </form>
@@ -93,8 +94,7 @@ export default function EmailTwoFactor({ onState }: { onState?: (on: boolean) =>
       <form onSubmit={confirm} className={card}>
         <h2 className="font-medium text-gray-900 mb-1">{t('Code by email')}</h2>
         <p className="text-sm text-gray-500 mb-3">{t('We sent a six-digit code to your email address. Type it here to turn this on.')}</p>
-        <input type="text" inputMode="numeric" placeholder={t('6-digit code')} autoComplete="one-time-code" autoFocus
-          value={code} onChange={e => setCode(e.target.value)} className={inputClass} />
+        <Field label={t('6-digit code')} type="text" inputMode="numeric" autoComplete="one-time-code" autoFocus value={code} onChange={e => setCode(e.target.value)} />
         {error && <Notice kind="error">{error}</Notice>}
         <button type="submit" className={secondaryButtonClass}>{t('Turn on')}</button>
         <button type="button" className="mt-2 text-sm text-gray-500 underline" onClick={() => { reset(); refresh(); }}>{t('Cancel')}</button>
@@ -122,8 +122,7 @@ export default function EmailTwoFactor({ onState }: { onState?: (on: boolean) =>
   return (
     <form onSubmit={turnOff} className={card}>
       <h2 className="font-medium text-gray-900 mb-3">{t('Code by email')}</h2>
-      <input type="password" placeholder={t('Your password')} autoComplete="current-password" autoFocus
-        value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
+      <PasswordConfirm password={password} onPassword={setPassword} autoFocus />
       {error && <Notice kind="error">{error}</Notice>}
       <button type="submit" className={secondaryButtonClass}>{t('Turn off')}</button>
       <button type="button" className="mt-2 text-sm text-gray-500 underline" onClick={() => { reset(); refresh(); }}>{t('Cancel')}</button>

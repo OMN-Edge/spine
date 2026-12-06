@@ -63,3 +63,71 @@ export async function mapLimit<T, R>(
   if (failure) throw (failure as { error: unknown }).error;
   return results;
 }
+
+/** Background work kept per person: asked for many times, run once soon after, one run at a time. */
+export interface PerUserDebounce<T> {
+  /** Asks for the work, with these items, `delayMs` (the default given when it was made) after the last ask; an ask during a run is run after it. */
+  schedule(userId: string, items?: Iterable<T>, delayMs?: number): void;
+  /** Whether the person's work is running or waiting to. */
+  isRunning(userId: string): boolean;
+  /** Runs at once what waits, and resolves when no run of the person's is left. For tests, and for anything that has to continue afterwards. */
+  settle(userId: string): Promise<void>;
+}
+
+/**
+ * Work that follows a person's changes (embedding their documents, looking for links, proposing episodes): many changes in a row ask once,
+ * `delayMs` after the last, and a person's runs never overlap, an ask during one being run when it ends, with every item asked for since.
+ * `work` gets the items asked for (each once, in the order first asked). Never throws to the caller: a failed run is given to `failed`, and
+ * the next ask tries again.
+ */
+export function perUserDebounce<T = never>(
+  work: (userId: string, items: T[]) => Promise<void>,
+  delayMs: number,
+  failed: (err: unknown) => void,
+): PerUserDebounce<T> {
+  const pending = new Map<string, Set<T>>();
+  const runs = new Map<string, Promise<void>>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const start = (userId: string): Promise<void> => {
+    const running = runs.get(userId);
+    if (running) return running;
+    // Nothing asked (a timer whose ask a run already took): no run. A run's body starts only after it is recorded, so its end always takes the
+    // record away: run at once, an empty body ended before it was recorded and stayed recorded, busy for ever, and a settle spun on it.
+    if (!pending.has(userId)) return Promise.resolve();
+    const run = Promise.resolve().then(async () => {
+      try {
+        for (let items = pending.get(userId); items; items = pending.get(userId)) {
+          pending.delete(userId);
+          await work(userId, [...items]).catch(failed);
+        }
+      } finally {
+        if (runs.get(userId) === run) runs.delete(userId);
+      }
+    });
+    runs.set(userId, run);
+    return run;
+  };
+
+  return {
+    schedule(userId, items = [], delay = delayMs) {
+      const queue = pending.get(userId) ?? new Set<T>();
+      for (const item of items) queue.add(item);
+      pending.set(userId, queue);
+      clearTimeout(timers.get(userId));
+      const timer = setTimeout(() => {
+        timers.delete(userId);
+        // A run in progress takes what was asked when it ends.
+        void start(userId);
+      }, delay);
+      (timer as { unref?: () => void }).unref?.(); // a browser timer has no unref (this runs on the device too)
+      timers.set(userId, timer);
+    },
+    isRunning: userId => runs.has(userId) || pending.has(userId),
+    async settle(userId) {
+      clearTimeout(timers.get(userId));
+      timers.delete(userId);
+      while (runs.has(userId) || pending.has(userId)) await start(userId);
+    },
+  };
+}

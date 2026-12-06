@@ -5,9 +5,12 @@ import { sharedChainOf } from '../linking/index.js';
 import { relatedTo } from '../similarity/index.js';
 import { extname } from 'path';
 import { getStore, type ResolvedShareLink, type Store } from '../store/index.js';
+import { isId, QUESTION_ERROR, deskFailure, readQuestion } from './inputs.js';
+import { sharedTerms } from './share.js';
+import { testKey } from './trends.js';
 import { resolveStoredScope, ScopeError } from '../share-scope.js';
 import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../languages.js';
-import { keptOverview, keptTerms, translateDocument, warmTranslations } from '../translation.js';
+import { keptOrWarm, keptOverview, keptTerms, translateDocument } from '../translation.js';
 import { translationEnabled } from '../config.js';
 import { buildSeries } from './trends.js';
 import { streamReply } from './ndjson.js';
@@ -15,7 +18,7 @@ import { chatEnabled, landingUrl, publicUrl } from '../config.js';
 import { parseOverview } from '../share-overview.js';
 import { getChatLlm } from '../llm/index.js';
 import { askSharedAgent } from '../chat/agent.js';
-import { MAX_QUESTION, MAX_TURN, MAX_TURNS, trimHistory } from '../chat/index.js';
+import { MAX_TURN, MAX_TURNS, trimHistory } from '../chat/index.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import type { ChatTurn } from '../llm/types.js';
@@ -31,56 +34,33 @@ import { sharedTestNames } from '../chat/share-tests.js';
 export async function publicShareRoutes(app: HttpApp) {
   // The documents the link shares, in a language if one is asked for.
   app.get<{ Params: { link: string }; Querystring: { lang?: string } }>('/api/share/:link/documents', async (req, reply) => {
-    const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
-
-    if (!link) return reply.status(410).send({ error: 'link expired or revoked' });
-
-    // P2: an unresolvable scope returns nothing. This was S-1: the old chain
-    // skipped every branch when scope_value was absent and ran the query
+    // P2: an unresolvable scope returns nothing. This was S-1: the old chain skipped every branch when scope_value was absent and ran the query
     // unfiltered, serving the entire archive from a `tag`-scoped link.
-    let resolved: ResolvedShareLink;
-    try {
-      resolveStoredScope(link.scope, link.scopeValue);
-      resolved = link;
-    } catch (err) {
-      if (err instanceof ScopeError) {
-        req.log.error(
-          { shareLinkId: link.id, scope: link.scope, reason: err.message },
-          'share link has an unresolvable scope — serving nothing',
-        );
-        return reply.status(410).send({ error: 'link is not usable' });
-      }
-      throw err;
-    }
-
-    const documents = await store.documents.listForShare(resolved);
+    const opened = await openLink(req, reply);
+    if (!opened) return;
+    const { link, store } = opened;
+    const documents = await store.documents.listForShare(link);
 
     // In a language: what is already translated comes with each document; for the rest the translation starts
     // now, in the background, and `translation_pending` tells the page to ask again shortly.
     const language = req.query.lang;
     if (!isSupportedLanguage(language) || !translationEnabled()) return reply.send(documents);
-    const missing: string[] = [];
-    const withTranslation = [];
-    for (const doc of documents) {
-      const done = await translateDocument(link.userId, doc.id, language, { cachedOnly: true });
-      if (done === null || done === 'not_found') {
-        missing.push(doc.id);
-        withTranslation.push({ ...doc, translation: null, translation_pending: true });
-      } else {
-        withTranslation.push({ ...doc, translation: { status: done.status, title: done.title, ai_summary: done.ai_summary, user_notes: done.user_notes }, translation_pending: false });
-      }
-    }
-    if (missing.length > 0) warmTranslations(link.userId, missing, language);
-    return reply.send(withTranslation);
+    // A reader records nothing (as the document's own route and the warming): a language written here would make what this page keeps differ from what the owner would ask, and the owner could not take it in (M-56).
+    const kept = await keptOrWarm(link.userId, documents.map(d => d.id), language, { persistLanguage: false });
+    return reply.send(documents.map((doc, i) => {
+      const done = kept[i];
+      return done
+        ? { ...doc, translation: { status: done.status, title: done.title, ai_summary: done.ai_summary, user_notes: done.user_notes }, translation_pending: false }
+        : { ...doc, translation: null, translation_pending: true };
+    }));
   });
 
   // What the share page needs before it shows anything: the language the owner started it in, if any, the ones it
   // can offer, and whether translating is on. Logged, since it is a read of the link.
   app.get<{ Params: { link: string } }>('/api/share/:link/meta', async (req, reply) => {
-    const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
-    if (!link) return reply.status(410).send({ error: 'link expired or revoked' });
+    const opened = await openLink(req, reply);
+    if (!opened) return;
+    const { link } = opened;
     return reply.header('Cache-Control', 'no-store').send({
       language: link.language, languages: SUPPORTED_LANGUAGES, translation: translationEnabled(), chat: link.allowChat && chatEnabled(), landing_url: landingUrl(),
       // What the owner told the doctor about the link (whose records, a note, what they take now), and when it was made and ends: the page's first screen.
@@ -99,7 +79,7 @@ export async function publicShareRoutes(app: HttpApp) {
     reply: HttpReply,
   ): Promise<{ link: ResolvedShareLink; store: Store } | null> {
     const store = getStore();
-    const link = await store.shareLinks.findLive(req.params.link);
+    const link = await store.shareLinks.findLive(req.params.link, new Date().toISOString());
     if (!link) { reply.status(410).send({ error: 'link expired or revoked' }); return null; }
     try {
       resolveStoredScope(link.scope, link.scopeValue);
@@ -193,16 +173,14 @@ export async function publicShareRoutes(app: HttpApp) {
   app.get<{ Params: { link: string }; Querystring: { lang?: string } }>(
     '/api/share/:link/terms',
     async (req, reply) => {
-      const language = req.query.lang;
-      const none = { specialties: {}, tests: {}, tags: {}, episodes: {}, overview: {}, pending: false };
-      if (!isSupportedLanguage(language)) return reply.header('Cache-Control', 'no-store').send(none);
+      // The link first: an ended one is 410 whatever language is asked.
       const opened = await openLink(req, reply);
       if (!opened) return;
       const { link, store } = opened;
-      const docs = await store.documents.listForShare(link);
-      const tags = [...new Set((await Promise.all(docs.map(d => store.tags.namesForDocument(link.userId, d.id)))).flat())];
-      const shared = new Set(docs.map(d => d.id));
-      const episodes = (await store.episodes.list(link.userId, ['confirmed'])).filter(e => e.document_ids.some(id => shared.has(id))).map(e => e.title).filter((x): x is string => !!x);
+      const language = req.query.lang;
+      const none = { specialties: {}, tests: {}, tags: {}, episodes: {}, overview: {}, pending: false };
+      if (!isSupportedLanguage(language)) return reply.header('Cache-Control', 'no-store').send(none);
+      const { tags, episodes } = await sharedTerms(link.userId, (await store.documents.listForShare(link)).map(d => d.id));
       // What the patient wrote for the reader, as kept when the link was prepared in this language (T-65); nothing is asked of a model for it here.
       const overview = await keptOverview(link.userId, language, parseOverview(link.overview));
       return reply.header('Cache-Control', 'no-store').send({ ...(await keptTerms(link.userId, language, { tags, episodes })), overview });
@@ -255,7 +233,7 @@ export async function publicShareRoutes(app: HttpApp) {
       const opened = await openLink(req, reply);
       if (!opened) return;
       const { link, store } = opened;
-      const canonical = typeof req.query.name === 'string' ? req.query.name.trim().toLowerCase() : '';
+      const canonical = testKey(req.query.name);
       if (!canonical) return reply.status(400).send({ error: 'name is required' });
       // Only the points that come from a shared document: the owner's series holds them all.
       const shared = new Set((await store.documents.listForShare(link)).map(d => d.id));
@@ -271,16 +249,15 @@ export async function publicShareRoutes(app: HttpApp) {
     '/api/share/:link/chat',
     async (req, reply) => {
       const { question, history: sent, document_id: documentId, stream } = req.body ?? {};
-      if (typeof question !== 'string' || !question.trim() || question.length > MAX_QUESTION) {
-        return reply.status(400).send({ error: `question is required, at most ${MAX_QUESTION} characters` });
-      }
+      const asked = readQuestion(question);
+      if (asked === null) return reply.status(400).send({ error: QUESTION_ERROR });
       let history: ChatTurn[] = [];
       if (sent !== undefined) {
         const ok = Array.isArray(sent) && sent.length <= MAX_TURNS * 2 && sent.every(t => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.length <= MAX_TURN * 4);
         if (!ok) return reply.status(400).send({ error: 'history must be a few earlier turns' });
         history = trimHistory((sent as ChatTurn[]).map(t => ({ role: t.role, content: t.content })));
       }
-      if (documentId !== undefined && (typeof documentId !== 'string' || documentId.length > 64)) return reply.status(400).send({ error: 'document_id must be an id' });
+      if (documentId !== undefined && !isId(documentId)) return reply.status(400).send({ error: 'document_id must be an id' });
 
       const opened = await openLink(req, reply);
       if (!opened) return;
@@ -291,7 +268,7 @@ export async function publicShareRoutes(app: HttpApp) {
       if (!model) return reply.status(409).send({ error: 'questions are not available right now' });
 
       const docs = await store.documents.listForShare(link);
-      const ask = (progress: ChatProgress) => askSharedAgent(model, link.userId, docs, link.label ?? null, question.trim(), history, typeof documentId === 'string' ? documentId : null, progress, parseOverview(link.overview));
+      const ask = (progress: ChatProgress) => askSharedAgent(model, link.userId, docs, link.label ?? null, asked, history, documentId ?? null, progress, parseOverview(link.overview));
       // `looked` says what the agent searched for, in the recipient's own words; it is not for them.
       const visible = (answered: Awaited<ReturnType<typeof ask>>) => { if (!answered) return null; const { looked: _looked, ...rest } = answered; return rest; };
 
@@ -327,8 +304,8 @@ export async function publicShareRoutes(app: HttpApp) {
       const answered = await deskAssist(ask, { owner: link.userId, docs: await store.documents.listForShare(link) });
       return answered ? reply.header('Cache-Control', 'no-store').send(answered) : reply.status(503).send({ error: 'the assistant did not answer', code: 'unavailable' });
     } catch (err) {
-      logger.warn('the desk’s assistant did not answer on a share', { shareLinkId: link.id, error: describeError(err) });
-      return reply.status(502).send({ error: 'the assistant did not answer' });
+      const failed = deskFailure(err, { shareLinkId: link.id });
+      return reply.status(failed.status).send(failed.body);
     }
   });
 

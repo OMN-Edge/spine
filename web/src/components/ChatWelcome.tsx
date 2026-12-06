@@ -5,10 +5,11 @@ import { api } from '../api';
 import { useOnDataChanged } from '../dataChanged';
 import { useGuide } from '../guide';
 import { useI18n } from '../i18n';
+import { UserBubble } from './chat-frame';
+import { action } from './buttons';
 
 // A question is a link, an action a 4px rectangle (docs/design.md): no pill here, which is what a state or a filter looks like.
 const question = 'block text-left text-sm text-brand-700 hover:underline disabled:opacity-50';
-const action = 'rounded px-3.5 py-1.5 text-sm font-medium';
 
 /** The greeting stands while the person has nothing of their own and has not looked around with the sample: once the sample is in, there are records to ask about. */
 export const showsGreeting = (welcomeDone: boolean, uploads: number, samplesIn: boolean): boolean => !welcomeDone && uploads === 0 && !samplesIn;
@@ -56,8 +57,8 @@ export function WelcomeCard({ greeting, suggestions, busy, onAsk, onHelp, onAdd 
           <p>{t('Spine keeps your medical records in one place, reads them for you, and lets you share them with a doctor when you choose.')}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={onAdd} className={`${action} bg-brand-600 text-white hover:bg-brand-700`}>{t('Add a document')}</button>
-          <a href="/demo" target="_blank" rel="noopener" className={`${action} border border-gray-300 text-gray-800 hover:bg-gray-50`}>{t('Look around the demo')}</a>
+          <button type="button" onClick={onAdd} className={action({ size: 'sm' })}>{t('Add a document')}</button>
+          <a href="/demo" target="_blank" rel="noopener" className={action({ kind: 'outlined', size: 'sm' })}>{t('Look around the demo')}</a>
         </div>
         <p className="pt-1 text-xs text-gray-500">{t('Or ask how it works:')}</p>
         {topics(GREETING_TOPICS)}
@@ -116,7 +117,7 @@ export function HelpMessage({ topic, role }: { topic: string; role: 'user' | 'as
   if (role === 'user') {
     return (
       <div className="flex justify-end">
-        <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{t(found.question)}</p>
+        <UserBubble>{t(found.question)}</UserBubble>
       </div>
     );
   }

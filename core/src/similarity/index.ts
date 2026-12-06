@@ -3,6 +3,8 @@ import { getEmbedder } from '../embedding/index.js';
 import { logger } from '../logger.js';
 import { describeError } from '../failure.js';
 import { cardHash, cardOf } from './card.js';
+import { perUserDebounce } from '../concurrency.js';
+import { dot, fuseByRank, meaningPoints, relatednessScore, RELATED_WEIGHTS } from './scoring.js';
 import type { Document } from '../types.js';
 
 /**
@@ -14,6 +16,7 @@ import type { Document } from '../types.js';
  * all of one person's vectors, which for an archive of hundreds or thousands of documents takes milliseconds, so there is
  * no vector index to keep in step. Documents the owner set aside are neither embedded nor found.
  */
+/** Cards are embedded and stored this many at a time, so what was embedded before a failure is kept and the next sync starts after it (the embedder batches too, for its own calls). */
 const BATCH = 16;
 /** First guess for "this reads like that" on a cosine; tune from real archives. */
 const MEANING_MIN = 0.65;
@@ -58,11 +61,6 @@ export function dequantise(b: Uint8Array, dims: number): Float32Array | null {
 }
 const toBytes = quantise;
 const fromBytes = dequantise;
-const dot = (a: Float32Array, b: Float32Array): number => {
-  let s = 0;
-  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
-  return s;
-};
 
 /** How far along the person's archive is: documents that can be found by meaning, of those that could be. */
 export async function embeddingStatus(userId: string): Promise<{ enabled: boolean; model: string | null; documents: number; embedded: number }> {
@@ -104,9 +102,10 @@ export async function syncEmbeddings(userId: string): Promise<{ embedded: number
   return { embedded: stale.length };
 }
 
-const syncing = new Set<string>();
-const again = new Set<string>();
-const timers = new Map<string, NodeJS.Timeout>();
+/** Many changes in a row embed once, this long after the last. */
+const SYNC_DELAY_MS = 2000;
+const sync = perUserDebounce(userId => syncEmbeddings(userId).then(() => undefined), SYNC_DELAY_MS,
+  err => logger.warn('could not update the embeddings', { error: describeError(err) }));
 
 /**
  * Brings a person's vectors up to date in the background, soon, once however many changes ask. Never throws and never
@@ -114,26 +113,12 @@ const timers = new Map<string, NodeJS.Timeout>();
  */
 export function scheduleSync(userId: string): void {
   if (!similarityEnabled()) return;
-  clearTimeout(timers.get(userId));
-  timers.set(userId, setTimeout(() => {
-    timers.delete(userId);
-    if (syncing.has(userId)) { again.add(userId); return; }
-    syncing.add(userId);
-    syncEmbeddings(userId)
-      .catch(err => logger.warn('could not update the embeddings', { error: describeError(err) }))
-      .finally(() => {
-        syncing.delete(userId);
-        if (again.delete(userId)) scheduleSync(userId);
-      });
-  }, 2000));
-  timers.get(userId)?.unref?.(); // a browser timer has no unref (this runs on the device too)
+  sync.schedule(userId);
 }
 
-/** Tests: waits for the work a schedule started. */
+/** Tests: waits for the work a schedule started, then brings the vectors up to date. */
 export async function settleSync(userId: string): Promise<void> {
-  clearTimeout(timers.get(userId));
-  timers.delete(userId);
-  while (syncing.has(userId)) await new Promise(r => setTimeout(r, 5));
+  await sync.settle(userId);
   await syncEmbeddings(userId);
 }
 
@@ -198,14 +183,15 @@ export async function relatedTo(userId: string, documentId: string, k = 8, withi
 
   for (const s of signals) {
     const e = at(s.document_id);
-    if (s.shared_tests.length) { e.score += Math.min(s.shared_tests.length, 3); e.reasons.push({ kind: 'tests', names: s.shared_tests }); }
-    if (s.shared_doctors.length) { e.score += Math.min(s.shared_doctors.length, 2) * 0.8; e.reasons.push({ kind: 'doctors', names: s.shared_doctors }); }
-    if (s.shared_tags.length) { e.score += Math.min(s.shared_tags.length, 3) * 0.3; e.reasons.push({ kind: 'tags', names: s.shared_tags }); }
-    if (s.same_provider) { e.score += 0.3; e.reasons.push({ kind: 'provider' }); }
+    e.score += relatednessScore(s, RELATED_WEIGHTS);
+    if (s.shared_tests.length) e.reasons.push({ kind: 'tests', names: s.shared_tests });
+    if (s.shared_doctors.length) e.reasons.push({ kind: 'doctors', names: s.shared_doctors });
+    if (s.shared_tags.length) e.reasons.push({ kind: 'tags', names: s.shared_tags });
+    if (s.same_provider) e.reasons.push({ kind: 'provider' });
   }
   for (const s of similar) {
     const e = at(s.id);
-    e.score += (s.score - 0.5) * 6;
+    e.score += meaningPoints(s.score);
     e.reasons.push({ kind: 'meaning', score: Number(s.score.toFixed(3)) });
   }
 
@@ -236,15 +222,16 @@ export async function hybridSearch(userId: string, query: string, k: number, lan
     store.documents.listFor(userId, { q: query, qLanguage: language, limit: 40, offset: 0 }),
     searchByMeaning(userId, query, 40).catch(err => { logger.warn('search by meaning failed', { error: describeError(err) }); return [] as Scored[]; }),
   ]);
-  const K = 60;
-  const fused = new Map<string, { score: number; via: Set<'words' | 'meaning'>; doc?: Document }>();
-  const take = (id: string) => { let e = fused.get(id); if (!e) { e = { score: 0, via: new Set() }; fused.set(id, e); } return e; };
-  lexical.forEach((doc, rank) => { const e = take(doc.id); e.score += 1 / (K + rank); e.via.add('words'); e.doc = doc; });
-  semantic.forEach((s, rank) => { const e = take(s.id); e.score += 1 / (K + rank); e.via.add('meaning'); });
+  const byWords = new Map(lexical.map(doc => [doc.id, doc]));
+  const byMeaning = new Set(semantic.map(hit => hit.id));
+  const fused = fuseByRank([lexical.map(doc => doc.id), semantic.map(hit => hit.id)]);
   const out: HybridHit[] = [];
-  for (const [id, e] of [...fused.entries()].sort((a, b) => Number(b[1].via.has('words')) - Number(a[1].via.has('words')) || b[1].score - a[1].score).slice(0, k)) {
-    const doc = e.doc ?? (await store.documents.findFor(userId, id));
-    if (doc) out.push({ doc, via: [...e.via] });
+  for (const [id] of [...fused].sort((a, b) => Number(byWords.has(b[0])) - Number(byWords.has(a[0])) || b[1] - a[1]).slice(0, k)) {
+    const doc = byWords.get(id) ?? (await store.documents.findFor(userId, id));
+    const via: HybridHit['via'] = [];
+    if (byWords.has(id)) via.push('words');
+    if (byMeaning.has(id)) via.push('meaning');
+    if (doc) out.push({ doc, via });
   }
   return out;
 }

@@ -102,8 +102,8 @@ Each row is something an attacker or an accident could do, what in Spine stops i
 | | |
 | --- | --- |
 | **The threat** | A default secret, a service reachable that should not be, files other users of the machine can read, a secret held by a process that does not need it (A02 Security Misconfiguration; ASVS V12 Secure Communication, V13 Configuration) |
-| **What stops it** | The server refuses to start with a missing, short or published secret or an unsafe combination of settings (**P3**); it listens only behind the proxy; strict transport security and a strict content security policy on every page, and on the live instance TLS 1.2 and 1.3 only, with modern ciphers; every service writes files only its own user can read (**S-61**); the relay holds none of the server's secrets (**S-62**) |
-| **How it is checked** | `permissions.test.ts` reads all three service units; `relay-environment.test.ts`; `scripts/host-report.sh` on the live host; the TLS versions, ciphers and headers were checked from outside |
+| **What stops it** | The server refuses to start with a missing, short or published secret or an unsafe combination of settings (**P3**); it listens only behind the proxy; strict transport security and a strict content security policy on every page, and on the live instance TLS 1.2 and 1.3 only, with modern ciphers; every service writes files only its own user can read (**S-61**); the relay holds none of the server's secrets (**S-62**), and on Postgres signs in with a login of its own that may read an account's start, its plan (Spine's own copy, never billing's tables, where the payment provider's ids are), its seat and whose a link is, and write only what is used (**S-143**) |
+| **How it is checked** | `permissions.test.ts` reads all three service units; `relay-environment.test.ts`; `relay-login.test.ts` runs what the relay does as that login and fails if it may read billing's tables; `scripts/host-report.sh` on the live host; the TLS versions, ciphers and headers were checked from outside |
 | **What is left** | The operator's own machine, firewall and other software are the operator's to keep |
 
 ### Records are lost by mistake

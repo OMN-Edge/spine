@@ -195,10 +195,61 @@ try {
     const go = route => d.evaluate(r => { history.pushState(null, '', r); dispatchEvent(new PopStateEvent('popstate')); }, route);
     const pause = ms => new Promise(r => setTimeout(r, ms));
     await d.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
+    // On a phone the public pages move up and down only: anything wider than the screen, a tilted sheet's corner too, lets the whole page be pulled sideways.
+    const desk = d.viewport();
+    const wider = [];
+    for (const width of [390, 320]) {
+      await d.setViewport({ width, height: 844, deviceScaleFactor: 1 });
+      for (const page of ['/', '/how-it-works', '/protection', '/families', '/for-doctors']) {
+        await go(page);
+        await pause(300);
+        const over = await d.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        if (over > 0) wider.push(`${page} at ${width} by ${over}`);
+      }
+    }
+    check(wider.length === 0, `no public page is wider than a phone's screen${wider.length ? ` (${wider.join(', ')})` : ''}`);
+    await d.setViewport(desk);
+    await go('/');
+    await pause(300);
     const from = asked.length;
     await press('Try the demo');
     check(await waitDemo('A demo with invented records'), 'the front page opens the demo with no account');
     check(await waitDemo('Radiografie pulmonară', 120000), 'and the demo shows the sample records (an invented archive of thirty-eight documents, in Romanian)');
+    {
+      // The specialties under Consultations are in the screen's language without leaving the page: their names are asked for again as the sample arrives (they were Romanian until the page was left and opened again).
+      // The button of a type that divides opens the list of what it divides into.
+      const row = async () => { await d.evaluate(() => { if (document.querySelector('[data-pick-list]')) return; [...document.querySelectorAll('[role=group] button')].find(x => /^Consultations/.test(x.innerText.trim()))?.click(); }); await pause(300); return d.evaluate(() => document.querySelector('[data-pick-list]')?.innerText.replace(/\s+/g, ' ') ?? ''); };
+      let named = '';
+      for (let t = 0; t < 60000 && !/Cardiology/.test(named); t += 500) { await d.keyboard.press('Escape'); await pause(500); named = await row(); }
+      check(/Cardiology/.test(named) && /Family medicine/.test(named) && !/Cardiologie|Medicină/.test(named), `the demo names the specialties in the screen\u2019s language (${named.slice(0, 90)})`);
+      await d.keyboard.press('Escape');
+      await pause(200);
+      await d.evaluate(() => document.querySelector('[role=group] button')?.click());
+    }
+    {
+      // The years are one button that opens a list, which on a phone covers the screen and stays until Done: a line of years that slid sideways gave no sign of the rest.
+      const wideAs = d.viewport();
+      await d.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+      await pause(500);
+      const yearButton = () => d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] > button')?.innerText.trim() ?? '');
+      const inList = name => d.evaluate(n => { const o = [...document.querySelectorAll('[data-pick-list] [role=option] button')].find(x => x.innerText.trim().startsWith(n)); o?.click(); return !!o; }, name);
+      const done = () => d.evaluate(() => [...document.querySelectorAll('[data-pick-list] > button')].at(-1)?.click());
+      check(/^All years/.test(await yearButton()), `the years are one button (${await yearButton()})`);
+      await d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] > button')?.click());
+      await pause(300);
+      const list = await d.evaluate(() => { const l = document.querySelector('[data-pick-list]'); const r = l?.getBoundingClientRect(); return { covers: !!r && r.width >= innerWidth && Math.round(r.bottom) >= innerHeight && r.top > 0, names: [...(l?.querySelectorAll('[role=option]') ?? [])].map(o => o.innerText.replace(/✓/, '').trim()), done: [...(l?.querySelectorAll(':scope > button') ?? [])].at(-1)?.innerText.trim() }; });
+      check(list.covers && list.names.length >= 3 && list.names[0] === 'All years' && list.done === 'Done', `on a phone its list is a sheet from the bottom that leaves the page in sight, a line a year, and ends in Done (${list.names.join(' ')})`);
+      const chosen = list.names.at(-1);
+      await inList(chosen); await pause(300);
+      const ticked = await d.evaluate(() => document.querySelector('[data-pick-list] [aria-selected=true]')?.innerText.replace(/\s+/g, ' ').trim() ?? '');
+      await done(); await pause(400);
+      const headings = await d.evaluate(() => [...document.querySelectorAll('h2')].map(x => x.innerText.trim()).filter(x => /^\d{4}$/.test(x)));
+      check(ticked.includes(chosen) && (await yearButton()).startsWith(chosen) && headings.length === 1 && headings[0] === chosen && !(await d.evaluate(() => !!document.querySelector('[data-pick-list]'))), `a year chosen is ticked, and after Done the list is of that year alone (${chosen})`);
+      await d.evaluate(() => document.querySelector('[role=group][aria-label="Year"] > button')?.click()); await pause(300);
+      await inList('All years'); await done(); await pause(300);
+      await d.setViewport(wideAs);
+      await pause(300);
+    }
     // Above the demo's timeline, in the place of an account's first steps: what to try, each line a way into something the demo does.
     check(await waitDemo('Open a blood test and see what was read from it') && !hasText(await said(), 'Get started'), 'the demo offers things to try where an account has its first steps');
     await press('Open a blood test');
@@ -464,10 +515,102 @@ try {
   await wait(2500);
   const sizes = await p.evaluate(() => [...document.querySelectorAll('img')].map(i => i.naturalWidth));
   check(sizes.some(w => w > 1000), 'its page image comes from the device');
+  // "Read again" says in a line what it replaces and keeps, and not where the pages go: the owner found two paragraphs too much (2026-12-05).
+  const readAgain = await p.evaluate(async () => {
+    const pressed = text => { const b = [...document.querySelectorAll('button')].find(x => x.innerText.trim().startsWith(text)); b?.click(); return !!b; };
+    if (!pressed('Read again')) return null;
+    await new Promise(r => setTimeout(r, 300));
+    if (!pressed('Read whole document')) return null;
+    await new Promise(r => setTimeout(r, 300));
+    const panel = [...document.querySelectorAll('p')].find(x => x.innerText.trim() === 'Read whole document')?.parentElement;
+    const text = panel?.innerText ?? '';
+    [...(panel?.querySelectorAll('button') ?? [])].find(x => x.innerText.trim() === 'Cancel')?.click();
+    return text;
+  });
+  check(!!readAgain && readAgain.includes('Reads it again and replaces what you haven’t edited.') && !/relay|sent|send|\{where\}/i.test(readAgain) && readAgain.split(/\s+/).length < 40,
+    `reading a document again says in a line what it replaces and keeps (${(readAgain ?? 'no panel').replace(/\s+/g, ' ').slice(0, 120)})`);
+  // Reviewing a document, as the owner checks one: the review queue opens it with its form, a note and a detail's value typed there are saved by Done, which marks it
+  // reviewed and takes it off the queue; Review opens the form again with them in it, and Discard changes leaves what was saved. The page was split into parts by the
+  // review of 2026-12-06 and this path was driven by nothing; after the reload below, the note, the value and the mark are read back from the vault.
+  const go = to => p.evaluate(where => { history.pushState(null, '', where); dispatchEvent(new PopStateEvent('popstate')); }, to);
+  const queued = () => p.evaluate(() => [...document.querySelectorAll('a')].filter(a => a.getAttribute('href')?.endsWith('?edit=1')).map(a => a.getAttribute('href')));
+  await go('/review');
+  let waiting = [];
+  for (let t = 0; t < 20000 && !waiting.length; t += 250) { waiting = await queued(); if (!waiting.length) await wait(250); }
+  check(waiting.length > 0, `the review queue lists the sample documents to review (${waiting.length})`);
+  const reviewedDoc = waiting[0]?.replace('?edit=1', '');
+  const reviewNote = 'Compared with the paper copy at the clinic';
+  const reviewValue = 'Value set in the review';
+  let reviewedOk = false;
+  if (reviewedDoc) {
+    await (await p.$(`a[href="${waiting[0]}"]`)).click();
+    const form = await p.waitForSelector('#d-notes', { timeout: 20000 }).then(() => true, () => false);
+    check(form && (await p.$eval('#d-title', el => el.value)).length > 0, 'a document opened from the review queue opens with its review form, its title in it');
+    await p.type('#d-notes', reviewNote);
+    const value = await p.$('textarea[aria-label="Field value"]');
+    check(!!value, 'the review form lists the details read, each one editable');
+    if (value) { await value.evaluate(el => { el.focus(); el.select(); }); await p.keyboard.type(reviewValue); }
+    await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Done' && !b.disabled))).asElement().click();
+    // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
+    const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
+    check(saved, 'Done closes the form and marks the document reviewed');
+    const inForm = async () => {
+      await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
+      if (!await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => true, () => false)) return null;
+      return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+    };
+    const again = await inForm();
+    check(again?.note === reviewNote && again.values.includes(reviewValue), `Review opens the form again with the note and the value saved in it (${JSON.stringify(again)?.slice(0, 160)})`);
+    await p.type('#d-notes', ' and not kept');
+    // The button is waited for, as Done is: on a slower machine it is not there the moment the typing ends, and the general click would go looking in the menus.
+    const discard = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Discard changes' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
+    if (discard) await discard.click();
+    const discarded = !!discard && await p.waitForFunction(() => !document.querySelector('#d-notes'), { timeout: 10000 }).then(() => true, () => false);
+    const afterDiscard = discarded ? await inForm() : null;
+    check(discarded && afterDiscard?.note === reviewNote, `Discard changes closes the form and leaves what was saved (${JSON.stringify({ button: !!discard, discarded, note: afterDiscard?.note?.slice(0, 60) })})`);
+    if (afterDiscard) await click('Discard changes');
+    await go('/review');
+    await wait(1500);
+    const left = await queued();
+    check(!left.includes(`${reviewedDoc}?edit=1`) && left.length === waiting.length - 1, `the reviewed document has left the review queue (${waiting.length} then ${left.length})`);
+    reviewedOk = saved;
+    await go(reviewedDoc);
+    await waitFor('Extracted fields');
+    // The two files of a document's page, saved by one saveBlob since the same review: "Download the PDF" says it is making it, then the file is a PDF; the ZIP is a zip
+    // with the document's manifest in it.
+    const saves = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-document-'));
+    await (await p.createCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: saves });
+    const saved1 = async (ext, ms = 60000) => { for (let t = 0; t < ms; t += 250) { const f = fs.readdirSync(saves).find(n => n.endsWith(ext)); if (f) { await wait(500); return fs.readFileSync(path.join(saves, f)); } await wait(250); } return null; };
+    await click('Download the PDF');
+    const making = await p.evaluate(() => [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Making the PDF…' && b.disabled));
+    const pdfBytes = await saved1('.pdf');
+    check(!!pdfBytes && pdfBytes.subarray(0, 5).toString() === '%PDF-', `"Download the PDF" saves a PDF of the document (${pdfBytes?.length ?? 'no'} bytes${making ? ', said it was making it' : ''})`);
+    check(await p.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Download the PDF' && !b.disabled), { timeout: 10000 }).then(() => true, () => false), 'and its button is ready again afterwards');
+    await click('Export for Spine (ZIP)');
+    const zipBytes = await saved1('.zip');
+    let zipManifest = null;
+    if (zipBytes) { const z = path.join(saves, 'document.zip.check'); fs.writeFileSync(z, zipBytes); try { zipManifest = JSON.parse(execFileSync('unzip', ['-p', z, 'manifest.json']).toString()); } catch { /* not a zip with a manifest */ } }
+    check(!!zipManifest && zipManifest.format === 'spine-export' && zipManifest.files.some(f => f.documents.length > 0), 'the ZIP of one document is a Spine export with the document in it');
+  }
   await wait(3000); // the save
   const sealedBefore = vaultGets.length;
   await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
   check(await waitFor('Open your records'), 'after a reload the key is gone and is asked for again');
+  // The logo leads to the front page, signed in as before and the records still closed, and the way back asks for the password.
+  await p.click('a[aria-label="Home"]');
+  check(await p.waitForSelector('header a[aria-label="Spine, home"]', { timeout: 10000 }).then(() => true, () => false) && await p.$('input[type=password]') === null, 'the logo on the password screen leads to the front page');
+  if (process.env.SPINE_CHECK_PDF_DIR) {
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'front.png') });
+    const was = p.viewport();
+    await p.setViewport({ width: 320, height: 700 }); await wait(400);
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'front-phone.png') });
+    await p.setViewport(was);
+  }
+  await p.click('header a[aria-label="Spine, home"]');
+  await wait(300);
+  check(await p.$('input[type=password]') === null, 'and its own logo stays there');
+  await (await p.evaluateHandle(() => [...document.querySelectorAll('header a')].find(a => a.getAttribute('href') === '/'))).asElement().click();
+  check(await p.waitForSelector('input[type=password]', { timeout: 10000 }).then(() => true, () => false), '"Open your records" there asks for the password, with no new sign-in');
   await type('input[type=password]', MASTER); await click('Open');
   check(await waitFor('Radiografie pulmonară'), 'unlocking brings the records back from the vault');
   // What this device fetched or wrote is kept, sealed, in the browser (SECURITY.md M-43): the reload asks the server for the index and the
@@ -477,6 +620,14 @@ try {
   const refetched = [...new Set(vaultGets.slice(sealedBefore).filter(u => !u.includes('/ix-')))];
   check(refetched.length <= 1, `a reload reads no segment, part or file from the server again, only the profile (${refetched.length} single objects read)`);
   check((await p.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).includes('spine-sealed'), 'the sealed objects are kept in the browser');
+  if (reviewedDoc && reviewedOk) {
+    await go(reviewedDoc);
+    const marked = await p.waitForFunction(() => [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
+    await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
+    const kept = await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) })), () => null);
+    check(marked && kept?.note === reviewNote && kept.values.includes(reviewValue), 'after the reload the reviewed document still has its mark, its note and its value, read back from the vault');
+    if (kept) await click('Discard changes');
+  }
   // Search runs on the device too: the words index and the vectors are in the database it holds.
   await click('Search');
   await type('input[placeholder^="Search documents"]', 'rosuvastatină');
@@ -675,10 +826,40 @@ try {
 
   // Sharing: a link is a sealed copy; the key is in the address after the #; a stranger's browser opens it with no account.
   p.on('dialog', d => void d.accept());
+  // For someone to look at: the page with no link, and later with one, as a phone shows them.
+  const sharePage = async name => {
+    if (!process.env.SPINE_CHECK_PDF_DIR) return;
+    const was = p.viewport();
+    await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(700);
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) });
+    await p.setViewport(was); await wait(400);
+  };
+  // Picking documents: one is looked at from its row, ticked there, and the list is as it was when the look is closed.
+  await click('Share');
+  await waitFor('New link');
+  await sharePage('share-empty');
+  await click('New link');
+  await waitFor('What do you want to share?');
+  await (await p.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.trim().startsWith('Documents I pick'))?.querySelector('input'))).asElement().click();
+  check(await waitFor('0 selected'), 'the documents to pick from are listed');
+  await p.type('input[aria-label="Search documents"]', 'x-ray');
+  if (process.env.SPINE_CHECK_PDF_DIR) await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'picker.png') });
+  await p.evaluate(() => { const i = document.querySelector('input[aria-label="Search documents"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ''); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await click('View');
+  const looked = await p.waitForFunction(() => { const i = document.querySelector('dialog[open] img'); return !!i && i.naturalWidth > 0; }, { timeout: 20000 }).then(() => true, () => false);
+  check(looked, 'View opens the document’s own page over the list');
+  await wait(300);
+  if (process.env.SPINE_CHECK_PDF_DIR) await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'preview.png') });
+  await (await p.$('dialog[open] input[type=checkbox]'))?.click();
+  await (await p.$('dialog[open] button[aria-label="Close preview"]'))?.click();
+  check(await waitFor('1 selected') && await p.$('dialog[open]') === null, 'and ticking it there picks it, with the list still open behind');
+  await click('Timeline');
+  await wait(1000);
   await makeLink();
   const direct = await newAddress();
   check(direct.includes('/share/'), 'a link is made and sent to the server sealed, and its address is copied from its row');
   const key = direct.split('#')[1] ?? '';
+  await sharePage('share-link');
   check(/^[A-Za-z0-9_-]{43}$/.test(key), 'its address carries the key after the #');
 
   const guestContext = await browser.createBrowserContext();
@@ -696,6 +877,22 @@ try {
   check(await guestWait('Impression', 20000), 'a shared document opens with its details');
   check(!asked.some(u => u.includes(key)), 'the key never went to the server');
   check(guestErrors.length === 0, `no errors on the recipient's page${guestErrors.length ? `: ${guestErrors[0]}` : ''}`);
+  // The same address with no key, as a tab a phone put away comes back (its storage gone, the key taken out of the bar on the way in), or as copied
+  // from the bar: it says the page does not keep the link and to open it again, not that the address is damaged.
+  {
+    const keylessContext = await browser.createBrowserContext();
+    const keyless = await keylessContext.newPage();
+    await keyless.goto(direct.split('#')[0], { waitUntil: 'load' });
+    let said = '';
+    for (let t = 0; t < 20000 && !said.includes('Link unavailable'); t += 250) { said = await keyless.evaluate(() => document.body.innerText); await wait(250); }
+    check(said.includes('Open the link again from the message you received it in.') && !said.includes('incomplete or damaged'), `the link without its key says to open it again, not that it is damaged (${said.replace(/\s+/g, ' ').slice(0, 120)})`);
+    // The link tapped again: iPhone's Safari brings back this same tab with the key in its address and no reload. The page opens the link with it.
+    await keyless.evaluate(k => { location.hash = k; }, key);
+    let reopened = false;
+    for (let t = 0; t < 30000 && !reopened; t += 250) { reopened = hasText(await keyless.evaluate(() => document.body.innerText), 'Chest X-ray: left lower lobe consolidation'); if (!reopened) await wait(250); }
+    check(reopened && !(await keyless.evaluate(() => location.hash)), 'the link tapped again in that same tab opens the records, and its key is taken out of the address');
+    await keylessContext.close();
+  }
 
   // The owner's device collects what the server noted: that it was opened, and where from.
   await click('Timeline');
@@ -733,6 +930,12 @@ try {
   await makeLink(['With the scans of the pages', 'They can ask questions about it']);
   const full = await newAddress();
   check(full.includes('/share/'), 'a link with scans and questions is made');
+  if (process.env.SPINE_CHECK_PDF_DIR) {
+    await click('Timeline'); await waitFor('Chest X-ray');
+    await p.evaluate(() => [...document.querySelectorAll('[role=group] button')].find(x => /^Investigations/.test(x.innerText.trim()))?.click());
+    await wait(600);
+    await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'kinds-timeline.png') });
+  }
   const fullContext = await browser.createBrowserContext();
   const g3 = await fullContext.newPage();
   const g3Errors = [];
@@ -746,6 +949,98 @@ try {
   const g3Wait = async (what, ms = 30000) => { for (let t = 0; t < ms; t += 250) { if (hasText(await g3Text(), what)) return true; await wait(250); } return false; };
   await g3.goto(full, { waitUntil: 'load' });
   check(await g3Wait('Chest X-ray: left lower lobe consolidation'), 'the recipient reads a link that includes scans');
+  {
+    // The list narrows to a type and, within investigations, to what they are (a doctor's feedback).
+    // A type's button by its name, whatever it says after it (how many, the arrow, what was chosen within it).
+    const pick = name => g3.evaluate(n => { const b = [...document.querySelectorAll('[role=group] button')].find(x => { const said = x.innerText.replace(/\s+/g, ' ').trim().replace(/\s*▾$/, ''); return said.replace(/\s+\d+$/, '') === n || said.startsWith(`${n}:`); }); b?.click(); return !!b; }, name);
+    const inList = name => g3.evaluate(n => { const o = [...document.querySelectorAll('[data-pick-list] [role=option] button')].find(x => x.innerText.trim().startsWith(n)); o?.click(); return !!o; }, name);
+    const titles = () => g3.evaluate(() => [...document.querySelectorAll('a[href*="d="]')].map(a => a.innerText.replace(/\s+/g, ' ')));
+    const shot = async name => { if (process.env.SPINE_CHECK_PDF_DIR) await g3.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) }); };
+    const all = (await titles()).length;
+    const closeList = async () => { await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] > button')].at(-1)?.click()); await wait(400); };
+    check(await pick('Investigations') && (await wait(300), await inList('All')) && (await wait(300), (await titles()).length < all), 'the recipient narrows the list to investigations, from the list their button opens');
+    await shot('kinds-share-wide');
+    // A type that divides opens what it divides into: on a wide screen a small list under the row, each line with a box, that stays while they are ticked.
+    const ticks = () => g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=true]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()));
+    const says = name => g3.evaluate(n => [...document.querySelectorAll('[role=group] button[aria-pressed=true]')].map(x => x.innerText.replace(/\s+/g, ' ').trim()).find(x => x.startsWith(n)) ?? '', name);
+    check(await inList('ECG') && (await wait(300), (await titles()).length === 1 && /electrocardiogram/i.test((await titles())[0])) && (await ticks()).join() === 'ECG' && /^Investigations: ECG/.test(await says('Investigations')), `and to the ECGs among them, ticked in the list its button opens, which stays open (${(await titles()).length}; ${await ticks()})`);
+    const second = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=false]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()).find(n => n !== 'All') ?? '');
+    await inList(second); await wait(300);
+    const two = (await titles()).length;
+    check(two > 1 && two < all && (await ticks()).length === 2 && /^Investigations: ECG \+1/.test(await says('Investigations')), `a second kind ticked is shown with the first, and the button says the first and how many more (${second}; ${two} documents; ${await says('Investigations')})`);
+    await g3.keyboard.press('Escape'); await wait(200);
+    // A type that does not divide is chosen beside it, and pressed again no longer.
+    const plain = await g3.evaluate(() => [...document.querySelectorAll('[role=group] button[aria-pressed=false]:not([aria-haspopup])')].map(x => x.innerText.replace(/\s+/g, ' ').trim().replace(/\s+\d+$/, '')).find(n => n && n !== 'All' && !/^\+\d+$/.test(n)) ?? '');
+    await pick(plain); await wait(300);
+    const both = (await titles()).length;
+    await pick(plain); await wait(300);
+    check(plain !== '' && both > two && (await titles()).length === two, `a type that does not divide is shown beside them, and pressed again no longer (${plain}: ${two}, ${both}, ${(await titles()).length})`);
+    await pick('Consultations'); await wait(300);
+    check(await g3.evaluate(() => /Cardiology/.test(document.querySelector('[data-pick-list]')?.innerText ?? '')), 'and consultations to a specialty, in the reader’s language');
+    {
+      // The lines under "All" add up to it: a consultation no specialty was read from has a line of its own.
+      const sums = await g3.evaluate(() => { const n = [...document.querySelectorAll('[data-pick-list] [role=option]')].map(o => Number(o.innerText.match(/(\d+)\s*$/)?.[1] ?? NaN)); return { all: n[0], rest: n.slice(1).reduce((a, b) => a + b, 0) }; });
+      check(sums.all > 0 && sums.all === sums.rest, `the specialties\u2019 numbers leave no consultation out (All ${sums.all}, the lines ${sums.rest})`);
+    }
+    await g3.keyboard.press('Escape'); await wait(200);
+    await g3.evaluate(() => document.querySelector('[role=group] button')?.click());
+    await wait(300);
+    check((await titles()).length === all, 'and back to everything');
+    await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);
+    await pick('Investigations'); await wait(400);
+    await inList('All'); await wait(300);
+    await closeList();
+    await g3.evaluate(() => document.querySelector('[role=group]')?.scrollIntoView({ block: 'center' })); await wait(400);
+    await shot('kinds-share-phone');
+    {
+      // On a phone the types keep to two lines and say how many more there are, and nothing stands under them: what a type divides into is a sheet that comes up over the page, so the documents stay on the first screen.
+      await g3.evaluate(() => document.querySelector('[role=group] button')?.click()); await wait(300);
+      await pick('Consultations'); await wait(400);
+      await inList('All'); await wait(300);
+      await closeList();
+      await g3.evaluate(() => scrollTo(0, 0));
+      const seen = await g3.evaluate(() => { const groups = [...document.querySelectorAll('[role=group]')].filter(g => g.querySelector('[data-choice]')); return { first: Math.round(document.querySelector('a[href*="d="]')?.getBoundingClientRect().top ?? 9999), rows: groups.length, more: [...(groups[0]?.querySelectorAll('button') ?? [])].filter(b => /^\+\d+$/.test(b.innerText.trim())).length, arrow: /▾/.test([...(groups[0]?.querySelectorAll('button[aria-pressed=true]') ?? [])][0]?.innerText ?? '') }; });
+      check(seen.first < 600 && seen.rows === 1 && seen.more === 1 && seen.arrow, `on a phone there is one row of types and the first document is on the screen (its top at ${seen.first})`);
+      await shot('kinds-share-phone-consultations');
+      const docsBefore = (await titles()).length;
+      await pick('Consultations'); await wait(400);
+      await shot('kinds-share-phone-specialties');
+      const sheet = () => g3.evaluate(() => { const l = document.querySelector('[data-pick-list]'); const r = l?.getBoundingClientRect(); return { sheet: !!r && r.width >= innerWidth && Math.round(r.bottom) >= innerHeight && r.top > 0, done: [...(l?.querySelectorAll(':scope > button') ?? [])].at(-1)?.innerText.trim() ?? '' }; });
+      const list = await sheet();
+      {
+        // Under the sheet the page does not move, and neither then nor after is anything wider than the screen (the page could be pulled sideways, the owner found).
+        const held = await g3.evaluate(() => ({ locked: getComputedStyle(document.documentElement).overflowY === 'hidden', over: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+        check(held.locked && held.over <= 0, `the page is held still under the sheet, and nothing is wider than the screen (${held.over})`);
+      }
+      const chose = await inList('Urology'); await wait(300);
+      const second = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=false]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()).find(n => n !== 'All') ?? '');
+      await inList(second); await wait(300);
+      await shot('kinds-share-phone-two');
+      const ticked = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=true]')].map(o => o.innerText.replace(/[✓\d]/g, '').trim()));
+      const will = (await sheet()).done;
+      const tinted = await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] [aria-selected=false] button')].filter(x => getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)').length);
+      check(tinted === 0, `no line that is not ticked is tinted (${tinted})`);
+      await g3.evaluate(() => [...document.querySelectorAll('[data-pick-list] > button')].at(-1)?.click()); await wait(400);
+      const docsAfter = (await titles()).length;
+      const says = await g3.evaluate(() => document.querySelector('[role=group] button[aria-pressed=true]')?.innerText.replace(/\s+/g, ' ').trim() ?? '');
+      check(list.sheet && /^Show \d+ documents?$/.test(list.done) && chose && ticked.length === 2 && ticked.includes('Urology') && docsAfter > 1 && docsAfter < docsBefore && will === `Show ${docsAfter} documents` && /^Consultations: \S+ \+1/.test(says), `the specialties are a sheet from the bottom that leaves the page in sight; two ticked narrow the documents, its button says how many it will show, and the type\u2019s button the first and how many more (${docsBefore} to ${docsAfter}; ${will}; ${says})`);
+      await shot('kinds-share-phone-chosen');
+      {
+        // The language stands at the end of the title's line, above the line that says how many documents: it went under them in some languages, the owner found.
+        await g3.evaluate(() => scrollTo(0, 0));
+        const head = await g3.evaluate(() => { const c = document.querySelector('[data-share-controls]')?.getBoundingClientRect(); const h = document.querySelector('h1')?.getBoundingClientRect(); const p = document.querySelector('h1')?.parentElement?.nextElementSibling?.getBoundingClientRect(); return c && h && p ? { beside: c.left >= h.right - 1 && c.top < h.bottom, above: c.bottom <= p.bottom, inside: c.right <= innerWidth } : null; });
+        check(!!head && head.beside && head.above && head.inside, `on a phone the language and the theme are at the end of the title\u2019s line (${JSON.stringify(head)})`);
+      }
+      {
+        const free = await g3.evaluate(() => { const wide = [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1).slice(0, 3).map(e => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 50)}`); return { locked: getComputedStyle(document.documentElement).overflowY === 'hidden', over: document.documentElement.scrollWidth - document.documentElement.clientWidth, wide }; });
+        check(!free.locked && free.over <= 0 && free.wide.length === 0, `with the sheet closed the page moves again, up and down only (${free.over}; ${free.wide.join(' ') || 'nothing past the edges'})`);
+      }
+    }
+    await g3.setViewport({ width: 1280, height: 900 });
+    await g3Wait('Chest X-ray: left lower lobe consolidation', 30000);
+    await g3.evaluate(() => document.querySelector('[role=group] button')?.click());
+  }
   await (await g3.evaluateHandle(() => [...document.querySelectorAll('button,a')].find(e => e.innerText.trim() === 'Trends')))?.asElement()?.click();
   check(await g3Wait('Hemoglobin') || await g3Wait('Cholesterol') || await g3Wait('Glucose'), 'the recipient sees values over time (trends) from the copy');
   await g3.goBack().catch(() => undefined);
@@ -843,6 +1138,61 @@ try {
     // the reply, or its refusal, comes over the streamed channel and the panel settles. A full answer needs a real model.
     check(REAL ? !/Could not answer just now/.test(everything) && /What is in this record\?/.test(everything) && everything.length > baseline + 120 : /A sample answer\.|Could not answer just now/.test(everything), REAL ? 'a real model answers the recipient\'s question over the streamed channel, with an answer of its own words' : 'the reply to the question comes back over the streamed channel');
   }
+  {
+    // On a phone: the same round button as the owner's, a panel as high as what can be seen, and the page behind held still and put back.
+    const shot = async name => { if (process.env.SPINE_CHECK_PDF_DIR) await g3.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, `${name}.png`) }); };
+    const press = label => g3.evaluate(l => document.querySelector(`button[aria-label="${l}"]`)?.click(), label);
+    await shot('share-chat-wide');
+    await press('Close');
+    await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    // On a phone a shared document is two views, as the owner's own page is, what was read first: a link's reader came for what the papers say, so it opens there, and the paper is the other tab.
+    // The page lays itself out again for the phone: it is waited for (a slower machine, as CI's, takes longer than a fixed pause), up to ten seconds.
+    let views = { tabs: [], details: false };
+    for (let t = 0; t < 10000; t += 250) {
+      await wait(250);
+      views = await g3.evaluate(() => {
+        const tabs = [...document.querySelectorAll('[role=tab]')].map(b => ({ name: b.innerText.trim(), on: b.getAttribute('aria-selected') === 'true' }));
+        return { tabs, details: document.body.innerText.includes('Impression') };
+      });
+      if (views.tabs.length > 0 && views.details) break;
+    }
+    check(views.tabs.map(x => x.name).join() === 'What was read,The paper' && views.tabs[0].on && views.details,
+      `on a phone a shared document opens on what was read, with the paper in the other tab (${JSON.stringify(views)})`);
+    await shot('share-phone-read');
+    await g3.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'The paper')?.click());
+    let scan = false;
+    for (let t = 0; t < 15000 && !scan; t += 250) {
+      await wait(250);
+      scan = await g3.evaluate(() => [...document.querySelectorAll('img')].some(i => i.getBoundingClientRect().width > 300 && i.naturalWidth > 0));
+    }
+    check(scan, 'on a phone a shared document\'s other tab is its paper, with the scan');
+    await shot('share-phone-paper');
+    await g3.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(b => b.innerText.trim() === 'What was read')?.click());
+    await g3Wait('Impression', 20000);
+    await wait(1000);
+    const button = await g3.evaluate(() => { const b = document.querySelector('button[aria-label="Ask about these documents"]'); const r = b?.getBoundingClientRect(); return r && { w: r.width, h: r.height, round: parseFloat(getComputedStyle(b).borderRadius) >= r.width / 2 }; });
+    check(!!button && Math.abs(button.w - button.h) < 2 && button.round, `on a phone the recipient's button is round (${JSON.stringify(button)})`);
+    await shot('share-chat-button');
+    await g3.evaluate(() => window.scrollTo(0, 300));
+    await wait(500);
+    const at = await g3.evaluate(() => window.scrollY);
+    await press('Ask about these documents');
+    await wait(1500);
+    const panel = await g3.evaluate(() => { const r = document.querySelector('aside[aria-label="Ask about these documents"]')?.getBoundingClientRect(); return { top: r?.top, high: r?.height, seen: window.visualViewport.height, held: document.body.style.position, focus: document.activeElement?.tagName }; });
+    check(panel.top === 0 && Math.abs(panel.high - panel.seen) < 2 && panel.held === 'fixed' && panel.focus === 'TEXTAREA', `its panel is as high as what can be seen, with the page behind held still (${JSON.stringify(panel)})`);
+    await shot('share-chat-phone');
+    // A keyboard makes what can be seen smaller: the panel follows.
+    await g3.setViewport({ width: 390, height: 480, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await wait(1200);
+    const small = await g3.evaluate(() => document.querySelector('aside[aria-label="Ask about these documents"]')?.getBoundingClientRect().height);
+    check(Math.abs(small - 480) < 2, `and follows a keyboard that takes part of the screen (${small})`);
+    await shot('share-chat-keyboard');
+    await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    await press('Close');
+    await wait(800);
+    const back = await g3.evaluate(() => ({ y: window.scrollY, held: document.body.style.position }));
+    check(back.held === '' && Math.abs(back.y - at) < 3, `closing it puts the page back where it was (${at}, ${back.y})`);
+  }
   check(g3Errors.length === 0, `no errors on the recipient's page with scans and questions${g3Errors.length ? `: ${g3Errors[0]}` : ''}`);
   await fullContext.close();
   await click('Timeline');
@@ -899,7 +1249,35 @@ try {
     for (const href of waiting) {
       if (!(await noticeLinks()).includes(href)) { await click('Upload'); await wait(2000); } // the notices are on the upload page
       await (await p.evaluateHandle(h => [...document.querySelectorAll('a')].find(e => e.getAttribute('href') === h), href)).asElement().click();
-      if (await waitFor('Grouping is right', 20000)) { await click('Grouping is right'); await wait(1500); }
+      const asked = await waitFor('Grouping is right', 20000);
+      if (asked && href === waiting[0]) {
+        // It was in a menu that opened past the card's left edge on a phone, where it could not be read or pressed.
+        const was = p.viewport();
+        await p.setViewport({ width: 390, height: 844 }); await wait(600);
+        const hide = await p.evaluate(() => {
+          const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === 'Hide document');
+          if (!b) return 'not there';
+          b.scrollIntoView({ block: 'center' });
+          const r = b.getBoundingClientRect();
+          return [[r.left + 3, r.top + r.height / 2], [r.right - 3, r.top + r.height / 2]].every(([x, y]) => b.contains(document.elementFromPoint(x, y))) ? 'whole' : 'covered or cut off';
+        });
+        check(hide === 'whole', `on a phone a document of an upload can be hidden with a button that is all on the screen (${hide})`);
+        if (process.env.SPINE_CHECK_PDF_DIR) await p.screenshot({ path: path.join(process.env.SPINE_CHECK_PDF_DIR, 'grouping-phone.png') });
+        // Turned, the page is shown turned: its picture stayed as it was until the app was loaded again.
+        await p.evaluate(() => document.querySelector('[aria-label^="Open page"]')?.click());
+        const size = async () => p.evaluate(() => { const i = document.querySelector('dialog img'); return i?.naturalWidth ? `${i.naturalWidth}x${i.naturalHeight}` : ''; });
+        const settled = async not => { for (let t = 0; t < 15000; t += 250) { const now = await size(); if (now && now !== not) return now; await wait(250); } return size(); };
+        const upright = await settled('');
+        const turn = label => p.evaluate(l => [...document.querySelectorAll('dialog button')].find(b => b.innerText.includes(l))?.click(), label);
+        await turn('Turn right');
+        const sideways = await settled(upright);
+        check(upright !== '' && sideways === upright.split('x').reverse().join('x'), `a page turned on the grouping page is shown turned (${upright}, then ${sideways})`);
+        await turn('Turn left');
+        check(await settled(sideways) === upright, 'and turned back');
+        await p.keyboard.press('Escape'); await wait(400);
+        await p.setViewport(was); await wait(400);
+      }
+      if (asked) { await click('Grouping is right'); await wait(1500); }
       await click('Timeline'); await wait(1500);
     }
     // The reading is done when the line saying so has come and gone, and the page has left the grouping screen.
@@ -1282,6 +1660,33 @@ try {
       check(told.includes('The other device did not allow this one.'), `a refused device is told it was refused (${told.replace(/\s+/g, ' ').slice(0, 120)})`);
       await rctx.close();
     }
+    // The password asked again is the browser's own dialog (the review of 2026-12-06 moved it there), held to what that promises in a real browser: the new device
+    // signed in with no password typed, so adding a device from it asks; the focus starts in the dialog and Tab never reaches the page behind it (Chrome passes through
+    // its own toolbar between the last field and the first, where nothing on the page has the focus), and Escape closes it with nothing done. The focus is not sent back
+    // to the button: the button was turned off while it asked the server, which let the focus go, so there is nothing for it to go back to.
+    {
+      // Keys are pressed in the tab in front: the other device's tab has been in front since it approved.
+      await e.bringToFront();
+      await e.evaluate(() => { history.pushState(null, '', '/account'); dispatchEvent(new PopStateEvent('popstate')); });
+      check(await eWait('Add a device', 15000), 'the new device has the account page');
+      await clickIn(e, 'Show a code');
+      let asked = false;
+      for (let t = 0; t < 10000 && !asked; t += 250) { asked = await e.evaluate(() => !!document.querySelector('dialog[open] input[type=password]')); if (!asked) await wait(250); }
+      check(asked, 'a sensitive action on a device signed in without a password asks for it, in a dialog');
+      if (asked) {
+        const inside = () => e.evaluate(() => { const at = document.activeElement; return !at || at === document.body || !!at.closest('dialog[open]'); });
+        const startsIn = await e.evaluate(() => !!document.activeElement?.closest('dialog[open]'));
+        const focusStays = [];
+        for (let n = 0; n < 6; n++) { await e.keyboard.press('Tab'); focusStays.push(await inside()); }
+        check(startsIn && focusStays.every(Boolean), `the focus starts in the dialog and Tab never reaches the page behind it (${startsIn}; ${focusStays.join()})`);
+        await e.keyboard.press('Escape');
+        let closed = false;
+        for (let t = 0; t < 5000 && !closed; t += 250) { closed = await e.evaluate(() => !document.querySelector('dialog[open]')); if (!closed) await wait(250); }
+        await wait(500);
+        check(closed && !hasText(await eText(), 'Waiting for the other device'), 'Escape closes it, and nothing it was asked for is done');
+      }
+      await p.bringToFront();
+    }
     // What the server holds is sealed: it never saw the code or the key it makes.
     check(sentOut.some(line => line.includes('/api/enrol/')) && !sentOut.some(line => line.includes(code.replace(/-/g, '')) || line.includes(code)), 'the code is not in anything the devices sent to the server');
     check(eErrors.length === 0, `no errors on the new device${eErrors.length ? `: ${eErrors[0]}` : ''}`);
@@ -1422,43 +1827,55 @@ try {
     let changed = false;
     for (let t = 0; t < 15000 && !changed; t += 250) { const now = await addressOf(); changed = !!now && now !== firstAddress; if (!changed) await wait(250); }
     check(changed, 'a lost card is replaced with a new code, and the address is a different one');
-    // Printed two ways: at home (a page with the steps, a 5 cm line and the card to cut out and fold) and for a print shop (one side a page).
-    await p.emulateMediaType('print');
-    const home = await p.evaluate(() => {
-      document.body.classList.add('printing-card', 'printing-home');
-      const box = e => { const r = e.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left) }; };
-      const faces = [...document.querySelectorAll('.print-card .card-face')].map(f => ({ ...box(f), turned: getComputedStyle(f).transform.startsWith('matrix(-1'), edgeTop: getComputedStyle(f).borderTopStyle, edgeBottom: getComputedStyle(f).borderBottomStyle }));
-      const ruler = box(document.querySelector('.print-card .card-ruler-line'));
-      const steps = [...document.querySelectorAll('.print-card .card-sheet li')].map(li => li.textContent);
+    // Made two ways, as PDFs the page writes itself, so every browser gives the same: one page to print at home, and each side at its size for a print shop.
+    const card = await p.evaluate(() => {
+      const faces = [...document.querySelectorAll('.print-card .card-face')];
+      const size = faces.map(f => { const r = f.getBoundingClientRect(); return [r.width / 96 * 25.4, r.height / 96 * 25.4]; });
       const rows = [...document.querySelectorAll('.print-card .card-row')].map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent, getComputedStyle(r.querySelector('dd')).color]);
-      // Every line ends inside its side: the lowest text is above the side's bottom edge (the back is turned, so its box is checked as drawn).
-      const fits = [...document.querySelectorAll('.print-card .card-face')].every(f => { const r = f.getBoundingClientRect(); return [...f.querySelectorAll('p, dt, dd, svg')].every(e => { const b = e.getBoundingClientRect(); return b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }); });
-      const printed = document.querySelector('.print-card')?.innerText ?? '';
-      const named = document.querySelector('.print-card .card-front .card-full')?.textContent ?? '';
-      return { faces, ruler, steps, rows, fits, printed, named };
+      // Every line ends inside its side.
+      const fits = faces.every(f => { const r = f.getBoundingClientRect(); return [...f.querySelectorAll('p, dt, dd, svg')].every(e => { const b = e.getBoundingClientRect(); return b.top >= r.top - 1 && b.bottom <= r.bottom + 1; }); });
+      const marks = [...document.querySelectorAll('.print-card .card-face .card-mark')].map(m => getComputedStyle(m).color);
+      return { size, rows, fits, marks, printed: faces.map(f => f.textContent).join(' '), named: document.querySelector('.print-card .card-front .card-full')?.textContent ?? '' };
     });
-    // A picture of the card as printed at home, for a person to look at (SPINE_CHECK_CARD_SHOT=<file.png>).
-    if (process.env.SPINE_CHECK_CARD_SHOT) await (await p.$('.print-card .card-strip'))?.screenshot({ path: process.env.SPINE_CHECK_CARD_SHOT });
-    await p.evaluate(() => document.body.classList.remove('printing-card', 'printing-home'));
-    // For a print shop: each face alone on a page of exactly a bank card's size, as the PDF a browser saves.
-    await p.evaluate(() => document.body.classList.add('printing-card', 'printing-shop'));
-    const shopPdf = Buffer.from(await p.pdf({ preferCSSPageSize: true })).toString('latin1');
-    const marks = await p.evaluate(() => [...document.querySelectorAll('.print-card .card-face .card-mark')].map(m => getComputedStyle(m).color));
-    await p.evaluate(() => document.body.classList.remove('printing-card', 'printing-shop'));
-    await p.emulateMediaType('screen');
-    const boxes = [...shopPdf.matchAll(/\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]/g)].map(m => [Math.round(Number(m[1]) / 72 * 25.4 * 10) / 10, Math.round(Number(m[2]) / 72 * 25.4 * 10) / 10]);
-    const [ff, fb] = home.faces;
-    check(home.faces.length === 2 && home.faces.every(x => Math.abs(x.w - 324) <= 3 && Math.abs(x.h - 204) <= 3), `each side is the size of a bank card, landscape (${JSON.stringify(home.faces.map(x => [x.w, x.h]))} px)`);
-    check(home.fits, 'and what is written fits on it');
-    check(Math.abs(fb.top - ff.bottom) <= 1 && fb.left === ff.left && fb.turned && !ff.turned, 'at home: the back is joined under the front along the long edge, and upside down so it reads once folded');
-    check(fb.edgeBottom === 'dotted' && fb.edgeTop === 'dashed' && ff.edgeBottom === 'none', 'the line between the faces is the dotted one to fold along, and the outer edge the dashed one to cut');
-    check(home.steps.length === 5 && /100%/.test(home.steps[0]) && /dashed/.test(home.steps[1]) && /dotted/.test(home.steps[2]) && /with your ID/.test(home.steps[4]), 'the page says to print at actual size, cut, fold and glue, and where to keep the card');
-    check(Math.abs(home.ruler.w - 189) <= 2, `and has a line 5 cm long to check the size (${home.ruler.w} px)`);
-    check(home.rows.some(([l, v, c]) => l === 'Allergies' && /Penicillin|1234567890123|\w/.test(v) && c === 'rgb(185, 28, 28)') || !home.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
-    check(home.printed.includes('Jane Example') && home.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
-    check(boxes.length === 2 && boxes.every(([w, h]) => Math.abs(w - 85.6) <= 0.3 && Math.abs(h - 54) <= 0.3), `for a print shop: two pages, front and back, each exactly the size of a bank card (${JSON.stringify(boxes)} mm)`);
-    check(marks.length === 1 && marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on the front, in its own colour on paper (${JSON.stringify(marks)})`);
-    check(home.named === 'Full card', 'the code on the front is named "Full card" (T-52)');
+    await p.evaluate(() => {
+      const real = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = blob => { if (blob.type === 'application/pdf') { const r = new FileReader(); r.onload = () => { window.__pdf = r.result.split(',')[1]; }; r.readAsDataURL(blob); } return real(blob); };
+      // What is drawn of a side, to read its code back.
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (...args) { (window.__sides ??= []).push(this.toDataURL()); return toBlob.apply(this, args); };
+    });
+    const pdfOf = async label => {
+      await p.evaluate(() => { window.__pdf = null; window.__sides = []; });
+      await click(label);
+      for (let t = 0; t < 20000; t += 250) { const got = await p.evaluate(() => window.__pdf); if (got) { const bytes = Buffer.from(got, 'base64'); if (process.env.SPINE_CHECK_PDF_DIR) fs.writeFileSync(path.join(process.env.SPINE_CHECK_PDF_DIR, `${label.replace(/\W+/g, '-')}.pdf`), bytes); return (await PDFDocument.load(bytes)).getPages().map(x => [x.getWidth() / 72 * 25.4, x.getHeight() / 72 * 25.4]); } await wait(250); }
+      return [];
+    };
+    const homePages = await pdfOf('PDF to print at home');
+    const shopPages = await pdfOf('PDF for a print shop');
+    const drawn = await p.evaluate(() => window.__sides[0]);
+    const blank = await browser.newPage();
+    await blank.evaluate(JSQR);
+    const onCard = await blank.evaluate(async src => {
+      const img = new Image(); img.src = src; await img.decode();
+      const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = Math.round(1200 * img.height / img.width);
+      const c = canvas.getContext('2d'); c.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return window.jsQR(c.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)?.data ?? '';
+    }, drawn);
+    await blank.close();
+    // The picture for the lock screen, with the code on it, under the page's own security policy.
+    await p.evaluate(() => { const real = URL.createObjectURL.bind(URL); URL.createObjectURL = blob => { if (blob.type === 'image/png') window.__picture = blob.size; return real(blob); }; });
+    await click('Save the picture');
+    check(await p.waitForFunction(() => window.__picture > 1000, { timeout: 10000 }).then(() => true, () => false), 'the lock-screen picture is made, with the code on it');
+    const isCard = ([w, h]) => Math.abs(w - 85.6) <= 0.3 && Math.abs(h - 54) <= 0.3;
+    check(card.size.length === 2 && card.size.every(isCard), `each side is the size of a bank card, landscape (${JSON.stringify(card.size)} mm)`);
+    check(card.fits, 'and what is written fits on it');
+    check(card.rows.some(([l, v, c]) => l === 'Allergies' && /\w/.test(v) && c === 'rgb(185, 28, 28)') || !card.rows.some(([l]) => l === 'Allergies'), 'the front gives each value a label of its own, and allergies stand out in red');
+    check(card.printed.includes('Jane Example') && card.printed.includes('1234567890123'), 'and the card carries the name and the number that was ticked');
+    check(homePages.length === 1 && Math.abs(homePages[0][0] - 210) <= 0.3 && Math.abs(homePages[0][1] - 297) <= 0.3, `to print at home: one A4 page (${JSON.stringify(homePages)} mm)`);
+    check(shopPages.length === 2 && shopPages.every(isCard), `for a print shop: two pages, front and back, each exactly the size of a bank card (${JSON.stringify(shopPages)} mm)`);
+    check(/\/share\/.+#.+/.test(onCard) && onCard.endsWith(await addressOf()), 'the code drawn on the card reads back as the card’s address');
+    check(card.marks.length === 1 && card.marks.every(c => c === 'rgb(31, 74, 61)'), `the mark is on the front, in its own colour on paper (${JSON.stringify(card.marks)})`);
+    check(card.named === 'Full card', 'the code on the front is named "Full card" (T-52)');
     await click('Turn the card off');
     check(await waitFor('Turn the card on'), 'the card can be turned off');
     await click('Timeline');

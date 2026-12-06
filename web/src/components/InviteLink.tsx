@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n';
 import { canShare, copyLink, shareLink } from '../share-link';
+import { action } from './buttons';
 
 /**
  * The link a person sends to invite someone: a Copy button and, on a phone, Share, and the address itself only on request. A long address printed as small wrapped text is
@@ -18,7 +19,7 @@ export default function InviteLink({ url }: { url: string }) {
   const copy = async () => {
     if (await copyLink(url)) setCopied(true); else setShown(true);
   };
-  const button = 'rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50';
+  const button = action({ kind: 'outlined' });
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">

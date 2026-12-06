@@ -1,4 +1,7 @@
-import type { ParseResponse } from '../types.js';
+import type { ParseResponse, UnstructuredElement } from '../types.js';
+
+/** A page's text as read: its elements' text, one to a line. What a page's `raw_text` is, whichever parser read it. */
+export const rawTextOf = (elements: readonly UnstructuredElement[]): string => elements.map(e => e.text).join('\n');
 
 /** A rasterized page: the image the parser reads, and the one the UI shows. */
 export interface ParserPage {

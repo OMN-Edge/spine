@@ -1,3 +1,4 @@
+import { cardOf } from 'spine-core/similarity/card.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { seedDocument, seedPage, seedSourceFile, seedShareLink, OWNER_ID } from './helpers/seed.js';
@@ -31,6 +32,31 @@ describe('GET /api/documents', () => {
     const res = await app.inject({ method: 'GET', url: '/api/documents?doc_type=vaccination', headers: { cookie } });
     const docs = res.json() as any[];
     expect(docs.every((d: any) => d.doc_type === 'vaccination')).toBe(true);
+  });
+
+  it('says what an investigation was done with and who wrote a consultation, so a list can be narrowed to them', async () => {
+    const store = getStore();
+    const scan = await seedDocument({ docType: 'imaging' });
+    const field = { documentId: scan.id, label: 'modality', groupNo: null, sourceSnippet: null, bbox: null, confidence: 1 };
+    await store.fields.create(OWNER_ID, { ...field, id: uuidv4(), pageId: scan.pageId!, value: 'RMN' });
+    const visit = await seedDocument({ docType: 'consultation_note' });
+    const link = async (name: string, specialty: string | null, role: 'author' | 'referrer') => store.doctors.link(OWNER_ID, visit.id, (await store.doctors.upsert(OWNER_ID, { name, specialty, clinic: null, licenseCode: null }, '2026-01-15T00:00:00Z'))!, role);
+    await link('Ionescu Maria', 'medicină de familie', 'referrer');
+    await link('Sava Dan', 'neurologie', 'author');
+    const listed = async (id: string) => ((await app.inject({ method: 'GET', url: '/api/documents?limit=200', headers: { cookie } })).json() as any[]).find(d => d.id === id);
+    expect(await listed(scan.id)).toMatchObject({ modality: 'RMN', specialty: null });
+    expect(await listed(visit.id)).toMatchObject({ modality: null, specialty: 'neurologie' });
+    // What the consultation is filed under is its own field, apart from its doctor's stamp, which stays as printed; an investigation has none.
+    expect(await listed(visit.id)).toMatchObject({ filed_under: null });
+    await store.fields.create(OWNER_ID, { ...field, documentId: visit.id, label: 'specialty', id: uuidv4(), pageId: visit.pageId!, value: 'Neurology' });
+    await store.fields.create(OWNER_ID, { ...field, label: 'specialty', id: uuidv4(), pageId: scan.pageId!, value: 'Radiology' });
+    expect(await listed(visit.id)).toMatchObject({ filed_under: 'Neurology', specialty: 'neurologie' });
+    expect(await listed(scan.id)).toMatchObject({ filed_under: null });
+    // What it is filed under is not what it is about: it stays off the card documents are compared by (with it, a real model linked two visits to one specialty as one story).
+    await store.fields.create(OWNER_ID, { ...field, documentId: visit.id, label: 'diagnosis', id: uuidv4(), pageId: visit.pageId!, value: 'migrenă fără aură' });
+    const card = await cardOf(store, OWNER_ID, (await store.documents.findFor(OWNER_ID, visit.id))!);
+    expect(card).toContain('diagnosis: migrenă fără aură');
+    expect(card).not.toContain('Neurology');
   });
 
   it('filters by reviewed=false', async () => {
@@ -139,6 +165,20 @@ describe('POST /api/documents/:id/boundary — split', () => {
       payload: { action: 'split', at_page: 99 },
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('refuses a body that is not one, a page that is not a whole number and a join with no document, and changes nothing', async () => {
+    const store = getStore();
+    const sfId = await seedSourceFile({ status: 'done' });
+    for (let p = 1; p <= 4; p++) await seedPage(sfId, { pageNumber: p });
+    const dId = uuidv4();
+    await store.documents.create(OWNER_ID, { id: dId, sourceFileId: sfId, pageStart: 1, pageEnd: 4 });
+    const boundary = (payload?: object) => app.inject({ method: 'POST', url: `/api/documents/${dId}/boundary`, headers: { cookie }, ...(payload ? { payload } : {}) });
+    expect((await boundary()).statusCode).toBe(400);
+    expect((await boundary({ action: 'split', at_page: 2.5 })).statusCode).toBe(400);
+    expect((await boundary({ action: 'split', at_page: '3' })).statusCode).toBe(400);
+    for (const other of [undefined, 7, '', 'x'.repeat(65)]) expect((await boundary({ action: 'merge', with_document_id: other })).statusCode, String(other)).toBe(400);
+    expect((await store.documents.findFor(OWNER_ID, dId))?.page_end).toBe(4);
   });
 });
 

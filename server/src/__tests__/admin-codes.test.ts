@@ -5,7 +5,10 @@ import path from 'path';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
-import { readNewCode } from '../routes/admin-codes.js';
+import { readNewCode as readCode } from 'billing-service/domain/codes.js';
+import { DISCOUNTABLE } from '../plans/products.js';
+
+const readNewCode = (body: unknown, now: Date) => readCode(body, DISCOUNTABLE, now);
 
 /** The operator's discount codes: what a new one may be, and that they are made, listed with Spine's names for what they are for, and turned off, by an administrator only. */
 const NOW = new Date('2026-11-23T10:00:00Z');
@@ -18,7 +21,7 @@ describe('a new code', () => {
     expect(readNewCode({ ...good, max_redemptions: null, expires_on: null, products: [] }, NOW)).toMatchObject({ ok: true, code: { maxRedemptions: null, expiresAt: null, products: [] } });
     for (const [bad, why] of [
       [{ code: 'a b' }, 'letters'], [{ code: 'x' }, 'letters'], [{ percent_off: 0 }, 'percentage'], [{ percent_off: 101 }, 'percentage'], [{ percent_off: 12.345 }, 'percentage'],
-      [{ duration: 'weekly' }, 'how long'], [{ duration: 'repeating', months: 0 }, 'months'], [{ duration: 'repeating' }, 'months'], [{ products: ['gold'] }, 'Essential'],
+      [{ duration: 'weekly' }, 'how long'], [{ duration: 'repeating', months: 0 }, 'months'], [{ duration: 'repeating' }, 'months'], [{ products: ['gold'] }, 'a code is for essential, premium, family, page_topup'],
       [{ max_redemptions: 0 }, 'uses'], [{ max_redemptions: 2.5 }, 'uses'], [{ expires_on: '31/03/2027' }, 'date'], [{ expires_on: '2026-11-01' }, 'passed'],
     ] as const) {
       const read = readNewCode({ ...good, ...bad }, NOW);
@@ -102,6 +105,29 @@ describe('the codes page', () => {
     expect((await make(admin, { code: 'SPRING30', percent_off: 10, duration: 'once' })).json()).toMatchObject({ code: 'code_exists' });
     expect((await make(admin, { code: 'TOPUP', percent_off: 10, duration: 'once', products: ['page_topup'] })).statusCode).toBe(400); // not on sale here
     expect((await make(admin, { code: 'BAD', percent_off: 200, duration: 'once' })).statusCode).toBe(400);
+  });
+
+  it('ends a code that is free for as long as a plan runs for the people using it, once it is off; no other, since its people have paid; an administrator’s alone', async () => {
+    const order: string[] = [];
+    stripe();
+    const answers = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { method?: string; body?: string }) => {
+      const u = String(url);
+      if (u.includes('/v1/subscriptions/') && init?.method === 'DELETE') { order.push(u.split('/').pop()!); return new Response('{}'); }
+      if (u.includes('/v1/subscriptions')) return new Response(JSON.stringify({ data: [{ id: 'sub_family', discounts: [{ promotion_code: 'promo_free' }] }, { id: 'sub_paying', discounts: [] }], has_more: false }));
+      if (u.endsWith('/v1/promotion_codes/promo_free')) order.push('off');
+      return answers(url, init as RequestInit);
+    }));
+    const free = { id: 'promo_free', code: 'FAMILIE', active: true, times_redeemed: 1, max_redemptions: null, restrictions: {}, promotion: { type: 'coupon', coupon: { id: 'co_f', percent_off: 100, duration: 'forever', valid: true } } };
+    held.push(free);
+    const end = async (id: string, who = ADMIN) => app.inject({ method: 'POST', url: `/api/admin/codes/${id}/end`, headers: { cookie: await as(who) } });
+    expect((await end('promo_free', 'reader-codes@spine.test')).statusCode).toBe(403);
+    expect((await end(String(held[0]!.id))).statusCode).toBe(409);
+    expect((await end('promo_none')).statusCode).toBe(404);
+    expect(order).toEqual([]);
+    expect((await end('promo_free')).json()).toEqual({ ended: 1 });
+    expect(order).toEqual(['off', 'sub_family']);
+    held.splice(held.indexOf(free), 1);
   });
 
   it('turns a code off, never deleting it, after which a code of the same words may be made again', async () => {

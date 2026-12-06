@@ -1,8 +1,11 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { ConfigError } from 'spine-core/config.js';
-import { readBillingConfig } from '../billing/config.js';
-import { billingProvider, type BillingProvider, type Enabled } from '../billing/provider.js';
+import type { BillingProvider } from 'billing-service/plugins/payments/provider.js';
+import type { PaymentSettings } from 'billing-service/settings.js';
+import { paymentConfig as readBillingConfig, providerFor as billingProvider } from './helpers/billing-context.js';
+
+type Enabled = PaymentSettings;
 
 /**
  * What every payment provider's adapter must do, whoever it is: refuse a delivery that is not signed or not a message, say what a subscription

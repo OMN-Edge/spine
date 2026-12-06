@@ -8,10 +8,10 @@ import '@fontsource-variable/inter';
 import '@fontsource/literata/400.css';
 import '@fontsource/literata/500.css';
 import './index.css';
-import { lockPageZoomInInstalledApp } from './page-zoom';
+import { lockPageZoomOnTouch } from './page-zoom';
 import { forgetOldCarried } from './demo-carry';
 
-lockPageZoomInInstalledApp();
+lockPageZoomOnTouch();
 // Files a visitor kept from the demo are held a day at most, whether or not they ever sign in (demo-carry.ts).
 void forgetOldCarried();
 

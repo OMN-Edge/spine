@@ -21,7 +21,7 @@ export interface Row { name: string; value: string; unit: string; ref: string; f
 export type Body =
   | { kind: 'letter'; title: string; fields: Array<[string, string]>; sections: Array<{ heading: string; text: string }> }
   | { kind: 'lab'; title: string; fields: Array<[string, string]>; groups: Array<{ heading: string; rows: Row[] }>; note?: string }
-  | { kind: 'imaging'; title: string; fields: Array<[string, string]>; sections: Array<{ heading: string; text: string }>; modality: 'xray' | 'echo' }
+  | { kind: 'imaging'; title: string; fields: Array<[string, string]>; sections: Array<{ heading: string; text: string }>; modality: 'xray' | 'echo' | 'mri' | 'endoscopy' }
   | { kind: 'ecg'; title: string; fields: Array<[string, string]>; sections: Array<{ heading: string; text: string }> }
   | { kind: 'rx'; title: string; fields: Array<[string, string]>; items: Array<{ drug: string; dose: string; how: string }>; note?: string }
   | { kind: 'discharge'; title: string; fields: Array<[string, string]>; pages: Array<Array<{ heading: string; text: string }>> }
@@ -173,7 +173,7 @@ function ecgPanel(doc: Doc, x: number, y: number, w: number, h: number, seed: st
   doc.stroke().restore();
 }
 
-function radiograph(doc: Doc, x: number, y: number, w: number, h: number, modality: 'xray' | 'echo', seed: string) {
+function radiograph(doc: Doc, x: number, y: number, w: number, h: number, modality: 'xray' | 'echo' | 'mri' | 'endoscopy', seed: string) {
   const r = rng(seed);
   doc.save().rect(x, y, w, h).fill('#0b0d10');
   if (modality === 'xray') {
@@ -186,6 +186,17 @@ function radiograph(doc: Doc, x: number, y: number, w: number, h: number, modali
     for (let i = 0; i < 8; i++) { const yy = y + h * (0.16 + i * 0.085); doc.lineWidth(1.4).strokeOpacity(0.35).strokeColor('#d6dae0').moveTo(x + w * 0.5, yy).bezierCurveTo(x + w * 0.34, yy - 10, x + w * 0.2, yy + 6, x + w * 0.1, yy + 20).stroke().moveTo(x + w * 0.5, yy).bezierCurveTo(x + w * 0.66, yy - 10, x + w * 0.8, yy + 6, x + w * 0.9, yy + 20).stroke(); }
     doc.strokeOpacity(1);
     doc.font('B').fontSize(14).fillColor('#e5e7eb').text('R', x + 12, y + 10);
+  } else if (modality === 'mri') {
+    // a spine from the side: five vertebrae and the discs between them, the cord behind
+    for (let i = 0; i < 5; i++) { const yy = y + 10 + i * (h - 20) / 5; const xx = x + w * (0.36 + 0.05 * Math.sin(i * 0.8)); doc.roundedRect(xx, yy, w * 0.22, (h - 20) / 5 - 8, 3).fill('#8b929d'); doc.ellipse(xx + w * 0.11, yy + (h - 20) / 5 - 3, w * 0.1, 2.6).fill(i === 3 ? '#3f454e' : '#c7ccd4'); }
+    doc.lineWidth(5).strokeColor('#4b5563').moveTo(x + w * 0.68, y + 6).bezierCurveTo(x + w * 0.76, y + h * 0.4, x + w * 0.74, y + h * 0.7, x + w * 0.64, y + h - 6).stroke();
+    doc.font('R').fontSize(7).fillColor('#9ca3af').text('T2  SAG', x + 8, y + h - 14);
+  } else if (modality === 'endoscopy') {
+    // the round picture of an endoscope: folds around a dark opening
+    const g = doc.radialGradient(x + w / 2, y + h / 2, 4, x + w / 2, y + h / 2, h * 0.46).stop(0, '#3b0d0d').stop(0.35, '#b4534b').stop(1, '#e8a79b');
+    doc.circle(x + w / 2, y + h / 2, h * 0.46).fill(g);
+    for (let i = 0; i < 4; i++) doc.lineWidth(1.2).strokeOpacity(0.35).strokeColor('#7f1d1d').circle(x + w / 2, y + h / 2, h * (0.16 + i * 0.07)).stroke();
+    doc.strokeOpacity(1);
   } else {
     // an ultrasound sector: a fan of speckle
     doc.save().path(`M ${x + w / 2} ${y + 6} L ${x + w * 0.1} ${y + h - 6} A ${w * 0.55} ${h * 0.95} 0 0 0 ${x + w * 0.9} ${y + h - 6} Z`).clip();

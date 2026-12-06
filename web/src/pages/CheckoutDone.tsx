@@ -13,6 +13,7 @@ import { useI18n } from '../i18n';
 import { useOperator } from '../operator';
 import { importLeft } from '../reading-estimate';
 import { wherePersonWas } from '../safe-path';
+import { action } from '../components/buttons';
 
 /**
  * Where the payment provider sends the person back after paying, and the first thing they read: that the payment arrived, what was paid, where the invoice is and when the plan
@@ -125,7 +126,7 @@ export function DoneView({ bought, billing, invoice, late, locked, contact }: {
         <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:pt-4"><ReceiptSpine facts={facts} /></div>
         <div className="lg:row-start-2 lg:self-start">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-            <Link to="/" className="rounded bg-brand-600 px-5 py-2.5 font-medium text-white hover:bg-brand-700">{t('Open your records')}</Link>
+            <Link to="/" className={action({ size: 'lg' })}>{t('Open your records')}</Link>
             {here && <Link to="/account" className="text-sm text-brand-600 hover:underline">{t('See your plan')}</Link>}
           </div>
           {locked && <p className="mt-4 max-w-md text-sm text-gray-500">{t('Your password is asked next, or a passkey that opens your records: they open only with one of them, on this device.')}</p>}

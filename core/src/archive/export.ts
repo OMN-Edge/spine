@@ -4,10 +4,12 @@ import { sha256, sha256Hex } from '../digest.js';
 import path from 'path';
 import { getStore } from '../store/index.js';
 import type { Store } from '../store/index.js';
-import { EXPORT_FORMAT, EXPORT_VERSION, MANIFEST_NAME, type Manifest, type ManifestDocument, type ManifestFile, type ManifestPage } from './manifest.js';
+import { EDITABLE_COLUMNS, EXPORT_FORMAT, EXPORT_VERSION, MANIFEST_NAME, type Manifest, type ManifestDocument, type ManifestFile, type ManifestPage } from './manifest.js';
 import { extractPdfPages } from './pdf-pages.js';
 import { exportDirectory } from './directory.js';
 import type { Document, SourceFile } from '../types.js';
+import { oneOf } from '../one-of.js';
+import { documentsOfUpload } from '../ingestion/upload-documents.js';
 
 /**
  * Export: a zip holding the files and a manifest of what was read from them (see `manifest.ts`). Two sizes of the
@@ -26,8 +28,7 @@ export interface ExportZip {
 
 export type DocumentExport = ExportZip | 'not_found' | 'no_pages' | 'cannot_trim';
 
-const MANY = 1_000_000;
-const EDITABLE = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'language'] as const;
+const isEditable = oneOf(EDITABLE_COLUMNS);
 
 const slug = (text: string): string =>
   text.normalize('NFKD').replace(/[^\x20-\x7e]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
@@ -99,7 +100,7 @@ async function documentEntry(
       ref_low: m.ref_low, ref_high: m.ref_high, flag: m.flag, taken_on: m.taken_on, page: pageOf(m.page_id),
       source_snippet: m.source_snippet, bbox: box(m), confidence: m.confidence, owner_edited: editedMeasurements.has(m.id),
     })),
-    owner_edited: editedColumns.filter((c): c is ManifestDocument['owner_edited'][number] => (EDITABLE as readonly string[]).includes(c)),
+    owner_edited: editedColumns.filter(isEditable),
     removed_fields: [...removedFields],
     removed_measurements: [...removedMeasurements],
   };
@@ -129,17 +130,24 @@ function zipOf(manifest: Manifest, files: Array<{ path: string; from: string | B
   return zip.finish();
 }
 
-/** One document as its own small export. */
-export async function exportDocument(userId: string, documentId: string): Promise<DocumentExport> {
+/** A document with its upload and the pages the owner has not set aside, in the order they read: what both exports of one document start from. */
+async function documentPages(userId: string, documentId: string) {
   const store = getStore();
   const doc = await store.documents.findFor(userId, documentId);
   if (!doc) return 'not_found';
   const upload = await store.sourceFiles.findFor(userId, doc.source_file_id);
   if (!upload) return 'not_found';
-
-  // The pages the owner has not set aside, in the order they read.
   const pages = (await store.pages.listForDocument(userId, documentId)).sort((a, b) => a.page_number - b.page_number);
   if (pages.length === 0) return 'no_pages';
+  return { doc, upload, pages };
+}
+
+/** One document as its own small export. */
+export async function exportDocument(userId: string, documentId: string): Promise<DocumentExport> {
+  const store = getStore();
+  const found = await documentPages(userId, documentId);
+  if (typeof found === 'string') return found;
+  const { doc, upload, pages } = found;
 
   const isPdf = upload.mime_type === 'application/pdf';
   let content: Buffer;
@@ -188,13 +196,9 @@ export async function exportDocument(userId: string, documentId: string): Promis
  * is a PDF (a photo set is made into one on upload); another kind of original has no pages to cut and is 'not_pdf'.
  */
 export async function exportDocumentPdf(userId: string, documentId: string): Promise<Buffer | 'not_found' | 'no_pages' | 'not_pdf' | 'cannot_trim'> {
-  const store = getStore();
-  const doc = await store.documents.findFor(userId, documentId);
-  if (!doc) return 'not_found';
-  const upload = await store.sourceFiles.findFor(userId, doc.source_file_id);
-  if (!upload) return 'not_found';
-  const pages = (await store.pages.listForDocument(userId, documentId)).sort((a, b) => a.page_number - b.page_number);
-  if (pages.length === 0) return 'no_pages';
+  const found = await documentPages(userId, documentId);
+  if (typeof found === 'string') return found;
+  const { upload, pages } = found;
   if (upload.mime_type !== 'application/pdf') return 'not_pdf';
   try {
     return await extractPdfPages(upload.file_path, pages.map(p => p.source_page));
@@ -218,8 +222,7 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
     if (!upload || !fileSystem().existsSync(upload.file_path)) continue;
     const pages = await store.pages.listForSourceFile(userId, upload.id);
     if (pages.length === 0) continue;
-    const documents = (await store.documents.listFor(userId, { sourceFileId: upload.id, includeHidden: true, limit: MANY, offset: 0 }))
-      .sort((a, b) => a.page_start - b.page_start);
+    const documents = await documentsOfUpload(getStore(), userId, upload.id, { includeHidden: true });
 
     const ext = path.extname(upload.file_path).toLowerCase() || '.bin';
     const entryName = `files/${entries.length + 1}${ext}`;

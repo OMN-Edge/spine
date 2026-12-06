@@ -3,6 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import type { JobLevel, NoticeMode } from 'spine-core/store/types.js';
 import { meterKey } from 'spine-core/billing/plans.js';
+import { billerOf, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { logger } from 'spine-core/logger.js';
 import { mailAfter, secondFactorMethod } from '../identity/index.js';
 import { jobsMail } from '../staff/mail.js';
@@ -78,7 +79,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
     if ((doors.secondStep ?? true) && !(await secondFactorMethod(user))) return reply.status(409).send({ error: 'a job is given only to an account with two-step sign-in on', code: 'needs_second_factor' });
     const before = await store().staff.get(user.id);
     await change(req, user.id, jobs, before && !none(before) ? 'job_changed' : 'job_given');
-    mailAfter(req, user.id, jobsMail(user, jobs), 'jobs');
+    mailAfter(user.id, jobsMail(user, jobs), 'jobs');
     return reply.send({ person: await personOf(user.id) });
   });
 
@@ -96,7 +97,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
       if ((doors.secondStep ?? true) && !(await secondFactorMethod(user))) return reply.status(409).send({ error: 'a job is given only to an account with two-step sign-in on', code: 'needs_second_factor' });
       await change(req, user.id, jobs, 'job_changed');
     }
-    mailAfter(req, user.id, jobsMail(user, jobs), 'jobs');
+    mailAfter(user.id, jobsMail(user, jobs), 'jobs');
     return reply.send({ person: none(jobs) ? null : await personOf(user.id) });
   });
 
@@ -164,7 +165,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
     const now = new Date();
     const standing = await standingOf(s, user.id, now);
     const e = standing?.entitlements ?? null;
-    const [sub, sessions, withdrawal, requests] = await Promise.all([s.billing.get(user.id), s.sessions.list(user.id), s.billing.openWithdrawalOf(user.id), s.support.ofUser(user.id)]);
+    const [sub, sessions, withdrawal, requests] = await Promise.all([subscriptionOf(s, user.id), s.sessions.list(user.id), withdrawalOpen(s, user.id), s.support.ofUser(user.id)]);
     const used = e ? await Promise.all([s.usage.aiUsed(user.id, meterKey('pages', e, now)), s.usage.aiUsed(user.id, meterKey('messages', e, now))]) : [0, 0];
     logger.info('an account was looked at', { event: 'account_viewed', by: req.userId, account: user.id });
     return reply.header('Cache-Control', 'no-store').send({
@@ -173,7 +174,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
         created_at: user.created_at, approved: user.approved === 1, email_confirmed: !!user.email_verified_at, two_step: !!(await secondFactorMethod(user)),
         plan: e ? { plan: e.plan, trial: e.aiPeriod === 'trial', seat: standing?.seat ?? 'none', pages: Number.isFinite(e.allowance.pages) ? e.allowance.pages : null } : null,
         // Payments are billing's and the administrator's; support sees the plan and its state.
-        subscription: sub ? { plan: sub.plan, interval: sub.interval, status: sub.status, until: sub.current_period_end, ends: sub.cancel_scheduled, provider: jobs.billing !== 'off' || jobs.admin ? sub.provider : null } : null,
+        subscription: sub ? { plan: sub.plan, interval: sub.interval, status: sub.status, until: sub.current_period_end, ends: sub.cancel_scheduled, provider: jobs.billing !== 'off' || jobs.admin ? billerOf(sub) : null } : null,
         this_month: { pages: used[0]!, questions: used[1]! },
         sessions: sessions.length, last_seen: sessions.reduce<string | null>((a, x) => (!a || x.last_seen_at > a ? x.last_seen_at : a), null),
         withdrawal: withdrawal ? { requested_at: withdrawal.requested_at } : null,

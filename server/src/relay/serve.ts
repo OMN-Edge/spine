@@ -3,7 +3,7 @@ import { loadEmbeddingConfig, loadLlmConfig } from 'spine-core/config.js';
 import { createTaskClients, type TaskClients } from 'spine-core/llm/index.js';
 import { getEmbedder } from 'spine-core/embedding/index.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { billingOn } from '../billing/config.js';
+import { billingOn, BILLING_SECRETS } from '../billing/settings.js';
 import { createRelayGate } from '../plans/gate.js';
 import { createRelay } from './relay.js';
 import { receiptSigner } from './receipt-key.js';
@@ -11,6 +11,7 @@ import { MIN_SECRET_LENGTH } from './token.js';
 import { isProvider, resolveModel, storedModels } from './ai-models.js';
 import { checkProvider } from './provider-check.js';
 import { priceQuestion, readPrices } from './price-reader.js';
+import { envNumber } from '../config.js';
 
 /**
  * The relay service: what `main.ts` (and the check's `testing/stand-in-relay.ts`) start once they have registered a store and the providers
@@ -19,7 +20,7 @@ import { priceQuestion, readPrices } from './price-reader.js';
  * region and project must be stated and a Google API key is refused, as for the server's own calls). The daily allowance per user is counted in the store's `usage`.
  */
 /** A count of calls a day: a whole number, 0 for none; anything else gives the default. */
-const count = (raw: string | undefined, fallback: number) => (raw !== undefined && raw.trim() !== '' && Number.isInteger(Number(raw)) && Number(raw) >= 0 ? Number(raw) : fallback);
+const count = (raw: string | undefined, fallback: number) => envNumber(raw, fallback, { min: 0 });
 
 /**
  * The relay's daily allowances: one account (`SPINE_RELAY_DAILY_CALLS`, 500), one share link (`SPINE_RELAY_SHARE_DAILY_CALLS`, 200), one
@@ -40,7 +41,7 @@ export function relayAllowances(env: NodeJS.ProcessEnv = process.env) {
  * from every pass holder and calls vendor libraries; none of these is its to hold (SECURITY.md S-62). Their names, never their values, for the
  * ones that are set here.
  */
-export const SERVER_ONLY_SECRETS = ['SESSION_SECRET', 'BREVO_API_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'BILLYOU_API_KEY', 'ANAF_CLIENT_SECRET', 'SPINE_EFACTURA_KEY'] as const;
+export const SERVER_ONLY_SECRETS: readonly string[] = ['SESSION_SECRET', 'BREVO_API_KEY', ...BILLING_SECRETS];
 export function serverSecretsHeld(env: NodeJS.ProcessEnv = process.env): string[] {
   return SERVER_ONLY_SECRETS.filter(name => (env[name] ?? '').trim() !== '');
 }

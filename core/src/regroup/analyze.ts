@@ -1,6 +1,11 @@
 import { clusterPages, meanSimilarity, readingOrder } from './cluster.js';
 import { featuresOf, MIN_TEXT, similarityMatrix, type PageFeatures } from './features.js';
 import type { GroupingJudgement, GroupingPage } from '../llm/types.js';
+import { mapLimit } from '../concurrency.js';
+import { llmConcurrency } from '../config.js';
+import { modelWait } from '../llm/availability.js';
+import { logger } from '../logger.js';
+import { describeError } from '../failure.js';
 
 /**
  * Which pages belong together, for an upload whose pages came out mixed (a bulk export). Three steps, none of which changes anything:
@@ -45,8 +50,12 @@ export const CLUSTER_THRESHOLD = 0.3;
 export const MAX_GROUP = 8;
 export const ATTACH_THRESHOLD = 0.18;
 export const MAX_CALLS = 60;
-const CONCURRENCY = 4;
+/** A verdict at least this sure is taken as given; below it a coherent group is only `uncertain`, and a left-over page is not attached. */
 const CONFIDENT = 0.6;
+/** How much text of one page the model is shown, when the caller does not say. */
+const PAGE_CHARS = 1400;
+/** How much text of one page is embedded: the start of a page says what it is, and the embedder's own limit is not reached. */
+const EMBED_CHARS = 2000;
 
 export interface GroupOptions {
   threshold?: number;
@@ -54,6 +63,8 @@ export interface GroupOptions {
   maxCalls?: number;
   /** How much text of one page the model is shown. */
   pageChars?: number;
+  /** Model calls in flight at once; the setting (`SPINE_LLM_CONCURRENCY`) when not given. */
+  concurrency?: number;
   progress?: (done: number, total: number) => void;
 }
 
@@ -61,20 +72,13 @@ interface Settled { pages: number[]; status: PlanGroup['status']; confidence: nu
 
 const label = (f: PageFeatures) => `P${f.number}`;
 
-/** Runs `work` over `items` at most `limit` at a time, keeping their order. */
-async function pool<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) { const at = next++; out[at] = await work(items[at]); }
-  }));
-  return out;
-}
+/** A failure that stops the analysis: an allowance used up (the day's, the plan's, fair use), which asking again would not change for hours. Not one call unanswered. */
+const stopsTheAnalysis = (err: unknown): boolean => { const wait = modelWait(err); return !!wait && wait.reason !== 'unavailable'; };
 
 /** The groups of pages the evidence and the model agree on. Pure but for the judge it is given. */
 export async function groupPages(features: PageFeatures[], sim: number[][], judge: Judge, options: GroupOptions = {}): Promise<{ groups: Settled[]; calls: number }> {
   const maxGroup = options.maxGroup ?? MAX_GROUP;
-  const pageChars = options.pageChars ?? 1400;
+  const pageChars = options.pageChars ?? PAGE_CHARS;
   let calls = 0;
   const budget = options.maxCalls ?? MAX_CALLS;
 
@@ -82,7 +86,16 @@ export async function groupPages(features: PageFeatures[], sim: number[][], judg
     if (calls >= budget) return null;
     calls++;
     const pages = indices.map(i => ({ id: label(features[i]), text: features[i].text.slice(0, pageChars) }));
-    try { return await judge(pages); } catch { return null; }
+    try {
+      return await judge(pages);
+    } catch (err) {
+      // An allowance used up (the day's, the plan's): every other group would fail the same way until it comes back, so the analysis stops and the
+      // job says why. Any other failure, a call the relay or the provider did not answer among them, is this group's alone: it stays unchecked and
+      // the suggestion is still drawn from the pages' words, as it was before limits stopped it (check:sort draws one with no model judging).
+      if (stopsTheAnalysis(err)) throw err;
+      logger.warn('a group of pages could not be checked', { error: describeError(err) });
+      return null;
+    }
   };
   const byLabel = new Map(features.map((f, i) => [label(f), i]));
   const toIndices = (labels: string[]) => labels.map(l => byLabel.get(l)).filter((i): i is number => i !== undefined);
@@ -90,7 +103,7 @@ export async function groupPages(features: PageFeatures[], sim: number[][], judg
   const candidates = clusterPages(sim, options.threshold ?? CLUSTER_THRESHOLD, maxGroup);
   const multi = candidates.filter(c => c.length >= 2);
   let done = 0;
-  const verdicts = await pool(multi, CONCURRENCY, async cluster => {
+  const verdicts = await mapLimit(multi, options.concurrency ?? llmConcurrency(), async cluster => {
     const verdict = await ask(cluster);
     options.progress?.(++done, multi.length);
     return { cluster, verdict };
@@ -155,7 +168,14 @@ export async function planRegrouping(
 
   let vectors: Float32Array[] | null = null;
   if (embeddings) {
-    try { vectors = await embeddings(features.map(f => f.text.slice(0, 2000))); } catch { vectors = null; }
+    try {
+      vectors = await embeddings(features.map(f => f.text.slice(0, EMBED_CHARS)));
+    } catch (err) {
+      // As for the judge: an allowance used up stops the analysis; an embedder that failed otherwise leaves the words to place the pages.
+      if (stopsTheAnalysis(err)) throw err;
+      logger.warn('the pages could not be embedded for regrouping; their words alone place them', { error: describeError(err) });
+      vectors = null;
+    }
   }
   const sim = similarityMatrix(features, { embeddings: vectors });
   const { groups, calls } = await groupPages(features, sim, judge, options);

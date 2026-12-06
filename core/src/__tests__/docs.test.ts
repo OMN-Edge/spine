@@ -38,6 +38,8 @@ const ABSENT_ON_PURPOSE = new Set([
   'HttpOnly', // a cookie attribute
   'approvalFor', // SECURITY.md M-19 names what the old design did
   'GOOGLE_CLOUD_LOCATION', // @google/genai's variable, cited from its bug report
+  // Spine's settings for the billing service once it runs apart (docs/billing-service.md, step 2): read when the client speaks HTTP; today the client runs in the process.
+  'SPINE_BILLING_URL', 'SPINE_BILLING_KEY', 'SPINE_BILLING_ADMIN_KEY', 'SPINE_BILLING_EVENT_SECRET',
 ]);
 
 describe('what the documents cite exists', () => {

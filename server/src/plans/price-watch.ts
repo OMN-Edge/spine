@@ -1,10 +1,11 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { createHash } from 'node:crypto';
-import { alertOperator } from '../billing/invoicing/alert.js';
+import { alertBilling as alertOperator } from '../staff/notices.js';
 import { askRelay } from '../relay/ask.js';
 import { isProvider, storedModels } from '../relay/ai-models.js';
 import { fairUseView, pricesOf, syncFairUse } from './fair-use.js';
 import { eurPerUsd, excerptFor, fetchPrices, mentions, proposalsFor, type FetchedAll, type Proposal } from './price-fetch.js';
+import { utcDay } from './window.js';
 
 /**
  * What the prices of the models in use are on the providers' pages, read now and then (once a day, with the hourly work, and "Fetch now" on the admin page), kept as **proposals** under one setting (`ai.price_fetch`).
@@ -35,9 +36,9 @@ export async function lastFetch(store: Pick<AccountsStore, 'settings'>): Promise
 
 /** Reads the pages and keeps what they say for the models in use. */
 export async function refreshPrices(store: AccountsStore, now: Date = new Date(), fetcher: typeof fetch = fetch): Promise<PriceFetch> {
-  const today = now.toISOString().slice(0, 10);
+  const today = utcDay(now);
   const { prices, problems, pages } = await fetchPrices(today, fetcher);
-  const rate = await eurPerUsd(undefined, now.getTime());
+  const rate = await eurPerUsd();
   if (rate === null) problems.push('the National Bank’s rates could not be read, so the dollar prices could not be turned into euros');
   const wanted = await modelsInUse(store);
   const proposals = rate === null ? [] : proposalsFor(wanted, prices, rate);
@@ -115,6 +116,6 @@ export async function watchPrices(store: AccountsStore, now: Date = new Date(), 
  */
 export async function watchPricesDaily(store: AccountsStore, now: Date = new Date(), fetcher: typeof fetch = fetch): Promise<number> {
   const last = await lastFetch(store);
-  if (last?.at && last.at.slice(0, 10) === now.toISOString().slice(0, 10)) return 0;
+  if (last?.at && last.at.slice(0, 10) === utcDay(now)) return 0;
   return watchPrices(store, now, fetcher);
 }

@@ -4,6 +4,7 @@ import { Notice } from './AuthCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import Pager, { usePage } from './Pager';
+import { action } from './buttons';
 
 type Row = Awaited<ReturnType<typeof api.admin.accounts>>['pending'][number];
 
@@ -41,8 +42,8 @@ export default function AdminAccounts() {
               <div className="text-sm text-gray-900 break-all">{row.email}</div>
               <div className="text-xs text-gray-600">{format.dateTime(row.created_at)}{row.email_confirmed ? '' : ` · ${t('address not confirmed')}`}</div>
             </div>
-            <button type="button" onClick={() => void act(() => api.admin.approve(row.id))} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Approve')}</button>
-            <button type="button" onClick={() => void act(() => api.admin.refuse(row.id))} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Refuse')}</button>
+            <button type="button" onClick={() => void act(() => api.admin.approve(row.id))} className={action()}>{t('Approve')}</button>
+            <button type="button" onClick={() => void act(() => api.admin.refuse(row.id))} className={action({ kind: 'outlined' })}>{t('Refuse')}</button>
           </li>
         ))}
       </ul>

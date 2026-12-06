@@ -75,6 +75,12 @@ export interface Document {
   read_failure: ReadFailure | null;
   /** How many of its values were read with low confidence and not yet confirmed or edited by the owner. */
   to_check: number;
+  /** An investigation's: what it was done with, as the paper says it (`investigations.ts` tells its kind from it). */
+  modality?: string | null;
+  /** A consultation's: the specialty of the doctor who wrote it, as printed. */
+  specialty?: string | null;
+  /** A consultation's: the specialty it is filed under, its own `specialty` field (a name of `specialties.ts` where the reading placed it). */
+  filed_under?: string | null;
 }
 
 export type DocType =

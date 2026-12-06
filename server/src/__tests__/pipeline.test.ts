@@ -106,6 +106,16 @@ beforeAll(async () => {
   await createTestUser();
 });
 
+describe('pipeline — a failure outside its own handling', () => {
+  it('ends the job as failed when the upload is not there, rather than leaving it processing', async () => {
+    const id = uuidv4();
+    startIngestionJob(id, OWNER_ID);
+    const job = await waitForJob(id);
+    expect(job).toMatchObject({ status: 'error', step: 'failed' });
+    expect(job.error).toContain(id);
+  });
+});
+
 describe('pipeline — single page document', () => {
   it('creates one document from one page', async () => {
     const id = uuidv4();
@@ -326,6 +336,24 @@ describe('pipeline — error handling', () => {
     const row = await getStore().sourceFiles.findFor(OWNER_ID, id);
     expect(row?.status).toBe('error');
     expect(row?.error_message).toMatch(/pdftoppm/);
+  });
+
+  it('writes the pages and the documents together: a write that fails on the way leaves none of the pages', async () => {
+    const id = uuidv4();
+    await insertSourceFile(id);
+    mockRasterizePdf.mockResolvedValueOnce([1, 2].map(makePageImage));
+    mockParseDocument.mockResolvedValueOnce(makeParseResult(2));
+    mockCheckContinuation.mockResolvedValueOnce({ is_continuation: false, confidence: 0.9, reasoning: 'New doc' });
+    const store = getStore();
+    const transaction = store.transaction.bind(store);
+    const spy = vi.spyOn(store, 'transaction').mockImplementation(fn => transaction(tx => fn({ ...tx, documents: { ...tx.documents, create: async () => { throw new Error('the disk is full'); } } })));
+    try {
+      startIngestionJob(id, OWNER_ID);
+      const job = await waitForJob(id);
+      expect(job.status).toBe('error');
+    } finally { spy.mockRestore(); }
+    expect(await store.pages.listForSourceFile(OWNER_ID, id)).toEqual([]);
+    expect((await store.sourceFiles.findFor(OWNER_ID, id))?.status).toBe('error');
   });
 
   it('does not start a second job if one is already running', async () => {

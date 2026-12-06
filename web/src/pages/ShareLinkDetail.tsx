@@ -15,10 +15,13 @@ import { languageName } from '../i18n/useTranslation';
 import { documentTitle } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { describeScope, DocumentPicker } from './ShareLinks';
+import { cardClass, Loading } from '../components/ui';
+import { action } from '../components/buttons';
+import LinkOptions from '../components/LinkOptions';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-5 mb-6';
+const box = `${cardClass} p-5 mb-6`;
 const input = 'text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const primary = 'bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50';
+const primary = action();
 
 /**
  * One share link, to look into and to change after it was made: what it allows now, what it shares now, who has read it, who
@@ -57,7 +60,7 @@ export default function ShareLinkDetail() {
   useOnDataChanged(() => { void load(); });
 
   if (error) return <p className="text-sm text-red-600" role="alert">{error}</p>;
-  if (!data || !id) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
+  if (!data || !id) return <Loading />;
   const { link, documents, access, requests, events } = data;
   const expired = new Date(link.expires_at) < new Date();
   const active = !link.revoked && !expired;
@@ -155,15 +158,7 @@ export default function ShareLinkDetail() {
               />
             </span>
           </div>
-          <label className="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.scans} disabled={!editable} onChange={e => setForm(f => ({ ...f, scans: e.target.checked }))} className="mt-0.5" /><span>{t('With the scans of the pages')}</span></label>
-          {form.scans && <label className="flex items-start gap-2 pl-6 text-sm text-gray-700"><input type="checkbox" checked={form.keep} disabled={!editable} onChange={e => setForm(f => ({ ...f, keep: e.target.checked }))} className="mt-0.5" /><span>{t('They can download the pages')}</span></label>}
-          <label className="flex items-start gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={form.approval} disabled={!editable} onChange={e => setForm(f => ({ ...f, approval: e.target.checked }))} className="mt-0.5" />
-            <span>{t('Ask me before anyone opens it')}
-              {form.approval && !link.require_approval && <span className="block text-xs text-amber-700">{t('Everyone approved so far will have to ask again.')}</span>}
-            </span>
-          </label>
-          {chat?.enabled && <label className="flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" checked={form.ask} disabled={!editable} onChange={e => setForm(f => ({ ...f, ask: e.target.checked }))} className="mt-0.5" /><span>{t('They can ask questions about it')}</span></label>}
+          <LinkOptions value={form} onChange={patch => setForm(f => ({ ...f, ...patch }))} chatEnabled={!!chat?.enabled} disabled={!editable} previous={{ approval: link.require_approval }} />
           <div>
             <label htmlFor="d-lang" className="block text-xs font-medium text-gray-500 mb-1">{t('Language the page opens in')}</label>
             <Combobox
@@ -194,7 +189,7 @@ export default function ShareLinkDetail() {
         </div>
         {!data.scope_ok && <p className="text-sm text-red-600 mb-2">{t('This link cannot be read, so it shares nothing.')}</p>}
         {picking ? (
-          all === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : (
+          all === null ? <Loading /> : (
             <>
               <DocumentPicker docs={all} chosen={chosen} onChange={setChosen} />
               <div className="mt-3 flex gap-2">

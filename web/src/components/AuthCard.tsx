@@ -2,6 +2,7 @@ import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import CompanyLine from './CompanyLine';
 import { LogoMark } from './Logo';
 import { Link } from 'react-router-dom';
+import { frontPage, useAuth } from '../auth';
 import { useI18n } from '../i18n';
 import { LanguageSwitcher } from './LanguageSwitcher';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -24,11 +25,12 @@ export default function AuthCard({
   legal?: boolean;
 }) {
   const { t } = useI18n();
+  const { authenticated } = useAuth();
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
       <div className="bg-white p-6 sm:p-8 rounded-lg shadow-[0_1px_2px_rgb(22_24_29/0.04),0_8px_24px_-12px_rgb(22_24_29/0.12)] border border-gray-200 w-full max-w-sm">
         <div className="flex items-start justify-between">
-          <Link to="/" aria-label={t('Home')}><LogoMark className="h-9 w-9 text-brand-600 mb-4" /></Link>
+          <Link to={frontPage(authenticated)} aria-label={t('Home')}><LogoMark className="h-9 w-9 text-brand-600 mb-4" /></Link>
           <div className="flex items-center gap-2"><LanguageSwitcher list="screens" /><ThemeSwitcher /></div>
         </div>
         {step && <p className="text-sm text-gray-500 mb-1">{t('Step {n} of {total}', step)}</p>}
@@ -54,16 +56,6 @@ export const fieldClass =
 
 export const inputClass = `${fieldClass} mb-3`;
 
-export const buttonClass =
-  'w-full bg-brand-600 text-white rounded px-4 py-2 font-medium hover:bg-brand-700 disabled:opacity-50';
-
-/** A button that is not the one thing to do in its section: outlined, so a page of settings does not shout (T-23). */
-export const secondaryButtonClass =
-  'w-full border border-gray-300 text-gray-800 rounded px-4 py-2 font-medium hover:bg-gray-50 disabled:opacity-50';
-
-/** The same outline at its words' own width, for a row of small actions (the recovery kit's three). */
-export const outlinedButtonClass =
-  'border border-gray-300 text-gray-800 rounded px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-50';
 
 /**
  * A field with a name that stays: the label above it, what to know about it under it, and what is wrong with it under that, where a

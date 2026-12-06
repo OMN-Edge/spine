@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES, SUPPORTED_LANGUAGES } from 'spine-core/languages';
-import { languageRows, listSide, offersMore, opensOn } from './LanguageSwitcher';
+import { deviceLanguage, languageRows, listSide, markedFirst, offersMore, opensOn } from './LanguageSwitcher';
 import { readerLanguage } from '../pages/NewShareLink';
 
 /**
@@ -48,8 +48,9 @@ describe('the languages a place offers', () => {
   it('are every language at once for someone a share link or a card was sent to', () => {
     expect(opensOn('all')).toBe('long');
     expect(offersMore('all', 'long')).toBe(false);
-    for (const file of ['../pages/PublicShareView.tsx', '../pages/CardView.tsx']) {
-      expect(source(file)).toContain('<LanguageSwitcher list="all" />');
+    // The share's list and its ways in (a link that does not open, approval), and the card's page.
+    for (const file of ['../pages/PublicShareView.tsx', '../pages/CardView.tsx', './LinkUnavailable.tsx', './ShareApproval.tsx']) {
+      expect(source(file)).toMatch(/<LanguageSwitcher list="all"/);
       expect(source(file)).not.toMatch(/<LanguageSwitcher(?! list="all")/);
     }
   });
@@ -84,5 +85,23 @@ describe('the account\'s language', () => {
     expect(readerLanguage({ language: 'it' }, 'ro')).toBe('it');
     expect(readerLanguage({ language: null }, 'ro')).toBe('');
     expect(source('../pages/Register.tsx')).toContain("params.get('ref') ?? undefined, lang, params.get('by') ?? undefined)");
+  });
+});
+
+/** The list marks the device's own language and the documents', and puts them first, as a doctor abroad looks for theirs (the owner, 2026-12-05). */
+describe('the languages a reader most likely wants', () => {
+  it('reads the device\u2019s language from the browser, where the list has it', () => {
+    expect(deviceLanguage('de-AT')).toBe('de');
+    expect(deviceLanguage('RO')).toBe('ro');
+    expect(deviceLanguage('xx-YY')).toBeNull();
+    expect(deviceLanguage('')).toBeNull();
+  });
+
+  it('come first in the long list: the device\u2019s, then the documents\u2019, then the rest as they were', () => {
+    const rows = ['de', 'en', 'es', 'fr', 'it', 'ro'].map(code => ({ code }));
+    expect(markedFirst(rows, 'it', ['ro']).map(l => l.code)).toEqual(['it', 'ro', 'de', 'en', 'es', 'fr']);
+    expect(markedFirst(rows, null, []).map(l => l.code)).toEqual(['de', 'en', 'es', 'fr', 'it', 'ro']);
+    // A device in the documents' own language is one row, first.
+    expect(markedFirst(rows, 'ro', ['ro']).map(l => l.code)[0]).toBe('ro');
   });
 });

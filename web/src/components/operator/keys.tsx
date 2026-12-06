@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, type DeskKeyView } from '../../api';
 import { vaultState, OpenError } from '../../crypto/vault-state';
 import type { UnlockedKeys } from '../../crypto/keys';
 import { openSupportKey, receiveSupportKey, sealSupportKey, type SupportKeyPair } from '../../crypto/support';
 import { useI18n } from '../../i18n';
+import { Field } from '../AuthCard';
+import { buttonClass } from '../buttons';
 
 /**
  * The account's own keys on the operator's side, which stands outside the records' lock: the desk and the giving of the support key need them, the
@@ -25,7 +27,17 @@ export function useUnlockedKeys(email: string | null): { unlocked: UnlockedKeys 
   return { unlocked, unlock };
 }
 
-/** "Requests are sealed. Enter your password to read them." with the field. */
+/** One thing to do before the desk opens, in the look of the card that opens the records. */
+export function DeskCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mx-auto mt-6 max-w-md rounded-lg border border-gray-200 bg-white p-6 shadow-[0_1px_2px_rgb(22_24_29/0.04),0_8px_24px_-12px_rgb(22_24_29/0.12)] sm:mt-14 sm:p-8">
+      <h1 className="font-display text-[1.75rem] font-normal leading-tight text-gray-900 text-balance">{title}</h1>
+      <div className="mt-4 text-sm text-gray-600">{children}</div>
+    </div>
+  );
+}
+
+/** Why the password is asked, and its field: in a card of its own (`DeskCard`) or inside a panel that is already there. */
 export function PasswordPrompt({ unlock, text }: { unlock: (password: string) => Promise<boolean>; text: string }) {
   const { t } = useI18n();
   const [password, setPassword] = useState('');
@@ -35,13 +47,13 @@ export function PasswordPrompt({ unlock, text }: { unlock: (password: string) =>
     setState('busy');
     try { setState((await unlock(password)) ? 'idle' : 'wrong'); } catch { setState('failed'); }
   };
+  const error = state === 'wrong' ? t('That is not your password.') : state === 'failed' ? t('Could not open. Check your connection and try again.') : undefined;
   return (
-    <form onSubmit={e => void go(e)} className="max-w-md rounded-lg border border-gray-200 bg-white p-5">
-      <p className="text-sm text-gray-800">{text}</p>
-      <input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} aria-label={t('Password')} className="mt-3 w-full rounded border border-gray-300 px-3 py-1.5 text-sm" />
-      {state === 'wrong' && <p role="alert" className="mt-2 text-sm text-red-700">{t('That is not the password.')}</p>}
-      {state === 'failed' && <p role="alert" className="mt-2 text-sm text-red-700">{t('Could not open. Check your connection and try again.')}</p>}
-      <button type="submit" disabled={state === 'busy' || !password} className="mt-3 rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{state === 'busy' ? t('Opening…') : t('Open')}</button>
+    <form onSubmit={e => void go(e)} className="max-w-md">
+      <p className="mb-4 text-sm text-gray-600">{text}</p>
+      <Field label={t('Password')} type="password" autoFocus autoComplete="current-password" value={password} error={error}
+        onChange={e => { setPassword(e.target.value); if (state !== 'busy') setState('idle'); }} />
+      <button type="submit" disabled={state === 'busy' || !password} className={`${buttonClass} mt-1`}>{state === 'busy' ? t('Opening…') : t('Open')}</button>
     </form>
   );
 }

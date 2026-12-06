@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from '../shims/fs';
 import { createShareHost } from './host';
+
+const made = vi.hoisted(() => ({ images: [] as string[] }));
+vi.mock('../native/image-ops', () => ({
+  uprightJpeg: async (from: string) => {
+    made.images.push(from);
+    if (from.endsWith('/0.png')) throw new Error('this image does not open');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return { jpeg: new Uint8Array([1, 2, 3]) };
+  },
+}));
 
 /** What the owner's device tells the server about cards, and what it collects from it. The server is a stand-in. */
 afterEach(() => vi.unstubAllGlobals());
@@ -54,5 +65,26 @@ describe('a copy under a new key', () => {
     expect(await failing('PUT /api/shared/link', 409)).toBe(false);
     expect(await failing('PUT /api/shared/link', 503)).toBe(true);
     expect(await failing('POST /api/shared/link/blobs/keep', 503)).toBe(true);
+  });
+});
+
+describe('the page images of a copy', () => {
+  it('stop being made and sent at the first that fails', async () => {
+    made.images = [];
+    const images = Array.from({ length: 12 }, (_, i) => ({ pageId: `p${i}`, from: `/scratch/share-images/${i}.png` }));
+    fs.mkdirSync('/scratch/share-images', { recursive: true });
+    for (const i of images) fs.writeFileSync(i.from, new Uint8Array([1]));
+    const store = {
+      slice: async (o: { imagePathOf: (pageId: string, from: string) => string }) => { for (const i of images) o.imagePathOf(i.pageId, i.from); return { changes: [], images }; },
+      shareLinks: { keyFor: async () => null },
+    };
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => { if (init?.method === 'PUT' && url.includes('/blob/')) sent.push(url); return Response.json({ names: [] }); });
+    const link = { id: 'link', label: null, overview: null, created_at: '2026-01-01T00:00:00.000Z', expires_at: '2099-01-01T00:00:00.000Z', language: null, allow_chat: false, allow_download: false, include_scans: true, require_approval: false };
+    await expect(host(store).publish({ link: link as never, userId: 'u', documentIds: [], newKey: true })).rejects.toThrow('does not open');
+    // The lanes already at work finish their image; none starts another, then or later.
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(made.images.length).toBeLessThanOrEqual(4);
+    expect(sent.length).toBeLessThanOrEqual(3);
   });
 });

@@ -1,5 +1,6 @@
 import { LocalApp, type InjectRequest, type InjectResponse } from './local-app';
 import { openDeviceStore } from './device-store';
+import { jsonInit } from '../http';
 import { browserTools } from './native';
 import { useNativeTools } from 'spine-core/native-tools';
 import { ready as hashingReady, browserDigests } from './native/digests';
@@ -93,7 +94,7 @@ export async function startShareCore(shareId: string, key: string): Promise<Shar
       void (async () => {
         const lookup = await keptLookup(key, shareId, call.document, call.language);
         const { receipt, ...plain } = call;
-        await fetch(`/api/shared/${id}/translations`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ check, lookup, receipt, sealed: await sealKept(key, shareId, lookup, plain) }) });
+        await fetch(`/api/shared/${id}/translations`, jsonInit('POST', { check, lookup, receipt, sealed: await sealKept(key, shareId, lookup, plain) }));
       })().catch(() => undefined);
     },
   });

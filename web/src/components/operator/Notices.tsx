@@ -3,6 +3,7 @@ import { api, type StaffNotices } from '../../api';
 import { useI18n } from '../../i18n';
 import { Notice } from '../AuthCard';
 import { OWN_LANGUAGE_NAMES } from 'spine-core/languages';
+import { action } from '../buttons';
 
 /** The languages offered for "I read these too": those Spine's screens and a share's reader are written in, and the ones most often written to support in. */
 const OFFERED = ['en', 'ro', 'fr', 'de', 'it', 'es', 'pt', 'nl', 'pl', 'hu', 'bg', 'uk', 'ru'] as const;
@@ -71,7 +72,7 @@ export default function Notices() {
       </fieldset>
       {state === 'error' && <Notice kind="error">{t('Could not save. The start must be before the end.')}</Notice>}
       <div className="mt-5 flex items-center gap-3">
-        <button type="submit" className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Save')}</button>
+        <button type="submit" className={action()}>{t('Save')}</button>
         {state === 'saved' && <span role="status" className="text-sm text-gray-600">{t('Saved.')}</span>}
       </div>
     </form>

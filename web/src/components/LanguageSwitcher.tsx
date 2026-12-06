@@ -6,6 +6,8 @@ import { LANGUAGES, languageChoice, useI18n } from '../i18n';
 /** The look of a control in the top bar that holds a value which matters on the screen (whose records are open). */
 export const TOP_BAR_CONTROL = 'rounded border border-gray-300 bg-white px-3 py-1 text-sm text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500';
 
+const NONE: string[] = [];
+
 /** The width of the open list (`w-64`), in pixels. */
 const LIST_WIDTH = 256;
 
@@ -30,6 +32,21 @@ export function languageRows(view: 'short' | 'long', query = '', note = '', read
   return rows.filter(l => { const hay = fold(`${languageChoice(l.code)} ${l.screens ? '' : note}`); return words.every(w => hay.includes(w)); });
 }
 
+/** The device's own language, as one of the list's codes, or null where the list has no such language. */
+export function deviceLanguage(browser: string | undefined = typeof navigator === 'undefined' ? undefined : navigator.language): string | null {
+  const code = (browser ?? '').slice(0, 2).toLowerCase();
+  return LANGUAGES.some(l => l.code === code) ? code : null;
+}
+
+/**
+ * The long list with the languages a reader most likely wants first: the device's own, then the ones the documents were written in. Each is marked in the list, so a doctor abroad sees
+ * which is theirs and which is the paper's. Only where nothing is typed: a search keeps its own order.
+ */
+export function markedFirst<L extends { code: string }>(rows: L[], device: string | null, documents: string[]): L[] {
+  const rank = (l: L) => (l.code === device ? 0 : documents.includes(l.code) ? 1 : 2);
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+}
+
 /** What a place's list opens on, and whether its short list ends in the row that opens the long one. */
 export const opensOn = (list: LanguageList): 'short' | 'long' => (list === 'all' ? 'long' : 'short');
 export const offersMore = (list: LanguageList, view: 'short' | 'long') => view === 'short' && list === 'more';
@@ -40,7 +57,7 @@ export const offersMore = (list: LanguageList, view: 'short' | 'long') => view =
  * corner (the top bar), from the left where the button starts a row at the screen's left edge (a phone's menu, a share's page). A place is
  * not told, since a page's layout changes with the width of the screen, and it was cut off at the edge each time one was wrong.
  */
-export function LanguageSwitcher({ className = '', list = 'more' }: { className?: string; list?: LanguageList }) {
+export function LanguageSwitcher({ className = '', list = 'more', documents = NONE }: { className?: string; list?: LanguageList; /** The languages the documents on the page were written in (a share's list): marked in the list. */ documents?: string[] }) {
   const { lang, setLang, t, readerPages } = useI18n();
   const listId = useId();
   const holder = useRef<HTMLSpanElement>(null);
@@ -66,7 +83,11 @@ export function LanguageSwitcher({ className = '', list = 'more' }: { className?
   useEffect(() => { if (view === 'long') search.current?.focus(); }, [view]);
 
   const short = languageRows('short', '', '', readerPages);
-  const rows = view === 'long' ? languageRows('long', query, t('documents only'), readerPages) : short;
+  const device = deviceLanguage();
+  const long = languageRows('long', query, t('documents only'), readerPages);
+  const rows = view === 'long' ? (query.trim() ? long : markedFirst(long, device, documents)) : short;
+  // What a language is marked with: the device's own, the documents', and one the screens are not written in.
+  const notes = (l: { code: string; screens: boolean }) => [l.code === device ? t('device language') : '', documents.includes(l.code) ? t('documents’ language') : '', view === 'long' && !l.screens ? t('documents only') : ''].filter(Boolean).join(', ');
   const more = view !== 'closed' && offersMore(list, view);
   const count = rows.length + (more ? 1 : 0);
 
@@ -121,7 +142,7 @@ export function LanguageSwitcher({ className = '', list = 'more' }: { className?
             {rows.map((l, i) => (
               <li key={l.code} role="option" lang={l.code} aria-selected={l.code === lang} onMouseDown={e => { e.preventDefault(); choose(i); }} onMouseEnter={() => setAt(i)} className={row(i)}>
                 <span className={`min-w-0 break-words ${l.code === lang ? 'font-medium' : ''}`}>{view === 'long' ? languageChoice(l.code, lang) : l.name}</span>
-                {view === 'long' && !l.screens && <span className="shrink-0 text-xs text-gray-500">{t('documents only')}</span>}
+                {notes(l) && <span lang={lang} className="max-w-[55%] text-right text-xs text-gray-500">{notes(l)}</span>}
                 {view === 'short' && l.code === lang && <span aria-hidden className="text-brand-700">✓</span>}
               </li>
             ))}

@@ -3,9 +3,10 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
-import { sendPlanEndMail } from '../billing/plan-mail.js';
+import { sendPlanEndMail } from '../plans/plan-mail.js';
 import { JOBS } from '../jobs.js';
 import { TRIAL_MONTHS } from 'spine-core/billing/plans.js';
+import { putSubscription } from './helpers/plans.js';
 
 const DAY = 24 * 3600e3;
 
@@ -19,7 +20,7 @@ describe('the mail about a plan’s end', () => {
   const store = () => getAccountsStore();
   const to = (email: string) => sent.filter(m => m.to === email);
   const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
-  const subscription = (userId: string, endsIn: number, cancel: boolean) => store().billing.put({
+  const subscription = (userId: string, endsIn: number, cancel: boolean) => putSubscription(store(), {
     user_id: userId, provider: 'stripe', customer_id: `cus_${userId}`, subscription_id: `sub_${userId}`, interval: 'month', plan: 'essential', status: 'active',
     founding: false, current_period_end: new Date(Date.now() + endsIn).toISOString(), cancel_scheduled: cancel, updated_at: new Date().toISOString(),
   });

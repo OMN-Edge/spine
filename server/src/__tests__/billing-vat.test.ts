@@ -3,14 +3,14 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { AnafLink } from 'spine-anaf/anaf.js';
-import { efacturaIssuer } from 'spine-anaf/issuer.js';
-import { vatTreatment, type UblDocument } from 'spine-anaf/index.js';
-import type { InvoiceDraft } from 'spine-anaf/invoice.js';
+import { AnafLink } from 'billing-service/plugins/tax/anaf/anaf.js';
+import { efacturaIssuer } from 'billing-service/plugins/tax/anaf/issuer.js';
+import { vatTreatment, type UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
+import type { InvoiceDraft } from 'billing-service/plugins/tax/anaf/invoice.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import { changeVat, readVat, vatOf } from '../billing/invoicing/vat.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import { changeVat, readVat, vatOf } from 'billing-service/domain/invoices/vat.js';
 
 /** Whether the company is registered for VAT, kept on the invoices page, and what each invoice Spine's own link makes carries because of it. */
 const ADMIN = 'admin-vat@spine.test';
@@ -66,7 +66,7 @@ describe('the company’s VAT', () => {
       expect((await app.inject({ method: 'GET', url: '/api/admin/vat' })).statusCode).toBe(401);
       const read = await app.inject({ method: 'GET', url: '/api/admin/vat', headers: { cookie: await as('reader-vat@spine.test') } });
       expect(read.statusCode).toBe(200);
-      expect(read.json()).toMatchObject({ vat: { registered: false }, issuer: 'spine', seller_has_vat_id: true, romania_rate: 21, can_edit: false });
+      expect(read.json()).toMatchObject({ vat: { registered: false }, chosen: true, issuer: 'spine', seller_has_vat_id: true, romania_rate: 21, can_edit: false });
       const put = (cookie: string, body: unknown) => app.inject({ method: 'PUT', url: '/api/admin/vat', headers: { cookie }, payload: body as object });
       expect((await put(await as('reader-vat@spine.test'), { registered: true, from: '2026-12-01' })).statusCode).toBe(403);
       const admin = await as(ADMIN);

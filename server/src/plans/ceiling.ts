@@ -4,6 +4,7 @@ import type { FairUse } from './fair-use.js';
 import { countersOf, roomOf } from './counters.js';
 import { topupLeft } from './addons.js';
 import { monthKey } from './totals.js';
+import { utcMonth } from './window.js';
 
 /**
  * The hidden ceiling on what an account's AI use may cost in a month (`plans/fair-use.ts`), in millionths of a euro: a base for what is not counted in pages (questions,
@@ -15,7 +16,7 @@ export interface Ceiling { account: number; pool: number | null }
 
 export async function euroCeiling(store: AccountsStore, standing: Standing, userId: string, fair: FairUse, now: Date): Promise<Ceiling> {
   const e = standing.entitlements;
-  const month = now.toISOString().slice(0, 7);
+  const month = utcMonth(now);
   const [pages, imports] = await Promise.all([countersOf(store, e, 'pages', userId, standing.holder, now), countersOf(store, e, 'import', userId, standing.holder, now)]);
   const topup = await topupLeft(store, userId);
   const of = async (i: number, pool: boolean): Promise<number> => {

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { writeRecoveryKey } from '../crypto/recovery-kit';
-import { buttonClass, Notice, outlinedButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { buttonClass, outlinedButtonClass } from './buttons';
 import { useI18n } from '../i18n';
+import { saveBlob } from '../save-blob';
 
 /**
  * The recovery kit, shown once (TR-CRY-04). It is the only way back into the records if the password is lost, and the operator
@@ -20,12 +22,7 @@ export default function RecoveryKit({ recoveryKey, email, onDone, busy, action, 
     [t('Spine recovery kit'), '', `${t('Account')}: ${email}`, '', kit, '', t('Anyone who has this can open your records. Spine cannot make another one or recover your records without it.')].join('\n');
 
   const download = () => {
-    const url = URL.createObjectURL(new Blob([sheet()], { type: 'text/plain' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'spine-recovery-kit.txt';
-    a.click();
-    URL.revokeObjectURL(url);
+    saveBlob(sheet(), 'spine-recovery-kit.txt', 'text/plain');
   };
 
   const copy = async () => {

@@ -1,38 +1,28 @@
-import PageImageOverlay, { type Highlight } from '../components/PageImageOverlay';
-import { episodeDates, episodeName } from '../components/episode';
 import { useState, useEffect } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { api, type SharedDocument, type SharedListDocument, type TranslatedDocument, type TrendName, type TrendSeries } from '../api';
-import { SeriesBody, TestList } from '../components/TrendViews';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { api, type SharedListDocument, type TrendName } from '../api';
+import { fold } from 'spine-core/text-fold';
 import DocumentCard, { DOC_TYPE_LABELS } from '../components/DocumentCard';
-import { DoctorsList } from '../components/DoctorsPanel';
-import { MeasurementsList } from '../components/MeasurementsPanel';
 import SpineLog from '../components/SpineLog';
 import SharedChat from '../components/SharedChat';
-import SharedConnections from '../components/SharedConnections';
+import KindFilter from '../components/KindFilter';
+import { narrow, type Kind } from '../document-kinds';
 import { useI18n } from '../i18n';
 import { useSharedTerms } from '../useListTitles';
 import { translatedOverview } from 'spine-core/share-overview';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
-import { Wordmark } from '../components/Logo';
 import { useShareAccess } from '../core/share/access';
-import { deviceFetch, deviceObjectUrl } from '../core/client';
-import { pagesPdf, pdfName } from '../page-pdf';
-import { paperFonts } from '../pdf-style';
-import { isReaderLanguage } from 'spine-core/languages';
-import { Combobox } from '../components/Combobox';
-import { languageName, useTranslation } from '../i18n/useTranslation';
-import AiLabel from '../components/AiLabel';
+import { languageName } from '../i18n/useTranslation';
 import ShareOverview from '../components/ShareOverview';
 import { useFormat } from '../format';
-import { documentByline, documentTitle, fieldName, isCriticalField, isSection, listTitle, tagName, valueLines } from '../titles';
+import LinkUnavailable from '../components/LinkUnavailable';
+import ShareApproval from '../components/ShareApproval';
+import SharedDocumentView from '../components/SharedDocumentView';
+import SharedTrends from '../components/SharedTrends';
+import { readerFailure } from '../components/share-failure';
+import { Loading } from '../components/ui';
 
-/**
- * A link the owner wants to approve is not opened until this browser is let in (SECURITY.md M-19). The page asks the
- * server where the browser stands, offers to ask the owner, waits while they decide, and only then loads the documents.
- * Nothing is requested from the documents' routes before that: they would answer 403.
- */
 /** The front page, with a note of where the visit came from, so the sign-ups a shared page brings can be counted (a count a day, never who). */
 function fromShare(url: string): string {
   try {
@@ -55,76 +45,24 @@ export function matchesSearch(doc: SharedListDocument, query: string, original: 
   const hay = fold([doc.title, doc.ai_summary, doc.user_notes, doc.provider, doc.doc_type ? t(DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type) : null, doc.doc_date, said?.title, said?.ai_summary, said?.user_notes].filter(Boolean).join(' '));
   return words.every(w => hay.includes(w));
 }
-const fold = (text: string): string => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/**
+ * A link the owner wants to approve is not opened until this browser is let in (SECURITY.md M-19). The page asks the
+ * server where the browser stands, offers to ask the owner, waits while they decide, and only then loads the documents.
+ * Nothing is requested from the documents' routes before that: they would answer 403.
+ */
 export default function PublicShareView() {
   const { id: shareId } = useParams<{ id: string }>();
   const { t } = useI18n();
   const { state, ask, error, code } = useShareAccess(shareId);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
 
   if (!shareId) return null;
   if (state === 'open') return <SharedContent shareId={shareId} />;
-  if (state === 'checking') return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
-  if (state === 'gone' || state === 'unknown' || state === 'broken' || state === 'limit' || state === 'paused') {
-    // A doctor sent a link that no longer opens reads what it was (Spine's name) and what to do, in the page's normal type, not two grey lines on an empty page (F-31).
-    return (
-      <div className="min-h-screen flex items-center justify-center px-4">
-        <div className="text-center max-w-sm">
-          <Wordmark className="mb-8" />
-          <h1 className="text-lg text-gray-900 font-medium mb-2">{t('Link unavailable')}</h1>
-          <p className="text-gray-700">{state === 'gone' ? t('This link has ended. Ask the person who sent it for a new one.') : state === 'unknown' ? t('This link does not open. It may have ended a while ago, or the address may not be whole. Ask the person who sent it.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')}</p>
-          <div className="mt-8 flex items-center justify-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
-        </div>
-      </div>
-    );
+  if (state === 'checking') return <Loading className="min-h-screen flex items-center justify-center text-gray-500" />;
+  if (state === 'gone' || state === 'unknown' || state === 'broken' || state === 'keyless' || state === 'limit' || state === 'paused') {
+    return <LinkUnavailable message={state === 'gone' ? t('This link has ended. Ask the person who sent it for a new one.') : state === 'unknown' ? t('This link does not open. It may have ended a while ago, or the address may not be whole. Ask the person who sent it.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : state === 'keyless' ? t('For safety, this page does not keep the link once its tab has been closed, and a copy of its address leaves the link out. Open the link again from the message you received it in.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')} />;
   }
-
-  return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="max-w-sm w-full text-center">
-        <p className="text-gray-900 font-medium mb-2">{state === 'denied' ? t('Not approved') : t('Approval needed')}</p>
-        {state === 'needed' && (
-          <>
-            <p className="text-gray-500 text-sm mb-4">{t('The person who shared this approves each browser before it opens. Send them a request.')}</p>
-            <label htmlFor="req-note" className="block text-xs text-gray-500 text-left mb-1">{t('Who are you? (optional)')}</label>
-            <input id="req-note" value={note} maxLength={120} onChange={e => setNote(e.target.value)} className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 mb-3" />
-            <button disabled={busy} onClick={async () => { setBusy(true); try { await ask(note); } finally { setBusy(false); } }} className="w-full bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50">{t('Ask for access')}</button>
-            {error && <p className="text-xs text-red-600 mt-3" role="alert">{t('Could not send the request')}</p>}
-          </>
-        )}
-        {state === 'pending' && (
-          <>
-            <p className="text-gray-500 text-sm" role="status">{t('Your request was sent, for this browser only. It opens here when they approve.')}</p>
-            <p className="text-gray-500 text-sm mt-2">{t('This usually takes as long as it takes them to open their phone. You can leave this page open.')}</p>
-            {code && (
-              <div className="mt-4">
-                <p className="text-xs text-gray-500">{t('Your code')}</p>
-                <p className="font-mono text-lg tracking-widest text-gray-900" data-testid="visitor-code">{code}</p>
-                <p className="text-xs text-gray-500 mt-1">{t('Read it to the person who shared this link, so they can check that the request is yours.')}</p>
-              </div>
-            )}
-          </>
-        )}
-        {state === 'denied' && (
-          <>
-            <p className="text-gray-500 text-sm mb-4" role="alert">{t('The person who shared this did not approve this request. Ask them for a new link, or to approve again.')}</p>
-            <button disabled={busy} onClick={async () => { setBusy(true); try { await ask(note); } finally { setBusy(false); } }} className="border border-gray-300 text-gray-800 rounded px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50">{t('Ask again')}</button>
-          </>
-        )}
-        <div className="mt-6 flex items-center justify-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
-      </div>
-    </div>
-  );
-}
-
-/** What the reader is told when the list cannot be read, in their language and never in the server's words (T-62). */
-export function readerFailure(err: unknown, t: (s: string) => string): string {
-  const { status, message } = (err ?? {}) as { status?: number; message?: string };
-  if (status === 410 && message === 'link is not usable') return t('There is nothing in this link to read. Ask the person who sent it.');
-  if (status === 410 || status === 404) return t('This link has ended. Ask the person who sent it for a new one.');
-  return t('This link is not available just now. Try again later.');
+  return <ShareApproval state={state} ask={ask} error={error} code={code} />;
 }
 
 /**
@@ -145,7 +83,7 @@ function SharedContent({ shareId }: { shareId: string }) {
   const [landingUrl, setLandingUrl] = useState<string | null>(null);
   const [chatOn, setChatOn] = useState(false);
   const [about, setAbout] = useState<{ overview: Awaited<ReturnType<typeof api.publicShare.meta>>['overview']; created_at: string | null; expires_at: string | null; download: boolean } | null>(null);
-  const [type, setType] = useState('');
+  const [chosen, setChosen] = useState<Kind>({});
   const [query, setQuery] = useState('');
   const format = useFormat();
   const openId = params.get('d');
@@ -186,28 +124,19 @@ function SharedContent({ shareId }: { shareId: string }) {
     return () => { live = false; window.clearTimeout(timer); };
   }, [shareId, lang, translating, metaReady, t]);
 
-  if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-gray-500">{t('Loading…')}</div>;
-  }
-
-  if (error) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center max-w-sm">
-          <p className="text-gray-900 font-medium mb-2">{t('Link unavailable')}</p>
-          <p className="text-gray-500 text-sm">{error}</p>
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <Loading className="min-h-screen flex items-center justify-center text-gray-500" />;
+  // The list could not be read: said as a link that does not open on the way in is, with Spine's name and the choice of language.
+  if (error) return <LinkUnavailable message={error} />;
 
   const pending = docs.some(d => d.translation_pending);
   const translated = docs.some(d => d.translation && d.translation.status !== 'same' && d.translation.status !== 'off' && d.translation.status !== 'unavailable');
-  const shown = docs.filter(d => (!type || d.doc_type === type) && matchesSearch(d, query, original, t));
+  const found = docs.filter(d => matchesSearch(d, query, original, t));
+  // The languages the shared documents were written in, marked in the language list.
+  const writtenIn = [...new Set(docs.map(d => d.language).filter((l): l is string => !!l))].sort().join(' ');
+  const { types, subs, kind, shown } = narrow(found, chosen, t, aboutWords.specialty);
   const dated = docs.map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
   const written = about?.overview ?? null;
   const shownOverview = written && Object.keys(aboutWords.overview).length > 0 ? translatedOverview(written, aboutWords.overview) : written;
-  const types = [...new Set(docs.map(d => d.doc_type).filter((x): x is NonNullable<typeof x> => !!x))];
   const byYear = shown.reduce<Record<string, SharedListDocument[]>>((acc, doc) => {
     (acc[doc.doc_date ? doc.doc_date.slice(0, 4) : ''] ??= []).push(doc);
     return acc;
@@ -226,12 +155,14 @@ function SharedContent({ shareId }: { shareId: string }) {
         </div>
       )}
       <div className={`mx-auto px-4 sm:px-6 pt-8 ${chatOn ? 'pb-24' : 'pb-8'} ${openId ? 'max-w-6xl' : 'max-w-3xl'}`}>
-        <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-          <div className="min-w-0">
-            <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
-            <p className="text-sm text-gray-500 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
+        {/* The language and the theme stand at the end of the title's line at every width and in every language: beside the title and the line under it together they fitted in
+            some languages and not in others, and went under them where they did not. A long title breaks before they move. */}
+        <div className="mb-6">
+          <div className="flex items-start justify-between gap-x-4">
+            <h1 className="min-w-0 font-display text-[1.75rem] leading-tight font-normal text-gray-900 break-words [hyphens:auto]">{t('Medical history')}</h1>
+            <div data-share-controls className="flex shrink-0 items-center gap-2"><LanguageSwitcher list="all" documents={writtenIn ? writtenIn.split(' ') : undefined} /><ThemeSwitcher /></div>
           </div>
-          <div className="flex items-center gap-2"><LanguageSwitcher list="all" /><ThemeSwitcher /></div>
+          <p className="text-sm text-gray-500 mt-1">{t('Read-only shared view')} · {tn(docs.length, '{n} document', '{n} documents')}</p>
         </div>
 
         {!openId && view === 'documents' && <ShareOverview overview={shownOverview} translated={shownOverview !== (about?.overview ?? null)} createdAt={about?.created_at} expiresAt={about?.expires_at} count={docs.length} years={dated.length > 0 ? [dated[0]!, dated[dated.length - 1]!] : null} />}
@@ -268,17 +199,12 @@ function SharedContent({ shareId }: { shareId: string }) {
           <p className="text-gray-500">{t('No documents in this share.')}</p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="mb-6 space-y-3">
               <input
                 type="search" value={query} onChange={e => setQuery(e.target.value)} aria-label={t('Search these documents')} placeholder={t('Search')}
-                className="min-w-0 w-full sm:w-auto sm:flex-1 text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className="w-full text-sm border border-gray-200 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
-              {types.length > 1 && (
-                <Combobox
-                  ariaLabel={t('All types')} wrapperClassName="relative w-44" value={type} onChange={setType}
-                  options={[{ value: '', label: t('All types') }, ...types.map(x => ({ value: x, label: t(DOC_TYPE_LABELS[x] ?? x) }))]}
-                />
-              )}
+              <KindFilter types={types} subs={subs} kind={kind} total={found.length} showing={shown.length} onChange={setChosen} />
             </div>
             {shown.length === 0 && <p className="text-sm text-gray-500 mb-4">{t('No document matches.')}</p>}
             <div className="space-y-8">
@@ -288,8 +214,8 @@ function SharedContent({ shareId }: { shareId: string }) {
                   <SpineLog
                     items={byYear[year].map(doc => {
                       const said = doc.translation && !original ? doc.translation : null;
-                      const view = { ...doc, title: said?.title ?? doc.title, ai_summary: said?.ai_summary ?? doc.ai_summary };
-                      return { id: doc.id, state: 'done' as const, children: <DocumentCard doc={view} to={`?d=${doc.id}`} owner={false} /> };
+                      const shownDoc = { ...doc, title: said?.title ?? doc.title, ai_summary: said?.ai_summary ?? doc.ai_summary };
+                      return { id: doc.id, state: 'done' as const, children: <DocumentCard doc={shownDoc} to={`?d=${doc.id}`} owner={false} /> };
                     })}
                   />
                 </div>
@@ -311,285 +237,6 @@ function SharedContent({ shareId }: { shareId: string }) {
           {landingUrl && <> · <a href="/for-doctors?ref=share" target="_blank" rel="noopener noreferrer" className="hover:underline">{t('Recommend Spine to your patients')}</a></>}
         </p>
       </div>
-    </div>
-  );
-}
-
-const label = 'block text-xs font-medium text-gray-500 mb-1';
-
-/**
- * Keeping a copy of a shared document (T-68): where the owner let the reader keep the pages, "Download the PDF", made in this browser from the
- * page images the copy holds; otherwise a line saying whom to ask for the files. A copy outlives the link, so it is the owner's choice.
- */
-function KeepACopy({ shareId, pages, title, allowed, by }: { shareId: string; pages: string[]; title: string; allowed: boolean; by: string | null }) {
-  const { t, lang } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  if (!allowed || pages.length === 0) return <p className="text-xs text-gray-500">{by ? t('To keep a copy, ask {name} for the files.', { name: by }) : t('To keep a copy, ask the person who shared this for the files.')}</p>;
-  const save = async () => {
-    setBusy(true); setFailed(false);
-    try {
-      const images = await Promise.all(pages.map(async id => new Uint8Array(await (await deviceFetch(`/api/share/${shareId}/pages/${id}/image`)).arrayBuffer())));
-      const pdf = await pagesPdf(images, title, { language: isReaderLanguage(lang) ? lang : 'en', fonts: await paperFonts() });
-      const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
-      Object.assign(document.createElement('a'), { href, download: pdfName(title) }).click();
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
-    } catch { setFailed(true); } finally { setBusy(false); }
-  };
-  return (
-    <div>
-      <button type="button" disabled={busy} onClick={() => void save()} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50 disabled:opacity-50">{busy ? t('Making the PDF…') : t('Download the PDF')}</button>
-      {failed && <p role="alert" className="mt-1 text-xs text-red-600">{t('The PDF could not be made.')}</p>}
-    </div>
-  );
-}
-
-/** One shared document: the document page without the editing, the details beside the scans when the link allows them. */
-function SharedDocumentView({ shareId, id, translating, original, download, by, titleOf, onBack }: { shareId: string; id: string; translating: boolean; original: boolean; download: boolean; by: string | null; titleOf: (id: string) => string | null | undefined; onBack: () => void }) {
-  const { t, lang, screens } = useI18n();
-  const format = useFormat();
-  const words = useSharedTerms(shareId, translating && !original);
-  const [data, setData] = useState<SharedDocument | null>(null);
-  const [error, setError] = useState('');
-  const [pageIdx, setPageIdx] = useState(0);
-  const [showOriginal, setShowOriginal] = useState(false);
-  // A detail chosen in the list, shown where it was read on its page: with the scans, as on the owner's document page.
-  const [selected, setSelected] = useState<Highlight | null>(null);
-  const tr = useTranslation(translating ? id : null, (lang: string, part: 'head' | 'full'): Promise<TranslatedDocument> => api.publicShare.translation(shareId, id, lang, part));
-
-  useEffect(() => {
-    setData(null);
-    setError('');
-    setPageIdx(0);
-    setSelected(null);
-    api.publicShare.document(shareId, id).then(setData).catch(err => setError(err.message ?? t('Could not open this document.')));
-  }, [shareId, id, t]);
-
-  // A link from the assistant's answer can point at a part of the page: ?section=results scrolls there and lights it briefly.
-  // Again for the same part when the link is followed again, which is why the location's key is a dependency.
-  const location = useLocation();
-  useEffect(() => {
-    const section = new URLSearchParams(location.search).get('section');
-    if (!section || !data) return;
-    const el = document.getElementById(`section-${section}`);
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    el.classList.add('ring-2', 'ring-brand-400');
-    const timer = window.setTimeout(() => el.classList.remove('ring-2', 'ring-brand-400'), 2200);
-    return () => { window.clearTimeout(timer); el.classList.remove('ring-2', 'ring-brand-400'); };
-  }, [location.key, location.search, data]);
-
-  // The pages beside the one shown are fetched meanwhile, so turning to the next does not wait for it to come from the server and be opened.
-  useEffect(() => {
-    if (!data?.scans) return;
-    for (const p of [data.pages[pageIdx + 1], data.pages[pageIdx - 1]]) {
-      if (p) void deviceObjectUrl(`/api/share/${shareId}/pages/${p.id}/image`).catch(() => undefined);
-    }
-  }, [data, pageIdx, shareId]);
-
-  const back = <button type="button" onClick={onBack} className="text-sm text-gray-500 hover:text-gray-800 mb-4">← {t('All documents')}</button>;
-  if (error) return <div>{back}<p className="text-sm text-red-600">{error}</p></div>;
-  if (!data) return <div>{back}<p className="text-sm text-gray-500">{t('Loading…')}</p></div>;
-
-  const { document: doc, fields, measurements, doctors, pages, tags } = data;
-  const useIt = tr.showing && !original && !showOriginal ? tr.translation : null;
-  const title = useIt?.title ?? doc.title;
-  const summary = useIt?.ai_summary ?? doc.ai_summary;
-  const notes = useIt?.user_notes ?? doc.user_notes;
-  const single = fields.filter(f => f.group_no === null);
-  const groups = [...new Set(fields.filter(f => f.group_no !== null).map(f => f.group_no as number))];
-  const currentPage = pages[pageIdx];
-  /** What a detail is shown with on the scan, or null when there is nothing to show it on. */
-  const placeOf = (r: { id: string; page_id?: string; bbox_x0?: number | null; bbox_y0?: number | null; bbox_x1?: number | null; bbox_y1?: number | null }): Highlight | null =>
-    data.scans && r.page_id && r.bbox_x0 != null && pages.some(p => p.id === r.page_id)
-      ? { id: r.id, page_id: r.page_id, bbox_x0: r.bbox_x0, bbox_y0: r.bbox_y0 ?? null, bbox_x1: r.bbox_x1 ?? null, bbox_y1: r.bbox_y1 ?? null }
-      : null;
-  const choose = (place: Highlight | null) => {
-    if (!place) return;
-    if (selected?.id === place.id) { setSelected(null); return; }
-    setSelected(place);
-    setPageIdx(pages.findIndex(p => p.id === place.page_id));
-  };
-
-  const field = (f: SharedDocument['fields'][number]) => {
-    const place = placeOf(f);
-    return (
-      <FieldRow
-        key={f.id} label={useIt?.fields[f.id]?.label ?? fieldName(f.label, t)} stored={f.label} value={useIt?.fields[f.id]?.value ?? f.value}
-        original={useIt && useIt.fields[f.id] && useIt.fields[f.id].value !== f.value ? f.value : null}
-        critical={!!useIt && isCriticalField(f.label)}
-        onSelect={place ? () => choose(place) : undefined} selected={selected?.id === f.id}
-      />
-    );
-  };
-
-  return (
-    <div>
-      {back}
-      <div className="flex flex-col md:flex-row gap-6">
-        <div className={`w-full shrink-0 flex flex-col gap-4 ${data.scans && pages.length > 0 ? 'md:w-96' : 'md:max-w-2xl'}`}>
-          <div id="section-summary" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
-            <h2 className="text-lg font-semibold text-gray-900 break-words">{documentTitle({ ...doc, title }, t)}</h2>
-            <p className="text-sm text-gray-500">{documentByline(doc, t, format.date)}</p>
-            {data.episode && <p className="text-sm text-gray-500 mt-1">{t('Episode: {name}', { name: data.episode.title && words.episode(data.episode.title) !== data.episode.title ? words.episode(data.episode.title) : doc.language && screens !== doc.language && !original ? episodeDates(data.episode, t, format.date) : episodeName(data.episode, t, format.date) })}</p>}
-            {tags.length > 0 && (
-              <div className="flex flex-wrap gap-1 mt-2">
-                {tags.map(tag => <span key={tag} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{words.tag(tagName(tag, t))}</span>)}
-              </div>
-            )}
-            {translating && (tr.translating || tr.active) && (
-              <p className="text-xs text-gray-500 mt-2" role="status">
-                {tr.translating ? t('Translating…') : t('Machine translation from {language}. The original document prevails: check it before relying on a detail.', { language: languageName(tr.translation?.source_language ?? doc.language, lang) || t('the original language') })}{' '}
-                {tr.active && (
-                  <button type="button" onClick={() => setShowOriginal(o => !o)} className="text-brand-600 hover:underline">
-                    {showOriginal ? t('Show translation') : t('Show original')}
-                  </button>
-                )}
-              </p>
-            )}
-            {summary && <p className="text-sm text-gray-700 leading-relaxed mt-4"><AiLabel className="mr-1.5" />{summary}</p>}
-            {useIt && doc.ai_summary && summary !== doc.ai_summary && <Original text={doc.ai_summary} />}
-            {notes && (
-              <div id="section-notes" className="mt-4 rounded-lg transition-shadow">
-                <p className={label}>{t('Notes')}</p>
-                <p className="text-sm text-gray-700 whitespace-pre-wrap">{notes}</p>
-                {useIt && doc.user_notes && notes !== doc.user_notes && <Original text={doc.user_notes} />}
-              </div>
-            )}
-          </div>
-
-          {doctors.length > 0 && (
-            <div id="section-doctors" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
-              <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Doctors')}</h3>
-              <DoctorsList plain doctors={doctors.map(d => ({ ...d, role: d.role as 'author', specialty: useIt && d.id in useIt.doctors ? useIt.doctors[d.id] : d.specialty }))} />
-            </div>
-          )}
-
-          {measurements.length > 0 && (
-            <div id="section-results" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
-              <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Measurements')}</h3>
-              <MeasurementsList
-                plain items={measurements.map(m => ({ ...m, flag: m.flag as 'low' | 'high' | 'normal' | null, name: useIt?.measurements[m.id] ?? m.name }))}
-                selectedId={selected?.id} onSelect={measurements.some(m => placeOf(m)) ? m => choose(placeOf(m)) : undefined}
-              />
-            </div>
-          )}
-
-          {fields.length > 0 && (
-            <div id="section-fields" className="bg-white border border-gray-200 rounded-lg p-4 transition-shadow">
-              <h3 className="font-medium text-gray-900 mb-3 text-sm">{t('Details')}</h3>
-              <div className="space-y-1">
-                {single.map(field)}
-                {groups.map(no => (
-                  <div key={no} className="border border-gray-100 rounded-lg p-1 my-2">
-                    {fields.filter(f => f.group_no === no).map(field)}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <SharedConnections shareId={shareId} id={id} titleOf={titleOf} />
-          <KeepACopy shareId={shareId} pages={data.scans ? pages.map(p => p.id) : []} title={documentTitle({ ...doc, title }, t)} allowed={download} by={by} />
-        </div>
-
-        {data.scans && pages.length > 0 && (
-          <div className="flex-1 min-w-0">
-            {pages.length > 1 && (
-              <div className="flex flex-wrap gap-1 mb-3">
-                {pages.map((p, i) => (
-                  <button
-                    key={p.id} type="button" onClick={() => setPageIdx(i)}
-                    className={`text-xs px-2 py-1 rounded ${i === pageIdx ? 'bg-brand-600 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-gray-300'}`}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
-              </div>
-            )}
-            {currentPage && (
-              <PageImageOverlay
-                key={currentPage.id} page={currentPage} number={pageIdx + 1} highlightField={selected}
-                src={`/api/share/${shareId}/pages/${currentPage.id}/image`}
-              />
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** The same rows as the document page: a short value beside its name, a long one under it. */
-export function FieldRow({ label: name, stored, value: read, original = null, critical = false, onSelect, selected = false }: { label: string; stored: string; value: string; original?: string | null; critical?: boolean; onSelect?: () => void; selected?: boolean }) {
-  const { t } = useI18n();
-  const format = useFormat();
-  // A date the reading wrote as 2025-09-16 is shown as the reader's page writes dates, as the owner's document page does.
-  const value = /^\d{4}-\d{2}-\d{2}$/.test(read.trim()) ? format.date(read.trim()) : read;
-  // In a translation: the original under the translated value, and allergies, medicines and doses marked to be checked against it.
-  // One that can be shown on the scan is chosen like a row of the owner's document page.
-  const mark = `${critical ? 'bg-amber-50 border border-amber-300 rounded-lg' : ''} ${onSelect ? `cursor-pointer rounded-lg ${selected ? 'bg-yellow-50' : 'hover:bg-gray-50'}` : ''}`;
-  const choose = onSelect ? {
-    role: 'button', tabIndex: 0, 'aria-pressed': selected, onClick: onSelect,
-    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } },
-  } : {};
-  const was = original && (
-    <p className="mt-1 text-gray-500 break-words">{critical && <span className="font-medium text-amber-800">{t('Check against the original')}: </span>}{t('Original')}: {original}</p>
-  );
-  if (isSection(value)) {
-    return (
-      <div {...choose} className={`p-2 text-xs ${mark}`}>
-        <span className="font-medium text-gray-500">{name}</span>
-        <div className="mt-1 space-y-1 text-gray-900 leading-relaxed break-words">
-          {valueLines(stored, value).map((line, i) => <p key={i}>{line}</p>)}
-        </div>
-        {was}
-      </div>
-    );
-  }
-  return (
-    <div {...choose} className={`p-2 text-xs ${mark}`}>
-      <div className="flex items-start justify-between gap-3">
-        <span className="font-medium text-gray-500 shrink-0">{name}</span>
-        <span className="text-gray-900 text-right break-words min-w-0">{value}</span>
-      </div>
-      {was}
-    </div>
-  );
-}
-
-/** The document's own words under their translation. */
-function Original({ text }: { text: string }) {
-  const { t } = useI18n();
-  return (
-    <details className="mt-2 text-xs text-gray-500">
-      <summary className="cursor-pointer">{t('Original text')}</summary>
-      <p className="mt-1 whitespace-pre-wrap">{text}</p>
-    </details>
-  );
-}
-
-/** The shared documents' values over time: the list of tests, and one test's chart. */
-function SharedTrends({ shareId, names, name, translate, titleOf }: { shareId: string; names: TrendName[]; name: string | null; translate: boolean; titleOf: (id: string) => string | null | undefined }) {
-  const { t, lang } = useI18n();
-  // The tests named in the reader's language, the name as printed beside it (T-64).
-  const words = useSharedTerms(shareId, translate);
-  const [series, setSeries] = useState<TrendSeries | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    setSeries(null);
-    setError('');
-    if (name) api.publicShare.trendSeries(shareId, name).then(setSeries).catch(err => setError(err.message ?? t('Could not load')));
-  }, [shareId, name, t]);
-
-  if (!name) return <TestList names={names} hrefFor={canonical => `?view=trends&name=${encodeURIComponent(canonical)}`} label={words.test} showOriginal />;
-  return (
-    <div>
-      <Link to="?view=trends" className="text-xs text-gray-500 hover:text-gray-600 block mb-3">← {t('All tests')}</Link>
-      {error ? <p className="text-sm text-red-600" role="alert">{error}</p>
-        : !series ? <p className="text-sm text-gray-500">{t('Loading…')}</p>
-        : <SeriesBody series={series} documentHref={id => `?d=${id}`} label={words.test} showOriginal documentTitle={(id, title) => { const shown = titleOf(id) ?? title; return shown && listTitle(shown, lang); }} />}
     </div>
   );
 }

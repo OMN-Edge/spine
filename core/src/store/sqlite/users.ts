@@ -1,35 +1,69 @@
 import { starterTagId } from '../ids.js';
 import type { Database } from './driver.js';
-import type { NewUser, PasskeyRecord, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
+import type { NewUser, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
 
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
 import { STARTER_TAGS } from '../../tags.js';
+import { countOf } from './sql.js';
+import { PASSKEY_COLUMNS, USER_COLUMNS, asPasskey } from '../account-rows.js';
+
+/**
+ * The records tables a user's deletion or wipe empties: children before parents, because foreign keys are enforced (the FTS triggers on documents
+ * keep the search index in step). Every table of `REPLICATED` is here (`users.test.ts` holds the two together): one missing failed the delete on a foreign key.
+ */
+export const RECORD_TABLES = [
+  'share_link_keys',
+  'match_decisions',
+  'share_link_events',
+  'share_link_access_log',
+  'share_access_requests',
+  'share_links',
+  'document_tags',
+  'extracted_fields',
+  'measurements',
+  'measurement_aliases',
+  'document_doctors',
+  'document_translations',
+  'term_translations',
+  'document_embeddings',
+  'chat_messages',
+  'chat_conversations',
+  'document_links',
+  'episode_documents',
+  'episodes',
+  'removed_readings',
+  'reminders',
+  'documents',
+  'doctors',
+  'pages',
+  'emergency_scans',
+  'emergency_cards',
+  'regroup_plans',
+  'source_files',
+  'tags',
+  'guide_marks',
+  'vault_files',
+];
 
 export function userRepository(db: Database): UserRepository {
   const insert = db.prepare(`
     INSERT INTO users (id, email, password_hash, created_at, email_verified_at, approved, health_consent_at, health_consent_version, terms_accepted_at, terms_version, language)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const listPasskeys = db.prepare('SELECT * FROM user_passkeys WHERE user_id = ? ORDER BY created_at, id');
-  const findPasskey = db.prepare('SELECT * FROM user_passkeys WHERE id = ?');
+  const listPasskeys = db.prepare(`SELECT ${PASSKEY_COLUMNS} FROM user_passkeys WHERE user_id = ? ORDER BY created_at, id`);
+  const findPasskey = db.prepare(`SELECT ${PASSKEY_COLUMNS} FROM user_passkeys WHERE id = ?`);
   const addPasskey = db.prepare('INSERT OR IGNORE INTO user_passkeys (id, user_id, public_key, counter, transports, name, backed_up, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const touchPasskey = db.prepare('UPDATE user_passkeys SET counter = MAX(counter, ?), last_used_at = ? WHERE id = ?');
   const renamePasskey = db.prepare('UPDATE user_passkeys SET name = ? WHERE id = ? AND user_id = ?');
   const removePasskey = db.prepare('DELETE FROM user_passkeys WHERE id = ? AND user_id = ?');
   const setPasskeyKey = db.prepare('UPDATE user_passkeys SET wrapped_key = ? WHERE id = ? AND user_id = ?');
-  const asPasskey = (r: Record<string, unknown>): PasskeyRecord => ({
-    id: r.id as string, user_id: r.user_id as string, public_key: r.public_key as string, counter: r.counter as number,
-    transports: r.transports ? (JSON.parse(r.transports as string) as string[]) : null, name: r.name as string,
-    backed_up: r.backed_up === 1, created_at: r.created_at as string, last_used_at: (r.last_used_at as string | null) ?? null,
-    wrapped_key: (r.wrapped_key as string | null) ?? null,
-  });
   const setConsent = db.prepare('UPDATE users SET health_consent_at = ?, health_consent_version = ?, terms_accepted_at = ?, terms_version = ? WHERE id = ?');
   // Which tables exist: the server's database has none for records (scope `accounts`), so a user has no starter tags there and deleting
   // one has only the account's tables to empty.
   const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(t => t.name));
   const insertTag = tables.has('tags') ? db.prepare('INSERT OR IGNORE INTO tags (id, user_id, name) VALUES (?, ?, ?)') : null;
-  const findByEmail = db.prepare('SELECT * FROM users WHERE email = ?');
-  const findById = db.prepare('SELECT * FROM users WHERE id = ?');
+  const findByEmail = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE email = ?`);
+  const findById = db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`);
   const datesOf = db.prepare('SELECT id, created_at, approved_at FROM users WHERE id = ?');
   const setPassword = db.prepare(
     'UPDATE users SET password_hash = ?, auth_version = auth_version + 1 WHERE id = ?',
@@ -122,38 +156,6 @@ export function userRepository(db: Database): UserRepository {
     if (insertTag && user.starterTags !== false) for (const name of STARTER_TAGS) insertTag.run(starterTagId(user.id, name), user.id, name);
   });
 
-  // Children before parents, because foreign keys are enforced. The FTS triggers
-  // on documents keep the search index in step.
-  const RECORD_TABLES = [
-    'share_link_keys',
-    'match_decisions',
-    'share_link_events',
-    'share_link_access_log',
-    'share_access_requests',
-    'share_links',
-    'document_tags',
-    'extracted_fields',
-    'measurements',
-    'measurement_aliases',
-    'document_doctors',
-    'document_translations',
-    'term_translations',
-    'document_embeddings',
-    'chat_messages',
-    'chat_conversations',
-    'document_links',
-    'episode_documents',
-    'episodes',
-    'removed_readings',
-    'documents',
-    'doctors',
-    'pages',
-    'emergency_scans',
-    'emergency_cards',
-    'regroup_plans',
-    'source_files',
-    'tags',
-  ];
   const emptying = (names: readonly string[]) => names.filter(table => tables.has(table)).map(table => db.prepare(`DELETE FROM ${table} WHERE user_id = ?`));
   const deleteFrom = emptying([...RECORD_TABLES, ...ACCOUNT_TABLES]);
   // Grants and invitations name the account as the owner or as the delegate, not as `user_id`.
@@ -254,7 +256,7 @@ export function userRepository(db: Database): UserRepository {
     },
 
     async countWaiting() {
-      return Number((waitingCount.get() as { n: number }).n);
+      return countOf(waitingCount);
     },
 
     async markVerified(id, at) {
@@ -345,7 +347,7 @@ export function userRepository(db: Database): UserRepository {
     },
 
     async countRecoveryCodes(userId) {
-      return (countCodes.get(userId) as { n: number }).n;
+      return countOf(countCodes, userId);
     },
 
     async disableTotp(userId) {

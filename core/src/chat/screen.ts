@@ -1,6 +1,8 @@
 import { getStore } from '../store/index.js';
+import { oneOf } from '../one-of.js';
 import type { ChatRecord } from '../llm/types.js';
 import type { Document, MeasurementFlag, SourceFile } from '../types.js';
+import { clip } from './text.js';
 
 /**
  * Where a value stands, as the model is told it: a phrase it puts in the reader's language, not a bare "high" or "low" it would quote in
@@ -33,6 +35,8 @@ export type ScreenPage = (typeof SCREEN_PAGES)[number];
 
 /** The parts of a document page an answer can point to; the page has an element for each. */
 export const DOCUMENT_SECTIONS = ['summary', 'notes', 'doctors', 'results', 'fields', 'chain'] as const;
+export const isDocumentSection = oneOf(DOCUMENT_SECTIONS);
+const isScreenPage = oneOf(SCREEN_PAGES);
 export type DocumentSection = (typeof DOCUMENT_SECTIONS)[number];
 
 export interface ScreenContext {
@@ -72,8 +76,9 @@ const text = (v: unknown, max: number): string | undefined => (typeof v === 'str
 export function checkScreen(value: unknown): ScreenContext | string {
   if (!value || typeof value !== 'object') return 'screen must be an object';
   const s = value as Record<string, unknown>;
-  if (!(SCREEN_PAGES as readonly string[]).includes(s.page as string)) return 'screen.page is not one of the known pages';
-  const out: ScreenContext = { page: s.page as ScreenPage };
+  const page = s.page;
+  if (!isScreenPage(page)) return 'screen.page is not one of the known pages';
+  const out: ScreenContext = { page };
   for (const key of ['documentId', 'uploadId', 'doctorId', 'selectedId'] as const) {
     if (s[key] === undefined) continue;
     if (!isId(s[key])) return `screen.${key} must be an id`;
@@ -121,8 +126,6 @@ export interface ResolvedScreen {
   /** Plain lines about the screen that are not documents (an upload's state, a doctor, the selection). */
   facts: string[];
 }
-
-const clip = (value: string, n: number) => (value.length > n ? `${value.slice(0, n)}…` : value);
 
 export async function resolveScreen(userId: string, screen: ScreenContext | null): Promise<ResolvedScreen | null> {
   if (!screen) return null;

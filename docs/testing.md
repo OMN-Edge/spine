@@ -14,14 +14,14 @@ Five words this page uses:
 |---|---|---|
 | Question | Does our code do what it says, given any answer a model might give? | Does the whole thing work with the real model and real PDFs? |
 | Command | `npm test` | `npm run test:integration -w spine-server` |
-| Where | `core/src/__tests__/` (the units), `server/src/__tests__/` (the whole composed app), `web/src/` (the device) and `packages/*/src/__tests__/` (invoices and billing) | `server/src/__integration__/` |
+| Where | `core/src/__tests__/` (the units), `server/src/__tests__/` (the whole composed app), `web/src/` (the device) and `billing/*/src/**/__tests__/` (billing) | `server/src/__integration__/` |
 | Model | Never. Scripted stand-ins; `vitest.config.ts` blanks the provider key so a test cannot call one by accident | The one named in `.env` |
-| Speed, cost | Seconds, free | Minutes, a few hundred model calls (the configured model's price) |
-| Run it | On every change | All of it before a release; after changing a prompt, a tool, the pipeline, a provider or the model, the flows that change concerns |
+| Speed, cost | Seconds, free | About twenty minutes and some 2.5 million tokens in and 0.3 million out for the whole suite, paid at the configured model's price ([What the checks cost](#what-the-checks-cost)) |
+| Run it | On every change | All of it before a pull request to `main` (a release); after changing a prompt, a tool, the pipeline, a provider or the model, only the flows that change concerns |
 
 The unit suite is the net under every change. The integration suite is what tells you that a prompt still gets a real model to do the right thing, which nothing else can.
 
-`npm test` at the root runs the tests of the five npm workspaces, one after the other: `core`, `packages/anaf`, `packages/billing`, `server` and `web`. For one of them, name it: `npm test -w spine-core` (`spine-anaf`, `spine-billing`, `spine-server`, `spine-web`).
+`npm test` at the root runs the tests of the five npm workspaces, one after the other: `core`, `billing/client`, `billing/service`, `server` and `web`. For one of them, name it: `npm test -w spine-core` (`billing-client`, `billing-service`, `spine-server`, `spine-web`).
 
 **No test may skip unseen.** A skipped test is reported as a pass. The PDF tests need poppler (`core/src/testing/tools.ts`): on a laptop without it they skip with a note, and where `CI` is set a missing tool fails the run, which is why both pipelines install `poppler-utils`. A WebKit that cannot start fails `check:webkit` for the same reason.
 
@@ -54,9 +54,9 @@ The structural rules (layering, what the shared code may import, what ships in a
 
 | Command | Question | Needs |
 |---|---|---|
-| `npm run build` (at the root), `npm run typecheck -w spine-core -w spine-anaf -w spine-billing -w spine-server` | Does it compile? The build covers everything, the web app and the device core (`web/tsconfig.core.json`) too. Core is built first and the two packages next, because the server uses their output | nothing |
+| `npm run build` (at the root), `npm run typecheck -w spine-core -w billing-client -w billing-service -w spine-server` | Does it compile? The build covers everything, the web app and the device core (`web/tsconfig.core.json`) too. Core is built first and the two packages next, because the server uses their output | nothing |
 | `npm test -w spine-core`, `npm test -w spine-server` | Does the code do what it says? Core holds the unit tests (the store contract, sync rules, the share allow-list, the parser and the model interface); the server holds the tests that drive the whole composed app, with a login. Includes `requirements.test.ts`: every `FR-`, `TR-` and `CR-` ID cited anywhere in the repository is defined once in [requirements.md](requirements.md) | nothing |
-| `npm test -w spine-anaf`, `npm test -w spine-billing` | Are invoices right (the e-Factura XML, the PDF, the VAT, the accountant's journal), and what is paid back on a withdrawal? The rest of billing is tested in the server, in its `billing-*.test.ts` files | nothing |
+| `npm test -w billing-client`, `npm test -w billing-service` | Are invoices right (the e-Factura XML, the PDF, the VAT, the accountant's journal), what is paid back on a withdrawal, what the app is told, and is an event's signature checked? Every invoicing plugin passes the same contract with its outside service scripted (`plugins/invoicing/contract.ts`, run by `invoicing-contract.test.ts`), and only the plugins name a provider (`containment.test.ts`). The rest of billing is tested through Spine's routes, in the server's `billing-*.test.ts` files | nothing |
 | `npm run test:accounts -w spine-server` (and `-w spine-core`) | Does it still hold on the accounts-only database the server runs (SECURITY.md **M-37**)? | nothing |
 | `npm run test:shim -w spine-server` (and `-w spine-core`) | Does the same suite hold on the WebAssembly SQLite the browser runs? | nothing |
 | `npm run test:postgres -w spine-server` | Do the accounts' routes work on the Postgres adapter (Postgres in WebAssembly, so nothing to install)? Nearly the list of `test:accounts`, without the backup (a Postgres database is backed up by its host). The adapter's own tests are in `core/src/__tests__/postgres-store.test.ts` and run with `npm test -w spine-core` | nothing |
@@ -75,6 +75,21 @@ The structural rules (layering, what the shared code may import, what ships in a
 | `npm run check-embeddings -w spine-server` | Does the embedding model of the settings answer? One small call; if it fails, it lists the models the provider serves where it can | a build, `.env` and `relay.env` |
 | `npm run test:integration -w spine-server` | Does a real model do the right thing with the prompts? | a model in `.env` |
 
+### What the checks cost
+
+Every check above runs on the machine it is started on and is free, except those that call a model or a provider with the keys of `.env`: they are paid by whoever's project those keys bill, at the model's price. Measured on 2026-12-06 with Gemini 3.5 Flash on Vertex AI (Cloud Monitoring's token counts for the hours of the runs; the price is Google's list price of $1.50 a million tokens in and $9 a million out, to be checked against the provider's pricing page when it changes):
+
+| Check | What it calls | One run |
+|---|---|---|
+| `npm run test:integration -w spine-server`, all of it | The model, a few hundred times, and the embeddings | About 2.1 to 2.6 million tokens in and 0.3 million out: some $6 to $7 |
+| `npm run test:integration -- <flow>` | The same, for one or two flows | The two grouping flows: about 0.11 million in and 0.01 million out, some $0.30 |
+| `SPINE_CHECK_REAL=1` on `check:app`, `check:sort` and the `*-try` scripts | The model and the embeddings, as the flows do | Comparable to the flows the run goes through; not measured one by one |
+| `check:admin-ai`, `check-embeddings` | One small call each | Cents |
+| `check:buy-flow`, `screens` | Stripe's sandbox | Free (test mode) |
+| Everything else (the unit suites on every engine, `check:browser`, `check:webkit`, `check:app`, `check:sort`, `check:erase`, the smoke test, the scans) | A scripted stand-in for the model; nothing outside the machine | Free |
+
+So the paid checks are run where they answer something the free ones cannot: the flows a change to a prompt, a tool, the pipeline or the model concerns, when it is made; and the whole suite once before a pull request to `main`, not before every deploy of a branch. A deploy between two releases runs every free check.
+
 ### What CI runs, on your machine
 
 CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans directly. Each part installs and builds what it needs:
@@ -92,7 +107,7 @@ No part runs `test:shim`, `test:postgres` or the coverage report: run those your
 
 ## Where the unit tests are
 
-The code is five npm workspaces: `core/` (what the browser's core runs, and the server's tests), `packages/anaf/` (invoices sent to ANAF, the Romanian tax authority), `packages/billing/` (payments and invoicing), `server/` and `web/`. Install once at the root. The table names the main files, not every one. They are in `server/src/__tests__/`, which drive the whole composed app, except the parser, OCR, read-page, continuation, grounding, legacy-database, i18n and llm ones, which are in `core/src/__tests__/`. The figures change with every commit, so they are not copied here; `npm run test:coverage -w spine-server` measures them and fails below the floor set in `server/vitest.config.ts`.
+The code is five npm workspaces: `core/` (what the browser's core runs, and the server's tests), `billing/client/` and `billing/service/` (billing as a service of its own: payments, invoices, ANAF's e-Factura), `server/` and `web/`. Install once at the root. The table names the main files, not every one. They are in `server/src/__tests__/`, which drive the whole composed app, except the parser, OCR, read-page, continuation, grounding, legacy-database, i18n and llm ones, which are in `core/src/__tests__/`. The figures change with every commit, so they are not copied here; `npm run test:coverage -w spine-server` measures them and fails below the floor set in `server/vitest.config.ts`.
 
 | Area | Files | Notes |
 |---|---|---|
@@ -186,7 +201,7 @@ Fixtures are invented (`support/fixtures.ts`, `support/archive.ts`): no real per
 
 | File | Needs | What it goes through |
 |---|---|---|
-| `journey.it.ts` | model, poppler | A physician's export of six mixed pages is attached in the chat. The app reads it and reports in that conversation (documents, doctors, tests). The pages are checked with the model, the plan finds both mixed documents and is sure of them, the assistant proposes the groups, Confirm regroups and reads them again (values, date and provider come out right), the grouping is confirmed through the assistant, and a question about the result is answered with the right value and its source |
+| `journey.it.ts` | model, poppler | A physician's export of six mixed pages is attached in the chat. The app reads it and reports in that conversation (documents, doctors, tests). The pages are checked with the model, the plan finds both mixed documents and is sure of them, the assistant says what was found, applying the groups regroups the pages and they are read again (values, date and provider come out right), the grouping is confirmed through the assistant, and a question about the result is answered with the right value and its source |
 | `chat-qa.it.ts` | model | Questions about a value and its change, about the tests a consultation asked for, about "this" on a document page, about something that is not in the records (no invention), about treatment (no advice), and a follow-up in the same conversation; the archive is unchanged afterwards |
 | `chat-sample.it.ts` | model, poppler | The sample records (all of them, loaded through the demo route): TSH followed from 9.80 to 2.30 across two laboratories and the annual check-up, the tests the cardiologist asked for at the laboratory, the current levothyroxine dose from the latest prescription, "this" on the urine culture's page, a question in Romanian answered in Romanian, no number for an HbA1c never done, a share of the cardiology visits prepared as a card (no dermatology) with nothing written. The values are the ones the archive is drawn from. |
 | `chat-actions.it.ts` | model | Sharing (finds the visit and the tests it asked for; reasons about dates to pick both visits and only the March tests; scans and questions are not the model's to set; the recipient then sees exactly those), a note, a correction of one result, tags, changing and revoking an existing link, asking which link when two fit, and a document that tries to give the assistant instructions |

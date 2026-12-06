@@ -20,7 +20,8 @@ export interface EpisodeLink {
   source?: 'auto' | 'owner';
 }
 
-const dayOf = (date: string | null): number | null => {
+/** A date (YYYY-MM-DD) as a day count since the epoch, for differences in days; null for none or one that cannot be read. */
+export const dayOf = (date: string | null): number | null => {
   if (!date) return null;
   const t = Date.parse(`${date}T00:00:00Z`);
   return Number.isNaN(t) ? null : Math.floor(t / DAY);

@@ -1,10 +1,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { useSettings } from 'spine-core/config.js';
-import { readBillingConfig } from '../billing/config.js';
-import { billingProvider, type Enabled } from '../billing/provider.js';
-import { STRIPE_VERSION, verifySignature } from 'spine-billing/providers/stripe.js';
-import { withdrawalConsent } from '../billing/provider.js';
+import type { PaymentSettings as Enabled } from 'billing-service/settings.js';
+import { paymentConfig as readBillingConfig, providerFor as billingProvider } from './helpers/billing-context.js';
+import { STRIPE_VERSION, verifySignature } from 'billing-service/plugins/payments/stripe.js';
+import { withdrawalConsent } from '../billing/client.js';
 
 /**
  * What is particular to Stripe, on top of what every adapter does (`billing-provider.test.ts`): how a delivery is signed, how Stripe's statuses and the end
@@ -237,11 +237,14 @@ describe('opening the portal', () => {
 describe('reading a price', () => {
   it('gives the amount in the major unit, the currency and how often it repeats', async () => {
     stripeApi({ json: { id: 'pri_year', active: true, unit_amount: 2490, currency: 'eur', recurring: { interval: 'year' }, product: 'prod_main' } });
-    expect(await provider.readPrice('pri_year')).toEqual({ amount: 24.9, currency: 'EUR', interval: 'year', productId: 'prod_main' });
+    expect(await provider.readPrice('pri_year')).toEqual({ amount: 24.9, amountMinor: 2490, currency: 'EUR', interval: 'year', productId: 'prod_main' });
     stripeApi({ json: { id: 'pri_topup', active: true, unit_amount: 1999, currency: 'eur', recurring: null } });
-    expect(await provider.readPrice('pri_topup')).toEqual({ amount: 19.99, currency: 'EUR', interval: null, productId: null });
+    expect(await provider.readPrice('pri_topup')).toEqual({ amount: 19.99, amountMinor: 1999, currency: 'EUR', interval: null, productId: null });
     stripeApi({ json: { id: 'pri_yen', active: true, unit_amount: 500, currency: 'jpy', recurring: null } });
-    expect(await provider.readPrice('pri_yen')).toMatchObject({ amount: 500, currency: 'JPY' });
+    expect(await provider.readPrice('pri_yen')).toMatchObject({ amount: 500, amountMinor: 500, currency: 'JPY' });
+    // The amount as Stripe counts it, never one made again from the major unit: three digits for a dinar, none for the yen.
+    stripeApi({ json: { id: 'pri_kwd', active: true, unit_amount: 12345, currency: 'kwd', recurring: null } });
+    expect(await provider.readPrice('pri_kwd')).toMatchObject({ amount: 12.345, amountMinor: 12345, currency: 'KWD' });
   });
 
   it('shows no price that is archived, has no single amount, or Stripe does not know', async () => {

@@ -2,7 +2,8 @@ import CompanyLine from '../components/CompanyLine';
 import { useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { inputClass, Notice, secondaryButtonClass } from '../components/AuthCard';
+import { Field, Notice } from '../components/AuthCard';
+import { secondaryButtonClass } from '../components/buttons';
 import TwoFactor from '../components/TwoFactor';
 import Sessions from '../components/Sessions';
 import YourData from '../components/YourData';
@@ -17,8 +18,10 @@ import RecoveryKitSettings from '../components/RecoveryKitSettings';
 import EmailRecovery from '../components/EmailRecovery';
 import AccountLanguage from '../components/AccountLanguage';
 import MailNotes from '../components/MailNotes';
-import { checkPasswordPolicy } from '../crypto/password-policy';
+import { checkPasswordPolicy, PasswordPolicyError } from '../crypto/password-policy';
+import { policyMessage } from '../crypto/password-words';
 import { useI18n } from '../i18n';
+import PasswordConfirm from '../components/PasswordConfirm';
 
 export default function Account() {
   const { t } = useI18n();
@@ -35,13 +38,13 @@ export default function Account() {
     setDone(false);
     if (next !== again) return setError(t('The two new passwords do not match'));
     const problem = checkPasswordPolicy(next, { email });
-    if (problem) return setError(problem === 'short' ? t('The password must be at least 12 characters.') : problem === 'long' ? t('The password is too long.') : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.'));
+    if (problem) return setError(t(policyMessage(problem)));
     try {
       await api.auth.changePassword(current, next);
       setDone(true);
       setCurrent(''); setNext(''); setAgain('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('Could not change the password'));
+      setError(err instanceof PasswordPolicyError ? t(policyMessage(err.problem)) : err instanceof Error ? err.message : t('Could not change the password'));
     }
   };
 
@@ -80,12 +83,9 @@ export default function Account() {
         <form onSubmit={submit} className="bg-white border border-gray-200 rounded-lg p-5 mt-6">
           <h3 className="font-medium text-gray-900 mb-1">{t('Change your password')}</h3>
           <p className="text-sm text-gray-500 mb-4">{t('The one you sign in with and that opens your records.')}</p>
-          <input type="password" placeholder={t('Current password')} autoComplete="current-password"
-            value={current} onChange={e => setCurrent(e.target.value)} className={inputClass} />
-          <input type="password" placeholder={t('New password (at least 12 characters)')} autoComplete="new-password"
-            value={next} onChange={e => setNext(e.target.value)} className={inputClass} />
-          <input type="password" placeholder={t('New password again')} autoComplete="new-password"
-            value={again} onChange={e => setAgain(e.target.value)} className={inputClass} />
+          <PasswordConfirm password={current} onPassword={setCurrent} passwordLabel={t('Current password')} />
+          <Field label={t('New password (at least 12 characters)')} type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} />
+          <Field label={t('New password again')} type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} />
           {error && <Notice kind="error">{error}</Notice>}
           {done && <Notice kind="ok">{t('Password changed. Your other sessions have been signed out.')}</Notice>}
           <button type="submit" className={secondaryButtonClass}>{t('Change password')}</button>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { Notice, secondaryButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { secondaryButtonClass } from './buttons';
 import { useI18n } from '../i18n';
 
 /**
@@ -32,7 +33,7 @@ export default function MailNotes() {
           : t('Spine sends you no notes about using it. Mail about your account and the reminders you set still come.')}
       </p>
       {error && <Notice kind="error">{error}</Notice>}
-      <button type="button" onClick={change} disabled={busy} className={`${secondaryButtonClass} disabled:opacity-50`}>{on ? t('Stop the notes') : t('Send me the notes')}</button>
+      <button type="button" onClick={change} disabled={busy} className={secondaryButtonClass}>{on ? t('Stop the notes') : t('Send me the notes')}</button>
     </section>
   );
 }

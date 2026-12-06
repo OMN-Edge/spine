@@ -2,8 +2,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser } from './helpers/seed.js';
-import { resetCatalog } from '../billing/catalog.js';
+import { resetPrices as resetCatalog } from 'billing-service/domain/prices.js';
 import { setSale, PREMIUM_SALE, FAMILY_SALE, ESSENTIAL_SALE } from './helpers/catalog.js';
+import { putSubscription, askWithdrawal, decideWithdrawal } from './helpers/plans.js';
 
 /**
  * A change of plan made now (`POST /api/billing/change`, with its preview): Premium to Family on the same interval, or monthly to yearly, priced by
@@ -56,7 +57,7 @@ describe('changing the plan now', () => {
   });
   afterEach(() => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); });
 
-  const holds = (plan: 'premium' | 'family' | 'essential', interval: 'month' | 'year', extra: Record<string, unknown> = {}) => getAccountsStore().billing.put({
+  const holds = (plan: 'premium' | 'family' | 'essential', interval: 'month' | 'year', extra: Record<string, unknown> = {}) => putSubscription(getAccountsStore(), {
     user_id: OWNER_ID, provider: 'stripe', customer_id: 'cus_1', subscription_id: 'sub_1', interval, plan, status: 'active', founding: false,
     current_period_end: new Date(END * 1000).toISOString(), cancel_scheduled: false, updated_at: '2020-01-01T00:00:00.000Z', ...extra,
   } as never);
@@ -133,9 +134,9 @@ describe('changing the plan now', () => {
     expect((await preview('family', 'year')).json()).toMatchObject({ code: 'payment_owed' });
     expect((await change({ plan: 'family', interval: 'year', at: now() })).json()).toMatchObject({ code: 'payment_owed' });
     await holds('premium', 'year');
-    await getAccountsStore().billing.requestWithdrawal('w-change', OWNER_ID, new Date().toISOString(), 'sub_1');
+    await askWithdrawal(getAccountsStore(), 'w-change', OWNER_ID, new Date().toISOString(), 'sub_1');
     expect((await change({ plan: 'family', interval: 'year', at: now() })).json()).toMatchObject({ code: 'withdrawal_open' });
-    await getAccountsStore().billing.decideWithdrawal('w-change', { state: 'refunded', refundedMinor: 1, note: null }, new Date().toISOString());
+    await decideWithdrawal(getAccountsStore(), 'w-change', { state: 'refunded', refundedMinor: 1, note: null }, new Date().toISOString());
     expect(calls).toEqual([]);
     const late = stripe('pri_year', { status: 'past_due' });
     expect((await change({ plan: 'family', interval: 'year', at: now() })).statusCode).toBe(409);

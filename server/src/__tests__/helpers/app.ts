@@ -12,14 +12,14 @@ import type { VaultRouteOptions } from '../../routes/vault.js';
 import { holdsRecordsInThisRun } from 'spine-core/testing/store-kind.js';
 import { useSessionAuth } from '../../identity/index.js';
 import { sessionPersistence } from '../../session-store.js';
-import { asHttp, asPlugin } from '../../http-host.js';
+import { answerErrors, asHttp, asPlugin, rateLimitAnswer } from '../../http-host.js';
 import { useShareHost, type ShareHost } from 'spine-core/share-host.js';
 import { TRUSTED_PROXIES } from '../../trust-proxy.js';
 import { OWNER_EMAIL, TEST_PASSWORD, createTestUser } from './seed.js';
 import { testSecret } from './secrets.js';
 
 /** One for the whole run: a server that is restarted in a test (an app built again) has the same secret, as a real restart does. */
-const SESSION_FOR_THIS_RUN = testSecret('session');
+const SESSION_FOR_THIS_RUN = process.env.SESSION_SECRET || testSecret('session');
 
 /**
  * The share host a device would bring, as far as the routes can tell: it takes the copy and says nothing went wrong. What a real one
@@ -94,7 +94,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
 
   // trustProxy matches production (index.ts): req.ip must come from
   // X-Forwarded-For so the per-source rate limiter keys on the real client.
-  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES });
+  const app = Fastify({ logger: false, trustProxy: TRUSTED_PROXIES, routerOptions: { maxParamLength: 300 } });
 
   const routes: RegisteredRoute[] = [];
   app.addHook('onRoute', route => {
@@ -103,6 +103,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
     }
   });
   routesOf.set(app, routes);
+  answerErrors(app);
   app.addHook('onRequest', sameOriginOnly);
   await app.register(fastifyCookie);
   await app.register(fastifySession, {
@@ -112,7 +113,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   });
   await app.register(fastifyMultipart, { limits: { fileSize: 10 * 1024 * 1024 } });
   // Matches production: registered globally off, applied per route.
-  await app.register(fastifyRateLimit, { global: false });
+  await app.register(fastifyRateLimit, { global: false, errorResponseBuilder: rateLimitAnswer });
 
   // `npm run test:accounts` registers what the server does (index.ts) and no route of a record, on a database without their tables.
   const records = holdsRecordsInThisRun();

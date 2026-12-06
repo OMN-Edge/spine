@@ -7,6 +7,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID } from './helpers/seed.js';
 import { verifyToken } from '../relay/token.js';
+import { readObject } from '../vault-files.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 
 const K = (c: string) => c.repeat(100).slice(0, 100);
@@ -325,6 +326,10 @@ describe('letting another account into a profile', () => {
       expect((await call('POST', `/api/delegations/${asSelf}/promote`, teen.cookie, promoteBody([], [{ id: asGuardian }]))).statusCode).toBe(409); // an object left out
       expect((await call('POST', `/api/delegations/${asSelf}/promote`, teen.cookie, promoteBody(['object-c-0001'], []))).statusCode).toBe(409); // a grant left out
       expect((await call('GET', '/api/vault/objects/object-c-0001', owner)).statusCode).toBe(200); // nothing moved
+      // The files are copied before the step and taken back when it refuses: none is left in the teen's vault.
+      const teenId = (await getAccountsStore().users.findByEmail('promo-teen@spine.test'))!.id;
+      expect(await readObject(teenId, 'object-c-0001')).toBeNull();
+      expect(await readObject(teenId, child)).toBeNull();
 
       // A card the old owner published for the profile: nobody can take it over before the promotion, and only the person who took it after.
       const CARD = 'card-promoted-0000000000000000';

@@ -1,3 +1,4 @@
+import { fold } from 'spine-core/text-fold';
 import type { Document, Episode, ExtractedField } from './api';
 
 /**
@@ -9,7 +10,7 @@ export const MONTHS = 12;
 
 export interface Proposals { medications: string[]; conditions: string[] }
 
-const norm = (text: string): string => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const norm = (text: string): string => fold(text).replace(/\s+/g, ' ').trim();
 
 /** The lines a prescription holds: one per group of drug, dose and frequency. */
 export function prescriptionLines(fields: Array<Pick<ExtractedField, 'label' | 'value' | 'group_no'>>): string[] {

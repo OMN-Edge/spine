@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getStore } from 'spine-core/store/index.js';
-import { addMonths, dueDate, proposeReminders, syncReminders, forgetTold, validDay } from 'spine-core/reminders/index.js';
+import { addMonths, dueDate, proposeReminders, syncReminders, forgetTold, isReminderDay } from 'spine-core/reminders/index.js';
 import { useReminderHost } from 'spine-core/reminder-host.js';
 import { EXTRACTION_FALLBACK } from 'spine-core/llm/types.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
@@ -53,8 +53,8 @@ describe('follow-up reminders', () => {
     });
 
     it('is a real day of a plausible year', () => {
-      expect(validDay('2027-02-28')).toBe(true);
-      for (const bad of ['2027-02-30', '1999-12-31', '2101-01-01', 'soon', '', 5, null]) expect(validDay(bad), String(bad)).toBe(false);
+      expect(isReminderDay('2027-02-28')).toBe(true);
+      for (const bad of ['2027-02-30', '1999-12-31', '2101-01-01', 'soon', '', 5, null]) expect(isReminderDay(bad), String(bad)).toBe(false);
     });
   });
 

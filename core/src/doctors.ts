@@ -1,3 +1,5 @@
+import { stripAccents } from './text-fold.js';
+
 /**
  * Who a doctor is, across documents. The same person is written "Dr. Popescu Ion", "Popescu Ion",
  * "Ion Popescu" and "POPESCU ION" on different documents, and the directory should hold one entry.
@@ -7,8 +9,6 @@ export const TITLES = new Set([
   'dr', 'doctor', 'prof', 'profesor', 'conf', 'asist', 'sef', 'medic', 'primar', 'specialist',
   'dna', 'dl', 'md', 'phd', 'univ', 'lector', 'rezident', 'dr.',
 ]);
-
-const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /**
  * The name with titles, accents, case, punctuation and word order removed. Two names with the same key are
@@ -27,10 +27,13 @@ export function doctorKey(name: string): string {
 
 /**
  * A specialty as it is kept: none where what was read is only a title ("Medic", "Doctor", "Medic primar", "Physician"). The reading prompt
- * says so and the model still returned it for two doctors of four (the review's sixty pages, 2026-11-26).
+ * says so and the model still returned it for two doctors of four (the review's sixty pages, 2026-11-26). A grade before it is not part of it: "medic primar endocrinologie" and
+ * "endocrinologie" are one specialty, and "medic de familie" is the one "medicină de familie" names. A stamp's "M.G." and "M.F." are written out.
  */
 export function cleanSpecialty(specialty: string | null | undefined): string | null {
-  const text = specialty?.trim();
+  const text = specialty?.trim().replace(/^medic\s+(primar|specialist|rezident)\s+((de|în|in)\s+)?(?=\S)/i, '').replace(/^medic\s+de\s+familie$/i, 'medicină de familie')
+    // A stamp's short forms: alone they are translated letter for letter ("G.P.").
+    .replace(/^m\.?\s?g\.?$/i, 'medicină generală').replace(/^m\.?\s?f\.?$/i, 'medicină de familie');
   if (!text) return null;
   const words = stripAccents(text).toLowerCase().split(/[^a-z]+/).filter(Boolean);
   return words.length > 0 && words.every(w => TITLES.has(w) || w === 'physician' || w === 'medical') ? null : text;
@@ -53,7 +56,7 @@ export function doctorDisplayName(name: string): string {
  */
 /** What a doctor's fields may hold. They come from documents anyone can send you, so none is unbounded. */
 export const MAX_DOCTOR_TEXT = 120;
-export const MAX_CODE_LENGTH = 24;
+const MAX_CODE_LENGTH = 24;
 
 export function normaliseLicenseCode(code: string | null | undefined): string | null {
   // "Cod. X12345", "Cod parafa X12345": the label is not part of the code.

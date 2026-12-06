@@ -10,7 +10,9 @@ Object.assign(globalThis, {
   window: { matchMedia: () => ({ matches: false }), location: { search: '' } },
 });
 
-const { default: PublicShareView, FieldRow, matchesSearch, readerFailure } = await import('./PublicShareView');
+const { default: PublicShareView, matchesSearch } = await import('./PublicShareView');
+const { readerFailure, shownFailure } = await import('../components/share-failure');
+const { FieldRow } = await import('../components/FieldRow');
 const { default: ShareOverview } = await import('../components/ShareOverview');
 const { ConnectionsView } = await import('../components/SharedConnections');
 const { tagName } = await import('../titles');
@@ -37,6 +39,15 @@ describe('a share link whose owner’s plan has used up the month', () => {
     expect(render()).toContain('incomplete or damaged');
   });
 
+  it('says a tab that forgot the link\u2019s key was closed for safety, not that the address is damaged', () => {
+    // Reopened after a phone put the tab away, the key taken out of the address on the way in is gone with the tab's storage.
+    access.state = 'keyless';
+    const page = render();
+    expect(page).toContain('Link unavailable');
+    expect(page).toContain('Open the link again from the message you received it in.');
+    expect(page).not.toContain('incomplete or damaged');
+  });
+
   it('says whose page it is, and what to do, with the language to read it in, where a link no longer opens (F-31)', () => {
     access.state = 'gone';
     const page = render();
@@ -49,6 +60,9 @@ describe('a share link whose owner’s plan has used up the month', () => {
     expect(readerFailure({ status: 410, message: 'link is not usable' }, t)).toBe('There is nothing in this link to read. Ask the person who sent it.');
     expect(readerFailure({ status: 410, message: 'link expired or revoked' }, t)).toContain('This link has ended.');
     expect(readerFailure(new Error('Failed to fetch'), t)).toBe('This link is not available just now. Try again later.');
+    // A document or a test's results that could not be read: never the server's own words, which are English and its own.
+    expect(shownFailure(Object.assign(new Error('document not found'), { status: 404 }), t, 'Could not open this document.')).toBe('Could not open this document.');
+    expect(shownFailure(Object.assign(new Error('link expired or revoked'), { status: 410 }), t, 'Could not load')).toContain('This link has ended.');
   });
 
   it('tells a reader who was not let in what to do, and offers to ask again (T-61)', () => {

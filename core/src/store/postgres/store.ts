@@ -4,6 +4,7 @@ import { RELAY_ROLE, grantRelay } from './relay-role.js';
 import type { PgPool, PgQueryable } from './pool.js';
 import type { Begin, Query } from './query.js';
 import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository } from './billing.js';
+import { planStateRepository } from './plans.js';
 import { maintenanceRepository } from './maintenance.js';
 import { sharedRepository } from './shared.js';
 import { delegationRepository } from './delegations.js';
@@ -33,7 +34,12 @@ export function createPostgresAccountsStoreWith(_config: StoreConfig, pool: PgPo
   const begin: Begin = async work => {
     await ready;
     const client = await pool.connect();
-    try { return await inside(client, 0, work); } finally { client.release(); }
+    let broken: Error | undefined;
+    try {
+      return await inside(client, 0, work, err => { broken = err; });
+    } finally {
+      client.release(broken);
+    }
   };
   return {
     ...accountsOver(q, begin),
@@ -56,16 +62,23 @@ async function applySchema(pool: PgPool): Promise<void> {
 /**
  * One transaction on one connection: `BEGIN`, or a savepoint inside another, so an inner transaction cannot commit the outer one. Unlike
  * the SQLite adapter's single shared connection, nothing else's statements can land inside it.
+ *
+ * A rollback that fails (the connection lost) must not hide why the transaction failed, so the work's own error is the one thrown; the
+ * connection, in a state nobody knows, is reported through `broken` so it is not handed back to the pool.
  */
-async function inside<T>(client: PgQueryable, depth: number, work: (q: Query, nested: Begin) => Promise<T>): Promise<T> {
+async function inside<T>(client: PgQueryable, depth: number, work: (q: Query, nested: Begin) => Promise<T>, broken: (err: Error) => void): Promise<T> {
   const savepoint = `spine_tx_${depth}`;
   await client.query(depth === 0 ? 'BEGIN' : `SAVEPOINT ${savepoint}`);
   try {
-    const result = await work((text, params) => client.query(text, params), nested => inside(client, depth + 1, nested));
+    const result = await work((text, params) => client.query(text, params), nested => inside(client, depth + 1, nested, broken));
     await client.query(depth === 0 ? 'COMMIT' : `RELEASE SAVEPOINT ${savepoint}`);
     return result;
   } catch (err) {
-    await client.query(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${savepoint}`);
+    try {
+      await client.query(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${savepoint}`);
+    } catch (rollbackFailed) {
+      broken(rollbackFailed instanceof Error ? rollbackFailed : new Error(String(rollbackFailed)));
+    }
     throw err;
   }
 }
@@ -82,6 +95,7 @@ function accountsOver(q: Query, begin: Begin): Omit<AccountsStore, 'close'> {
     shared: sharedRepository(q, begin),
     maintenance: maintenanceRepository(q),
     billing: billingRepository(q, begin),
+    plans: planStateRepository(q),
     metrics: metricsRepository(q),
     waitlist: waitlistRepository(q),
     settings: settingsRepository(q),

@@ -8,7 +8,8 @@ import { classifyOpenFailure, type OpenFailure } from '../core/open-failure';
 import CopyDetails from './CopyDetails';
 import { api } from '../api';
 import { prfSupported } from '../crypto/passkey-prf';
-import AuthCard, { Field, Notice, buttonClass, secondaryButtonClass } from './AuthCard';
+import AuthCard, { Field, Notice } from './AuthCard';
+import { buttonClass, secondaryButtonClass } from './buttons';
 
 /**
  * Shown when someone is signed in but the records are not open: after a reload, the page has forgotten the key, and the

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Combobox } from './Combobox';
 import { LANGUAGES, languageChoice } from '../i18n';
-import { api, type DetailChange, type DocRef, type DoctorEntry, type LibraryEntry, type Proposal, type TestEntry } from '../api';
+import { api, type DetailChange, type DocRef, type LibraryDoctor, type LibraryEntry, type Proposal, type TestEntry } from '../api';
 import { announceChange } from '../dataChanged';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
@@ -11,6 +11,8 @@ import { useListTitles, useTerms } from '../useListTitles';
 import { useChat } from './ChatProvider';
 import LinkWhyLine from './LinkWhy';
 import DeviceImg from './DeviceImg';
+import { useKept } from './card-state';
+import { action } from './buttons';
 
 /**
  * A change the chat prepared, waiting for the person. The words are written here, from the proposal's data, in the person's
@@ -19,19 +21,24 @@ import DeviceImg from './DeviceImg';
  */
 type State = 'waiting' | 'working' | 'done' | 'cancelled';
 
-const button = 'rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50';
-const primary = `${button} bg-brand-600 text-white hover:bg-brand-700`;
-const quiet = `${button} border border-gray-200 text-gray-700 hover:bg-gray-50`;
+const primary = action({ size: 'sm' });
+const quiet = action({ kind: 'outlined', size: 'sm' });
 const field = 'w-full rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500';
 
 export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   const { t, tn } = useI18n();
   const terms = useTerms();
   const format = useFormat();
-  const currentId = useChat()?.currentId ?? null;
-  const [state, setState] = useState<State>('waiting');
+  const chat = useChat();
+  const currentId = chat?.currentId ?? null;
+  const [state, setState] = useKept<State>(proposal.id, 'waiting');
   const [error, setError] = useState('');
-  const title = (d: DocRef) => documentTitle(d, t);
+  // A document not read yet has no title or type: it is known by its pages.
+  const title = (d: DocRef) => (d.title || (d.doc_type && d.doc_type !== 'other') || d.page_start == null ? documentTitle(d, t) : pageRange(d.page_start, d.page_end!, t));
+  /** Where a document of an upload is now: the page brings it into view. On a phone the chat covers the page, so it closes. */
+  const seeIt = (upload: string, document: string) => (
+    <>{t('Done')} · <Link to={`/uploads/${upload}?document=${document}`} onClick={() => { if (window.matchMedia('(max-width: 767px)').matches) chat?.setOpen(false); }} className="underline">{t('See it on the page')}</Link></>
+  );
 
   /** Runs the proposal's requests one after another, stopping at the first that fails. */
   const confirmCalls = async (calls: Array<Parameters<typeof api.chat.run>[0]>) => {
@@ -49,7 +56,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
     }
   };
 
-  const shell = (heading: string, body: React.ReactNode, footer?: React.ReactNode, doneText?: string) => (
+  const shell = (heading: string, body: React.ReactNode, footer?: React.ReactNode, doneText?: React.ReactNode) => (
     <section className="mt-3 rounded-lg border border-brand-100 bg-brand-50/40 p-3 text-xs text-gray-700" aria-label={heading}>
       <p className="mb-2 text-[0.8rem] font-medium text-gray-900">{heading}</p>
       {body}
@@ -68,7 +75,7 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
   );
 
   const docList = (docs: DocRef[]) => (
-    <ul className="space-y-0.5">{docs.map(d => <li key={d.id} className="truncate">· {d.title || d.doc_type || d.page_start == null ? title(d) : pageRange(d.page_start, d.page_end!, t)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</li>)}</ul>
+    <ul className="space-y-0.5">{docs.map(d => <li key={d.id} className="truncate">· {title(d)}{d.doc_date ? ` (${format.date(d.doc_date)})` : ''}</li>)}</ul>
   );
 
   const detailName = (what: 'title' | 'doc_date' | 'provider' | 'doc_type') =>
@@ -157,15 +164,29 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
             : t('From “{from}” into a document of its own.', { from: title(proposal.from) })}</p>
           <p className="text-gray-500">{t('The documents involved go back to review. Press “Read them again” on the upload’s grouping screen.')}</p>
         </div>,
-        confirmBar(proposal.calls));
+        confirmBar(proposal.calls), proposal.to ? seeIt(proposal.upload.id, proposal.to.id) : undefined);
 
     case 'merge_documents':
-      return shell(t('Combine two documents of “{name}”', { name: proposal.upload.file_name ?? '' }),
-        <div className="space-y-1">
-          <p>{t('“{from}” (pages {pages}) is added to the end of “{into}”, and the two become one.', { from: title(proposal.from), pages: proposal.page_numbers.join(', '), into: title(proposal.into) })}</p>
-          <p className="text-gray-500">{t('The combined document is then read again once: what you edited on “{into}” is kept; the title and notes of “{from}” are not.', { from: title(proposal.from), into: title(proposal.into) })}</p>
+      return shell(t('Combine documents of “{name}”', { name: proposal.upload.file_name ?? '' }),
+        <div className="space-y-2">
+          <p>{tn(proposal.from.length, '“{from}” is added to the end of “{into}”, and they become one document.', '{from} are added to the end of “{into}”, in this order, and they become one document.', { from: proposal.from.length === 1 ? title(proposal.from[0]!) : proposal.from.map(d => `“${title(d)}”`).join(', '), into: title(proposal.into) })}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {(['into', 'from'] as const).map(which => (
+              <span key={which} className="contents">
+                {which === 'from' && <span aria-hidden="true" className="text-base text-gray-500">+</span>}
+                {proposal.pages[which].slice(0, 8).map(p => (
+                  <figure key={p.id} className="m-0">
+                    <DeviceImg src={`/api/pages/${p.id}/image`} alt={t('Page {n}', { n: p.number })} className="h-20 w-auto rounded border border-gray-200 bg-white" />
+                    <figcaption className="text-center text-[10px] text-gray-500">{p.number}</figcaption>
+                  </figure>
+                ))}
+                {proposal.pages[which].length > 8 && <span className="text-gray-500">+{proposal.pages[which].length - 8}</span>}
+              </span>
+            ))}
+          </div>
+          {(proposal.into.title || proposal.into.doc_type) && <p className="text-gray-500">{t('The combined document is then read again once: what you edited on “{into}” is kept; the titles and notes of the others are not.', { into: title(proposal.into) })}</p>}
         </div>,
-        confirmBar(proposal.calls));
+        confirmBar(proposal.calls), seeIt(proposal.upload.id, proposal.into.id));
 
     case 'decide_links':
       return shell(tn(proposal.items.length, 'Confirm or dismiss {n} suggested connection', 'Confirm or dismiss {n} suggested connections'),
@@ -186,14 +207,11 @@ export default function ProposalCard({ proposal }: { proposal: Proposal }) {
       return shell(t('Find which pages of “{name}” belong together', { name: proposal.upload.file_name ?? format.date(proposal.upload.uploaded_at) }),
         <div className="space-y-1">
           <p>{t('The text of its {n} pages is compared on this device, then the AI model is asked to check each group of pages that look alike. The text goes to the model provider, as it did when the pages were read.', { n: proposal.pages })}</p>
-          <p className="text-gray-500">{t('Nothing is changed. It runs in the background, and I will message you when the suggestions are ready.')}</p>
+          <p className="text-gray-500">{t('Nothing is changed. It runs in the background, and the suggestions are shown on the upload’s page when they are ready.')}</p>
         </div>,
         // The report is written in this conversation, not in a new one.
         confirmBar(proposal.calls.map(call => ({ ...call, body: { conversation_id: currentId } }))),
-        t('Started. I will write here when the suggestions are ready.'));
-
-    case 'regroup':
-      return <RegroupCard proposal={proposal} state={state} setState={setState} shell={shell} />;
+        t('Started. The suggestions will be on the upload’s page, and I will write here when they are ready.'));
 
     case 'reread_pages':
       return shell(proposal.strategy === 'configured' ? t('Read “{title}” again', { title: title(proposal.document) }) : tn(proposal.page_numbers.length, 'Read page {pages} of “{title}” again with AI', 'Read pages {pages} of “{title}” again with AI', { pages: proposal.page_numbers.join(', '), title: title(proposal.document) }),
@@ -257,7 +275,7 @@ function ShareCard({ proposal, state, setState, shell }: {
   const [approval, setApproval] = useState(proposal.require_approval);
   const [ask, setAsk] = useState(proposal.allow_chat);
   const [error, setError] = useState('');
-  const [made, setMade] = useState<{ url: string; expires: string } | null>(null);
+  const [made, setMade] = useKept<{ url: string; expires: string } | null>(`${proposal.id}:link`, null);
   const [copied, setCopied] = useState('');
 
   const create = async () => {
@@ -346,7 +364,7 @@ function MergeDoctorsCard({ proposal, state, setState, shell }: { proposal: Extr
   const [groups, setGroups] = useState(() => proposal.groups.map(g => ({ ...g, on: true, skip: new Set<string>(), final: { ...g.final, specialty: g.final.specialty ?? '', clinic: g.final.clinic ?? '', license_code: g.final.license_code ?? '' } })));
   const [error, setError] = useState('');
   const edit = (i: number, key: 'name' | 'specialty' | 'clinic' | 'license_code', value: string) => setGroups(prev => prev.map((g, n) => n === i ? { ...g, final: { ...g.final, [key]: value } } : g));
-  const variant = (d: DoctorEntry) => `${d.name}${d.specialty ? `, ${d.specialty}` : ''}${d.clinic ? `, ${d.clinic}` : ''} · ${d.license_code ?? t('no code')} · ${tn(d.document_count, '{n} document', '{n} documents')}`;
+  const variant = (d: LibraryDoctor) => `${d.name}${d.specialty ? `, ${d.specialty}` : ''}${d.clinic ? `, ${d.clinic}` : ''} · ${d.license_code ?? t('no code')} · ${tn(d.document_count, '{n} document', '{n} documents')}`;
 
   const confirm = async () => {
     setState('working'); setError('');
@@ -455,80 +473,6 @@ function MergeTestsCard({ proposal, state, setState, shell }: { proposal: Extrac
     </div>,
     <div className="mt-3 flex gap-2">
       <button type="button" disabled={state === 'working' || !groups.some(g => g.on)} onClick={() => void confirm()} className={primary}>{state === 'working' ? t('Working…') : t('Confirm')}</button>
-      <button type="button" disabled={state === 'working'} onClick={() => setState('cancelled')} className={quiet}>{t('Cancel')}</button>
-    </div>,
-  );
-}
-
-/**
- * Groups of pages found to belong together. Each is shown as the new document it would make, with its pages (small pictures, so the
- * person can see for themselves), what the model said and why, and which documents the pages come from now. A group can be left out,
- * and a page taken out of a group (it then stays where it is). Confirm makes the groups that are kept, then reads the changed
- * documents again from the text they now hold.
- */
-function RegroupCard({ proposal, state, setState, shell }: { proposal: Extract<Proposal, { kind: 'regroup' }>; state: CardState; setState: (s: CardState) => void; shell: Shell }) {
-  const { t, tn } = useI18n();
-  const [groups, setGroups] = useState(() => proposal.groups.map(g => ({ ...g, on: g.status === 'validated', pages: g.page_ids.map((id, i) => ({ id, number: g.page_numbers[i] })) })));
-  const [error, setError] = useState('');
-  const [note, setNote] = useState('');
-  const kept = groups.filter(g => g.on && g.pages.length > 0);
-
-  const confirm = async () => {
-    setState('working'); setError(''); setNote('');
-    try {
-      const made = await api.chat.run<{ touched: string[] }>({ method: 'POST', path: `/api/source-files/${proposal.upload.id}/regroup`, body: { groups: kept.map(g => g.pages.map(p => p.id)) } });
-      announceChange();
-      try {
-        if (made.touched.length > 0) await api.chat.run({ method: 'POST', path: `/api/source-files/${proposal.upload.id}/extract`, body: { document_ids: made.touched } });
-      } catch {
-        // The grouping stands; only the second step failed, and the grouping screen can read the documents again.
-        setNote(t('The pages were regrouped, but reading the changed documents again failed. Use “Read again” on the Pages and grouping screen.'));
-      }
-      setState('done');
-      announceChange();
-    } catch (err) {
-      setState('waiting');
-      setError(err instanceof Error ? err.message : t('Could not make this change.'));
-    }
-  };
-
-  const badge = (status: 'validated' | 'uncertain' | 'unchecked', confidence: number) => status === 'validated'
-    ? <span className="rounded bg-green-100 px-1.5 text-green-800">{t('confirmed by the model')} · {Math.round(confidence * 100)}%</span>
-    : status === 'uncertain' ? <span className="rounded bg-amber-100 px-1.5 text-amber-800">{t('uncertain')} · {Math.round(confidence * 100)}%</span>
-    : <span className="rounded bg-gray-100 px-1.5 text-gray-700">{t('not checked')}</span>;
-
-  return shell(
-    tn(proposal.groups.length, 'Regroup the pages ({n} new document)', 'Regroup the pages ({n} new documents)'),
-    <div className="space-y-3">
-      {groups.map((g, gi) => (
-        <div key={g.label} className={`rounded-lg border border-gray-200 bg-white p-2.5 ${g.on ? '' : 'opacity-50'}`}>
-          <label className="mb-1 flex flex-wrap items-center gap-2 font-medium">
-            <input type="checkbox" checked={g.on} disabled={state !== 'waiting'} onChange={e => setGroups(prev => prev.map((x, n) => n === gi ? { ...x, on: e.target.checked } : x))} />
-            <span>{g.title ?? t('A document made of pages {pages}', { pages: g.pages.map(p => p.number).join(', ') })}</span>
-            {badge(g.status, g.confidence)}
-          </label>
-          {g.reason && <p className="mb-1.5 text-gray-600">{g.reason}</p>}
-          <div className="flex flex-wrap gap-2">
-            {g.pages.map(p => (
-              <figure key={p.id} className="relative m-0">
-                <DeviceImg src={`/api/pages/${p.id}/image`} alt={t('Page {n}', { n: p.number })} loading="lazy" className="h-24 w-auto rounded border border-gray-200 bg-white" />
-                <figcaption className="text-center text-[10px] text-gray-500">{t('Page {n}', { n: p.number })}</figcaption>
-                {state === 'waiting' && g.on && (
-                  <button type="button" aria-label={t('Leave this page where it is')} title={t('Leave this page where it is')} onClick={() => setGroups(prev => prev.map((x, n) => n === gi ? { ...x, pages: x.pages.filter(q => q.id !== p.id) } : x))}
-                    className="absolute right-0.5 top-0.5 rounded bg-white/90 px-1 text-gray-500 shadow hover:text-red-600">×</button>
-                )}
-              </figure>
-            ))}
-          </div>
-          {g.from.length > 0 && <p className="mt-1.5 text-gray-500">{t('Now in')}: {g.from.map(d => documentTitle(d, t)).join(' · ')}</p>}
-        </div>
-      ))}
-      {note && <p className="text-amber-700">{note}</p>}
-      {error && <p className="text-red-600" role="alert">{error}</p>}
-      <p className="text-gray-500">{t('Pages you leave out or do not select stay where they are. The documents that change are read again from the text of their pages; your notes and edits on documents that stay are kept.')}</p>
-    </div>,
-    <div className="mt-3 flex gap-2">
-      <button type="button" disabled={state === 'working' || kept.length === 0} onClick={() => void confirm()} className={primary}>{state === 'working' ? t('Working…') : tn(kept.length, 'Make {n} document', 'Make {n} documents')}</button>
       <button type="button" disabled={state === 'working'} onClick={() => setState('cancelled')} className={quiet}>{t('Cancel')}</button>
     </div>,
   );

@@ -9,6 +9,8 @@ import { loadRaster, PageTooSmallError, processPage, type Loaded, type PageFilte
 import { useChat } from '../components/ChatProvider';
 import { Combobox } from '../components/Combobox';
 import { useI18n } from '../i18n';
+import Modal from '../components/Modal';
+import { action } from '../components/buttons';
 
 /**
  * Scanning with the camera (FR-ING-06, -08, -09, -10), all on one screen. The phone's camera takes a picture, the page is found in it and
@@ -194,7 +196,7 @@ export default function Scan() {
       <div className="mb-4 flex items-center justify-between gap-3">
         <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Scan')}</h1>
         {pages.length > 0 && (
-          <button type="button" onClick={save} disabled={!!busy} className="hidden sm:block rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
+          <button type="button" onClick={save} disabled={!!busy} className={`${action()} hidden sm:block`}>{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
         )}
       </div>
       {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
@@ -236,24 +238,24 @@ export default function Scan() {
             <li className="flex min-h-40 flex-col justify-center rounded-lg border-2 border-dashed border-gray-300 bg-white p-2"><AddPage onTake={take} /></li>
           </ol>
           {/* On a phone the button is where the thumb is after the last page, not beside the title. */}
-          <button type="button" onClick={save} disabled={!!busy} className="sm:hidden mt-4 w-full rounded bg-brand-600 px-4 py-3 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50">{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
+          <button type="button" onClick={save} disabled={!!busy} className={`${action({ size: 'lg', full: true })} sm:hidden mt-4`}>{tn(pages.length, 'Save {n} page as one document', 'Save {n} pages as one document')}</button>
           <p className="text-xs text-gray-500 mt-4">{t('The pages are straightened and cleaned up on this device. The photos as you took them are kept beside the document.')}</p>
         </>
       )}
 
       {still && (
-        <div role="dialog" aria-modal="true" aria-label={t('Corners')} className="fixed inset-0 z-40 overflow-y-auto bg-gray-50 px-4 py-6">
+        <Modal onClose={() => { URL.revokeObjectURL(still.url); setStill(null); }} label={t('Corners')} closable={!busy} className="m-0 h-full max-h-none w-full max-w-none overflow-y-auto bg-gray-50 px-4 py-6">
           <div className="mx-auto max-w-3xl">
             <p className="text-sm text-gray-600 mb-2">{t('Drag each dot onto a corner of the page.')}</p>
             <CornerEditor src={still.url} width={still.loaded.width} height={still.loaded.height} quad={still.quad} onChange={quad => setStill(s => (s ? { ...s, quad } : s))} />
             <div className="flex flex-wrap items-center gap-3 mt-3 text-sm">
-              <button type="button" onClick={accept} disabled={!!busy} className="bg-brand-600 text-white rounded px-4 py-2 font-medium hover:bg-brand-700 disabled:opacity-50">{t('Use this page')}</button>
+              <button type="button" onClick={accept} disabled={!!busy} className={action()}>{t('Use this page')}</button>
               <button type="button" onClick={() => setStill(s => (s ? { ...s, quad: defaultQuad(s.loaded.width, s.loaded.height, 0) } : s))} className="text-gray-600 hover:underline">{t('Use the whole photo')}</button>
               <button type="button" onClick={() => { URL.revokeObjectURL(still.url); setStill(null); }} className="text-gray-600 hover:underline">{still.replaces !== null ? t('Keep the page as it was') : t('Retake')}</button>
             </div>
             {busy && <p className="text-sm text-gray-500 mt-3" role="status">{busy}</p>}
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -265,7 +267,7 @@ function AddPage({ big, onTake }: { big?: boolean; onTake: (files: Blob[]) => vo
   const picked = (e: React.ChangeEvent<HTMLInputElement>) => { const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) onTake(files); };
   return (
     <div className="text-center">
-      <label className={`block cursor-pointer rounded bg-brand-600 text-center font-medium text-white hover:bg-brand-700 ${big ? 'px-5 py-3 text-base' : 'px-3 py-2 text-sm'}`}>
+      <label className={`${action({ size: big ? 'lg' : 'sm' })} block cursor-pointer text-center`}>
         {big ? t('Take the picture') : t('Add a page')}
         <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={picked} />
       </label>

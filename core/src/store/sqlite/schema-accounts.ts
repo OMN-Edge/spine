@@ -264,6 +264,26 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_subscription ON subscriptions(subscription_id) WHERE subscription_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_subscriptions_customer ON subscriptions(customer_id);
 
+-- Spine's own copy of each account's plan (server/src/billing/subscription.ts): what the plans, seats, meters and gates read, written from billing's events and, once, from
+-- billing's list at start-up; never from billing's tables. Created in place in an existing database. founding_taken marks a founding place taken, kept when the plan ends;
+-- withdrawal_requested_at is the account's request to withdraw that billing has not decided yet. Removed with the account.
+CREATE TABLE IF NOT EXISTS plan_state (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  plan TEXT NOT NULL, -- 'essential' | 'premium' | 'family'
+  status TEXT NOT NULL,
+  billing_interval TEXT, -- 'month' | 'year'
+  founding INTEGER NOT NULL DEFAULT 0,
+  current_period_end TEXT,
+  cancel_scheduled INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT,
+  kind TEXT NOT NULL DEFAULT 'paid', -- 'paid' | 'granted'
+  biller TEXT,
+  awaiting INTEGER NOT NULL DEFAULT 0,
+  founding_taken INTEGER NOT NULL DEFAULT 0,
+  withdrawal_requested_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
 -- The ids of the provider's events already applied, so a delivery repeated is applied once. Pruned after a few weeks.
 CREATE TABLE IF NOT EXISTS billing_events (
   id TEXT PRIMARY KEY,
@@ -295,6 +315,7 @@ CREATE TABLE IF NOT EXISTS invoice_queue (
   eu_minor BIGINT,
   -- For a storno of part of a payment: the part it reverses (minor units, tax included); null for a whole invoice.
   refund_minor BIGINT,
+  issuer TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -503,7 +524,7 @@ CREATE TABLE IF NOT EXISTS operator_settings (
   updated_at TEXT NOT NULL
 );
 
--- The operator's product catalog (packages/billing/src/products.ts): what is sold, each price as a version that is never changed (a new amount is a new version), and the
+-- The operator's product catalog (billing/service/src/domain/products.ts): what is sold, each price as a version that is never changed (a new amount is a new version), and the
 -- provider's own ids for each version once it has been sent there. Not an account's data. A version a subscriber bought stays, so an old subscription still says what it was.
 CREATE TABLE IF NOT EXISTS catalog_products (
   id TEXT NOT NULL PRIMARY KEY,

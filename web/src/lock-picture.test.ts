@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOCK_DEFAULT, lockLines, lockStamp, madeOf } from './lock-picture';
+import { fitScale, LOCK_DEFAULT, lockLines, lockStamp, madeOf } from './lock-picture';
 
 /** The lock-screen picture's lines (T-58): each the owner's tick, the allergies and whom to call ticked to begin with. Invented card. */
 const card = { allergies: ['Penicillin', 'Peanuts'], medications: ['Levothyroxine 75 µg'], conditions: [], blood_type: 'A+', contacts: [{ name: 'Mihai Exemplu', relation: 'brother', phone: '+40 700 555 0142' }] };
@@ -28,5 +28,13 @@ describe('the lock-screen picture', () => {
     const lines = lockLines(card, LOCK_DEFAULT, labels);
     const inClear = ['Ana', ...lines.map(l => l.value), ''].join('\u0001');
     expect(madeOf({ on: '2026-12-01', stamp: inClear })).toEqual({ on: '2026-12-01', stamp: lockStamp('Ana', lines, null) });
+  });
+
+  it('is set at its own size where it fits above the code, smaller where it does not, and never under half', () => {
+    expect(fitScale(() => 500, 600)).toBe(1);
+    const scale = fitScale(k => 800 * k, 600);
+    expect(scale).toBeLessThanOrEqual(0.75);
+    expect(scale).toBeGreaterThan(0.69);
+    expect(fitScale(() => 5000, 600)).toBe(0.5);
   });
 });

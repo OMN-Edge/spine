@@ -1,5 +1,7 @@
 import { couldBeSamePerson, doctorKey } from '../doctors.js';
+import { specialtyKey } from '../specialties.js';
 import { sameTestBySynonym } from './test-synonyms.js';
+import { stripAccents } from '../text-fold.js';
 
 /**
  * Could these two be the same thing written two ways? Judged from the names alone, with no model, so it is cheap to run on
@@ -10,7 +12,6 @@ import { sameTestBySynonym } from './test-synonyms.js';
 export type Reason = 'initial' | 'fuller_name' | 'punctuation' | 'legal_suffix' | 'contained' | 'spelling' | 'prefix' | 'synonym';
 export interface Suggestion { reason: Reason; strength: 'likely' | 'unsure' }
 
-const stripAccents = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '');
 const words = (text: string) => stripAccents(text).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const squash = (text: string) => words(text).join('');
 
@@ -63,13 +64,16 @@ export interface DoctorLike { name: string; specialty: string | null; clinic: st
 
 const same = (a: string | null, b: string | null) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** One specialty written two ways ("Cardiology" read from one paper, "medic specialist cardiolog" from an older one) is one: by the list where both are on it, else by the words. */
+const sameSpecialty = (a: string, b: string) => { const [ka, kb] = [specialtyKey(a), specialtyKey(b)]; return ka && kb ? ka === kb : same(a, b); };
+
 /** Two directory entries that may be one person. Two different professional codes mean two people, and are never suggested. */
 export function doctorSuggestion(a: DoctorLike, b: DoctorLike): Suggestion | null {
   if (a.license_code && b.license_code && a.license_code !== b.license_code) return null;
-  if (a.specialty && b.specialty && a.specialty.trim().toLowerCase() !== b.specialty.trim().toLowerCase()) return null;
+  if (a.specialty && b.specialty && !sameSpecialty(a.specialty, b.specialty)) return null;
   if (!couldBeSamePerson(a.name, b.name)) return null;
   const [short, long] = [doctorKey(a.name).split(' '), doctorKey(b.name).split(' ')].sort((x, y) => x.length - y.length);
   const fuller = short.every(w => long.includes(w)) && long.length > short.length;
-  const strong = same(a.specialty, b.specialty) || same(a.clinic, b.clinic) || (!!a.license_code && a.license_code === b.license_code);
+  const strong = (!!a.specialty && !!b.specialty && sameSpecialty(a.specialty, b.specialty)) || same(a.clinic, b.clinic) || (!!a.license_code && a.license_code === b.license_code);
   return { reason: fuller ? 'fuller_name' : 'initial', strength: strong ? 'likely' : 'unsure' };
 }

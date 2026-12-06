@@ -69,6 +69,6 @@ describe('the timeline on a phone', () => {
     expect(timeline).toMatch(/aria-expanded=\{filtersOpen\}/);
     expect(timeline).toContain("setFiltersOpen(false)");
     expect(timeline).toContain('max-md:pb-20');
-    expect(timeline).toMatch(/className="md:hidden[^"]*"[^>]*>\s*\{activeFilters > 0/);
+    expect(timeline).toMatch(/className=\{`\$\{action\(\{ kind: 'outlined' \}\)\} md:hidden`\}>\s*\{activeFilters > 0/);
   });
 });

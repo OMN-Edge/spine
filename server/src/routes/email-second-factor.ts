@@ -1,13 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
-import { emailCodeMatches, emailSecondFactorRequired, hashEmailCode, newEmailCode, signInCodeMail } from '../identity/index.js';
+import { emailCodeMatches, emailSecondFactorRequired, mailSignInCode } from '../identity/index.js';
 import { getMailer } from '../mail/index.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { hasSecondFactor, passwordIsRight } from '../identity/index.js';
 import { endOtherSessions } from '../identity/index.js';
-import { type SessionData } from '../identity/index.js';
 import { PENDING_LOGIN_MS, SECOND_FACTOR_ATTEMPTS } from './auth.js';
 
 /**
@@ -45,19 +44,14 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     if (await hasSecondFactor(user.id)) return reply.status(409).send({ error: 'an authenticator app is on and is asked for instead; turn it off first', code: 'authenticator_on' });
     if (!getMailer().enabled) return reply.status(409).send({ error: 'this service sends no email', code: 'no_mailer' });
 
-    const code = newEmailCode();
-    try {
-      await getMailer().send(signInCodeMail(user, code));
-    } catch (err) {
-      req.log.error({ userId: user.id, err: err instanceof Error ? err.message : String(err) }, 'could not send the code');
-      return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
-    }
-    (req.session as SessionData).emailEnrol = { hash: hashEmailCode(user.id, code), expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
+    const hash = await mailSignInCode(req, reply, user);
+    if (hash === null) return reply;
+    req.session.emailEnrol = { hash, expiresAt: Date.now() + PENDING_LOGIN_MS, failures: 0 };
     return reply.send({ ok: true });
   });
 
   app.post<{ Body: { code?: string } }>('/api/auth/email-2fa/enable', { preHandler: limiters }, async (req, reply) => {
-    const session = req.session as SessionData;
+    const session = req.session;
     const pending = session.emailEnrol;
     if (!pending || pending.expiresAt < Date.now()) {
       delete session.emailEnrol;
@@ -83,7 +77,7 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     // Ends the user's other sessions, which were issued without the second step (P13).
     await endOtherSessions(req.userId, session);
     const account = await store.users.findById(req.userId);
-    if (account) mailAfter(req, req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
+    if (account) mailAfter(req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
     req.log.info({ userId: req.userId }, 'second step by email enabled');
     return reply.send({ ok: true });
   });
@@ -96,7 +90,7 @@ export async function emailSecondFactorRoutes(app: FastifyInstance) {
     if (!(await passwordIsRight(req.userId, req.body?.password))) return reply.status(401).send({ error: 'password is incorrect' });
 
     await store.users.setEmailSecondFactor(user.id, false);
-    mailAfter(req, user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
+    mailAfter(user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
     req.log.info({ userId: user.id }, 'second step by email disabled');
     return reply.send({ ok: true });
   });

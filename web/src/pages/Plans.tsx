@@ -7,6 +7,8 @@ import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { Notice } from '../components/AuthCard';
 import { trialDaysLeft } from '../plan-offer';
+import { Loading } from '../components/ui';
+import { action as actionButton } from '../components/buttons';
 
 /**
  * The plans, inside the app: every way to a plan comes here (Buy on the pricing page after signing in, Change plan on the account, Compare in the dialog at a limit). The period is
@@ -21,7 +23,7 @@ const ORDER: PaidPlan[] = ['essential', 'premium', 'family'];
 export default function Plans() {
   const { t } = useI18n();
   const billing = useBilling();
-  if (!billing) return <p className="text-gray-500">{t('Loading…')}</p>;
+  if (!billing) return <Loading className="text-gray-500" />;
   if (!billing.enabled || !billing.prices) return <p className="text-gray-700">{t('Plans are not sold on this Spine.')}</p>;
   return <PlansBody billing={billing} prices={billing.prices} />;
 }
@@ -77,8 +79,8 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
   const action = (p: PaidPlan) => {
     const primary = p === 'premium';
     const cls = primary
-      ? 'inline-flex justify-center rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700'
-      : 'inline-flex justify-center rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50';
+      ? `${actionButton()} inline-flex justify-center`
+      : `${actionButton({ kind: 'outlined' })} inline-flex justify-center`;
     if (member) return null;
     if (subscribed) {
       if (p === current && sub!.interval === period) return <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700">{t('Your plan')}</span>;
@@ -161,7 +163,7 @@ export function PlansBody({ billing, prices }: { billing: BillingView; prices: N
             <p className="text-sm text-gray-600">{t('Once, on a plan. They do not run out at the end of the month.')}</p>
           </div>
           {billing.addons?.page_topup.buyable
-            ? <Link to="/checkout?addon=page_topup" className="inline-flex rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
+            ? <Link to="/checkout?addon=page_topup" className={`${actionButton({ kind: 'outlined' })} inline-flex`}>{t('Add 100 pages for {price}', { price: money(prices.addons.page_topup) })}</Link>
             : <span className="text-sm text-gray-500"><span className="tabular-nums">{money(prices.addons.page_topup)}</span> · {t('on a plan only')}</span>}
         </div>
       )}

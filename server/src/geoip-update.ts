@@ -8,6 +8,7 @@ import maxmind, { type CountryResponse } from 'maxmind';
 import { COUNTRY_PREFIX, countryFileIsInTheBucket, countryKey, geoipFile } from './geo.js';
 import { objects, type ObjectStore } from './objects/index.js';
 import { useAccountsStore } from './store.js';
+import { reasonOf } from './failure.js';
 
 /**
  * Puts the country file where `geo.ts` reads it (`geoip/country.mmdb` in the data directory): the ip-location-db "user-country"
@@ -96,7 +97,7 @@ export async function refreshCountryFile(env: NodeJS.ProcessEnv = process.env): 
     const bytes = await updateGeoipInBucket({ url: env.SPINE_GEOIP_URL || DEFAULT_URL, store: objects() });
     if (bytes) console.log(`geoip: the country file in the bucket updated (${bytes} bytes)`);
   } catch (err) {
-    console.error(`geoip: not updated (${err instanceof Error ? err.message : String(err)}); countries stay as they were`);
+    console.error(`geoip: not updated (${reasonOf(err)}); countries stay as they were`);
   }
 }
 
@@ -116,7 +117,7 @@ async function main(): Promise<void> {
     console.log(`geoip: ${file} updated (${bytes} bytes)`);
   } catch (err) {
     // Best effort on purpose: a unit that runs this before a backup, or an install, must not fail because GitHub was unreachable.
-    console.error(`geoip: not updated (${err instanceof Error ? err.message : String(err)}); countries stay as they were`);
+    console.error(`geoip: not updated (${reasonOf(err)}); countries stay as they were`);
   }
 }
 

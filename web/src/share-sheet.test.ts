@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { makeShareSheet, sheetFonts, sheetLanguage, type SheetInput } from './share-sheet';
+import { makeShareSheet, sheetLanguage, type SheetInput } from './share-sheet';
+import { paperFonts } from './pdf-style';
 
 /** The PDF sheet for a share link: the link as text and as a code, and what the reader needs to know (the owner's request). */
 const font = readFileSync(new URL('../public/fonts/Inter-Regular.ttf', import.meta.url));
@@ -20,21 +21,32 @@ describe('the share sheet', () => {
     const real = globalThis.fetch;
     globalThis.fetch = (async (url: string) => { asked.push(String(url)); return new Response(readFileSync(new URL(`../public/fonts/${String(url).split('/').pop()}`, import.meta.url))); }) as typeof fetch;
     try {
-      const fonts = await sheetFonts();
+      const fonts = await paperFonts();
       expect(asked.map(u => u.split('/').pop()).sort()).toEqual(['Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'Literata-Medium.ttf']);
       const pdf = await makeShareSheet(input({ language: 'ro', by: 'Ștefania Țăranu' }), fonts);
       expect((await textOf(pdf)).text).toContain('Ștefania Țăranu');
     } finally { globalThis.fetch = real; }
   });
 
-  it('is one page with the title, when it ends, the link in full and a code to scan', async () => {
+  it('is one page with who shared, when it ends, the link in full and a code to scan', async () => {
     const pdf = await makeShareSheet(input({ by: 'Ana Exemplu', note: 'For a new endocrinologist' }), { regular: font, bold });
     expect(Buffer.from(pdf).subarray(0, 4).toString('latin1')).toBe('%PDF');
     const { pages, text } = await textOf(pdf);
     expect(pages).toBe(1);
-    for (const shown of ['Medical records shared with you', 'Shared by Ana Exemplu', 'Open until 24 Nov 2026', 'For a new endocrinologist', 'Open this link', 'Scan the code', 'Shared securely via Spine']) expect(text).toContain(shown);
+    for (const shown of ['Ana Exemplu shared medical records with you', 'Open until 24 Nov 2026', 'For a new endocrinologist', 'Open the records', 'On paper? Scan with a phone.', 'Shared securely via Spine']) expect(text).toContain(shown);
     // The whole address is on the page, wrapped across lines.
     expect(text.replace(/\s/g, '')).toContain(URL_WITH_KEY);
+  });
+
+  it('opens the whole link, key included, when its button, its code or its address is clicked, in every language', async () => {
+    for (const language of ['en', 'ro', 'fr', 'it', 'es', 'de'] as const) {
+      const pdf = await makeShareSheet(input({ language, by: 'Ana Exemplu', opens: { documents: 12, years: '2019–2026' } }), { regular: font, bold });
+      const loaded = await getDocument({ data: new Uint8Array(pdf) }).promise;
+      expect(loaded.numPages).toBe(1);
+      const links = (await (await loaded.getPage(1)).getAnnotations()).filter(a => a.subtype === 'Link');
+      expect(links.length).toBeGreaterThanOrEqual(3);
+      for (const a of links) expect(a.unsafeUrl ?? a.url).toBe(URL_WITH_KEY);
+    }
   });
 
   it('is in the language of the link, with its accents', async () => {
@@ -60,8 +72,8 @@ describe('the share sheet', () => {
 
   it('leaves out the name and the note where the owner left them out', async () => {
     const { text } = await textOf(await makeShareSheet(input(), { regular: font, bold }));
-    expect(text).not.toContain('Shared by');
-    expect(text).not.toContain('Why');
+    expect(text).toContain('Medical records shared with you');
+    expect(text).not.toContain('shared medical records with you');
   });
 
   it('is written in the link’s language, else the owner’s, else English', () => {
@@ -73,10 +85,14 @@ describe('the share sheet', () => {
     expect(sheetLanguage(undefined, undefined)).toBe('en');
   });
 
+  it('writes the name as it was typed, even one with a sign that a text replacement reads as an instruction', async () => {
+    const { text } = await textOf(await makeShareSheet(input({ by: "Ana $& O'Exemplu" }), { regular: font, bold }));
+    expect(text).toContain("Ana $& O'Exemplu shared medical records with you");
+  });
+
   it('is written in Italian for an Italian link', async () => {
     const { text } = await textOf(await makeShareSheet(input({ language: 'it', by: 'Ana Exemplu' }), { regular: font, bold }));
-    expect(text).toContain('Documenti medici condivisi con Lei');
-    expect(text).toContain('Condivisi da Ana Exemplu');
+    expect(text).toContain('Ana Exemplu ha condiviso documenti medici con Lei');
     expect(text).not.toContain('Medical records shared with you');
   });
 

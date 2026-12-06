@@ -1,5 +1,6 @@
 import { getStore } from '../store/index.js';
 import type { PageGroup } from './move-page.js';
+import { currentGroups, writeGroups } from './upload-documents.js';
 
 /**
  * Rearranging an upload's pages into new documents, many at once: the general form of `move-page.ts`. The owner (or the chat,
@@ -103,16 +104,8 @@ export interface RegroupResult {
 export async function applyRegroup(userId: string, sourceFileId: string, named: string[][], newId: () => string): Promise<RegroupResult> {
   return getStore().transaction(async tx => {
     if (!(await tx.sourceFiles.findFor(userId, sourceFileId))) throw new RegroupError('not_found', 'the upload was not found');
-    const documents = (await tx.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0, includeHidden: true, includeUnconfirmed: true }))
-      .sort((a, b) => a.page_start - b.page_start);
-    const pages = await tx.pages.listForSourceFile(userId, sourceFileId);
-    const current: PageGroup[] = documents.map(d => ({
-      documentId: d.id,
-      pageIds: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id),
-    }));
-    if (current.reduce((n, g) => n + g.pageIds.length, 0) !== pages.length || new Set(current.flatMap(g => g.pageIds)).size !== pages.length) {
-      throw new RegroupError('inconsistent', 'the upload\'s documents do not cover its pages one for one');
-    }
+    const current = await currentGroups(tx, userId, sourceFileId);
+    if (!current) throw new RegroupError('inconsistent', 'the upload\'s documents do not cover its pages one for one');
 
     const plan = planRegroup(current, named, newId);
     const originOf = new Map(current.flatMap(g => g.pageIds.map(id => [id, g.documentId] as const)));
@@ -137,19 +130,10 @@ export async function applyRegroup(userId: string, sourceFileId: string, named: 
     // A document no group kept is folded into where most of its pages went, as a join does, then removed.
     for (const id of plan.deleted) {
       const into = plan.foldInto.get(id)!;
-      await tx.fields.reassignDocument(userId, id, into);
-      await tx.measurements.reassignDocument(userId, id, into);
-      await tx.doctors.moveLinks(userId, id, into);
-      await tx.tags.removeAllForDocument(userId, id);
-      await tx.documents.delete(userId, id);
+      await tx.documents.foldInto(userId, id, into);
     }
 
-    await tx.pages.renumber(userId, sourceFileId, plan.groups.flatMap(g => g.pageIds));
-    let at = 1;
-    for (const g of plan.groups) {
-      await tx.documents.setRange(userId, g.documentId, at, at + g.pageIds.length - 1);
-      at += g.pageIds.length;
-    }
+    await writeGroups(tx, userId, sourceFileId, plan.groups);
     for (const id of plan.touched) await tx.documents.update(userId, id, { reviewed: false, needs_reading: true });
     // The plan was about the arrangement that has just changed.
     await tx.regroupPlans.remove(userId, sourceFileId);

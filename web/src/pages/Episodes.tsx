@@ -8,8 +8,10 @@ import { Combobox } from '../components/Combobox';
 import { useEpisodeName } from '../components/episode';
 import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
+import { cardClass, Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-4';
+const box = `${cardClass} p-4`;
 
 /** Episodes: documents that belong together. The app suggests them from the data; nothing counts until the owner confirms it. */
 export default function Episodes() {
@@ -60,7 +62,7 @@ export default function Episodes() {
     setLooking(false);
   };
 
-  if (!episodes) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!episodes) return <Loading />;
   const proposed = episodes.filter(e => e.state === 'proposed');
   const confirmed = episodes.filter(e => e.state === 'confirmed');
 
@@ -111,7 +113,7 @@ export default function Episodes() {
           <button
             type="button" disabled={drafting.ids.length === 0}
             onClick={() => { const d = drafting; setDrafting(null); void act(() => api.episodes.create(d.title.trim(), d.ids)); }}
-            className="bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50"
+            className={action()}
           >
             {t('Create the episode')}
           </button>

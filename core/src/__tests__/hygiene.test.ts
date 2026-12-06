@@ -114,10 +114,10 @@ describe('code', () => {
     'resetEmbedder', 'resetAiReadings', 'resetChatLlm', 'resetParser', 'resetRegroupJobs', 'resetServerClock', 'resetMailer', 'resetFairUse', 'resetCatalog', 'resetWatch', 'resetRenewals', 'resetConfirmations', // between tests
     'settleLinking', 'settleSync', 'readUpload', // the same work as the started one, waiting for it
     'createStore', 'hasStoreFactory', 'currentClockOffset', 'useNodeTools', 'asPlugin', 'SLICE_BUILT', 'SLICE_NEVER', 'isListed', 'isBlank', // test setup and contract suites
-    'base32Decode', 'newRecoveryKey', // pure helpers with their own tests
+    'base32Decode', 'newRecoveryKey', 'groundSnippet', // pure helpers with their own tests
     'openSync', 'closeSync', 'readSync', // the in-memory filesystem's Node-shaped surface
     'NOTICE_TITLES', // marks strings for the translation dictionaries only
-    'TOOL_KINDS', 'ENTRYPOINTS', // lists that a test holds the code to (every chat tool is read or action; every process is started)
+    'TOOL_KINDS', 'ENTRYPOINTS', 'RECORD_TABLES', // lists that a test holds the code to (every chat tool is read or action; every process is started; a user's deletion empties every replicated table)
     'openWasm', // the WebAssembly driver as a factory, for the suite that runs on it
     'forgetRates', // forgets the National Bank's rates kept for an hour, so a test that scripts the bank's file starts without the last one
       ]);

@@ -11,6 +11,12 @@ import { unitKey } from '../units.js';
  * 135 g/L are one hemoglobin but not one line. So a series reports the unit most of its numeric
  * values use (spelling aside) and marks the points that can be drawn with it; the rest are listed, not charted.
  */
+/**
+ * A test's name as it is kept and looked up (`canonicalName`): trimmed, lower case, one space between words, so "Glucose  fasting" finds "glucose fasting".
+ * Empty for anything that is not text.
+ */
+export const testKey = (value: unknown): string => (typeof value === 'string' ? value.trim().toLowerCase().replace(/\s+/g, ' ') : '');
+
 export async function trendRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
 
@@ -26,7 +32,7 @@ export async function trendRoutes(app: HttpApp) {
 
   // One test's values, oldest first. The name is in the query because test names carry spaces and slashes.
   app.get<{ Querystring: { name?: string } }>('/api/measurements/series', async (req, reply) => {
-    const canonical = typeof req.query.name === 'string' ? req.query.name.trim().toLowerCase() : '';
+    const canonical = testKey(req.query.name);
     if (!canonical) return reply.status(400).send({ error: 'name is required' });
 
     const series = buildSeries(canonical, await getStore().measurements.series(req.userId, canonical));
@@ -37,9 +43,8 @@ export async function trendRoutes(app: HttpApp) {
 
   // A join taken back: the values that came from `part` are their own test again.
   app.post<{ Body: { name?: unknown; part?: unknown } }>('/api/measurements/separate', async (req, reply) => {
-    const name = (value: unknown) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
-    const canonical = name(req.body?.name);
-    const part = name(req.body?.part);
+    const canonical = testKey(req.body?.name);
+    const part = testKey(req.body?.part);
     if (!canonical || !part) return reply.status(400).send({ error: 'name and part are required' });
     const moved = await getStore().measurements.separate(req.userId, canonical, part);
     if (moved === 0) return reply.status(404).send({ error: 'not found' });
@@ -50,7 +55,7 @@ export async function trendRoutes(app: HttpApp) {
 
   // A test called something else everywhere. A name another test has makes the two one.
   app.post<{ Body: { from?: unknown; to?: unknown } }>('/api/measurements/rename', async (req, reply) => {
-    const from = typeof req.body?.from === 'string' ? req.body.from.trim().toLowerCase() : '';
+    const from = testKey(req.body?.from);
     const to = req.body?.to;
     if (!from) return reply.status(400).send({ error: 'from is required' });
     if (typeof to !== 'string' || to.trim() === '' || to.length > 120) return reply.status(400).send({ error: 'to must be a name of 1 to 120 characters' });
@@ -58,12 +63,12 @@ export async function trendRoutes(app: HttpApp) {
     if (result === 'not_found') return reply.status(404).send({ error: 'not found' });
     if (result === 'same') return reply.status(400).send({ error: 'that is already its name' });
     if (result === 'invalid') return reply.status(400).send({ error: 'to must have something in it' });
-    return reply.send({ result, canonical: to.trim().replace(/\s+/g, ' ').toLowerCase() });
+    return reply.send({ result, canonical: testKey(to) });
   });
 
   // Every value of a test is removed (the documents stay).
   app.delete<{ Querystring: { name?: string } }>('/api/measurements', async (req, reply) => {
-    const canonical = typeof req.query.name === 'string' ? req.query.name.trim().toLowerCase() : '';
+    const canonical = testKey(req.query.name);
     if (!canonical) return reply.status(400).send({ error: 'name is required' });
     const removed = await getStore().measurements.removeTest(req.userId, canonical);
     if (removed === 0) return reply.status(404).send({ error: 'not found' });
@@ -72,9 +77,8 @@ export async function trendRoutes(app: HttpApp) {
 
   // Two names for one test become one: `from` is folded into `into` and remembered for later documents.
   app.post<{ Body: { from?: unknown; into?: unknown } }>('/api/measurements/merge', async (req, reply) => {
-    const name = (value: unknown) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
-    const from = name(req.body?.from);
-    const into = name(req.body?.into);
+    const from = testKey(req.body?.from);
+    const into = testKey(req.body?.into);
     if (!from || !into) return reply.status(400).send({ error: 'from and into are required' });
     const result = await getStore().measurements.mergeTests(req.userId, from, into);
     if (result === 'same') return reply.status(400).send({ error: 'a test cannot be merged into itself' });

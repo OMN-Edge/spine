@@ -4,11 +4,12 @@ import { PEOPLE_CHANGED, PROFILE_CHANGED, device, rememberProfile, type Person }
 import { vaultState } from './crypto/vault-state';
 import { VaultSession } from './crypto/vault-client';
 import { api } from './api';
+import { OWN_DEFAULT_NAME, realName } from './own-name';
 
 export type { Person };
 
 /** What a person is called on screen: "Me" is the name an account gives its own first records, and is shown in the reader's language; any other name is the owner's own and is shown as written. */
-export const personLabel = (name: string, t: (english: string) => string): string => (name === 'Me' ? t('Me') : name);
+export const personLabel = (name: string, t: (english: string) => string): string => (name === OWN_DEFAULT_NAME ? t('Me') : name);
 /** Who keeps records someone let this account into: their name where their account has one, as the code screen named them, else their address (F-13). */
 export const keeperOf = (shared: { owner: string; ownerName?: string | null }): string => shared.ownerName || shared.owner;
 /** Who shared the records just joined, for the notice on arrival: the keeper by name where `joined` (the address the invitation came from) is theirs. */
@@ -193,7 +194,7 @@ export function useDueKeys(open: boolean): void {
 /** The name the server shows for the account: the "Me" person's, and none while it still has the name it was made with. Best effort: the records are changed either way. */
 export async function tellAccountName(name: string): Promise<void> {
   const shown = name.trim();
-  await api.auth.setName(shown && shown !== 'Me' ? shown : null).catch(() => undefined);
+  await api.auth.setName(realName(shown) || null).catch(() => undefined);
 }
 
 /**
@@ -213,7 +214,7 @@ export async function markSelf(choice: { id: string } | { add: string }): Promis
     await session.updateProfile(person.id, { self: true });
     ({ id, name } = person);
   } else {
-    name = choice.add.trim() || 'Me';
+    name = choice.add.trim() || OWN_DEFAULT_NAME;
     id = await session.createProfile(name, { self: true });
   }
   await device.reloadKeys();
@@ -227,5 +228,5 @@ export function selfQuestion(people: Person[] | null): 'none' | { mark: string }
   if (!people) return 'none';
   const own = people.filter(p => !p.shared);
   if (own.length === 0 || own.some(p => p.self)) return 'none';
-  return own.length === 1 && own[0]!.name === 'Me' ? { mark: own[0]!.id } : 'ask';
+  return own.length === 1 && own[0]!.name === OWN_DEFAULT_NAME ? { mark: own[0]!.id } : 'ask';
 }

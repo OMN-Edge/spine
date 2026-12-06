@@ -6,15 +6,14 @@ import {
   verifyAgainstDummy,
   verifyPassword,
 } from '../identity/index.js';
-import { authenticate, maySignIn, type SessionData } from '../identity/index.js';
+import { authenticate, maySignIn } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { startSession } from '../identity/index.js';
 import { mailAfter, newSignInMail, signInFrom } from '../identity/index.js';
 import { checkSecondFactor, hasSecondFactor, secondFactorMethod } from '../identity/index.js';
 import { emailSecondFactorRequired } from '../identity/index.js';
 import { consentNeeded } from '../legal.js';
-import { emailCodeMatches, hashEmailCode, newEmailCode, signInCodeMail } from '../identity/index.js';
-import { getMailer } from '../mail/index.js';
+import { emailCodeMatches, mailSignInCode } from '../identity/index.js';
 
 /**
  * SECURITY.md P5: every unauthenticated endpoint is rate limited. Login carries
@@ -73,7 +72,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
   // The codes mailed to one account in ten minutes, the first of each sign-in and every resend alike: no more than two sign-ins' worth of resends.
   const codesMailed = windowLimiter(
     { max: 2 * EMAIL_CODE_RESENDS, windowMs: TEN_MINUTES_MS },
-    req => (req as CodeRequest).codeFor ?? (req.session as SessionData).pending?.userId ?? null,
+    req => (req as CodeRequest).codeFor ?? req.session.pending?.userId ?? null,
     'too many codes asked for, try again later',
     'sign-in code resends',
   );
@@ -128,7 +127,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       // A fresh session id on login, so one fixed before login is not carried over.
       await req.session.regenerate();
-      const session = req.session as SessionData;
+      const session = req.session;
 
       // The password alone is not enough for a user with a second factor (M-12). This
       // is the only place a session is issued, so it is the only place that checks.
@@ -151,26 +150,21 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
         (req as CodeRequest).codeFor = user.id;
         await codesMailed(req, reply);
         if (reply.sent) return reply;
-        const code = newEmailCode();
-        try {
-          await getMailer().send(signInCodeMail(user, code));
-        } catch (err) {
-          req.log.error({ userId: user.id, err: err instanceof Error ? err.message : String(err) }, 'could not send the sign-in code');
-          return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
-        }
+        const emailCode = await mailSignInCode(req, reply, user);
+        if (emailCode === null) return reply;
         session.pending = {
           userId: user.id,
           authVersion: user.auth_version,
           expiresAt: Date.now() + PENDING_LOGIN_MS,
           failures: 0,
-          emailCode: hashEmailCode(user.id, code),
+          emailCode,
         };
         req.log.info({ ip: req.ip, userId: user.id }, 'password accepted, code sent by email');
         return reply.send({ second_factor_required: true, method: 'email' });
       }
 
       const device = await startSession(req, reply, user.id, user.auth_version);
-      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
+      if (device === 'new') mailAfter(user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded');
       return reply.send({ ok: true, email: user.email });
@@ -185,7 +179,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
     app.rateLimit(perSource),
     windowLimiter(
       { max: opts.secondFactorAttempts ?? SECOND_FACTOR_ATTEMPTS, windowMs: TEN_MINUTES_MS },
-      req => (req.session as SessionData).pending?.userId ?? null,
+      req => req.session.pending?.userId ?? null,
       'too many attempts, try again later',
       'second factor attempts',
     ),
@@ -195,7 +189,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
     '/api/auth/login/second-factor',
     { preHandler: secondFactorLimiters },
     async (req, reply) => {
-      const session = req.session as SessionData;
+      const session = req.session;
       const pending = session.pending;
       const expired = { error: 'sign in again', code: 'login_expired' };
 
@@ -232,7 +226,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
 
       await req.session.regenerate();
       const device = await startSession(req, reply, user.id, user.auth_version);
-      if (device === 'new') mailAfter(req, user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
+      if (device === 'new') mailAfter(user.id, newSignInMail(user, new Date().toISOString(), await signInFrom(req)), 'new sign-in');
 
       req.log.info({ ip: req.ip, userId: user.id }, 'login succeeded with second factor');
       return reply.send({ ok: true, email: user.email });
@@ -247,7 +241,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
     '/api/auth/login/resend-code',
     { preHandler: resendLimiters },
     async (req, reply) => {
-      const session = req.session as SessionData;
+      const session = req.session;
       const pending = session.pending;
       const expired = { error: 'sign in again', code: 'login_expired' };
       if (!pending || !pending.emailCode || pending.expiresAt < Date.now()) {
@@ -262,21 +256,16 @@ export async function authRoutes(app: FastifyInstance, opts: AuthRouteOptions = 
       const resends = (pending.resends ?? 0) + 1;
       if (resends > EMAIL_CODE_RESENDS) return reply.status(429).send({ error: 'too many codes for this sign-in, sign in again', code: 'too_many_codes' });
 
-      const code = newEmailCode();
-      try {
-        await getMailer().send(signInCodeMail(user, code));
-      } catch (err) {
-        req.log.error({ userId: user.id, err: err instanceof Error ? err.message : String(err) }, 'could not send the sign-in code');
-        return reply.status(503).send({ error: 'could not send the code, try again', code: 'code_not_sent' });
-      }
-      session.pending = { ...pending, expiresAt: Date.now() + PENDING_LOGIN_MS, emailCode: hashEmailCode(user.id, code), resends };
+      const emailCode = await mailSignInCode(req, reply, user);
+      if (emailCode === null) return reply;
+      session.pending = { ...pending, expiresAt: Date.now() + PENDING_LOGIN_MS, emailCode, resends };
       req.log.info({ ip: req.ip, userId: user.id, resends }, 'another sign-in code sent by email');
       return reply.send({ ok: true });
     },
   );
 
   app.post('/api/auth/logout', async (req, reply) => {
-    const { userId, sid } = req.session as SessionData;
+    const { userId, sid } = req.session;
     if (userId && sid) await getAccountsStore().sessions.revoke(userId, sid);
     await req.session.destroy();
     return reply.send({ ok: true });

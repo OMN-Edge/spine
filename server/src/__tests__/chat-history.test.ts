@@ -116,6 +116,8 @@ describe('whose they are', () => {
       ['GET', `/api/chat/conversations/${theirs}`], ['PATCH', `/api/chat/conversations/${theirs}`, { title: 'x' }], ['DELETE', `/api/chat/conversations/${theirs}`],
     ] as const) expect((await call(method, url, payload)).statusCode).toBe(404);
     expect((await ask({ question: 'blood count', conversation_id: theirs })).statusCode).toBe(404);
+    // An id is 1 to 64 characters, as every route that takes one says: an empty one is not an id, and not a conversation looked up.
+    for (const bad of ['', 'x'.repeat(65), 7]) expect((await ask({ question: 'blood count', conversation_id: bad })).statusCode, String(bad)).toBe(400);
 
     expect((await call('GET', '/api/chat/conversations')).json().map((c: { id: string }) => c.id)).toEqual([mine]);
     expect((await call('GET', '/api/chat/conversations', undefined, otherCookie)).json().map((c: { id: string }) => c.id)).toEqual([theirs]);

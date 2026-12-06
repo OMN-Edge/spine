@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { tool, type ToolRuntime } from '@langchain/core/tools';
 import { AIMessage, HumanMessage, SystemMessage, type AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { BaseLanguageModelInput } from '@langchain/core/language_models/base';
+import type { Runnable } from '@langchain/core/runnables';
 import { Annotation, StateGraph, MessagesAnnotation, START, END } from '@langchain/langgraph';
 import { ToolNode } from '@langchain/langgraph/prebuilt';
 import { getStore } from '../store/index.js';
@@ -16,10 +18,13 @@ import { documentsForQuestion } from './retrieval.js';
 import { sharedTestNames } from './share-tests.js';
 import { HELP_TOPICS, helpText, helpTopic } from '../help.js';
 import { buildActionTools } from './actions.js';
+import { logger } from '../logger.js';
+import { describeError } from '../failure.js';
 import type { DoctorEntry, Proposal } from './proposals.js';
-import { DOCUMENT_SECTIONS, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
+import { DOCUMENT_SECTIONS, isDocumentSection, describeScreen, resolveScreen, sectionRecords, type DocumentSection, type ScreenContext } from './screen.js';
 import type { ChatProgress, ChatReply, ChatSource, ChatStep } from './index.js';
 import type { LinkWhy } from '../linking/why.js';
+import { clip, headline as head } from './text.js';
 
 /**
  * The chat as an agent (LangGraph): the model is given read-only tools and decides what to look up, instead of code deciding
@@ -46,7 +51,6 @@ const PER_RESULT = 12_000;
 const TOTAL_BUDGET = 120_000;
 const SEARCH_LIMIT = 10;
 const SERIES_POINTS = 40;
-const DEADLINE_MS = 90_000;
 
 /** Every tool the agent has, and whether it only reads. Nothing here writes; a test holds that. */
 export const TOOL_KINDS = {
@@ -80,7 +84,6 @@ export const TOOL_KINDS = {
   propose_confirm_grouping: 'action',
   propose_reread_pages: 'action',
   propose_analyse_pages: 'action',
-  propose_regroup: 'action',
   propose_move_page: 'action',
   propose_rotate_page: 'action',
   propose_hide_page: 'action',
@@ -112,7 +115,6 @@ class Registry {
   readonly tagRefs = new Map<string, { id: number; name: string; count: number }>();
   readonly providerRefs = new Map<string, { name: string; count: number }>();
   /** Groups of a regrouping plan the model was shown (G1), by label. */
-  readonly groupRefs = new Map<string, { upload: string; page_ids: string[]; page_numbers: number[]; title: string | null; confidence: number; status: 'validated' | 'uncertain' | 'unchecked'; reason: string; from_documents: string[] }>();
   /** Suggested connections the model has been shown (K1), by label, so it can propose confirming or dismissing them. */
   readonly suggestionRefs = new Map<string, { from: string; to: string; kind: 'requests' | 'follow_up' | 'same_episode'; why: LinkWhy | null }>();
   readonly uploadRefs = new Map<string, { id: string; file_name: string | null; status: string; grouping_confirmed: boolean; uploaded_at: string }>();
@@ -141,7 +143,6 @@ class Budget {
   }
 }
 
-const head = (doc: Document) => [doc.title, doc.doc_type?.replace(/_/g, ' '), doc.provider, doc.doc_date].filter(Boolean).join(' · ') || 'document';
 
 /** How many documents a filter may hand the ranking: the most recent ones first, as the store lists them. */
 const FILTER_POOL = 500;
@@ -164,7 +165,6 @@ async function confirmedLinks(userId: string, doc: Document, registry: Registry)
   });
   return parts.length ? `. Linked: ${parts.join('; ')}` : '';
 }
-const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 /**
  * What belongs to one question, kept in the graph's state: the tools and the graph are built once and read it from there.
@@ -365,7 +365,7 @@ function buildTools(shared: boolean, help = false, records = false) {
   // A recipient gets no care chain (links between documents are the owner's, and no share route returns one: M-16) and no tool
   // that proposes a change: they have nothing to change.
   if (shared) return [searchDocuments, getDocument, getTestSeries, listTests];
-  const actions = buildActionTools(runtime => stateOf(runtime) as never);
+  const actions = buildActionTools(runtime => stateOf(runtime));
   return [searchDocuments, getDocument, getTestSeries, listTests, connected, explain, offerPerson, ...actions.read, ...actions.action];
 }
 
@@ -430,7 +430,7 @@ export function splitCitations(answer: string): string {
  * for tools: then what was shown is taken back (`reset`), because it was a lead-in and not the answer. A model that cannot
  * stream still works: its whole reply is one piece.
  */
-async function callStreaming(model: BaseChatModel, messages: BaseMessage[], progress: ChatProgress): Promise<AIMessage> {
+async function callStreaming(model: Runnable<BaseLanguageModelInput, AIMessageChunk>, messages: BaseMessage[], progress: ChatProgress): Promise<AIMessage> {
   let whole: AIMessageChunk | AIMessage | undefined;
   let tooling = false;
   let shown = false;
@@ -449,7 +449,9 @@ const countRounds = (messages: BaseMessage[]) => messages.filter(m => AIMessage.
 /** The agent as a graph: built once for a model and reused, because nothing in it belongs to a question (that is in the state). */
 function buildGraph(model: BaseChatModel, shared: boolean, help = false, records = false) {
   const tools = buildTools(shared, help, records);
-  const bound = (model as unknown as { bindTools(t: unknown[]): BaseChatModel }).bindTools(tools);
+  // `toolModel` (llm/chat-llm.ts) gives only a model that can be given tools.
+  if (!model.bindTools) throw new Error('the chat model cannot be given tools');
+  const bound = model.bindTools(tools);
   return new StateGraph(AgentState)
     .addNode('agent', async state => ({ messages: [await callStreaming(bound, state.messages, state.progress)] }))
     .addNode('tools', new ToolNode(tools, { handleToolErrors: true }))
@@ -485,10 +487,10 @@ export async function runHelpTools(model: BaseChatModel, messages: BaseMessage[]
   const registry = new Registry();
   const result = await graphFor(model, !!records, true, !!records).invoke(
     { messages, userId: records?.owner ?? '', registry, budget: new Budget(), looked: [], progress, scope, proposals: [], plans },
-    { recursionLimit: records ? MAX_ROUNDS * 2 + 6 : 10, signal: AbortSignal.any([AbortSignal.timeout(DEADLINE_MS), ...(progress.signal ? [progress.signal] : [])]) },
+    { recursionLimit: records ? MAX_ROUNDS * 2 + 6 : 10, signal: progress.signal },
   );
   // Labels a records answer cites become the documents' names, as a doctor's answer shows them; the bare label is dropped.
-  const nameOf = (label: string) => { const doc = registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
+  const nameOf = namesIn(registry);
   const raw = withoutToolMarks(textOf(result.messages.at(-1)).trim());
   const text = records ? withoutBareLabels(splitCitations(raw), nameOf).replace(/\s*\[D\d+(?:\.[a-z]+)?\]/g, '') : raw;
   return { text, offered: (result.looked as string[] | undefined)?.includes(OFFERED_PERSON) ?? false, read: registry.size > 0 };
@@ -553,6 +555,30 @@ export async function askAgent(model: BaseChatModel, userId: string, question: s
 
 interface RunInit { userId: string; registry: Registry; budget: Budget; looked: string[]; progress: ChatProgress; scope: Scope | null; proposals: Proposal[]; plans: boolean }
 
+/**
+ * The sources an answer cites by label (`D3`, or `D3.results` for a section of it), each once, in the order cited: a label that names no document
+ * given is dropped, and so is a section that is not one or was not given (`given`).
+ */
+export function citedSources(labels: Iterable<string>, documentOf: (label: string) => Document | undefined, given: (cited: string) => boolean): ChatSource[] {
+  const sources: ChatSource[] = [];
+  const seen = new Set<string>();
+  for (const cited of labels) {
+    const [base, section] = cited.split('.');
+    const doc = documentOf(base);
+    const known = isDocumentSection(section) && given(cited) ? section : undefined;
+    if (!doc || (section && !known) || seen.has(cited)) continue;
+    seen.add(cited);
+    sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
+  }
+  return sources;
+}
+
+/** A cited label as the document's name (its title, or its type, and its date), for an answer that shows names rather than labels; null for a label of nothing. */
+const namesIn = (registry: { get(label: string): Document | undefined }) => (label: string): string | null => {
+  const doc = registry.get(label);
+  return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null;
+};
+
 /** The documents given to the model that the answer does not cite, in the order they were given: what "Also read" lists. */
 export function uncited(given: Iterable<readonly [string, Document]>, cited: ChatSource[]): ChatSource[] {
   const ids = new Set(cited.map(s => s.id));
@@ -561,23 +587,24 @@ export function uncited(given: Iterable<readonly [string, Document]>, cited: Cha
 /** Runs the graph and ties the answer's citations back to the documents the model was shown. */
 async function runGraph(model: BaseChatModel, shared: boolean, messages: BaseMessage[], init: RunInit): Promise<ChatReply | null> {
   const { registry, looked, progress } = init;
-  const result = await graphFor(model, shared).invoke({ messages, ...init }, { recursionLimit: MAX_ROUNDS * 2 + 6, signal: AbortSignal.any([AbortSignal.timeout(DEADLINE_MS), ...(progress.signal ? [progress.signal] : [])]) });
+  // No time limit of its own: an answer takes what it takes while it comes. A connection gone silent is noticed where it is read (`llm/adapters/relay.ts`), the rounds are counted, and the person can stop it.
+  let result: { messages: BaseMessage[] };
+  try {
+    result = await graphFor(model, shared).invoke({ messages, ...init }, { recursionLimit: MAX_ROUNDS * 2 + 6, signal: progress.signal });
+  } catch (err) {
+    // Stopped before its last words, with changes already prepared: they are the person's to confirm, and the answer says that there may be more to ask for.
+    if (init.proposals.length === 0 || progress.signal?.aborted) throw err;
+    progress.reset?.();
+    logger.warn('the chat agent failed after preparing a change', { error: describeError(err) });
+    return { answer: 'I prepared this for you to confirm. I was cut off before I finished, so check that nothing is missing.', sources: uncited(registry.docs(), []), documents: registry.size, looked, proposals: init.proposals };
+  }
   // A change was prepared but the model said nothing: the card still stands, with a plain line over it.
-  const nameOf = (label: string) => { const doc = init.registry.get(label); return doc ? [doc.title || doc.doc_type?.replace(/_/g, ' '), doc.doc_date].filter(Boolean).join(', ') || null : null; };
+  const nameOf = namesIn(init.registry);
   const answer = withoutToolMarks(withoutBareLabels(toKnownSections(splitCitations(withDocumentLabels(textOf(result.messages.at(-1)).trim(), init.registry))), nameOf)) || (init.proposals.length > 0 ? 'I prepared this for you to confirm.' : '');
   if (!answer) return null;
 
   // Sources: the labels the answer cites, if they were shown to the model; a section only if that section was.
-  const sources: ChatSource[] = [];
-  const seen = new Set<string>();
-  for (const [, cited] of answer.matchAll(/\[(D\d+(?:\.[a-z]+)?)\]/g)) {
-    const [base, section] = cited.split('.');
-    const doc = registry.get(base);
-    const known = section && (DOCUMENT_SECTIONS as readonly string[]).includes(section) && registry.shown.has(cited) ? (section as DocumentSection) : undefined;
-    if (!doc || (section && !known) || seen.has(cited)) continue;
-    seen.add(cited);
-    sources.push({ label: cited, id: doc.id, title: doc.title, doc_type: doc.doc_type, doc_date: doc.doc_date, ...(known ? { section: known } : {}) });
-  }
+  const sources = citedSources([...answer.matchAll(/\[(D\d+(?:\.[a-z]+)?)\]/g)].map(m => m[1]), base => registry.get(base), cited => registry.shown.has(cited));
   return { answer, sources: [...sources, ...uncited(registry.docs(), sources)], documents: registry.size, looked, ...(init.proposals.length > 0 ? { proposals: init.proposals } : {}), ...(looked.includes(OFFERED_PERSON) ? { offerPerson: true as const } : {}) };
 }
 

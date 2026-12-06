@@ -48,6 +48,16 @@ export function CheckBadge() {
   );
 }
 
+/** A result's value: a button that chooses the result where the list can show it on its page, else just its words. */
+function Press({ onPress, pressed, name, className, children }: { onPress?: () => void; pressed: boolean; name: string; className: string; children: React.ReactNode }) {
+  if (!onPress) return <span className={className}>{children}</span>;
+  return (
+    <button type="button" aria-pressed={pressed} aria-label={name} onClick={e => { e.stopPropagation(); onPress(); }} className={`${className} rounded`}>
+      {children}
+    </button>
+  );
+}
+
 /** Reading mode: each result with its range and flag. A numeric one links to its trend. */
 export type MeasurementRow = Pick<Measurement, 'id' | 'name' | 'value_text' | 'unit' | 'ref_low' | 'ref_high' | 'flag'> & Partial<Pick<Measurement, 'canonical' | 'value_num' | 'needs_check'>>;
 
@@ -63,21 +73,24 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
         return (
           <div key={m.id}>
           <div
-            role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} aria-pressed={onSelect ? selectedId === m.id : undefined}
+            // The row is pressed anywhere with a pointer; for a keyboard and a screen reader the value is the button, so the link to the trend in the name
+            // is a target of its own and not a link inside a button.
             onClick={() => onSelect?.(m)}
-            onKeyDown={e => { if (onSelect && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); onSelect(m); } }}
             className={`flex ${wordy ? 'flex-col gap-1' : 'items-baseline justify-between gap-3'} p-2 text-xs rounded-lg border transition-colors ${onSelect ? 'cursor-pointer' : ''} ${selectedId === m.id ? 'bg-yellow-50 border-yellow-200' : 'border-transparent hover:bg-gray-50'}`}
           >
             <span className="min-w-0">
               {!plain && m.value_num != null && m.canonical ? (
-                <Link to={`/trends?name=${encodeURIComponent(m.canonical)}`} className="font-medium text-gray-700 hover:text-brand-600 break-words">{m.name}</Link>
+                <Link to={`/trends?name=${encodeURIComponent(m.canonical)}`} onClick={e => e.stopPropagation()} className="font-medium text-gray-700 hover:text-brand-600 break-words">{m.name}</Link>
               ) : (
                 <span className="font-medium text-gray-700 break-words">{m.name}</span>
               )}
               {markCheck && !!m.needs_check && <CheckBadge />}
               {range(m) && <span className="block text-gray-500">{t('ref')} {range(m)}{m.unit ? ` ${m.unit}` : ''}</span>}
             </span>
-            <span className={wordy ? 'min-w-0 text-gray-900 break-words leading-relaxed' : 'text-right shrink-0'}>
+            <Press
+              onPress={onSelect ? () => onSelect(m) : undefined} pressed={selectedId === m.id} name={m.name}
+              className={wordy ? 'min-w-0 text-left text-gray-900 break-words leading-relaxed' : 'text-right shrink-0'}
+            >
               {wordy ? (
                 <span>{value}</span>
               ) : value ? (
@@ -89,7 +102,7 @@ export function MeasurementsList<T extends MeasurementRow>({ items, selectedId, 
               {m.flag && m.flag !== 'normal' && (
                 <span className={`ml-2 px-1.5 py-0.5 rounded font-medium ${FLAG_STYLE[m.flag]}`}>{m.flag === 'high' ? t('high') : m.flag === 'low' ? t('low') : m.flag}</span>
               )}
-            </span>
+            </Press>
           </div>
           {below?.(m)}
           </div>

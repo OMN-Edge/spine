@@ -47,7 +47,7 @@ describePipeline('attach a mixed export and follow it to the end', () => {
     step('checking the pages with the model');
     expect((await w.app.inject({ method: 'POST', url: `/api/source-files/${upload}/regroup/analyze`, headers: { cookie: w.cookie } })).statusCode).toBe(202);
     const plan = await until('the regrouping plan', async () => (await store.regroupPlans.get(OWNER_ID, upload))?.plan as {
-      groups: Array<{ page_numbers: number[]; status: string; confidence: number }>; model_calls: number; embeddings: boolean;
+      groups: Array<{ page_ids: string[]; page_numbers: number[]; status: string; confidence: number }>; model_calls: number; embeddings: boolean;
     } | undefined, 240_000, 2000);
     console.log(`[journey] plan: ${plan.groups.map(g => `${g.page_numbers.join('+')}:${g.status}`).join(' ')} (${plan.model_calls} model calls, embeddings ${plan.embeddings})`);
     const sets = plan.groups.map(g => [...g.page_numbers].sort((a, b) => a - b).join(','));
@@ -59,12 +59,11 @@ describePipeline('attach a mixed export and follow it to the end', () => {
     expect((await store.pages.listForSourceFile(OWNER_ID, upload)).map(p => p.page_number).sort()).toEqual([1, 2, 3, 4, 5, 6]);
     await until('the regrouping notice', async () => (await store.conversations.messages(OWNER_ID, conversation)).find(m => m.kind === 'regroup'), 30_000);
 
-    // 3. The assistant, in that conversation, proposes the groups; Confirm makes them and reads the changed documents again.
-    step('asking the assistant to regroup');
-    const proposed = await ask(w, 'Show me what you found and regroup the pages the model was sure of.', { conversation });
-    const regroup = proposalOf(proposed, 'regroup');
-    expect(regroup.upload.id).toBe(upload);
-    const kept = regroup.groups.filter(g => g.status === 'validated');
+    // 3. The assistant, in that conversation, says what was found and prepares no change: the suggestions are applied on the upload's page.
+    step('asking the assistant what it found');
+    const told = await ask(w, 'What did you find? Show me the suggestions.', { conversation });
+    expect((told.proposals ?? []).map(p => p.kind)).not.toContain('analyse_pages');
+    const kept = plan.groups.filter(g => g.status === 'validated');
     expect(kept.length).toBeGreaterThanOrEqual(2);
     expect((await store.pages.listForSourceFile(OWNER_ID, upload)).map(p => p.page_number).sort()).toEqual([1, 2, 3, 4, 5, 6]);
 

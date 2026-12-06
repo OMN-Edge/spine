@@ -58,6 +58,13 @@ describe('inspecting a link', () => {
     expect(recent.find(r => r.ip_address === '8.8.8.8')).toMatchObject({ country: 'US', document_id: null });
   });
 
+  it('takes a name of text of at most 80 characters when it is made, as when it is edited, trimmed', async () => {
+    const make400 = (label: unknown) => app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie: owner }, payload: { scope: 'document_ids', scope_value: [docA], label } });
+    for (const bad of [42, { a: 1 }, 'x'.repeat(81)]) expect((await make400(bad)).statusCode).toBe(400);
+    const { id } = await make({ label: '  Pentru dr. Inventat  ' });
+    expect(((await detail(id)).json() as { link: { label: string } }).link.label).toBe('Pentru dr. Inventat');
+  });
+
   it('is the owner’s alone', async () => {
     const { id } = await make();
     await createTestUser('looker@spine.test');

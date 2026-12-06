@@ -4,11 +4,11 @@ import {
   createHash,
   scrypt,
   createHmac,
-  hkdfSync,
   randomBytes,
   randomInt,
   timingSafeEqual,
 } from 'crypto';
+import { serverKey } from '../config.js';
 
 /**
  * The second factor (SECURITY.md M-12): RFC 6238 time-based codes, plus recovery codes.
@@ -125,11 +125,7 @@ export function otpauthUri(secret: Buffer, account: string, issuer: string): str
 // the database alone then yields nothing, and no second secret needs configuring.
 // The cost is S-21: rotating SESSION_SECRET makes every enrolment unreadable.
 
-function key(): Buffer {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret) throw new Error('SESSION_SECRET is not set'); // config.ts refuses to start without it
-  return Buffer.from(hkdfSync('sha256', secret, 'spine', 'spine totp secret v1', 32));
-}
+const key = (): Buffer => serverKey('totp');
 
 /** `v1.` + base64(iv | tag | ciphertext). The user id is authenticated but not stored. */
 export function encryptSecret(userId: string, secret: Buffer): string {

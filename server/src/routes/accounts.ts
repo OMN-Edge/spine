@@ -1,4 +1,4 @@
-import { loadBillingConfig } from '../billing/config.js';
+import { billingOn } from '../billing/settings.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from '../legal.js';
 import { currentOperator } from '../operator.js';
 import { operatorContact } from '../mail/layout.js';
@@ -24,7 +24,7 @@ import {
 } from '../identity/index.js';
 import { hashUserToken } from '../identity/index.js';
 import { windowLimiter, type WindowLimit } from '../rate-limit.js';
-import { loadInstanceKind, loadRegistrationMode, type InstanceKind, type RegistrationMode } from '../config.js';
+import { loadInstanceKind, loadRegistrationMode, signupLimits, waitlistSettings, type InstanceKind, type RegistrationMode } from '../config.js';
 import { AUTH_VALUE, parseKdfParams, parseVaultKeys } from '../vault-keys.js';
 import type { VaultKeys } from 'spine-core/store/types.js';
 import { resetMessage, verifyResetProof } from '../reset-proof.js';
@@ -34,6 +34,8 @@ import { mailAfter, recordsErasedMail, securityChangeMail } from '../identity/in
 import { grantInvitation } from '../plans/invitations.js';
 import { INSTANCE, instanceCostKey } from '../plans/cost.js';
 import { sendWelcome, stopLifecycleMail, userOfUnsubscribeToken } from '../lifecycle.js';
+import { logFailure, reasonOf } from '../failure.js';
+import { utcDay, utcMonth } from '../plans/window.js';
 
 /**
  * Signup, address verification and password recovery (SECURITY.md M-6, M-11).
@@ -87,7 +89,7 @@ const INVALID_LINK = { error: 'this link is invalid or has expired', code: 'inva
 const SIGNUP_REFS = new Set(['share', 'card', 'invite', 'doctors', 'reddit', 'hn', 'producthunt', 'linkedin', 'diaspora', 'youtube', 'partner']);
 async function countSignup(ref: unknown): Promise<void> {
   try {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = utcDay(new Date());
     await getAccountsStore().metrics.bump('signup', day);
     if (typeof ref === 'string' && SIGNUP_REFS.has(ref)) await getAccountsStore().metrics.bump(`signup_from_${ref}`, day);
   } catch {
@@ -124,35 +126,27 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
   // In all, as login has: each source and each address is limited, but a spread of them made the instance send mail to as many strangers as
   // there were sources, at its provider's cost and reputation, and take as many sign-ups (S-51). The per-source limit runs first.
   const hour = 60 * 60 * 1000;
-  const whole = (raw: string | undefined, fallback: number) => (Number.isInteger(Number(raw)) && Number(raw) > 0 && (raw ?? '').trim() !== '' ? Number(raw) : fallback);
-  const mailCap = windowLimiter({ max: opts.mailPerHour ?? whole(process.env.SPINE_MAIL_MAX_PER_HOUR, 120), windowMs: hour }, () => 'instance', 'too many requests just now, try again later', 'account mail cap');
-  const signupCap = windowLimiter({ max: opts.signupsPerHour ?? whole(process.env.SPINE_SIGNUPS_MAX_PER_HOUR, 60), windowMs: hour }, () => 'instance', 'too many sign-ups just now, try again later', 'sign-up cap');
+  const limits = signupLimits();
+  const mailCap = windowLimiter({ max: opts.mailPerHour ?? limits.mailPerHour, windowMs: hour }, () => 'instance', 'too many requests just now, try again later', 'account mail cap');
+  const signupCap = windowLimiter({ max: opts.signupsPerHour ?? limits.signupsPerHour, windowMs: hour }, () => 'instance', 'too many sign-ups just now, try again later', 'sign-up cap');
 
   /**
-   * After the response, so how long the mail provider takes does not depend on
-   * whether the address exists. A failure is logged; the user's recourse is to
-   * request another, which is what the generic answer tells them.
+   * After the response, so how long the mail provider takes does not depend on whether the address exists. A failure is logged (with a status,
+   * never the message, which holds a live link); the user's recourse is to request another, which is what the generic answer tells them.
    */
-  const sendLater = (req: FastifyRequest, userId: string, message: MailMessage, what: string) => {
-    void getMailer()
-      .send(message)
-      .catch(err => {
-        // The error carries a status, never the message — which holds a live link.
-        req.log.error({ userId, err: err instanceof Error ? err.message : String(err) }, `could not send ${what} mail`);
-      });
-  };
+  const sendLater = (userId: string, message: MailMessage, what: string) => mailAfter(userId, message, what);
 
   /** Whether this month's estimated AI cost, all accounts together, has reached `SPINE_AI_CEILING_EUR` (unset: never). One count is read, and only after the limits on sign-ups have passed. */
   const aiCeilingReached = async (): Promise<boolean> => {
-    const limit = Number(process.env.SPINE_AI_CEILING_EUR);
+    const limit = signupLimits().aiCeilingEur;
     if (!(limit > 0)) return false;
-    const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(new Date().toISOString().slice(0, 7)));
+    const spent = await getAccountsStore().usage.aiUsed(INSTANCE, instanceCostKey(utcMonth(new Date())));
     return spent / 1e6 >= limit;
   };
 
   // What the sign-in page needs to know before anyone is signed in.
   app.get('/api/auth/options', async (_req, reply) => {
-    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: loadBillingConfig().enabled, waitlist: (process.env.SPINE_WAITLIST ?? 'off') === 'on', operator: await currentOperator(), contact: operatorContact() });
+    return reply.send({ registration, recovery: getMailer().enabled, instance, billing: billingOn(), waitlist: waitlistSettings().on, operator: await currentOperator(), contact: operatorContact() });
   });
 
   if (registration === 'open' || registration === 'approval') {
@@ -194,7 +188,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
         if (known && !known.email_verified_at && getMailer().enabled) {
           const signup = JSON.stringify({ passwordHash, keys, language, at: new Date().toISOString() } satisfies WaitingSignup);
           const token = await issueUserToken(known.id, 'verify', VERIFY_TTL_MS, signup);
-          sendLater(req, known.id, verificationMail({ email: address, language }, verificationLink(token)), 'verification');
+          sendLater(known.id, verificationMail({ email: address, language }, verificationLink(token)), 'verification');
         } else if (!known) {
           const id = uuidv4();
           try {
@@ -216,10 +210,10 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
             });
             await countSignup(req.body?.ref);
             // A link of an account that invited them: they get their pages, and who invited them is kept until they buy a plan (`plans/invitations.ts`).
-            if (req.body?.by !== undefined) await grantInvitation(store, req.body.by, id).catch(() => undefined);
+            if (req.body?.by !== undefined) await grantInvitation(store, req.body.by, id).catch(logFailure('granting an invitation\'s pages', { account: id }));
             if (verifyByMail) {
               const token = await issueUserToken(id, 'verify', VERIFY_TTL_MS);
-              sendLater(req, id, verificationMail({ email: address, language }, verificationLink(token)), 'verification');
+              sendLater(id, verificationMail({ email: address, language }, verificationLink(token)), 'verification');
             }
           } catch (err) {
             // Two requests for one new address can race to the unique index. The
@@ -263,7 +257,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       await store.users.invalidateTokens(userId, 'verify');
       req.log.info({ userId }, 'email verified');
       // The welcome, with the first step; a mail that cannot be sent never fails the confirmation.
-      await sendWelcome(store, userId).catch(err => req.log.warn({ err: err instanceof Error ? err.message : String(err) }, 'the welcome could not be sent'));
+      await sendWelcome(store, userId).catch(err => req.log.warn({ err: reasonOf(err) }, 'the welcome could not be sent'));
       // Under `approval` the address is confirmed and the account still waits: the page must not say "sign in" to someone who cannot yet.
       // Said only to whoever holds the link, which is the mailbox the account was asked for.
       const waiting = (await store.users.findById(userId))?.approved === 0;
@@ -310,7 +304,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
         const salt = req.body?.salt;
         const signup = typeof salt === 'string' ? (await getAccountsStore().users.signups(user.id)).find(s => (JSON.parse(s) as WaitingSignup).keys?.kdf_salt === salt) : undefined;
         const token = await issueUserToken(user.id, 'verify', VERIFY_TTL_MS, signup ?? null);
-        sendLater(req, user.id, verificationMail(user.email, verificationLink(token)), 'verification');
+        sendLater(user.id, verificationMail(user.email, verificationLink(token)), 'verification');
       }
       return reply.send(GENERIC);
     },
@@ -331,7 +325,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       // An owner who turned off recovery by email gets no mail, and the same answer as anyone (S-38).
       if (user && user.email_recovery !== 0) {
         const token = await issueUserToken(user.id, 'reset', RESET_TTL_MS);
-        sendLater(req, user.id, resetMail(user, resetLink(token)), 'reset');
+        sendLater(user.id, resetMail(user, resetLink(token)), 'reset');
       }
       return reply.send(GENERIC);
     },
@@ -458,7 +452,7 @@ export async function accountRoutes(app: FastifyInstance, opts: AccountRouteOpti
       // Said to the address, so a reset the owner did not make is seen (S-38); what the reset did, never anything about the records.
       const owner = await store.users.findById(userId);
       if (owner) {
-        mailAfter(req, userId, erased ? recordsErasedMail(owner, 'resetByLink', now) : securityChangeMail(owner, 'resetByLink', now), 'reset');
+        mailAfter(userId, erased ? recordsErasedMail(owner, 'resetByLink', now) : securityChangeMail(owner, 'resetByLink', now), 'reset');
       }
 
       req.log.info({ userId, erased }, 'password reset by link');

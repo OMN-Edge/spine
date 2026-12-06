@@ -10,6 +10,8 @@ import { euroCeiling } from './ceiling.js';
 import { windowMonths } from './window.js';
 import type { Standing } from './seat.js';
 import { settingOf } from '../operator-settings.js';
+import { logFailure } from '../failure.js';
+import { utcMonth } from './window.js';
 
 /**
  * What the operator is told, and when (SECURITY.md **M-45**): an account whose AI use costs more than a set amount in a month, and one that reaches a set
@@ -45,7 +47,7 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
   const fair = fairUseOf(e.plan);
   const { fractionOfCeiling } = watchOf();
   const aiEurosPerMonth = (await settingOf(store, 'ai.account_alert')) ?? Infinity;
-  const month = now.toISOString().slice(0, 7);
+  const month = utcMonth(now);
   const pooled = !!e.memberCap;
   const holder = pooled ? standing.holder : userId;
   const used = (user: string, key: string) => store.usage.aiUsed(user, key);
@@ -76,7 +78,7 @@ export async function watchAccount(store: AccountsStore, userId: string, standin
     logger.warn('an account is near a fair-use ceiling or its AI cost is high', { event: 'fair_use_watch', account: userId, plan: e.plan, kind, ...detail });
     const alert: Alert = { userId, lines: [`Account ${userId} (plan ${e.plan}): ${kind}.`, ...Object.entries(detail).map(([k, v]) => `${k}: ${v}`)] };
     // The relay sees the calls and has no mailer: it leaves the mail to the server's hourly work (`mailWaitingAlerts`).
-    if (getMailer().enabled) await mail(alert).catch(() => undefined);
+    if (getMailer().enabled) await mail(alert).catch(logFailure('mailing a fair-use alert', { account: userId }));
     else await store.usage.leaveAlert(userId, marker, JSON.stringify(alert), now.toISOString());
   };
   if (euros >= aiEurosPerMonth) await say('AI cost this month', month, { estimated_eur: euros.toFixed(2) });

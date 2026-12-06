@@ -14,7 +14,9 @@ import { repairPageSizes } from '../ingestion/page-size-repair.js';
 import { scheduleLinking } from '../linking/index.js';
 import { scheduleSync } from '../similarity/index.js';
 import { aiReadingAllowed, getParser } from '../parser/index.js';
-import { getAiReading, isReadingPages, startAiReading } from '../ingestion/ai-reading.js';
+import { getAiReading, startAiReading } from '../ingestion/ai-reading.js';
+import { activityOf, BUSY } from './upload-busy.js';
+import { isId } from './inputs.js';
 import { chatEnabled, linkingEnabled, loadLlmConfig, loadParserConfig, translationEnabled } from '../config.js';
 import { chooseModel, modelCallsPossible } from '../llm/index.js';
 import { requireAuth } from './middleware.js';
@@ -24,8 +26,9 @@ import { openQuestions } from '../matching/index.js';
 import { guessTitle } from '../ingestion/title-guess.js';
 import { getReadingJob, isReadingUpload, readLater, startReadingUpload } from '../ingestion/read-upload.js';
 import { forgetWaits, retryWaitingNow } from '../ingestion/model-wait.js';
-import { getRegroupJob, isAnalysingPages, startRegroupAnalysis } from '../regroup/jobs.js';
+import { arrangementOf, getRegroupJob, startRegroupAnalysis } from '../regroup/jobs.js';
 import type { Document } from '../types.js';
+import { ALL, documentsOfUpload } from '../ingestion/upload-documents.js';
 
 
 /** What a client needs to name and place one document of an upload. */
@@ -55,19 +58,23 @@ export async function sourceFileRoutes(app: HttpApp) {
   app.get('/api/source-files', async (req, reply) => {
     const store = getStore();
     const uploads = await store.sourceFiles.listFor(req.userId);
+    // Two listings for all the uploads, not two for each: the upload's own screens show its documents before the owner has confirmed the grouping (only
+    // set-aside ones are left out), and the documents whose every page the owner hid are counted, so an upload that is nothing but hidden pages can still be
+    // opened and brought back.
+    const byUpload = (documents: Document[]) => {
+      const held = new Map<string, Document[]>();
+      for (const d of documents) held.set(d.source_file_id, [...(held.get(d.source_file_id) ?? []), d]);
+      return held;
+    };
+    const shown = byUpload(await store.documents.listFor(req.userId, { limit: ALL, offset: 0, includeUnconfirmed: true }));
+    const everything = byUpload(await store.documents.listFor(req.userId, { limit: ALL, offset: 0, includeUnconfirmed: true, includeHidden: true }));
     const withDocuments = await Promise.all(
       uploads.map(async upload => {
-        // The upload's own screens show its documents before the owner has confirmed the grouping; only set-aside ones are left out.
-        const filter = { sourceFileId: upload.id, limit: 1000, offset: 0, includeUnconfirmed: true };
-        const documents = (await store.documents.listFor(req.userId, filter))
-          .sort((a, b) => a.page_start - b.page_start)
-          .map(documentSummary);
-        // Documents whose every page the owner hid are not listed, but the card says how many there are,
-        // so an upload that is nothing but hidden pages can still be opened and brought back.
-        const everything = await store.documents.listFor(req.userId, { ...filter, includeHidden: true });
+        const documents = (shown.get(upload.id) ?? []).sort((a, b) => a.page_start - b.page_start).map(documentSummary);
+        const hidden = (everything.get(upload.id) ?? []).length - documents.length;
         const waiting = getJobStatus(upload.id)?.waiting ?? getReadingJob(upload.id)?.waiting ?? null;
         // Whether the documents are being read now, so a list drawn just after the owner confirmed the grouping says so and does not ask again; how far that is.
-        return { ...upload, documents, hidden_documents: everything.length - documents.length, waiting, reading_now: isReadingUpload(upload.id), reading_progress: readingProgress(upload.id) };
+        return { ...upload, documents, hidden_documents: hidden, waiting, reading_now: isReadingUpload(upload.id), reading_progress: readingProgress(upload.id) };
       }),
     );
     return reply.send(withDocuments.sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at)));
@@ -82,7 +89,7 @@ export async function sourceFileRoutes(app: HttpApp) {
 
     // A page stored with a size that is not its picture's is measured again here, once: the grid below is laid out by these.
     const pages = await repairPageSizes(req.userId, await store.pages.listForSourceFile(req.userId, upload.id));
-    const documents = await store.documents.listFor(req.userId, { sourceFileId: upload.id, limit: 1000, offset: 0, includeHidden: true });
+    const documents = await documentsOfUpload(getStore(), req.userId, upload.id, { includeHidden: true });
     return reply.send({
       id: upload.id,
       uploaded_at: upload.uploaded_at,
@@ -96,9 +103,11 @@ export async function sourceFileRoutes(app: HttpApp) {
       pages: pages.map(p => ({
         id: p.id, page_number: p.page_number, image_width: p.image_width,
         image_height: p.image_height, extraction_source: p.extraction_source, hidden: !!p.hidden, source_page: p.source_page,
+        // The picture's address carries it: without it a turned page kept showing the picture from before.
+        rotation: p.rotation,
       })),
       // Every document, with whether the owner has hidden all of its pages: this screen is where that is undone.
-      documents: documents.sort((a, b) => a.page_start - b.page_start).map(doc => {
+      documents: documents.map(doc => {
         const held = pages.filter(p => p.page_number >= doc.page_start && p.page_number <= doc.page_end);
         // A document nothing has been read from yet is recognised by the first line of its first page (a guess, never stored).
         const guess = doc.needs_reading && !doc.title ? guessTitle(held.find(p => !p.hidden)?.raw_text) : null;
@@ -124,9 +133,6 @@ export async function sourceFileRoutes(app: HttpApp) {
     return reply.status(202).send({ id: req.params.id, status: 'processing' });
   });
 
-  // Delete an upload and everything made from it: its documents, fields and measurements, the page
-  // images, the original and the backup mirror's copy. Not while it is being read, which would write rows
-  // for an upload that no longer exists.
   // The photos of a scan session as the camera gave them, before straightening and enhancing; owner only, like the page images.
   app.get<{ Params: { id: string; n: string } }>('/api/source-files/:id/originals/:n', async (req, reply) => {
     const upload = await getStore().sourceFiles.findFor(req.userId, req.params.id);
@@ -135,6 +141,9 @@ export async function sourceFileRoutes(app: HttpApp) {
     return reply.type(found.type).header('Cache-Control', 'private, no-store').send(fileSystem().readStream(found.file));
   });
 
+  // Delete an upload and everything made from it: its documents, fields and measurements, the page
+  // images, the original and the backup mirror's copy. Not while it is being read, which would write rows
+  // for an upload that no longer exists.
   app.delete<{ Params: { id: string } }>('/api/source-files/:id', async (req, reply) => {
     const { id } = req.params;
     const store = getStore();
@@ -142,7 +151,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (!file) return reply.status(404).send({ error: 'not found' });
     // Refused only while something is running on it. An upload that waits for the model (to read its pages, or its documents) is not:
     // its wait is forgotten with it, so nothing comes back for it.
-    if (getJobStatus(id)?.status === 'processing' || isReadingPages(id) || ((file.status === 'pending' || file.status === 'processing') && !getJobStatus(id)?.waiting)) {
+    if (BUSY.deleting(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is still being processed' });
     }
     forgetWaits(id);
@@ -162,14 +171,16 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     const file = await store.sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
+    if (BUSY.confirming(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is not ready to be confirmed' });
     }
     if (file.grouping_confirmed) return reply.send({ confirmed: true });
+    // Saying the grouping is right answers what the analysis suggested.
+    await store.regroupPlans.remove(req.userId, id);
 
     // The documents are read now, once, for the grouping the owner approved (SECURITY.md M-29); they appear when that is over.
     // An upload with nothing left to read (an older one, a restored one) is confirmed at once.
-    const waiting = (await store.documents.listFor(req.userId, { sourceFileId: id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).some(d => d.needs_reading);
+    const waiting = (await documentsOfUpload(getStore(), req.userId, id, { includeHidden: true, includeUnconfirmed: true })).some(d => d.needs_reading);
     if (waiting) {
       // The owner's decision is recorded now, and the page does not ask again. The documents are read in the background, and each appears in the timeline when it is read (a document nothing has been read from is not shown).
       await store.sourceFiles.setGroupingConfirmed(req.userId, id, true);
@@ -178,7 +189,7 @@ export async function sourceFileRoutes(app: HttpApp) {
 
     await store.sourceFiles.setGroupingConfirmed(req.userId, id, true);
     scheduleSync(req.userId);
-    scheduleLinking(req.userId, (await store.documents.listFor(req.userId, { sourceFileId: id, limit: 1000, offset: 0 })).map(d => d.id));
+    scheduleLinking(req.userId, (await documentsOfUpload(getStore(), req.userId, id)).map(d => d.id));
     return reply.send({ confirmed: true });
   });
 
@@ -189,10 +200,10 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     const file = await store.sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id) || isReadingUpload(id)) {
+    if (BUSY.confirming(activityOf(id, file))) {
       return reply.status(409).send({ error: 'this file is still being processed' });
     }
-    const failed = (await store.documents.listFor(req.userId, { sourceFileId: id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).filter(d => d.needs_reading && d.read_failure);
+    const failed = (await documentsOfUpload(getStore(), req.userId, id, { includeHidden: true, includeUnconfirmed: true })).filter(d => d.needs_reading && d.read_failure);
     for (const doc of failed) await store.documents.update(req.userId, doc.id, { needs_reading: true });
     // Before the grouping is confirmed nothing is read (SECURITY.md M-29): they are read with the others when it is.
     if (failed.length === 0 || !file.grouping_confirmed) return reply.send({ documents: failed.length, reading: null });
@@ -212,13 +223,9 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || ids.some(x => typeof x !== 'string') || new Set(ids).size !== ids.length) {
       return reply.status(400).send({ error: 'document_ids must be 1 to 500 different document ids' });
     }
-    if (file.status === 'pending' || file.status === 'processing' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
-    for (const documentId of ids as string[]) {
-      const doc = await store.documents.findFor(req.userId, documentId);
-      if (!doc || doc.source_file_id !== id) return reply.status(404).send({ error: 'document not found in this upload' });
-    }
+    if (BUSY.reading(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
+    const held = new Map((await documentsOfUpload(getStore(), req.userId, id, { includeHidden: true, includeUnconfirmed: true })).map(d => [d.id, d]));
+    if (!(ids as string[]).every(documentId => held.has(documentId))) return reply.status(404).send({ error: 'document not found in this upload' });
 
     // While the grouping is not confirmed nothing is read: the documents are marked, and read once when it is (SECURITY.md M-29).
     if (!file.grouping_confirmed) {
@@ -227,14 +234,15 @@ export async function sourceFileRoutes(app: HttpApp) {
     }
 
     // A document whose every page is hidden has nothing to read: it is skipped, not failed, and stays as it is.
-    const readable: string[] = [];
-    for (const documentId of ids as string[]) {
-      if ((await store.pages.listForDocument(req.userId, documentId)).length > 0) readable.push(documentId);
-    }
+    const pagesShown = (await store.pages.listForSourceFile(req.userId, id)).filter(p => !p.hidden);
+    const readable = (ids as string[]).filter(documentId => {
+      const doc = held.get(documentId)!;
+      return pagesShown.some(p => p.page_number >= doc.page_start && p.page_number <= doc.page_end);
+    });
     const { read, wait } = await readDocumentsOrWait(req.userId, readable);
     // One the model could not be asked about and that was left unread (a regrouped document is) is read later by itself. One that
     // was read before keeps that reading, and the owner is told this one did not work.
-    const unread = new Set((await store.documents.listFor(req.userId, { sourceFileId: id, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 })).filter(d => d.needs_reading).map(d => d.id));
+    const unread = new Set((await documentsOfUpload(getStore(), req.userId, id, { includeHidden: true, includeUnconfirmed: true })).filter(d => d.needs_reading).map(d => d.id));
     const later = !!wait && readable.some((documentId, i) => !read[i] && unread.has(documentId)) && readLater(req.userId, id, wait) !== null;
     const outcome = new Map(readable.map((documentId, i) => [documentId, read[i] ? 'done' : later && unread.has(documentId) ? 'waiting' : 'failed'] as const));
     return reply.send({ results: (ids as string[]).map(documentId => ({ id: documentId, reread: outcome.get(documentId) ?? 'skipped' })) });
@@ -296,9 +304,7 @@ export async function sourceFileRoutes(app: HttpApp) {
       return reply.status(400).send({ error: 'a page is not part of this upload' });
     }
 
-    if (file.status === 'pending' || file.status === 'processing' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.reading(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
 
     return reply.status(202).send(startAiReading(req.userId, id, pageIds as string[], model, strategy, thinking && strategy === 'model'));
   });
@@ -329,12 +335,10 @@ export async function sourceFileRoutes(app: HttpApp) {
     const { id } = req.params;
     const file = await getStore().sourceFiles.findFor(req.userId, id);
     if (!file) return reply.status(404).send({ error: 'not found' });
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.confirming(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
     // The conversation it was asked for in, if the chat sent one: the report is written there (and only if it is theirs).
     const asked = req.body?.conversation_id;
-    const conversationId = typeof asked === 'string' && asked.length > 0 && asked.length <= 64 ? asked : null;
+    const conversationId = isId(asked) ? asked : null;
     return reply.status(202).send(startRegroupAnalysis(req.userId, id, conversationId));
   });
 
@@ -344,7 +348,17 @@ export async function sourceFileRoutes(app: HttpApp) {
     const store = getStore();
     if (!(await store.sourceFiles.findFor(req.userId, id))) return reply.status(404).send({ error: 'not found' });
     const saved = await store.regroupPlans.get(req.userId, id);
-    return reply.header('Cache-Control', 'no-store').send({ job: getRegroupJob(id) ?? { status: 'idle' }, plan: saved?.plan ?? null });
+    // Whether the pages are still in the documents the plan was made from: once they moved, what it suggests is about something else.
+    const current = !!saved && (saved.plan as { arrangement?: string }).arrangement === (await arrangementOf(req.userId, id)).arrangement;
+    return reply.header('Cache-Control', 'no-store').send({ job: getRegroupJob(id) ?? { status: 'idle' }, plan: saved?.plan ?? null, current });
+  });
+
+  // The owner does not want what it suggested: it is not shown again.
+  app.delete<{ Params: { id: string } }>('/api/source-files/:id/regroup', async (req, reply) => {
+    const store = getStore();
+    if (!(await store.sourceFiles.findFor(req.userId, req.params.id))) return reply.status(404).send({ error: 'not found' });
+    await store.regroupPlans.remove(req.userId, req.params.id);
+    return reply.send({ ok: true });
   });
 
   // Make the groups the owner chose: each is a list of page ids, in reading order. Pages not named stay with the pages they were with.
@@ -358,9 +372,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     if (!Array.isArray(groups) || groups.length === 0 || groups.length > 200 || !groups.every(g => Array.isArray(g) && g.length > 0 && g.length <= 500 && g.every(p => typeof p === 'string'))) {
       return reply.status(400).send({ error: 'groups must be lists of page ids' });
     }
-    if (file.status !== 'done' || getJobStatus(id)?.status === 'processing' || isReadingPages(id) || isAnalysingPages(id)) {
-      return reply.status(409).send({ error: 'this file is still being processed' });
-    }
+    if (BUSY.regrouping(activityOf(id, file))) return reply.status(409).send({ error: 'this file is still being processed' });
     try {
       return reply.send(await applyRegroup(req.userId, id, groups as string[][], uuidv4));
     } catch (err) {
@@ -386,9 +398,7 @@ export async function sourceFileRoutes(app: HttpApp) {
     // What the upload became, so the page can name it by its documents' titles rather
     // than the file name. Empty until processing has finished.
     const documents = row.status === 'done'
-      ? (await getStore().documents.listFor(req.userId, { sourceFileId: id, limit: 1000, offset: 0, includeUnconfirmed: true }))
-          .sort((a, b) => a.page_start - b.page_start)
-          .map(documentSummary)
+      ? (await documentsOfUpload(getStore(), req.userId, id, { includeUnconfirmed: true })).map(documentSummary)
       : [];
     return reply.send({
       status: row.status,

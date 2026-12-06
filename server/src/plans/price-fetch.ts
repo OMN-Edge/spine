@@ -1,5 +1,6 @@
-import { bnrRate } from 'spine-billing/invoicing/bnr.js';
+import { billing } from '../billing/client.js';
 import { logger } from 'spine-core/logger.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * What a model costs, read from each provider's own public price page, so the cost estimate (`cost.ts`) follows the provider's list and nobody types a number from a web page. It is only
@@ -191,16 +192,16 @@ export async function fetchPrices(today: string, fetcher: typeof fetch = fetch):
       if (found.length === 0) problems.push(`${provider}: the price page was read but no price was found in it; its layout may have changed`);
       prices.push(...found);
     } catch (err) {
-      problems.push(`${provider}: ${err instanceof Error ? err.message : String(err)}`);
-      logger.warn('a price page could not be read', { provider, reason: err instanceof Error ? err.message : String(err) });
+      problems.push(`${provider}: ${reasonOf(err)}`);
+      logger.warn('a price page could not be read', { provider, reason: reasonOf(err) });
     }
   }
   return { prices, problems, pages };
 }
 
 /** Euros for a dollar, at the National Bank's rates of the day (lei for each), or null where they cannot be had. */
-export async function eurPerUsd(rateOf: typeof bnrRate = bnrRate, now = Date.now()): Promise<number | null> {
-  try { return (await rateOf('USD', fetch, now)) / (await rateOf('EUR', fetch, now)); } catch { return null; }
+export async function eurPerUsd(rateOf: (currency: string) => Promise<number> = currency => billing().rate(currency)): Promise<number | null> {
+  try { return (await rateOf('USD')) / (await rateOf('EUR')); } catch { return null; }
 }
 
 export interface Proposal {

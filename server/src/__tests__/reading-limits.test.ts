@@ -265,6 +265,34 @@ describe('documents are read in parallel, bounded by the concurrency setting', (
     return () => peak;
   }
 
+  it('does not take a fault of the store for the model being away: the others are read, and nothing is set to wait', async () => {
+    const ids = await documents(2);
+    mockExtractFields.mockResolvedValue(extraction('Read'));
+    const store = getStore();
+    const find = store.documents.findFor.bind(store.documents);
+    const spy = vi.spyOn(store.documents, 'findFor').mockImplementation(async (userId, id) => {
+      if (id === ids[0]) throw new Error('the disk is full');
+      return find(userId, id);
+    });
+    try {
+      const outcome = await readDocumentsOrWait(OWNER_ID, ids);
+      expect(outcome.read).toEqual([false, true]);
+      // A wait is for the model being away (a daily limit, an outage); a store's fault set as one was dropped by the caller with nothing said.
+      expect(outcome.wait).toBeNull();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('asks about no more documents once the model could not be asked about one: they wait with it', async () => {
+    process.env.SPINE_LLM_CONCURRENCY = '1';
+    const ids = await documents(4);
+    const limit = Object.assign(new Error('the daily limit is reached'), { status: 429, code: 'daily_limit' });
+    mockExtractFields.mockImplementation(async () => { throw limit; });
+    const outcome = await readDocumentsOrWait(OWNER_ID, ids);
+    expect(outcome.wait).toBe(limit);
+    expect(outcome.read).toEqual([false, false, false, false]);
+    expect(mockExtractFields).toHaveBeenCalledTimes(1);
+  });
+
   it('runs several at once but no more than the setting, and writes every one', async () => {
     process.env.SPINE_LLM_CONCURRENCY = '3';
     const ids = await documents(9);

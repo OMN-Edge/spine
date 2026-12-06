@@ -10,6 +10,8 @@ import { euroCeiling } from './ceiling.js';
 import { monthKey, totalKey } from './totals.js';
 import { topupLeft, useTopup } from './addons.js';
 import { settingOf } from '../operator-settings.js';
+import { logFailure } from '../failure.js';
+import { utcDay, utcMonth } from './window.js';
 
 /** What is said when a hidden ceiling stops an action: neutral, and never with a number. */
 export const FAIR_USE_MESSAGE = 'This account has reached its fair-use limit, contact support';
@@ -111,7 +113,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
   };
   /** The one hidden ceiling: what the account's AI use cost this month, in euros, and on a plan with seats what the plan's household has cost, each against what its pages allow (`plans/ceiling.ts`). */
   const euroRoom = async (standing: Standing, fair: FairUse, userId: string): Promise<Refusal | null> => {
-    const month = now().toISOString().slice(0, 7);
+    const month = utcMonth(now());
     const ceiling = await euroCeiling(store(), standing, userId, fair, now());
     if ((await store().usage.aiUsed(userId, euroKey(month))) >= ceiling.account) return fairUseRefusal;
     if (ceiling.pool !== null && (await store().usage.aiUsed(standing.holder, poolCostKey(month))) >= ceiling.pool) return fairUseRefusal;
@@ -150,20 +152,20 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       const held = await store().staff.heldBy(who.userId);
       if (!held.some(h => h.sealed || h.boxed)) return { status: 403, error: 'this is for the people who answer support', code: 'not_support' };
       // Held to a ceiling of its own a month, the operator's (S-76): the service pays for it, and no plan or daily count bounds it.
-      const spent = await store().usage.aiUsed(who.userId, costKey(FAMILY_OF.desk, now().toISOString().slice(0, 7)));
+      const spent = await store().usage.aiUsed(who.userId, costKey(FAMILY_OF.desk, utcMonth(now())));
       const ceiling = (await settingOf(store(), 'ai.desk_person')) ?? 30;
       return spent >= ceiling * 1e6 ? { status: 402, error: 'the desk’s AI has reached this month’s limit for you', code: 'desk_rests' } : null;
     }
     // Help with using Spine is on every plan, held to a hidden ceiling of its own, apart from the one reading draws on (D22): it cannot stop a document being read, nor reading it.
     if (task === 'help') {
       if (who.share) return { status: 403, error: 'this is not part of a share', code: 'plan_required' };
-      const spent = await store().usage.aiUsed(who.userId, helpEuroKey(now().toISOString().slice(0, 7)));
+      const spent = await store().usage.aiUsed(who.userId, helpEuroKey(utcMonth(now())));
       return spent >= fair.monthly.helpEuros * 1e6 ? { status: 402, error: HELP_RESTS_MESSAGE, code: 'help_rests' } : null;
     }
     if (feature && !e[feature]) return { status: 402, error: 'this is not part of the account’s plan', code: 'plan_required' };
     // A share's pass draws on the readers' ceiling, and of the owner's plan only on a trial's total of translated pages.
     if (who.share) {
-      const spent = await store().usage.aiUsed(e.memberCap ? standing.holder : who.userId, readersEuroKey(now().toISOString().slice(0, 7)));
+      const spent = await store().usage.aiUsed(e.memberCap ? standing.holder : who.userId, readersEuroKey(utcMonth(now())));
       if (spent >= fair.monthly.baseEuros * 1e6) return fairUseRefusal;
       const begun = !!call.work && (await store().usage.seen(who.userId, workKey(call.work)));
       const total = task === 'translation' && !begun ? await roomIn(e, 'translated', who.userId, standing.holder) : null;
@@ -200,7 +202,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
   /** A refusal is counted by the day and the kind, never by who: the dashboard shows where people meet a limit and how often a ceiling is met (a count, no person). */
   const hit = async (r: Refusal, task: RelayTask): Promise<void> => {
     const what = r.code === 'fair_use' ? 'fair_use' : r.code === 'allowance_used' ? `limit_${countOf(task) ?? 'other'}` : r.code === 'plan_required' && TASK_FEATURE[task] ? `limit_feature_${TASK_FEATURE[task]}` : null;
-    if (what) await store().metrics.bump(what, now().toISOString().slice(0, 10)).catch(() => undefined);
+    if (what) await store().metrics.bump(what, utcDay(now())).catch(logFailure('counting a refusal', { what }));
   };
 
   return {
@@ -234,7 +236,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
           await store().usage.aiAdd(who.userId, totalKey('pages'), read);
           // Whatever paid for them, the pages read this month are allowed this month: the ceiling in euros counts them (`plans/ceiling.ts`). Only those that were there to
           // read, whatever number the device names, or naming more would raise the ceiling (SECURITY.md S-123).
-          const month = now().toISOString().slice(0, 7);
+          const month = utcMonth(now());
           await store().usage.aiAdd(who.userId, monthKey('pages', month), within[0]!);
           if (e.memberCap) await store().usage.aiAdd(standing.holder, monthKey('pages', month, true), within[1] ?? within[0]!);
         }
@@ -247,11 +249,11 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
           // A reader's translation is in a trial's total, as the trial says, and not in the hidden yearly count of the owner's own.
           if (!who.share || Number.isFinite(e.allowance[count])) await add(e, count, who.userId, standing.holder, n);
           await store().usage.aiAdd(who.userId, totalKey(count), n);
-          await store().usage.aiAdd(who.userId, monthKey(count, now().toISOString().slice(0, 7)), n);
+          await store().usage.aiAdd(who.userId, monthKey(count, utcMonth(now())), n);
         }
       }
       // What the call cost, in euros from the provider's own count of tokens (a failed call too: the provider billed it, S-73), by kind of work: what the ceiling in euros reads, the numbers the plans' prices are to be checked against, and what the operator is told by.
-      const month = now().toISOString().slice(0, 7);
+      const month = utcMonth(now());
       const { tokens, micro } = microEuros({ inBytes: requestBytes, outBytes: call.outBytes ?? 0, model: call.model, usage: call.usage });
       const family = FAMILY_OF[task];
       // Help and the desk are counted apart: help to its own ceiling, the desk to the service's budget, and neither to the ceiling reading draws on.
@@ -270,7 +272,7 @@ export function createRelayGate(store: () => AccountsStore, now: () => Date = ()
       if (e.memberCap && !who.share) await store().usage.aiAdd(standing.holder, poolCostKey(month), micro);
       // And in one count for the instance: what the monthly ceiling on sign-ups reads (`SPINE_AI_CEILING_EUR`, routes/accounts.ts), without adding up every account.
       await store().usage.aiAdd(INSTANCE, instanceCostKey(month), micro);
-      void watchAccount(store(), who.userId, standing, now()).catch(() => undefined);
+      void watchAccount(store(), who.userId, standing, now()).catch(logFailure('watching an account\'s use', { account: who.userId }));
     },
   };
 }

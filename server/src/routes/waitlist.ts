@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { isPlausibleEmail, normaliseEmail } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
+import { waitlistSettings } from '../config.js';
 
 const SOURCE = /^[a-z0-9_-]{1,32}$/;
 
@@ -18,7 +19,6 @@ export interface WaitlistRouteOptions {
  * once, by hand (`npm run cli -- waitlist`), and a person is removed by asking (or with `waitlist-remove`).
  */
 export async function waitlistRoutes(app: FastifyInstance, opts: WaitlistRouteOptions = {}) {
-  const whole = (raw: string | undefined, fallback: number) => (Number.isInteger(Number(raw)) && Number(raw) > 0 && (raw ?? '').trim() !== '' ? Number(raw) : fallback);
   const inAll = windowLimiter({ max: opts.perHour ?? 200, windowMs: 60 * 60 * 1000 }, () => 'instance', 'too many requests just now, try again later', 'waitlist');
   app.post<{ Body: { email?: unknown; source?: unknown } }>('/api/waitlist', { config: { rateLimit: opts.perSource ?? { max: 5, timeWindow: '1 minute' } }, preHandler: inAll }, async (req, reply) => {
     const { email, source } = req.body ?? {};
@@ -27,7 +27,7 @@ export async function waitlistRoutes(app: FastifyInstance, opts: WaitlistRouteOp
     const from = typeof source === 'string' && SOURCE.test(source) ? source : null;
     const store = getAccountsStore();
     // The one public route that writes, so it has a ceiling: anyone can add any address, and the table must not grow without end (S-52).
-    if ((await store.waitlist.count()) >= (opts.max ?? whole(process.env.SPINE_WAITLIST_MAX, 20_000)) && !(await store.waitlist.list()).some(w => w.email === address)) {
+    if ((await store.waitlist.count()) >= (opts.max ?? waitlistSettings().max) && !(await store.waitlist.list()).some(w => w.email === address)) {
       return reply.status(503).send({ error: 'the list is full just now', code: 'full' });
     }
     await store.waitlist.add(address, new Date().toISOString(), from);

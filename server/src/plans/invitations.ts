@@ -1,7 +1,10 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { subscriptionEntitles } from 'spine-core/billing/plans.js';
+import { subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { addExtraPages } from './addons.js';
+import { logFailure } from '../failure.js';
+import { utcDay } from './window.js';
+import { signedId } from '../config.js';
 
 /**
  * The invitation bonus (the marketing plan): a person invited by a link gets 10 more pages when they make an account, once, and the account that invited them gets 50
@@ -28,18 +31,10 @@ const REWARDED = 'bonus:rewarded';
 /** The pages the invitations gave an account, which the free plan keeps over its own limit. */
 const KEPT = 'bonus:kept';
 
-const mac = (userId: string) => createHmac('sha256', process.env.SESSION_SECRET ?? '').update(`invite\0${userId}`, 'utf8').digest('hex').slice(0, 24);
+const invite = signedId('invite', 24, 120);
 /** What an invitation link carries: the account that invites and a signature. */
-export const inviteToken = (userId: string): string => `${userId}.${mac(userId)}`;
-export function inviterOf(token: unknown): string | null {
-  if (typeof token !== 'string' || token.length > 120) return null;
-  const dot = token.lastIndexOf('.');
-  if (dot < 1) return null;
-  const id = token.slice(0, dot);
-  const given = Buffer.from(token.slice(dot + 1), 'utf8');
-  const expected = Buffer.from(mac(id), 'utf8');
-  return given.length === expected.length && timingSafeEqual(given, expected) ? id : null;
-}
+export const inviteToken = (userId: string): string => invite.make(userId);
+export const inviterOf = (token: unknown): string | null => invite.read(token);
 
 /** The pages an account may keep over its plan's limit, because of its invitations: the invitee's pages and what the inviter was rewarded. */
 export const keptBonus = (store: AccountsStore, user: string): Promise<number> => store.usage.aiUsed(user, KEPT);
@@ -55,7 +50,7 @@ export async function grantInvitation(store: AccountsStore, token: unknown, invi
   await store.invitations.record(inviteeId, inviterId, now.toISOString());
   await addExtraPages(store, inviteeId, BONUS_PAGES);
   await store.usage.aiAdd(inviteeId, KEPT, BONUS_PAGES);
-  await store.metrics.bump('invitation_bonus', now.toISOString().slice(0, 10)).catch(() => undefined);
+  await store.metrics.bump('invitation_bonus', utcDay(now)).catch(logFailure('counting an invitation bonus'));
   return true;
 }
 
@@ -69,7 +64,7 @@ export async function noteInviteePurchase(store: AccountsStore, buyerId: string,
  * plan, or has asked to withdraw and has not been paid back yet (SECURITY.md S-136).
  */
 async function standsFrom(store: AccountsStore, buyerId: string, boughtAt: string, now: Date): Promise<Date | null> {
-  const [sub, withdrawing] = await Promise.all([store.billing.get(buyerId), store.billing.openWithdrawalOf(buyerId)]);
+  const [sub, withdrawing] = await Promise.all([subscriptionOf(store, buyerId), withdrawalOpen(store, buyerId)]);
   if (withdrawing || !subscriptionEntitles(sub, now)) return null;
   const from = sub?.started_at && sub.started_at > boughtAt ? sub.started_at : boughtAt;
   return new Date(Date.parse(from) + REWARD_AFTER_DAYS * 86_400_000);
@@ -85,7 +80,7 @@ export async function rewardDue(store: AccountsStore, now: Date = new Date()): P
   let rewarded = 0;
   for (const buyerId of await store.invitations.due(daysBefore(now, REWARD_AFTER_DAYS))) {
     // Being withdrawn from: it waits for that to be done, and then has no plan.
-    if (await store.billing.openWithdrawalOf(buyerId)) continue;
+    if (await withdrawalOpen(store, buyerId)) continue;
     // The purchase noted is past its days already; what is left to see is whether the plan it has now is.
     const from = await standsFrom(store, buyerId, new Date(0).toISOString(), now);
     if (!from) await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));
@@ -119,6 +114,6 @@ export async function rewardInviter(store: AccountsStore, buyerId: string, now: 
   if ((await store.usage.aiAdd(inviterId, REWARDED, 1)) > MAX_REWARDED) return false;
   await addExtraPages(store, inviterId, REWARD_PAGES);
   await store.usage.aiAdd(inviterId, KEPT, REWARD_PAGES);
-  await store.metrics.bump('invitation_reward', now.toISOString().slice(0, 10)).catch(() => undefined);
+  await store.metrics.bump('invitation_reward', utcDay(now)).catch(logFailure('counting an invitation reward'));
   return true;
 }

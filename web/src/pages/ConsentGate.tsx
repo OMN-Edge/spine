@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
-import AuthCard, { buttonClass, inputClass, Notice } from '../components/AuthCard';
+import AuthCard, { inputClass, Notice } from '../components/AuthCard';
+import { buttonClass } from '../components/buttons';
 import { useAuth } from '../auth';
 import { useI18n } from '../i18n';
 

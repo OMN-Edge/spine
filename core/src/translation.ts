@@ -3,18 +3,22 @@ import { getStore } from './store/index.js';
 import { getChatLlm } from './llm/index.js';
 import { KNOWN_FIELD_LABELS } from './llm/doc-types.js';
 import { STARTER_TAGS } from './tags.js';
+import { cleanSpecialty } from './doctors.js';
 import { LlmBlockedError, type TranslationBundle } from './llm/types.js';
 import { TASK_SCHEMAS } from './llm/tasks.js';
 import { translationOf } from './llm/chat-llm.js';
 import { buildTranslationPrompt } from './llm/prompts.js';
 import { loadLlmConfig, settings } from './config.js';
 import { RECEIPT_TASKS, checkReceipt, receiptKeys, requestOf } from './relay/receipt.js';
+import { oneOf } from './one-of.js';
+
+const isReceiptTask = oneOf(RECEIPT_TASKS);
 import { translationEnabled, llmConcurrency } from './config.js';
 import { mapLimit } from './concurrency.js';
 import { logger } from './logger.js';
 import { describeError } from './failure.js';
 import { failureKind } from './failure-kind.js';
-import { modelWait } from './llm/availability.js';
+import { ModelUnreachableError, modelWait } from './llm/availability.js';
 import { LANGUAGE_NAMES, isSupportedLanguage, type SupportedLanguage } from './languages.js';
 import { cleanLanguageCode } from './languages.js';
 import type { Document } from './types.js';
@@ -420,8 +424,8 @@ export async function adoptKeptCalls(userId: string, documentId: string, languag
   for (const call of calls) {
     if (call.document !== documentId || call.language !== language || call.target !== LANGUAGE_NAMES[language] || !call.piece || !asSpineAsks(call) || !sameTexts(call.piece, source.bundle)) continue;
     const task = (call.receipt as { task?: unknown } | null)?.task;
-    if (!(RECEIPT_TASKS as readonly unknown[]).includes(task)) continue;
-    const request = requestOf(task as string, model, [{ type: 'human', content: buildTranslationPrompt(call.piece, call.target, call.from) }]);
+    if (!isReceiptTask(task)) continue;
+    const request = requestOf(task, model, [{ type: 'human', content: buildTranslationPrompt(call.piece, call.target, call.from) }]);
     if (!(await checkReceipt(call.receipt, keys, { salt: call.salt, request, result: call.answer, subject })).ok) continue;
     const parsed = TASK_SCHEMAS.translation.safeParse(call.answer);
     if (!parsed.success) continue;
@@ -447,7 +451,10 @@ export async function adoptKeptCalls(userId: string, documentId: string, languag
 
 /** A document the model could not translate completely is not asked again for a while: each view would be another call. */
 const FAILURE_PAUSE_MS = 10 * 60_000;
-const failures = new Map<string, number>();
+/** A connection lost on the way (a phone drops its own when its person looks at another app) says nothing of the document or the service: asked again soon. */
+const LOST_PAUSE_MS = 15_000;
+/** `limit`: what is allowed is used up, which asking again would not change. */
+const failures = new Map<string, { until: number; limit?: boolean }>();
 
 /**
  * Why a person's translations into a language stopped, while the pause lasts: the plan does not include it (`plan`), a total or the hidden
@@ -473,6 +480,219 @@ const stopKind = (err: unknown): TranslationStop | null => {
 interface Run { head: Promise<TranslatedDocument | null>; full: Promise<TranslatedDocument | null> }
 const inFlight = new Map<string, Run>();
 
+type TranslateOptions = { cachedOnly?: boolean; part?: 'head' | 'full'; persistLanguage?: boolean; titlesOnly?: boolean; again?: boolean };
+
+/**
+ * On a share's reader's page: what an earlier reader of the link caused to be translated, checked against this copy's text, before the model is asked (M-56).
+ * Once for each document and language in a page's life.
+ */
+async function adoptShareCalls(userId: string, documentId: string, language: SupportedLanguage): Promise<void> {
+  const sharing = keptTranslations;
+  if (!sharing || adopted.has(`${documentId}:${language}`)) return;
+  adopted.add(`${documentId}:${language}`);
+  const calls = await sharing.fetch(documentId, language).catch(() => []);
+  await adoptKeptCalls(userId, documentId, language, calls, sharing.subject).catch(err => logger.warn('kept translations could not be read', { error: describeError(err) }));
+}
+
+/**
+ * What is kept of a document's translation: the answer itself where it is whole and good for the document's text (or says the document is already in that
+ * language), else what of it is still good, as the base the model is asked only for the rest of.
+ */
+async function readKept(
+  userId: string,
+  document: Document,
+  language: SupportedLanguage,
+  source: Source,
+  options: TranslateOptions,
+  unchanged: (status: TranslationStatus) => TranslatedDocument,
+): Promise<{ answer: TranslatedDocument } | { base: TranslationBundle | null }> {
+  const store = getStore();
+  const documentId = document.id;
+  let base: TranslationBundle | null = null;
+  const cached = await store.translations.get(userId, documentId, language);
+  if (cached && cached.sourceHash !== source.hash) {
+    // Stale as a whole, perhaps not in every part: what is still good is kept, and only the rest is asked for.
+    try {
+      const good = stillGood(JSON.parse(cached.content) as Kept, source);
+      if (good && !isEmpty(good)) base = good;
+    } catch { /* an unreadable row is the same as a stale one: translate again */ }
+  }
+  if (cached && cached.sourceHash === source.hash) {
+    try {
+      const kept = JSON.parse(cached.content) as Kept;
+      // Made for a share recipient, who does not record a language: the owner's visit does, from what the model said,
+      // and the stored translation moves to the digest it now has, so nothing is translated again.
+      const detected = !document.language && options.persistLanguage !== false ? cleanLanguageCode(kept.source_language) : null;
+      if (detected) {
+        await store.documents.update(userId, documentId, { language: detected });
+        if (detected === language) return { answer: unchanged('same') };
+        const recorded = await sourceOf(userId, { ...document, language: detected }, language);
+        await store.translations.put(userId, documentId, language, recorded.hash, keep(recorded, kept), cached.createdAt);
+        return { answer: shape(recorded, kept, language, 'cached') };
+      }
+      // Already in this language, as the model said for a reader who records no language (a share's): nothing to translate, and
+      // nothing to ask again at every look. Before this was kept, a document with no language recorded (one read from no text) was
+      // detected afresh at each of a list's polls, and stayed "translating".
+      if (cleanLanguageCode(kept.source_language) === language) return { answer: unchanged('same') };
+      if (isEmpty(leftOver(source.bundle, kept))) {
+        // Kept before the parts had digests of their own: they are written now, so the next edit costs only the part it touches.
+        if (!kept.parts) await store.translations.put(userId, documentId, language, source.hash, keep(source, kept), cached.createdAt);
+        return { answer: shape(source, kept, language, 'cached') };
+      }
+      base = kept;
+    } catch { /* an unreadable row is the same as a stale one: translate again */ }
+  }
+  return { base };
+}
+
+/** What one translation run needs to know: the document and its text, the language, the caller's options, its key among the runs, and a share's keeping of its calls. */
+interface RunContext {
+  userId: string;
+  document: Document;
+  language: SupportedLanguage;
+  source: Source;
+  options: TranslateOptions;
+  key: string;
+  sharing: KeptTranslations | null;
+  unchanged: (status: TranslationStatus) => TranslatedDocument;
+}
+
+/**
+ * One translation of a document, asked of the model: the short parts first (`resolveHead` delivers them), then the fields and results, kept as they come. Null where
+ * the model could not be reached or answered nothing usable; a failure pauses the next try (`failures`) and says why the person's translations stopped (`stops`).
+ */
+async function runTranslation(run: RunContext, kept: TranslationBundle | null, resolveHead: (value: TranslatedDocument | null) => void): Promise<TranslatedDocument | null> {
+  const { userId, document, language, source, options, key, sharing, unchanged } = run;
+  const documentId = document.id;
+  const store = getStore();
+  let base = kept;
+  try {
+    const llm = getChatLlm();
+    // Every call of this translation carries one id and the document's page count, so the plan counts the pages once, however many calls it takes.
+    const meta = { work: crypto.randomUUID(), pages: Math.max(1, document.page_end - document.page_start + 1), forList: options.titlesOnly };
+    let fromName = document.language ? (LANGUAGE_NAMES[document.language as SupportedLanguage] ?? document.language) : null;
+    /** On a share's reader's page, each call asks the relay for a receipt and is kept for the link with it (M-56). */
+    const keptMeta = (piece: TranslationBundle) => {
+      if (!sharing) return meta;
+      const salt = newSalt();
+      const from = fromName;
+      return { ...meta, receipt: { salt, take: (receipt: unknown, answer: unknown) => sharing.keep({ document: documentId, language, target: LANGUAGE_NAMES[language], from, piece, salt, receipt, answer }) } };
+    };
+    const ask = async (bundle: TranslationBundle): Promise<TranslationBundle | null> => {
+      const parts = pieces(bundle);
+      const answers = await mapLimit(parts, llmConcurrency(), part => translatePiece(part, b => llm.translate(b, LANGUAGE_NAMES[language], fromName, keptMeta(b))));
+      // A piece nothing could be got from is left out: what it held is asked for once more, then shown in the original.
+      const results = answers.filter((a): a is TranslationBundle => !!a);
+      if (results.length === 0) return null;
+      const lead = answers[0]; // the one that carries the title, summary, notes and specialties
+      return {
+        title: lead?.title ?? null, summary: lead?.summary ?? null, notes: lead?.notes ?? null,
+        doctors: lead?.doctors ?? [],
+        fields: results.flatMap(r => r.fields),
+        measurements: results.flatMap(r => r.measurements),
+        source_language: results.find(r => r.source_language)?.source_language ?? null,
+      };
+    };
+    /** What came back sound is kept; what was left out or rambled is asked for again, once. */
+    const settle = async (wanted: TranslationBundle, answer: TranslationBundle): Promise<TranslationBundle> => {
+      let kept = cleaned(wanted, answer);
+      const missing = leftOver(wanted, kept);
+      if (!isEmpty(missing)) {
+        const again = await ask(missing);
+        if (again) kept = overlaid(kept, cleaned(missing, again));
+      }
+      return kept;
+    };
+
+    // Stage one: the short parts, so a page has something in its language after one quick call.
+    let wanted = base ? leftOver(source.bundle, base) : source.bundle;
+    // One heading, one name: a title already translated for another document ("BULETIN DE ANALIZE MEDICALE") is given the same words.
+    const sameTitle = wanted.title ? await keptTitle(userId, language, wanted.title) : null;
+    if (sameTitle) {
+      base = { ...(base ?? { title: null, summary: null, notes: null, fields: [], measurements: [], doctors: [] }), title: sameTitle };
+      wanted = { ...wanted, title: null };
+    }
+    const withBase = (b: TranslationBundle): TranslationBundle => (base ? overlaid(base, b) : b);
+    const headBundle: TranslationBundle = options.titlesOnly
+      ? { title: wanted.title, summary: wanted.summary, notes: null, fields: [], measurements: [], doctors: [] }
+      : { ...wanted, fields: [], measurements: [] };
+    const bodyBundle: TranslationBundle = { title: null, summary: null, notes: null, doctors: [], fields: wanted.fields, measurements: wanted.measurements };
+    const headAnswer = isEmpty(headBundle) ? null : await ask(headBundle);
+    // Nothing usable for any part (an outage throws instead, below): paused like a half answer, or each look asks again.
+    if (!isEmpty(headBundle) && !headAnswer) {
+      failures.set(key, { until: Date.now() + FAILURE_PAUSE_MS });
+      return null;
+    }
+
+    // A document whose language was never recorded gets it from the model's answer, and is not translated into
+    // the language it is already in.
+    let current = source;
+    if (!document.language && headAnswer) {
+      const detected = cleanLanguageCode(headAnswer.source_language);
+      if (detected) {
+        fromName = LANGUAGE_NAMES[detected as SupportedLanguage] ?? detected;
+        // Only the owner's own request writes to the document. A share recipient's read does not, so a public
+        // route never changes a record; the owner's next visit records it.
+        if (options.persistLanguage !== false) {
+          await store.documents.update(userId, documentId, { language: detected });
+          current = await sourceOf(userId, { ...document, language: detected }, language);
+        }
+        if (detected === language) {
+          // Kept as that, for a reader who records no language too, so the next look does not ask the model again.
+          if (options.persistLanguage === false) {
+            const marker: TranslationBundle = { title: null, summary: null, notes: null, fields: [], measurements: [], doctors: [], source_language: detected };
+            await store.translations.put(userId, documentId, language, current.hash, keep(current, marker), new Date().toISOString());
+          }
+          return unchanged('same');
+        }
+      }
+    }
+
+    const headDone = headAnswer ? await settle(headBundle, headAnswer) : { ...headBundle, source_language: null };
+    if (headBundle.title && headDone.title) headDone.title = await titleWithKeptHeading(userId, language, headBundle.title, headDone.title);
+    resolveHead(shape(current, withBase(headDone), language, 'translated', 'head'));
+    if (options.titlesOnly) {
+      // Kept with the digests of the parts, so the list reads them (`keptTexts`) and the document's own translation asks only for the rest.
+      const listed: TranslationBundle = { ...withBase(headDone), source_language: headAnswer?.source_language ?? base?.source_language ?? null };
+      await store.translations.put(userId, documentId, language, current.hash, keep(current, listed), new Date().toISOString());
+      stops.delete(`${userId}:${language}:list`);
+      return shape(current, listed, language, 'translated', 'head');
+    }
+
+    // Stage two: the fields and results, in pieces if there are many.
+    let bodyDone: TranslationBundle = { ...bodyBundle, source_language: null };
+    if (!isEmpty(bodyBundle)) {
+      const bodyAnswer = await ask(bodyBundle);
+      if (!bodyAnswer) return null; // the head was delivered; the rest can be asked for again
+      bodyDone = await settle(bodyBundle, bodyAnswer);
+    }
+
+    const merged: TranslationBundle = { ...overlaid(withBase(headDone), bodyDone), source_language: headAnswer?.source_language ?? base?.source_language ?? null };
+    if (!isEmpty(leftOver(current.bundle, merged))) {
+      // What is usable is kept all the same, so the next view starts from it; what is missing reads as missing (`incomplete`) and is asked
+      // for again, alone, once the pause has passed.
+      failures.set(key, { until: Date.now() + FAILURE_PAUSE_MS });
+      logger.warn('a document could only be translated in part', { documentId, language });
+    }
+    await store.translations.put(userId, documentId, language, current.hash, keep(current, merged), new Date().toISOString());
+    stops.delete(`${userId}:${language}:document`);
+    return shape(current, merged, language, 'translated');
+  } catch (err) {
+    logger.warn('a document could not be translated', { documentId, language, error: describeError(err) });
+    const stopped = stopKind(err);
+    if (stopped) stops.set(`${userId}:${language}:${options.titlesOnly ? 'list' : 'document'}`, { kind: stopped, at: Date.now() });
+    // A limit or an outage (`llm/availability.ts`): asking again at every view of the page spends more of the quota, or waits again.
+    const wait = modelWait(err);
+    if (wait || /status code 429/.test(describeError(err))) {
+      failures.set(key, { until: Date.now() + (err instanceof ModelUnreachableError ? LOST_PAUSE_MS : FAILURE_PAUSE_MS), limit: wait?.reason !== 'unavailable' });
+    }
+    return null;
+  } finally {
+    resolveHead(null); // no effect if the head was already delivered
+    inFlight.delete(key);
+  }
+}
+
 /**
  * The document in `language`, from the cache if it is fresh, otherwise translated now. `cachedOnly` never calls
  * the model: it answers `null` for one that is not ready, which is what a list uses before it asks for the
@@ -481,13 +701,14 @@ const inFlight = new Map<string, Run>();
  * `same`: the document is already in that language. `off`: translation is switched off here, so the original
  * is what there is. `unavailable` (cached-only): it could not be translated a moment ago and is not asked for again
  * until the pause is over, so a list shows the original rather than waiting for it. `null` (not cached-only): the
- * model could not be reached or its answer was unusable.
+ * model could not be reached or its answer was unusable. `again`: asked on purpose (a link's own tries, or the person's
+ * "Try again"), so the pause after a failure does not hold, except where what is allowed is used up.
  */
 export async function translateDocument(
   userId: string,
   documentId: string,
   language: SupportedLanguage,
-  options: { cachedOnly?: boolean; part?: 'head' | 'full'; persistLanguage?: boolean; titlesOnly?: boolean } = {},
+  options: TranslateOptions = {},
 ): Promise<TranslatedDocument | null | 'not_found'> {
   const store = getStore();
   const document = await store.documents.findFor(userId, documentId);
@@ -515,185 +736,26 @@ export async function translateDocument(
   }
   if (document.language === language || isEmpty(source.bundle)) return unchanged('same');
 
-  // On a share's reader's page: what an earlier reader of the link caused to be translated, checked against this copy's text, before the model is asked (M-56).
   const sharing = keptTranslations;
-  if (sharing && !adopted.has(`${documentId}:${language}`)) {
-    adopted.add(`${documentId}:${language}`);
-    const calls = await sharing.fetch(documentId, language).catch(() => []);
-    await adoptKeptCalls(userId, documentId, language, calls, sharing.subject).catch(err => logger.warn('kept translations could not be read', { error: describeError(err) }));
-  }
+  await adoptShareCalls(userId, documentId, language);
 
   /** What is kept and still good, when it does not cover the whole document: only the rest is asked for. */
-  let base: TranslationBundle | null = null;
-  const cached = await store.translations.get(userId, documentId, language);
-  if (cached && cached.sourceHash !== source.hash) {
-    // Stale as a whole, perhaps not in every part: what is still good is kept, and only the rest is asked for.
-    try {
-      const good = stillGood(JSON.parse(cached.content) as Kept, source);
-      if (good && !isEmpty(good)) base = good;
-    } catch { /* an unreadable row is the same as a stale one: translate again */ }
-  }
-  if (cached && cached.sourceHash === source.hash) {
-    try {
-      const kept = JSON.parse(cached.content) as Kept;
-      // Made for a share recipient, who does not record a language: the owner's visit does, from what the model said,
-      // and the stored translation moves to the digest it now has, so nothing is translated again.
-      const detected = !document.language && options.persistLanguage !== false ? cleanLanguageCode(kept.source_language) : null;
-      if (detected) {
-        await store.documents.update(userId, documentId, { language: detected });
-        if (detected === language) return unchanged('same');
-        const recorded = await sourceOf(userId, { ...document, language: detected }, language);
-        await store.translations.put(userId, documentId, language, recorded.hash, keep(recorded, kept), cached.createdAt);
-        return shape(recorded, kept, language, 'cached');
-      }
-      // Already in this language, as the model said for a reader who records no language (a share's): nothing to translate, and
-      // nothing to ask again at every look. Before this was kept, a document with no language recorded (one read from no text) was
-      // detected afresh at each of a list's polls, and stayed "translating".
-      if (cleanLanguageCode(kept.source_language) === language) return unchanged('same');
-      if (isEmpty(leftOver(source.bundle, kept))) {
-        // Kept before the parts had digests of their own: they are written now, so the next edit costs only the part it touches.
-        if (!kept.parts) await store.translations.put(userId, documentId, language, source.hash, keep(source, kept), cached.createdAt);
-        return shape(source, kept, language, 'cached');
-      }
-      base = kept;
-    } catch { /* an unreadable row is the same as a stale one: translate again */ }
-  }
+  const read = await readKept(userId, document, language, source, options, unchanged);
+  if ('answer' in read) return read.answer;
+  const { base } = read;
   const keptPart = () => (base ? shape(source, base, language, 'cached') : null);
   // One translation of a document into a language at a time, however many readers ask at once. A list's (`titlesOnly`: the title and the
   // summary, a short call the plan does not count as translated pages) is its own run, so a reader who opens the document gets the whole.
   const key = `${documentId}:${language}:${source.hash}${options.titlesOnly ? ':titles' : ''}`;
-  const failedAt = failures.get(key);
-  const paused = !!failedAt && Date.now() - failedAt < FAILURE_PAUSE_MS;
+  const failed = failures.get(key);
+  const paused = !!failed && Date.now() < failed.until && !(options.again && !failed.limit);
   if (options.cachedOnly) return keptPart() ?? (paused ? unchanged('unavailable') : null);
   if (paused) return keptPart();
   let run = inFlight.get(key);
   if (!run) {
     let resolveHead!: (value: TranslatedDocument | null) => void;
     const head = new Promise<TranslatedDocument | null>(resolve => { resolveHead = resolve; });
-    const full = (async (): Promise<TranslatedDocument | null> => {
-      try {
-        const llm = getChatLlm();
-        // Every call of this translation carries one id and the document's page count, so the plan counts the pages once, however many calls it takes.
-        const meta = { work: crypto.randomUUID(), pages: Math.max(1, document.page_end - document.page_start + 1), forList: options.titlesOnly };
-        let fromName = document.language ? (LANGUAGE_NAMES[document.language as SupportedLanguage] ?? document.language) : null;
-        /** On a share's reader's page, each call asks the relay for a receipt and is kept for the link with it (M-56). */
-        const keptMeta = (piece: TranslationBundle) => {
-          if (!sharing) return meta;
-          const salt = newSalt();
-          const from = fromName;
-          return { ...meta, receipt: { salt, take: (receipt: unknown, answer: unknown) => sharing.keep({ document: documentId, language, target: LANGUAGE_NAMES[language], from, piece, salt, receipt, answer }) } };
-        };
-        const ask = async (bundle: TranslationBundle): Promise<TranslationBundle | null> => {
-          const parts = pieces(bundle);
-          const answers = await mapLimit(parts, llmConcurrency(), part => translatePiece(part, b => llm.translate(b, LANGUAGE_NAMES[language], fromName, keptMeta(b))));
-          // A piece nothing could be got from is left out: what it held is asked for once more, then shown in the original.
-          const results = answers.filter((a): a is TranslationBundle => !!a);
-          if (results.length === 0) return null;
-          const lead = answers[0]; // the one that carries the title, summary, notes and specialties
-          return {
-            title: lead?.title ?? null, summary: lead?.summary ?? null, notes: lead?.notes ?? null,
-            doctors: lead?.doctors ?? [],
-            fields: results.flatMap(r => r.fields),
-            measurements: results.flatMap(r => r.measurements),
-            source_language: results.find(r => r.source_language)?.source_language ?? null,
-          };
-        };
-        /** What came back sound is kept; what was left out or rambled is asked for again, once. */
-        const settle = async (wanted: TranslationBundle, answer: TranslationBundle): Promise<TranslationBundle> => {
-          let kept = cleaned(wanted, answer);
-          const missing = leftOver(wanted, kept);
-          if (!isEmpty(missing)) {
-            const again = await ask(missing);
-            if (again) kept = overlaid(kept, cleaned(missing, again));
-          }
-          return kept;
-        };
-
-        // Stage one: the short parts, so a page has something in its language after one quick call.
-        let wanted = base ? leftOver(source.bundle, base) : source.bundle;
-        // One heading, one name: a title already translated for another document ("BULETIN DE ANALIZE MEDICALE") is given the same words.
-        const sameTitle = wanted.title ? await keptTitle(userId, language, wanted.title) : null;
-        if (sameTitle) {
-          base = { ...(base ?? { title: null, summary: null, notes: null, fields: [], measurements: [], doctors: [] }), title: sameTitle };
-          wanted = { ...wanted, title: null };
-        }
-        const withBase = (b: TranslationBundle): TranslationBundle => (base ? overlaid(base, b) : b);
-        const headBundle: TranslationBundle = options.titlesOnly
-          ? { title: wanted.title, summary: wanted.summary, notes: null, fields: [], measurements: [], doctors: [] }
-          : { ...wanted, fields: [], measurements: [] };
-        const bodyBundle: TranslationBundle = { title: null, summary: null, notes: null, doctors: [], fields: wanted.fields, measurements: wanted.measurements };
-        const headAnswer = isEmpty(headBundle) ? null : await ask(headBundle);
-        // Nothing usable for any part (an outage throws instead, below): paused like a half answer, or each look asks again.
-        if (!isEmpty(headBundle) && !headAnswer) {
-          failures.set(key, Date.now());
-          return null;
-        }
-
-        // A document whose language was never recorded gets it from the model's answer, and is not translated into
-        // the language it is already in.
-        let current = source;
-        if (!document.language && headAnswer) {
-          const detected = cleanLanguageCode(headAnswer.source_language);
-          if (detected) {
-            fromName = LANGUAGE_NAMES[detected as SupportedLanguage] ?? detected;
-            // Only the owner's own request writes to the document. A share recipient's read does not, so a public
-            // route never changes a record; the owner's next visit records it.
-            if (options.persistLanguage !== false) {
-              await store.documents.update(userId, documentId, { language: detected });
-              current = await sourceOf(userId, { ...document, language: detected }, language);
-            }
-            if (detected === language) {
-              // Kept as that, for a reader who records no language too, so the next look does not ask the model again.
-              if (options.persistLanguage === false) {
-                const marker: TranslationBundle = { title: null, summary: null, notes: null, fields: [], measurements: [], doctors: [], source_language: detected };
-                await store.translations.put(userId, documentId, language, current.hash, keep(current, marker), new Date().toISOString());
-              }
-              return unchanged('same');
-            }
-          }
-        }
-
-        const headDone = headAnswer ? await settle(headBundle, headAnswer) : { ...headBundle, source_language: null };
-        if (headBundle.title && headDone.title) headDone.title = await titleWithKeptHeading(userId, language, headBundle.title, headDone.title);
-        resolveHead(shape(current, withBase(headDone), language, 'translated', 'head'));
-        if (options.titlesOnly) {
-          // Kept with the digests of the parts, so the list reads them (`keptTexts`) and the document's own translation asks only for the rest.
-          const listed: TranslationBundle = { ...withBase(headDone), source_language: headAnswer?.source_language ?? base?.source_language ?? null };
-          await store.translations.put(userId, documentId, language, current.hash, keep(current, listed), new Date().toISOString());
-          stops.delete(`${userId}:${language}:list`);
-          return shape(current, listed, language, 'translated', 'head');
-        }
-
-        // Stage two: the fields and results, in pieces if there are many.
-        let bodyDone: TranslationBundle = { ...bodyBundle, source_language: null };
-        if (!isEmpty(bodyBundle)) {
-          const bodyAnswer = await ask(bodyBundle);
-          if (!bodyAnswer) return null; // the head was delivered; the rest can be asked for again
-          bodyDone = await settle(bodyBundle, bodyAnswer);
-        }
-
-        const merged: TranslationBundle = { ...overlaid(withBase(headDone), bodyDone), source_language: headAnswer?.source_language ?? base?.source_language ?? null };
-        if (!isEmpty(leftOver(current.bundle, merged))) {
-          // What is usable is kept all the same, so the next view starts from it; what is missing reads as missing (`incomplete`) and is asked
-          // for again, alone, once the pause has passed.
-          failures.set(key, Date.now());
-          logger.warn('a document could only be translated in part', { documentId, language });
-        }
-        await store.translations.put(userId, documentId, language, current.hash, keep(current, merged), new Date().toISOString());
-        stops.delete(`${userId}:${language}:document`);
-        return shape(current, merged, language, 'translated');
-      } catch (err) {
-        logger.warn('a document could not be translated', { documentId, language, error: describeError(err) });
-        const stopped = stopKind(err);
-        if (stopped) stops.set(`${userId}:${language}:${options.titlesOnly ? 'list' : 'document'}`, { kind: stopped, at: Date.now() });
-        // A limit or an outage (`llm/availability.ts`): asking again at every view of the page spends more of the quota, or waits again.
-        if (modelWait(err) || /status code 429/.test(describeError(err))) failures.set(key, Date.now());
-        return null;
-      } finally {
-        resolveHead(null); // no effect if the head was already delivered
-        inFlight.delete(key);
-      }
-    })();
+    const full = runTranslation({ userId, document, language, source, options, key, sharing, unchanged }, base, resolveHead);
     run = { head, full };
     inFlight.set(key, run);
   }
@@ -711,6 +773,27 @@ export function warmTranslations(userId: string, documentIds: string[], language
   void mapLimit(documentIds, Math.min(2, llmConcurrency()), async id => {
     await translateDocument(userId, id, language, { persistLanguage: false, titlesOnly: options.titlesOnly }).catch(() => null);
   }).catch(() => undefined);
+}
+
+/**
+ * What a list in a language shows at once: each document's kept translation, read without asking a model (null where none is ready), and the rest started in
+ * the background (`warmTranslations`, `titlesOnly` for a list that shows only titles), so the page asks again shortly. `persistLanguage` is the caller's: a share's
+ * reader records nothing on a document (M-56).
+ */
+export async function keptOrWarm(
+  userId: string,
+  documentIds: string[],
+  language: SupportedLanguage,
+  options: { persistLanguage?: boolean; titlesOnly?: boolean } = {},
+): Promise<Array<TranslatedDocument | null>> {
+  const kept: Array<TranslatedDocument | null> = [];
+  const missing: string[] = [];
+  for (const id of documentIds) {
+    const done = await translateDocument(userId, id, language, { cachedOnly: true, ...(options.persistLanguage === undefined ? {} : { persistLanguage: options.persistLanguage }) });
+    if (done === null || done === 'not_found') { missing.push(id); kept.push(null); } else kept.push(done);
+  }
+  if (missing.length > 0) warmTranslations(userId, missing, language, { titlesOnly: options.titlesOnly });
+  return kept;
 }
 
 /**
@@ -833,7 +916,11 @@ const termsFailedAt = new Map<string, number>();
 export async function keptTerms(userId: string, language: SupportedLanguage, only?: { tags: string[]; episodes: string[] }, options: { wait?: boolean } = {}): Promise<KeptTerms> {
   const store = getStore();
   const clean = (text: string | null | undefined) => (text ?? '').trim();
-  const specialties = new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean));
+  // A specialty is translated without the grade before it: "medic primar M.G." went to the model whole and came back "Primary care physician G.P.", a second name for one
+  // specialty, which the owner met as a choice of its own among the consultations (2026-12-05). It is kept by the cleaned text, and given back under each way it is written.
+  const written = [...new Set((await store.doctors.listFor(userId)).map(d => clean(d.specialty)).filter(Boolean))];
+  const plain = (text: string) => cleanSpecialty(text) ?? text;
+  const specialties = new Set(written.map(plain));
   const tests = new Set((await store.measurements.names(userId)).map(n => clean(n.name)).filter(Boolean));
   // The words the owner wrote (a tag, an episode's title) are translated as terms too, so a doctor reading another language reads them in it. The tags the app starts an account
   // with are the interface's own words and are shown through it, so they are not asked of the model. A share names the tags and episodes of what it shares, never the whole archive's.
@@ -852,6 +939,7 @@ export async function keptTerms(userId: string, language: SupportedLanguage, onl
     have.add(`${row.kind}\u0000${row.sourceText}`);
     if (row.translated !== row.sourceText) target[row.kind][row.sourceText] = row.translated;
   }
+  for (const text of written) if (plain(text) !== text && out.specialties[plain(text)]) out.specialties[text] = out.specialties[plain(text)];
   const missing = (Object.keys(sets) as Array<keyof typeof sets>).flatMap(kind => [...sets[kind]].filter(text => !have.has(`${kind}\u0000${text}`)).map(text => ({ kind, text })));
   const key = `${userId}:${language}`;
   const paused = Date.now() - (termsFailedAt.get(key) ?? 0) < FAILURE_PAUSE_MS;

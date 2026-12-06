@@ -116,6 +116,17 @@ describe('one test over time', () => {
     expect((await get(`/api/measurements/series?name=${t}`, theirs)).statusCode).toBe(404);
   });
 
+  it('finds a name typed with more space between its words than it is kept with, as every route that names a test does', async () => {
+    const t = `two words ${uuidv4().slice(0, 6)}`;
+    const typed = encodeURIComponent(t.replace(/ /g, '   '));
+    await value(OWNER_ID, await documentFor(OWNER_ID, '2026-01-01'), t, '1', { takenOn: '2026-01-01' });
+    expect((await get(`/api/measurements/series?name=${typed}`)).statusCode).toBe(200);
+    const link = await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'all' } });
+    expect(link.statusCode).toBe(201);
+    expect((await app.inject({ method: 'GET', url: `/api/share/${link.json().id}/trends/series?name=${typed}` })).statusCode).toBe(200);
+    expect((await send('DELETE', `/api/measurements?name=${typed}`)).json()).toEqual({ removed: 1 });
+  });
+
   it('draws a value known only to the month, at that month, and in order with dated ones', async () => {
     const tag = `mo-${uuidv4().slice(0, 6)}`;
     await value(OWNER_ID, await documentFor(OWNER_ID, '2026-06-02'), tag, '2.9', { takenOn: '2026-05-12' });

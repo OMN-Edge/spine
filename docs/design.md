@@ -52,11 +52,12 @@ The shape of a thing says what kind of thing it is.
 
 - One filled button on a screen: the thing most people came to do. The others are outlined, or links.
 - A link in a sentence is underlined. An action is never styled as a pill, and a state is never styled as a button.
-- Something that weakens or deletes is quiet (outlined, or a link) and asks before it acts.
+- Something that weakens or deletes is quiet (outlined, or a link) and asks before it acts. The button that confirms it, in that second step, is red and filled (`action({ kind: 'danger' })`): the person has already chosen it once, quietly.
+- An action has three sizes: small in a row of controls, beside a value, in a menu or a card's corner; normal for a screen's or a section's action; large for the action a form or a phone's screen ends in, often as wide as its column. On a dark band an action is outlined in the band's own colour (`onBand`).
 - A field's name stays: a label above it, what to know about it under it, and what is wrong with it under that, where a screen reader finds both with the field (`Field`). A placeholder is gone at the first letter typed and is no field's name.
 - What a screen says back is one of three (`Notice`): an error in red, something done in green, and what matters and is not wrong as a sky panel.
 
-The shared classes: `BUTTON` and `BUTTON_LINK` (the public pages' filled button and the link beside it) and `TextLink` in `components/PublicPage.tsx`; `TOP_BAR_CONTROL` in `components/LanguageSwitcher.tsx`; the app's own filled, outlined and small outlined buttons (`buttonClass`, `secondaryButtonClass`, `outlinedButtonClass`), `fieldClass`, `Field` and `Notice` in `components/AuthCard.tsx`. A screen uses these and does not write the classes out again.
+The shared classes: `BUTTON` and `BUTTON_LINK` (the public pages' filled button and the link beside it) and `TextLink` in `components/PublicPage.tsx`; `TOP_BAR_CONTROL` in `components/LanguageSwitcher.tsx`; the app's action buttons, `action({ kind, size, full })` in `components/buttons.ts` (filled, outlined, the red of a confirmed deletion, and on a dark band; small, normal and large), with `buttonClass`, `secondaryButtonClass` and `outlinedButtonClass` named there for a form's large filled and outlined buttons and the small outlined one; `fieldClass`, `Field` and `Notice` in `components/AuthCard.tsx`. A screen uses these and does not write the classes out again: `buttons.test.ts` fails on an action button spelled out by hand.
 
 ## A public page
 

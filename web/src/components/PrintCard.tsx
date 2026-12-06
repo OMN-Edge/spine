@@ -1,6 +1,10 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CARD_LABELS, cardDirection, type CardContent } from 'spine-core/emergency';
 import { isSupportedLanguage } from 'spine-core/languages';
+import { drawFace, homePdf, shopPdf } from '../card-pdf';
+import { pdfName } from '../page-pdf';
+import { saveBlob } from '../save-blob';
+import { paperFonts } from '../pdf-style';
 import CardQr from './CardQr';
 import { LogoMark } from './Logo';
 import { useI18n } from '../i18n';
@@ -35,11 +39,8 @@ const MAX_STEPS = 200;
  * continues there in whole rows ("Continues on the back", with an arrow); a card in two languages is one language a side, the back the second, nothing mixed
  * (the owner, 2026-11-26), and the front says which ("On the back: Română"). A face that is still full takes a smaller type, then leaves lines
  * out and counts them, and the page is told what was left out (`onFit`), to say so before it is printed. Without a card online the code that holds the whole card is on the back at 30 mm.
- * The card is laid out at its real size off the screen and fitted by what is drawn (`card-fit.ts`). Printed one of two ways (`printCard`):
- *  - at home: a page (A4 or Letter) with numbered steps, a 5 cm line to check the printer kept the size, and the card to cut out and fold,
- *    front and back joined along a long edge inside one dashed line to cut, a dotted line to fold along, the back upside down so it reads the
- *    right way once folded behind the front;
- *  - for a print shop: each side alone on a page of exactly its size, with no line, so the PDF a browser saves is what a card printer prints.
+ * The card is laid out at its real size off the screen and fitted by what is drawn (`card-fit.ts`); `CardPdfButtons` makes a PDF of it as it stands
+ * there (`card-pdf.ts`): one page to print at home, or each side on a page of its size for a print shop.
  * Made from the card others read, so a detail that is off is not on the paper.
  */
 export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: { text: string; online: boolean }; onFit?: (left: LeftOut[]) => void }) {
@@ -100,18 +101,6 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
 
   return (
     <div className="print-card" aria-hidden="true">
-      <div className="card-sheet">
-        <p className="card-sheet-brand"><LogoMark className="card-mark" /><span>Spine</span></p>
-        <h1>{card.name ? t('Emergency card for {name}', { name: card.name }) : t('Emergency card')}</h1>
-        <ol>
-          <li>{t('Print this page at 100% (“Actual size”), not “Fit to page”. The line below should measure 5 cm; if it does not, print it again.')}</li>
-          <li>{t('Cut the card out along the dashed line.')}</li>
-          <li>{t('Fold it along the dotted line, with the printed sides facing out.')}</li>
-          <li>{t('Glue the two halves together, or laminate the card.')}</li>
-          <li>{t('Keep it with your ID, where a helper looks first. Print another for the other places you might need it: inside a riding jacket, in the bag you always carry, in the car’s glove box.')}</li>
-        </ol>
-        <div className="card-ruler"><span className="card-ruler-line" /><span>5 cm</span></div>
-      </div>
       <div className="card-strip">
         <div ref={front} className={`card-face card-front${plan.small.front ? ' small' : ''}`} lang={card.language || undefined}>
           {qr.online && code(20)}
@@ -149,7 +138,6 @@ export default function PrintCard({ card, qr, onFit }: { card: CardContent; qr: 
           {!qr.online && <p className="card-say">{t('This code holds the card. Anyone who sees it can read it.')}</p>}
         </div>
       </div>
-      <p className="card-sheet-foot">{t('Anyone who reads the card reads what is on it. If you lose it, make a new code on the emergency card page: the old one stops working.')}</p>
     </div>
   );
 }
@@ -184,18 +172,30 @@ function overflows(face: HTMLElement): boolean {
   return bottoms.length > 0 && Math.max(...bottoms) > box.bottom - pad + 0.5;
 }
 
-/** Prints only the card: at home (a page with the steps and the card to fold) or for a print shop (one side to a page of the card's size). */
-export function printCard(layout: 'home' | 'shop' = 'home', named = ''): void {
-  document.body.classList.add('printing-card', `printing-${layout}`);
-  // The page's title is what a saved PDF is named after: "Emergency card for Ana Exemplu", in the page's language (T-57).
-  const title = document.title;
-  if (named) document.title = named;
-  // For a print shop every page is the card's own size. The stylesheet says so with a named page; this says it to a browser that does not
-  // know named pages, for this print only.
-  const size = layout === 'shop' ? document.head.appendChild(Object.assign(document.createElement('style'), { textContent: '@page { size: 85.6mm 54mm; margin: 0; }' })) : null;
-  const done = () => { document.body.classList.remove('printing-card', 'printing-home', 'printing-shop'); size?.remove(); document.title = title; window.removeEventListener('afterprint', done); };
-  window.addEventListener('afterprint', done);
-  window.print();
-  // A browser that prints without telling us (some do) must not leave the page marked.
-  setTimeout(done, 2000);
+/** The card as a PDF: one page to print at home and fold, or each side alone at the size of a bank card for a print shop. */
+export function CardPdfButtons({ name, online }: { name: string; online: boolean }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const make = async (layout: 'home' | 'shop') => {
+    setBusy(true); setFailed(false);
+    try {
+      const [front, back] = ['.card-front', '.card-back'].map(side => document.querySelector<HTMLElement>(`.print-card ${side}`)!);
+      const sides = { front: await drawFace(front!), back: await drawFace(back!) };
+      const title = name ? t('Emergency card for {name}', { name }) : t('Emergency card');
+      const pdf = layout === 'shop' ? await shopPdf(sides, title) : await homePdf(sides, title, {
+        steps: [t('Cut along the dashed line, fold along the dotted one, then glue or laminate.'), t('Keep it with your ID.')],
+        size: t('Print at 100% (“Actual size”): this line should measure 5 cm.'),
+        lost: online ? t('Lost it? Make a new code on the emergency card page: the old one stops working.') : null,
+      }, await paperFonts());
+      saveBlob(pdf, pdfName(title), 'application/pdf');
+    } catch { setFailed(true); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <button type="button" disabled={busy} className="text-brand-600 hover:underline disabled:opacity-50" onClick={() => void make('home')}>{t('PDF to print at home (A4)')}</button>
+      <button type="button" disabled={busy} className="text-brand-600 hover:underline disabled:opacity-50" onClick={() => void make('shop')}>{t('PDF for a print shop')}</button>
+      {failed && <span role="alert" className="text-red-700">{t('The PDF could not be made. Try again.')}</span>}
+    </>
+  );
 }

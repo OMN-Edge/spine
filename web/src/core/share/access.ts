@@ -2,11 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { reader, readingShare } from '../client';
 import { newVisitorKeys, sharePassCheck, unwrapShareKey } from './keys';
 import { visitorCode } from 'spine-core/share-code';
+import { jsonInit } from '../../http';
 
-/** Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. */
-/** `limit`: the owner's plan has used up the month's views or bytes of its links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time. */
-/** `gone`: the link has ended (revoked or past its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). */
-export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'limit' | 'paused';
+/**
+ * Where the recipient's page stands with a link: found out from the server, then, with the key, opened in the page's own core. `gone`: the link has ended (revoked or past
+ * its time); `unknown`: the server does not know it (never made, or ended long ago and forgotten). `limit`: the owner's plan has used up the month's views or bytes of its
+ * links (the link opens again next month). `paused`: a fair-use ceiling, said without a reason or a time. `broken`: the address carries a key that is not one.
+ * `keyless`: it carries none, and this tab holds none: the key was taken out of the address when the link was opened, and the tab's storage that kept it
+ * is gone (the tab closed, or a phone put it away), or the address was copied from the bar. Nothing is damaged: the link opens again from where it was sent.
+ */
+export type ShareAccess = 'checking' | 'gone' | 'unknown' | 'needed' | 'pending' | 'denied' | 'open' | 'broken' | 'keyless' | 'limit' | 'paused';
 
 
 const keyName = (id: string) => `spine-share-key:${id}`;
@@ -20,12 +25,50 @@ const recall = (name: string): string | null => {
   try { return sessionStorage.getItem(name); } catch { return null; }
 };
 
+/** What the part of an address after the `#` holds: a link's key, something that is not one (`given` but no key), or nothing. */
+export function keyIn(hash: string): { key: string | null; given: boolean } {
+  const value = hash.replace(/^#/, '');
+  return { key: /^[A-Za-z0-9_-]{43}$/.test(value) ? value : null, given: value !== '' };
+}
+
+/**
+ * What to do when the address's `#` changes while the page is open: a phone's browser that finds the link's page already open in a tab brings that tab
+ * back with the new address, a key in it, without loading the page again (iPhone's Safari does). A page not open yet tries again with it; an open one
+ * takes it out of the bar, as on the way in; an address with nothing after the `#` changes nothing.
+ */
+export function onAddressChange(state: ShareAccess, hash: string): 'try-again' | 'take-out' | 'nothing' {
+  if (!keyIn(hash).given) return 'nothing';
+  return state === 'open' ? 'take-out' : 'try-again';
+}
+
 /** The key in the address after the `#`: read once and taken out of the address bar, so it is not copied along with the page. */
-function takeKeyFromAddress(): string | null {
-  const hash = window.location.hash.replace(/^#/, '');
-  if (!hash) return null;
-  window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  return /^[A-Za-z0-9_-]{43}$/.test(hash) ? hash : null;
+function takeKeyFromAddress(): { key: string | null; given: boolean } {
+  const found = keyIn(window.location.hash);
+  if (found.given) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  return found;
+}
+
+/**
+ * Asks at `url` what became of a visitor's request, every few seconds, until it has an answer or `live` says the page has gone (null).
+ * A request that fails (the network gone for a moment, a phone waking) is asked again at the next turn: one such once stopped the waiting
+ * for good, and the visitor stayed on "waiting" after the owner had approved.
+ */
+export async function waitForAnswer(
+  url: string,
+  live: () => boolean,
+  { fetcher = fetch, pause = () => new Promise<void>(r => setTimeout(r, 3000)) }: { fetcher?: typeof fetch; pause?: () => Promise<void> } = {},
+): Promise<{ status: 'gone' | 'unknown' | 'denied' } | { status: 'approved'; wrappedKey: string } | null> {
+  for (;;) {
+    if (!live()) return null;
+    const res = await fetcher(url).catch(() => null);
+    if (res && (res.status === 410 || res.status === 404)) return { status: res.status === 410 ? 'gone' : 'unknown' };
+    if (res?.ok) {
+      const answer = (await res.json().catch(() => null)) as { status: 'pending' | 'approved' | 'denied'; wrapped_key: string | null } | null;
+      if (answer?.status === 'denied') return { status: 'denied' };
+      if (answer?.status === 'approved' && answer.wrapped_key) return { status: 'approved', wrappedKey: answer.wrapped_key };
+    }
+    await pause();
+  }
 }
 
 export function useShareAccess(shareId: string | undefined): { state: ShareAccess; ask: (note: string) => Promise<void>; error: string; code: string } {
@@ -34,6 +77,19 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
   // The code this browser's key makes, which the visitor reads to the owner so the owner can tell the request is theirs (SECURITY.md S-40).
   const [code, setCode] = useState('');
   const live = useRef(true);
+  /** Raised when a key arrives in the address of a page already open (`onAddressChange`), so the link is opened again with it. */
+  const [attempt, setAttempt] = useState(0);
+  const stateNow = useRef<ShareAccess>('checking');
+  stateNow.current = state;
+  useEffect(() => {
+    const changed = () => {
+      const what = onAddressChange(stateNow.current, window.location.hash);
+      if (what === 'take-out') window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      if (what === 'try-again') { setState('checking'); setAttempt(n => n + 1); }
+    };
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
 
   /** Whether the key is the link's: false once it was changed (approval turned on, someone else's access withdrawn). */
   const open = useCallback(async (id: string, key: string): Promise<boolean> => {
@@ -57,23 +113,13 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
     if (!stored) return;
     const request = JSON.parse(stored) as { rid: string; publicKey: string; privateKey: string };
     void visitorCode(request.publicKey).then(c => { if (live.current) setCode(c); });
-    for (;;) {
-      if (!live.current) return;
-      const res = await fetch(`/api/shared/${encodeURIComponent(id)}/access-request/${encodeURIComponent(request.rid)}`);
-      if (res.status === 410 || res.status === 404) { setState(res.status === 410 ? 'gone' : 'unknown'); return; }
-      if (res.ok) {
-        const answer = (await res.json()) as { status: 'pending' | 'approved' | 'denied'; wrapped_key: string | null };
-        if (answer.status === 'denied') { setState('denied'); return; }
-        if (answer.status === 'approved' && answer.wrapped_key) {
-          const key = await unwrapShareKey(answer.wrapped_key, request);
-          if (!key) { setState('broken'); return; }
-          // The request is kept: when the key changes, this browser finds the new one there, or that it was not given it (SECURITY.md S-92).
-          await open(id, key);
-          return;
-        }
-      }
-      await new Promise(r => setTimeout(r, 3000));
-    }
+    const answer = await waitForAnswer(`/api/shared/${encodeURIComponent(id)}/access-request/${encodeURIComponent(request.rid)}`, () => live.current);
+    if (!answer || !live.current) return;
+    if (answer.status !== 'approved') { setState(answer.status); return; }
+    const key = await unwrapShareKey(answer.wrappedKey, request);
+    if (!key) { if (live.current) setState('broken'); return; }
+    // The request is kept: when the key changes, this browser finds the new one there, or that it was not given it (SECURITY.md S-92).
+    await open(id, key);
   }, [open]);
 
   useEffect(() => {
@@ -86,20 +132,22 @@ export function useShareAccess(shareId: string | undefined): { state: ShareAcces
       if (!meta || meta.status === 404 || meta.status === 410) { setState(meta?.status === 410 ? 'gone' : 'unknown'); return; }
       if (!meta.ok) { setState('broken'); return; }
       const needsApproval = ((await meta.json()) as { approval: boolean }).approval;
-      const key = takeKeyFromAddress() ?? recall(keyName(id));
+      const address = takeKeyFromAddress();
+      const key = address.key ?? recall(keyName(id));
       if (key && ((await open(id, key)) || !needsApproval)) return;
-      if (!needsApproval) { setState('broken'); return; }
+      // An address with no key at all is not a damaged one: the tab that took the key out of it has forgotten it, or the address was copied from the bar.
+      if (!needsApproval) { setState(address.given ? 'broken' : 'keyless'); return; }
       if (recall(requestName(id))) { setState('pending'); await poll(id); return; }
       setState('needed');
     })();
     return () => { live.current = false; };
-  }, [shareId, open, poll]);
+  }, [shareId, open, poll, attempt]);
 
   const ask = useCallback(async (note: string) => {
     if (!shareId) return;
     setError('');
     const keys = await newVisitorKeys();
-    const res = await fetch(`/api/shared/${encodeURIComponent(shareId)}/access-request`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: keys.publicKey, note }) });
+    const res = await fetch(`/api/shared/${encodeURIComponent(shareId)}/access-request`, jsonInit('POST', { key: keys.publicKey, note }));
     if (res.status === 410) { setState('gone'); return; }
     const body = (await res.json().catch(() => ({}))) as { request_id?: string; error?: string };
     if (!res.ok || !body.request_id) { setError(body.error ?? 'Could not send the request'); return; }

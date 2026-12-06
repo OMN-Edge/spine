@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { INTERFACE_LANGUAGES } from 'spine-core/languages.js';
 import { accessRequestMail, approvedMail, cardOpenedMail, cardReviewMail, remindersDueMail, resetMail, verificationMail, signInCodeMail, CHANGES, recordsErasedMail, ACCESS, accessMail, type AccessEvent, newSignInMail, securityChangeMail, type Change } from '../identity/index.js';
-import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
-import { invoiceReadyMail } from '../billing/invoice-mail.js';
+import { withdrawalAcceptedMail, withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
+import { invoiceReadyMail } from '../plans/invoice-mail.js';
 import { nudgeMail, trialEndsMail, welcomeMail } from '../lifecycle.js';
 import { isTimeZone, mailMoment } from '../mail/when.js';
 

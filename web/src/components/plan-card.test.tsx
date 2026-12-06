@@ -177,7 +177,8 @@ describe('the plan tile', () => {
     expect(page.match(/trial/gi)).toHaveLength(1);
     expect(page).toContain('Choose a plan');
     expect(page).not.toContain('Premium for');
-    expect(plansLink(html(view))).toMatch(/^rounded border/);
+    expect(plansLink(html(view))).toContain('border border-gray-300');
+    expect(plansLink(html(view))).not.toContain('bg-brand-600');
     for (const action of ACTIONS) expect(page).not.toContain(action);
   });
 

@@ -8,7 +8,8 @@ import { YouMark } from '../components/YouMark';
 import SelfQuestion from '../components/SelfQuestion';
 import { planNeed, planRefusal, requestUpgrade } from '../billing';
 import { api, type FamilyView } from '../api';
-import { buttonClass, Field, inputClass, Notice, secondaryButtonClass } from '../components/AuthCard';
+import { Field, inputClass, Notice } from '../components/AuthCard';
+import { action, buttonClass, secondaryButtonClass } from '../components/buttons';
 import { DateInput } from '../components/DateInput';
 import { VaultSession, type Delegations } from '../crypto/vault-client';
 import { vaultState } from '../crypto/vault-state';
@@ -17,7 +18,9 @@ import { invitationText, inviterName } from '../invitation-text';
 import { pendingInvite, forgetInvite, rememberJoined, recentlyJoined } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
+import type { DelegationRole } from 'spine-core/store/types';
 import { useFormat } from '../format';
+import { Loading } from '../components/ui';
 
 /**
  * The people whose records this account keeps (FR-PRF-01): a child, a parent, oneself, and those someone else lets it open. Each has records,
@@ -36,11 +39,11 @@ export default function Profiles() {
   const [busy, setBusy] = useState(false);
   // An invitation followed from a link, or a code typed below: who it is from is looked up before anything is used.
   const [pending, setPending] = useState(pendingInvite() ?? '');
-  const [invitation, setInvitation] = useState<{ ownerEmail: string; role: 'guardian' | 'viewer' | 'self'; expiresAt: string; names: InviteNote | null } | 'invalid' | null>(null);
+  const [invitation, setInvitation] = useState<{ ownerEmail: string; role: DelegationRole; expiresAt: string; names: InviteNote | null } | 'invalid' | null>(null);
   const [typed, setTyped] = useState('');
   const [joined, setJoined] = useState(recentlyJoined());
   // Invitations this account accepted whose owner has not yet confirmed the code its key makes: the code is read to them (SECURITY.md S-39).
-  const [waitingFor, setWaitingFor] = useState<Array<{ owner: string; shown?: string; code: string; grantId: string; role: 'guardian' | 'viewer' | 'self' }>>([]);
+  const [waitingFor, setWaitingFor] = useState<Array<{ owner: string; shown?: string; code: string; grantId: string; role: DelegationRole }>>([]);
   // Who else can open each of this account's own people, for the list's one line, and who is waiting for a code to be confirmed.
   const [access, setAccess] = useState<Delegations | null>(null);
   // Who was let in, by the name the invitation carried (opened with the key this account keeps for it).
@@ -181,7 +184,7 @@ export default function Profiles() {
     } finally { setBusy(false); }
   };
 
-  if (!people) return <p className="text-gray-500">{t('Loading…')}</p>;
+  if (!people) return <Loading className="text-gray-500" />;
   const room = plan?.enabled ? plan.profiles : null;
   const current = people.profiles.find(p => p.id === people.current);
   const grantsOf = (id: string) => (access?.owned ?? []).filter(g => g.profile_id === id && g.state !== 'revoked');
@@ -206,7 +209,7 @@ export default function Profiles() {
       {pending && (
         <section id="invitations" className="bg-white border border-brand-200 rounded-lg p-5 mb-6">
           <h2 className="font-medium text-gray-900 mb-2">{t('Pending invitation')}</h2>
-          {invitation === null && <p className="text-sm text-gray-500">{t('Loading…')}</p>}
+          {invitation === null && <Loading />}
           {invitation === 'invalid' && (
             <>
               <p className="text-sm text-gray-700">{t('This invitation cannot be used: it was already used or cancelled, or it has expired. Ask for a new one.')}</p>
@@ -218,7 +221,7 @@ export default function Profiles() {
               <p className="text-sm text-gray-700">{invitationText(t, invitation.role, inviterName(invitation.names?.owner, invitation.ownerEmail, t('Someone')), invitation.names?.person ?? '', !!invitation.names?.person && invitation.names.person === invitation.names.owner)}</p>
               <p className="mt-1 text-xs text-gray-500">{t('It can be used until {when}.', { when: format.date(invitation.expiresAt) })}</p>
               <div className="mt-3 flex items-center gap-4">
-                <button disabled={busy} onClick={() => void accept()} className="rounded bg-brand-600 px-4 py-1.5 text-sm text-white hover:bg-brand-700 disabled:opacity-50">{t('Accept')}</button>
+                <button disabled={busy} onClick={() => void accept()} className={action()}>{t('Accept')}</button>
                 <button disabled={busy} onClick={decline} className="text-sm text-gray-500 hover:underline">{t('Decline')}</button>
               </div>
             </>

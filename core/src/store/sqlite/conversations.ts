@@ -1,6 +1,7 @@
 import type { Database } from './driver.js';
 import { MAX_CONVERSATIONS, MAX_MESSAGES, type ConversationOrigin, type ConversationRepository, type ConversationSummary, type MessageKind, type StoredMessage } from '../types.js';
 import { owner } from '../owner.js';
+import { countOf } from './sql.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). A conversation is medical text, as private as the documents it quotes. */
 export function conversationRepository(db: Database): ConversationRepository {
@@ -50,14 +51,14 @@ export function conversationRepository(db: Database): ConversationRepository {
   });
   const append = db.transaction((uid: string, id: string, rows: Array<Parameters<ConversationRepository['append']>[2][number]>) => {
     if (!find.get(id, uid)) return false;
-    let seq = (nextSeq.get(id, uid) as { n: number }).n;
+    let seq = countOf(nextSeq, id, uid);
     for (const m of rows) insertMessage.run(m.id, uid, id, seq++, m.role, m.content, JSON.stringify(m.sources), m.note, m.createdAt, m.kind ?? null, m.data === undefined ? null : JSON.stringify(m.data));
     touch.run(rows.at(-1)?.createdAt ?? new Date().toISOString(), id, uid);
     return true;
   });
   const create = db.transaction((uid: string, c: { id: string; title: string; createdAt: string; origin?: ConversationOrigin }) => {
     insert.run(c.id, uid, c.title, c.createdAt, c.createdAt, c.origin ?? null);
-    const over = (count.get(uid) as { n: number }).n - MAX_CONVERSATIONS;
+    const over = countOf(count, uid) - MAX_CONVERSATIONS;
     if (over > 0) for (const old of oldest.all(uid, over) as Array<{ id: string }>) drop(uid, old.id);
   });
   const asMessage = (row: { id: string; role: 'user' | 'assistant'; content: string; sources: string | null; note: StoredMessage['note']; created_at: string; kind: MessageKind | null; data: string | null }): StoredMessage => ({
@@ -72,7 +73,7 @@ export function conversationRepository(db: Database): ConversationRepository {
   const createNotice = db.transaction((uid: string, n: { id: string; title: string; origin: ConversationOrigin; createdAt: string; message: { id: string; content: string; kind: 'upload' | 'regroup'; data: unknown } }) => {
     insertNotice.run(n.id, uid, n.title, n.createdAt, n.createdAt, n.origin);
     insertMessage.run(n.message.id, uid, n.id, 1, 'assistant', n.message.content, '[]', null, n.createdAt, n.message.kind, JSON.stringify(n.message.data));
-    const over = (count.get(uid) as { n: number }).n - MAX_CONVERSATIONS;
+    const over = countOf(count, uid) - MAX_CONVERSATIONS;
     if (over > 0) for (const old of oldest.all(uid, over) as Array<{ id: string }>) drop(uid, old.id);
   });
 
@@ -91,7 +92,7 @@ export function conversationRepository(db: Database): ConversationRepository {
         return ok;
       })();
     },
-    async unreadCount(userId) { return (unreadCount.get(owner(userId)) as { n: number }).n; },
+    async unreadCount(userId) { return countOf(unreadCount, owner(userId)); },
     async markRead(userId, id) { return markRead.run(id, owner(userId)).changes > 0; },
     async create(userId, c) { create(owner(userId), c); },
     async findByOrigin(userId, origin) {

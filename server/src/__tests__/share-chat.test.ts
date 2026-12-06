@@ -276,4 +276,36 @@ describe('the desk’s assistant on a share (the support share, while the person
     const { id: quiet } = await link([shared.id], { allow_chat: false });
     expect((await desk(quiet, asked)).statusCode).toBe(404);
   });
+
+  it('says a refusal of the relay as the owner’s own desk does: a 403 with its code, anything else a 502', async () => {
+    const shared = await doc('Lipid panel', 'Cholesterol a little high');
+    const { id: shareId } = await link([shared.id]);
+    const failing = (err: Error) => new (class extends ScriptedModel { async _generate(): Promise<ChatResult> { throw err; } })([]);
+    resetChatLlm(llmWith(failing(Object.assign(new Error('not a holder of the support key'), { status: 403, code: 'not_support' }))));
+    const refused = await desk(shareId, asked);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toEqual({ error: 'the assistant did not answer', code: 'not_support' });
+    resetChatLlm(llmWith(failing(new Error('the model went away'))));
+    const failed = await desk(shareId, asked);
+    expect(failed.statusCode).toBe(502);
+    expect(failed.json()).toEqual({ error: 'the assistant did not answer' });
+  });
+});
+
+describe('what a link says before its documents', () => {
+  it('ends a link whose scope cannot be trusted on every route, its first screen and its words included, and an ended link whatever language is asked', async () => {
+    const shared = await doc('Thyroid panel', 'TSH within range');
+    const { id: shareId } = await link([shared.id]);
+    expect((await app.inject({ method: 'GET', url: `/api/share/${shareId}/meta` })).statusCode).toBe(200);
+    // A row that cannot be resolved (written by hand, or before the checks): nothing about the link is answered.
+    await getStore().shareLinks.create(OWNER_ID, { id: 'broken-scope-link', label: null, scope: 'tag', scopeValue: null, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(), includeScans: false, language: null, requireApproval: false, allowChat: false, allowDownload: false, overview: null });
+    for (const url of ['/api/share/broken-scope-link/meta', '/api/share/broken-scope-link/terms?lang=fr', '/api/share/broken-scope-link/documents']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode, url).toBe(410);
+      expect(res.json(), url).toEqual({ error: 'link is not usable' });
+    }
+    // Ended: 410, also when the language asked for is not one the link can be read in.
+    await app.inject({ method: 'DELETE', url: `/api/share-links/${shareId}`, headers: { cookie: owner } });
+    for (const lang of ['fr', 'xx', '']) expect((await app.inject({ method: 'GET', url: `/api/share/${shareId}/terms?lang=${lang}` })).statusCode, lang).toBe(410);
+  });
 });

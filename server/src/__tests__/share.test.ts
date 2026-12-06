@@ -182,7 +182,7 @@ describe('DELETE /api/share-links/:id', () => {
 
     const list = await app.inject({ method: 'GET', url: '/api/share-links', headers: { cookie } });
     const links = list.json() as Array<{ id: string; revoked: boolean }>;
-    expect(links.find(l => l.id === id)?.revoked).toBe(1);
+    expect(links.find(l => l.id === id)?.revoked).toBe(true);
   });
 });
 

@@ -103,6 +103,22 @@ try {
   const top = await text();
   check(top.includes('Look through them, then confirm') && !top.includes('What this means'), 'the status bar asks the one question, and nothing is folded under it');
   await shot('sort-1-grouping');
+  // A page held near the bottom, then the top, of the screen while it is dragged scrolls the list; let go, it stops.
+  const drag = (type, y) => p.evaluate((type, y) => {
+    const target = type === 'dragover' ? document.elementFromPoint(300, Math.max(1, Math.min(innerHeight - 1, y))) : document.querySelector('figure[draggable=true]');
+    target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: 300, clientY: y, dataTransfer: new DataTransfer() }));
+  }, type, y);
+  const top0 = () => p.evaluate(() => Math.round(scrollY));
+  await drag('dragstart', 400); await wait(200);
+  await drag('dragover', 890); await wait(1200);
+  const down = await top0();
+  await drag('dragover', 450); await wait(200); const held = await top0(); await wait(500);
+  check(down > 300 && await top0() === held, `a page dragged to the bottom of the screen scrolls it, and one in the middle does not (${down})`);
+  await drag('dragover', 5); await wait(500);
+  check(await top0() < held - 100, 'and dragged to the top it scrolls back up');
+  await drag('dragend', 5); await wait(200); const ended = await top0(); await wait(400);
+  check(await top0() === ended, 'and it stops when the page is let go');
+  await p.evaluate(() => scrollTo(0, 0)); await wait(300);
 
   await press('Sort automatically');
   await wait(1200);
@@ -117,7 +133,8 @@ try {
 
   // Marked against the truth: a document is right when exactly its pages are one document of the suggestion.
   const docs = [...new Set(truth)];
-  const right = docs.filter(d => { const pages = truth.flatMap((t, i) => (t === d ? [i + 1] : [])); return drawn.some(item => item.pages.length === pages.length && pages.every(n => item.pages.includes(n))); });
+  // One page alone is a document already: it stays as it is, which the suggestion says in one line.
+  const right = docs.filter(d => { if (truth.filter(t => t === d).length === 1) return true; const pages = truth.flatMap((t, i) => (t === d ? [i + 1] : [])); return drawn.some(item => item.pages.length === pages.length && pages.every(n => item.pages.includes(n))); });
   const mixed = drawn.filter(item => new Set(item.pages.map(n => truth[n - 1])).size > 1);
   const misordered = drawn.filter(item => item.kind === 'new' && item.pages.some((n, i) => i > 0 && pageOf[n - 1] < pageOf[item.pages[i - 1] - 1]));
   console.log(`suggested:\n  ${drawn.map(i => `${i.kind.padEnd(9)} ${i.pages.map(n => `${n}=${truth[n - 1]}#${pageOf[n - 1]}`).join(' ')}`).join('\n  ')}`);
@@ -126,6 +143,45 @@ try {
     check(mixed.length === 0, 'no document of the suggestion mixes pages of two documents');
     check(right.length === docs.length, `every document is right in the suggestion (${right.length} of ${docs.length})`);
     check(misordered.length === 0, 'and the pages of each new document are in reading order');
+  }
+
+  // What it found stays on the page for someone who leaves and comes back, and is gone once it is cancelled.
+  const showing = () => p.evaluate(() => !!document.querySelector('section[aria-labelledby=suggestion]'));
+  if (open) {
+    const here = await p.evaluate(() => location.pathname);
+    await go('/upload'); await go(here); await wait(1500);
+    check(await showing(), 'the suggestion is still there after leaving the page');
+    await press('Cancel'); await wait(600); await go('/upload'); await go(here); await wait(1500);
+    check(!(await showing()), 'and not after it was cancelled');
+
+    if (REAL) {
+      // Asked for in the chat, over the page: the page behind follows it, the card stays what it was, and the report leads to the suggestion.
+      const chat = () => p.evaluate(() => document.querySelector('aside, [role=dialog]')?.innerText ?? '');
+      await p.evaluate(() => [...document.querySelectorAll('button')].find(b => /^(Ask|Ask the assistant|Ask your records)/.test((b.getAttribute('aria-label') ?? b.innerText).trim()))?.click());
+      await wait(1000);
+      const box = await p.$('textarea');
+      await box.type('The pages of this upload are mixed up. Please sort them out.'); await p.keyboard.press('Enter');
+      check(await waitFor('belong together', 90000), 'the assistant prepares the search as a card'); await wait(800);
+      await p.evaluate(() => [...document.querySelectorAll('section button')].find(b => b.innerText.trim() === 'Confirm')?.click());
+      check(await waitFor(/Comparing \d+ pages/, 8000), 'the page behind the chat says that it runs');
+      await shot('sort-4a-from-the-chat', false);
+      // The first search's report is in the conversation too: it is the second that is waited for.
+      let reports = 0;
+      for (let t = 0; t < 300000 && reports < 2; t += 1000) { await wait(1000); reports = (await text()).split('See them on the page').length - 1; }
+      check(reports === 2, 'the chat says that it found something, and where');
+      await wait(3000); // the page asks every two seconds
+      check(await showing(), 'and the page shows it');
+      await wait(1000);
+      check((await chat()).includes('Started.') || (await text()).includes('Started. The suggestions will be'), 'the card is still in the conversation, as confirmed');
+      await shot('sort-4b-found', false);
+      await go('/upload'); await press('See them on the page'); await wait(2500);
+      check(await showing(), 'See them on the page opens the suggestion');
+      await p.keyboard.press('Escape'); await wait(600);
+      await shot('sort-4c-opened-from-the-chat', false);
+    } else {
+      await press('Sort automatically');
+      await waitFor(/documents become|Nothing included|Nothing to change/, 120000); await wait(1000);
+    }
   }
 
   await press('As it is now'); await wait(600);
@@ -155,6 +211,13 @@ try {
     await shot('sort-8-applied');
     const count = (await text()).match(/(\d+) documents?\b/)?.[1];
     check(!REAL || Number(count) === docs.length, `the upload now has ${count} documents`);
+    // On a phone the pages of a document sit two to a row, all of one size.
+    const was = p.viewport();
+    await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(1500);
+    const rows = await p.evaluate(() => [...document.querySelectorAll('[id^=document-]')].map(d => [...d.querySelectorAll('figure')].map(f => { const r = f.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.width)]; })).filter(f => f.length > 1));
+    check(rows.length > 0 && rows.every(f => f.every(([top, width], i) => Math.abs(width - f[0][1]) <= 1 && (i % 2 === 0 || top === f[i - 1][0]))), `on a phone the pages sit two to a row, of one size (${rows.map(f => f[0][1]).join(', ')} wide)`);
+    await shot('sort-8-phone');
+    await p.setViewport(was); await wait(600);
     await press('Grouping is right');
     check(await waitFor(/Reading the documents|Grouping confirmed/, 30000), 'confirming starts reading');
     await shot('sort-9-reading', false);

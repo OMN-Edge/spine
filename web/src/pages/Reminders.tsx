@@ -3,12 +3,14 @@ import { Link } from 'react-router-dom';
 import { api, type Reminder } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { buttonClass, inputClass } from '../components/AuthCard';
+import { inputClass } from '../components/AuthCard';
+import { buttonClass } from '../components/buttons';
 import { DateInput } from '../components/DateInput';
 import { useListTitles, useTerms } from '../useListTitles';
 import { listTitle } from '../titles';
+import { cardClass, Loading } from '../components/ui';
 
-const box = 'bg-white border border-gray-200 rounded-lg p-4';
+const box = `${cardClass} p-4`;
 
 /** A reminder's words in the screen's language (`shown`), and the paper's own a tap away where they differ: a paper from abroad, a check-up at home. */
 export function ReminderWords({ text, shown, className }: { text: string; shown: string; className: string }) {
@@ -94,7 +96,7 @@ export default function Reminders() {
     try { await fn(); } catch (err) { setNotice(err instanceof Error ? err.message : t('Something went wrong. Try again.')); }
     await load();
   };
-  if (!rows) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (!rows) return <Loading />;
 
   const of = (status: Reminder['status']) => rows.filter(r => r.status === status);
   // What is confirmed is what the person read: the words in the screen's language, which they can still change.

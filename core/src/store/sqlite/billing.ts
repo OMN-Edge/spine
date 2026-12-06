@@ -1,30 +1,12 @@
 import type { Database } from './driver.js';
-import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocument, EfacturaDocumentPatch, InvoicePatch, InvoiceState, QueuedInvoice, WithdrawalRecord, MetricsRepository, OperatorSettingsRepository, SubscriptionRecord, WaitlistRepository } from '../types.js';
-
-const COLUMNS = 'user_id, provider, customer_id, subscription_id, billing_interval, plan, status, founding, current_period_end, cancel_scheduled, updated_at, started_at';
-
-const asSubscription = (r: Record<string, unknown>): SubscriptionRecord => ({
-  user_id: r.user_id as string,
-  provider: r.provider as SubscriptionRecord['provider'],
-  customer_id: (r.customer_id as string | null) ?? null,
-  subscription_id: (r.subscription_id as string | null) ?? null,
-  interval: (r.billing_interval as SubscriptionRecord['interval']) ?? null,
-  plan: r.plan === 'family' ? 'family' : r.plan === 'essential' ? 'essential' : 'premium',
-  status: r.status as string,
-  founding: r.founding === 1,
-  current_period_end: (r.current_period_end as string | null) ?? null,
-  cancel_scheduled: r.cancel_scheduled === 1,
-  updated_at: r.updated_at as string,
-  started_at: (r.started_at as string | null) ?? null,
-});
-
-const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor'];
-const WITHDRAWAL_COLUMNS = 'id, user_id, state, requested_at, decided_at, refunded_minor, note, subscription_id';
-const EFACTURA_FIELDS = ['xml', 'input', 'anaf_index', 'anaf_state', 'anaf_message', 'signed'];
-const EFACTURA_COLUMNS = 'draft_id, kind, series, number, issue_date, reverses, xml, input, anaf_index, anaf_state, anaf_message, signed, created_at, updated_at';
-const INVOICE_COLUMNS = 'ref, user_id, state, attempts, next_attempt_at, last_error, issuer_ref, series, number, resume, eu_minor, refund_minor, created_at, updated_at';
+import type { BillingRepository, CatalogLink, CatalogPrice, CatalogProduct, CatalogRepository, EfacturaDocumentPatch, InvoicePatch, InvoiceState, MetricsRepository, OperatorSettingsRepository, WaitlistRepository } from '../types.js';
+import { countOf } from './sql.js';
+import { EFACTURA_COLUMNS, EFACTURA_FIELDS, INVOICE_COLUMNS, INVOICE_FIELDS, SUBSCRIPTION_COLUMNS as COLUMNS, WITHDRAWAL_COLUMNS, asEfacturaDocument, asInvoice, asInvoiceIndex, asSubscription, asWithdrawal } from '../account-rows.js';
 
 type EfacturaTokensRow = NonNullable<Awaited<ReturnType<BillingRepository['efacturaTokens']>>>;
+
+const rows = <T>(list: unknown[], as: (r: Record<string, unknown>) => T): T[] => (list as Array<Record<string, unknown>>).map(as);
+const maybe = <T>(row: unknown, as: (r: Record<string, unknown>) => T): T | null => (row ? as(row as Record<string, unknown>) : null);
 
 /** The account's own row is read with its id; the provider's side finds one by the provider's ids (store/types.ts, exceptions). */
 export function billingRepository(db: Database): BillingRepository {
@@ -81,15 +63,16 @@ export function billingRepository(db: Database): BillingRepository {
   const newSeries = db.prepare('INSERT OR IGNORE INTO efactura_series (series, next_number) VALUES (?, 1)');
   const takeNumber = db.prepare('UPDATE efactura_series SET next_number = next_number + 1 WHERE series = ? RETURNING next_number - 1 AS n');
   const putDocument = db.prepare(`INSERT INTO efactura_documents (draft_id, kind, series, number, issue_date, reverses, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-  const newestDocuments = db.prepare(`SELECT ${EFACTURA_COLUMNS} FROM efactura_documents ORDER BY created_at DESC, number DESC LIMIT ? OFFSET ?`);
-  const countDocuments = db.prepare('SELECT COUNT(*) AS n FROM efactura_documents');
+  const documentIndex = db.prepare(`SELECT draft_id, kind, series, number, issue_date, anaf_state, anaf_message, json_extract(input, '$.buyer.name') AS buyer, json_extract(input, '$.reverses') AS reverses_number FROM efactura_documents`);
+  const queuedIndex = db.prepare(`SELECT q.ref, q.issuer_ref, q.series, q.number, q.created_at, json_extract(d.document, '$.issueDate') AS issue_date, json_extract(d.document, '$.buyer.name') AS buyer, json_extract(d.document, '$.reverses') AS reverses_number
+    FROM invoice_queue q LEFT JOIN invoice_documents d ON d.ref = q.ref WHERE q.number IS NOT NULL AND q.number <> '' AND (q.state IN ('done', 'issued') OR (q.state IN ('failed', 'check') AND q.resume = 'issued'))`);
   const reserve = db.transaction((draftId: string, kind: string, series: string, issueDate: string, at: string, reverses: string | null) => {
-    const existing = oneDocument.get(draftId) as EfacturaDocument | undefined;
-    if (existing) return existing;
+    const existing = oneDocument.get(draftId) as Record<string, unknown> | undefined;
+    if (existing) return asEfacturaDocument(existing);
     newSeries.run(series);
     const { n } = takeNumber.get(series) as { n: number };
     putDocument.run(draftId, kind, series, n, issueDate, reverses, at, at);
-    return oneDocument.get(draftId) as EfacturaDocument;
+    return asEfacturaDocument(oneDocument.get(draftId) as Record<string, unknown>);
   });
   const finish = db.transaction((state: string, now: string, maxAgeMs: number) => {
     const pending = takePending.get(state) as { created_at: string } | undefined;
@@ -104,29 +87,29 @@ export function billingRepository(db: Database): BillingRepository {
   return {
     async get(userId) { return row(get, userId); },
     async subscriptions(limit, offset = 0) { return (all.all(limit, offset) as Array<Record<string, unknown>>).map(asSubscription); },
-    async subscriptionCount() { return Number((subscriptionCount.get() as { n: number }).n); },
+    async subscriptionCount() { return countOf(subscriptionCount); },
     async findBySubscription(id) { return row(bySubscription, id); },
     async findByCustomer(id) { return row(byCustomer, id); },
     async put(s) {
       put.run(s.user_id, s.provider, s.customer_id, s.subscription_id, s.interval, s.plan, s.status, s.founding ? 1 : 0, s.current_period_end, s.cancel_scheduled ? 1 : 0, s.updated_at, s.started_at ?? s.updated_at);
     },
-    async foundingHeld() { return Math.max((founding.get() as { n: number }).n, Number((taken.get() as { n: number }).n)); },
+    async foundingHeld() { return Math.max(countOf(founding), countOf(taken)); },
     async recordEvent(id, at) { return event.run(id, at).changes === 1; },
     async pruneEvents(before) { return prune.run(before).changes; },
     async customerOf(userId) { return ((customer.get(userId) as { customer_id: string } | undefined)?.customer_id) ?? null; },
     async setCustomer(userId, customerId, at) { setCustomer.run(userId, customerId, at); },
     async requestWithdrawal(id, userId, at, subscriptionId = null) { return requestW.run(id, userId, at, subscriptionId).changes === 1; },
-    async withdrawals(state, limit, offset = 0) { return (state === null ? allW.all(limit, offset) : byStateW.all(state, limit, offset)) as WithdrawalRecord[]; },
-    async refundedWithdrawalsOf(userId) { return Number((refundedW.get(userId) as { n: number }).n); },
-    async withdrawalCount(state) { return Number(((state === null ? countW.get() : countByStateW.get(state)) as { n: number }).n); },
-    async withdrawal(id) { return (oneW.get(id) as WithdrawalRecord | undefined) ?? null; },
-    async openWithdrawalOf(userId) { return (openW.get(userId) as WithdrawalRecord | undefined) ?? null; },
+    async withdrawals(state, limit, offset = 0) { return ((state === null ? allW.all(limit, offset) : byStateW.all(state, limit, offset)) as Array<Record<string, unknown>>).map(asWithdrawal); },
+    async refundedWithdrawalsOf(userId) { return countOf(refundedW, userId); },
+    async withdrawalCount(state) { return state === null ? countOf(countW) : countOf(countByStateW, state); },
+    async withdrawal(id) { return maybe(oneW.get(id), asWithdrawal); },
+    async openWithdrawalOf(userId) { return maybe(openW.get(userId), asWithdrawal); },
     async decideWithdrawal(id, d, at) { decideW.run(d.state, at, d.refundedMinor, d.note, id); },
-    async invoicesOf(userId) { return ofUser.all(userId) as QueuedInvoice[]; },
-    async invoicesMadeOf(userId, limit, offset = 0) { return made.all(userId, limit, offset) as QueuedInvoice[]; },
-    async invoicesMadeCountOf(userId) { return Number((madeCount.get(userId) as { n: number }).n); },
+    async invoicesOf(userId) { return rows(ofUser.all(userId), asInvoice); },
+    async invoicesMadeOf(userId, limit, offset = 0) { return rows(made.all(userId, limit, offset), asInvoice); },
+    async invoicesMadeCountOf(userId) { return countOf(madeCount, userId); },
     async firstPaymentAt(userId) { return ((firstPay.get(userId) as { at: string | null }).at) ?? null; },
-    async invoicesStopped(limit, offset = 0) { return stopped.all(limit, offset) as QueuedInvoice[]; },
+    async invoicesStopped(limit, offset = 0) { return rows(stopped.all(limit, offset), asInvoice); },
     async invoiceCounts() {
       const counts: Record<string, number> = { pending: 0, issued: 0, done: 0, failed: 0, check: 0 };
       for (const r of countsByState.all() as Array<{ state: string; n: number }>) counts[r.state] = Number(r.n);
@@ -134,8 +117,8 @@ export function billingRepository(db: Database): BillingRepository {
     },
     async euSalesMinor(year) { return Number((euSales.get(`${year}-01-01`, `${year + 1}-01-01`) as { n: number | null }).n ?? 0); },
     async queueInvoice(ref, userId, at) { return queue.run(ref, userId, at, at, at).changes === 1; },
-    async invoicesDue(now, limit) { return due.all(now, limit) as QueuedInvoice[]; },
-    async invoice(ref) { return (oneInvoice.get(ref) as QueuedInvoice | undefined) ?? null; },
+    async invoicesDue(now, limit) { return rows(due.all(now, limit), asInvoice); },
+    async invoice(ref) { return maybe(oneInvoice.get(ref), asInvoice); },
     async keepInvoiceDocument(ref, document, at) { keepDocument.run(ref, document, at); },
     async invoiceDocument(ref) { return ((oneInvoiceDocument.get(ref) as { document: string } | undefined)?.document) ?? null; },
     async invoiceDocumentsMadeBetween(from, to) { return madeBetween.all(from, to) as Array<{ ref: string; document: string }>; },
@@ -145,21 +128,20 @@ export function billingRepository(db: Database): BillingRepository {
       db.prepare(`UPDATE invoice_queue SET ${known.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE ref = ?`).run(...known.map(([, v]) => v as string | number | null), at, ref);
     },
     async claimInvoice(ref, seen, until, at) { return claim.run(until, at, ref, seen).changes === 1; },
-    async partsReversed(ref) { const prefix = `storno:${ref}:`; return Number((parts.get(prefix, prefix) as { n: number }).n); },
+    async partsReversed(ref) { const prefix = `storno:${ref}:`; return countOf(parts, prefix, prefix); },
     async efacturaTokens() { return (tokens.get() as EfacturaTokensRow | undefined) ?? null; },
     async efacturaSaveTokens(t) { saveTokens.run(t.sealed, t.access_expires_at, t.refresh_expires_at, t.authorised_at, t.updated_at); },
     async efacturaBeginAuthorisation(state, at) { beginAuth.run(state, at); },
     async efacturaFinishAuthorisation(state, now, maxAgeMs) { return finish(state, now, maxAgeMs); },
     async efacturaReserve(draftId, kind, series, issueDate, at, reverses) { return reserve(draftId, kind, series, issueDate, at, reverses); },
-    async efacturaDocument(draftId) { return (oneDocument.get(draftId) as EfacturaDocument | undefined) ?? null; },
+    async efacturaDocument(draftId) { return maybe(oneDocument.get(draftId), asEfacturaDocument); },
     async efacturaUpdateDocument(draftId, patch: EfacturaDocumentPatch, at) {
       const known = Object.entries(patch).filter(([k]) => EFACTURA_FIELDS.includes(k));
       if (known.length === 0) return;
       db.prepare(`UPDATE efactura_documents SET ${known.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE draft_id = ?`).run(...known.map(([, v]) => v as string | null), at, draftId);
     },
-    async efacturaDocuments(limit, offset = 0) { return newestDocuments.all(limit, offset) as EfacturaDocument[]; },
+    async invoiceIndex() { return asInvoiceIndex(documentIndex.all() as Array<Record<string, unknown>>, queuedIndex.all() as Array<Record<string, unknown>>); },
     async efacturaDocumentsDatedBetween(from, to) { return datedBetween.all(from, to) as Awaited<ReturnType<BillingRepository['efacturaDocumentsDatedBetween']>>; },
-    async efacturaDocumentCount() { return Number((countDocuments.get() as { n: number }).n); },
   };
 }
 
@@ -178,7 +160,7 @@ export function waitlistRepository(db: Database): WaitlistRepository {
   const remove = db.prepare('DELETE FROM waitlist WHERE email = ?');
   const count = db.prepare('SELECT COUNT(*) AS n FROM waitlist');
   return {
-    async count() { return (count.get() as { n: number }).n; },
+    async count() { return countOf(count); },
     async add(email, at, source) { return add.run(email, at, source).changes === 1; },
     async list() { return list.all() as Array<{ email: string; created_at: string; source: string | null }>; },
     async remove(email) { return remove.run(email).changes === 1; },
@@ -201,8 +183,11 @@ export function catalogRepository(db: Database): CatalogRepository {
   const products = db.prepare('SELECT id, name, description, on_sale, updated_at FROM catalog_products ORDER BY id');
   const saveProduct = db.prepare('INSERT INTO catalog_products (id, name, description, on_sale, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description, on_sale = excluded.on_sale, updated_at = excluded.updated_at');
   const prices = db.prepare(`SELECT ${PRICE} FROM catalog_prices ORDER BY created_at, version, id`);
-  const addPrice = db.prepare(`INSERT INTO catalog_prices (id, product_id, period, currency, amount_minor, version, created_at)
-    SELECT @product || ':' || @period || ':' || @currency || ':' || (COALESCE(MAX(version), 0) + 1), @product, @period, @currency, @amount, COALESCE(MAX(version), 0) + 1, @at FROM catalog_prices WHERE product_id = @product AND period = @period AND currency = @currency
+  // Positional parameters only: the browser's SQLite binds a list, not an object of names.
+  const addPrice = db.prepare(`WITH v AS (SELECT ? AS product, ? AS period, ? AS currency, ? AS amount, ? AS at),
+    n AS (SELECT v.*, COALESCE((SELECT MAX(version) FROM catalog_prices c WHERE c.product_id = v.product AND c.period = v.period AND c.currency = v.currency), 0) + 1 AS version FROM v)
+    INSERT INTO catalog_prices (id, product_id, period, currency, amount_minor, version, created_at)
+    SELECT product || ':' || period || ':' || currency || ':' || version, product, period, currency, amount, version, at FROM n
     RETURNING ${PRICE}`);
   const links = db.prepare('SELECT price_id, provider, provider_product_id, provider_price_id, synced_at, archived_at FROM catalog_links WHERE provider = ? ORDER BY price_id');
   const saveLink = db.prepare('INSERT INTO catalog_links (price_id, provider, provider_product_id, provider_price_id, synced_at, archived_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (price_id, provider) DO UPDATE SET provider_product_id = excluded.provider_product_id, provider_price_id = excluded.provider_price_id, synced_at = excluded.synced_at');
@@ -211,7 +196,7 @@ export function catalogRepository(db: Database): CatalogRepository {
     async products() { return products.all() as CatalogProduct[]; },
     async saveProduct(p, at) { saveProduct.run(p.id, p.name, p.description, p.on_sale, at); },
     async prices() { return prices.all() as CatalogPrice[]; },
-    async addPrice(p, at) { return addPrice.get({ product: p.product_id, period: p.period, currency: p.currency, amount: p.amount_minor, at }) as CatalogPrice; },
+    async addPrice(p, at) { return addPrice.get(p.product_id, p.period, p.currency, p.amount_minor, at) as CatalogPrice; },
     async links(provider) { return links.all(provider) as CatalogLink[]; },
     async saveLink(l) { saveLink.run(l.price_id, l.provider, l.provider_product_id, l.provider_price_id, l.synced_at); },
     async archiveLink(priceId, provider, at) { archiveLink.run(at, priceId, provider); },

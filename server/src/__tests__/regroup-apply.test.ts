@@ -197,8 +197,41 @@ describe('analysing a mixed upload', () => {
     expect(plan.groups.every((g: { status: string }) => g.status === 'unchecked')).toBe(true);
   });
 
+  it('keeps what it found until it is dismissed or the pages are moved, or the grouping is said to be right', async () => {
+    const analysed = async () => {
+      const { upload, ids } = await mixedUpload();
+      resetChatLlm(llm([]));
+      await post(`/api/source-files/${upload}/regroup/analyze`);
+      const state = async () => (await app.inject({ method: 'GET', url: `/api/source-files/${upload}/regroup`, headers: { cookie } })).json() as { plan: object | null; current: boolean };
+      await vi.waitFor(async () => expect(await state()).toMatchObject({ plan: expect.any(Object), current: true }));
+      return { upload, ids, state };
+    };
+    const dismissed = await analysed();
+    expect((await app.inject({ method: 'DELETE', url: `/api/source-files/${dismissed.upload}/regroup`, headers: { cookie } })).statusCode).toBe(200);
+    expect(await dismissed.state()).toMatchObject({ plan: null, current: false });
+
+    const moved = await analysed();
+    const docs = (await getStore().documents.listFor(OWNER_ID, { sourceFileId: moved.upload, limit: 10, offset: 0, includeUnconfirmed: true })).sort((x, y) => x.page_start - y.page_start);
+    expect((await post(`/api/pages/${moved.ids.a1}/move`, { document_id: docs[1]!.id, before_page_id: null })).statusCode).toBe(200);
+    expect(await moved.state()).toMatchObject({ current: false });
+    // Asked in the chat, the assistant is told so and not what was found.
+    const model = new ScriptedModel([{ tools: [{ name: 'list_uploads', args: {} }] }, { tools: [{ name: 'get_regroup_plan', args: { upload: 'U1' } }] }, { say: 'out of date' }]);
+    resetChatLlm({ agentModel: () => model, answerQuestion: async () => null } as unknown as ChatLlm);
+    await app.inject({ method: 'POST', url: '/api/chat', headers: { cookie }, payload: { question: 'what did you find?', screen: { page: 'upload_pages', uploadId: moved.upload } } });
+    const told = model.seen.at(-1)!.filter(m => m.getType() === 'tool').map(m => String(m.content)).join('\n');
+    expect(told).toContain('were moved since its analysis');
+    expect(told).not.toContain('G1:');
+
+    const right = await analysed();
+    await getStore().sourceFiles.setGroupingConfirmed(OWNER_ID, right.upload, false);
+    expect((await post(`/api/source-files/${right.upload}/grouping/confirm`)).statusCode).toBeLessThan(300);
+    expect(await right.state()).toMatchObject({ plan: null });
+  });
+
   it('is the owner’s own upload only', async () => {
     const other = await createTestUser('analyser@spine.test');
+    const mine = await mixedUpload(other.id);
+    expect((await app.inject({ method: 'DELETE', url: `/api/source-files/${mine.upload}/regroup`, headers: { cookie } })).statusCode).toBe(404);
     const theirs = await mixedUpload(other.id);
     expect((await post(`/api/source-files/${theirs.upload}/regroup/analyze`)).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: `/api/source-files/${theirs.upload}/regroup`, headers: { cookie } })).statusCode).toBe(404);
@@ -218,7 +251,7 @@ describe('from the chat', () => {
     return app.inject({ method: 'POST', url: '/api/chat', headers: { cookie }, payload: { question, screen: { page: 'upload' } } });
   };
 
-  it('sorts out a mixed export: propose the analysis, read the plan when it is ready, propose the groups, confirm', async () => {
+  it('sorts out a mixed export: propose the analysis, read the plan when it is ready, and apply it on the page', async () => {
     const { upload, ids } = await mixedUpload();
 
     // 1. The person says the pages are mixed. The assistant proposes an analysis; nothing runs until they confirm.
@@ -233,30 +266,27 @@ describe('from the chat', () => {
     expect((await post(analyse.calls[0].path)).statusCode).toBe(202);
     await vi.waitFor(async () => expect((await getStore().regroupPlans.get(OWNER_ID, upload))).not.toBeNull());
 
-    // 2. The plan is ready (the app tells them); they ask what it found, and the assistant proposes the groups.
+    // 2. The plan is ready (the app tells them); they ask what it found, and the assistant says it. It prepares no groups: the suggestions are on the upload's page.
     const model = new ScriptedModel([
       { tools: [{ name: 'list_uploads', args: {} }] },
       { tools: [{ name: 'get_regroup_plan', args: { upload: 'U1' } }] },
-      { tools: [{ name: 'propose_regroup', args: { upload: 'U1', groups: ['G1', 'G2', 'G3', 'G9'] } }, { name: 'propose_regroup', args: { upload: 'U1', groups: ['G1', 'G2', 'G3'] } }] },
       { say: 'Three documents found.' },
     ]);
     const second = await ask(model, 'what did you find?');
     const seen = model.seen.at(-1)!.filter(m => m.getType() === 'tool').map(m => String(m.content)).join('\n');
     expect(seen).toMatch(/G1: pages 1, 4, 7 — validated/);
     expect(seen).toMatch(/G2: pages 2, 6 — validated/);
-    expect(seen).toMatch(/No group G9/);
     expect(seen).not.toMatch(/Laborator|Spital|Reteta/);
-    const proposal = second.json().proposals[0] as { kind: string; upload: { id: string }; groups: Array<{ label: string; page_ids: string[]; status: string }> };
-    expect(second.json().proposals).toHaveLength(1);
-    expect(proposal.kind).toBe('regroup');
-    expect(proposal.groups.map(g => g.page_ids.map(id => keyOf(ids)[id]).join(','))).toEqual(['a1,a2,a3', 'd1,d2', 'r1,r2']);
-    expect(proposal.groups.every(g => g.status === 'validated')).toBe(true);
+    expect(second.json().proposals).toBeUndefined();
+    const { plan, current } = (await app.inject({ method: 'GET', url: `/api/source-files/${upload}/regroup`, headers: { cookie } })).json() as { plan: { groups: Array<{ page_ids: string[] }> }; current: boolean };
+    expect(current).toBe(true);
+    expect(plan.groups.map(g => g.page_ids.map(id => keyOf(ids)[id]).join(','))).toEqual(['a1,a2,a3', 'd1,d2', 'r1,r2']);
     // Still nothing changed.
     expect((await getStore().pages.listForSourceFile(OWNER_ID, upload)).map(p => p.page_number).sort()).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect((await getStore().documents.listFor(OWNER_ID, { sourceFileId: upload, limit: 10, offset: 0, includeUnconfirmed: true }))).toHaveLength(2);
 
-    // 3. Confirm, as the card does: the groups it kept, to the ordinary route.
-    const applied = await post(`/api/source-files/${proposal.upload.id}/regroup`, { groups: proposal.groups.map(g => g.page_ids) });
+    // 3. Apply, as the page does.
+    const applied = await post(`/api/source-files/${upload}/regroup`, { groups: plan.groups.map(g => g.page_ids) });
     expect(applied.statusCode).toBe(200);
     expect((await getStore().documents.listFor(OWNER_ID, { sourceFileId: upload, limit: 10, offset: 0, includeUnconfirmed: true }))).toHaveLength(3);
   });

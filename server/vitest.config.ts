@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,21 +7,23 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.resolve(here, '../core/src');
-const anaf = path.resolve(here, '../packages/anaf/src');
-const billing = path.resolve(here, '../packages/billing/src');
+const billingService = path.resolve(here, '../billing/service/src');
+const billingClient = path.resolve(here, '../billing/client/src');
 
 export default defineConfig({
   // The tests run against the core's source, so a change there needs no build; the built server reaches the same files as `spine-core`.
   resolve: {
     alias: [
-      { find: /^spine-anaf\/(.*)\.js$/, replacement: `${anaf}/$1.ts` },
-      { find: /^spine-billing\/(.*)\.js$/, replacement: `${billing}/$1.ts` },
+      { find: /^billing-service\/(.*)\.js$/, replacement: `${billingService}/$1.ts` },
+      { find: /^billing-client\/(.*)\.js$/, replacement: `${billingClient}/$1.ts` },
       { find: /^spine-core\/(.*)\.js$/, replacement: `${core}/$1.ts` },
       { find: /^spine-core\/(.*)$/, replacement: `${core}/$1` },
     ],
   },
   test: {
     globals: true,
+    // GitHub's machines are slower than a laptop: five seconds, the default, ran out once on a test that takes one.
+    testTimeout: 15_000,
     // A test that asserts nothing passes whatever the code does; this makes it fail instead.
     expect: { requireAssertions: true },
     environment: 'node',
@@ -38,6 +41,9 @@ export default defineConfig({
       // Files the tests write go in a directory of their own, never in the repository's.
       DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'spine-test-data-')),
       ANTHROPIC_API_KEY: '',
+      // The server's secret, made for this run and in no file: every signed link and sealed key is made from it, and a process without one refuses
+      // to make any (config.ts `serverKey`), as the server does. `buildTestApp` uses the same one.
+      SESSION_SECRET: `session-${randomBytes(24).toString('hex')}`,
     },
     coverage: {
       provider: 'v8',

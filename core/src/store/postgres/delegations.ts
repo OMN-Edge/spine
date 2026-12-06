@@ -1,17 +1,7 @@
 import type { DelegationInvite, DelegationRecord, DelegationRepository } from '../types.js';
 import { changed, many, one, type Begin, type Query } from './query.js';
 import { owner } from '../owner.js';
-
-const COLUMNS = 'id, owner_user_id, profile_id, delegate_user_id, role, wrapped_key, state, created_at, updated_at, delegate_hello, owner_blob, delegate_pin, owner_pin, note';
-const asGrant = (r: Record<string, unknown>): DelegationRecord => ({
-  id: r.id as string, owner_user_id: r.owner_user_id as string, profile_id: r.profile_id as string, delegate_user_id: r.delegate_user_id as string,
-  role: r.role as DelegationRecord['role'], wrapped_key: (r.wrapped_key as string | null) ?? null, state: r.state as DelegationRecord['state'],
-  created_at: r.created_at as string, updated_at: r.updated_at as string,
-  delegate_hello: (r.delegate_hello as string | null) ?? null, owner_blob: (r.owner_blob as string | null) ?? null,
-  delegate_pin: (r.delegate_pin as string | null) ?? null, owner_pin: (r.owner_pin as string | null) ?? null,
-  note: (r.note as string | null) ?? null,
-});
-const prefixed = (alias: string) => COLUMNS.split(', ').map(c => `${alias}.${c}`).join(', ');
+import { GRANT_COLUMNS as COLUMNS, asGrant, grantColumnsOf as prefixed } from '../account-rows.js';
 
 export function delegationRepository(q: Query, begin: Begin): DelegationRepository {
   return {
@@ -36,7 +26,7 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
         const others = (await many<{ id: string }>(run, "SELECT id FROM delegations WHERE owner_user_id = $1 AND profile_id = $2 AND id <> $3 AND state IN ('active', 'paused')", [from, profileId, grantId])).map(r => r.id).sort();
         const given = update.grants.map(x => x.id).sort();
         if (others.length !== given.length || others.some((x, i) => x !== given[i])) return null;
-        // The sealed files are copied across inside the step: if that fails, the step is undone.
+        // The caller's check of what moves (it has copied the sealed files across before the step): if that fails, the step is undone.
         await before({ fromUserId: from, profileId, objectIds: live });
         const bump = async (user: string) => Number((await one<{ seq: number }>(run, 'UPDATE vault_keys SET seq = seq + 1 WHERE user_id = $1 RETURNING seq', [user]))!.seq);
         const copy = (seq: number, size: number | null, wrapped: string, objectId: string) => run(

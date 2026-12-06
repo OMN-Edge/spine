@@ -1,15 +1,16 @@
 import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
-import { MAX_REMINDERS, syncReminders, validDay } from '../reminders/index.js';
+import { MAX_REMINDERS, syncReminders, isReminderDay } from '../reminders/index.js';
 import type { ReminderRow } from '../store/types.js';
+import { oneOf } from '../one-of.js';
 
 /**
  * Follow-up reminders (FR-REM, SECURITY.md **M-53**): the ones proposed from what documents say, to confirm, change, dismiss, mark done or delete. The
  * owner's, answered from the owner's own device. A reminder exists for the server only once it is confirmed, and then as a date and nothing else
  * (`syncReminders`, after every change here).
  */
-const STATES = ['proposed', 'confirmed', 'dismissed', 'done', 'passed'] as const;
+const isState = oneOf(['proposed', 'confirmed', 'dismissed', 'done', 'passed'] as const);
 
 export async function reminderRoutes(app: HttpApp) {
   app.addHook('preHandler', requireAuth);
@@ -35,9 +36,9 @@ export async function reminderRoutes(app: HttpApp) {
     const row = await store.reminders.get(req.userId, req.params.id);
     if (!row) return reply.status(404).send({ error: 'not found' });
     const { status, text, due_on: dueOn } = req.body ?? {};
-    if (status !== undefined && !(STATES as readonly unknown[]).includes(status)) return reply.status(400).send({ error: 'status must be proposed, confirmed, dismissed, done or passed' });
+    if (status !== undefined && !isState(status)) return reply.status(400).send({ error: 'status must be proposed, confirmed, dismissed, done or passed' });
     if (text !== undefined && (typeof text !== 'string' || text.trim().length === 0 || text.length > 300)) return reply.status(400).send({ error: 'the words must be between 1 and 300 characters' });
-    if (dueOn !== undefined && !validDay(dueOn)) return reply.status(400).send({ error: 'due_on must be a date, YYYY-MM-DD' });
+    if (dueOn !== undefined && !isReminderDay(dueOn)) return reply.status(400).send({ error: 'due_on must be a date, YYYY-MM-DD' });
     const next = (status as ReminderRow['status'] | undefined) ?? row.status;
     if (next === 'confirmed' && row.status !== 'confirmed' && (await store.reminders.list(req.userId)).filter(r => r.status === 'confirmed').length >= MAX_REMINDERS) {
       return reply.status(409).send({ error: `an account keeps at most ${MAX_REMINDERS} reminders`, code: 'too_many' });

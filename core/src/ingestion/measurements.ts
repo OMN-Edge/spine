@@ -1,4 +1,5 @@
 import type { ExtractionResult, MeasurementFlag } from '../types.js';
+import { isCalendarDay, isCalendarMonth } from '../dates.js';
 
 /**
  * What a model reads off a lab sheet is text: "13,5", "<0.5", "H", "12 - 16". These turn it into
@@ -63,13 +64,11 @@ export function canonicalName(canonical: string | null | undefined, name: string
   return pick.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-export const validDay = (text: string | null | undefined): string | null =>
-  text && ISO_DAY.test(text) && !Number.isNaN(Date.parse(text)) ? text : null;
+/** A day that exists, as YYYY-MM-DD, or null. */
+export const validDay = (text: string | null | undefined): string | null => (isCalendarDay(text) ? text : null);
 
 /** A month alone ("03.2026" on a report): `YYYY-MM`. Charted at the start of that month. */
-const ISO_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-export const validMonth = (text: string | null | undefined): string | null => (text && ISO_MONTH.test(text) ? text : null);
+export const validMonth = (text: string | null | undefined): string | null => (isCalendarMonth(text) ? text : null);
 
 /** The date a value was taken, as precisely as it was printed: a day, else a month, else nothing. */
 export const validWhen = (text: string | null | undefined): string | null => validDay(text) ?? validMonth(text);

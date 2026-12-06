@@ -51,6 +51,16 @@ export function createFilesystemObjects(root: () => string): ObjectStore {
       return { body: fs.createReadStream(file), size };
     },
 
+    async size(key) {
+      try {
+        const stat = fs.statSync(inside(checkKey(key)));
+        return stat.isFile() ? stat.size : null;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw err;
+      }
+    },
+
     async remove(key) {
       fs.rmSync(inside(checkKey(key)), { force: true });
     },

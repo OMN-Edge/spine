@@ -19,6 +19,7 @@ import { accountRoutes } from './routes/accounts.js';
 import { waitlistRoutes } from './routes/waitlist.js';
 import { delegationRoutes } from './routes/delegation.js';
 import { billingRoutes } from './routes/billing.js';
+import { fillPlanCopies } from './billing/fill.js';
 import { familyRoutes } from './routes/family.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { ownAccountRoutes } from './routes/own-account.js';
@@ -46,8 +47,9 @@ import { loadConfig, loadRegistrationMode, sessionLimits, vaultLimits, type Conf
 import { useLogger } from 'spine-core/logger.js';
 import { useAccountsStore } from './store.js';
 import { useSessionAuth } from './identity/index.js';
-import { asHttp } from './http-host.js';
+import { answerErrors, asHttp, rateLimitAnswer } from './http-host.js';
 import { contactWarning } from './legal.js';
+import { reasonOf } from './failure.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -79,12 +81,14 @@ if (keepsFilesHere()) {
   console.log('keeps no file on this machine: the accounts are in Postgres and the sealed bytes in a bucket');
 }
 // A bad SPINE_OBJECTS stops the process here and not at the first upload.
-try { objects(); } catch (err) { console.error(err instanceof Error ? err.message : String(err)); process.exit(1); }
+try { objects(); } catch (err) { console.error(reasonOf(err)); process.exit(1); }
 // With open registration anyone can make accounts: say at start if the disk could not hold a handful of them at the quota (SECURITY.md S-56).
 const roomWarning = loadRegistrationMode() === 'open' ? quotaWarning(disk.free(), vaultLimits().accountBytes) : null;
 if (roomWarning) console.warn(`warning: ${roomWarning}`);
 
 const app = Fastify({
+  // A credit note of part of a payment has an id of two of Stripe's, over the hundred letters a part of an address may have by default.
+  routerOptions: { maxParamLength: 300 },
   logger: { serializers: { req: loggedRequest } },
   trustProxy: trustProxySetting(), // nginx sits in front, on this host, the proxy named in SPINE_TRUSTED_PROXIES, or the platform's hops (SPINE_TRUSTED_HOPS) (S-31)
 });
@@ -117,6 +121,8 @@ if (serverHeadersOn()) serverHeaders(app);
 else if (process.env.SPINE_TRUSTED_HOPS) app.log.warn('SPINE_TRUSTED_HOPS is set (the platform is the proxy) and SPINE_SERVER_HEADERS is not on: nothing sets the security headers');
 // A copy of the site at another address (a service's own run.app name, a www. name) is not indexed beside it (seo.ts).
 copyOfTheSite(app);
+// What a request that threw answers, the same for every route (http-host.ts): set before any is registered.
+answerErrors(app);
 // A request that changes something must come from the app's own origin (SECURITY.md S-50).
 app.addHook('onRequest', sameOriginOnly);
 await app.register(fastifyCookie);
@@ -134,6 +140,7 @@ await app.register(fastifySession, {
 
 await app.register(fastifyRateLimit, {
   global: false, // only apply where we explicitly enable it
+  errorResponseBuilder: rateLimitAnswer,
   // With more than one instance the count is in the database, so it is one count (limits.ts); otherwise the plugin's own, in the process.
   ...(limitsWhere() === 'store' ? { store: SharedRateLimitStore as never } : {}),
 });
@@ -204,23 +211,31 @@ try {
   accounts = await getAccountsStore().users.list();
 } catch (err) {
   // e.g. a database from before multi-user: the message says what to do.
-  console.error(`Refusing to start — ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Refusing to start — ${reasonOf(err)}`);
   process.exit(1);
 }
 if (accounts.length === 0) {
   app.log.warn('no user accounts exist — create one with: npm run cli -- create-user <email>');
 }
+// Spine's copy of the plans, filled once from billing for the accounts that have none (a database from before the copy): before the server listens, so no account is taken for
+// one without a plan while it fills. A copy that exists is left as it is; a failure is said and the server starts all the same (the next start tries again).
+await fillPlanCopies().then(
+  filled => { if (filled > 0) app.log.info({ filled }, 'filled the copy of the plans from billing'); },
+  err => app.log.error({ err: reasonOf(err) }, 'the copy of the plans could not be filled from billing'),
+);
 const noContact = contactWarning();
 if (noContact) app.log.warn(noContact);
 
-// Work done on a clock (jobs.ts): at start and hourly, unless something outside runs it (`SPINE_JOBS=external`, a Cloud Run job).
+await app.listen({ port: config.port, host: config.host });
+
+// Work done on a clock (jobs.ts): at start and hourly, unless something outside runs it (`SPINE_JOBS=external`, a Cloud Run job). The first pass
+// starts once the server listens and is not waited for: it calls the price pages, the payment provider, ANAF and the GeoIP source, which can take
+// minutes, and a platform that waits for the port would take that for a server that failed to start. Each job logs its own failure.
 if (!jobsAreExternal()) {
   const hourly = () => runJobs((message, detail) => app.log.error(detail, message));
-  await hourly();
+  void hourly();
   setInterval(() => void hourly(), 60 * 60 * 1000).unref();
 }
-
-await app.listen({ port: config.port, host: config.host });
 
 // A platform that replaces instances without downtime says SIGTERM and waits a few seconds: stop taking new requests, finish those in flight, then end.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

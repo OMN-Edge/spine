@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isField } from './ChatPanel';
+import { isField } from './chat-frame';
 
 /** On a phone the assistant's button steps aside while a field of the page is written in (T-57): which focus counts. */
 const el = (tagName: string, type?: string, inPanel = false) => ({ tagName, type, closest: (s: string) => (s === 'aside' && inPanel ? {} : null) });

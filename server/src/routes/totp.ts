@@ -3,7 +3,6 @@ import { mailAfter, securityChangeMail } from '../identity/index.js';
 import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
-import { type SessionData } from '../identity/index.js';
 import { windowLimiter } from '../rate-limit.js';
 import { checkSecondFactor, newRecoveryCodes, passwordIsRight as passwordOk } from '../identity/index.js';
 import {
@@ -14,6 +13,7 @@ import {
   matchTotp,
   otpauthUri,
 } from '../identity/index.js';
+import { totpIssuer } from '../config.js';
 
 /**
  * Managing the second factor (SECURITY.md M-12). Every route needs a session, and the
@@ -35,7 +35,7 @@ export async function totpRoutes(app: FastifyInstance, opts: TotpRouteOptions = 
     windowLimiter({ max: opts.attempts ?? 10, windowMs: 10 * 60 * 1000 }, req => req.userId || null, 'too many requests, try again later', 'authenticator attempts'),
   ];
 
-  const issuer = () => process.env.SPINE_DOMAIN || 'Archive';
+  const issuer = () => totpIssuer();
 
   app.get('/api/auth/totp', { preHandler: [requireAuth] }, async (req, reply) => {
     const store = getAccountsStore();
@@ -85,10 +85,10 @@ export async function totpRoutes(app: FastifyInstance, opts: TotpRouteOptions = 
     if (authVersion === null) return reply.status(409).send({ error: 'two-factor is already on' });
 
     // Ends the user's other sessions, which were issued without the factor (P13).
-    (req.session as SessionData).authVersion = authVersion;
-    await endOtherSessions(req.userId, req.session as SessionData);
+    req.session.authVersion = authVersion;
+    await endOtherSessions(req.userId, req.session);
     const account = await store.users.findById(req.userId);
-    if (account) mailAfter(req, req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
+    if (account) mailAfter(req.userId, securityChangeMail(account, 'twoFactorOn', new Date().toISOString()), 'two-factor change');
     req.log.info({ userId: req.userId }, 'two-factor enabled');
     return reply.send({ ok: true, recovery_codes: codes });
   });
@@ -101,9 +101,9 @@ export async function totpRoutes(app: FastifyInstance, opts: TotpRouteOptions = 
       if (!user) return;
 
       const authVersion = await getAccountsStore().users.disableTotp(user.id);
-      (req.session as SessionData).authVersion = authVersion;
-      await endOtherSessions(user.id, req.session as SessionData);
-      mailAfter(req, user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
+      req.session.authVersion = authVersion;
+      await endOtherSessions(user.id, req.session);
+      mailAfter(user.id, securityChangeMail(user, 'twoFactorOff', new Date().toISOString()), 'two-factor change');
       req.log.info({ userId: user.id }, 'two-factor disabled');
       return reply.send({ ok: true });
     },

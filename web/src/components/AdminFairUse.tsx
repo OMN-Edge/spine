@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type FairUseSection } from '../api';
 import { formatNumber, readNumber } from '../format';
 import { screensIn, useI18n } from '../i18n';
+import { action } from './buttons';
 
 /**
  * The hidden fair-use ceilings (docs/billing.md): what no use of an archive reaches and an abuse of an account does. Drawn only for an administrator (the
@@ -66,7 +67,7 @@ export default function AdminFairUse() {
                           <input id={`fair-${r.path}`} type="text" inputMode="decimal" value={shown} placeholder={none ? t('No extra limit') : undefined} onChange={e => setDrafts(d => ({ ...d, [r.path]: e.target.value }))} className={`${none ? 'w-36' : 'w-32'} bg-surface px-3 py-1.5 text-right outline-none placeholder:text-gray-500`} />
                           <span className="w-10 pr-3 text-right text-sm text-gray-600">{SUFFIX[r.unit]}</span>
                         </span>
-                        <button type="submit" disabled={!changed} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Save')}</button>
+                        <button type="submit" disabled={!changed} className={action()}>{t('Save')}</button>
                         {r.source === 'admin' && <button type="button" onClick={() => void save(r.path, null)} className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">{t('Reset')}</button>}
                       </form>
                     </li>

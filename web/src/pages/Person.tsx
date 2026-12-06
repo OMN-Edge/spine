@@ -5,7 +5,8 @@ import { device, UnsavedChangesError } from '../core/client';
 import { takeCardOver } from '../card-takeover';
 import { changeProfile, keeperOf, LastPersonError, openPerson, personLabel, removePerson, SelfPersonError, useProfiles } from '../profiles';
 import { askForPassword } from '../reauth';
-import { buttonClass, inputClass, Notice } from '../components/AuthCard';
+import { inputClass, Notice } from '../components/AuthCard';
+import { action, buttonClass } from '../components/buttons';
 import { DateInput } from '../components/DateInput';
 import ProfileAccess from '../components/ProfileAccess';
 import { YouMark } from '../components/YouMark';
@@ -13,6 +14,8 @@ import { vaultState } from '../crypto/vault-state';
 import { recentlyTookOver, rememberTookOver } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
+import { OWN_DEFAULT_NAME, realName } from '../own-name';
+import { Loading } from '../components/ui';
 
 /**
  * One person's page, opened from the list of people (`/people/:id`): opening their records, who else can open them and letting someone in,
@@ -33,7 +36,7 @@ export default function Person() {
   const [taking, setTaking] = useState(false);
   const [tookOver] = useState(recentlyTookOver());
 
-  if (!people) return <p className="text-gray-500">{t('Loading…')}</p>;
+  if (!people) return <Loading className="text-gray-500" />;
   const p = people.profiles.find(x => x.id === id);
   // Gone from this account (taken over, access ended, deleted elsewhere): the list, where the strip at the top says why.
   if (!p) return <Navigate to="/profiles" replace />;
@@ -141,7 +144,7 @@ export default function Person() {
           <p className="mt-1">{t('Taking them over moves them into your own account, under a new key of your own. {owner} keeps that key but is paused, and reads nothing, until you let them back in, and anyone else who looked after you has to be invited again. This cannot be undone.', { owner: keeperOf(p.shared) })}</p>
           {taking
             ? <span className="mt-3 flex flex-wrap items-center gap-4">
-                <button disabled={busy} className="rounded bg-brand-600 px-3 py-1.5 text-white" onClick={() => void takeOver()}>{t('Yes, they are mine now')}</button>
+                <button disabled={busy} className={action({ size: 'sm' })} onClick={() => void takeOver()}>{t('Yes, they are mine now')}</button>
                 <button disabled={busy} className="hover:underline" onClick={() => setTaking(false)}>{t('Not now')}</button>
               </span>
             : <button className={`mt-3 ${outlined}`} onClick={() => setTaking(true)}>{t('Take over my records')}</button>}
@@ -162,12 +165,12 @@ export default function Person() {
               <h2 className="font-medium text-gray-800">{t('Name and birth date')}</h2>
               <p className="mt-1 text-gray-600">{label}{p.born ? ` · ${p.born}` : ''}</p>
             </div>
-            {!editing && <button type="button" className="text-brand-600 hover:underline" onClick={() => setEditing({ name: p.name === 'Me' ? '' : p.name, born: p.born ?? '' })}>{t('Change')}</button>}
+            {!editing && <button type="button" className="text-brand-600 hover:underline" onClick={() => setEditing({ name: realName(p.name), born: p.born ?? '' })}>{t('Change')}</button>}
           </div>
           {editing && (
             <form onSubmit={e => void saveEdit(e)} className="mt-3 space-y-2">
               <label className="block text-sm text-gray-700">{t('Name')}
-                <input className={inputClass} value={editing.name} maxLength={60} placeholder={p.name === 'Me' ? t('Your name') : undefined} onChange={e => setEditing({ ...editing, name: e.target.value })} />
+                <input className={inputClass} value={editing.name} maxLength={60} placeholder={p.name === OWN_DEFAULT_NAME ? t('Your name') : undefined} onChange={e => setEditing({ ...editing, name: e.target.value })} />
               </label>
               <label className="block text-sm text-gray-700">{p.kind === 'child' ? t('Born (year-month-day)') : t('Born (year-month-day), optional')}
                 <DateInput className={inputClass} value={editing.born} onChange={born => setEditing({ ...editing, born })} placeholder={p.kind === 'child' ? t('Born (year-month-day)') : t('Born (year-month-day), optional')} min="1900-01-01" max={new Date().toISOString().slice(0, 10)} />
@@ -204,7 +207,7 @@ export default function Person() {
               <label className="mt-2 block">{t('Type {name} to confirm', { name: label })}
                 <input className={inputClass} value={removing} autoComplete="off" onChange={e => setRemoving(e.target.value)} />
               </label>
-              <button type="button" disabled={busy || removing.trim().toLowerCase() !== label.toLowerCase()} onClick={() => void erase()} className="mt-2 rounded bg-red-600 px-4 py-1.5 text-white hover:bg-red-700 disabled:opacity-50">{busy ? t('Deleting…') : t('Delete for good')}</button>
+              <button type="button" disabled={busy || removing.trim().toLowerCase() !== label.toLowerCase()} onClick={() => void erase()} className={`${action({ kind: 'danger' })} mt-2`}>{busy ? t('Deleting…') : t('Delete for good')}</button>
               <button type="button" disabled={busy} className="ml-3 text-gray-700 hover:underline" onClick={() => setRemoving(null)}>{t('Cancel')}</button>
             </div>
           ) : p.self

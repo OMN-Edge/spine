@@ -6,12 +6,15 @@ import { useFormat } from '../../format';
 import { keyCode, keyText, makeSupportKey, openContext, openForAnswerer, openMessage, requestKeyForSupport, sealMessage, type SupportKeyPair } from '../../crypto/support';
 import { helpNames } from 'spine-core/help';
 import Markdown from '../Markdown';
+import { askBox, askText, SendButton, sendsOn, Thinking, UserBubble } from '../chat-frame';
 import { appFetch, reader, readingShare } from '../../core/client';
 import { sharePassCheck } from '../../core/share/keys';
 import VertebraMark from '../VertebraMark';
 import { AccountFacts, useAccountLines } from './AccountPage';
-import { offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
+import { action, buttonClass } from '../buttons';
+import { DeskCard, offeredKey, openDeskKeys, PasswordPrompt, takeKey, useUnlockedKeys } from './keys';
 import type { UnlockedKeys } from '../../crypto/keys';
+import { Loading } from '../ui';
 
 /**
  * Support › Requests, the desk (DESIGN-10 section 2): who waits, the whole conversation with one person from its first day with the reply written at its
@@ -49,8 +52,8 @@ export default function Desk({ jobs, email }: { jobs: StaffJobs; email: string |
   useEffect(() => { void loadKey(); }, [loadKey]);
 
   if (failed) return <p className="text-sm text-red-700">{t('Could not load the requests.')}</p>;
-  if (!view) return <p className="text-sm text-gray-500">{t('Loading…')}</p>;
-  if (!unlocked) return <PasswordPrompt unlock={unlock} text={t('Requests are sealed. Enter your password to read them.')} />;
+  if (!view) return <Loading />;
+  if (!unlocked) return <DeskCard title={t('Open the requests')}><PasswordPrompt unlock={unlock} text={t('What people write to support is encrypted. Type your password to read it on this device.')} /></DeskCard>;
   if (!view.current) return <NoKeyYet canMake={view.can_make} unlocked={unlocked} onMade={() => void loadKey()} />;
   if (!pairs) return <p className="text-sm text-gray-500">{t('Opening…')}</p>;
   if (!pairs.has(view.current)) return offered ? <TakeKey pair={offered} unlocked={unlocked} onTaken={() => void loadKey()} /> : <WaitingForKey unlocked={unlocked} />;
@@ -69,16 +72,15 @@ function NoKeyYet({ canMake, unlocked, onMade }: { canMake: boolean; unlocked: U
     } catch (err) { setError(err instanceof Error ? err.message : t('Could not make the key')); }
   };
   return (
-    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
-      <h1 className="text-lg font-semibold text-gray-900">{t('Requests')}</h1>
+    <DeskCard title={t('Requests')}>
       {canMake ? (
         <>
-          <p className="mt-2 text-gray-800">{t('Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.')}</p>
+          <p>{t('Before anyone can write to support, the desk needs its key. Your browser makes it and keeps it locked with your account’s key, as it keeps your records’ keys. There is nothing to write down: your recovery kit covers it.')}</p>
           {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
-          <button type="button" onClick={() => void make()} className="mt-4 rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700">{t('Make the support key')}</button>
+          <button type="button" onClick={() => void make()} className={`${buttonClass} mt-5`}>{t('Make the support key')}</button>
         </>
-      ) : <p className="mt-2 text-gray-800">{t('The support key is not made yet. The administrator makes it the first time they open Requests.')}</p>}
-    </div>
+      ) : <p>{t('The support key is not made yet. The administrator makes it the first time they open Requests.')}</p>}
+    </DeskCard>
   );
 }
 
@@ -99,13 +101,12 @@ function TakeKey({ pair, unlocked, onTaken }: { pair: SupportKeyPair; unlocked: 
     try { await takeKey(unlocked, pair); onTaken(); } catch { setError(t('Could not do it. Try again.')); }
   };
   return (
-    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
-      <h1 className="text-lg font-semibold text-gray-900">{t('Requests')}</h1>
-      <p className="mt-2 text-gray-800">{t('You were given the support key. Ask the administrator for its code, which their Requests page shows, and take the key only if it is this one:')}</p>
+    <DeskCard title={t('Requests')}>
+      <p>{t('You were given the support key. Ask the administrator for its code, which their Requests page shows, and take the key only if it is this one:')}</p>
       <p className="mt-3 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
-      <button type="button" disabled={!code} onClick={() => void take()} className="mt-4 rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('The codes match')}</button>
-    </div>
+      <button type="button" disabled={!code} onClick={() => void take()} className={`${buttonClass} mt-5`}>{t('The codes match')}</button>
+    </DeskCard>
   );
 }
 
@@ -113,12 +114,11 @@ function WaitingForKey({ unlocked }: { unlocked: UnlockedKeys }) {
   const { t } = useI18n();
   const code = useKeyCode(unlocked.publicKey, 'person');
   return (
-    <div className="max-w-xl rounded-lg border border-gray-200 bg-white p-5 text-sm">
-      <h1 className="text-lg font-semibold text-gray-900">{t('Waiting for the support key')}</h1>
-      <p className="mt-2 text-gray-800">{t('The administrator gives it to you from People. Their screen shows a code; read this one to them, and they give the key only if the two are the same.')}</p>
+    <DeskCard title={t('Waiting for the support key')}>
+      <p>{t('The administrator gives it to you from People. Their screen shows a code; read this one to them, and they give the key only if the two are the same.')}</p>
       <p className="mt-3 font-mono text-lg tracking-wider text-gray-900">{code ?? '…'}</p>
       <p className="mt-3 text-gray-600">{t('Then open this page again.')}</p>
-    </div>
+    </DeskCard>
   );
 }
 
@@ -385,7 +385,7 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
           <button type="button" onClick={() => navigate('/admin/support/requests')} className="text-sm text-gray-600 lg:hidden">‹ {t('Requests')}</button>
           <h1 className="text-lg font-semibold text-gray-900">{person?.name ?? person?.email ?? ''}</h1>
           {current && <span className="text-sm text-gray-600">{current.row.state === 'waiting' ? t('Waits since {when}.', { when: format.relative(current.row.last_at) }) : t('Answered. Waits for them.')}</span>}
-          <button type="button" onClick={() => setAssistantOpen(true)} className="ml-auto rounded border border-gray-300 px-3 py-1 text-sm text-gray-800 hover:bg-gray-100 lg:hidden">{t('Your assistant')}</button>
+          <button type="button" onClick={() => setAssistantOpen(true)} className={`${action({ kind: 'outlined', size: 'sm' })} ml-auto lg:hidden`}>{t('Your assistant')}</button>
         </header>
         <div ref={scroller} className="flex-1 space-y-4 overflow-y-auto overscroll-contain bg-gray-50 px-5 py-5">
           {gone && <p className="text-center text-sm text-gray-600">{t('The person deleted this conversation.')}</p>}
@@ -431,7 +431,7 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
               <div className="rounded-xl border border-gray-200 bg-gray-50/60 px-3.5 py-2 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
                 <textarea value={reply} onChange={e => setReply(e.target.value)} rows={4} maxLength={4000} aria-label={t('Write a reply')} placeholder={draft === 'drafting' ? t('The assistant is writing a reply…') : t('Write a reply…')} className="block max-h-60 min-h-[5rem] w-full resize-y bg-transparent text-sm leading-relaxed text-gray-900 placeholder:text-gray-500 focus:outline-none" />
               </div>
-              {draft === 'drafting' && <p className="mt-1.5 flex items-center gap-2 px-1 text-xs text-gray-500"><span className="flex gap-1" aria-hidden="true">{[0, 1, 2].map(d => <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-gray-300" style={{ animationDelay: `${d * 200}ms` }} />)}</span>{t('The assistant is writing a reply…')}</p>}
+              {draft === 'drafting' && <p className="mt-1.5 flex items-center gap-2 px-1 text-xs text-gray-500"><Thinking />{t('The assistant is writing a reply…')}</p>}
               {draft === 'drafted' && <p className="mt-1.5 px-1 text-xs text-gray-600">{t('Written by the assistant from the help texts. Read it before you send.')}</p>}
               {draft === 'none' && <p className="mt-1.5 px-1 text-xs text-gray-600">{t('No draft: the assistant did not answer.')}</p>}
               {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
@@ -441,8 +441,8 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
                   <p className="mt-1 text-gray-700">{t('{name} sees it as closed. If it is not solved, they write in it again and it opens.', { name: who })}</p>
                   {current.row.access && <p className="mt-1 text-gray-700">{t('Your access to their records ends with it.')}</p>}
                   <div className="mt-3 flex gap-3">
-                    <button type="button" onClick={() => void close()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700">{t('Close it')}</button>
-                    <button type="button" autoFocus onClick={() => setAsking(null)} className="rounded border border-gray-300 px-4 py-1.5 text-gray-800 hover:bg-gray-100">{t('Keep it open')}</button>
+                    <button type="button" onClick={() => void close()} className={action()}>{t('Close it')}</button>
+                    <button type="button" autoFocus onClick={() => setAsking(null)} className={action({ kind: 'outlined' })}>{t('Keep it open')}</button>
                   </div>
                 </div>
               ) : asking === 'records' ? (
@@ -450,14 +450,14 @@ function Thread({ userId, pairs, jobs, unlocked, onChanged }: { userId: string; 
                   <p id="records-q" className="font-medium text-gray-900">{t('Ask {name} to let you read their records?', { name: who })}</p>
                   <p className="mt-1 text-gray-700">{t('They get a card in this conversation, with “Allow for 24 hours” and “No”. Nothing opens unless they allow it.')}</p>
                   <div className="mt-3 flex gap-3">
-                    <button type="button" onClick={() => void askRecords()} className="rounded bg-brand-600 px-4 py-1.5 font-medium text-white hover:bg-brand-700">{t('Send the request')}</button>
-                    <button type="button" autoFocus onClick={() => setAsking(null)} className="rounded border border-gray-300 px-4 py-1.5 text-gray-800 hover:bg-gray-100">{t('Cancel')}</button>
+                    <button type="button" onClick={() => void askRecords()} className={action()}>{t('Send the request')}</button>
+                    <button type="button" autoFocus onClick={() => setAsking(null)} className={action({ kind: 'outlined' })}>{t('Cancel')}</button>
                   </div>
                 </div>
               ) : (
                 <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <button type="submit" disabled={!reply.trim() || !current.key} className="rounded bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Send')}</button>
-                  <button type="button" onClick={() => setAsking('records')} className="rounded border border-gray-300 px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-100">{t('Ask to see the records')}</button>
+                  <button type="submit" disabled={!reply.trim() || !current.key} className={action()}>{t('Send')}</button>
+                  <button type="button" onClick={() => setAsking('records')} className={action({ kind: 'outlined' })}>{t('Ask to see the records')}</button>
                   <button type="button" onClick={() => setAsking('close')} className="ml-auto text-sm text-gray-600 hover:text-gray-900">{t('Close the request')}</button>
                 </div>
               )}
@@ -536,8 +536,7 @@ function DeskAssistant({ ask, onDraft, records }: { ask: (question: string) => P
   // As the chat panel does: a question waiting shows its end; an answer that came is read from its question.
   const lastQ = useRef<HTMLDivElement>(null);
   useEffect(() => { if (busy) end.current?.scrollIntoView({ block: 'end' }); else lastQ.current?.scrollIntoView({ block: 'start' }); }, [said, busy]);
-  const go = async (e: FormEvent) => {
-    e.preventDefault();
+  const go = async () => {
     const question = q.trim();
     if (!question) return;
     setBusy(true); setQ('');
@@ -558,21 +557,19 @@ function DeskAssistant({ ask, onDraft, records }: { ask: (question: string) => P
         {said.length === 0 && !busy && <p className="text-sm text-gray-500">{records ? t('For example: what do the March results say? Or: make the reply shorter.') : t('For example: was this account charged twice this month? Or: make the reply shorter.')}</p>}
         {said.map((x, i) => (
           <div key={i} ref={i === said.length - 1 ? lastQ : undefined} className="scroll-mt-2 space-y-2">
-            <div className="flex justify-end"><p className="max-w-[85%] whitespace-pre-wrap rounded-xl rounded-br-md bg-brand-50 px-3 py-1.5 text-gray-900">{x.q}</p></div>
+            <div className="flex justify-end"><UserBubble>{x.q}</UserBubble></div>
             <div className="leading-relaxed text-gray-800">{x.read && <p className="mb-1 text-xs text-gray-500">{t('From their records')}</p>}<Markdown text={x.a} cite={() => null} /></div>
           </div>
         ))}
-        {busy && <p className="flex items-center gap-2 text-gray-500"><span className="flex gap-1" aria-hidden="true">{[0, 1, 2].map(d => <span key={d} className="h-1.5 w-1.5 animate-pulse rounded-full bg-gray-300" style={{ animationDelay: `${d * 200}ms` }} />)}</span>{t('Thinking…')}</p>}
+        {busy && <p className="flex items-center gap-2 text-gray-500"><Thinking />{t('Thinking…')}</p>}
         <div ref={end} />
       </div>
-      <form onSubmit={e => void go(e)} className="px-3 pb-3 pt-1">
-        <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5 transition focus-within:border-brand-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-100">
+      {/* The chat's own box: Enter sends from a keyboard, and on a touch screen, which has no Shift, it is a new line and the arrow sends. */}
+      <form onSubmit={e => { e.preventDefault(); void go(); }} className="px-3 pb-3 pt-1">
+        <div className={askBox}>
           <textarea value={q} onChange={e => setQ(e.target.value)} rows={1} maxLength={1000} aria-label={t('Ask about this account, or for another reply…')} placeholder={t('Ask about this account, or for another reply…')}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(e as unknown as FormEvent); } }}
-            className="max-h-32 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none" />
-          <button type="submit" disabled={busy || !q.trim()} title={t('Ask')} aria-label={t('Ask')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-500">
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
-          </button>
+            onKeyDown={e => { if (sendsOn(e)) { e.preventDefault(); void go(); } }} className={askText} />
+          <SendButton busy={false} disabled={busy || !q.trim()} onStop={() => undefined} />
         </div>
       </form>
     </div>

@@ -1,8 +1,8 @@
 # Changelog
 
-Spine is versioned `0.x` until its first production release: anything may change between minor versions, and a schema change still needs an empty database ([docs/design-decisions.md](docs/design-decisions.md#records-and-the-store), "Schema changes"). Releases are tags `vX.Y.Z` that match `web/package.json` ([docs/releasing.md](docs/releasing.md)). One line per change a person running or using Spine would notice; the commits say the rest.
+1.0.0 is a public preview. From here the numbers mean: the last one, fixes; the middle one, something new; the first one, something to do for whoever runs an instance. An existing database gets new tables and columns by itself at the start; a change that needs more ([docs/design-decisions.md](docs/design-decisions.md#records-and-the-store), "Schema changes") is a new first number. Releases are tags `vX.Y.Z` that match `web/package.json` ([docs/releasing.md](docs/releasing.md)). One line per change a person running or using Spine would notice; the commits say the rest.
 
-## Unreleased
+## 1.0.0
 
 ### Breaking changes, for whoever runs an instance
 
@@ -16,6 +16,7 @@ Spine is versioned `0.x` until its first production release: anything may change
 - **Everyone is asked to agree again** at their next sign-in: the privacy notice and the terms changed (`HEALTH_CONSENT_VERSION` and `TERMS_VERSION` are 2026-12-03).
 - **A fair-use file** that sets messages, translatedPages or readingMultiple under `monthly` has them ignored, with a warning in the log. `baseEuros` and `euroPerPage` take their place (The service › Limits, on the admin page, sets them too).
 - The database needs nothing from you: new tables and columns are added to an existing one at the first start.
+- **The billing code moved** from `packages/anaf` and `packages/billing` (`spine-anaf`, `spine-billing`) to `billing/service` and `billing/client` (`billing-service`, `billing-client`). Nothing to do for an image or `install.sh`; a build of your own copies the new folders. No setting changed.
 
 ### For people who use Spine
 
@@ -24,6 +25,8 @@ Spine is versioned `0.x` until its first production release: anything may change
 - Long documents are read to the end, in parts, including sheets of a hundred results or more. One that cannot be read says so and can be read again by hand, instead of waiting for good.
 - Reading a large upload no longer makes a phone's browser close the page and start over. Files are read one at a time, and all of a zip's files are saved first; a bar says when Spine can be closed. They are then read the next time Spine is open, on any device, and never by two devices at once.
 - An upload of fewer than six pages is read without asking you to check how its pages were grouped. For a longer one, the grouping page asks one question, and "Sort automatically" proposes a grouping for mixed pages.
+- On the grouping page, pages sit two to a row on a phone and can be dragged to any document: the page scrolls at the edge of the screen, a page takes the place of the one it is dropped on, and it can be dragged back. A turned page is shown turned.
+- The assistant merges any number of documents of an upload when you name their numbers, and sorting pages that you ask it for is shown on the upload's page, where you choose what to apply.
 - A page counts once against your plan for each upload, however many times Spine has to try. Asking for it to be read again, or deleting a file and adding it again, counts.
 - A file you already have is named as skipped.
 - Tags and doctors you set on a document stay when it is read again.
@@ -33,17 +36,24 @@ Spine is versioned `0.x` until its first production release: anything may change
 
 - Search finds a document by the words of its translation too, tries the start of a word, and offers documents close in meaning when no document has your words.
 - Lists show titles and summaries in your language on every plan but the free one.
+- Documents are narrowed with buttons, on your timeline and on a shared link: consultations by specialty, and investigations (which were called imaging) to the ECGs, ultrasounds, X-rays, CTs, MRIs and endoscopies.
+- The assistant on a shared link is the same on a phone as your own: a round button, a panel that fits above the keyboard, and a page that stays still behind it.
+- Fixed: some names and titles stayed untranslated because the AI model now and then answers with nothing; it is asked again.
 - Trends joins a test that was named two ways by itself when that is certain, and asks when it is not. A join can be undone with "Separate".
 - The assistant helps with using Spine on every plan, on every page, and "Show me" marks the button it names.
+- An answer takes the time it needs, and a connection lost on the way is tried again. The buttons the assistant prepares stay in the conversation until you use them or load the page again.
 - "Write to a person", under the assistant, sends a question to the people who run Spine. It is sealed on your device, and the answer comes back in the same place. If they need to see your records, you can allow it for 24 hours and stop it at any time.
 
 **Sharing and the emergency card**
 
 - A new link is made in three short questions. Its address, and a page to print with a code, stay with the link while it works.
+- Documents can be looked at before they are added to a link, and the page made for a link's reader opens it when pressed. A link made in another language is translated to the end even if you look at another app meanwhile.
 - A link can include your health summary (allergies, conditions, medicines, blood type, notes). It follows your profile; a link made before keeps the lists it had.
 - The pages a link's reader sees are in Italian and Spanish too. Your own words (notes, tags, the names of episodes) are translated with the documents.
 - You can let a reader download a document's pages, and download your own documents as PDF.
 - The emergency card's second language can be any of those documents are translated into, and you can make a picture of the card for your phone's lock screen. It takes your name and birth date from your profile, where they are written once.
+- The emergency card is made as a PDF on your device, at the right size to print at home or at a print shop.
+- A link's tab that a phone put away and brought back no longer says the link is damaged: it says to open the link again from the message it came in, and tapping the link again opens it in that same tab.
 
 **People and family**
 
@@ -55,6 +65,7 @@ Spine is versioned `0.x` until its first production release: anything may change
 
 - Essential reads 10 pages a month, not 5; what you do not use is kept, up to 30. The page top-up is 100 pages, not 250, and what is left of it when a plan ends can still be used on the free plan.
 - Buying is in the app: the plans, a checkout that shows the order, a discount code if you have one, and a page that confirms the payment. The card is still entered on Stripe's page.
+- A code that makes a plan free for as long as it runs asks for no card.
 - You can move to a higher plan, or from monthly to yearly, at once, and pay only the difference for the rest of the period.
 - A failed payment says which day the plan stops, and can be tried again from the account page. Withdrawing from a purchase counts its fourteen days from the day that plan was bought.
 - The billing details no longer ask for a company's tax number: Spine is sold to people.
@@ -63,6 +74,7 @@ Spine is versioned `0.x` until its first production release: anything may change
 **The rest**
 
 - Spine has a new look, light and dark. The public pages are shorter, and the assistant and the menu work better on a phone.
+- Buttons are one set everywhere: filled for the one thing a screen is for, outlined for the rest, red only for the step that confirms a deletion, in three sizes.
 - The Romanian, French and German screens were read through and reworded where they sounded translated.
 - Mail is in the same look, gives dates and times on your clock, and greets you by name once you have given one. A mail about using Spine has a link that stops them.
 - Adding a passkey tells you whether it can also open your records. One kept by a password manager often cannot.
@@ -79,7 +91,12 @@ Spine is versioned `0.x` until its first production release: anything may change
 - `SPINE_GROUPING_CHECK_FROM` sets from how many pages an upload waits for its grouping to be checked (6).
 - `SPINE_LLM_MAX_TOKENS_EXTRACTION` is now 65536 by default and `SPINE_LLM_MAX_TOKENS_PAGE` 32768. If you set lower ones, long sheets may be cut off.
 - `SPINE_RELAY_RECEIPT_KEY` (the relay) and `SPINE_RECEIPT_KEYS` (the server) let a translation made for a link's reader be kept. `install.sh -e` writes them for a new `relay.env`; for an existing one, `npm run cli -w spine-server -- receipt-key` makes the pair. Without them, such a translation is not kept.
+- A code that makes a plan free for as long as it runs can be ended for the people using it.
 - Discount codes are made on the admin page and held at Stripe. An invoice is for what was paid, and a refund of part of a payment gets a credit note of that part (with Spine's own invoices).
+- Billing › Invoices lists every invoice and credit note with its buyer, its total, ANAF's answer and its PDF, and finds one by number, buyer or month.
+- Beside the PDF of an invoice ANAF accepted, "ZIP" downloads the signed copy ANAF gave (ANAF keeps it for 60 days); an accepted invoice reads "Validată de ANAF".
+- Billing is a part of its own (`docs/billing-service.md`): Spine reaches it through one client and reacts to what it says, and keeps its own copy of each account's plan (`plan_state`, made and filled from billing at the first start). The services that number invoices are plugins that pass one set of tests; a refund of an invoice numbered by a service the settings no longer name stops on Billing › Invoices with the reason, instead of going to the wrong one.
+- With Spine's own link to ANAF, an invoice to a person in Romania was refused for not saying who the buyer is; it is accepted now.
 - Spine mails the buyer when an invoice is ready (`SPINE_INVOICING_MAIL=off` stops it). The PDF is Spine's own whichever service numbers the invoice, and it no longer prints the payment provider's id.
 - You are told when the year's turnover reaches 70%, 90% and 100% of the limit above which the company must charge VAT.
 - If a subscription message from Stripe does not arrive, the server asks for it. ANAF is asked about an undecided invoice every hour for a day, then you are told; before, you were told after about twelve days.
@@ -88,6 +105,10 @@ Spine is versioned `0.x` until its first production release: anything may change
 
 ### Security and privacy
 
+- The whole code was reviewed on 2026-12-03 (S-82 to S-143, all fixed), and everything changed since by someone who had not written it on 2026-12-04: sign-in and roles on each new route, the request logs, the relay, the assistant's tools, payments and the files made on the device. [SECURITY.md](SECURITY.md) has what was found.
+- Names staff search invoices by are not in an address, so not in a request log.
+- The relay's database login reads Spine's copy of each account's plan and none of billing's tables, where the payment provider's ids are.
+- What changed after that review was reviewed again on 2026-12-06, before 1.0.0, and nothing new was found: billing as its own part and its routes, the payment webhook, Spine's own copy of each plan and the relay's database login, the ANAF signed-copy download, invoice PDF links, a shared link's key in the address and its forgotten-key state, and the refactors of the store, the routes, the vault's keys and the screens' buttons.
 - A share link is copied only if what it covers can still be worked out; a damaged one could have shared everything (S-81).
 - Reading the billing details is limited, so one account cannot use up the operator's requests to Stripe (S-78), and the sign-in codes sent by mail are limited across sign-ins.
 - If an emergency card cannot be taken down, the person it is for is not deleted until it can. A card that should move to a new account with the records is tried again until it has.

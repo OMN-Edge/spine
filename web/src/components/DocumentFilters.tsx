@@ -6,6 +6,15 @@ import { useEpisodeName } from './episode';
 import { useTerms } from '../useListTitles';
 
 /**
+ * The filters with one changed: a filter set to nothing ("All", an empty date) is taken out, not kept with no value, which the address of the request would
+ * carry as the word "undefined" and the list would then be filtered by.
+ */
+export function withFilter(filters: Record<string, string>, key: string, value: string): Record<string, string> {
+  const rest = Object.fromEntries(Object.entries(filters).filter(([k]) => k !== key));
+  return value ? { ...rest, [key]: value } : rest;
+}
+
+/**
  * The filters beyond type and dates (FR-ORG-03): the facility a document came from, the specialty of a doctor named on it, and the
  * episode it belongs to. Each is a list of what the archive really has, so every choice finds something.
  */
@@ -42,7 +51,7 @@ export default function DocumentFilters({ value, onChange, className, wrapperCla
   return (
     <>
       {pick(t('Facility'), 'provider', t('Any facility'), providers.map(name => ({ value: name, label: name })))}
-      {pick(t('Specialty'), 'specialty', t('Any specialty'), specialties.map(name => ({ value: name, label: names.specialty(name) })))}
+      {pick(t('Doctor’s specialty'), 'specialty', t('Doctors: any'), specialties.map(name => ({ value: name, label: names.specialty(name) })))}
       {pick(t('Episode'), 'episode', t('Any episode'), episodes.map(e => ({ value: e.id, label: nameOf(e) })))}
     </>
   );

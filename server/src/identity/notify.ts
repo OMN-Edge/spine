@@ -1,5 +1,5 @@
 import type { FastifyRequest } from 'fastify';
-import { getMailer, type MailMessage } from '../mail/index.js';
+import { sendQuietly, type MailMessage } from '../mail/index.js';
 import { composeMail, operatorContact, whenRow } from '../mail/layout.js';
 import { publicUrl } from 'spine-core/config.js';
 import { recipientLanguage, tm, type Recipient } from '../mail/i18n.js';
@@ -12,12 +12,8 @@ import { countryOf } from '../geo.js';
  * (SECURITY.md P8): what happened to the account and when, nothing about the records. A failure is logged with the
  * provider's status and never the message.
  */
-export function mailAfter(req: FastifyRequest, userId: string, message: MailMessage, what: string): void {
-  const mailer = getMailer();
-  if (!mailer.enabled) return;
-  void mailer.send(message).catch(err => {
-    req.log.error({ userId, err: err instanceof Error ? err.message : String(err) }, `could not send ${what} mail`);
-  });
+export function mailAfter(userId: string, message: MailMessage, what: string): void {
+  void sendQuietly(message, `${what} mail`, { userId });
 }
 
 /** What a request says of where it came from, for the new sign-in's mail: the browser as it called itself (it proves nothing) and the country of its address. The address itself is in no mail. */

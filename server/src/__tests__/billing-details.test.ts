@@ -5,7 +5,7 @@ import path from 'path';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { setSale } from './helpers/catalog.js';
 import { RO_COUNTIES } from 'spine-core/billing/billing-details.js';
-import { countyName } from 'spine-anaf/counties.js';
+import { countyName } from 'billing-service/plugins/tax/anaf/counties.js';
 
 /** The billing details an invoice needs: asked for only where the operator issues invoices, kept as the provider's customer, and a purchase waits for them. */
 const ENV = {

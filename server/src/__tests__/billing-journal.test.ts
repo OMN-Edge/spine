@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { forgetRates } from 'spine-billing/invoicing/bnr.js';
-import type { UblDocument } from 'spine-anaf/index.js';
+import { forgetRates } from 'billing-service/domain/bnr.js';
+import type { UblDocument } from 'billing-service/plugins/tax/anaf/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import { buildJournal } from '../billing/invoicing/journal.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import { buildJournal } from 'billing-service/domain/invoices/journal.js';
+import { testCore } from './helpers/billing-context.js';
 
 /** The month's summary for the accountant: what it lists, in which form, to whom, and that nothing outside the month or the rules gets in. */
 const ADMIN = 'admin-journal@spine.test';
@@ -69,7 +70,7 @@ describe('the month’s invoices for the accountant', () => {
 
   it('lists the invoices and credit notes dated in the month, from both kinds of document, and nothing dated in another', async () => {
     stubBank();
-    const made = await buildJournal('2026-11', () => new Date('2026-12-01T09:00:00Z'));
+    const made = await buildJournal(testCore(), '2026-11', () => new Date('2026-12-01T09:00:00Z'));
     expect(made.ok).toBe(true);
     if (!made.ok) return;
     expect(made.journal.rows.map(r => r.number)).toEqual(['SPN-00001', 'BY-0007', 'SPN-00002', 'SPN-00003']);
@@ -78,7 +79,7 @@ describe('the month’s invoices for the accountant', () => {
 
   it('gives a credit note its amounts negative and the invoice it reverses, each row its rate of its own day, and a person with no tax number the thirteen zeros', async () => {
     stubBank();
-    const made = await buildJournal('2026-11');
+    const made = await buildJournal(testCore(), '2026-11');
     if (!made.ok) throw new Error(made.error);
     const [first, service, second, credit] = made.journal.rows;
     expect(first).toMatchObject({ kind: 'invoice', date: '2026-11-05', currency: 'EUR', netMinor: 1190, vatMinor: 0, grossMinor: 1190, rate: 5, ronMinor: 5950, taxId: '0000000000000', anaf: 'ok', reference: 'cs_a' });
@@ -91,7 +92,7 @@ describe('the month’s invoices for the accountant', () => {
 
   it('leaves the rate and the total in lei empty, and says nothing false, when the bank cannot be asked', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-    const made = await buildJournal('2026-11');
+    const made = await buildJournal(testCore(), '2026-11');
     if (!made.ok) throw new Error(made.error);
     expect(made.journal.rows.find(r => r.number === 'SPN-00001')).toMatchObject({ rate: null, ronMinor: null });
     expect(made.journal.rows.find(r => r.number === 'BY-0007')).toMatchObject({ rate: 1, ronMinor: 1190 });
@@ -99,20 +100,20 @@ describe('the month’s invoices for the accountant', () => {
 
   it('is made for a quarter as well, the three months together, which is what a One Stop Shop declaration is for', async () => {
     stubBank();
-    const made = await buildJournal('2026-Q4');
+    const made = await buildJournal(testCore(), '2026-Q4');
     if (!made.ok) throw new Error(made.error);
     // October's document is now in, and the December copy (dated the 2nd) too.
     expect(made.journal.rows.map(r => r.number)).toEqual(['SPN-00000', 'SPN-00001', 'BY-0007', 'SPN-00002', 'SPN-00003', 'BY-0008']);
     expect(made.journal.period).toBe('2026-Q4');
-    expect(await buildJournal('2026-Q5')).toMatchObject({ ok: false });
+    expect(await buildJournal(testCore(), '2026-Q5')).toMatchObject({ ok: false });
     expect((await app.inject({ method: 'GET', url: '/api/admin/invoices/export?period=2026-Q4&format=csv', headers: { cookie: await as(ADMIN) } })).headers['content-disposition']).toBe('attachment; filename="centralizator-facturi-2026-Q4.csv"');
   });
 
   it('is an empty month for a month with nothing, and refuses what is not a month', async () => {
     stubBank();
-    expect(await buildJournal('2026-09')).toMatchObject({ ok: true, journal: { rows: [] } });
-    expect(await buildJournal('2026-13')).toMatchObject({ ok: false });
-    expect(await buildJournal('november')).toMatchObject({ ok: false });
+    expect(await buildJournal(testCore(), '2026-09')).toMatchObject({ ok: true, journal: { rows: [] } });
+    expect(await buildJournal(testCore(), '2026-13')).toMatchObject({ ok: false });
+    expect(await buildJournal(testCore(), 'november')).toMatchObject({ ok: false });
   });
 
   describe('as a download', () => {

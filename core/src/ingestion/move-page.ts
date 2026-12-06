@@ -1,4 +1,5 @@
 import { getStore } from '../store/index.js';
+import { currentGroups, writeGroups } from './upload-documents.js';
 
 /**
  * Moving one page to another place in an upload: to another position in its own document, into another
@@ -99,18 +100,9 @@ export async function movePage(userId: string, pageId: string, target: MoveTarge
     const sourceFileId = await tx.pages.sourceFileOf(userId, pageId);
     if (!sourceFileId) throw new MoveError('not_found', 'the page was not found');
 
-    const documents = (await tx.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0, includeHidden: true }))
-      .sort((a, b) => a.page_start - b.page_start);
-    const pages = await tx.pages.listForSourceFile(userId, sourceFileId);
-
-    const groups: PageGroup[] = documents.map(d => ({
-      documentId: d.id,
-      pageIds: pages.filter(p => p.page_number >= d.page_start && p.page_number <= d.page_end).map(p => p.id),
-    }));
     // Every page in exactly one document, or the ranges are not something to rewrite from a drag.
-    if (groups.reduce((n, g) => n + g.pageIds.length, 0) !== pages.length || new Set(groups.flatMap(g => g.pageIds)).size !== pages.length) {
-      throw new MoveError('inconsistent', 'the upload\'s documents do not cover its pages one for one');
-    }
+    const groups = await currentGroups(tx, userId, sourceFileId);
+    if (!groups) throw new MoveError('inconsistent', 'the upload\'s documents do not cover its pages one for one');
 
     const plan = planMove(groups, pageId, target, newDocumentId);
     if (!plan.changed) return { moved: false, touched: [], deleted: [], created: null };
@@ -124,19 +116,10 @@ export async function movePage(userId: string, pageId: string, target: MoveTarge
     }
     // A document left with no pages is folded into where its page went, as a join does, then removed.
     if (plan.emptied) {
-      await tx.fields.reassignDocument(userId, plan.emptied, plan.destination);
-      await tx.measurements.reassignDocument(userId, plan.emptied, plan.destination);
-      await tx.doctors.moveLinks(userId, plan.emptied, plan.destination);
-      await tx.tags.removeAllForDocument(userId, plan.emptied);
-      await tx.documents.delete(userId, plan.emptied);
+      await tx.documents.foldInto(userId, plan.emptied, plan.destination);
     }
 
-    await tx.pages.renumber(userId, sourceFileId, plan.groups.flatMap(g => g.pageIds));
-    let position = 1;
-    for (const group of plan.groups) {
-      await tx.documents.setRange(userId, group.documentId, position, position + group.pageIds.length - 1);
-      position += group.pageIds.length;
-    }
+    await writeGroups(tx, userId, sourceFileId, plan.groups);
 
     const touched = [...new Set([plan.origin, plan.destination])].filter(id => id !== plan.emptied);
     for (const id of touched) await tx.documents.update(userId, id, { reviewed: false, needs_reading: true });

@@ -17,7 +17,7 @@ import { ModelUnreachableError } from '../availability.js';
  *
  * `endpoint` is the relay's host. A pass in place of a credential comes from `useRelayHooks`, set by the device.
  */
-export interface RelayHooks { tokenProvider?: () => Promise<string>; fetchImpl?: typeof fetch }
+export interface RelayHooks { tokenProvider?: () => Promise<string>; fetchImpl?: typeof fetch; /** Tests set it short. */ silentMs?: number }
 let hooks: RelayHooks = {};
 export function useRelayHooks(next: RelayHooks): void { hooks = next; }
 
@@ -39,10 +39,19 @@ const unread = (message: string, body: { finish?: string; longest?: unknown }): 
  * still coming is the service not answering, as a failed fetch is.
  */
 async function answerOf<T>(res: Response, signal?: AbortSignal): Promise<T> {
-  const body = (await res.json().catch((err: unknown) => {
-    if (signal?.aborted || err instanceof SyntaxError) throw err;
-    throw new ModelUnreachableError(err);
-  })) as T & { error?: string; code?: string; status?: number; finish?: string; longest?: unknown };
+  // Read as the streamed answers are (`chunksOf`): the relay sends a space every few seconds while it holds such a call, so a minute with nothing is a
+  // connection lost, not a slow model. Waiting on the whole body at once left a call dropped without a reset (a phone's network) waiting for ever,
+  // and the uploads behind it with it.
+  let text = '';
+  const decoder = new TextDecoder();
+  for await (const part of chunksOf(res.body, signal)) text += decoder.decode(part, { stream: true });
+  text += decoder.decode();
+  const body = (() => {
+    try { return JSON.parse(text) as unknown; } catch (err) {
+      if (signal?.aborted || err instanceof SyntaxError) throw err;
+      throw new ModelUnreachableError(err);
+    }
+  })() as T & { error?: string; code?: string; status?: number; finish?: string; longest?: unknown };
   if (body && typeof body.error === 'string' && typeof body.status === 'number') {
     if (body.code === 'blocked') throw new LlmBlockedError(body.error);
     // The model answered, but not in a form that could be read: the same parse failure the device has always handled (asked once more, then degraded), not a service to wait for.
@@ -75,9 +84,10 @@ export function readsHeader(reads: CallMeta['reads']): string | null {
 export async function postToRelay(endpoint: string, path: string, body: unknown, signal?: AbortSignal, meta: CallMeta = {}): Promise<Response> {
   const token = await hooks.tokenProvider?.();
   if (!token) throw new LlmConfigError('this device has no pass for the model service');
+  const reads = readsHeader(meta.reads);
   const res = await (hooks.fetchImpl ?? fetch)(`https://${endpoint}${path}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(readsHeader(meta.reads) ? { 'x-spine-reads': readsHeader(meta.reads)! } : {}), ...(meta.receipt ? { 'x-spine-salt': meta.receipt.salt } : {}) },
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(meta.work ? { 'x-spine-work': meta.work } : {}), ...(meta.pages ? { 'x-spine-pages': String(Math.max(1, Math.min(1000, Math.round(meta.pages)))) } : {}), ...(reads ? { 'x-spine-reads': reads } : {}), ...(meta.receipt ? { 'x-spine-salt': meta.receipt.salt } : {}) },
     body: JSON.stringify(body),
     signal,
   }).catch((err: unknown) => {
@@ -102,17 +112,30 @@ type AgentOptions = BaseChatModelCallOptions & { tools?: unknown[] };
  * (Chrome's and Node's can), and on an iPhone every streamed call failed at once, which sent the owner's chat to its fallback and left a
  * share's recipient with no answer.
  */
-async function* chunksOf(body: ReadableStream<Uint8Array> | null): AsyncGenerator<Uint8Array> {
+/** The relay sends an empty line every few seconds while the model thinks, so a minute with nothing at all is a lost connection and not a slow answer. */
+export const SILENT_MS = 60_000;
+async function heard<T>(work: Promise<T>, silentMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, lost) => { timer = setTimeout(() => lost(new ModelUnreachableError(new Error('nothing was heard from the model service'))), silentMs); })]);
+  } finally { clearTimeout(timer); }
+}
+
+async function* chunksOf(body: ReadableStream<Uint8Array> | null, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
   if (!body) return;
   const reader = body.getReader();
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      // A connection lost while the answer was coming is the service not answering, as a failed fetch is.
+      const { done, value } = await heard(reader.read(), hooks.silentMs ?? SILENT_MS).catch((err: unknown) => {
+        if (err instanceof ModelUnreachableError) void reader.cancel().catch(() => undefined);
+        throw signal?.aborted || err instanceof ModelUnreachableError ? err : new ModelUnreachableError(err);
+      });
       if (done) return;
       if (value) yield value;
     }
   } finally {
-    reader.releaseLock();
+    try { reader.releaseLock(); } catch { /* a read that never ended still holds it */ }
   }
 }
 
@@ -131,16 +154,17 @@ class RelayAgent extends BaseChatModel<AgentOptions> {
   }
 
   async _generate(messages: BaseMessage[], options: this['ParsedCallOptions']): Promise<ChatResult> {
-    const { message } = await answerOf<{ message: Parameters<typeof mapStoredMessagesToChatMessages>[0][number] }>(await this.request(messages, options, false), options.signal);
+    // The relay answers such a call, or starts its answer, within its keep-alive (`holdOpen`): silence past a minute is a lost connection.
+    const { message } = await answerOf<{ message: Parameters<typeof mapStoredMessagesToChatMessages>[0][number] }>(await heard(this.request(messages, options, false), hooks.silentMs ?? SILENT_MS), options.signal);
     const [ai] = mapStoredMessagesToChatMessages([message]);
     return { generations: [{ text: typeof ai.content === 'string' ? ai.content : '', message: ai }] };
   }
 
   async *_streamResponseChunks(messages: BaseMessage[], options: this['ParsedCallOptions']): AsyncGenerator<ChatGenerationChunk> {
-    const res = await this.request(messages, options, true);
+    const res = await heard(this.request(messages, options, true), hooks.silentMs ?? SILENT_MS);
     const decoder = new TextDecoder();
     let pending = '';
-    for await (const part of chunksOf(res.body)) {
+    for await (const part of chunksOf(res.body, options.signal)) {
       pending += decoder.decode(part, { stream: true });
       let at: number;
       while ((at = pending.indexOf('\n')) >= 0) {
@@ -165,11 +189,11 @@ export function createRelayChat(config: ChatLlmConfig, tasks: TaskSpecs): TaskCl
   if (!endpoint) throw new LlmConfigError('SPINE_LLM_PROVIDER=relay requires SPINE_LLM_ENDPOINT: the relay\'s host');
   const clients = {} as TaskClients;
   for (const task of Object.values(tasks)) {
-    if (isProseTask(task.name)) { clients[task.name] = new RelayAgent({ endpoint, model: config.model, task: task.name }) as unknown as TaskClients['agent']; continue; }
+    if (isProseTask(task.name)) { clients[task.name] = new RelayAgent({ endpoint, model: config.model, task: task.name }); continue; }
     // The relay's adapter bound the schema and the token cap; the answer comes back parsed. A call that needs less than the cap says so (`max_tokens`).
     clients[task.name] = RunnableLambda.from(async (input: BaseLanguageModelInput, options?: { signal?: AbortSignal; configurable?: CallMeta }) => {
       const maxTokens = options?.configurable?.maxTokens;
-      const res = await postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)), ...(maxTokens ? { max_tokens: Math.max(256, Math.floor(maxTokens)) } : {}) }, options?.signal, options?.configurable);
+      const res = await heard(postToRelay(endpoint, `/v1/task/${task.name}`, { model: config.model, messages: mapChatMessagesToStoredMessages(messagesOf(input)), ...(maxTokens ? { max_tokens: Math.max(256, Math.floor(maxTokens)) } : {}) }, options?.signal, options?.configurable), hooks.silentMs ?? SILENT_MS);
       const { result, receipt } = await answerOf<{ result: unknown; receipt?: unknown }>(res, options?.signal);
       if (receipt !== undefined) options?.configurable?.receipt?.take(receipt, result);
       return result;

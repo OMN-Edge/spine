@@ -4,10 +4,12 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
-import { endWithdrawnPlans } from '../billing/withdrawal.js';
+import { endWithdrawnPlans } from 'billing-service/domain/withdrawal.js';
+import { billingContext } from '../billing/client.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { TEST_PASSWORD } from './helpers/seed.js';
+import { putSubscription } from './helpers/plans.js';
 
 /** Withdrawing from a purchase (the fourteen days), the buyer's invoice history, and the operator paying it back: a withdrawal within the fourteen days is carried out, never declined. */
 const ADMIN = 'admin-withdraw@spine.test';
@@ -44,7 +46,7 @@ describe('withdrawing from a purchase', () => {
   /** A buyer with a Stripe subscription whose first payment was `days` ago, and its invoice. */
   async function buyer(name: string, days: number) {
     const user = await createTestUser(`${name}@spine.test`);
-    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(1 / 24), started_at: ago(days) });
+    await putSubscription(store(), { user_id: user.id, provider: 'stripe', customer_id: `cus_${name}`, subscription_id: `sub_${name}`, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(1 / 24), started_at: ago(days) });
     await store().billing.queueInvoice(`cs_${name}`, user.id, ago(days));
     await store().billing.updateInvoice(`cs_${name}`, { state: 'done', issuer_ref: `inv_${name}`, series: 'SPN', number: '00001' }, ago(days));
     return { ...user, cookie: await loginAs(app, user.email, TEST_PASSWORD) };
@@ -75,16 +77,16 @@ describe('withdrawing from a purchase', () => {
     // A top-up bought forty days ago, then a plan bought three days ago: the plan has its own fourteen days.
     const user = await createTestUser('wd-second@spine.test');
     await store().billing.queueInvoice('cs_wd-second-topup', user.id, ago(40));
-    await store().billing.put({ user_id: user.id, provider: 'stripe', customer_id: 'cus_wd-second', subscription_id: 'sub_wd-second-a', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(3) });
+    await putSubscription(store(), { user_id: user.id, provider: 'stripe', customer_id: 'cus_wd-second', subscription_id: 'sub_wd-second-a', interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: false, updated_at: ago(3) });
     const cookie = await loginAs(app, user.email, TEST_PASSWORD);
     const first = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie } })).json().withdrawal;
     expect(first).toMatchObject({ allowed: true });
     expect(Math.abs(Date.parse(first.until) - Date.parse(ago(3)) - 14 * 86_400_000)).toBeLessThan(60_000);
     // A renewal's message, weeks later in the row's own time, opens no new fourteen days.
-    await store().billing.put({ ...(await store().billing.get(user.id))!, updated_at: NOW() });
+    await putSubscription(store(), { ...(await store().billing.get(user.id))!, updated_at: NOW() });
     expect((await store().billing.get(user.id))!.started_at).toBe((first.until as string) && new Date(Date.parse(first.until) - 14 * 86_400_000).toISOString());
     // Another subscription bought later is another purchase.
-    await store().billing.put({ ...(await store().billing.get(user.id))!, subscription_id: 'sub_wd-second-b', started_at: undefined, updated_at: NOW() });
+    await putSubscription(store(), { ...(await store().billing.get(user.id))!, subscription_id: 'sub_wd-second-b', started_at: undefined, updated_at: NOW() });
     expect(Date.parse((await store().billing.get(user.id))!.started_at!)).toBeGreaterThan(Date.now() - 60_000);
   });
 
@@ -125,10 +127,10 @@ describe('withdrawing from a purchase', () => {
     expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, remoteAddress: '10.8.0.2', payload: {} })).statusCode).toBe(200);
     expect((await store().billing.get(b.id))!.status).toBe('active');
     stripe({ '/v1/subscriptions/sub_wd-later': { json: { id: 'sub_wd-later', status: 'canceled', items: { data: [] }, metadata: { user_id: b.id } } } });
-    await endWithdrawnPlans();
+    await endWithdrawnPlans(billingContext());
     expect((await store().billing.get(b.id))!.status).toBe('canceled');
     const calls = stripe({ '/v1/subscriptions/sub_wd-later': { json: {} } });
-    await endWithdrawnPlans();
+    await endWithdrawnPlans(billingContext());
     expect(calls.filter(c => c.url.includes('sub_wd-later'))).toEqual([]);
   });
 
@@ -255,7 +257,7 @@ describe('withdrawing from a purchase', () => {
   it('is paid back, for the subscription it was asked for, though the account has been deleted since (S-137)', async () => {
     const b = await buyer('wd-gone', 2);
     expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, payload: {} })).statusCode).toBe(200);
-    await store().billing.put({ ...(await store().billing.get(b.id))!, cancel_scheduled: true });
+    await putSubscription(store(), { ...(await store().billing.get(b.id))!, cancel_scheduled: true });
     expect((await app.inject({ method: 'POST', url: '/api/account/delete', headers: { cookie: b.cookie }, payload: { confirm: b.email } })).statusCode).toBe(200);
     const calls = stripe({
       '/v1/invoices?': { json: { data: [{ id: 'in_g' }] } }, '/v1/invoice_payments': { json: { data: [{ payment: { payment_intent: 'pi_g' } }] } },
@@ -273,7 +275,7 @@ describe('withdrawing from a purchase', () => {
     expect((await app.inject({ method: 'POST', url: '/api/billing/retry', headers: { cookie: b.cookie }, payload: {} })).json()).toMatchObject({ code: 'nothing_owed' });
     const sub = (await store().billing.get(b.id))!;
     const end = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    await store().billing.put({ ...sub, status: 'past_due', current_period_end: end });
+    await putSubscription(store(), { ...sub, status: 'past_due', current_period_end: end });
     const view = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json();
     expect(Date.parse(view.subscription.stops_at) - Date.parse(end)).toBe(7 * 86_400_000);
     const calls = stripe({ '/v1/subscriptions/sub_retry': { json: { id: 'sub_retry', latest_invoice: { id: 'in_r', status: 'open' } } }, '/v1/invoices/in_r/pay': { json: { id: 'in_r', status: 'paid' } } });
@@ -281,11 +283,11 @@ describe('withdrawing from a purchase', () => {
     expect(res.json()).toEqual({ status: 'paid' });
     expect(calls.map(c => c.method)).toEqual(['GET', 'POST']);
     // Past the grace, with Stripe still trying: no plan, said as a paused one, and no second plan is sold beside the one that may yet be charged (S-133).
-    await store().billing.put({ ...sub, status: 'past_due', current_period_end: new Date(Date.now() - 8 * 86_400_000).toISOString() });
+    await putSubscription(store(), { ...sub, status: 'past_due', current_period_end: new Date(Date.now() - 8 * 86_400_000).toISOString() });
     expect((await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json()).toMatchObject({ paused: true, subscription: null });
     expect((await app.inject({ method: 'POST', url: '/api/billing/checkout', headers: { cookie: b.cookie }, payload: { plan: 'premium', interval: 'year' } })).json().code).toBe('payment_owed');
     // Paused by Stripe after its last retry: the plan gives nothing, the view says it is paused, and the payment can still be made from here.
-    await store().billing.put({ ...sub, status: 'paused', current_period_end: end });
+    await putSubscription(store(), { ...sub, status: 'paused', current_period_end: end });
     const paused = (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: b.cookie } })).json();
     // Not the paid plan any more: the account falls back to what it has without one (here a new account's trial).
     expect(paused).toMatchObject({ paused: true, subscription: null });

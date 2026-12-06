@@ -16,10 +16,12 @@ import { LIFETIMES } from '../lifetimes';
 import { documentTitle, tagName, tagOptions } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import { DocumentPicker } from './ShareLinks';
+import { useChat } from '../components/ChatProvider';
+import LinkOptions, { type LinkChoices } from '../components/LinkOptions';
+import { cardFieldClass as input, labelClass as label, Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
-const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
-const label = 'block text-xs font-medium text-gray-500 mb-1';
-const primary = 'bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700 disabled:opacity-50';
+const primary = action();
 
 type What = '' | 'all' | 'date_range' | 'tag' | 'episode' | 'document_ids';
 
@@ -70,10 +72,9 @@ export default function NewShareLink() {
   const [about, setAbout] = useState({ showName: true, name: '', note: '', includeNow: false });
   const [preview, setPreview] = useState(false);
   const [hours, setHours] = useState(168);
-  const [scans, setScans] = useState(false);
-  const [keep, setKeep] = useState(false);
-  const [ask, setAsk] = useState(false);
-  const [approval, setApproval] = useState(false);
+  const [allows, setAllows] = useState<LinkChoices>({ scans: false, keep: false, ask: false, approval: false });
+  // Questions are offered only where this server has the assistant on, here as where a link is changed.
+  const chatEnabled = !!useChat()?.enabled;
   const [name, setName] = useState<string | null>(sent?.label ?? null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
@@ -128,7 +129,7 @@ export default function NewShareLink() {
     try {
       const result = await api.share.create({
         label: (name ?? suggested).trim().slice(0, 80) || undefined, scope: what as Exclude<What, ''>, scope_value: scopeValue, expires_hours: hours,
-        include_scans: scans, allow_download: scans && keep, language: language || null, require_approval: approval, allow_chat: ask, overview,
+        include_scans: allows.scans, allow_download: allows.scans && allows.keep, language: language || null, require_approval: allows.approval, allow_chat: chatEnabled && allows.ask, overview,
       });
       navigate('/share', { state: { made: result.id, count: count ?? 0, mail: result.approval_mail } satisfies MadeLink });
     } catch (err) {
@@ -199,7 +200,7 @@ export default function NewShareLink() {
           )}
           {choice('document_ids', t('Documents I pick'))}
           {what === 'document_ids' && (
-            <div className="pb-3">{docs === null ? <p className="text-sm text-gray-500">{t('Loading…')}</p> : <DocumentPicker docs={docs} chosen={ids} onChange={setIds} />}</div>
+            <div className="pb-3">{docs === null ? <Loading /> : <DocumentPicker docs={docs} chosen={ids} onChange={setIds} />}</div>
           )}
         </div>
 
@@ -263,10 +264,7 @@ export default function NewShareLink() {
           <label htmlFor="s-hours" className={label}>{t('It ends in')}</label>
           <Combobox id="s-hours" ariaLabel={t('It ends in')} value={String(hours)} onChange={v => setHours(parseInt(v))} wrapperClassName="relative w-48" options={LIFETIMES.map(l => ({ value: String(l.hours), label: t(l.label) }))} />
         </div>
-        {tick(scans, setScans, t('With the scans of the pages'), t("The recipient also sees the page images. A scan shows everything on the page, including the patient's ID number and phone, which the extracted details leave out. Off by default."))}
-        {scans && <div className="pl-6">{tick(keep, setKeep, t('They can download the pages'), t('They can keep a PDF of each document’s pages, which outlives the link. Off unless you tick it.'))}</div>}
-        {tick(ask, setAsk, t('They can ask questions about it'), t("The recipient can ask an AI assistant about the documents in this link, and only those. Each question sends their words, parts of those documents (including your notes on them) and this link's label to the model provider. Nothing they ask is kept. The copy they hold then also contains the text of every shared page as printed, with names and numbers, which the extracted details leave out. Off by default."))}
-        {tick(approval, setApproval, t('Ask me before anyone opens it'), t('Whoever opens the link must ask, and you approve or deny from your account. You are emailed when someone asks. Only the browser you approve can read it: the link copied elsewhere shows nothing.'))}
+        <LinkOptions value={allows} onChange={patch => setAllows(a => ({ ...a, ...patch }))} chatEnabled={chatEnabled} />
         <p className="text-sm text-gray-600">{t('Whoever opens the link can copy or photograph what they see.')}</p>
         <div>
           <label htmlFor="s-label" className={label}>{t('A name for this link')}</label>

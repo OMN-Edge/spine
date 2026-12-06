@@ -40,6 +40,9 @@ describe('could these be the same?', () => {
     expect(doctorSuggestion(doctor('Popescu I.', { license_code: 'A11111' }), doctor('Popescu Ion', { license_code: 'B22222' }))).toBeNull();
     expect(doctorSuggestion(doctor('Popescu I.', { specialty: 'cardiology' }), doctor('Popescu Ion', { specialty: 'neurology' }))).toBeNull();
     expect(doctorSuggestion(doctor('Popescu'), doctor('Popescu Ion'))).toBeNull();
+    // One specialty read two ways, before the list and after it, does not make two people.
+    expect(doctorSuggestion(doctor('Popescu I.', { specialty: 'medic specialist cardiolog' }), doctor('Popescu Ion', { specialty: 'Cardiology' }))).toEqual({ reason: 'initial', strength: 'likely' });
+    expect(doctorSuggestion(doctor('Popescu I.', { specialty: 'cardiologie' }), doctor('Popescu Ion', { specialty: 'Family medicine' }))).toBeNull();
   });
 });
 

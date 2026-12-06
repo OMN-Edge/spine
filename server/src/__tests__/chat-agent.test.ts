@@ -1,3 +1,4 @@
+import { ModelUnreachableError } from 'spine-core/llm/availability.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { v4 as uuidv4 } from 'uuid';
 import { BaseChatModel, type BaseChatModelParams } from '@langchain/core/language_models/chat_models';
@@ -319,6 +320,26 @@ describe('fallbacks and switches', () => {
     expect(reply.answer).toBe('from the fixed pipeline');
     // Said, so the page can tell the person no change could be prepared.
     expect(reply.limited).toBe(true);
+  });
+
+  it('asks once more where the connection was lost, and keeps a change prepared before the model stopped answering', async () => {
+    await doc('Blood count', 'Complete blood count');
+    let lost = 1;
+    const dropped = new (class extends ScriptedModel { async _generate(m: BaseMessage[]): Promise<ChatResult> { if (lost-- > 0) throw new ModelUnreachableError(new TypeError('Load failed')); return super._generate(m); } })([{ say: 'answered' }]);
+    resetChatLlm(llmWith(dropped));
+    const again = (await ask({ question: 'blood count' })).json();
+    expect(again).toMatchObject({ answer: 'answered' });
+    expect(again.limited).toBeUndefined();
+
+    const stopped = new (class extends ScriptedModel { async _generate(m: BaseMessage[]): Promise<ChatResult> { if (this.seen.length === 2) throw new Error('The operation was aborted due to timeout'); return super._generate(m); } })([
+      { tools: [{ name: 'search_documents', args: { query: 'blood' } }] },
+      { tools: [{ name: 'propose_note', args: { document: 'D1', text: 'Ask about iron.' } }] },
+    ]);
+    resetChatLlm(llmWith(stopped));
+    const kept = (await ask({ question: 'add a note to the blood count: ask about iron' })).json();
+    expect(kept.proposals).toHaveLength(1);
+    expect(kept.answer).toContain('cut off before I finished');
+    expect(kept.limited).toBeUndefined();
   });
 
   it('answers on an empty archive with no model asked, so no question is spent on being told there is nothing (the panel offers the help topics)', async () => {

@@ -22,7 +22,7 @@ afterAll(async () => { await app.close(); });
 beforeEach(async () => {
   for (const userId of [OWNER_ID, otherId]) for (const f of await getStore().sourceFiles.listFor(userId)) await getStore().sourceFiles.delete(userId, f.id);
   for (const dr of await getStore().doctors.listFor(OWNER_ID)) await getStore().doctors.remove(OWNER_ID, dr.id);
-  for (const l of await getStore().shareLinks.listFor(OWNER_ID)) await getStore().shareLinks.revoke(OWNER_ID, l.id);
+  for (const l of await getStore().shareLinks.listFor(OWNER_ID)) await getStore().shareLinks.revoke(OWNER_ID, l.id, new Date().toISOString());
 });
 afterEach(() => resetChatLlm());
 
@@ -525,6 +525,17 @@ describe('reviewing the connections the app suggested', () => {
     expect(text).not.toContain('Old visit');
     expect(text).not.toContain('Held back');
   });
+
+  it('lists a suggestion between documents older than the newest thousand', async () => {
+    const visit = await doc('Old cardiology visit', 'Consultation', '2001-03-01', OWNER_ID, 'consultation_note');
+    const labs = await doc('Old lipid panel', 'Cholesterol', '2001-03-05');
+    await suggest(visit.id, labs.id);
+    const sourceFileId = labs.sourceFileId;
+    for (let i = 0; i < 1000; i++) await seedDocument({ userId: OWNER_ID, sourceFileId, docDate: '2026-02-01', withPage: false });
+    await run([{ tools: [{ name: 'list_suggested_links', args: {} }] }, { say: 'One is waiting.' }]);
+    expect(toolText()).toMatch(/1 suggested connection waiting/);
+    expect(toolText()).toContain('Old lipid panel');
+  }, 60_000);
 
   it('says so when nothing is waiting, and never shows another user’s suggestions', async () => {
     await doc('My only document', 'Something of mine', '2026-03-01');

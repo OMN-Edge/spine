@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { api, type Document, type ShareLink, type ShareRequest } from '../api';
 import { useOnDataChanged } from '../dataChanged';
@@ -6,14 +6,17 @@ import ShareLinkActions from '../components/ShareLinkActions';
 import ShareRequestCard from '../components/ShareRequestCard';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
-import { Combobox } from '../components/Combobox';
+import { Combobox, fold } from '../components/Combobox';
+import PagePreview, { type PreviewPage } from '../components/PagePreview';
+import ListTranslationNote from '../components/ListTranslationNote';
 import { languageName } from '../i18n/useTranslation';
 import { DOC_TYPE_LABELS } from '../components/DocumentCard';
 import { documentByline, documentTitle, tagName } from '../titles';
 import { useListTitles, useTerms } from '../useListTitles';
 import type { MadeLink } from './NewShareLink';
+import { cardFieldClass as input } from '../components/ui';
+import { action } from '../components/buttons';
 
-const input = 'w-full text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500';
 
 /** What a link shares, in words: read from the stored scope, which is JSON for everything but `all`. */
 export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'], tn: ReturnType<typeof useI18n>['tn'], tag?: (text: string) => string): string {
@@ -28,18 +31,44 @@ export function describeScope(link: ShareLink, t: ReturnType<typeof useI18n>['t'
   return link.scope;
 }
 
+/** Whether a document is found by what was typed: in its own words or in the translation shown for it, accents and case aside. */
+export function pickerFinds(query: string, words: Array<string | null | undefined>): boolean {
+  const q = fold(query.trim());
+  return !q || words.some(w => !!w && fold(w).includes(q));
+}
+
+/** How many rows of a scrolled list have been reached, and a few past them: whose titles are worth translating. */
+export const rowsReached = (box: { scrollTop: number; clientHeight: number; scrollHeight: number }, rows: number): number =>
+  Math.min(rows, Math.ceil(((box.scrollTop + box.clientHeight) / Math.max(1, box.scrollHeight)) * rows) + 5);
+
+/** A document's pages as the preview shows them: numbered within the document, not within the file it came in. The pages the owner hid are not among them. */
+export const previewPages = (pages: Document['pages']): PreviewPage[] => (pages ?? []).map((p, i) => ({ id: p.id, page_number: i + 1, rotation: p.rotation }));
+
 /** The documents to pick from, searchable, with the ones already chosen ticked. */
 export function DocumentPicker({ docs, chosen, onChange }: { docs: Document[]; chosen: string[]; onChange: (ids: string[]) => void }) {
   const { t } = useI18n();
   const format = useFormat();
-  const { titleOf } = useListTitles(docs.map(d => d.id), false);
+  // What is kept, for every document, so the search finds the words shown; and the titles of the rows reached, translated as the timeline's are.
+  const kept = useListTitles(docs.map(d => d.id), false);
+  const [asked, setAsked] = useState('');
+  const made = useListTitles(asked ? asked.split(',') : []);
+  const titleOf = (d: Document) => made.titleOf({ id: d.id, title: kept.titleOf(d) });
+  const summaryOf = (d: Document) => made.summaryOf({ id: d.id, ai_summary: kept.summaryOf(d) });
   const [query, setQuery] = useState('');
   const [type, setType] = useState('');
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return docs.filter(d => (!type || d.doc_type === type)
-      && (!q || [d.title, d.provider, d.ai_summary, d.doc_date].some(v => v?.toLowerCase().includes(q))));
-  }, [docs, query, type]);
+  const [reached, setReached] = useState(10);
+  const shown = docs.filter(d => (!type || d.doc_type === type)
+    && pickerFinds(query, [d.title, titleOf(d), d.provider, d.ai_summary, summaryOf(d), d.doc_date]));
+  const next = shown.slice(0, reached).map(d => d.id).join(',');
+  useEffect(() => { setAsked(next); }, [next]);
+  // A look at a document's own pages from its row, without leaving the list: what is ticked, typed and scrolled to stays (the owner's request).
+  const [looking, setLooking] = useState<{ doc: Document; pages: PreviewPage[]; index: number } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const look = async (doc: Document) => {
+    setFailed(null);
+    const pages = previewPages((await api.documents.get(doc.id).catch(() => null))?.pages);
+    if (pages.length > 0) setLooking({ doc, pages, index: 0 }); else setFailed(doc.id);
+  };
   const types = [...new Set(docs.map(d => d.doc_type).filter((x): x is NonNullable<typeof x> => !!x))];
   const picked = new Set(chosen);
   const toggle = (id: string) => onChange(picked.has(id) ? chosen.filter(x => x !== id) : [...chosen, id]);
@@ -66,20 +95,35 @@ export function DocumentPicker({ docs, chosen, onChange }: { docs: Document[]; c
           <button type="button" className="text-brand-600 hover:underline disabled:opacity-50 disabled:no-underline" disabled={chosen.length === 0} onClick={() => onChange([])}>{t('Clear')}</button>
         </span>
       </div>
-      <ul className="max-h-72 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100 bg-white">
+      <ListTranslationNote translating={made.translating} stopped={made.stopped} className="mb-1" />
+      <ul onScroll={e => { const n = rowsReached(e.currentTarget, shown.length); setReached(r => Math.max(r, n)); }} className="max-h-72 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100 bg-white">
         {shown.length === 0 && <li className="p-3 text-sm text-gray-500">{t('No documents match.')}</li>}
         {shown.map(d => (
-          <li key={d.id}>
-            <label className="flex items-start gap-3 px-3 py-2 cursor-pointer hover:bg-gray-50">
+          <li key={d.id} className="flex items-stretch hover:bg-gray-50">
+            <label className="flex min-w-0 flex-1 items-start gap-3 py-2 pl-3 cursor-pointer">
               <input type="checkbox" checked={picked.has(d.id)} onChange={() => toggle(d.id)} className="mt-1" />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-gray-900 truncate">{documentTitle({ ...d, title: titleOf(d) }, t)}</span>
                 <span className="block text-xs text-gray-500 truncate">{documentByline(d, t, format.date)}</span>
+                {failed === d.id && <span role="alert" className="block text-xs text-red-700">{t('Could not open this document.')}</span>}
               </span>
             </label>
+            <button type="button" onClick={() => void look(d)} aria-label={t('View {title}', { title: documentTitle({ ...d, title: titleOf(d) }, t) })} className="shrink-0 px-4 text-sm text-brand-600 hover:underline">{t('View')}</button>
           </li>
         ))}
       </ul>
+      {looking && (
+        <PagePreview
+          pages={looking.pages} index={looking.index} onIndex={index => setLooking(l => l && { ...l, index })} onClose={() => setLooking(null)}
+          caption={() => [documentTitle({ ...looking.doc, title: titleOf(looking.doc) }, t), looking.doc.doc_date && format.date(looking.doc.doc_date)].filter(Boolean).join(' · ')}
+          extras={() => (
+            <label className="flex items-center justify-center gap-2 py-2 text-sm cursor-pointer">
+              <input type="checkbox" checked={picked.has(looking.doc.id)} onChange={() => toggle(looking.doc.id)} />
+              {t('Share this document')}
+            </label>
+          )}
+        />
+      )}
     </div>
   );
 }
@@ -163,7 +207,11 @@ export default function ShareLinks() {
 
   return (
     <div className="max-w-2xl mx-auto">
-      <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900 mb-5">{t('Share')}</h1>
+      {/* Once there are links, theirs is the filled button (Send): this one is outlined, beside the title. */}
+      <div className="mb-5 flex items-center justify-between gap-4">
+        <h1 className="font-display text-[1.75rem] leading-tight font-normal text-gray-900">{t('Share')}</h1>
+        <Link to="/share-links/new" className={`${!loading && live.length === 0 ? action() : action({ kind: 'outlined' })} shrink-0`}>{t('New link')}</Link>
+      </div>
 
       {waiting.length > 0 && (
         <div className="mb-6 space-y-2" aria-live="polite">
@@ -173,11 +221,8 @@ export default function ShareLinks() {
         </div>
       )}
 
-      <Link to="/share-links/new" className="inline-block bg-brand-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-brand-700">{t('New link')}</Link>
-
       {!loading && live.length > 0 && (
-        <section className="mt-8" aria-labelledby="links">
-          <h2 id="links" className="font-medium text-gray-900 mb-3">{t('Links')}</h2>
+        <section aria-label={t('Links')}>
           <ul className="space-y-2">
             {live.map(link => {
               const open = link.id === made?.made;

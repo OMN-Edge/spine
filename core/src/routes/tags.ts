@@ -1,9 +1,7 @@
 import type { HttpApp } from '../http.js';
 import { getStore } from '../store/index.js';
 import { requireAuth } from './middleware.js';
-import { MAX_TAG_LENGTH } from '../tags.js';
-
-const MAX_PROVIDER_LENGTH = 200;
+import { LIMITS } from '../limits.js';
 
 /**
  * The names the app extracted and reuses, kept by the person: tags here, providers beside them. (Doctors have
@@ -28,8 +26,9 @@ export async function tagRoutes(app: HttpApp) {
     const id = tagId(req.params.id);
     const name = req.body?.name;
     if (id === null) return reply.status(404).send({ error: 'not found' });
-    if (typeof name !== 'string' || name.trim() === '' || name.length > MAX_TAG_LENGTH * 2) {
-      return reply.status(400).send({ error: `name must be 1 to ${MAX_TAG_LENGTH} characters` });
+    // Measured as it is kept (trimmed, spaces collapsed), so padding does not count and a longer name is refused rather than cut.
+    if (typeof name !== 'string' || name.trim() === '' || name.trim().replace(/\s+/g, ' ').length > LIMITS.tag) {
+      return reply.status(400).send({ error: `name must be 1 to ${LIMITS.tag} characters` });
     }
     const result = await getStore().tags.rename(req.userId, id, name);
     if (result === 'not_found') return reply.status(404).send({ error: 'not found' });
@@ -62,9 +61,9 @@ export async function tagRoutes(app: HttpApp) {
   // Every document with provider `from` gets `to`. An empty `to` clears it. A name another provider has makes the two one.
   app.post<{ Body: { from?: unknown; to?: unknown } }>('/api/providers/rename', async (req, reply) => {
     const { from, to } = req.body ?? {};
-    if (typeof from !== 'string' || from === '' || from.length > MAX_PROVIDER_LENGTH) return reply.status(400).send({ error: 'from must be a provider name' });
-    if (to !== null && to !== undefined && (typeof to !== 'string' || to.length > MAX_PROVIDER_LENGTH)) {
-      return reply.status(400).send({ error: `to must be a name of at most ${MAX_PROVIDER_LENGTH} characters, or empty` });
+    if (typeof from !== 'string' || from === '' || from.length > LIMITS.provider) return reply.status(400).send({ error: 'from must be a provider name' });
+    if (to !== null && to !== undefined && (typeof to !== 'string' || to.length > LIMITS.provider)) {
+      return reply.status(400).send({ error: `to must be a name of at most ${LIMITS.provider} characters, or empty` });
     }
     const name = typeof to === 'string' ? to.trim().replace(/\s+/g, ' ') : '';
     const changed = await getStore().documents.renameProvider(req.userId, from, name === '' ? null : name);

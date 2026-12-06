@@ -3,6 +3,7 @@ import { api } from '../api';
 import { announceChange } from '../dataChanged';
 import { discard, waiting, type Carried } from '../demo-carry';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 /**
  * Signed in, with the records open: what this browser kept from the demo (SECURITY.md M-39) is offered. Adding it restores the demo's
@@ -50,7 +51,7 @@ export default function DemoCarryOver() {
     <div role="status" className="mb-6 rounded-lg bg-brand-50 border border-brand-200 px-4 py-3 text-sm text-brand-900 flex flex-wrap items-center justify-between gap-3">
       <span>{tn(carried.files, 'This browser kept the file you read in the demo. Add it to your records?', 'This browser kept the {n} files you read in the demo. Add them to your records?')}{error && <span className="block text-red-700">{error}</span>}</span>
       <span className="flex items-center gap-3">
-        <button type="button" onClick={() => void add()} disabled={busy} className="rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700 disabled:opacity-50">{busy ? t('Adding…') : t('Add to my records')}</button>
+        <button type="button" onClick={() => void add()} disabled={busy} className={action({ size: 'sm' })}>{busy ? t('Adding…') : t('Add to my records')}</button>
         <button type="button" onClick={() => void drop()} disabled={busy} className="text-brand-700 hover:underline">{t('Discard')}</button>
       </span>
     </div>

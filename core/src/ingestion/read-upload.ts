@@ -11,8 +11,9 @@ import { scheduleEpisodes } from '../episodes/index.js';
 import { readDocumentsOrWait } from './document-reading.js';
 import { getAccountsStore, getStore } from '../store/index.js';
 import { modelAnswered, waitForModel, type ModelWaiting } from './model-wait.js';
-import { CLAIM_SECONDS, holdWork } from '../work.js';
+import { holdOrLookAgain } from './jobs.js';
 import { readDigitalSigners, readSignatures } from './signatures.js';
+import { documentsOfUpload } from './upload-documents.js';
 
 /**
  * The second stage of reading an upload (SECURITY.md M-29). The first stage turns the file into pages and proposes how they group
@@ -61,7 +62,11 @@ export function startReadingUpload(userId: string, sourceFileId: string, confirm
   const running = jobs.get(sourceFileId);
   if (running?.status === 'running') return running;
   const job = begin(sourceFileId, confirm);
-  void lane(() => run(userId, sourceFileId, confirm, job));
+  // `run` records its own failures on the job; one that escapes it (the claim could not be taken or let go) is logged and ends the job, so it is never left running with nothing said (S9).
+  lane(() => run(userId, sourceFileId, confirm, job)).catch(err => {
+    logger.error('reading an upload stopped', { sourceFileId, error: describeError(err) });
+    if (job.status === 'running') { job.status = 'failed'; job.step = 'failed'; job.error = describeError(err); job.finished_at = new Date().toISOString(); }
+  });
   return job;
 }
 
@@ -82,10 +87,9 @@ function begin(sourceFileId: string, confirm: boolean): ReadingJob {
 
 async function run(userId: string, sourceFileId: string, confirm: boolean, job: ReadingJob): Promise<void> {
   // One device reads an upload's documents at a time (`work.ts`): one that finds them claimed waits, and looks again when the claim would have run out.
-  const held = await holdWork(`read:${sourceFileId}`);
+  const held = await holdOrLookAgain(`read:${sourceFileId}`, () => startReadingUpload(userId, sourceFileId, false));
   if (!held) {
     job.status = 'waiting'; job.step = 'being read on another device';
-    setTimeout(() => startReadingUpload(userId, sourceFileId, false), (CLAIM_SECONDS / 2) * 1000);
     return;
   }
   try { await runHeld(userId, sourceFileId, confirm, job); } finally { held.release(); }
@@ -97,9 +101,9 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
     try {
       const file = await store.sourceFiles.findFor(userId, sourceFileId);
       if (!file) throw new Error('the upload is gone');
-      const docs = await store.documents.listFor(userId, { sourceFileId, includeHidden: true, includeUnconfirmed: true, limit: 1000, offset: 0 });
+      const docs = await documentsOfUpload(store, userId, sourceFileId, 'all');
       // What was given up on is read again only when the owner asks: a start-up, or a wait that ended, would ask the model the same thing for the same answer.
-      const todo = docs.filter(d => d.needs_reading && (confirm || !d.read_failure)).sort((a, b) => a.page_start - b.page_start);
+      const todo = docs.filter(d => d.needs_reading && (confirm || !d.read_failure));
       job.documents = todo.length;
 
       // As many at a time as the model concurrency, the next starting when one ends: the count moves by ones, and a document whose reading takes
@@ -128,7 +132,7 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
 
       if (confirm) {
         scheduleSync(userId);
-        scheduleLinking(userId, (await store.documents.listFor(userId, { sourceFileId, limit: 1000, offset: 0 })).map(d => d.id));
+        scheduleLinking(userId, (await documentsOfUpload(store, userId, sourceFileId, 'shown', false)).map(d => d.id));
         scheduleEpisodes(userId);
       }
       if (waiting) {
@@ -144,7 +148,10 @@ async function runHeld(userId: string, sourceFileId: string, confirm: boolean, j
       logger.warn('reading an upload failed', { sourceFileId, error: describeError(err) });
       job.status = 'failed'; job.step = 'failed'; job.error = describeError(err); job.finished_at = new Date().toISOString();
       // Nothing could be read, so nothing is shown: the grouping asks to be confirmed again, which reads it again.
-      if (confirm) await store.sourceFiles.setGroupingConfirmed(userId, sourceFileId, false).catch(() => undefined);
+      if (confirm) {
+        await store.sourceFiles.setGroupingConfirmed(userId, sourceFileId, false)
+          .catch(resetErr => logger.warn('the grouping of an upload that could not be read could not be set unconfirmed again', { sourceFileId, error: describeError(resetErr) }));
+      }
     }
   }
 }

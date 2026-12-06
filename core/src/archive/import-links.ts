@@ -44,7 +44,7 @@ export class LinkRestore {
         const to = this.ids.get(`${l.to.file}:${l.to.document}`);
         if (!from || !to) continue;
         try {
-          await store.links.restore(this.userId, { from_document_id: from, to_document_id: to, kind: l.kind, source: l.source, state: l.state, reason: l.reason, confidence: l.confidence }, now);
+          await store.links.add(this.userId, { from_document_id: from, to_document_id: to, kind: l.kind, source: l.source, state: l.state, reason: l.reason, confidence: l.confidence }, now, true);
         } catch (err) {
           logger.warn('a link from an export could not be restored', { error: describeError(err) });
         }

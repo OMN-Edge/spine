@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, type ShareLink } from '../api';
 import { useI18n } from '../i18n';
 import { canShare, copyLink, shareLink } from '../share-link';
-import { makeShareSheet, sheetFonts, sheetLanguage } from '../share-sheet';
+import { makeShareSheet, sheetLanguage } from '../share-sheet';
+import { paperFonts } from '../pdf-style';
 import { pdfName } from '../page-pdf';
+import { saveBlob } from '../save-blob';
+import { action } from './buttons';
 
 export type LinkAddress = { url: string; by: string | null; note: string | null } | 'not_kept' | null;
 
@@ -41,11 +44,8 @@ export default function ShareLinkActions({ link, className = '' }: { link: Share
       const shared = (await api.share.detail(link.id).catch(() => null))?.documents ?? null;
       const years = (shared ?? []).map(d => d.doc_date?.slice(0, 4)).filter((y): y is string => !!y).sort();
       const opens = shared ? { documents: shared.length, years: years.length ? (years[0] === years.at(-1) ? years[0]! : `${years[0]}–${years.at(-1)}`) : null } : null;
-      const pdf = await makeShareSheet({ url: a.url, language: sheetLanguage(link.language, lang), expiresAt: link.expires_at, by: a.by, note: a.note, needsApproval: link.require_approval, opens }, await sheetFonts());
-      const href = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
-      const anchor = Object.assign(document.createElement('a'), { href, download: pdfName(`spine link ${link.label ?? ''}`) });
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+      const pdf = await makeShareSheet({ url: a.url, language: sheetLanguage(link.language, lang), expiresAt: link.expires_at, by: a.by, note: a.note, needsApproval: link.require_approval, opens }, await paperFonts());
+      saveBlob(pdf, pdfName(`spine link ${link.label ?? ''}`), 'application/pdf');
     } catch { setPaperFailed(true); }
   };
   return (
@@ -65,7 +65,7 @@ export function LinkActionsView({ address, canSend, copied, shown, paperFailed, 
 }) {
   const { t } = useI18n();
   if (address === 'not_kept') return <p className={`text-xs text-gray-500 ${className}`}>{t('This link’s address was shown once and was not kept. Make a new one.')}</p>;
-  const filled = 'rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700';
+  const filled = action({ size: 'sm' });
   const quiet = 'text-sm text-brand-600 hover:underline';
   return (
     <div className={className}>

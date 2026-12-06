@@ -1,7 +1,9 @@
-import type { FromWorker, Part, SaveState, ToWorker } from './protocol';
+import type { FromWorker, PasskeyUnlock, Part, Person, SaveState, ToWorker } from './protocol';
 import type { KeysResponse } from '../crypto/vault-client';
 import type { KdfParams } from '../crypto/keys';
 import { objectUrlCache } from './object-urls';
+import { saveBlob } from '../save-blob';
+import { jsonInit } from '../http';
 import type { Gone } from './person-gone';
 
 /**
@@ -13,6 +15,8 @@ class CoreWorker {
   /** Resolves when the worker has started listening; a message sent before would be lost. */
   private loaded: Promise<void> = Promise.resolve();
   private onLoaded: () => void = () => {};
+  /** Ends `loaded` with the reason, for a worker that failed before it started listening. */
+  private onFailed: (error: Error) => void = () => {};
   private next = 1;
   /** The streamed replies being read, by request. */
   private streams = new Map<number, ReadableStreamDefaultController<Uint8Array>>();
@@ -25,7 +29,8 @@ class CoreWorker {
     if (this.worker) return this.worker;
     const worker = new Worker(new URL('./core.worker.ts', import.meta.url), { type: 'module' });
     this.worker = worker;
-    this.loaded = new Promise(resolve => { this.onLoaded = resolve; });
+    this.loaded = new Promise((resolve, reject) => { this.onLoaded = resolve; this.onFailed = reject; });
+    this.loaded.catch(() => undefined); // said to each request that waits on it, below
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       const m = event.data;
       // SQLite's own worker support announces itself on the same channel; it is not for us.
@@ -35,7 +40,12 @@ class CoreWorker {
       if ('people' in m) { if (m.people.gone !== null) { gone = m.people.gone; window.dispatchEvent(new CustomEvent(PERSON_GONE, { detail: m.people.gone })); window.dispatchEvent(new Event(PROFILE_CHANGED)); } window.dispatchEvent(new Event(PEOPLE_CHANGED)); return; }
       if ('trace' in m) { if (m.trace === 'loaded') this.onLoaded(); else { lastStep = m.trace; console.debug('[core]', m.trace); } return; }
       if ('chunk' in m) { this.streams.get(m.id)?.enqueue(new Uint8Array(m.chunk)); return; }
-      if ('end' in m) { try { this.streams.get(m.id)?.close(); } catch { /* the reader already left */ } this.streams.delete(m.id); return; }
+      if ('end' in m) {
+        const stream = this.streams.get(m.id);
+        try { if (m.error === undefined) stream?.close(); else stream?.error(Object.assign(new Error(m.error), { name: 'CoreError' })); } catch { /* the reader already left */ }
+        this.streams.delete(m.id);
+        return;
+      }
       const w = this.waiting.get(m.id);
       if (!w) return;
       this.waiting.delete(m.id);
@@ -48,6 +58,8 @@ class CoreWorker {
       console.error('the core failed', event.message, event.filename, event.lineno);
       for (const w of this.waiting.values()) w.reject(error);
       this.waiting.clear();
+      // One that never started listening never will: what is sent after (signing out among it) is refused with this, not left waiting for ever.
+      this.onFailed(error);
     };
     return worker;
   }
@@ -57,7 +69,7 @@ class CoreWorker {
     const w = this.ensure();
     return new Promise<Extract<FromWorker, { ok: true }>>((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      void this.loaded.then(() => w.postMessage({ ...message, id }, transfer));
+      this.loaded.then(() => w.postMessage({ ...message, id }, transfer), (error: Error) => { this.waiting.delete(id); reject(error); });
     });
   }
 
@@ -86,7 +98,7 @@ class CoreWorker {
   }
 
   /** The same with a passkey's PRF output: the worker opens the account key with it. Handed over, not copied. */
-  async unlockWithPasskey(passkey: { prf: Uint8Array; credentialId: string; wrapped: string }, profileId?: string): Promise<void> {
+  async unlockWithPasskey(passkey: PasskeyUnlock, profileId?: string): Promise<void> {
     await this.send({ type: 'startWithPasskey', passkey, profileId }, [passkey.prf.buffer]);
     this.ready = true;
   }
@@ -247,8 +259,7 @@ export class UnsavedChangesError extends Error {
   constructor() { super('some changes are not saved yet'); this.name = 'UnsavedChangesError'; }
 }
 
-/** A person whose records the account may open: its own, a child's, or one another account let it into. */
-export interface Person { id: string; name: string; kind?: 'child'; born?: string; /** The account holder's own person ("Me"). */ self?: true; shared?: { owner: string; /** The keeper's name, where their account has one (the address otherwise names them). */ ownerName?: string | null; role: 'guardian' | 'viewer' | 'self' } }
+export type { Person };
 
 /** The owner's core: their vault, opened with the master key. */
 export const device = new CoreWorker();
@@ -283,7 +294,7 @@ export async function appFetch(url: string, init?: RequestInit): Promise<Respons
     if (res.ok && reading && (asked || (init?.method ?? 'GET') === 'GET')) {
       const doc = /^\/api\/share\/[^/]+\/documents\/([^/?]+)$/.exec(url)?.[1];
       if (doc || asked || /^\/api\/share\/[^/]+\/documents(\?|$)/.test(url)) {
-        void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(doc ? { document_id: doc, check: reading.check } : { check: reading.check }) }).catch(() => undefined);
+        void fetch(`/api/shared/${encodeURIComponent(reading.id)}/opened`, jsonInit('POST', doc ? { document_id: doc, check: reading.check } : { check: reading.check })).catch(() => undefined);
       }
     }
     return res;
@@ -309,9 +320,5 @@ export async function downloadFromDevice(url: string, filename: string): Promise
     throw new Error(`could not make the file (${res.status}${why ? `: ${why}` : ''})`);
   }
   const disposition = res.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1];
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(await res.blob());
-  link.download = disposition ?? filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  saveBlob(await res.blob(), disposition ?? filename);
 }

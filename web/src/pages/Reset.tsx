@@ -3,14 +3,17 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { takeTokenFromUrl, useAuth } from '../auth';
 import { resetError } from '../auth-errors';
-import AuthCard, { buttonClass, Field, Notice } from '../components/AuthCard';
+import AuthCard, { Field, Notice } from '../components/AuthCard';
+import { buttonClass } from '../components/buttons';
 import RecoveryKit from '../components/RecoveryKit';
 import Working from '../components/Working';
 import { useI18n } from '../i18n';
 import { checkPasswordPolicy } from '../crypto/password-policy';
+import { policyMessage } from '../crypto/password-words';
 import { createAccountKeys, resetProof, resetWithRecovery, type NewAccount, type VaultKeyPayload } from '../crypto/keys';
 import { OpenError } from '../crypto/seal';
 import { readRecoveryKey } from '../crypto/recovery-kit';
+import { Loading } from '../components/ui';
 
 type Stored = Pick<VaultKeyPayload, 'wrapped_by_recovery' | 'public_key' | 'wrapped_private_key'>;
 type Mode = { kind: 'loading' } | { kind: 'legacy' } | { kind: 'vault'; stored: Stored } | { kind: 'bad'; text: string };
@@ -22,8 +25,7 @@ type ResetField = 'kit' | 'password' | 'again';
 function passwordProblem(t: Translate, password: string, again: string): { at: ResetField; text: string } | null {
   const problem = checkPasswordPolicy(password);
   if (problem) {
-    return { at: 'password', text: problem === 'short' ? t('The password must be at least 12 characters.') : problem === 'long' ? t('The password is too long.')
-      : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.') };
+    return { at: 'password', text: t(policyMessage(problem)) };
   }
   return password !== again ? { at: 'again', text: t('The two passwords do not match.') } : null;
 }
@@ -146,7 +148,7 @@ export default function Reset() {
       ) : mode.kind === 'bad' ? (
         <Notice kind="error">{mode.text}</Notice>
       ) : mode.kind === 'loading' ? (
-        <p className="text-gray-500">{t('Loading…')}</p>
+        <Loading className="text-gray-500" />
       ) : mode.kind === 'legacy' && !fresh ? (
         <form onSubmit={startOver}>
           {newPassword(true)}

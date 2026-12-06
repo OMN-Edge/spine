@@ -1,6 +1,7 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { meterKey, type Entitlements } from 'spine-core/billing/plans.js';
 import { carriedMonths, carriedPages } from 'spine-core/billing/carry.js';
+import { utcMonth } from './window.js';
 
 /** The month a paid plan began to count pages for an account or a pool, kept as YYYYMM (a number, with no month in its name, so nothing forgets it). */
 const SINCE = 'bank:since';
@@ -24,7 +25,7 @@ async function sinceOf(store: AccountsStore, user: string, month: string): Promi
  */
 export async function pagesAllowed(store: AccountsStore, user: string, e: Entitlements, grant: number, now: Date, pool: boolean): Promise<number> {
   if (e.carryMonths <= 1 || e.aiPeriod !== 'month') return grant;
-  const month = now.toISOString().slice(0, 7);
+  const month = utcMonth(now);
   const since = await sinceOf(store, user, month);
   const months = carriedMonths(since, month);
   const used = new Map<string, number>();

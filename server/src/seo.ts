@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { publicUrl, settings } from 'spine-core/config.js';
-import { billingOn } from './billing/config.js';
+import { billingOn } from './billing/settings.js';
 
 /**
  * What a search engine is told about the public pages, from this instance's own address (`SPINE_DOMAIN`), so that every way of serving the app

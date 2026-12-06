@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { InterfaceLanguage } from 'spine-core/languages';
 import { screensIn, useI18n } from '../i18n';
 import { languageName } from '../i18n/useTranslation';
+import { fill } from '../i18n/fill';
 import { formatDate, formatDayMonth } from '../format';
 import { vertebraPath } from './vertebra';
 
@@ -186,7 +187,7 @@ export function ValueOverYears() {
 export function ShareSlip() {
   const { t, lang } = useI18n();
   const day = (iso: string) => formatDayMonth(iso, screensIn(lang));
-  const held = [t('Lab result'), t('Imaging'), t('Consultation')];
+  const held = [t('Lab result'), t('Investigation'), t('Consultation')];
   const left = [{ title: t('Blood test'), year: 2024 }, { title: t('Vaccinations'), year: 2020 }];
   const box = (picked: boolean) => (
     <span className={`grid h-[1.15rem] w-[1.15rem] shrink-0 place-items-center rounded-sm border-[1.5px] ${picked ? 'border-accent-stamp bg-accent-stamp' : 'border-sheet-ink/35'}`}>
@@ -249,7 +250,7 @@ export const SHARED_PAGE_IT = {
  */
 export function SharedPage() {
   const { t } = useI18n();
-  const it = (english: keyof typeof SHARED_PAGE_IT, values: Record<string, string> = {}) => SHARED_PAGE_IT[english].replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
+  const it = (english: keyof typeof SHARED_PAGE_IT, values: Record<string, string> = {}) => fill(SHARED_PAGE_IT[english], values);
   return (
     <div role="img" aria-label={t('The page a doctor opens from a share link: a read-only view of three documents with their titles in Italian, a note that they are translated with a button that shows the original, and the day the link ends.')}
       className="leaf mx-auto w-full max-w-[26rem] rotate-[0.6deg] rounded-lg border-t-[3px] border-t-accent-stamp px-5 pb-4 pt-5 shadow-[0_18px_36px_-20px_rgb(21_34_30/0.5)]">
@@ -283,7 +284,7 @@ export function FolderSplit() {
   const parts = [
     { title: t('Lab result'), from: 1, to: 3 },
     { title: t('Consultation'), from: 4, to: 9 },
-    { title: t('Imaging'), from: 10, to: 14 },
+    { title: t('Investigation'), from: 10, to: 14 },
   ];
   return (
     <div role="img" aria-label={t('One scan of 14 pages, parted into the three documents it holds: a lab result, a consultation and imaging, each with its pages.')} className="w-full max-w-[26rem]">

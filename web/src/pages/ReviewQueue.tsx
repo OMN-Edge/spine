@@ -8,6 +8,8 @@ import ListTranslationNote from '../components/ListTranslationNote';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useScreen } from '../components/ChatProvider';
+import { Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 /** How many documents of an upload the queue lists before "Show the other …". */
 const LISTED = 5;
@@ -31,7 +33,7 @@ export default function ReviewQueue() {
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return <p className="text-gray-500 text-sm">{t('Loading…')}</p>;
+  if (loading) return <Loading />;
   const groups = groupForReview(docs, uploads);
   // With many groups only the newest is open: the rest are one line each until opened.
   const folded = groups.length > 3;
@@ -49,7 +51,7 @@ export default function ReviewQueue() {
       <ListTranslationNote translating={translating} stopped={stopped} className="-mt-3 mb-4" />
 
       {docs.some(d => (d.to_check ?? 0) > 0) && (
-        <p className="mb-6"><Link to="/review/fields" className="inline-block rounded border border-gray-300 bg-white px-4 py-1.5 text-sm text-gray-800 hover:bg-gray-50">{t('Check the {n} values read with low confidence', { n: docs.reduce((n, d) => n + (d.to_check ?? 0), 0) })}</Link></p>
+        <p className="mb-6"><Link to="/review/fields" className={`${action({ kind: 'outlined' })} inline-block`}>{t('Check the {n} values read with low confidence', { n: docs.reduce((n, d) => n + (d.to_check ?? 0), 0) })}</Link></p>
       )}
 
       {docs.length === 0 ? (

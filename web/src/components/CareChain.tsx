@@ -8,6 +8,8 @@ import LinkWhyLine from './LinkWhy';
 import { documentTitle } from '../titles';
 import { useListTitles } from '../useListTitles';
 import GuideTip from './GuideTip';
+import ChainList from './ChainList';
+import { action } from './buttons';
 
 /** How many suggestions are listed before "Show all". */
 const SUGGESTED_SHOWN = 5;
@@ -66,17 +68,9 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
   if (!chain) return null;
 
   const byId = new Map(chain.nodes.map(n => [n.id, n]));
-  const name = (n: ChainNode | undefined) => (n ? documentTitle({ ...n, title: titleOf(n) }, t) : '');
+  const name = (n: ChainNode) => documentTitle({ ...n, title: titleOf(n) }, t);
   // A document is told apart by more than its title (several are "Medical report"): its date and, where there is one, who wrote it or where it came from.
   const label = (n: ChainNode | undefined) => (n ? [name(n), n.doc_date ? format.date(n.doc_date) : null].filter(Boolean).join(' · ') : '');
-  const phrase = (e: ChainEdge): string => {
-    const other = label(byId.get(e.from));
-    switch (e.kind) {
-      case 'requests': return t('requested by {document}', { document: other });
-      case 'follow_up': return t('follow-up of {document}', { document: other });
-      case 'same_episode': return t('same episode as {document}', { document: other });
-    }
-  };
   // The chain is what the owner has confirmed. What the app only suggests is one list of its own below it, each suggestion said once with both documents and their dates, not hung under whichever one is later.
   const confirmed = chain.edges.filter(e => e.state !== 'proposed');
   const suggested = chain.edges.filter(e => e.state === 'proposed');
@@ -106,29 +100,10 @@ export default function CareChain({ documentId, quiet = false }: { documentId: s
       {failed && <p className="text-xs text-red-600 mb-2">{t('Something went wrong. Try again.')}</p>}
 
       {hasChain ? (
-        <ol className="border-l-2 border-gray-200 ml-1 space-y-3">
-          {nodes.map(n => {
-            const here = n.id === documentId;
-            const incoming = confirmed.filter(e => e.to === n.id);
-            return (
-              <li key={n.id} className="pl-4 relative">
-                <span className={`absolute -left-[7px] top-1.5 w-3 h-3 rounded-full border-2 border-white ${here ? 'bg-brand-600' : 'bg-gray-400'}`} />
-                <div className="flex items-baseline justify-between gap-3">
-                  {here
-                    ? <span className="text-sm font-medium text-gray-900 truncate">{name(n)}</span>
-                    : <Link to={`/documents/${n.id}`} className="text-sm text-brand-700 hover:underline truncate">{name(n)}</Link>}
-                  <span className="text-xs text-gray-500 shrink-0">{n.doc_date ? format.date(n.doc_date) : ''}</span>
-                </div>
-                {incoming.map(e => (
-                  <div key={`${e.from}|${e.kind}`} className="mt-1 text-xs text-gray-600">
-                    <span>{phrase(e)}</span>
-                    <button type="button" onClick={() => decide(e, 'dismissed')} className="ml-2 text-gray-500 hover:text-gray-600 hover:underline">{t('Remove')}</button>
-                  </div>
-                ))}
-              </li>
-            );
-          })}
-        </ol>
+        <ChainList
+          nodes={nodes} edges={confirmed} hereId={documentId} hrefOf={id => `/documents/${id}`} nameOf={name}
+          after={e => <button type="button" onClick={() => decide(e, 'dismissed')} className="ml-2 text-gray-500 hover:text-gray-600 hover:underline">{t('Remove')}</button>}
+        />
       ) : suggested.length === 0 && (
         <p className="text-xs text-gray-500">
           {chain.searching ? t('Looking for links…') : chain.enabled ? t('No linked documents yet.') : t('No linked documents. Looking for links is switched off on this server; you can still add one.')}
@@ -239,7 +214,7 @@ function AddLink({ documentId, onDone }: { documentId: string; onDone: () => voi
         </>
       )}
       {error && <p className="text-xs text-red-600">{t('Something went wrong. Try again.')}</p>}
-      <button type="button" onClick={save} disabled={!picked} className="px-3 py-1.5 text-sm rounded bg-brand-600 text-white disabled:bg-gray-300">{t('Add link')}</button>
+      <button type="button" onClick={save} disabled={!picked} className={action({ size: 'sm' })}>{t('Add link')}</button>
     </div>
   );
 }

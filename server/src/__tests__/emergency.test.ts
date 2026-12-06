@@ -271,6 +271,23 @@ describe.runIf(records)('the owner’s emergency card', () => {
     await call('DELETE', '/api/emergency/publish');
   });
 
+  it('shows a kept card that cannot be read as an empty one, and never sends it in place of the card that is out', async () => {
+    await call('PUT', '/api/emergency', CARD_BODY);
+    const on = (await call('POST', '/api/emergency/publish')).json().published;
+    sent.length = 0;
+    await getStore().emergency.save(OWNER_ID, '{ not a card', new Date().toISOString());
+    const shown = await call('GET', '/api/emergency');
+    expect(shown.statusCode).toBe(200);
+    expect(shown.json()).toMatchObject({ card: { name: '', allergies: [] }, published: { id: on.id } });
+    expect((await call('POST', '/api/emergency/reviewed')).statusCode).toBe(200);
+    expect((await call('POST', '/api/emergency/replace')).json()).toMatchObject({ code: 'empty' });
+    expect(sent).toEqual([]);
+    expect(revoked).toEqual([]);
+    // Written again, it is a card as before.
+    expect((await call('PUT', '/api/emergency', CARD_BODY)).json().card.name).toBe('Jane Example');
+    await call('DELETE', '/api/emergency/publish');
+  });
+
   it('takes over the card an earlier owner published, only where there is one, and says so when it cannot', async () => {
     await call('DELETE', '/api/emergency/publish');
     expect((await call('POST', '/api/emergency/take-over')).statusCode).toBe(200);

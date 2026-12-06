@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { api } from '../api';
-import AuthCard, { buttonClass, Field, Notice } from '../components/AuthCard';
+import AuthCard, { Field, Notice } from '../components/AuthCard';
+import { buttonClass } from '../components/buttons';
 import RecoveryKit from '../components/RecoveryKit';
 import { checkPasswordPolicy } from '../crypto/password-policy';
+import { policyMessage } from '../crypto/password-words';
 import { createAccountKeys, type NewAccount } from '../crypto/keys';
 import { VaultSession } from '../crypto/vault-client';
 import { vaultState } from '../crypto/vault-state';
@@ -25,17 +27,12 @@ export default function VaultSetup({ done }: { done: () => void }) {
   const [account, setAccount] = useState<NewAccount | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const message = (problem: 'short' | 'long' | 'easy') =>
-    problem === 'short' ? t('The password must be at least 12 characters.')
-      : problem === 'long' ? t('The password is too long.')
-      : t('That password is too easy to guess: use a longer phrase that is not a common word, a pattern or part of your address.');
-
   const choose = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setFieldError(null);
     const problem = checkPasswordPolicy(password, { email });
-    if (problem) return setFieldError({ at: 'password', text: message(problem) });
+    if (problem) return setFieldError({ at: 'password', text: t(policyMessage(problem)) });
     if (password !== again) return setFieldError({ at: 'again', text: t('The two passwords do not match.') });
     setBusy(true);
     try { setAccount(await createAccountKeys(password)); } catch { setError(t('Something went wrong. Try again.')); } finally { setBusy(false); }

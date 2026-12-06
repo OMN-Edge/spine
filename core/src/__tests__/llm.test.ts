@@ -164,4 +164,16 @@ describe('the title the extraction asks for', () => {
     expect(prompt).toContain('Raport medical: endocrinologie, TSH și FT4');
     expect(prompt).toContain('Never put the date, the clinic or the patient');
   });
+  // The owner: the stamp stays as printed; what a consultation is filed under is apart from it, and from a fixed list (2026-12-05).
+  it('asks for a consultation\'s specialty as a name of the list, and for a doctor\'s as printed', async () => {
+    const { buildExtractionPrompt, buildStampReadingPrompt } = await import('../llm/prompts.js');
+    const { SPECIALTY_NAMES } = await import('../specialties.js');
+    const prompt = buildExtractionPrompt('Scrisoare medicală\nDr. Ionescu Ana, medic primar ORL');
+    expect(prompt).toContain('A consultation_note\'s "specialty" field');
+    expect(prompt).toContain(SPECIALTY_NAMES.join('; '));
+    expect(prompt).toContain('"ORL" and "HNO" are "Otolaryngology"');
+    expect(prompt).toContain('a doctor\'s own specialty in "doctors" stays as the document prints it');
+    expect(buildStampReadingPrompt(1)).toContain('specialty: the specialty as printed');
+    expect(buildStampReadingPrompt(1)).not.toContain('Otolaryngology');
+  });
 });

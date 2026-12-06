@@ -7,6 +7,7 @@ import { readInviteCode } from '../crypto/delegation';
 import { keepInvite } from '../invite';
 import { invitationText, inviterName } from '../invitation-text';
 import { useI18n } from '../i18n';
+import { action } from '../components/buttons';
 
 /**
  * Where a link to an invitation lands (`/invite#<code>`): the code is taken out of the address and kept for this tab, and the person reads
@@ -52,7 +53,7 @@ export default function Invite() {
               </p>
               {seen !== 'unknown' && seen.names?.person && <p>{t('To open them you need a Spine account of your own, which only you can open.')}</p>}
               <p className="flex gap-4">
-                <Link to="/register?ref=invite" className="rounded bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700">{t('Create an account')}</Link>
+                <Link to="/register?ref=invite" className={action()}>{t('Create an account')}</Link>
                 <Link to="/login" className="self-center text-brand-600 hover:underline">{t('Sign in')}</Link>
               </p>
             </>

@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { GoogleAuth } from 'google-auth-library';
 import { checkKey, checkPrefix, ObjectsConfigError, type ObjectStore } from './types.js';
+import { reasonOf } from '../failure.js';
 
 /** Where requests get their credentials: the server's identity on Google Cloud (Application Default Credentials), or a test's stand-in. */
 export interface Credentials { headers(): Promise<Record<string, string>> }
@@ -49,7 +50,7 @@ export function createGcsObjects(options: GcsOptions): ObjectStore {
       try {
         res = await doFetch(url, { method, headers: { ...(await credentials.headers()), ...headers }, body: body as unknown as RequestInit['body'], signal: AbortSignal.timeout(60_000) });
       } catch (err) {
-        if (attempt >= delays.length) throw new Error(`the object store could not be reached: ${err instanceof Error ? err.message : String(err)}`);
+        if (attempt >= delays.length) throw new Error(`the object store could not be reached: ${reasonOf(err)}`);
       }
       if (res && res.status !== 429 && res.status < 500) return res;
       if (attempt >= delays.length) throw new Error(`the object store answered ${res?.status}`);
@@ -86,6 +87,16 @@ export function createGcsObjects(options: GcsOptions): ObjectStore {
         return { body: Readable.from([whole]), size: whole.length };
       }
       return { body: Readable.fromWeb(res.body as never), size };
+    },
+
+    async size(key) {
+      // The object's metadata (the JSON API without `alt=media`), which says its size as a decimal string.
+      const res = await call('GET', `${base}/storage/v1/b/${bucket}/o/${encodeURIComponent(named(checkKey(key)))}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw failed('a look at an object', res);
+      const size = Number(((await res.json()) as { size?: unknown }).size);
+      if (!Number.isInteger(size) || size < 0) throw new Error('the object store did not say how large an object is');
+      return size;
     },
 
     async remove(key) {

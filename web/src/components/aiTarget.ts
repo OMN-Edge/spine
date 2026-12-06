@@ -15,9 +15,4 @@ export function loadAiTarget(): Promise<AiTarget | null> {
   return capabilities().then(c => (c.aiReading.enabled ? c.aiReading : null)).catch(() => null);
 }
 
-/** How an upload is read on this server, for saying what "Read whole document" will do. */
-export function loadReading() {
-  return capabilities().then(c => c.reading).catch(() => null);
-}
-
 export const whereTo = (target: AiTarget) => (target.endpoint ? `${target.provider} (${target.endpoint})` : target.provider);

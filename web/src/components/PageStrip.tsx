@@ -12,7 +12,7 @@ const MARGIN = 0.025;
  * value and its place on the paper are in one screen. Where the reading found no place for it (no box), the band is absent and
  * "See the page" switches to the paper at that page.
  */
-export default function PageStrip({ page, highlight, onSeePage }: { page: Pick<Page, 'id' | 'rotation' | 'page_number'>; highlight: Highlight; onSeePage: () => void }) {
+export default function PageStrip({ page, highlight, onSeePage, src }: { page: Pick<Page, 'id' | 'rotation' | 'page_number'>; highlight: Highlight; onSeePage: () => void; /** Where the page's picture is, when it is not the owner's own (a shared link's). */ src?: string }) {
   const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; ratio: number } | null>(null);
@@ -42,7 +42,7 @@ export default function PageStrip({ page, highlight, onSeePage }: { page: Pick<P
       <p className="mb-1 text-[11px] text-gray-500">{t('As it is on the paper:')}</p>
       <div ref={box} className="relative w-full overflow-hidden rounded border border-gray-200 bg-white" style={{ height: size ? `${height}px` : '3.5rem' }}>
         <div className="absolute inset-x-0" style={{ top: `-${offset}px` }}>
-          <DeviceImg src={`/api/pages/${page.id}/image?r=${page.rotation ?? 0}`} alt={t('Page {n}', { n: page.page_number })} className="block w-full max-w-none select-none" draggable={false} />
+          <DeviceImg src={src ?? `/api/pages/${page.id}/image?r=${page.rotation ?? 0}`} alt={t('Page {n}', { n: page.page_number })} className="block w-full max-w-none select-none" draggable={false} />
           {size && (
             <div
               className="pointer-events-none absolute rounded border-2 border-yellow-400 bg-yellow-100/30"

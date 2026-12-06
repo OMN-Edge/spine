@@ -33,7 +33,8 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const TEST_PATH = /(^|\/)(__tests__|__integration__|testing)\/|\.test\.tsx?$/;
+/** Tests, and their support: the folders of tests, the helpers under `testing/`, and a plugin kind's contract suite in billing (`plugins/<kind>/contract.ts`, run by the tests and left out of the build). */
+const TEST_PATH = /(^|\/)(__tests__|__integration__|testing)\/|\.test\.tsx?$|^billing\/service\/src\/plugins\/[^/]+\/contract\.ts$/;
 const isTest = (file: string) => TEST_PATH.test(rel(file));
 /** The Node tools exist to run the whole app on Node in tests, so they are test support, not production. */
 const NODE_TOOLS = /^server\/src\/native\//;
@@ -119,7 +120,7 @@ describe('S2 — core is platform-neutral', () => {
   // The files that use it are listed so a new one is a decision, and the list can only shrink.
   const BUFFER_USERS = [
     'archive/export.ts', 'archive/zip-read.ts', 'archive/zip-write.ts', 'file-kind.ts', 'files.ts', 'ingestion/accept-upload.ts',
-    'ingestion/convert.ts', 'ingestion/photo-set.ts', 'native-tools.ts', 'similarity/index.ts', 'store/sqlite/embeddings.ts', 'store/types.ts',
+    'ingestion/convert.ts', 'ingestion/photo-set.ts', 'native-tools.ts', 'similarity/index.ts', 'store/sqlite/embeddings.ts', 'store/types/records.ts',
   ];
   it('uses the Buffer global only in the files on the list (E2)', () => {
     const users = production('core').filter(f => /\bBuffer\b/.test(fs.readFileSync(f, 'utf8'))).map(f => rel(f).replace(/^core\/src\//, '')).sort();
@@ -202,68 +203,78 @@ describe('S14 — accounts and sign-in have one door', () => {
   });
 });
 
-describe('S15 — the ANAF link is a package that names nothing of Spine\u2019s', () => {
-  const PACKAGE = 'packages/anaf/';
-  it('imports only its own files and Node\u2019s built-ins (so it can be taken out of the repository as it is)', () => {
+describe('S15 — billing is a service of its own that imports nothing of Spine\u2019s', () => {
+  /** What each part of billing may import beyond its own files and Node: the client nothing; the service the client by name, and pdfkit, which draws an invoice (`plugins/tax/anaf/document.ts`). */
+  const ALLOWED: Record<string, Set<string>> = { 'billing/client/': new Set(), 'billing/service/': new Set(['billing-client', 'pdfkit']) };
+  it('imports only its own files, Node\u2019s built-ins and the packages on the list, tests included (so it can be taken out of the repository as it is)', () => {
     const offenders: string[] = [];
-    for (const file of walk(path.join(repo, PACKAGE, 'src'))) {
-      if (isTest(file)) continue;
-      for (const spec of specifiers(file)) {
-        if (isRelative(spec)) { if (!target(file, spec).startsWith(`${PACKAGE}src/`)) offenders.push(`${rel(file)} -> ${spec}`); continue; }
-        // pdfkit and the font it draws with are what the invoice's PDF is made of (`document.ts`): third-party libraries that name nothing of Spine's, declared in the package's own package.json.
-        if (!BUILTINS.has(spec) && spec !== 'pdfkit') offenders.push(`${rel(file)} -> ${spec} (a package: add it to this check and say why, or leave it out)`);
+    for (const [part, packages] of Object.entries(ALLOWED)) {
+      for (const file of walk(path.join(repo, part, 'src'))) {
+        for (const spec of specifiers(file)) {
+          if (isRelative(spec)) { if (!target(file, spec).startsWith(`${part}src/`)) offenders.push(`${rel(file)} -> ${spec}`); continue; }
+          // A test may use its runner, and PDF.js to read back a PDF it made (both declared as the service's dev dependencies).
+          if (isTest(file) && ['vitest', 'pdfjs-dist'].includes(packageOf(spec))) continue;
+          if (!BUILTINS.has(spec) && !packages.has(packageOf(spec))) offenders.push(`${rel(file)} -> ${spec} (a package: add it to this check and say why, or leave it out)`);
+        }
       }
     }
     expect(offenders).toEqual([]);
   });
 
-  it('is reached from the server by its name and only through its index, by production code (its own tests and the server\u2019s reach into it)', () => {
-    const offenders: string[] = [];
-    for (const file of production('server')) {
-      for (const spec of specifiers(file)) {
-        if (isRelative(spec) && /(^|\/)anaf\//.test(target(file, spec))) offenders.push(`${rel(file)} -> ${spec} (by path: name the package)`);
-        if (/^spine-anaf\//.test(spec) && spec !== 'spine-anaf/index.js') offenders.push(`${rel(file)} -> ${spec}`);
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
-
-  it('is built before the server and declared by it, and is in the lockfile\u2019s workspaces', () => {
+  it('is built before the server and declared by it, and both parts are in the lockfile\u2019s workspaces', () => {
     const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[]; scripts: Record<string, string> };
-    expect(root.workspaces).toContain('packages/anaf');
-    expect(root.scripts['build:server']).toMatch(/build:anaf.*spine-server/);
-    expect(root.scripts.build).toMatch(/build:anaf.*spine-server.*spine-web/);
+    expect(root.workspaces).toEqual(expect.arrayContaining(['billing/client', 'billing/service']));
+    expect(root.scripts['build:server']).toMatch(/build:billing.*spine-server/);
+    expect(root.scripts.build).toMatch(/build:billing.*spine-server.*spine-web/);
+    expect(root.scripts['build:billing']).toMatch(/billing-client.*billing-service/);
     const server = JSON.parse(fs.readFileSync(path.join(repo, 'server/package.json'), 'utf8')) as { dependencies: Record<string, string> };
-    expect(Object.keys(server.dependencies)).toContain('spine-anaf');
+    expect(Object.keys(server.dependencies)).toEqual(expect.arrayContaining(['billing-client', 'billing-service']));
   });
 });
 
-describe('S16 — the billing package names no plan and nothing of Spine\u2019s', () => {
-  const PACKAGE = 'packages/billing/';
-  it('imports only its own files, Node\u2019s built-ins and the ANAF package (so what a price is for is passed to it, and it can be taken out as it is)', () => {
+describe('S16 — Spine reaches billing through its client alone', () => {
+  /** Where Spine keeps its side of billing: the client, the events it reacts to, its copy of the subscriptions, and (while billing runs in this process) the store billing is given. */
+  const SIDE = 'server/src/billing/';
+  const spine = () => [...production('core'), ...production('server'), ...production('web')].filter(f => !rel(f).startsWith(SIDE));
+  /** The code of a file without its comments and without the paths of its routes, so prose, and an address the web app or a provider calls, are not a use of anything. */
+  const code = (file: string) => fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/[^\n]*$/gm, '').replace(/(['"`])\/(api|admin)\/[^'"`]*\1/g, "''");
+
+  it('imports billing-client and nothing else of billing, outside its own side', () => {
     const offenders: string[] = [];
-    for (const file of walk(path.join(repo, PACKAGE, 'src'))) {
-      if (isTest(file)) continue;
+    for (const file of spine()) {
       for (const spec of specifiers(file)) {
-        if (isRelative(spec)) { if (!target(file, spec).startsWith(`${PACKAGE}src/`)) offenders.push(`${rel(file)} -> ${spec}`); continue; }
-        if (!BUILTINS.has(spec) && !/^spine-anaf\//.test(spec)) offenders.push(`${rel(file)} -> ${spec} (a package: add it to this check and say why, or leave it out)`);
+        if (packageOf(spec) === 'billing-service') offenders.push(`${rel(file)} -> ${spec}`);
+        if (isRelative(spec) && /^billing\//.test(target(file, spec))) offenders.push(`${rel(file)} -> ${spec} (by path)`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
-  it('is reached from the server by its name, never by a path, and is built before the server', () => {
-    const offenders: string[] = [];
-    for (const file of production('server')) {
-      for (const spec of specifiers(file)) if (isRelative(spec) && /(^|\/)packages\/billing\//.test(target(file, spec))) offenders.push(`${rel(file)} -> ${spec}`);
-    }
+  /** The one file of Spine that hands billing its tables (billing's store port over the accounts store, while billing runs in this process). */
+  const PORT = `${SIDE}store.ts`;
+  /** A call of a repository of billing's tables, or a use of them handed on (`store.billing`, `getAccountsStore().catalog`). */
+  const readsBilling = (text: string) => /\.(billing|catalog)\.[A-Za-z]+\(|\befactura[A-Z][A-Za-z]*\(|\b(store|tx|accounts|getAccountsStore\(\)|store\(\))\.(billing|catalog)\b/.test(text);
+
+  it('reads none of billing\u2019s tables but through the store port: no store.billing nor store.catalog anywhere in the server or core, its own side included, but in the port (the store itself implements them; the web app has no store)', () => {
+    const files = [...production('core'), ...production('server')].filter(f => !rel(f).startsWith('core/src/store/') && rel(f) !== PORT);
+    const offenders = files.filter(f => readsBilling(code(f))).map(rel);
     expect(offenders).toEqual([]);
-    const root = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8')) as { workspaces: string[]; scripts: Record<string, string> };
-    expect(root.workspaces).toContain('packages/billing');
-    expect(root.scripts['build:server']).toMatch(/build:billing.*spine-server/);
-    expect(root.scripts.build).toMatch(/build:billing.*spine-server.*spine-web/);
-    const server = JSON.parse(fs.readFileSync(path.join(repo, 'server/package.json'), 'utf8')) as { dependencies: Record<string, string> };
-    expect(Object.keys(server.dependencies)).toContain('spine-billing');
+  });
+
+  // E3: the web app's billing screens (the operator's pages, the checkout) are unchanged by the separation and still show the providers by name; they move to billing's own admin later.
+  it('names no payment, invoicing or tax provider in the server\u2019s or core\u2019s code, but in the legal texts and in the store, which holds billing\u2019s tables until billing has its own', () => {
+    const offenders = spine().filter(f => !rel(f).startsWith('core/src/store/') && !rel(f).startsWith('web/') && rel(f) !== 'server/src/legal.ts')
+      .filter(f => /stripe|billyou|anaf|efactura/i.test(code(f))).map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it('the checks above can fail: they see an import, a table read and a provider\u2019s name', () => {
+    expect(packageOf('billing-service/api/app.js')).toBe('billing-service');
+    expect(readsBilling(code(path.join(repo, PORT)))).toBe(true);
+    expect(readsBilling('const sub = await store.billing.get(userId);')).toBe(true);
+    expect(readsBilling('const { total } = await getAccountsStore().catalog.list();')).toBe(true);
+    expect(readsBilling('const port = { billing: store.billing };')).toBe(true);
+    expect(/stripe|billyou|anaf|efactura/i.test(code(path.join(repo, 'server/src/billing/settings.ts')) + 'stripe')).toBe(true);
   });
 });
 

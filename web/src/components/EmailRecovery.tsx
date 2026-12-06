@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
-import { Notice, secondaryButtonClass } from './AuthCard';
+import { Notice } from './AuthCard';
+import { secondaryButtonClass } from './buttons';
 import { useI18n } from '../i18n';
 
 /**
@@ -40,7 +41,7 @@ export default function EmailRecovery() {
           : t('No recovery email is sent. Your password, your recovery kit or a passkey that opens your records are the only ways back in: without any of them, your records cannot be recovered.')}
       </p>
       {error && <Notice kind="error">{error}</Notice>}
-      <button type="button" onClick={change} disabled={busy} className={on ? 'text-sm text-red-700 hover:underline disabled:opacity-50' : `${secondaryButtonClass} disabled:opacity-50`}>{on ? t('Turn off recovery by email') : t('Turn on recovery by email')}</button>
+      <button type="button" onClick={change} disabled={busy} className={on ? 'text-sm text-red-700 hover:underline disabled:opacity-50' : secondaryButtonClass}>{on ? t('Turn off recovery by email') : t('Turn on recovery by email')}</button>
     </section>
   );
 }

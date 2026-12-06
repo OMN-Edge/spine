@@ -5,6 +5,7 @@ import { useAuth } from '../auth';
 import { deviceFetch } from '../core/client';
 import { keepForAccount } from '../demo-carry';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 type Registration = 'open' | 'operator' | 'approval';
 
@@ -81,7 +82,7 @@ export default function DemoBanner() {
       {own.length > 0 ? (
         <button
           type="button" onClick={() => void keep()} disabled={busy || reading} title={reading ? t('Wait until your files have been read') : undefined}
-          className="shrink-0 rounded bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+          className={`${action({ size: 'sm' })} shrink-0`}
         >
           {demoFromAccount ? t('Keep them in your account') : registration === 'open' ? t('Create an account to keep them') : registration === 'approval' ? t('Ask for an account to keep them') : t('Sign in to keep them')}
         </button>

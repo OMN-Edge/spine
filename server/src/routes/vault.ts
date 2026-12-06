@@ -4,7 +4,7 @@ import { vaultLimits } from '../config.js';
 import { vaultBytesFor } from '../plans/entitlements.js';
 import { standingOf } from '../plans/seat.js';
 import { chargeOwnRead } from '../plans/links.js';
-import { loadBillingConfig } from '../billing/config.js';
+import { billingOn } from '../billing/settings.js';
 import { hashPassword, normaliseEmail } from '../identity/index.js';
 import { AUTH_VALUE, DEFAULT_KDF, parseKdfParams, parseVaultKeys, pretendSalt, sealed } from '../vault-keys.js';
 import { OBJECT_ID, readObject, removeObject, streamObject, writeObject } from '../vault-files.js';
@@ -14,6 +14,7 @@ import { endOtherSessions } from '../identity/index.js';
 import { mailAfter, securityChangeMail } from '../identity/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { type SessionData } from '../identity/index.js';
+import { logFailure } from '../failure.js';
 
 /**
  * The vault (SECURITY.md M-34, docs/crypto-design.md): keys wrapped on the device, and objects sealed on the device. Nothing here can
@@ -46,7 +47,7 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
       if (user && !keys) return reply.send({ vault: false });
       return reply.send({
         vault: true,
-        salt: keys?.kdf_salt ?? pretendSalt(address, process.env.SESSION_SECRET ?? ''),
+        salt: keys?.kdf_salt ?? pretendSalt(address),
         params: keys ? parseKdfParams(keys.kdf_params) : DEFAULT_KDF,
       });
     },
@@ -102,7 +103,7 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
       if ([...kept, 'wrapped_private_key' as const].some(k => keys[k] !== held[k])) return reply.status(409).send({ error: 'the keys changed on another device; try again', code: 'conflict' });
       await changeCredential(req, req.userId, authValue ?? null, keys, true);
       const user = await getAccountsStore().users.findById(req.userId);
-      if (user) mailAfter(req, user.id, securityChangeMail(user, authValue ? 'passwordChanged' : 'recoveryKitReplaced', new Date().toISOString()), 'vault change');
+      if (user) mailAfter(user.id, securityChangeMail(user, authValue ? 'passwordChanged' : 'recoveryKitReplaced', new Date().toISOString()), 'vault change');
       req.log.info({ userId: req.userId }, 'vault keys rewrapped');
       return reply.send({ ok: true });
     },
@@ -126,18 +127,18 @@ export async function vaultRoutes(app: FastifyInstance, opts: VaultRouteOptions 
 
   app.get<{ Querystring: { since?: string } }>('/api/vault/objects', { preHandler: requireAuth }, (req, reply) => listObjects(req, reply, req.userId));
 
-  app.get<{ Params: { id: string } }>('/api/vault/objects/:id', { preHandler: requireAuth }, (req, reply) => getObject(req as unknown as ObjectReq, reply, req.userId));
+  app.get<{ Params: { id: string } }>('/api/vault/objects/:id', { preHandler: requireAuth }, (req, reply) => getObject(req, reply, req.userId));
 
   app.put<{ Params: { id: string }; Body: Buffer }>(
     '/api/vault/objects/:id',
     { preHandler: [requireAuth, app.rateLimit({ max: 600, timeWindow: '1 minute' })] },
-    (req, reply) => putObject(req as unknown as ObjectReq, reply, req.userId),
+    (req, reply) => putObject(req, reply, req.userId),
   );
 
   app.delete<{ Params: { id: string }; Querystring: { base?: string } }>(
     '/api/vault/objects/:id',
     { preHandler: [requireAuth, app.rateLimit({ max: 600, timeWindow: '1 minute' })] },
-    (req, reply) => deleteObject(req as unknown as ObjectReq, reply, req.userId),
+    (req, reply) => deleteObject(req, reply, req.userId),
   );
 }
 
@@ -157,8 +158,10 @@ export async function keepsPerson(ownerId: string, otherId: string, profileId: s
   const live = (o: typeof own) => !!o && o.kind === 'profile' && !o.deleted;
   return live(own) && (!live(theirs) || own!.created_at < theirs!.created_at);
 }
-/** The request the object handlers read: Fastify's generics differ by route, so the routes hand them over as this. */
-export type ObjectReq = FastifyRequest<{ Params: { id: string }; Querystring: { since?: string; base?: string }; Body: Buffer }>;
+/** The requests the object handlers read, each typed on what it reads: a route with more in its address (a grant's) hands its own over as it is. */
+type ObjectRead = FastifyRequest<{ Params: { id: string } }>;
+type ObjectWrite = FastifyRequest<{ Params: { id: string }; Body: Buffer }>;
+type ObjectRemoval = FastifyRequest<{ Params: { id: string }; Querystring: { base?: string } }>;
 
 export async function listObjects(req: FastifyRequest<{ Querystring: { since?: string } }>, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   const since = req.query.since ?? '0';
@@ -169,7 +172,7 @@ export async function listObjects(req: FastifyRequest<{ Querystring: { since?: s
   return reply.send({ seq: keys?.seq ?? 0, usage: only ? { objects: 0, bytes: 0 } : usage, objects: only ? objects.filter(o => o.profile_id === only.profileId) : objects });
 }
 
-export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
+export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   if (!OBJECT_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
   const meta = await getAccountsStore().vault.get(ownerId, req.params.id);
   if (meta && only && meta.profile_id !== only.profileId) return reply.status(404).send({ error: 'not found' });
@@ -182,7 +185,7 @@ export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: st
   try { opened = await streamObject(ownerId, req.params.id); } catch (err) { release(); throw err; }
   if (!opened) { release(); return reply.status(404).send({ error: 'not found' }); }
   // What the owner's own devices read is counted with what their links send (plans/links.ts), and never refused.
-  if (!only) void chargeOwnRead(ownerId, opened.size).catch(() => undefined);
+  if (!only) void chargeOwnRead(ownerId, opened.size).catch(logFailure('counting an owner\'s read of the vault', { account: ownerId }));
   opened.body.once('close', release);
   opened.body.on('error', err => req.log.error({ err }, 'a sealed object could not be read to the end'));
   return reply
@@ -196,7 +199,7 @@ export async function getObject(req: ObjectReq, reply: FastifyReply, ownerId: st
     .send(opened.body);
 }
 
-export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
+export async function putObject(req: ObjectWrite, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   const { id } = req.params;
   const header = (name: string) => {
     const v = req.headers[name];
@@ -231,7 +234,7 @@ export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: st
   // Another person's records (a profile) is part of the plan: a new one is refused past what it allows (billing off: no limit but the instance's).
   // On a plan with seats the limit is the plan's, over every account that holds one (SECURITY.md M-52); the server counts objects of the kind.
   if (kind === 'profile' && (!held || held.deleted)) {
-    const standing = loadBillingConfig().enabled ? await standingOf(store, ownerId, new Date()) : null;
+    const standing = billingOn() ? await standingOf(store, ownerId, new Date()) : null;
     if (standing) {
       // Only a new one is asked: a replaced profile is not another person.
       if ((await store.family.profilesHeld(standing.holder)) >= standing.entitlements.profiles) return reply.status(402).send({ error: standing.seat === 'none' ? 'another person is not part of the account’s plan' : 'the plan’s people are all taken', code: 'plan_required' });
@@ -259,14 +262,14 @@ export async function putObject(req: ObjectReq, reply: FastifyReply, ownerId: st
     if (held && before) {
       // The row first: if another device has written since, the bytes there are its own.
       try { if (await store.vault.restore(ownerId, held, result.seq, now)) await writeObject(ownerId, id, before); } catch (e) { req.log.error({ err: e }, 'the earlier object could not be put back'); }
-    } else await store.vault.remove(ownerId, id, result.seq, now).catch(() => undefined);
+    } else await store.vault.remove(ownerId, id, result.seq, now).catch(logFailure('taking back the row of an object that was not stored', { account: ownerId }));
     req.log.error({ err }, 'a sealed object could not be stored');
     return reply.status(503).send({ error: 'the object could not be stored; try again', code: 'storage' });
   }
   return reply.send({ seq: result.seq });
 }
 
-export async function deleteObject(req: ObjectReq, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
+export async function deleteObject(req: ObjectRemoval, reply: FastifyReply, ownerId: string, only?: ObjectScope) {
   const base = req.query.base ?? '';
   if (!OBJECT_ID.test(req.params.id) || !SEQ.test(base)) return reply.status(400).send({ error: 'an id and the sequence you last saw are needed' });
   const store = getAccountsStore();
@@ -286,7 +289,7 @@ export async function deleteObject(req: ObjectReq, reply: FastifyReply, ownerId:
  * one. Used by the vault's own routes and by a reset.
  */
 export async function changeCredential(
-  req: { session: unknown },
+  req: { session: SessionData },
   userId: string,
   authValue: string | null,
   keys: NonNullable<ReturnType<typeof parseVaultKeys>>,
@@ -298,7 +301,7 @@ export async function changeCredential(
   if (replace) await store.vault.replaceKeys(userId, keys, now);
   else await store.vault.putKeys(userId, keys, now);
   if (authValue) {
-    const session = req.session as SessionData;
+    const session = req.session;
     session.authVersion = (await store.users.findById(userId))?.auth_version ?? session.authVersion;
     await endOtherSessions(userId, session);
   }

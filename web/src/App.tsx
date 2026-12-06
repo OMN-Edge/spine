@@ -38,7 +38,8 @@ import Family from './pages/Family';
 import { pendingInvite } from './invite';
 import { usePageLimit } from './billing';
 import { pendingSeatInvite } from './seat';
-import { markSelf, personLabel, readingOnly, selfQuestion, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
+import { personLabel, readingOnly, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
+import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
@@ -56,8 +57,7 @@ import TopBar from './components/TopBar';
 import SaveStatus from './components/SaveStatus';
 import DemoBanner from './components/DemoBanner';
 import DemoCarryOver from './components/DemoCarryOver';
-import { goneStands } from './core/person-gone';
-import { PERSON_GONE, PROFILE_CHANGED, UnsavedChangesError, device, dismissPersonGone, personGone, type Gone } from './core/client';
+import { PROFILE_CHANGED, UnsavedChangesError, device } from './core/client';
 import PersonMenu from './components/PersonMenu';
 import Doctors from './pages/Doctors';
 import Library from './pages/Library';
@@ -79,6 +79,7 @@ import { leftPayment, wherePersonWas } from './safe-path';
 import { ScrollToHash } from './scroll-to-hash';
 import { AccountMenu, MORE_LINKS, MoreMenu, ReviewBadge, useReviewCount } from './components/TopBarMenus';
 import { UpgradeHost } from './components/UpgradeDialog';
+import { action } from './components/buttons';
 
 /** The pages in the bar itself, in the order of the work: what is kept, adding to it, checking it, showing it, finding in it. The rest are under More. */
 const NAV_LINKS = [
@@ -111,32 +112,12 @@ function Layout({ children }: { children: React.ReactNode }) {
   usePageLimit(!demo);
   // Whose records are open, always shown, with the others to switch to and the page where people are added and let in.
   const { people } = useProfiles(!demo);
-  // The account holder's own person: an account made with one person, still named as it was made, is that person, marked once; any other is asked on the people page.
-  useEffect(() => {
-    const q = demo ? 'none' : selfQuestion(people?.profiles ?? null);
-    if (typeof q === 'object') void markSelf({ id: q.mark }).catch(() => undefined);
-  }, [demo, people]);
+  useSelfMark(demo, people);
   // Someone let in waits for this account to compare codes: every page says so until it is done (T-94).
   const waitingGuest = useWaitingGuest(!demo && !!people);
   useDueKeys(!demo && !!people);
-  // Signed in from an invitation's link: the invitation is the first thing shown, not empty records of one's own (T-94).
-  useEffect(() => {
-    if (!demo && people && pendingInvite() && location.pathname === '/') navigate('/profiles#invitations', { replace: true });
-  }, [demo, people, location.pathname, navigate]);
-  // The person whose records were open is not this account's to open any more (paused, ended, or taken over by them, SECURITY.md M-51): another
-  // person is open now, and the page says which of these it was.
-  const [gone, setGone] = useState<Gone | null>(personGone());
-  useEffect(() => {
-    const said = (e: Event) => setGone((e as CustomEvent<Gone>).detail);
-    window.addEventListener(PERSON_GONE, said);
-    return () => window.removeEventListener(PERSON_GONE, said);
-  }, []);
-  // A take-over's strip goes once People has been seen; a pause's or an end's waits for Dismiss.
-  const lastPath = useRef(location.pathname);
-  useEffect(() => {
-    if (gone && !goneStands(gone, lastPath.current, location.pathname)) { dismissPersonGone(); setGone(null); }
-    lastPath.current = location.pathname;
-  }, [gone, location.pathname]);
+  useInvitationFirst(demo, people);
+  const { gone, dismiss: dismissGone } = usePersonGone();
 
   // Signing out drops what is on this device, so it does not go ahead over changes the vault does not have: the person is asked.
   const [losing, setLosing] = useState(false);
@@ -182,8 +163,8 @@ function Layout({ children }: { children: React.ReactNode }) {
           <div className="max-w-md rounded-lg bg-white p-5 shadow-lg">
             <p id="losing-text" className="text-sm text-gray-800">{t('Some of your latest changes are not saved yet. If you sign out now, they will be lost.')}</p>
             <div className="mt-4 flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => setLosing(false)} className="rounded bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700">{t('Keep this page open')}</button>
-              <button type="button" onClick={() => void logout(true)} className="rounded border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">{t('Sign out and lose them')}</button>
+              <button type="button" autoFocus onClick={() => setLosing(false)} className={action({ size: 'sm' })}>{t('Keep this page open')}</button>
+              <button type="button" onClick={() => void logout(true)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Sign out and lose them')}</button>
             </div>
           </div>
         </div>
@@ -274,7 +255,7 @@ function Layout({ children }: { children: React.ReactNode }) {
             : gone.why === 'ended' ? t('Your access to {name}’s records has ended.', { name: gone.name })
             : gone.name ? t('{name} took over their own records, so they are no longer in this account. Your access is paused until they let you back in.', { name: gone.name })
             : t('These records were taken over by the person they are of, so they are no longer in this account. Your access is paused until they let you back in.')}</span>
-          <button type="button" onClick={() => { dismissPersonGone(); setGone(null); }} className="shrink-0 underline">{t('Dismiss')}</button>
+          <button type="button" onClick={dismissGone} className="shrink-0 underline">{t('Dismiss')}</button>
         </div>
       )}
       {demo && <DemoBanner />}
@@ -494,6 +475,8 @@ export default function App() {
         <Route path="/share/:id" element={<ShareRouter />} />
         <Route path="/demo" element={<DemoStart />} />
         <Route path="/" element={authenticated || demo ? <PrivateRoute><Timeline /></PrivateRoute> : <Landing />} />
+        {/* The front page for someone signed in, whose "/" is their records or the password that opens them: the logo leads here, and nothing is signed out or opened. */}
+        <Route path="/home" element={authenticated ? <Landing /> : <Navigate to="/" replace />} />
         <Route path="/upload" element={<PrivateRoute inDemo={!!demoUploads}><ReaderGuard><Upload /></ReaderGuard></PrivateRoute>} />
         <Route path="/uploads/:id" element={<PrivateRoute><UploadPages /></PrivateRoute>} />
         <Route path="/review" element={<PrivateRoute><ReaderGuard><ReviewQueue /></ReaderGuard></PrivateRoute>} />

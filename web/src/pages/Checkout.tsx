@@ -6,8 +6,11 @@ import { planStanding, requestUpgrade, useBilling } from '../billing';
 import { msg, useI18n } from '../i18n';
 import { useFormat } from '../format';
 import { useProfiles } from '../profiles';
+import { realName } from '../own-name';
 import BillingDetailsForm from '../components/BillingDetailsForm';
 import { Notice } from '../components/AuthCard';
+import { Loading } from '../components/ui';
+import { action } from '../components/buttons';
 
 /**
  * Spine's checkout: everything before the card, which is typed on the payment provider's page and never reaches Spine. What is bought (a plan and period, or the page top-up), the
@@ -56,7 +59,7 @@ export default function Checkout() {
   const { people } = useProfiles(true);
   // Whose name the form starts from: the account's own first person, where they have written a name ("Me" is what a new account calls its records, and a child buys nothing).
   const own = people?.profiles.find(p => !p.shared);
-  const buyer = own && own.kind !== 'child' && own.name !== 'Me' ? own.name : '';
+  const buyer = own && own.kind !== 'child' ? realName(own.name) : '';
 
   const load = useCallback(async (withCode: string) => {
     if (!item) return;
@@ -81,7 +84,7 @@ export default function Checkout() {
         <p className="text-sm text-gray-700">{sub.provider === 'stripe' ? t('{plan} is yours until {date} and then ends.', { plan: mine, date: when }) : t('Granted to your account until {when}.', { when })} {t('You can choose a plan when it ends.')}</p>
         {error && <Notice kind="error">{error}</Notice>}
         <div className="flex flex-wrap gap-3">
-          {sub.provider === 'stripe' && <button type="button" onClick={keep} className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t('Keep {plan}', { plan: mine })}</button>}
+          {sub.provider === 'stripe' && <button type="button" onClick={keep} className={action()}>{t('Keep {plan}', { plan: mine })}</button>}
           <Link to="/plans" className="self-center text-sm text-brand-600 hover:underline">{t('See the plans')}</Link>
         </div>
       </div>
@@ -93,7 +96,7 @@ export default function Checkout() {
       <div className="mx-auto max-w-xl space-y-4">
         <h1 className="font-display text-[1.75rem] font-normal leading-tight text-gray-900">{t('Check out')}</h1>
         <p className="text-sm text-gray-700">{t('You already have a plan. A higher plan is changed to at once, and you pay today only for the rest of this period.')}</p>
-        <div className="flex flex-wrap gap-3"><button type="button" onClick={() => requestUpgrade({ plan: item.plan, interval: item.interval })} className="rounded bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t('See what the change costs')}</button><Link to="/plans" className="self-center text-sm text-brand-600 hover:underline">{t('Back to the plans')}</Link></div>
+        <div className="flex flex-wrap gap-3"><button type="button" onClick={() => requestUpgrade({ plan: item.plan, interval: item.interval })} className={action()}>{t('See what the change costs')}</button><Link to="/plans" className="self-center text-sm text-brand-600 hover:underline">{t('Back to the plans')}</Link></div>
       </div>
     );
   }
@@ -146,7 +149,7 @@ export default function Checkout() {
             ) : (
               <>
                 <div className="flex items-baseline justify-between gap-3"><h2 className="font-medium text-gray-900">{t('Billing details')}</h2><button type="button" onClick={() => setEditing(true)} className="text-sm text-brand-600 hover:underline">{t('Change')}</button></div>
-                {details ? <HeldDetails d={details} /> : <p className="mt-2 text-sm text-gray-500">{t('Loading…')}</p>}
+                {details ? <HeldDetails d={details} /> : <Loading className="mt-2 text-sm text-gray-500" />}
               </>
             )}
           </section>
@@ -158,8 +161,8 @@ export default function Checkout() {
               <input id="checkout-code" value={code} onChange={e => setCode(e.target.value)} placeholder={t('If you have one')} autoComplete="off" autoCapitalize="characters" spellCheck={false}
                 className="min-w-0 flex-1 basis-44 rounded border border-gray-300 bg-white px-3 py-2 text-sm" />
               {preview?.code
-                ? <button type="button" onClick={remove} className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">{t('Remove')}</button>
-                : <button type="submit" disabled={!code.trim()} className="rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-50">{t('Apply')}</button>}
+                ? <button type="button" onClick={remove} className={action({ kind: 'outlined' })}>{t('Remove')}</button>
+                : <button type="submit" disabled={!code.trim()} className={action({ kind: 'outlined' })}>{t('Apply')}</button>}
             </form>
             {preview?.code && <p role="status" className="mt-2 text-sm text-green-700">{codeWords(preview.code)}{' '}{preview.code.percent_off === 100 && 'plan' in item ? t('A card is still asked for, and the plan renews at its price unless you cancel.') : ''}</p>}
             {applied && preview?.code_problem && <p role="alert" className="mt-2 text-sm text-red-700">{t('{code}: {why}.', { code: applied.toUpperCase(), why: t(CODE_WORDS[preview.code_problem.code] ?? preview.code_problem.error) })}</p>}
@@ -195,7 +198,7 @@ export default function Checkout() {
             </>
           ) : !failed ? <p className="text-sm text-sheet-ink/60">{t('Working out the price…')}</p> : null}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <button type="button" disabled={busy || !preview || asking} onClick={() => void pay()} className={`w-full rounded px-4 py-2.5 text-sm font-medium ${asking ? 'border border-sheet-ink/40 text-sheet-ink/80' : 'bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50'}`}>
+          <button type="button" disabled={busy || !preview || asking} onClick={() => void pay()} className={asking ? 'w-full rounded px-4 py-2.5 font-medium border border-sheet-ink/40 text-sheet-ink/80' : action({ size: 'lg', full: true })}>
             {busy ? t('Opening the payment page…') : t('Continue to payment')}
           </button>
           {asking && <p className="text-xs text-sheet-ink/70">{t('Save the billing details first.')}</p>}

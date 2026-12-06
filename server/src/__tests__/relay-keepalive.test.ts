@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { openDatabase } from 'spine-core/store/sqlite/connection.js';
 import { openNative } from 'spine-core/testing/driver-native.js';
 import { usageRepository } from 'spine-core/store/sqlite/usage.js';
-import { HumanMessage, mapChatMessagesToStoredMessages } from '@langchain/core/messages';
+import { AIMessageChunk, HumanMessage, mapChatMessagesToStoredMessages } from '@langchain/core/messages';
 import { buildTaskSpecs, type TaskClients } from 'spine-core/llm/tasks.js';
 import { loadLlmConfig } from 'spine-core/config.js';
 import { createRelayChat, useRelayHooks } from 'spine-core/llm/adapters/relay.js';
@@ -29,6 +29,8 @@ describe('a long call through the relay', () => {
     const clients: TaskClients = {
       ...standInClients().clients,
       extraction: slow(() => ({ title: 'Lab report', fields: [] })) as never,
+      // A model that thinks before its first piece.
+      agent: { stream: async function* () { await new Promise(r => setTimeout(r, 120)); yield new AIMessageChunk('thought'); }, } as never,
       // The provider gives up after the relay has already said 200: the failure goes in the body.
       linking: slow(() => { throw Object.assign(new Error('Resource exhausted'), { status: 429 }); }) as never,
     };
@@ -50,6 +52,12 @@ describe('a long call through the relay', () => {
     const text = await res.text();
     expect(text).toMatch(/^ +\{/);
     expect(JSON.parse(text)).toEqual({ result: { title: 'Lab report', fields: [] } });
+  });
+
+  it('sends a streamed answer’s first line at once and empty ones until the model speaks, which the device passes over', async () => {
+    const token = issueToken(SECRET, 'user-1', 600_000).token;
+    const res = await fetch(`http://${host}/v1/task/agent`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ messages: mapChatMessagesToStoredMessages([new HumanMessage('x')]), stream: true }) });
+    expect(await res.text()).toMatch(/^\n{3,}\{"chunk":\{"content":"thought"/);
   });
 
   it('reaches the device as the plain answer did, and a failure after the 200 as one to wait out', async () => {

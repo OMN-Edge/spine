@@ -1,8 +1,8 @@
 import type { Database } from './driver.js';
 import { owner } from '../owner.js';
 import type { SessionRecord, SessionRepository } from '../types.js';
-
-const COLUMNS = 'id, created_at, last_seen_at, user_agent, address';
+import { countOf } from './sql.js';
+import { SESSION_COLUMNS as COLUMNS } from '../account-rows.js';
 
 /** Every statement filters by `user_id` (SECURITY.md P12). */
 export function sessionRepository(db: Database): SessionRepository {
@@ -28,7 +28,7 @@ export function sessionRepository(db: Database): SessionRepository {
     async rememberDevice(userId, deviceHash, at) {
       const id = owner(userId);
       if (deviceKnown.get(id, deviceHash)) return 'known';
-      const had = (deviceCount.get(id) as { n: number }).n > 0;
+      const had = countOf(deviceCount, id) > 0;
       deviceAdd.run(id, deviceHash, at);
       return had ? 'new' : 'first';
     },

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { action } from './buttons';
 
 /**
  * Deleting an upload removes everything made from it and cannot be undone, so the button only
@@ -60,11 +61,11 @@ export default function DeleteUpload({
       <div className="flex gap-2 mt-3">
         <button
           type="button" onClick={remove} disabled={busy || typed.trim().toLowerCase() !== 'delete'}
-          className="bg-red-600 text-white rounded-lg px-3 py-1.5 text-xs hover:bg-red-700 disabled:opacity-40"
+          className={action({ kind: 'danger', size: 'sm' })}
         >
           {busy ? t('Deleting…') : t('Delete everything')}
         </button>
-        <button type="button" onClick={close} disabled={busy} className="px-3 py-1.5 rounded-lg text-xs text-gray-600 border border-gray-300 hover:bg-white">
+        <button type="button" onClick={close} disabled={busy} className={action({ kind: 'outlined', size: 'sm' })}>
           {t('Cancel')}
         </button>
       </div>

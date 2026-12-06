@@ -4,19 +4,21 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { contextFromSettings, processInvoice, reverseRefunded, type InvoicingContext } from '../billing/invoicing/queue.js';
-import { loadInvoicingConfig } from '../billing/invoicing/config.js';
-import { loadBillingConfig } from '../billing/config.js';
-import { keepDocument } from '../billing/invoicing/own-pdf.js';
-import { readSeller } from '../billing/invoicing/seller.js';
-import type { InvoiceIssuer, IssuedInvoice } from 'spine-billing/invoicing/issuer.js';
-import type { Sale } from '../billing/provider.js';
+import { processInvoice, reverseRefunded, type InvoicingContext } from 'billing-service/domain/queue.js';
+import { invoicingContext } from 'billing-service/domain/invoicing.js';
+import { keepDocument } from 'billing-service/domain/invoices/copy.js';
+import { readSeller } from 'billing-service/domain/invoices/seller.js';
+import type { InvoiceIssuer, IssuedInvoice } from 'billing-service/plugins/invoicing/issuer.js';
+import type { Sale } from 'billing-service/plugins/payments/provider.js';
+import { billingContext } from '../billing/client.js';
+import { testCore } from './helpers/billing-context.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { askWithdrawal, decideWithdrawal } from './helpers/plans.js';
 
 /**
- * Spine's own PDF of an invoice Billyou issued (`billing/invoicing/own-pdf.ts`): the seller comes from the admin page, a copy of the invoice is kept when it is made, the PDF is made from
+ * Billing's own PDF of an invoice Billyou issued (`billing-service/domain/invoices/copy.ts`): the seller comes from the admin page, a copy of the invoice is kept when it is made, the PDF is made from
  * the copy (so the seller's or the buyer's later changes do not touch it), a refund gives a credit note naming the invoice, and where there is no copy the service's PDF is served.
  */
 const ADMIN = 'admin-own-pdf@spine.test';
@@ -65,9 +67,10 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     async sendToAnaf() { return { sent: false, code: -1, text: 'not required' }; },
   });
   const context = (now: string, sale: Sale = SALE): InvoicingContext => {
-    const config = loadInvoicingConfig(loadBillingConfig());
-    if (!config.enabled) throw new Error('invoicing is off');
-    return { issuer: issuer(), config, readSale: async () => sale, now: () => new Date(now), keep: keepDocument(config, () => new Date(now)) };
+    const settings = billingContext().settings;
+    if (!settings.enabled || !settings.invoicing.enabled) throw new Error('invoicing is off');
+    const made = issuer();
+    return { ...testCore(), issuer: made, config: settings.invoicing, readSale: async () => sale, now: () => new Date(now), keep: keepDocument(testCore(), settings.invoicing, made, () => new Date(now)) };
   };
   async function buyer(name: string) {
     const user = await createTestUser(`${name}@spine.test`);
@@ -178,7 +181,9 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
     const sent: MailMessage[] = [];
     resetMailer({ get enabled() { return true; }, async send(m) { sent.push(m); } });
     const base = context(T0);
-    const telling = (sale: Sale): InvoicingContext => ({ ...base, config: { ...base.config, mail: true }, readSale: async () => sale, made: contextFromSettings()!.made! });
+    // The buyer is told by Spine's own reaction to `invoice.made` (`billing/events.ts`), where SPINE_INVOICING_MAIL is on.
+    process.env.SPINE_INVOICING_MAIL = 'on';
+    const telling = (sale: Sale): InvoicingContext => ({ ...base, readSale: async () => sale, made: invoicingContext(billingContext())!.made! });
     const asked: string[] = [];
     let down = false;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: { body?: string }) => {
@@ -210,18 +215,18 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
       await reverseRefunded(['cs_own_told'], true, 're_own_told', telling(SALE));
       expect(sent).toHaveLength(4);
       expect(sent[3]!.subject).toBe('Your refund');
-      await store().billing.requestWithdrawal('wd-own-told', b.id, new Date().toISOString());
-      await store().billing.decideWithdrawal('wd-own-told', { state: 'refunded', refundedMinor: 1900, note: null }, new Date().toISOString());
+      await askWithdrawal(store(), 'wd-own-told', b.id, new Date().toISOString());
+      await decideWithdrawal(store(), 'wd-own-told', { state: 'refunded', refundedMinor: 1900, note: null }, new Date().toISOString());
       await reverseRefunded(['cs_own_told2'], true, 're_own_told2', telling(SALE));
       expect(sent).toHaveLength(4);
-    } finally { resetMailer(null); }
+    } finally { resetMailer(null); process.env.SPINE_INVOICING_MAIL = 'off'; }
   });
 
   it('waits for a seller before the invoice is numbered at the service, since the buyer’s PDF is always Spine’s own and carries the seller', async () => {
     await store().settings.clear('invoice.seller');
     const b = await buyer('own-pdf-d');
     await store().billing.queueInvoice('cs_own_d', b.id, T0);
-    const ctx = contextFromSettings()!;
+    const ctx = invoicingContext(billingContext())!;
     await expect(ctx.vat!('DE', '2026-11-15')).rejects.toMatchObject({ retry: true, message: expect.stringContaining('no seller is set') });
     await app.inject({ method: 'PUT', url: '/api/admin/seller', headers: { cookie: await loginAs(app, ADMIN, TEST_PASSWORD) }, payload: SELLER });
     await expect(ctx.vat!('DE', '2026-11-15')).resolves.toBeDefined();

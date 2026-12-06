@@ -1,3 +1,4 @@
+import type { Investigation } from '../../investigations.js';
 import type { Body, Page, Patient, Provider, Row } from './render.js';
 
 /**
@@ -30,10 +31,12 @@ export const DOCTORS = {
   dumitru: { name: 'Dr. Dumitru Ana', role: 'medic specialist dermatovenerologie', code: 'D55902' },
   toma: { name: 'Dr. Toma Victor', role: 'medic radiolog', code: 'R41873' },
   neagu: { name: 'Dr. Neagu Sorin', role: 'medic primar pneumologie', code: 'P60214' },
+  sava: { name: 'Dr. Sava Dan', role: 'medic specialist neurologie', code: 'N38115' },
+  matei: { name: 'Dr. Matei Oana', role: 'medic primar gastroenterologie', code: 'G27460' },
   dent: { name: 'Dr. Lupu Irina', role: 'medic stomatolog', code: 'S10388' },
 };
 
-export type Cycle = 'thy1' | 'thy2' | 'thy3' | 'eye' | 'card1' | 'card2' | 'dental' | 'pneu' | 'uro' | 'derm' | 'annual';
+export type Cycle = 'thy1' | 'thy2' | 'thy3' | 'eye' | 'card1' | 'card2' | 'dental' | 'pneu' | 'uro' | 'derm' | 'back' | 'gast' | 'annual';
 
 export interface DocSpec {
   id: string;
@@ -157,6 +160,20 @@ export const DOCS: DocSpec[] = [
   { id: 'derm-rx', cycle: 'derm', provider: 'poli', doctor: 'dumitru', date: '2026-04-14', label: 'Prescription: topical steroid',
     body: { kind: 'rx', title: 'Rețetă medicală', fields: f(['Data', '14.04.2026'], ['Diagnostic', 'Dermatită atopică']), items: [{ drug: 'Mometazonă furoat 0.1% cremă', dose: 'strat subțire, o dată pe zi', how: '7 zile, pe zonele afectate' }, { drug: 'Emolient cu uree 5%', dose: 'de 2 ori pe zi', how: 'zilnic, pe tot corpul' }] } },
 
+  // ——— the back: a visit, the MRI it asks for, and the visit that reads it ————————————————————————
+  { id: 'back-consult', cycle: 'back', provider: 'poli', doctor: 'sava', date: '2026-05-11', label: 'Neurology consult: low back pain, asks a lumbar MRI',
+    body: consult('Fișă de consultație — Neurologie', '2026-05-11', 'Neurologie', 'Durere lombară joasă de 6 săptămâni, cu iradiere pe fața posterioară a coapsei stângi.', 'Forță musculară păstrată, reflexe simetrice, Lasègue pozitiv la 60° stânga.', 'Lombosciatică stângă. Suspiciune de discopatie lombară.', 'RMN de coloană lombară. Revine cu rezultatul.') },
+  { id: 'back-mri', cycle: 'back', provider: 'radio', doctor: 'toma', date: '2026-05-14', label: 'Lumbar MRI: L4-L5 disc protrusion',
+    body: { kind: 'imaging', modality: 'mri', title: 'RMN coloană lombară', fields: f(['Data examinării', '14.05.2026'], ['Medic trimițător', 'Dr. Sava Dan'], ['Indicație', 'Lombosciatică stângă']), sections: [sec('Tehnică', 'Secvențe sagitale T1, T2 și STIR, axiale T2, fără contrast.'), sec('Descriere', 'Corpi vertebrali de înălțime normală. Protruzie discală posterioară L4-L5, fără compresie radiculară.'), sec('Concluzie', 'Protruzie discală L4-L5, fără conflict radicular.')] } },
+  { id: 'back-control', cycle: 'back', provider: 'poli', doctor: 'sava', date: '2026-05-21', label: 'Neurology control: reads the MRI, physiotherapy',
+    body: consult('Fișă de consultație — control neurologie', '2026-05-21', 'Neurologie', 'Control cu RMN-ul din 14.05.2026. Durerea s-a redus.', 'Examen neurologic normal.', 'Discopatie lombară L4-L5 fără deficit neurologic.', 'Kinetoterapie 10 ședințe. Evită ridicarea de greutăți.') },
+
+  // ——— the stomach: a visit and the endoscopy it asks for —————————————————————————————————————————
+  { id: 'gast-consult', cycle: 'gast', provider: 'poli', doctor: 'matei', date: '2026-06-15', label: 'Gastroenterology consult: heartburn, asks an endoscopy',
+    body: consult('Fișă de consultație — Gastroenterologie', '2026-06-15', 'Gastroenterologie', 'Arsuri retrosternale și disconfort epigastric de 3 luni.', 'Abdomen suplu, sensibil în epigastru.', 'Sindrom dispeptic. Suspiciune de gastrită.', 'Endoscopie digestivă superioară, pe nemâncate.') },
+  { id: 'gast-endoscopy', cycle: 'gast', provider: 'poli', doctor: 'matei', date: '2026-06-18', label: 'Upper endoscopy: mild antral gastritis',
+    body: { kind: 'imaging', modality: 'endoscopy', title: 'Endoscopie digestivă superioară', fields: f(['Data examinării', '18.06.2026'], ['Medic trimițător', 'Dr. Matei Oana'], ['Indicație', 'Sindrom dispeptic']), sections: [sec('Descriere', 'Esofag de aspect normal. Mucoasa antrală hiperemică, fără ulcerații. Duoden normal.'), sec('Concluzie', 'Gastrită antrală eritematoasă, formă ușoară.')] } },
+
   // ——— an annual panel, with tests that belong to other stories ————————————————————————————————
   { id: 'annual-lab', cycle: 'annual', provider: 'lab', doctor: 'marinescu', date: '2025-12-15', label: 'Annual check-up panel (includes TSH, lipids, glucose)',
     body: { kind: 'lab', title: 'Buletin de analize medicale — control anual', fields: f(['Data recoltării', '15.12.2025'], ['Data rezultatului', '15.12.2025'], ['Medic trimițător', 'Dr. Ionescu Maria, medicină de familie']),
@@ -210,6 +227,8 @@ export function pageOf(d: DocSpec, byId: Map<string, DocSpec>): Page {
 export interface Expected {
   /** Any of these is right for the kind of document. */
   types: Array<'lab_result' | 'discharge_note' | 'vaccination' | 'imaging' | 'prescription' | 'consultation_note' | 'other'>;
+  /** What an investigation is, so a list narrows to it; null on any other document. */
+  investigation: Investigation | null;
   date: string;
   /** Words the provider's name must contain once accents and case are set aside. */
   providerWords: string[];
@@ -226,10 +245,11 @@ const PROVIDER_WORDS: Record<string, string[]> = {
 export function expectedOf(d: DocSpec, byId: Map<string, DocSpec>): Expected {
   const base = d.duplicateOf ? byId.get(d.duplicateOf)! : d;
   const kind = base.body.kind;
-  const types: Expected['types'] = kind === 'lab' ? ['lab_result'] : kind === 'imaging' || kind === 'ecg' ? ['imaging', 'other'] : kind === 'rx' ? ['prescription', 'other']
+  const types: Expected['types'] = kind === 'lab' ? ['lab_result'] : kind === 'imaging' || kind === 'ecg' ? ['imaging'] : kind === 'rx' ? ['prescription', 'other']
     : kind === 'discharge' ? ['discharge_note'] : kind === 'letter' ? ['consultation_note'] : ['other'];
   const values = base.body.kind === 'lab'
     ? base.body.groups.flatMap(g => g.rows).filter(r => /^[<>]?\s*[0-9]/.test(r.value)).map(r => ({ test: r.name, value: r.value.replace(/^[<>]\s*/, ''), flag: r.flag === 'H' ? ('high' as const) : r.flag === 'L' ? ('low' as const) : null }))
     : [];
-  return { types, date: base.date, providerWords: PROVIDER_WORDS[base.provider] ?? [], doctorSurname: base.doctor ? DOCTORS[base.doctor].name.replace(/^Dr\.\s*/, '').split(' ')[0]!.toLowerCase() : null, values };
+  const investigation = base.body.kind === 'ecg' ? 'ecg' : base.body.kind === 'imaging' ? ({ xray: 'xray', echo: 'ultrasound', mri: 'mri', endoscopy: 'endoscopy' } as const)[base.body.modality] : null;
+  return { types, investigation, date: base.date, providerWords: PROVIDER_WORDS[base.provider] ?? [], doctorSurname: base.doctor ? DOCTORS[base.doctor].name.replace(/^Dr\.\s*/, '').split(' ')[0]!.toLowerCase() : null, values };
 }
