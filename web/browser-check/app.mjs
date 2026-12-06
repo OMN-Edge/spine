@@ -529,6 +529,67 @@ try {
   });
   check(!!readAgain && readAgain.includes('Reads it again and replaces what you haven’t edited.') && !/relay|sent|send|\{where\}/i.test(readAgain) && readAgain.split(/\s+/).length < 40,
     `reading a document again says in a line what it replaces and keeps (${(readAgain ?? 'no panel').replace(/\s+/g, ' ').slice(0, 120)})`);
+  // Reviewing a document, as the owner checks one: the review queue opens it with its form, a note and a detail's value typed there are saved by Done, which marks it
+  // reviewed and takes it off the queue; Review opens the form again with them in it, and Discard changes leaves what was saved. The page was split into parts by the
+  // review of 2026-12-06 and this path was driven by nothing; after the reload below, the note, the value and the mark are read back from the vault.
+  const go = to => p.evaluate(where => { history.pushState(null, '', where); dispatchEvent(new PopStateEvent('popstate')); }, to);
+  const queued = () => p.evaluate(() => [...document.querySelectorAll('a')].filter(a => a.getAttribute('href')?.endsWith('?edit=1')).map(a => a.getAttribute('href')));
+  await go('/review');
+  let waiting = [];
+  for (let t = 0; t < 20000 && !waiting.length; t += 250) { waiting = await queued(); if (!waiting.length) await wait(250); }
+  check(waiting.length > 0, `the review queue lists the sample documents to review (${waiting.length})`);
+  const reviewedDoc = waiting[0]?.replace('?edit=1', '');
+  const reviewNote = 'Compared with the paper copy at the clinic';
+  const reviewValue = 'Value set in the review';
+  let reviewedOk = false;
+  if (reviewedDoc) {
+    await (await p.$(`a[href="${waiting[0]}"]`)).click();
+    const form = await p.waitForSelector('#d-notes', { timeout: 20000 }).then(() => true, () => false);
+    check(form && (await p.$eval('#d-title', el => el.value)).length > 0, 'a document opened from the review queue opens with its review form, its title in it');
+    await p.type('#d-notes', reviewNote);
+    const value = await p.$('textarea[aria-label="Field value"]');
+    check(!!value, 'the review form lists the details read, each one editable');
+    if (value) { await value.evaluate(el => { el.focus(); el.select(); }); await p.keyboard.type(reviewValue); }
+    await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Done' && !b.disabled))).asElement().click();
+    // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
+    const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
+    check(saved, 'Done closes the form and marks the document reviewed');
+    const inForm = async () => {
+      await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
+      if (!await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => true, () => false)) return null;
+      return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+    };
+    const again = await inForm();
+    check(again?.note === reviewNote && again.values.includes(reviewValue), `Review opens the form again with the note and the value saved in it (${JSON.stringify(again)?.slice(0, 160)})`);
+    await p.type('#d-notes', ' and not kept');
+    await click('Discard changes');
+    const discarded = await p.waitForFunction(() => !document.querySelector('#d-notes'), { timeout: 10000 }).then(() => true, () => false);
+    const afterDiscard = discarded ? await inForm() : null;
+    check(discarded && afterDiscard?.note === reviewNote, 'Discard changes closes the form and leaves what was saved');
+    if (afterDiscard) await click('Discard changes');
+    await go('/review');
+    await wait(1500);
+    const left = await queued();
+    check(!left.includes(`${reviewedDoc}?edit=1`) && left.length === waiting.length - 1, `the reviewed document has left the review queue (${waiting.length} then ${left.length})`);
+    reviewedOk = saved;
+    await go(reviewedDoc);
+    await waitFor('Extracted fields');
+    // The two files of a document's page, saved by one saveBlob since the same review: "Download the PDF" says it is making it, then the file is a PDF; the ZIP is a zip
+    // with the document's manifest in it.
+    const saves = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-app-check-document-'));
+    await (await p.createCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: saves });
+    const saved1 = async (ext, ms = 60000) => { for (let t = 0; t < ms; t += 250) { const f = fs.readdirSync(saves).find(n => n.endsWith(ext)); if (f) { await wait(500); return fs.readFileSync(path.join(saves, f)); } await wait(250); } return null; };
+    await click('Download the PDF');
+    const making = await p.evaluate(() => [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Making the PDF…' && b.disabled));
+    const pdfBytes = await saved1('.pdf');
+    check(!!pdfBytes && pdfBytes.subarray(0, 5).toString() === '%PDF-', `"Download the PDF" saves a PDF of the document (${pdfBytes?.length ?? 'no'} bytes${making ? ', said it was making it' : ''})`);
+    check(await p.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Download the PDF' && !b.disabled), { timeout: 10000 }).then(() => true, () => false), 'and its button is ready again afterwards');
+    await click('Export for Spine (ZIP)');
+    const zipBytes = await saved1('.zip');
+    let zipManifest = null;
+    if (zipBytes) { const z = path.join(saves, 'document.zip.check'); fs.writeFileSync(z, zipBytes); try { zipManifest = JSON.parse(execFileSync('unzip', ['-p', z, 'manifest.json']).toString()); } catch { /* not a zip with a manifest */ } }
+    check(!!zipManifest && zipManifest.format === 'spine-export' && zipManifest.files.some(f => f.documents.length > 0), 'the ZIP of one document is a Spine export with the document in it');
+  }
   await wait(3000); // the save
   const sealedBefore = vaultGets.length;
   await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
@@ -557,6 +618,14 @@ try {
   const refetched = [...new Set(vaultGets.slice(sealedBefore).filter(u => !u.includes('/ix-')))];
   check(refetched.length <= 1, `a reload reads no segment, part or file from the server again, only the profile (${refetched.length} single objects read)`);
   check((await p.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).includes('spine-sealed'), 'the sealed objects are kept in the browser');
+  if (reviewedDoc && reviewedOk) {
+    await go(reviewedDoc);
+    const marked = await p.waitForFunction(() => [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
+    await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
+    const kept = await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) })), () => null);
+    check(marked && kept?.note === reviewNote && kept.values.includes(reviewValue), 'after the reload the reviewed document still has its mark, its note and its value, read back from the vault');
+    if (kept) await click('Discard changes');
+  }
   // Search runs on the device too: the words index and the vectors are in the database it holds.
   await click('Search');
   await type('input[placeholder^="Search documents"]', 'rosuvastatină');
@@ -1564,6 +1633,33 @@ try {
       for (let t = 0; t < 20000 && !told; t += 250) { const now = await r.evaluate(() => document.body.innerText); if (/did not allow|not valid, or it has expired/.test(now)) told = now; else await wait(250); }
       check(told.includes('The other device did not allow this one.'), `a refused device is told it was refused (${told.replace(/\s+/g, ' ').slice(0, 120)})`);
       await rctx.close();
+    }
+    // The password asked again is the browser's own dialog (the review of 2026-12-06 moved it there), held to what that promises in a real browser: the new device
+    // signed in with no password typed, so adding a device from it asks; the focus starts in the dialog and Tab never reaches the page behind it (Chrome passes through
+    // its own toolbar between the last field and the first, where nothing on the page has the focus), and Escape closes it with nothing done. The focus is not sent back
+    // to the button: the button was turned off while it asked the server, which let the focus go, so there is nothing for it to go back to.
+    {
+      // Keys are pressed in the tab in front: the other device's tab has been in front since it approved.
+      await e.bringToFront();
+      await e.evaluate(() => { history.pushState(null, '', '/account'); dispatchEvent(new PopStateEvent('popstate')); });
+      check(await eWait('Add a device', 15000), 'the new device has the account page');
+      await clickIn(e, 'Show a code');
+      let asked = false;
+      for (let t = 0; t < 10000 && !asked; t += 250) { asked = await e.evaluate(() => !!document.querySelector('dialog[open] input[type=password]')); if (!asked) await wait(250); }
+      check(asked, 'a sensitive action on a device signed in without a password asks for it, in a dialog');
+      if (asked) {
+        const inside = () => e.evaluate(() => { const at = document.activeElement; return !at || at === document.body || !!at.closest('dialog[open]'); });
+        const startsIn = await e.evaluate(() => !!document.activeElement?.closest('dialog[open]'));
+        const focusStays = [];
+        for (let n = 0; n < 6; n++) { await e.keyboard.press('Tab'); focusStays.push(await inside()); }
+        check(startsIn && focusStays.every(Boolean), `the focus starts in the dialog and Tab never reaches the page behind it (${startsIn}; ${focusStays.join()})`);
+        await e.keyboard.press('Escape');
+        let closed = false;
+        for (let t = 0; t < 5000 && !closed; t += 250) { closed = await e.evaluate(() => !document.querySelector('dialog[open]')); if (!closed) await wait(250); }
+        await wait(500);
+        check(closed && !hasText(await eText(), 'Waiting for the other device'), 'Escape closes it, and nothing it was asked for is done');
+      }
+      await p.bringToFront();
     }
     // What the server holds is sealed: it never saw the code or the key it makes.
     check(sentOut.some(line => line.includes('/api/enrol/')) && !sentOut.some(line => line.includes(code.replace(/-/g, '')) || line.includes(code)), 'the code is not in anything the devices sent to the server');
