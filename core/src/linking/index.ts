@@ -156,9 +156,14 @@ export async function findLinks(userId: string, documentId: string, shown?: Docu
 
   const evidence = await evidenceFor(store, userId, target);
 
-  // Of documents held twice only the earliest is looked at: the other would double every suggestion.
+  // Of documents held twice only the earliest is looked at: the other would double every suggestion. A suggestion still waiting between the
+  // target and a copy of it is withdrawn: it was made before the two were known to be one document (the copy read first, or its reading not
+  // finished), and a copy is not a relative. What the owner confirmed or dismissed stays.
   const scores = new Map(evidence.similar.map(s => [s.id, s.score]));
-  if (isLaterCopy(target, visible.filter(d => d.id !== target.id), scores)) return 0;
+  const others = visible.filter(d => d.id !== target.id);
+  const copies = copiesOf(target, others, scores).map(d => d.id);
+  if (copies.length > 0) await store.links.clearProposedBetween(userId, documentId, copies);
+  if (isLaterCopy(target, others, scores)) return 0;
 
   const candidates = await candidatesFor(store, userId, target, visible, evidence);
   // Nothing to judge: nothing is asked, and nothing already suggested or decided is touched.

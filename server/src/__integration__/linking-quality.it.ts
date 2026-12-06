@@ -8,6 +8,8 @@ import { DOCS, GROUND_TRUTH, expectedOf } from 'spine-core/testing/clinic/specs.
 import { getStore } from 'spine-core/store/index.js';
 import { settleLinking } from 'spine-core/linking/index.js';
 import { proposeEpisodes } from 'spine-core/episodes/index.js';
+import { similarTo } from 'spine-core/similarity/index.js';
+import { isCopy } from 'spine-core/linking/copies.js';
 
 /**
  * Do the suggested links and episodes mean something? The whole flow runs for real, on the invented clinic archive (`core/src/testing/clinic/`): forty PDFs are uploaded, read by the model, their grouping
@@ -126,6 +128,17 @@ describePipeline(`links and episodes on the clinic archive (${describeTarget()})
           else if (match) misses.push(`${specId}: ${v.test} ${v.value} flagged ${match.flag ?? 'none'} (printed ${v.flag ?? 'none'})`);
         }
       }
+    }
+
+    // 4c. Each copy the archive holds on purpose, as the copy check sees the two readings: what decides whether it is taken for a copy or linked as a document of its own.
+    for (const [id, specId] of docOf) {
+      const original = spec.get(specId)?.duplicateOf;
+      const otherId = original ? [...docOf].find(([, s]) => s === original)?.[0] : undefined;
+      if (!otherId) continue;
+      const [a, b] = await Promise.all([store.documents.findFor(OWNER_ID, id), store.documents.findFor(OWNER_ID, otherId)]);
+      const score = (await similarTo(OWNER_ID, id, 50)).find(x => x.id === otherId)?.score ?? null;
+      const side = (d: typeof a) => `${d?.doc_date} · ${d?.doc_type} · ${d?.provider} · “${d?.title}”`;
+      say(`copy ${specId}: ${side(a)} | ${original}: ${side(b)} | meaning ${score === null ? 'unknown' : score.toFixed(3)} | copy: ${a && b ? isCopy(a, b, score) : 'unread'}`);
     }
 
     // 5. Mark them.

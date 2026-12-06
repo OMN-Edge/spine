@@ -25,6 +25,16 @@ describe('a copy', () => {
     expect(isCopy(doc('a'), doc('b', { title: 'Alt titlu' }), 0.99)).toBe(false);
   });
 
+  it('is two readings that name it shorter and longer, the longer going on from the end of a word', () => {
+    // The scan of a sick note was read as "Certificat de concediu medical", its original as the same with the illness after it (a real model, 2026-12-06).
+    expect(isCopy(doc('a'), doc('b', { title: 'Certificat de concediu medical: Pneumonie lobară' }), 0.983)).toBe(true);
+    expect(isCopy(doc('a', { title: 'Buletin de analize medicale: Profil lipidic și Biochimie' }), doc('b', { title: 'Buletin de analize medicale: profil lipidic și biochimie' }), 0.98)).toBe(true);
+    // Not inside a word, and still nothing without the rest: another day or another meaning is another document.
+    expect(isCopy(doc('a', { title: 'Analize' }), doc('b', { title: 'Analizele urinii' }), 0.99)).toBe(false);
+    expect(isCopy(doc('a'), doc('b', { title: 'Certificat de concediu medical: Pneumonie lobară', doc_date: '2025-09-20' }), 0.99)).toBe(false);
+    expect(isCopy(doc('a'), doc('b', { title: 'Certificat de concediu medical: Pneumonie lobară' }), 0.8)).toBe(false);
+  });
+
   it('is not two reports of one lab on one day that say different things', () => {
     const a = doc('a', { title: 'Buletin de analize', doc_type: 'lab_result', ai_summary: 'Hematologie: hemoglobină 14.8, leucocite 6.1, trombocite 238, toate în limite normale.' });
     const b = doc('b', { title: 'Buletin de analize', doc_type: 'lab_result', ai_summary: 'Biochimie: colesterol total 5.9, LDL 3.8, trigliceride 1.9, valori crescute, glicemie normală.' });
