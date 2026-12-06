@@ -16,6 +16,7 @@
 - **Everyone is asked to agree again** at their next sign-in: the privacy notice and the terms changed (`HEALTH_CONSENT_VERSION` and `TERMS_VERSION` are 2026-12-03).
 - **A fair-use file** that sets messages, translatedPages or readingMultiple under `monthly` has them ignored, with a warning in the log. `baseEuros` and `euroPerPage` take their place (The service › Limits, on the admin page, sets them too).
 - The database needs nothing from you: new tables and columns are added to an existing one at the first start.
+- **The billing code moved** from `packages/anaf` and `packages/billing` (`spine-anaf`, `spine-billing`) to `billing/service` and `billing/client` (`billing-service`, `billing-client`). Nothing to do for an image or `install.sh`; a build of your own copies the new folders. No setting changed.
 
 ### For people who use Spine
 
@@ -52,6 +53,7 @@
 - You can let a reader download a document's pages, and download your own documents as PDF.
 - The emergency card's second language can be any of those documents are translated into, and you can make a picture of the card for your phone's lock screen. It takes your name and birth date from your profile, where they are written once.
 - The emergency card is made as a PDF on your device, at the right size to print at home or at a print shop.
+- A link's tab that a phone put away and brought back no longer says the link is damaged: it says to open the link again from the message it came in, and tapping the link again opens it in that same tab.
 
 **People and family**
 
@@ -72,6 +74,7 @@
 **The rest**
 
 - Spine has a new look, light and dark. The public pages are shorter, and the assistant and the menu work better on a phone.
+- Buttons are one set everywhere: filled for the one thing a screen is for, outlined for the rest, red only for the step that confirms a deletion, in three sizes.
 - The Romanian, French and German screens were read through and reworded where they sounded translated.
 - Mail is in the same look, gives dates and times on your clock, and greets you by name once you have given one. A mail about using Spine has a link that stops them.
 - Adding a passkey tells you whether it can also open your records. One kept by a password manager often cannot.
@@ -91,6 +94,8 @@
 - A code that makes a plan free for as long as it runs can be ended for the people using it.
 - Discount codes are made on the admin page and held at Stripe. An invoice is for what was paid, and a refund of part of a payment gets a credit note of that part (with Spine's own invoices).
 - Billing › Invoices lists every invoice and credit note with its buyer, its total, ANAF's answer and its PDF, and finds one by number, buyer or month.
+- Beside the PDF of an invoice ANAF accepted, "ZIP" downloads the signed copy ANAF gave (ANAF keeps it for 60 days); an accepted invoice reads "Validată de ANAF".
+- Billing is a part of its own (`docs/billing-service.md`): Spine reaches it through one client and reacts to what it says, and keeps its own copy of each account's plan (`plan_state`, made and filled from billing at the first start). The services that number invoices are plugins that pass one set of tests; a refund of an invoice numbered by a service the settings no longer name stops on Billing › Invoices with the reason, instead of going to the wrong one.
 - With Spine's own link to ANAF, an invoice to a person in Romania was refused for not saying who the buyer is; it is accepted now.
 - Spine mails the buyer when an invoice is ready (`SPINE_INVOICING_MAIL=off` stops it). The PDF is Spine's own whichever service numbers the invoice, and it no longer prints the payment provider's id.
 - You are told when the year's turnover reaches 70%, 90% and 100% of the limit above which the company must charge VAT.
@@ -102,6 +107,7 @@
 
 - The whole code was reviewed on 2026-12-03 (S-82 to S-143, all fixed), and everything changed since by someone who had not written it on 2026-12-04: sign-in and roles on each new route, the request logs, the relay, the assistant's tools, payments and the files made on the device. [SECURITY.md](SECURITY.md) has what was found.
 - Names staff search invoices by are not in an address, so not in a request log.
+- The relay's database login reads Spine's copy of each account's plan and none of billing's tables, where the payment provider's ids are.
 - A share link is copied only if what it covers can still be worked out; a damaged one could have shared everything (S-81).
 - Reading the billing details is limited, so one account cannot use up the operator's requests to Stripe (S-78), and the sign-in codes sent by mail are limited across sign-ins.
 - If an emergency card cannot be taken down, the person it is for is not deleted until it can. A card that should move to a new account with the records is tried again until it has.
