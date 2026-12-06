@@ -13,7 +13,7 @@ export function useAnafWords(): (state: ArchivedInvoice['anaf']) => string {
   const { t } = useI18n();
   return state => {
     switch (state) {
-      case 'ok': return t('Taken by ANAF');
+      case 'ok': return t('Accepted by ANAF');
       case 'sent': return t('Waiting for ANAF');
       case 'nok': return t('Refused by ANAF');
       case 'abroad': return t('Not sent: the buyer is abroad');

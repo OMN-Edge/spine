@@ -2028,7 +2028,7 @@
  "e-Factura": "e-Factura",
  "Could not load the e-Factura link.": "Die Verbindung zu e-Factura konnte nicht geladen werden.",
  "Could not start the authorisation": "Die Autorisierung konnte nicht gestartet werden",
- "Taken by ANAF": "Von der ANAF angenommen",
+ "Accepted by ANAF": "Von der ANAF validiert",
  "Waiting for ANAF": "Wartet auf die Antwort der ANAF",
  "Refused by ANAF": "Von der ANAF abgelehnt",
  "Not sent: the buyer is abroad": "Nicht gesendet: Der Käufer ist im Ausland",

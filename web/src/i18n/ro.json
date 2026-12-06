@@ -2028,7 +2028,7 @@
  "e-Factura": "e-Factura",
  "Could not load the e-Factura link.": "Legătura cu e-Factura nu a putut fi încărcată.",
  "Could not start the authorisation": "Autorizarea nu a putut fi pornită",
- "Taken by ANAF": "Preluată de ANAF",
+ "Accepted by ANAF": "Validată de ANAF",
  "Waiting for ANAF": "Așteaptă răspunsul ANAF",
  "Refused by ANAF": "Refuzată de ANAF",
  "Not sent: the buyer is abroad": "Netrimisă: cumpărătorul este din străinătate",

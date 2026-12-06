@@ -12,7 +12,7 @@ describe('the list of all invoices', () => {
   it('opens each one’s PDF, and says what a credit note is for and what ANAF refused', () => {
     const html = draw([row({ id: 'storno:cs_1', number: 'SPN-00003', kind: 'credit', reverses: 'SPN-00001', total_minor: 900, anaf: 'nok', message: 'cumpărător lipsă' }), row({ reversed_by: ['SPN-00003'] })]);
     expect(html).toContain('href="/api/admin/invoices/archive/storno%3Acs_1/pdf"');
-    for (const said of ['Credit note for', 'Refused by ANAF', 'cumpărător lipsă', 'Taken by ANAF', 'Anna Test', '€9.00']) expect(html).toContain(said);
+    for (const said of ['Credit note for', 'Refused by ANAF', 'cumpărător lipsă', 'Accepted by ANAF', 'Anna Test', '€9.00']) expect(html).toContain(said);
   });
   it('has no link where no copy was kept, no ANAF column where a service sends the invoices, and a way back from a search that finds nothing', () => {
     const service = draw([row({ pdf: false, anaf: null, buyer: null, total_minor: null, currency: null })]);
