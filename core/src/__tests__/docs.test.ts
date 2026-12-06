@@ -40,7 +40,6 @@ const ABSENT_ON_PURPOSE = new Set([
   'GOOGLE_CLOUD_LOCATION', // @google/genai's variable, cited from its bug report
   // Spine's settings for the billing service once it runs apart (docs/billing-service.md, step 2): read when the client speaks HTTP; today the client runs in the process.
   'SPINE_BILLING_URL', 'SPINE_BILLING_KEY', 'SPINE_BILLING_ADMIN_KEY', 'SPINE_BILLING_EVENT_SECRET',
-  'containment.test.ts', // the billing service's check that only plugins/ names a provider (docs/billing-service.md): written with the boundary, in a later commit
 ]);
 
 describe('what the documents cite exists', () => {

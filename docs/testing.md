@@ -14,14 +14,14 @@ Five words this page uses:
 |---|---|---|
 | Question | Does our code do what it says, given any answer a model might give? | Does the whole thing work with the real model and real PDFs? |
 | Command | `npm test` | `npm run test:integration -w spine-server` |
-| Where | `core/src/__tests__/` (the units), `server/src/__tests__/` (the whole composed app), `web/src/` (the device) and `packages/*/src/__tests__/` (invoices and billing) | `server/src/__integration__/` |
+| Where | `core/src/__tests__/` (the units), `server/src/__tests__/` (the whole composed app), `web/src/` (the device) and `billing/*/src/**/__tests__/` (billing) | `server/src/__integration__/` |
 | Model | Never. Scripted stand-ins; `vitest.config.ts` blanks the provider key so a test cannot call one by accident | The one named in `.env` |
 | Speed, cost | Seconds, free | About twenty minutes and some 2.5 million tokens in and 0.3 million out for the whole suite, paid at the configured model's price ([What the checks cost](#what-the-checks-cost)) |
 | Run it | On every change | All of it before a pull request to `main` (a release); after changing a prompt, a tool, the pipeline, a provider or the model, only the flows that change concerns |
 
 The unit suite is the net under every change. The integration suite is what tells you that a prompt still gets a real model to do the right thing, which nothing else can.
 
-`npm test` at the root runs the tests of the five npm workspaces, one after the other: `core`, `packages/anaf`, `packages/billing`, `server` and `web`. For one of them, name it: `npm test -w spine-core` (`spine-anaf`, `spine-billing`, `spine-server`, `spine-web`).
+`npm test` at the root runs the tests of the five npm workspaces, one after the other: `core`, `billing/client`, `billing/service`, `server` and `web`. For one of them, name it: `npm test -w spine-core` (`billing-client`, `billing-service`, `spine-server`, `spine-web`).
 
 **No test may skip unseen.** A skipped test is reported as a pass. The PDF tests need poppler (`core/src/testing/tools.ts`): on a laptop without it they skip with a note, and where `CI` is set a missing tool fails the run, which is why both pipelines install `poppler-utils`. A WebKit that cannot start fails `check:webkit` for the same reason.
 
@@ -54,9 +54,9 @@ The structural rules (layering, what the shared code may import, what ships in a
 
 | Command | Question | Needs |
 |---|---|---|
-| `npm run build` (at the root), `npm run typecheck -w spine-core -w spine-anaf -w spine-billing -w spine-server` | Does it compile? The build covers everything, the web app and the device core (`web/tsconfig.core.json`) too. Core is built first and the two packages next, because the server uses their output | nothing |
+| `npm run build` (at the root), `npm run typecheck -w spine-core -w billing-client -w billing-service -w spine-server` | Does it compile? The build covers everything, the web app and the device core (`web/tsconfig.core.json`) too. Core is built first and the two packages next, because the server uses their output | nothing |
 | `npm test -w spine-core`, `npm test -w spine-server` | Does the code do what it says? Core holds the unit tests (the store contract, sync rules, the share allow-list, the parser and the model interface); the server holds the tests that drive the whole composed app, with a login. Includes `requirements.test.ts`: every `FR-`, `TR-` and `CR-` ID cited anywhere in the repository is defined once in [requirements.md](requirements.md) | nothing |
-| `npm test -w spine-anaf`, `npm test -w spine-billing` | Are invoices right (the e-Factura XML, the PDF, the VAT, the accountant's journal), and what is paid back on a withdrawal? The rest of billing is tested in the server, in its `billing-*.test.ts` files | nothing |
+| `npm test -w billing-client`, `npm test -w billing-service` | Are invoices right (the e-Factura XML, the PDF, the VAT, the accountant's journal), what is paid back on a withdrawal, what the app is told, and is an event's signature checked? Only the plugins name a provider (`containment.test.ts`). The rest of billing is tested through Spine's routes, in the server's `billing-*.test.ts` files | nothing |
 | `npm run test:accounts -w spine-server` (and `-w spine-core`) | Does it still hold on the accounts-only database the server runs (SECURITY.md **M-37**)? | nothing |
 | `npm run test:shim -w spine-server` (and `-w spine-core`) | Does the same suite hold on the WebAssembly SQLite the browser runs? | nothing |
 | `npm run test:postgres -w spine-server` | Do the accounts' routes work on the Postgres adapter (Postgres in WebAssembly, so nothing to install)? Nearly the list of `test:accounts`, without the backup (a Postgres database is backed up by its host). The adapter's own tests are in `core/src/__tests__/postgres-store.test.ts` and run with `npm test -w spine-core` | nothing |
@@ -107,7 +107,7 @@ No part runs `test:shim`, `test:postgres` or the coverage report: run those your
 
 ## Where the unit tests are
 
-The code is five npm workspaces: `core/` (what the browser's core runs, and the server's tests), `packages/anaf/` (invoices sent to ANAF, the Romanian tax authority), `packages/billing/` (payments and invoicing), `server/` and `web/`. Install once at the root. The table names the main files, not every one. They are in `server/src/__tests__/`, which drive the whole composed app, except the parser, OCR, read-page, continuation, grounding, legacy-database, i18n and llm ones, which are in `core/src/__tests__/`. The figures change with every commit, so they are not copied here; `npm run test:coverage -w spine-server` measures them and fails below the floor set in `server/vitest.config.ts`.
+The code is five npm workspaces: `core/` (what the browser's core runs, and the server's tests), `billing/client/` and `billing/service/` (billing as a service of its own: payments, invoices, ANAF's e-Factura), `server/` and `web/`. Install once at the root. The table names the main files, not every one. They are in `server/src/__tests__/`, which drive the whole composed app, except the parser, OCR, read-page, continuation, grounding, legacy-database, i18n and llm ones, which are in `core/src/__tests__/`. The figures change with every commit, so they are not copied here; `npm run test:coverage -w spine-server` measures them and fails below the floor set in `server/vitest.config.ts`.
 
 | Area | Files | Notes |
 |---|---|---|
