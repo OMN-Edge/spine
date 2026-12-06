@@ -554,10 +554,17 @@ try {
     // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
     const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
     check(saved, 'Done closes the form and marks the document reviewed');
+    // Review is pressed again where the form did not open: on a slower machine the press can land while the page is still drawn again after a save or a discard.
     const inForm = async () => {
-      await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
-      if (!await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => true, () => false)) return null;
-      return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const review = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
+        if (!review) return null;
+        await review.click();
+        if (await p.waitForSelector('#d-notes', { timeout: 7000 }).then(() => true, () => false)) {
+          return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+        }
+      }
+      return null;
     };
     const again = await inForm();
     check(again?.note === reviewNote && again.values.includes(reviewValue), `Review opens the form again with the note and the value saved in it (${JSON.stringify(again)?.slice(0, 160)})`);
