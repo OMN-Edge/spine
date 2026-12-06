@@ -7,7 +7,7 @@ import { getMailer, type MailMessage } from './mail/index.js';
 import { recipientLanguage, recipientOf, recipientTimeZone, tm, tmn, type Recipient } from './mail/i18n.js';
 import { mailDay } from './mail/when.js';
 import { standingOf } from './plans/seat.js';
-import { billingOn } from './billing/config.js';
+import { billingOn } from './billing/settings.js';
 import { settingOf } from './operator-settings.js';
 import { reasonOf } from './failure.js';
 import { signedId } from './config.js';

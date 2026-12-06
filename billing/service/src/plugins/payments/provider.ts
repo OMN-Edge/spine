@@ -1,5 +1,4 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { stripeProvider } from './stripe.js';
 
 export type ProviderId = 'stripe';
 
@@ -232,9 +231,4 @@ export interface BillingProvider {
   readonly catalog?: ProviderCatalog;
   /** The discount codes, where the provider holds them. */
   readonly codes?: ProviderCodes;
-}
-
-/** The active provider, from the settings. The one place that knows which adapters exist. */
-export function billingProvider(config: ProviderSettings, presentation: Presentation): BillingProvider {
-  return stripeProvider(config, presentation);
 }

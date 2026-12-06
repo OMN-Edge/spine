@@ -4,7 +4,7 @@ import { vaultLimits } from '../config.js';
 import { vaultBytesFor } from '../plans/entitlements.js';
 import { standingOf } from '../plans/seat.js';
 import { chargeOwnRead } from '../plans/links.js';
-import { loadBillingConfig } from '../billing/config.js';
+import { billingOn } from '../billing/settings.js';
 import { hashPassword, normaliseEmail } from '../identity/index.js';
 import { AUTH_VALUE, DEFAULT_KDF, parseKdfParams, parseVaultKeys, pretendSalt, sealed } from '../vault-keys.js';
 import { OBJECT_ID, readObject, removeObject, streamObject, writeObject } from '../vault-files.js';
@@ -234,7 +234,7 @@ export async function putObject(req: ObjectWrite, reply: FastifyReply, ownerId: 
   // Another person's records (a profile) is part of the plan: a new one is refused past what it allows (billing off: no limit but the instance's).
   // On a plan with seats the limit is the plan's, over every account that holds one (SECURITY.md M-52); the server counts objects of the kind.
   if (kind === 'profile' && (!held || held.deleted)) {
-    const standing = loadBillingConfig().enabled ? await standingOf(store, ownerId, new Date()) : null;
+    const standing = billingOn() ? await standingOf(store, ownerId, new Date()) : null;
     if (standing) {
       // Only a new one is asked: a replaced profile is not another person.
       if ((await store.family.profilesHeld(standing.holder)) >= standing.entitlements.profiles) return reply.status(402).send({ error: standing.seat === 'none' ? 'another person is not part of the account’s plan' : 'the plan’s people are all taken', code: 'plan_required' });

@@ -1,10 +1,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { useSettings } from 'spine-core/config.js';
-import { readBillingConfig } from '../billing/config.js';
-import { billingProvider, type Enabled } from '../billing/provider.js';
+import type { PaymentSettings as Enabled } from 'billing-service/settings.js';
+import { paymentConfig as readBillingConfig, providerFor as billingProvider } from './helpers/billing-context.js';
 import { STRIPE_VERSION, verifySignature } from 'billing-service/plugins/payments/stripe.js';
-import { withdrawalConsent } from '../billing/provider.js';
+import { withdrawalConsent } from '../billing/client.js';
 
 /**
  * What is particular to Stripe, on top of what every adapter does (`billing-provider.test.ts`): how a delivery is signed, how Stripe's statuses and the end

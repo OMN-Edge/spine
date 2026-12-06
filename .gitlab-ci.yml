@@ -48,4 +48,4 @@ semgrep:
     --config p/typescript --config p/nodejs --config p/security-audit
     --exclude-rule javascript.express.security.audit.xss.direct-response-write.direct-response-write
     --exclude __tests__ --exclude __integration__
-    core/src billing/service/src server/src web/src
+    core/src billing/client/src billing/service/src server/src web/src

@@ -11,6 +11,7 @@ import { DEFAULT_HOURS, localParts, within, type Hours } from './hours.js';
 import { jobsOf, may, type Job } from './jobs.js';
 import { supportEvents } from './events.js';
 import { reasonOf } from '../failure.js';
+import { billing } from '../billing/client.js';
 
 /**
  * The people who hold a job are told what waits (DESIGN-10 section 5, D14, D15): at the start of their own day, one mail if anything of their jobs waits;
@@ -50,9 +51,8 @@ async function waitsFor(store: AccountsStore, p: Person, admins: Set<string>): P
     if (approvals > 0) lines.push(tmn(lang, approvals, '{n} account waits for approval.', '{n} accounts wait for approval.'));
   }
   if (may(jobs, 'billing')) {
-    const withdrawals = await store.billing.withdrawalCount('requested');
+    const { withdrawals_open: withdrawals, invoices } = await billing().admin.counts();
     if (withdrawals > 0) lines.push(tmn(lang, withdrawals, '{n} request to withdraw waits for a decision.', '{n} requests to withdraw wait for a decision.'));
-    const invoices = await store.billing.invoiceCounts();
     if (invoices.failed + invoices.check > 0) lines.push(tmn(lang, invoices.failed + invoices.check, '{n} invoice stopped and waits.', '{n} invoices stopped and wait.'));
   }
   return lines;
@@ -155,4 +155,16 @@ export async function alertJob(job: Job, subject: string, lines: string[], path:
     sent++;
   }
   return sent;
+}
+
+/**
+ * Tells billing's people (and `SPINE_ALERT_EMAIL`) of something about payments or invoices that only a person can mend, within their hours: references and the service's words,
+ * never a buyer. What billing gives the operator's alerts (`billing/client.ts`), and the model prices' watch. Never throws: an alert that cannot be sent is a log line.
+ */
+export async function alertBilling(subject: string, lines: string[]): Promise<void> {
+  try {
+    await alertJob('billing', subject, lines, '/admin/billing/invoices');
+  } catch (err) {
+    logger.warn('an alert to the operator could not be sent', { reason: reasonOf(err) });
+  }
 }

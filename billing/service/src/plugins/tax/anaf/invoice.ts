@@ -63,7 +63,8 @@ export interface Issuer {
    * `on` is the day the refund was made (an ISO time): a credit note is dated by it, not by the day it happens to be made. `part`, for a refund of part of the payment (a withdrawal's):
    * the refund's own key (one credit note each) and what it paid back, tax included; the credit note then reverses that much of the invoice's lines and no more.
    */
-  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: RefundPart): Promise<IssuedInvoice | null>;
+  /** `record`: the seller's own copy of an invoice this issuer did not number (the document as the buyer reads it, JSON): the credit note is made from it. */
+  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: RefundPart, record?: string | null): Promise<IssuedInvoice | null>;
   /** `code` 0 is ANAF still deciding (asked again later), 1 accepted, 2 refused, 3 sent with no answer (ANAF may have it: never sent again by itself), -1 nothing to send. */
   sendToAnaf(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>): Promise<{ sent: boolean; code: number; text: string }>;
 }

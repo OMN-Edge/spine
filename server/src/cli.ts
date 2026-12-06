@@ -7,6 +7,9 @@ import { loadStoreConfig } from 'spine-core/config.js';
 import { openPool } from 'spine-core/store/postgres/pool.js';
 import { setRelayLogin } from 'spine-core/store/postgres/relay-role.js';
 import { subscriptionOpen } from 'spine-core/billing/plans.js';
+import { BillingError } from 'billing-client/index.js';
+import { billing } from './billing/client.js';
+import { subscriptionOf } from './billing/subscription.js';
 import { RESET_TTL_MS, accountDeletedMail, approvedMail, deleteAccount, describeAccount, issueUserToken, resetLink, signInLink } from './identity/index.js';
 import { getMailer } from './mail/index.js';
 import { claimWelcome } from './lifecycle.js';
@@ -232,7 +235,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       }
 
       // As for an owner deleting it: a subscription that renews would go on charging a person who has no account to cancel it from.
-      const sub = await store.billing.get(user.id);
+      const sub = await subscriptionOf(store, user.id);
       if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
         io.err(`${email} has a paid plan that renews (${sub.subscription_id}): cancel it at the payment provider first`);
         return 1;
@@ -271,13 +274,12 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       if (!Number.isInteger(days) || days < 1 || days > 3650) { io.err('--days must be a whole number from 1 to 3650'); return 2; }
       const planFlag = flags.find(flag => flag.startsWith('--plan='))?.split('=')[1] ?? 'premium';
       if (planFlag !== 'essential' && planFlag !== 'premium' && planFlag !== 'family') { io.err('--plan must be essential, premium or family'); return 2; }
-      const existing = await store.billing.get(user.id);
-      if (existing && existing.provider !== 'operator' && existing.status !== 'canceled') { io.err(`${email} pays for a plan; change it in the payment provider's dashboard`); return 1; }
-      const now = new Date();
-      await store.billing.put({
-        user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: null, plan: planFlag, status: 'active', founding: false,
-        current_period_end: new Date(now.getTime() + days * 86_400_000).toISOString(), cancel_scheduled: true, updated_at: now.toISOString(),
-      });
+      try {
+        await billing().grant(user.id, { plan: planFlag, until: new Date(Date.now() + days * 86_400_000).toISOString() });
+      } catch (err) {
+        if (err instanceof BillingError) { io.err(`${email} pays for a plan; change it in the payment provider's dashboard`); return 1; }
+        throw err;
+      }
       io.out(`${email} has the ${planFlag} plan for ${days} day${days === 1 ? '' : 's'} (shown to them as granted); it takes effect only where SPINE_BILLING=on`);
       return 0;
     }
@@ -286,10 +288,12 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
       const email = normaliseEmail(positional[0] ?? '');
       const user = await store.users.findByEmail(email);
       if (!user) { io.err(`no account for ${email}`); return 1; }
-      const existing = await store.billing.get(user.id);
-      if (existing?.provider !== 'operator' || existing.status === 'canceled') { io.err(`${email} has no granted plan`); return 1; }
-      const now = new Date().toISOString();
-      await store.billing.put({ ...existing, status: 'canceled', current_period_end: now, updated_at: now });
+      try {
+        await billing().revokeGrant(user.id);
+      } catch (err) {
+        if (err instanceof BillingError) { io.err(`${email} has no granted plan`); return 1; }
+        throw err;
+      }
       io.out(`the granted plan of ${email} has ended`);
       return 0;
     }
@@ -331,24 +335,21 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     // The invoices the operator owes for payments the provider is not the seller of (docs/billing.md): what stopped and why, and the EU consumer sales so far this year.
     // `retry` puts one that stopped back where it had got to; `settle` marks it done because it was made or mended by hand. References and the service's words, never a buyer.
     case 'invoices': {
-      const { retryInvoice, settleInvoice } = await import('./billing/invoicing/queue.js');
-      const { euSalesTotals } = await import('billing-service/domain/threshold.js');
       const [action, ref] = positional;
       if (action === 'retry' || action === 'settle') {
         if (!ref) { io.err(`${action} needs the invoice's reference (the first column of the list)`); return 2; }
-        const done = await (action === 'retry' ? retryInvoice(ref) : settleInvoice(ref));
-        if (!done.ok) { io.err(done.error); return 1; }
+        const done = await billing().admin.invoiceAction(ref, action);
+        if (done.status !== 200) { io.err((done.body as { error: string }).error); return 1; }
         io.out(action === 'retry' ? `${ref} will be tried again within the hour (or at once, by the next pass)` : `${ref} is marked done`);
         return 0;
       }
       if (action !== undefined) { io.err('invoices [retry|settle <reference>]'); return 2; }
-      const counts = await store.billing.invoiceCounts();
+      const { counts, stopped } = (await billing().admin.invoices({ limit: 50, offset: 0 })).body as { counts: Record<string, number>; stopped: Array<{ ref: string; state: string; attempts: number; invoice: string | null; reason: string | null }> };
       io.out(Object.entries(counts).map(([state, n]) => `${state} ${n}`).join('\t'));
-      const stopped = await store.billing.invoicesStopped(50);
-      for (const r of stopped) io.out(`${r.ref}\t${r.state}\ttried ${r.attempts}\t${r.series ? `${r.series}-${r.number}\t` : ''}${r.last_error ?? ''}`);
+      for (const r of stopped) io.out(`${r.ref}\t${r.state}\ttried ${r.attempts}\t${r.invoice ? `${r.invoice}\t` : ''}${r.reason ?? ''}`);
       if (stopped.length === 0) io.out('nothing is waiting for the operator');
-      const eu = await euSalesTotals(store);
-      io.out(`EU consumer sales outside Romania: ${(eu.thisYear / 100).toFixed(2)} EUR in ${eu.year}, ${(eu.lastYear / 100).toFixed(2)} EUR in ${eu.year - 1}, against ${(eu.limit / 100).toFixed(0)} EUR`);
+      const eu = await billing().admin.euSales();
+      io.out(`EU consumer sales outside Romania: ${(eu.this_year_minor / 100).toFixed(2)} EUR in ${eu.year}, ${(eu.last_year_minor / 100).toFixed(2)} EUR in ${eu.year - 1}, against ${(eu.limit_minor / 100).toFixed(0)} EUR`);
       return 0;
     }
     case 'list-users': {

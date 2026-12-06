@@ -186,14 +186,19 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
       return pdfOf(d.xml, d.kind, fetcher);
     },
 
-    async reverse(invoice, reason, on, part?: RefundPart) {
-      const original = await need(invoice.id);
-      if (original.kind !== 'invoice' || !original.input) throw new AnafError(`${invoice.id} is not an invoice that can be reversed`, false);
+    async reverse(invoice, reason, on, part?: RefundPart, record?: string | null) {
+      // An invoice of this series is reversed from what it was made from; one numbered elsewhere (another series of the same seller), from the seller's own copy of it.
+      const own = await store.efacturaDocument(invoice.id);
+      if (!own && !record) throw new AnafError(`there is no invoice ${invoice.id}, and no copy of it is kept to make its credit note from`, false);
+      if (own && (own.kind !== 'invoice' || !own.input)) throw new AnafError(`${invoice.id} is not an invoice that can be reversed`, false);
+      const source = own ? own.input! : record!;
       // One credit note for the whole invoice, or one for each refund of part of it.
       const key = part ? `credit:${invoice.id}:${part.key}` : `credit:${invoice.id}`;
       const doc = await store.efacturaReserve(key, 'credit', settings.series, romanianDate(on ? new Date(on) : now()), now().toISOString(), invoice.id);
       if (doc.xml) return issued(doc);
-      const before = JSON.parse(original.input) as UblDocument;
+      let before: UblDocument;
+      try { before = JSON.parse(source) as UblDocument; } catch { throw new AnafError(`the copy kept of ${invoice.id} cannot be read`, false); }
+      if (before.kind === 'credit') throw new AnafError(`${invoice.id} is not an invoice that can be reversed`, false);
       const lines = part ? partLines(before.lines, part.grossMinor) : before.lines;
       const input: UblDocument = { ...before, kind: 'credit', id: printed(doc), issueDate: doc.issue_date, reverses: before.id, note: reason.slice(0, 300), lines };
       const xml = written(input);

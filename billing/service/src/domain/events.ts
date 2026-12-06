@@ -1,9 +1,8 @@
-import { alert as alertOperator, log as logger, store as billingStore } from '../host.js';
-import type { BillingStore, SubscriptionRecord } from '../store/port.js';
+import type { Subscription, SubscriptionChange } from 'billing-client/index.js';
+import { day, eventOf, type BillingContext, type PlanMapping } from '../context.js';
+import type { SubscriptionRecord } from '../store/port.js';
 import type { ProviderEvent, ProviderId } from '../plugins/payments/provider.js';
-import { reasonOf } from '../reason.js';
-
-const day = (now = new Date()) => now.toISOString().slice(0, 10);
+import { productOfPrice } from './products.js';
 
 /** How long a purchase counts before the provider's own subscription message arrives to say what was bought (it follows within seconds). */
 const PLACEHOLDER_MS = 3 * 24 * 3600e3;
@@ -15,32 +14,49 @@ export const awaitsProvider = (record: { updated_at: string }): boolean => recor
 export const awaitedSince = (record: { updated_at: string; current_period_end: string | null }): number | null =>
   awaitsProvider(record) && record.current_period_end ? Date.parse(record.current_period_end) - PLACEHOLDER_MS : null;
 
+/** A subscription as the app is told of it (`billing-client`): nothing of the provider's ids. */
+export function subscriptionView(r: SubscriptionRecord): Subscription {
+  return {
+    plan: r.plan, status: r.status, interval: r.interval, current_period_end: r.current_period_end, cancel_scheduled: r.cancel_scheduled, started_at: r.started_at ?? null,
+    founding: r.founding, granted: r.provider === 'operator', awaiting: awaitsProvider(r), updated_at: r.updated_at,
+  };
+}
+
+/**
+ * What moved between the row before and the row after, as the event tells it. `statuses` is false for a completed purchase's message, which says nothing of a payment that failed or
+ * came back (the subscription's own message does).
+ */
+export function changesOf(previous: SubscriptionRecord | null, next: SubscriptionRecord, statuses = true): SubscriptionChange[] {
+  const out: SubscriptionChange[] = [];
+  const same = !!previous && previous.subscription_id === next.subscription_id;
+  if (!same && next.status !== 'canceled') out.push('started');
+  if (same && previous) {
+    if (previous.plan !== next.plan || previous.interval !== next.interval) out.push('plan_changed');
+    if (!awaitsProvider(previous) && previous.current_period_end && next.current_period_end && next.current_period_end > previous.current_period_end) out.push('renewed');
+  }
+  if (!statuses) return out;
+  const was = previous?.status ?? null;
+  if (was === next.status) return out;
+  if (next.status === 'past_due' && (was === 'active' || was === 'trialing')) out.push('payment_failed');
+  if (next.status === 'paused') out.push('paused');
+  if (was === 'paused' && (next.status === 'active' || next.status === 'trialing')) out.push('resumed');
+  if (next.status === 'canceled') out.push('ended');
+  return out;
+}
+
 export type Outcome = 'applied' | 'ignored' | 'unresolved';
 
 type SubscriptionEvent = Extract<ProviderEvent, { kind: 'subscription' }>;
 
-/**
- * What this file asks of the application it is in, which alone knows what a price is for: the plan a subscription's prices are, what a payment bought once, whether a price is the
- * capped one (a limited number of places, as the founding price is), and whether a subscription gives its plan now. The application passes it with each message (`plans/mapping.ts` is
- * Spine's), and nothing in this folder names a plan (S16).
- */
-export interface PlanMapping {
-  /** The plan the prices on a subscription say it is. */
-  planOf(priceIds: string[]): string;
-  /** What a completed payment bought once, from the price on it (never from what a message claims): null for a subscription's or an unknown price. */
-  addonOf(priceIds: string[]): string | null;
-  /** Whether one of the prices is the capped one: its place is counted once and is not given back. */
-  capped(priceIds: string[]): boolean;
-  /** Whether the subscription gives its plan at `now` (it has not ended, nor has its grace). */
-  entitles(subscription: SubscriptionRecord, now: Date): boolean;
-  /** Told that an account has a subscription that gives its plan (each time a message says so: it must be safe to be told twice). Optional: the application's own consequences of a purchase. */
-  bought?(userId: string): Promise<void>;
-  /** Told that a subscription message changed an account's row, with the row before and after (the application's own consequences: a mail when a payment failed, say). Optional, and never fails the message. */
-  changed?(userId: string, previous: SubscriptionRecord | null, next: SubscriptionRecord): Promise<void>;
+/** The app's products of a message's prices: every price the catalog has ever sent is known by its product, so one since replaced is still what it was bought as. */
+export async function productsOf(ctx: Pick<BillingContext, 'store'>, provider: string, priceIds: string[]): Promise<string[]> {
+  if (priceIds.length === 0) return [];
+  const productOf = await productOfPrice(ctx.store, provider);
+  return priceIds.map(id => productOf.get(id)).filter((p): p is string => !!p);
 }
 
-/** The account's row after a subscription message. Fields the message lacks keep what was known. */
-function afterSubscription(previous: SubscriptionRecord | null, userId: string, provider: ProviderId, event: SubscriptionEvent, plans: PlanMapping, now: string): SubscriptionRecord {
+/** The customer's row after a subscription message. Fields the message lacks keep what was known. */
+function afterSubscription(previous: SubscriptionRecord | null, userId: string, provider: ProviderId, event: SubscriptionEvent, products: string[], plans: PlanMapping, now: string): SubscriptionRecord {
   return {
     user_id: userId,
     provider,
@@ -48,11 +64,10 @@ function afterSubscription(previous: SubscriptionRecord | null, userId: string, 
     subscription_id: event.subscriptionId ?? previous?.subscription_id ?? null,
     interval: event.interval ?? previous?.interval ?? null,
     // Which plan is what the prices on the subscription say; a message that lists none keeps what was known.
-    plan: event.priceIds.length > 0 || !previous ? plans.planOf(event.priceIds) : previous.plan, // no plan is named here: with no price and nothing known, the mapping's answer for no price
+    plan: event.priceIds.length > 0 || !previous ? plans.planOf(products) : previous.plan,
     status: event.status ?? previous?.status ?? 'active',
-    // The founding price is a price on the subscription: it ends when the subscription moves to another, or a new one is made at the usual price. A message that
-    // names no price says nothing about it, and keeps what was known.
-    founding: event.priceIds.length > 0 ? plans.capped(event.priceIds) : previous?.founding === true,
+    // The capped price is a price on the subscription: it ends when the subscription moves to another. A message that names no price keeps what was known.
+    founding: event.priceIds.length > 0 ? plans.capped(products) : previous?.founding === true,
     current_period_end: event.periodEnd ?? previous?.current_period_end ?? null,
     cancel_scheduled: event.cancelScheduled,
     updated_at: now,
@@ -60,43 +75,40 @@ function afterSubscription(previous: SubscriptionRecord | null, userId: string, 
 }
 
 /**
- * A founding place is taken for good the first time an account has the founding price: it is counted once, by the day and with no account in the count, so it
- * is not given back when the subscription ends or the account is deleted (the founding price is for the first 500 who ever signed up for it). The account's
- * own mark makes it once, however many messages tell of it.
+ * A customer that already has a plan was given a different subscription (two checkouts paid, say): the new one replaces the row, and the first may go on billing with nothing to
+ * say so. It is logged and counted, so the operator can refund and cancel one; nothing here decides which.
  */
-async function takeFoundingPlace(store: BillingStore, userId: string, record: SubscriptionRecord): Promise<void> {
-  if (!record.founding) return;
-  if ((await store.usage.aiAdd(userId, 'founding:counted', 1)) !== 1) return;
-  await store.metrics.bump('founding_taken', day());
+async function noteSecondSubscription(ctx: BillingContext, previous: SubscriptionRecord | null, provider: ProviderId, subscriptionId: string | null, now: string): Promise<void> {
+  if (!previous || !previous.subscription_id || !subscriptionId || previous.subscription_id === subscriptionId) return;
+  if (previous.provider !== provider || !ctx.app.plans.entitles(previous, new Date(now))) return;
+  ctx.log.warn('a customer that has a plan was given a second subscription', { provider, first: previous.subscription_id, second: subscriptionId });
+  await ctx.store.metrics.bump('second_subscription', day());
+}
+
+/** Writes the row and tells the app what its subscription is now. */
+async function keep(ctx: BillingContext, previous: SubscriptionRecord | null, next: SubscriptionRecord, statuses: boolean, at: string): Promise<void> {
+  await ctx.store.billing.put(next);
+  await ctx.emit(eventOf('subscription.changed', { customer: next.user_id, subscription: subscriptionView(next), changes: changesOf(previous, next, statuses) }, at));
 }
 
 /**
- * An account that already has a plan was given a different subscription (two checkouts paid, say): the new one replaces the row, and the first may go on
- * billing with nothing to say so. It is logged and counted, so the operator can refund and cancel one; nothing here decides which.
+ * Applies what a provider said to the customer it is about: who it is for, whether it is news, and the row it leaves; the app is told by `subscription.changed` (and, for a purchase
+ * completed, `payment.succeeded`). What a payment bought once is not applied here (`api/webhook.ts` tells the app of it).
  */
-async function noteSecondSubscription(store: BillingStore, previous: SubscriptionRecord | null, provider: ProviderId, subscriptionId: string | null, plans: PlanMapping, now: string): Promise<void> {
-  if (!previous || !previous.subscription_id || !subscriptionId || previous.subscription_id === subscriptionId) return;
-  if (previous.provider !== provider || !plans.entitles(previous, new Date(now))) return;
-  logger.warn('an account that has a plan was given a second subscription', { provider, first: previous.subscription_id, second: subscriptionId });
-  await store.metrics.bump('second_subscription', day());
-}
-
-/** Applies what a provider said to the account it is about: who it is for, whether it is news, and the row it leaves. */
-export async function applyProviderEvent(provider: ProviderId, event: ProviderEvent, plans: PlanMapping): Promise<Outcome> {
-  // A refund changes no plan (the operator's invoices are reversed by the queue, `invoicing/queue.ts`).
+export async function applyProviderEvent(ctx: BillingContext, provider: ProviderId, event: ProviderEvent): Promise<Outcome> {
+  // A refund changes no plan (the invoices are reversed by the queue, `queue.ts`).
   if (event.kind === 'ignored' || event.kind === 'refund' || event.kind === 'dispute') return 'ignored';
   const isSubscription = event.kind === 'subscription';
-
-  const store = billingStore();
-  // Who it is for: the id Spine put in the purchase, or the account this subscription or customer was already linked to.
+  const { store, app: { plans } } = ctx;
+  // Who it is for: the customer the app put in the purchase, or the one this subscription or provider's customer was already linked to.
   let userId = event.userId;
   if (!userId && event.subscriptionId) userId = (await store.billing.findBySubscription(event.subscriptionId))?.user_id ?? null;
   if (!userId && event.customerId) userId = (await store.billing.findByCustomer(event.customerId))?.user_id ?? null;
   if (!userId) return isSubscription ? 'unresolved' : 'ignored';
-  if (!(await store.users.findById(userId))) {
-    // The account is gone. One that goes on charging has nobody left here who could cancel it.
+  if (!(await store.customers.exists(userId))) {
+    // The customer is gone. One that goes on charging has nobody left who could cancel it.
     if (isSubscription && !event.cancelScheduled && event.status !== 'canceled' && event.status !== 'paused') {
-      await alertOperator('a subscription of a deleted account goes on', [`Subscription ${event.subscriptionId} names the account ${userId}, which is gone, and it still renews.`, 'Cancel it at the payment provider, and pay back what was charged after the account was deleted.']);
+      await ctx.alert('a subscription of a deleted account goes on', [`Subscription ${event.subscriptionId} names the account ${userId}, which is gone, and it still renews.`, 'Cancel it at the payment provider, and pay back what was charged after the account was deleted.']);
     }
     return 'ignored';
   }
@@ -105,34 +117,30 @@ export async function applyProviderEvent(provider: ProviderId, event: ProviderEv
   const at = event.at ?? new Date().toISOString();
   // A message older than what is known (they can arrive out of order) says nothing new.
   if (previous && previous.updated_at > at) return 'ignored';
+  const products = await productsOf(ctx, provider, event.priceIds);
 
   if (event.kind === 'subscription') {
-    const next = afterSubscription(previous, userId, provider, event, plans, at);
-    // An earlier subscription that ended or gives nothing (a paused one set to end), told after the account has moved to another, says nothing about the one it has
-    // now, and must not take its plan away.
+    const next = afterSubscription(previous, userId, provider, event, products, plans, at);
+    // An earlier subscription that ended or gives nothing, told after the customer has moved to another, says nothing about the one it has now, and must not take its plan away.
     if (previous?.subscription_id && event.subscriptionId && previous.subscription_id !== event.subscriptionId
       && (event.status === 'canceled' || (plans.entitles(previous, new Date(at)) && !plans.entitles(next, new Date(at))))) return 'ignored';
-    await noteSecondSubscription(store, previous, provider, event.subscriptionId, plans, at);
-    await store.billing.put(next);
-    await takeFoundingPlace(store, userId, next);
-    if (plans.entitles(next, new Date(at))) await plans.bought?.(userId);
-    await plans.changed?.(userId, previous, next).catch(err => logger.warn('the application could not act on a changed subscription', { reason: reasonOf(err) }));
+    await noteSecondSubscription(ctx, previous, provider, event.subscriptionId, at);
+    await keep(ctx, previous, next, true, at);
     return 'applied';
   }
-  // A purchase completed: link the account to the provider's customer and subscription at once, with a short placeholder end that the
-  // subscription message replaces, so a message that is lost cannot leave a plan with no end.
+  // A purchase completed: link the customer to the provider's customer and subscription at once, with a short placeholder end that the subscription message replaces, so a
+  // message that is lost cannot leave a plan with no end.
   const subscriptionId = event.subscriptionId;
   if (!subscriptionId) return 'ignored';
   const next: SubscriptionRecord = previous && previous.subscription_id === subscriptionId
     ? { ...previous, customer_id: previous.customer_id ?? event.customerId ?? null } // a renewal says nothing the subscription messages do not
     : {
-        user_id: userId, provider, customer_id: event.customerId ?? null, subscription_id: subscriptionId, interval: previous?.interval ?? null, plan: plans.planOf(event.priceIds),
-        status: 'active', founding: plans.capped(event.priceIds), current_period_end: new Date(Date.parse(at) + PLACEHOLDER_MS).toISOString(),
+        user_id: userId, provider, customer_id: event.customerId ?? null, subscription_id: subscriptionId, interval: previous?.interval ?? null, plan: plans.planOf(products),
+        status: 'active', founding: plans.capped(products), current_period_end: new Date(Date.parse(at) + PLACEHOLDER_MS).toISOString(),
         cancel_scheduled: false, updated_at: BEFORE_ANY_MESSAGE, started_at: at,
       };
-  await noteSecondSubscription(store, previous, provider, subscriptionId, plans, at);
-  await store.billing.put(next);
-  await takeFoundingPlace(store, userId, next);
-  if (plans.entitles(next, new Date(at))) await plans.bought?.(userId);
+  await noteSecondSubscription(ctx, previous, provider, subscriptionId, at);
+  await keep(ctx, previous, next, false, at);
+  await ctx.emit(eventOf('payment.succeeded', { customer: userId, payment: event.saleRef ?? event.transactionId ?? event.id, bought: { kind: 'plan', plan: next.plan } }, at));
   return 'applied';
 }

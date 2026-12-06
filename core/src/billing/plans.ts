@@ -155,7 +155,7 @@ const trialStart = (account: { created_at: string; approved_at?: string | null }
 export const trialEnd = (account: { created_at: string; approved_at?: string | null }): string => addMonths(trialStart(account), TRIAL_MONTHS).toISOString();
 
 /** Whether a subscription gives the paid plan at `now`: running (an end set for a date ahead included), late within the grace, or paused but paid up to a date still ahead. Cancelled at once gives nothing. */
-export function subscriptionEntitles(sub: SubscriptionRecord | null, now: Date): boolean {
+export function subscriptionEntitles(sub: Pick<SubscriptionRecord, 'status' | 'current_period_end'> | null, now: Date): boolean {
   if (!sub) return false;
   const end = sub.current_period_end ? Date.parse(sub.current_period_end) : null;
   if (sub.status === 'active' || sub.status === 'trialing') return end === null || end + 24 * 3600e3 > now.getTime();

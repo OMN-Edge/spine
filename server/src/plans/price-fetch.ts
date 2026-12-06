@@ -1,4 +1,4 @@
-import { bnrRate } from 'billing-service/domain/bnr.js';
+import { billing } from '../billing/client.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
 
@@ -200,8 +200,8 @@ export async function fetchPrices(today: string, fetcher: typeof fetch = fetch):
 }
 
 /** Euros for a dollar, at the National Bank's rates of the day (lei for each), or null where they cannot be had. */
-export async function eurPerUsd(rateOf: typeof bnrRate = bnrRate, now = Date.now()): Promise<number | null> {
-  try { return (await rateOf('USD', fetch, now)) / (await rateOf('EUR', fetch, now)); } catch { return null; }
+export async function eurPerUsd(rateOf: (currency: string) => Promise<number> = currency => billing().rate(currency)): Promise<number | null> {
+  try { return (await rateOf('USD')) / (await rateOf('EUR')); } catch { return null; }
 }
 
 export interface Proposal {

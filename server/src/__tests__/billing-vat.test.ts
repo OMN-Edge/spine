@@ -9,8 +9,8 @@ import { vatTreatment, type UblDocument } from 'billing-service/plugins/tax/anaf
 import type { InvoiceDraft } from 'billing-service/plugins/tax/anaf/invoice.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import { changeVat, readVat, vatOf } from '../billing/invoicing/vat.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import { changeVat, readVat, vatOf } from 'billing-service/domain/invoices/vat.js';
 
 /** Whether the company is registered for VAT, kept on the invoices page, and what each invoice Spine's own link makes carries because of it. */
 const ADMIN = 'admin-vat@spine.test';

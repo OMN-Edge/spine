@@ -1,5 +1,5 @@
-import { store as billingStore } from '../host.js';
-import type { CatalogLink, CatalogPrice, CatalogProduct } from '../store/port.js';
+import type { BillingStore, CatalogLink, CatalogPrice, CatalogProduct } from '../store/port.js';
+import type { ProductTemplate, Period } from 'billing-client/index.js';
 import type { BillingProvider, ProviderCatalog } from '../plugins/payments/provider.js';
 import { reasonOf } from '../reason.js';
 
@@ -11,21 +11,9 @@ import { reasonOf } from '../reason.js';
  * A price is never changed: a new amount is a new version, the provider is sent that version (a key that is found again, so sending it twice makes one), and the version it replaces is
  * taken off sale there while the subscriptions that bought it go on with it. Nothing is deleted, so an old subscription and its invoices still say what was sold.
  */
-export type Period = 'month' | 'year' | 'once';
-
-export interface ProductTemplate {
-  /** The application's key for the product (`premium`): what its code and the catalog call it. Letters, digits and underscores. */
-  id: string;
-  /** The periods it may be sold for: a subscription's `month` and `year`, a thing bought once's `once`. */
-  periods: Period[];
-  /** The currencies it may be priced in (three letters). */
-  currencies: string[];
-  /** What it is called until the operator says otherwise. */
-  name: string;
-  description?: string | null;
-  /** The application cannot do without it, so it cannot be taken off sale. */
-  required?: boolean;
-}
+export type { ProductTemplate, Period };
+/** The catalog's part of the store. */
+type Catalog = Pick<BillingStore, 'catalog'>;
 
 /** The largest amount accepted, in the minor unit: a typing error of a digit or two is refused, not sold. */
 export const MAX_AMOUNT_MINOR = 100_000_00;
@@ -37,7 +25,6 @@ export class CatalogError extends Error {
   }
 }
 
-const store = () => billingStore().catalog;
 const templateOf = (templates: ProductTemplate[], id: string): ProductTemplate => {
   const t = templates.find(x => x.id === id);
   if (!t) throw new CatalogError(`there is no product ${id}`, 404);
@@ -64,8 +51,8 @@ export interface ProductView extends CatalogProduct {
 }
 
 /** The products the application declares, made in the catalog where they are not yet (not on sale, no price), and each with its prices and where they are at the provider. */
-export async function loadCatalog(templates: ProductTemplate[], provider: BillingProvider | null, now = new Date()): Promise<ProductView[]> {
-  const s = store();
+export async function loadCatalog(db: Catalog, templates: ProductTemplate[], provider: BillingProvider | null, now = new Date()): Promise<ProductView[]> {
+  const s = db.catalog;
   const known = new Map((await s.products()).map(p => [p.id, p]));
   for (const t of templates) {
     if (!known.has(t.id)) {
@@ -89,9 +76,9 @@ export async function loadCatalog(templates: ProductTemplate[], provider: Billin
 }
 
 /** Changes what the operator may edit of a product. */
-export async function setProduct(templates: ProductTemplate[], id: string, patch: { name?: string; description?: string | null; onSale?: boolean }, now = new Date()): Promise<void> {
+export async function setProduct(db: Catalog, templates: ProductTemplate[], id: string, patch: { name?: string; description?: string | null; onSale?: boolean }, now = new Date()): Promise<void> {
   const t = templateOf(templates, id);
-  const current = (await store().products()).find(p => p.id === id);
+  const current = (await db.catalog.products()).find(p => p.id === id);
   const name = patch.name === undefined ? current?.name ?? t.name : patch.name.trim();
   if (!name || name.length > 120) throw new CatalogError('a product needs a name of up to 120 characters');
   const description = patch.description === undefined ? current?.description ?? t.description ?? null : patch.description?.trim() || null;
@@ -99,24 +86,24 @@ export async function setProduct(templates: ProductTemplate[], id: string, patch
   const onSale = patch.onSale === undefined ? current?.on_sale === 1 : patch.onSale;
   if (!onSale && t.required) throw new CatalogError(`${t.name} is always on sale: the application cannot do without it`);
   if (onSale) {
-    const views = await loadCatalog(templates, null, now);
+    const views = await loadCatalog(db, templates, null, now);
     const view = views.find(v => v.id === id);
     if (!view || view.prices.length === 0) throw new CatalogError('a product with no price cannot be put on sale');
   }
-  await store().saveProduct({ id, name, description, on_sale: onSale ? 1 : 0 }, now.toISOString());
+  await db.catalog.saveProduct({ id, name, description, on_sale: onSale ? 1 : 0 }, now.toISOString());
 }
 
 /** Sets a price: a new version where the amount differs from the newest, nothing where it is the same. Returns the version that now stands. */
-export async function setPrice(templates: ProductTemplate[], productId: string, period: Period, currency: string, amountMinor: number, now = new Date()): Promise<CatalogPrice> {
+export async function setPrice(db: Catalog, templates: ProductTemplate[], productId: string, period: Period, currency: string, amountMinor: number, now = new Date()): Promise<CatalogPrice> {
   const t = templateOf(templates, productId);
   if (!t.periods.includes(period)) throw new CatalogError(`${productId} is not sold ${period === 'once' ? 'once' : `by the ${period}`}`);
   const code = currency.trim().toUpperCase();
   if (!t.currencies.includes(code)) throw new CatalogError(`${productId} is not priced in ${code}`);
   if (!Number.isInteger(amountMinor) || amountMinor <= 0 || amountMinor > MAX_AMOUNT_MINOR) throw new CatalogError('an amount is a whole number of cents, above zero and not above 100000.00');
-  await loadCatalog(templates, null, now); // the product row exists
-  const same = (await store().prices()).filter(p => p.product_id === productId && p.period === period && p.currency === code).sort((a, b) => b.version - a.version)[0];
+  await loadCatalog(db, templates, null, now); // the product row exists
+  const same = (await db.catalog.prices()).filter(p => p.product_id === productId && p.period === period && p.currency === code).sort((a, b) => b.version - a.version)[0];
   if (same && same.amount_minor === amountMinor) return same;
-  return store().addPrice({ product_id: productId, period, currency: code, amount_minor: amountMinor }, now.toISOString());
+  return db.catalog.addPrice({ product_id: productId, period, currency: code, amount_minor: amountMinor }, now.toISOString());
 }
 
 export interface PublishReport { product: string; state: 'in_step' | 'published' | 'failed'; message: string | null }
@@ -128,12 +115,12 @@ const priceKey = (prefix: string, p: CatalogPrice) => `${prefix}_${p.product_id}
  * Sends the catalog to the provider: each product, then the newest version of each price that is not there yet, then takes the versions they replace off sale. Done again it finds what
  * it made and changes nothing. One product's failure is reported and does not stop the others. A provider that has no catalog (the merchant of record) is refused.
  */
-export async function publish(templates: ProductTemplate[], provider: BillingProvider, options: { prefix: string; now?: Date }): Promise<PublishReport[]> {
+export async function publish(db: Catalog, templates: ProductTemplate[], provider: BillingProvider, options: { prefix: string; now?: Date }): Promise<PublishReport[]> {
   const remote: ProviderCatalog | undefined = provider.catalog;
   if (!remote) throw new CatalogError('this payment provider has no catalog to send to: its prices are made in its own dashboard', 501);
-  const s = store();
+  const s = db.catalog;
   const at = (options.now ?? new Date()).toISOString();
-  const views = await loadCatalog(templates, provider, options.now);
+  const views = await loadCatalog(db, templates, provider, options.now);
   const reports: PublishReport[] = [];
   for (const view of views) {
     if (view.prices.length === 0) { reports.push({ product: view.id, state: 'in_step', message: null }); continue; }
@@ -162,8 +149,8 @@ export async function publish(templates: ProductTemplate[], provider: BillingPro
 }
 
 /** The provider's price id for each product's period and currency: the newest version that has been sent, of a product that is on sale. What a checkout charges. */
-export async function onSalePrices(providerId: string): Promise<Map<string, string>> {
-  const s = store();
+export async function onSalePrices(db: Catalog, providerId: string): Promise<Map<string, string>> {
+  const s = db.catalog;
   const [products, prices, links] = await Promise.all([s.products(), s.prices(), s.links(providerId)]);
   const sale = new Set(products.filter(p => p.on_sale === 1).map(p => p.id));
   const linkOf = new Map(links.filter(l => !l.archived_at).map(l => [l.price_id, l]));
@@ -177,16 +164,16 @@ export async function onSalePrices(providerId: string): Promise<Map<string, stri
 }
 
 /** The products the catalog holds prices for and has taken off sale: where the catalog is in charge of a product, being off sale is being gone, whatever the application's settings still name. */
-export async function offSale(): Promise<Set<string>> {
-  const s = store();
+export async function offSale(db: Catalog): Promise<Set<string>> {
+  const s = db.catalog;
   const [products, prices] = await Promise.all([s.products(), s.prices()]);
   const priced = new Set(prices.map(p => p.product_id));
   return new Set(products.filter(p => p.on_sale !== 1 && priced.has(p.id)).map(p => p.id));
 }
 
 /** Which product each provider price is of, every version ever sent, so a subscription on a price that has since been replaced is still known for what it is. */
-export async function productOfPrice(providerId: string): Promise<Map<string, string>> {
-  const s = store();
+export async function productOfPrice(db: Catalog, providerId: string): Promise<Map<string, string>> {
+  const s = db.catalog;
   const [prices, links] = await Promise.all([s.prices(), s.links(providerId)]);
   const productOf = new Map(prices.map(p => [p.id, p.product_id]));
   const out = new Map<string, string>();
@@ -198,10 +185,10 @@ export async function productOfPrice(providerId: string): Promise<Map<string, st
  * Takes prices that already exist at the provider (the ones the operator named before there was a catalog) into the catalog, so they become its first versions and are linked
  * to the provider's ids; nothing is made at the provider. Done again it adds nothing. Where the catalog already has a version with that amount it is the one linked.
  */
-export async function adopt(templates: ProductTemplate[], provider: BillingProvider, found: Array<{ productId: string; period: Period; providerPriceId: string }>, now = new Date()): Promise<number> {
-  const s = store();
+export async function adopt(db: Catalog, templates: ProductTemplate[], provider: BillingProvider, found: Array<{ productId: string; period: Period; providerPriceId: string }>, now = new Date()): Promise<number> {
+  const s = db.catalog;
   const at = now.toISOString();
-  await loadCatalog(templates, provider, now);
+  await loadCatalog(db, templates, provider, now);
   let adopted = 0;
   for (const f of found) {
     const t = templateOf(templates, f.productId);
@@ -225,9 +212,9 @@ export async function adopt(templates: ProductTemplate[], provider: BillingProvi
 export interface Difference { product: string; period: Period; currency: string; expectedMinor: number; foundMinor: number | null; message: string | null }
 
 /** Asks the provider about each price on sale and says where it differs from the catalog (a price changed there by hand, or taken off sale there). */
-export async function drift(templates: ProductTemplate[], provider: BillingProvider): Promise<Difference[]> {
+export async function drift(db: Catalog, templates: ProductTemplate[], provider: BillingProvider): Promise<Difference[]> {
   const out: Difference[] = [];
-  for (const view of await loadCatalog(templates, provider)) {
+  for (const view of await loadCatalog(db, templates, provider)) {
     for (const price of view.prices) {
       if (!price.providerPriceId) continue;
       try {

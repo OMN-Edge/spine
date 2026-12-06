@@ -1,6 +1,6 @@
-import { alert as alertOperator, log as logger, store as billingStore } from '../host.js';
+import type { Core } from '../context.js';
 import type { Sale, SaleReason } from '../plugins/payments/provider.js';
-import type { InvoiceState, QueuedInvoice } from '../store/port.js';
+import type { BillingStore, InvoiceState, QueuedInvoice } from '../store/port.js';
 import { euMinorOf } from './threshold.js';
 import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice } from '../plugins/invoicing/issuer.js';
 import { reasonOf } from '../reason.js';
@@ -11,8 +11,8 @@ import { reasonOf } from '../reason.js';
  * reading the sale from the provider again whenever it is tried: at once after the event, and every hour by the job until it is done. So a failure of the service, or
  * of this server between the payment and the invoice, delays an invoice and loses none, and nothing of the buyer is kept here.
  */
-/** What the queue needs of the application's invoicing settings: the VAT the operator charges in an invoice's lines, whether the application tells the buyer (its own mail, never the issuer's), and whether the invoice is then sent to e-Factura. */
-export interface InvoicingSettings { vatPercent: number; mail: boolean; efactura: boolean }
+/** What the queue needs of the invoicing settings: the VAT the operator charges in an invoice's lines, and whether the invoice is then sent to e-Factura. */
+export interface InvoicingSettings { vatPercent: number; efactura: boolean }
 
 /** The VAT an invoice to a buyer in a country, dated a day, carries: percent and the class of a line with none (`spine-anaf`, `vat.ts`). */
 export type VatFor = (country: string, onDate: string) => Promise<{ percent: number }>;
@@ -35,38 +35,29 @@ const POLL_MS = 60 * 60_000;
 const POLLS = 24;
 const waitMs = (attempts: number): number => Math.min(2 ** attempts * 60_000, 6 * 3_600_000);
 
-export interface InvoicingContext {
-  /** The service the settings name: what makes a new invoice. */
+export interface InvoicingContext extends Core {
+  /** The company's invoicing plugin: what numbers a new invoice, and reverses or sends one it numbered. */
   issuer: InvoiceIssuer;
-  /**
-   * A service by its id, where it is still set up, for an invoice another made (the settings named it then): its storno is made there and sent from there to e-Factura.
-   * Absent, or null for that id: such an invoice is left to the operator with the reason, never sent to a service that does not know it.
-   */
-  issuerNamed?: (id: string) => InvoiceIssuer | null;
   config: InvoicingSettings;
   /** The sale as the payment provider says it. */
   readSale: (ref: string) => Promise<Sale>;
   /** Where the invoice's VAT is the buyer's own (the buyer's country and the company's registration), the percent to put on each line, by the day the invoice is dated (the day of the payment, never after today); absent, `config.vatPercent` stands. Spine's own e-Factura link decides it itself, when it makes the invoice. */
   vat?: VatFor;
-  /** Told once when a document is made (an invoice, or a credit note for a refund), where the settings say the application tells the buyer; a failure is the host's to log, never the invoice's. */
+  /** Told once when a document is made (an invoice, or a credit note for a refund), to tell the app (`invoice.made`); a failure is logged, never the invoice's. */
   made?: (document: { ref: string; issuerRef: string; userId: string | null; number: string; credit: boolean; reason: SaleReason | null; subscriptionId: string | null }) => Promise<void>;
   /** Told once when a document is made, with what it was made from (`draft`, for an invoice) or whose it reverses (`reverses`, the payment's reference, for a credit note) and the number the issuer gave it, so the host can keep the document as a person reads it. A failure is the host's to log, never the invoice's. */
   keep?: (document: { ref: string; credit: boolean; draft: InvoiceDraft | null; reverses: string | null; issued: IssuedInvoice }) => Promise<void>;
   now?: () => Date;
 }
 
-/** An invoice's lines: what was paid for, with the VAT the operator charges in it. */
-/** Billyou's own id of an invoice: 24 hexadecimal characters. A service that numbers its own invoices here knows one by the payment it was made for. */
-const BILLYOU_ID = /^[0-9a-f]{24}$/;
-
 /**
- * The service that made an invoice, which is the one that reverses it, sends it to e-Factura and holds its PDF: the row's `issuer`, or, on a row from before it was
- * kept, Billyou where the invoice's id is one of Billyou's (the live service switched from Billyou to its own invoices, and its first refunds of Billyou's invoices
- * were sent to the new one, which had never heard of them), else the settings' service. Null where it is no longer set up here.
+ * The plugin an invoice is reversed and sent to e-Factura with: the company's current one. Billing holds every invoice's content (its copy of it), so a credit note is made from that
+ * copy by whichever plugin the company uses now. A row that records another plugin (the company has since changed how it numbers) is not handed to one that never knew it: it stops
+ * for the operator with the reason, who makes the credit note or sends it there and settles it here. A row from before the plugin was recorded is the current one's.
  */
-export function issuerOf(row: Pick<QueuedInvoice, 'issuer' | 'issuer_ref'>, ctx: Pick<InvoicingContext, 'issuer' | 'issuerNamed'>): { name: string; issuer: InvoiceIssuer | null } {
-  const name = row.issuer ?? (row.issuer_ref && BILLYOU_ID.test(row.issuer_ref) ? 'billyou' : ctx.issuer.id);
-  return { name, issuer: name === ctx.issuer.id ? ctx.issuer : ctx.issuerNamed?.(name) ?? null };
+export function makerOf(row: Pick<QueuedInvoice, 'issuer'>, ctx: Pick<InvoicingContext, 'issuer'>): { name: string; same: boolean } {
+  const name = row.issuer ?? ctx.issuer.id;
+  return { name, same: name === ctx.issuer.id };
 }
 
 export function draftOf(ref: string, sale: Sale, config: InvoicingSettings): InvoiceDraft {
@@ -82,7 +73,7 @@ export function draftOf(ref: string, sale: Sale, config: InvoicingSettings): Inv
  * a service that cannot tell a repeated request from a new one is not repeated at all (`check`): the invoice may exist, and a second would be a second.
  */
 export async function processInvoice(ref: string, ctx: InvoicingContext): Promise<InvoiceState | null> {
-  const store = billingStore();
+  const { store, log: logger, alert: alertOperator } = ctx;
   const now = () => (ctx.now ?? (() => new Date()))();
   const row = await store.billing.invoice(ref);
   if (!row || (row.state !== 'pending' && row.state !== 'issued')) return row?.state ?? null;
@@ -103,10 +94,12 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     return r.state;
   };
 
-  // A storno, or an invoice to send to e-Factura, belongs with the service that made the invoice (`issuer`): the settings may name another since. One queued before
-  // that was kept is the settings' service's, as it always was.
-  const { name: maker, issuer: madeBy } = issuerOf(row, ctx);
-  if (!madeBy) return stop(row, 'failed', `the invoice was made by ${maker}, which is no longer set up here: do this there, then settle it here`);
+  // A storno, or an invoice to send to e-Factura, is done by the plugin the company numbers with now, from billing's own copy of the invoice. One numbered by another stops here.
+  const maker = makerOf(row, ctx);
+  if (!maker.same && (isStorno(ref) || row.state === 'issued')) {
+    return stop(row, 'failed', `the invoice was numbered by ${maker.name}, and the company numbers with ${ctx.issuer.id} now: ${isStorno(ref) ? 'make its credit note' : 'send it to e-Factura'} there, then settle it here`);
+  }
+  const madeBy = ctx.issuer;
 
   let current = row;
   if (current.state === 'pending') {
@@ -118,7 +111,9 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
         // A storno of an invoice that is made: its own refs are the original's until it is made, and the service's word that it was reversed already is the end of it.
         if (!current.issuer_ref) throw new InvoiceError('there is no invoice to reverse', false);
         const part = current.refund_minor === null || current.refund_minor === undefined ? undefined : { key: refundOf(ref), grossMinor: current.refund_minor };
-        issued = await madeBy.reverse({ id: current.issuer_ref, series: current.series ?? '', number: current.number ?? '' }, part ? PART_REASON : STORNO_REASON, current.created_at, ...(part ? [part] as const : []));
+        // Billing's own copy of the invoice it reverses, which a plugin that did not number it makes the credit note from.
+        const record = await store.billing.invoiceDocument(reversedRef(ref));
+        issued = await madeBy.reverse({ id: current.issuer_ref, series: current.series ?? '', number: current.number ?? '' }, part ? PART_REASON : STORNO_REASON, current.created_at, part, record);
         if (!issued) {
           await store.billing.updateInvoice(ref, { state: 'done', last_error: 'the service had reversed it already' }, now().toISOString());
           return 'done';
@@ -149,7 +144,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, issuer: by, ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
     await store.metrics.bump('invoice_issued', now().toISOString().slice(0, 10));
     if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? reversedRef(ref) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: reasonOf(err) }));
-    if (ctx.config.mail && ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: reasonOf(err) }));
+    if (ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: reasonOf(err) }));
     if (next === 'done') return 'done';
     current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number, issuer: by };
   }
@@ -185,9 +180,9 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
  * that was never queued (invoices were not issued then) is left alone. Never throws.
  */
 export async function reverseRefunded(refs: string[], full: boolean, refundId: string, ctx: InvoicingContext | null, parts?: RefundParts): Promise<void> {
+  if (!ctx) return;
+  const { store, log: logger, alert: alertOperator } = ctx;
   try {
-    if (!ctx) return;
-    const store = billingStore();
     const at = (ctx.now ?? (() => new Date()))().toISOString();
     for (const ref of refs) {
       const original = await store.billing.invoice(ref);
@@ -199,9 +194,8 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
       let reversed = await store.billing.partsReversed(ref);
       // Refunded in parts (or in one part, of less than was paid, or with a part reversed before): a storno for each part, of that part.
       const refunds = !parts ? [] : parts.refunds.length > 0 ? parts.refunds : full && reversed > 0 ? [{ id: refundId, minor: parts.paidMinor }] : [];
-      // The service that made it is the one that reverses it (`processInvoice`), and whether it can reverse part of one is its own.
-      const madeBy = issuerOf(original, ctx).issuer;
-      if (made && parts && refunds.length > 0 && (!full || refunds.length > 1 || reversed > 0) && (madeBy ?? ctx.issuer).reversesPart) {
+      // The company's plugin reverses it (`processInvoice`), and whether it can reverse part of one is its own.
+      if (made && parts && refunds.length > 0 && (!full || refunds.length > 1 || reversed > 0) && ctx.issuer.reversesPart) {
         const paidBack = full ? parts.paidMinor : refunds.reduce((sum, r) => sum + r.minor, 0);
         for (const r of refunds) {
           const key = `storno:${ref}:${r.id}`;
@@ -244,8 +238,7 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
  * The operator's actions on an invoice that stopped (`failed`, `check`), from the admin page and the CLI. `retry` puts it back where it had got to, to be tried at once
  * (for a `check`, the operator has looked and found no invoice); `settle` marks it done, because the operator made or mended it by hand. Both say what they did, or why not.
  */
-export async function retryInvoice(ref: string, at = new Date().toISOString()): Promise<{ ok: true } | { ok: false; error: string }> {
-  const store = billingStore();
+export async function retryInvoice(store: Pick<BillingStore, 'billing'>, ref: string, at = new Date().toISOString()): Promise<{ ok: true } | { ok: false; error: string }> {
   const row = await store.billing.invoice(ref);
   if (!row) return { ok: false, error: 'there is no such invoice' };
   if (row.state !== 'failed' && row.state !== 'check') return { ok: false, error: `it is ${row.state}, not stopped` };
@@ -255,8 +248,7 @@ export async function retryInvoice(ref: string, at = new Date().toISOString()): 
   return { ok: true };
 }
 
-export async function settleInvoice(ref: string, at = new Date().toISOString()): Promise<{ ok: true } | { ok: false; error: string }> {
-  const store = billingStore();
+export async function settleInvoice(store: Pick<BillingStore, 'billing'>, ref: string, at = new Date().toISOString()): Promise<{ ok: true } | { ok: false; error: string }> {
   const row = await store.billing.invoice(ref);
   if (!row) return { ok: false, error: 'there is no such invoice' };
   if (row.state !== 'failed' && row.state !== 'check') return { ok: false, error: `it is ${row.state}, not stopped` };

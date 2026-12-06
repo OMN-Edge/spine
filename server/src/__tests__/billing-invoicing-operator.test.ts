@@ -6,17 +6,18 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp } from './helpers/app.js';
 
 const alerts: Array<{ subject: string; lines: string[] }> = [];
-vi.mock('../billing/invoicing/alert.js', () => ({ alertOperator: async (subject: string, lines: string[]) => { alerts.push({ subject, lines }); } }));
+vi.mock('../staff/notices.js', async importOriginal => ({ ...(await importOriginal<typeof import('../staff/notices.js')>()), alertBilling: async (subject: string, lines: string[]) => { alerts.push({ subject, lines }); } }));
 
-const { processInvoice, retryInvoice, settleInvoice } = await import('../billing/invoicing/queue.js');
+const { processInvoice, retryInvoice, settleInvoice } = await import('billing-service/domain/queue.js');
+const { testCore } = await import('./helpers/billing-context.js');
 const { euMinorOf, euSalesTotals, watchEuThreshold, EU_THRESHOLD_MINOR } = await import('billing-service/domain/threshold.js');
 const { InvoiceError } = await import('billing-service/plugins/invoicing/issuer.js');
-type Ctx = import('../billing/invoicing/queue.js').InvoicingContext;
-type Sale = import('../billing/provider.js').Sale;
+type Ctx = import('billing-service/domain/queue.js').InvoicingContext;
+type Sale = import('billing-service/plugins/payments/provider.js').Sale;
 
 /** What the operator is told of and can do about invoices, and the EU consumer sales threshold the invoices count toward. */
 const sale = (over: Partial<Sale['buyer']> = {}, amountMinor = 4900, currency = 'EUR'): Sale => ({ reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency, buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR', ...over }, lines: [{ name: 'Spine Premium', amountMinor, quantity: 1 }] });
-const CONFIG = { enabled: true as const, issuer: 'billyou' as const, vatPercent: 0, efactura: false, mail: false, billyou: { apiKey: 'k', seriesId: 's', zeroVat: null } };
+const CONFIG = { vatPercent: 0, efactura: false };
 const T0 = '2026-11-15T12:00:00.000Z';
 const issuer = (answers: Array<unknown>) => ({
   id: 'fake', repeatSafe: true,
@@ -25,7 +26,7 @@ const issuer = (answers: Array<unknown>) => ({
   async pdfUrl() { return 'https://pdf.example/x.pdf'; },
   async sendToAnaf() { return { sent: true, code: 1, text: '' }; },
 });
-const ctx = (answers: unknown[], s: Sale, over: Partial<Ctx> = {}): Ctx => ({ issuer: issuer(answers) as never, config: CONFIG, readSale: async () => s, now: () => new Date(T0), ...over });
+const ctx = (answers: unknown[], s: Sale, over: Partial<Ctx> = {}): Ctx => ({ ...testCore(), issuer: issuer(answers) as never, config: CONFIG, readSale: async () => s, now: () => new Date(T0), ...over });
 let n = 0;
 
 describe('the invoices the operator looks after', () => {
@@ -62,21 +63,21 @@ describe('the invoices the operator looks after', () => {
     const at = (percent: number) => ({ now: new Date(`${year}-06-15T00:00:00Z`), minor: Math.round(EU_THRESHOLD_MINOR * percent / 100) });
     const add = async (minor: number) => { const ref = await queued(`${year}-03-01T00:00:00.000Z`); await store().billing.updateInvoice(ref, { state: 'done', eu_minor: minor }, T0); };
     const now = new Date(`${year}-06-15T00:00:00Z`);
-    expect(await watchEuThreshold(store(), now)).toBe(0);
+    expect(await watchEuThreshold(testCore(), now)).toBe(0);
     await add(at(50).minor);
-    expect(await watchEuThreshold(store(), now)).toBe(0);
+    expect(await watchEuThreshold(testCore(), now)).toBe(0);
     await add(at(25).minor);
-    expect(await watchEuThreshold(store(), now)).toBe(1);
+    expect(await watchEuThreshold(testCore(), now)).toBe(1);
     expect(alerts.at(-1)!.lines.join()).toContain('70%');
-    expect(await watchEuThreshold(store(), now)).toBe(0);
+    expect(await watchEuThreshold(testCore(), now)).toBe(0);
     await add(at(20).minor);
-    expect(await watchEuThreshold(store(), now)).toBe(1);
+    expect(await watchEuThreshold(testCore(), now)).toBe(1);
     expect(alerts.at(-1)!.lines.join()).toContain('90%');
     await add(at(10).minor);
-    expect(await watchEuThreshold(store(), now)).toBe(1);
+    expect(await watchEuThreshold(testCore(), now)).toBe(1);
     expect(alerts.at(-1)!.lines.join()).toContain('passed');
-    expect(await watchEuThreshold(store(), now)).toBe(0);
-    expect(await euSalesTotals(store(), now)).toMatchObject({ year, thisYear: at(105).minor, limit: EU_THRESHOLD_MINOR });
+    expect(await watchEuThreshold(testCore(), now)).toBe(0);
+    expect(await euSalesTotals(testCore().store, now)).toMatchObject({ year, thisYear: at(105).minor, limit: EU_THRESHOLD_MINOR });
   });
 
   it('tell the operator when an invoice is refused, with the reason and no buyer, and remember where it had got to', async () => {
@@ -93,11 +94,11 @@ describe('the invoices the operator looks after', () => {
   it('let the operator retry one that stopped, back where it had got to, and have it go through', async () => {
     const ref = await queued();
     await processInvoice(ref, ctx([new InvoiceError('refused', false, 400)], sale()));
-    expect(await retryInvoice(ref, T0)).toEqual({ ok: true });
+    expect(await retryInvoice(store(), ref, T0)).toEqual({ ok: true });
     expect(await store().billing.invoice(ref)).toMatchObject({ state: 'pending', attempts: 0, last_error: null });
     expect(await processInvoice(ref, ctx([{ id: 'inv_9', series: 'SPN', number: '9', link: null }], sale()))).toBe('done');
-    expect(await retryInvoice(ref, T0)).toMatchObject({ ok: false, error: expect.stringContaining('not stopped') });
-    expect(await retryInvoice('cs_none', T0)).toMatchObject({ ok: false });
+    expect(await retryInvoice(store(), ref, T0)).toMatchObject({ ok: false, error: expect.stringContaining('not stopped') });
+    expect(await retryInvoice(store(), 'cs_none', T0)).toMatchObject({ ok: false });
   });
 
   it('send an invoice that failed at e-Factura back to e-Factura, and not to be made again', async () => {
@@ -106,20 +107,20 @@ describe('the invoices the operator looks after', () => {
     const anaf = (code: number) => ({ ...issuer([{ id: 'inv_3', series: 'SPN', number: '3', link: null }]), async sendToAnaf() { return { sent: false, code, text: 'no street' }; } });
     expect(await processInvoice(ref, { ...ctx([], sale()), issuer: anaf(2) as never, config: withAnaf })).toBe('failed');
     expect(await store().billing.invoice(ref)).toMatchObject({ state: 'failed', resume: 'issued', issuer_ref: 'inv_3' });
-    expect(await retryInvoice(ref, T0)).toEqual({ ok: true });
+    expect(await retryInvoice(store(), ref, T0)).toEqual({ ok: true });
     expect((await store().billing.invoice(ref))!.state).toBe('issued');
   });
 
   it('let the operator settle one by hand, and refuse to retry a refund there is no invoice to reverse for', async () => {
     const ref = await queued();
     await processInvoice(ref, ctx([new InvoiceError('refused', false, 400)], sale()));
-    expect(await settleInvoice(ref, T0)).toEqual({ ok: true });
+    expect(await settleInvoice(store(), ref, T0)).toEqual({ ok: true });
     expect(await store().billing.invoice(ref)).toMatchObject({ state: 'done', last_error: 'settled by the operator' });
     const storno = `storno:cs_op_x${++n}:re_1`;
     await store().billing.queueInvoice(storno, null, T0);
     await store().billing.updateInvoice(storno, { state: 'check', last_error: 'part of the payment was refunded' }, T0);
-    expect(await retryInvoice(storno, T0)).toMatchObject({ ok: false, error: expect.stringContaining('by hand') });
-    expect(await settleInvoice(storno, T0)).toEqual({ ok: true });
+    expect(await retryInvoice(store(), storno, T0)).toMatchObject({ ok: false, error: expect.stringContaining('by hand') });
+    expect(await settleInvoice(store(), storno, T0)).toEqual({ ok: true });
   });
 
   it('list what stopped, newest first, and count the invoices in each state', async () => {

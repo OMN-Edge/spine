@@ -7,14 +7,16 @@ FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:de170b39439eb0e5a344
 # better-sqlite3 compiles when no prebuilt binary fits the platform
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-# core, billing-service, server and web are npm workspaces: one lockfile at the root, one install, and core and billing are built before the server
+# core, billing-client, billing-service, server and web are npm workspaces: one lockfile at the root, one install, and core and billing are built before the server
 COPY package.json package-lock.json ./
 COPY core/package.json core/
+COPY billing/client/package.json billing/client/
 COPY billing/service/package.json billing/service/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN npm ci
 COPY core core
+COPY billing/client billing/client
 COPY billing/service billing/service
 COPY server server
 COPY web web
@@ -32,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY core/package.json core/
+COPY billing/client/package.json billing/client/
 COPY billing/service/package.json billing/service/
 COPY server/package.json server/
 COPY web/package.json web/
@@ -44,6 +47,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules node_modules
 COPY --from=build /app/core/package.json core/
 COPY --from=build /app/core/dist core/dist
+COPY --from=build /app/billing/client/package.json billing/client/
+COPY --from=build /app/billing/client/dist billing/client/dist
 COPY --from=build /app/billing/service/package.json billing/service/
 COPY --from=build /app/billing/service/dist billing/service/dist
 COPY --from=build /app/server/package.json server/

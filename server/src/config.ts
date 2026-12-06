@@ -1,6 +1,5 @@
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
-import { readBillingConfig, type BillingConfig } from './billing/config.js';
-import { readInvoicingConfig, type InvoicingConfig } from './billing/invoicing/config.js';
+import { checkBillingSettings } from './billing/settings.js';
 import {
   ConfigError,
   readEmbeddingConfig,
@@ -51,10 +50,8 @@ export interface Config {
   registration: RegistrationMode;
   /** `private` labels the instance as a private deployment and refuses open signup (`SPINE_INSTANCE`). */
   instance: InstanceKind;
-  /** Plans and payment (`SPINE_BILLING`); off unless said, and never on a private instance. */
-  billing: BillingConfig;
-  /** Whether the operator issues an invoice for each payment, and through whom (`billing/invoicing/`). */
-  invoicing: InvoicingConfig;
+  /** Plans and payment (`SPINE_BILLING`); off unless said, and never on a private instance. Billing's own settings are checked with these (`billing/settings.ts`). */
+  billing: { enabled: boolean };
 }
 
 export const REGISTRATION_MODES: readonly RegistrationMode[] = ['operator', 'open', 'approval'];
@@ -158,8 +155,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const { mail, registration, instance } = readMailConfig(env, problems);
   const parser = readParserConfig(env, problems);
   const embeddings = readEmbeddingConfig(given, problems);
-  const billing = readBillingConfig(env, instance, problems);
-  const invoicing = readInvoicingConfig(env, billing, problems);
+  const billing = checkBillingSettings(env, instance, problems);
 
   if (problems.length > 0) throw new ConfigError(problems);
 
@@ -178,7 +174,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     registration,
     instance,
     billing,
-    invoicing,
   };
 }
 
@@ -251,8 +246,8 @@ export function serverMac(parts: string[], env: NodeJS.ProcessEnv = process.env)
   return createHmac('sha256', serverSecret(env)).update(parts.join('\0'), 'utf8').digest();
 }
 
-/** The keys made from the server's secret: the one TOTP secrets are sealed under (S-21), and the two that sign the links to an invoice's PDF. */
-export type ServerKeyPurpose = 'totp' | 'invoice-pdf-links' | 'invoice-links-without-efactura';
+/** The keys made from the server's secret: the one TOTP secrets are sealed under (S-21), the one that signs the links to an invoice's PDF, and the one billing's own numbering signs its links with in this process. */
+export type ServerKeyPurpose = 'totp' | 'invoice-pdf-links' | 'billing-links';
 
 /** A key made from the server's secret for one purpose; each is made as it was before there was one place for them, so nothing sealed or signed with one changes. */
 export function serverKey(purpose: ServerKeyPurpose, env: NodeJS.ProcessEnv = process.env): Buffer {
@@ -261,8 +256,8 @@ export function serverKey(purpose: ServerKeyPurpose, env: NodeJS.ProcessEnv = pr
       return Buffer.from(hkdfSync('sha256', serverSecret(env), 'spine', 'spine totp secret v1', 32));
     case 'invoice-pdf-links':
       return serverMac(['spine-invoice-pdf-links'], env);
-    case 'invoice-links-without-efactura':
-      return serverMac(['spine-invoice-links-without-efactura'], env);
+    case 'billing-links':
+      return serverMac(['spine-billing-links'], env);
   }
 }
 

@@ -3,6 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import type { JobLevel, NoticeMode } from 'spine-core/store/types.js';
 import { meterKey } from 'spine-core/billing/plans.js';
+import { subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { logger } from 'spine-core/logger.js';
 import { mailAfter, secondFactorMethod } from '../identity/index.js';
 import { jobsMail } from '../staff/mail.js';
@@ -164,7 +165,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
     const now = new Date();
     const standing = await standingOf(s, user.id, now);
     const e = standing?.entitlements ?? null;
-    const [sub, sessions, withdrawal, requests] = await Promise.all([s.billing.get(user.id), s.sessions.list(user.id), s.billing.openWithdrawalOf(user.id), s.support.ofUser(user.id)]);
+    const [sub, sessions, withdrawal, requests] = await Promise.all([subscriptionOf(s, user.id), s.sessions.list(user.id), withdrawalOpen(s, user.id), s.support.ofUser(user.id)]);
     const used = e ? await Promise.all([s.usage.aiUsed(user.id, meterKey('pages', e, now)), s.usage.aiUsed(user.id, meterKey('messages', e, now))]) : [0, 0];
     logger.info('an account was looked at', { event: 'account_viewed', by: req.userId, account: user.id });
     return reply.header('Cache-Control', 'no-store').send({

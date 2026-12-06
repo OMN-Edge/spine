@@ -6,8 +6,8 @@ import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { forgetRates } from 'billing-service/domain/bnr.js';
 import { buildTestApp } from './helpers/app.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import { changeVat } from '../billing/invoicing/vat.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import { changeVat } from 'billing-service/domain/invoices/vat.js';
 
 /** From a payment to an invoice, through the route: Stripe's signed message, the sale read back from Stripe, the invoice made at Billyou (both scripted). */
 const SECRET = 'whsec_invoicing_route';

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { UblSeller } from 'billing-service/plugins/tax/anaf/index.js';
+import type { Company } from 'billing-client/index.js';
 import { HEALTH_CONSENT_VERSION, TERMS_VERSION } from 'spine-core/consent.js';
 
 export { HEALTH_CONSENT_VERSION, TERMS_VERSION, consentCurrent, consentNeeded, type ConsentNeed } from 'spine-core/consent.js';
@@ -26,10 +26,10 @@ export interface OperatorInfo {
 }
 
 /**
- * The company as the seller saved on the admin page names it (`billing/invoicing/seller.ts`): where plans are sold, the one company on the footer, the terms and the invoices.
+ * The company as the seller saved on the admin page names it (billing's, `billing().seller()`): where plans are sold, the one company on the footer, the terms and the invoices.
  * The contact is the settings' (`SPINE_OPERATOR_CONTACT`). Null where there is no seller, and an instance with billing off has none, so it shows nothing of who runs it.
  */
-export function operatorInfo(seller: UblSeller | null | undefined, env: NodeJS.ProcessEnv = process.env): OperatorInfo | null {
+export function operatorInfo(seller: Company | null | undefined, env: NodeJS.ProcessEnv = process.env): OperatorInfo | null {
   if (!seller) return null;
   const ids = [seller.vatId ?? `CIF ${seller.cif}`, ...(seller.registerNo ? [seller.registerNo] : [])];
   return { name: seller.name, ids, address: [seller.street, `${seller.postalCode} ${seller.city}`].join(', '), contact: env.SPINE_OPERATOR_CONTACT?.trim() || null };

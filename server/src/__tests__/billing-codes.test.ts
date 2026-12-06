@@ -6,10 +6,9 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import type { DiscountCode, ProviderCodes } from 'billing-service/plugins/payments/provider.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
-import { checkCode, orderOf } from '../billing/codes.js';
+import { checkCode, orderOf } from 'billing-service/domain/codes.js';
 import { renewalDay } from '../routes/billing.js';
-import { readBillingConfig } from '../billing/config.js';
-import { billingProvider, type Enabled } from '../billing/provider.js';
+import { paymentSettings, providerFor } from './helpers/billing-context.js';
 
 /** Discount codes: what one does to an order, when one cannot be used and what the person is told, the checkout's preview and the checkout itself, and what is asked of Stripe. */
 const code = (over: Partial<DiscountCode> = {}): DiscountCode => ({
@@ -59,8 +58,7 @@ describe('whether a code can be used', () => {
 
 describe('what is asked of Stripe', () => {
   const KEY = ['sk', 'test', 'codes'].join('_');
-  const config = (() => { const problems: string[] = []; const c = readBillingConfig({ SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: 'whsec_codes' }, 'public', problems); return c as Enabled; })();
-  const provider = billingProvider(config);
+  const provider = providerFor(paymentSettings({ SPINE_BILLING: 'on', SPINE_PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: KEY, STRIPE_WEBHOOK_SECRET: 'whsec_codes' }));
   afterEach(() => { vi.unstubAllGlobals(); });
   const promo = { id: 'promo_9', code: 'SPRING30', active: true, max_redemptions: 30, times_redeemed: 2, expires_at: Math.floor(Date.parse('2027-03-31T00:00:00Z') / 1000), restrictions: { first_time_transaction: true },
     promotion: { type: 'coupon', coupon: { id: 'co_1', percent_off: 30, duration: 'repeating', duration_in_months: 6, valid: true, applies_to: { products: ['prod_premium'] } } } };

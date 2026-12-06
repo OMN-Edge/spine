@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser } from './helpers/seed.js';
-import { resetCatalog } from '../billing/catalog.js';
+import { resetPrices as resetCatalog } from 'billing-service/domain/prices.js';
 import { setSale, PREMIUM_SALE, FAMILY_SALE, ESSENTIAL_SALE } from './helpers/catalog.js';
 
 /**

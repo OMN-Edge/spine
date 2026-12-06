@@ -1,5 +1,6 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { FOUNDING_LIMIT, type PlanId } from 'spine-core/billing/plans.js';
+import { foundingHeld } from './billing/subscription.js';
 import { standingOf } from './plans/seat.js';
 import { ACCOUNT_FAMILIES, FAMILIES, costKey, type Family } from './plans/cost.js';
 import { monthKey } from './plans/totals.js';
@@ -112,7 +113,7 @@ export async function dashboardOf(store: AccountsStore, now: Date = new Date()):
       weeks.set(w, row);
     }
   }
-  const held = await store.billing.foundingHeld();
+  const held = await foundingHeld(store);
   const pct = (n: number) => (funnel.signups > 0 ? Math.round((n / funnel.signups) * 100) : null);
   const budget = settings['ai.budget'] ?? null;
   const monthTotal = await monthlyCost(store, month);

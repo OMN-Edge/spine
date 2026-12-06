@@ -4,7 +4,8 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
-import { endWithdrawnPlans } from '../billing/withdrawal.js';
+import { endWithdrawnPlans } from 'billing-service/domain/withdrawal.js';
+import { billingContext } from '../billing/client.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 import { TEST_PASSWORD } from './helpers/seed.js';
@@ -125,10 +126,10 @@ describe('withdrawing from a purchase', () => {
     expect((await app.inject({ method: 'POST', url: '/api/billing/withdraw', headers: { cookie: b.cookie }, remoteAddress: '10.8.0.2', payload: {} })).statusCode).toBe(200);
     expect((await store().billing.get(b.id))!.status).toBe('active');
     stripe({ '/v1/subscriptions/sub_wd-later': { json: { id: 'sub_wd-later', status: 'canceled', items: { data: [] }, metadata: { user_id: b.id } } } });
-    await endWithdrawnPlans();
+    await endWithdrawnPlans(billingContext());
     expect((await store().billing.get(b.id))!.status).toBe('canceled');
     const calls = stripe({ '/v1/subscriptions/sub_wd-later': { json: {} } });
-    await endWithdrawnPlans();
+    await endWithdrawnPlans(billingContext());
     expect(calls.filter(c => c.url.includes('sub_wd-later'))).toEqual([]);
   });
 

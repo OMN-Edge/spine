@@ -6,9 +6,10 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import { PREMIUM_SALE, setSale } from './helpers/catalog.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import { changeVat } from '../billing/invoicing/vat.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import { changeVat } from 'billing-service/domain/invoices/vat.js';
 import { forgetChecks, type Checklist } from '../admin-checklist.js';
+import { forgetChecks as forgetBillingChecks } from 'billing-service/domain/checklist.js';
 
 /** The admin Overview's checklist: each setup step ticked from what its own page keeps, the issues shown only while they are there, one failed check said without hiding the rest, and who may read it. */
 const SELLER = {
@@ -44,6 +45,7 @@ describe('the admin checklist', () => {
   });
   beforeEach(() => {
     forgetChecks();
+    forgetBillingChecks();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const id = /\/v1\/prices\/([^/?]+)/.exec(String(url))?.[1];
       if (id) {
@@ -89,7 +91,8 @@ describe('the admin checklist', () => {
     const reads = priceReads;
     await read();
     expect(priceReads).toBe(reads);
-    forgetChecks('prices');
+    // A publish forgets billing's kept answer about the prices (`catalogPublish`); this stands for it.
+    forgetBillingChecks('prices');
     atStripe = () => 1000;
     expect((await read()).issues).toEqual([]);
   });

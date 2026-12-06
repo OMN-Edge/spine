@@ -1,5 +1,6 @@
 import type { AccountsStore, SubscriptionRecord } from 'spine-core/store/types.js';
 import { entitlementsOf, type Entitlements } from 'spine-core/billing/plans.js';
+import { subscriptionOf } from '../billing/subscription.js';
 
 /**
  * What an account has now, and whose plan and allowance it is (SECURITY.md **M-52**). An account that holds a seat in someone's plan has that
@@ -23,12 +24,12 @@ export async function standingOf(store: AccountsStore, userId: string, now: Date
   if (membership) {
     const organizer = await store.users.datesOf(membership.organizer_id);
     if (organizer) {
-      const sub = await store.billing.get(organizer.id);
+      const sub = await subscriptionOf(store, organizer.id);
       const shared = entitlementsOf(organizer, sub, now);
       if (shared.plan === 'family') return { entitlements: shared, holder: organizer.id, seat: 'member', subscription: sub };
     }
   }
-  const ownSub = await store.billing.get(userId);
+  const ownSub = await subscriptionOf(store, userId);
   const own = entitlementsOf(user, ownSub, now);
   return { entitlements: own, holder: userId, seat: own.seats > 1 ? 'organizer' : 'none', subscription: ownSub };
 }

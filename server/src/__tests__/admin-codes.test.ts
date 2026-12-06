@@ -5,7 +5,10 @@ import path from 'path';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { FAMILY_SALE, PREMIUM_SALE, setSale } from './helpers/catalog.js';
-import { readNewCode } from '../routes/admin-codes.js';
+import { readNewCode as readCode } from 'billing-service/domain/codes.js';
+import { DISCOUNTABLE } from '../plans/products.js';
+
+const readNewCode = (body: unknown, now: Date) => readCode(body, DISCOUNTABLE, now);
 
 /** The operator's discount codes: what a new one may be, and that they are made, listed with Spine's names for what they are for, and turned off, by an administrator only. */
 const NOW = new Date('2026-11-23T10:00:00Z');
@@ -18,7 +21,7 @@ describe('a new code', () => {
     expect(readNewCode({ ...good, max_redemptions: null, expires_on: null, products: [] }, NOW)).toMatchObject({ ok: true, code: { maxRedemptions: null, expiresAt: null, products: [] } });
     for (const [bad, why] of [
       [{ code: 'a b' }, 'letters'], [{ code: 'x' }, 'letters'], [{ percent_off: 0 }, 'percentage'], [{ percent_off: 101 }, 'percentage'], [{ percent_off: 12.345 }, 'percentage'],
-      [{ duration: 'weekly' }, 'how long'], [{ duration: 'repeating', months: 0 }, 'months'], [{ duration: 'repeating' }, 'months'], [{ products: ['gold'] }, 'Essential'],
+      [{ duration: 'weekly' }, 'how long'], [{ duration: 'repeating', months: 0 }, 'months'], [{ duration: 'repeating' }, 'months'], [{ products: ['gold'] }, 'a code is for essential, premium, family, page_topup'],
       [{ max_redemptions: 0 }, 'uses'], [{ max_redemptions: 2.5 }, 'uses'], [{ expires_on: '31/03/2027' }, 'date'], [{ expires_on: '2026-11-01' }, 'passed'],
     ] as const) {
       const read = readNewCode({ ...good, ...bad }, NOW);

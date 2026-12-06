@@ -7,16 +7,18 @@ import { ZipFile } from 'yazl';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { AnafError } from 'billing-service/plugins/tax/anaf/error.js';
 import { InvoiceError, type InvoiceDraft } from 'billing-service/plugins/invoicing/issuer.js';
-import { processInvoice, reverseRefunded } from '../billing/invoicing/queue.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import type { Sale } from '../billing/provider.js';
+import { processInvoice, reverseRefunded } from 'billing-service/domain/queue.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import type { Sale } from 'billing-service/plugins/payments/provider.js';
+import { readSettings } from 'billing-service/settings.js';
+import { pluginsOf } from 'billing-service/domain/invoicing.js';
+import { billingContext } from '../billing/client.js';
+import { testCore } from './helpers/billing-context.js';
 import { efacturaIssuer, linkIsValid, signedLink } from 'billing-service/plugins/tax/anaf/issuer.js';
 import { AnafLink, expiryOf } from 'billing-service/plugins/tax/anaf/anaf.js';
 import { openText, sealText } from 'billing-service/plugins/tax/anaf/seal.js';
 import { readZip } from 'billing-service/plugins/tax/anaf/zip.js';
 import { openEfactura } from 'billing-service/plugins/invoicing/own.js';
-import { loadInvoicingConfig } from '../billing/invoicing/config.js';
-import { loadBillingConfig } from '../billing/config.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
 
@@ -256,6 +258,22 @@ describe('Spine’s own e-Factura link', () => {
       await expect(issuer.reverse({ id: 'cs_unknown', series: 'SPN', number: '1' }, 'x')).rejects.toBeInstanceOf(AnafError);
     });
 
+    it('reverse an invoice another plugin of the same seller numbered, from the seller\u2019s own copy of it, with a credit note of this series that names it', async () => {
+      const issuer = issuerOver(anaf({}).fetcher);
+      const kept = await issuer.issue(draft({ id: 'cs_copy_src' }));
+      // The copy billing kept of an invoice numbered elsewhere (its own number and series), and not one of this series' documents.
+      const copy = { ...JSON.parse((await store().efacturaDocument('cs_copy_src'))!.input!), id: 'BY-00004' };
+      const credit = await issuer.reverse({ id: '6b048156ffa245944cd22dbe', series: 'BY', number: '00004' }, 'Rambursare', undefined, undefined, JSON.stringify(copy));
+      expect(credit).toMatchObject({ id: 'credit:6b048156ffa245944cd22dbe', series: 'SPN' });
+      expect(Number(credit!.number)).toBeGreaterThan(Number(kept.number));
+      const row = (await store().efacturaDocument('credit:6b048156ffa245944cd22dbe'))!;
+      expect(row).toMatchObject({ kind: 'credit' });
+      expect(JSON.parse(row.input!)).toMatchObject({ kind: 'credit', reverses: 'BY-00004' });
+      expect(row.xml).toContain('<cac:InvoiceDocumentReference><cbc:ID>BY-00004</cbc:ID>');
+      // With no copy and no document of its own there is nothing to make it from, and waiting will not mend it.
+      await expect(issuer.reverse({ id: 'inv_elsewhere', series: 'BY', number: '1' }, 'x', undefined, undefined, null)).rejects.toMatchObject({ name: 'AnafError', retry: false, message: expect.stringContaining('no copy') });
+    });
+
     it('go to ANAF as a person’s report, are asked after until ANAF has decided, and the signed answer is kept', async () => {
       await authorised();
       const issuer = issuerOver(anaf({}).fetcher);
@@ -418,8 +436,8 @@ describe('Spine’s own e-Factura link', () => {
         '/descarcare': [signed, signed],
       });
       const issuer = issuerOver(fetcher);
-      const config = { enabled: true as const, issuer: 'efactura' as const, vatPercent: 0, efactura: true as const, mail: false as const, direct: {} as never };
-      const ctx = { issuer, config, readSale: async () => SALE, now: () => T0 };
+      const config = { vatPercent: 0, efactura: true };
+      const ctx = { ...testCore(), issuer, config, readSale: async () => SALE, now: () => T0 };
       const store_ = getAccountsStore();
       await store_.billing.queueInvoice('cs_queue_e1', null, T0.toISOString());
       expect(await processInvoice('cs_queue_e1', ctx)).toBe('issued');
@@ -439,8 +457,8 @@ describe('Spine’s own e-Factura link', () => {
     it('takes a refund of part of a payment to a credit note of that part, one for each refund, each naming the invoice', async () => {
       const { fetcher } = anaf({});
       const issuer = issuerOver(fetcher);
-      const config = { enabled: true as const, issuer: 'efactura' as const, vatPercent: 0, efactura: false as const, mail: false as const, direct: {} as never };
-      const ctx = { issuer, config, readSale: async () => SALE, now: () => T0 };
+      const config = { vatPercent: 0, efactura: false };
+      const ctx = { ...testCore(), issuer, config, readSale: async () => SALE, now: () => T0 };
       const store_ = getAccountsStore();
       await store_.billing.queueInvoice('cs_queue_p1', null, T0.toISOString());
       expect(await processInvoice('cs_queue_p1', ctx)).toBe('done');
@@ -533,14 +551,17 @@ describe('Spine’s own e-Factura link', () => {
     });
 
     it('serve an invoice’s PDF at the link the account asked for, for ten minutes, and to no one without it', async () => {
-      const { efacturaFromSettings } = await import('../billing/invoicing/queue.js');
-      const efactura = efacturaFromSettings()!;
+      const efactura = pluginsOf(billingContext())!.own!;
       await efactura.issuer.issue({ id: 'cs_route_pdf', paidAt: '2026-11-16T09:00:00.000Z', currency: 'RON', sendEmail: false, buyer: { name: 'Ion', email: 'i@spine.test', country: 'RO', city: 'Cluj', region: 'CJ', address: 'Str. 1' }, lines: [{ name: 'Plan', amountMinor: 4900, quantity: 1, vatPercent: 0 }] });
-      const link = new URL(await efactura.issuer.pdfUrl({ id: 'cs_route_pdf' }));
       const owner = await createTestUser('pdf-owner@spine.test');
       const headers = { cookie: await loginAs(app, owner.email, TEST_PASSWORD) };
       await store().queueInvoice('cs_route_pdf', owner.id, T0.toISOString());
-      expect(link.origin).toBe('https://spine.test');
+      await store().updateInvoice('cs_route_pdf', { state: 'done', issuer_ref: 'cs_route_pdf', series: 'SPN', number: '00042' }, T0.toISOString());
+      // The account asks for its own invoice's PDF: a link to Spine's own route, signed for ten minutes.
+      const asked = await app.inject({ method: 'POST', url: '/api/billing/invoices/pdf', headers, payload: { ref: 'cs_route_pdf' } });
+      expect(asked.statusCode, asked.body).toBe(200);
+      const link = new URL(asked.json().url, 'https://spine.test');
+      expect(link.pathname).toBe('/api/billing/invoice-pdf/cs_route_pdf');
       const noNetwork = vi.fn(async () => { throw new Error('no network'); });
       vi.stubGlobal('fetch', noNetwork);
       const ok = await app.inject({ method: 'GET', url: `${link.pathname}${link.search}`, headers });
@@ -580,14 +601,21 @@ describe('Spine’s own e-Factura link', () => {
   });
 
   describe('the settings', () => {
+    const invoicingOf = (env: NodeJS.ProcessEnv) => {
+      const settings = readSettings(env, { instance: 'public', linksKey: () => KEY }, []);
+      if (!settings.enabled) throw new Error('billing is off');
+      return settings.invoicing;
+    };
     const problemsWith = (over: Record<string, string | undefined>) => {
       const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
-      try { loadInvoicingConfig(loadBillingConfig(env), env); return ''; } catch (err) { return (err as Error).message; }
+      const problems: string[] = [];
+      readSettings(env, { instance: 'public', linksKey: () => KEY }, problems);
+      return problems.join('; ');
     };
     it('carry the mention for no VAT ("Scutit de TVA conform art. 310 din Codul fiscal") unless it is turned off or worded otherwise', () => {
       const note = (over: Record<string, string | undefined> = {}) => {
         const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
-        const config = loadInvoicingConfig(loadBillingConfig(env), env);
+        const config = invoicingOf(env);
         return config.enabled && config.issuer === 'spine' ? config.direct.zeroVat.note : 'not spine';
       };
       expect(note()).toBe('Scutit de TVA conform art. 310 din Codul fiscal');
@@ -596,7 +624,7 @@ describe('Spine’s own e-Factura link', () => {
       // The English beside it, for the page of a buyer abroad: the law's with the law's Romanian, the operator's with the operator's, and none the operator did not write.
       const english = (over: Record<string, string | undefined> = {}) => {
         const env = { ...process.env, ...ENV, ...over } as NodeJS.ProcessEnv;
-        const config = loadInvoicingConfig(loadBillingConfig(env), env);
+        const config = invoicingOf(env);
         return config.enabled && config.issuer === 'spine' ? config.direct.zeroVat.noteEn : 'not spine';
       };
       expect(english()).toBe('Exempt from VAT under art. 310 of the Romanian Fiscal Code');
@@ -606,8 +634,8 @@ describe('Spine’s own e-Factura link', () => {
 
     it('are read whole, with the sealing key checked before the process starts', () => {
       expect(problemsWith({})).toBe('');
-      const config = loadInvoicingConfig(loadBillingConfig(), process.env);
-      expect(config).toMatchObject({ enabled: true, issuer: 'spine', efactura: true, mail: true, direct: { mode: 'test', series: 'SPN', publicUrl: 'https://spine.test', zeroVat: { category: 'O' } } });
+      const config = invoicingOf(process.env);
+      expect(config).toMatchObject({ enabled: true, issuer: 'spine', efactura: true, direct: { mode: 'test', series: 'SPN', publicUrl: 'https://spine.test', zeroVat: { category: 'O' } } });
       expect(problemsWith({ SPINE_EFACTURA_KEY: Buffer.alloc(8).toString('base64') })).toContain('32 random bytes');
       expect(problemsWith({ SPINE_EFACTURA_REDIRECT_URI: 'http://spine.test/cb' })).toContain('https');
       expect(problemsWith({ SPINE_EFACTURA_MODE: 'live' })).toContain('test or prod');

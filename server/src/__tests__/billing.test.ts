@@ -8,18 +8,19 @@ import { euroCeiling } from '../plans/ceiling.js';
 import { standingOf } from '../plans/seat.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { createTestUser, OWNER_ID, TEST_PASSWORD } from './helpers/seed.js';
-import { billingOn, loadBillingConfig } from '../billing/config.js';
-import { confirmWaiting, resetConfirmations } from '../billing/confirm.js';
+import { billingOn, settingsNow } from '../billing/settings.js';
+import { billing, billingContext } from '../billing/client.js';
+import { confirmWaiting, resetConfirmations } from 'billing-service/domain/confirm.js';
 import { createRelayGate, FAIR_USE_MESSAGE } from '../plans/gate.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
-import { loadPrices, resetCatalog } from '../billing/catalog.js';
-import { resetRenewals } from '../billing/renewal.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
+import { loadPrices, resetPrices as resetCatalog } from 'billing-service/domain/prices.js';
+import { resetRenewals } from 'billing-service/domain/renewal.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
 import { TOPUP_PAGES, topupLeft } from '../plans/addons.js';
 import { REWARD_PAGES, rewardDue } from '../plans/invitations.js';
 import { loadConfig } from '../config.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
-import { withCatalog } from '../plans/products.js';
+import { offerOf, pricesOf } from '../plans/products.js';
 import { setSale, PREMIUM_SALE, ESSENTIAL_SALE, FAMILY_SALE, TOPUP_SALE } from './helpers/catalog.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 import { logger } from 'spine-core/logger.js';
@@ -125,7 +126,9 @@ describe('plans and payment', () => {
   });
   // what is on sale is the catalog's, which outlives a test: Premium is the baseline and a test that sells more says so
   afterEach(async () => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); resetRenewals(); await setSale(); });
-  const priced = async () => withCatalog(loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>);
+  /** What is on sale by Spine's plans (billing's prices, without asking the provider their amounts), and the prices as a page shows them (the context reads the environment `on()` set). */
+  const priced = async () => offerOf(await billing().prices({ amounts: false }));
+  const shown = async (now?: number) => pricesOf(await loadPrices(billingContext(), now));
 
   const get = (url: string, headers: Record<string, string> = { cookie }) => app.inject({ method: 'GET', url, headers });
   const hook = (body: string, signature = sign(body)) => app.inject({ method: 'POST', url: '/api/billing/webhook', headers: { 'content-type': 'application/json', 'stripe-signature': signature }, payload: body });
@@ -139,10 +142,10 @@ describe('plans and payment', () => {
     });
 
     it('are off unless said, and then say what is missing', () => {
-      expect(loadBillingConfig({})).toEqual({ enabled: false });
-      expect(() => loadBillingConfig({ SPINE_BILLING: 'on' })).toThrow(/STRIPE_SECRET_KEY/);
-      expect(() => loadBillingConfig({ ...BILLING, STRIPE_SECRET_KEY: 'not-a-key' })).toThrow(/STRIPE_SECRET_KEY must be/);
-      expect(loadBillingConfig(BILLING)).toMatchObject({ enabled: true, environment: 'sandbox' });
+      expect(settingsNow({})).toEqual({ enabled: false });
+      expect(() => settingsNow({ SPINE_BILLING: 'on' })).toThrow(/STRIPE_SECRET_KEY/);
+      expect(() => settingsNow({ ...BILLING, STRIPE_SECRET_KEY: 'not-a-key' })).toThrow(/STRIPE_SECRET_KEY must be/);
+      expect(settingsNow(BILLING)).toMatchObject({ enabled: true, payment: { environment: 'sandbox' } });
     });
 
     it('name no price: what is in the environment sells nothing, and an empty catalog has nothing on sale', async () => {
@@ -195,7 +198,7 @@ describe('plans and payment', () => {
       const body = (await get('/api/pricing', {})).json();
       expect(body).toMatchObject({ enabled: true, prices: null });
       expect(JSON.stringify(body)).not.toMatch(/\d+\.\d\d/);
-      expect(await loadPrices(await priced())).toBeNull();
+      expect(await shown()).toBeNull();
     });
 
     it('counts the three months of an account that waited for approval from the day it was approved', async () => {
@@ -394,7 +397,7 @@ describe('plans and payment', () => {
       await hook(eventBody('subscription.created', subscription(user.id, { id: 'sub_second' })));
       expect(await getAccountsStore().billing.get(user.id)).toMatchObject({ subscription_id: 'sub_second' });
       expect(await count()).toBe(before + 1);
-      expect(warn).toHaveBeenCalledWith('an account that has a plan was given a second subscription', { provider: 'stripe', first: 'sub_first', second: 'sub_second' });
+      expect(warn).toHaveBeenCalledWith('a customer that has a plan was given a second subscription', { provider: 'stripe', first: 'sub_first', second: 'sub_second' });
       // Its later messages do not say it again.
       await hook(eventBody('subscription.updated', subscription(null, { id: 'sub_second' })));
       expect(await count()).toBe(before + 1);
@@ -603,7 +606,8 @@ describe('plans and payment', () => {
         return user;
       };
       const asks = (api: ReturnType<typeof stripe>, id: string) => api.calls.filter(c => c.method === 'GET' && c.url.includes(`/v1/subscriptions/${id}`)).length;
-      const config = () => loadBillingConfig(BILLING) as Extract<ReturnType<typeof loadBillingConfig>, { enabled: true }>;
+      const ctx = () => billingContext();
+      const config = () => { const settings = ctx().settings; if (!settings.enabled) throw new Error('billing is off'); return settings; };
 
       it('asks the provider for the subscription when the plan is looked at half a minute after paying, and names the provider’s day', async () => {
         on();
@@ -640,7 +644,7 @@ describe('plans and payment', () => {
           if (id === 'sub_hl') return { status: 500, json: { error: { code: 'api_error' } } };
           return id ? { json: held(id === 'sub_hb' ? bought.id : renewed.id, id, ends) } : undefined;
         });
-        expect(await confirmWaiting(store, config())).toBe(2);
+        expect(await confirmWaiting(ctx(), config())).toBe(2);
         expect((await store.billing.get(bought.id))?.current_period_end).toBe(ends);
         expect((await store.billing.get(renewed.id))?.current_period_end).toBe(ends);
         expect(asks(api, 'sub_hf')).toBe(0);
@@ -648,7 +652,7 @@ describe('plans and payment', () => {
         expect(await store.usage.aiUsed(lost.id, 'alerted:unconfirmed:sub_hl')).toBe(1);
         // An hour later the lost one is asked again and not told of again.
         resetConfirmations();
-        await confirmWaiting(store, config(), Date.now() + 3600e3);
+        await confirmWaiting(ctx(), config(), Date.now() + 3600e3);
         expect(asks(api, 'sub_hl')).toBe(2);
         expect(await store.usage.aiUsed(lost.id, 'alerted:unconfirmed:sub_hl')).toBe(1);
       });
@@ -1078,6 +1082,7 @@ describe('plans and payment', () => {
   describe('the Essential plan', () => {
 
     it('is sold only when the catalog has both its prices on sale', async () => {
+      on();
       expect(await priced()).toMatchObject({ essential: null });
       await setSale({ ...PREMIUM_SALE, ...ESSENTIAL_SALE });
       expect(await priced()).toMatchObject({ essential: { year: 'pri_essential_year', month: 'pri_essential_month' } });
@@ -1110,8 +1115,8 @@ describe('plans and payment', () => {
         return reply({ active: true, unit_amount: Number(price.amount), currency: 'eur', recurring: price.interval ? { interval: price.interval } : null });
       });
       vi.stubGlobal('fetch', fetchMock);
-      const config = await priced();
-      await Promise.all(Array.from({ length: 30 }, () => loadPrices(config)));
+      const ctx = billingContext();
+      await Promise.all(Array.from({ length: 30 }, () => loadPrices(ctx)));
       // The three prices of Premium and its founding place, once, not thirty times.
       expect(fetchMock.mock.calls.length).toBe(3);
     });
@@ -1119,15 +1124,14 @@ describe('plans and payment', () => {
     it('keeps the last prices it had while Stripe is out, and asks again after a while', async () => {
       on();
       stripe();
-      const config = await priced();
-      const first = await loadPrices(config, 1_000_000);
+      const first = await shown(1_000_000);
       expect(first).toMatchObject({ premium: { year: 49 } });
       vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
-      expect(await loadPrices(config, 1_000_000 + 11 * 60_000)).toEqual(first);
+      expect(await shown(1_000_000 + 11 * 60_000)).toEqual(first);
       stripe({ ...CATALOG, pri_year: { amount: '5900', interval: 'year' } });
       // Not asked again at once after a failure; asked after the pause.
-      expect(await loadPrices(config, 1_000_000 + 11 * 60_000 + 5_000)).toEqual(first);
-      expect(await loadPrices(config, 1_000_000 + 12 * 60_000)).toMatchObject({ premium: { year: 59 } });
+      expect(await shown(1_000_000 + 11 * 60_000 + 5_000)).toEqual(first);
+      expect(await shown(1_000_000 + 12 * 60_000)).toMatchObject({ premium: { year: 59 } });
     });
 
     it('opens a checkout at its own prices, with no founding price, and refuses it where it is not sold', async () => {
@@ -1270,6 +1274,7 @@ describe('plans and payment', () => {
   describe('the family plan', () => {
 
     it('is sold only when the catalog has both its prices on sale', async () => {
+      on();
       expect(await priced()).toMatchObject({ family: null });
       await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE });
       expect(await priced()).toMatchObject({ family: { year: 'pri_family_year', month: 'pri_family_month' } });

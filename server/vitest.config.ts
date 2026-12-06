@@ -8,12 +8,14 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const core = path.resolve(here, '../core/src');
 const billingService = path.resolve(here, '../billing/service/src');
+const billingClient = path.resolve(here, '../billing/client/src');
 
 export default defineConfig({
   // The tests run against the core's source, so a change there needs no build; the built server reaches the same files as `spine-core`.
   resolve: {
     alias: [
       { find: /^billing-service\/(.*)\.js$/, replacement: `${billingService}/$1.ts` },
+      { find: /^billing-client\/(.*)\.js$/, replacement: `${billingClient}/$1.ts` },
       { find: /^spine-core\/(.*)\.js$/, replacement: `${core}/$1.ts` },
       { find: /^spine-core\/(.*)$/, replacement: `${core}/$1` },
     ],

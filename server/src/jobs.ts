@@ -10,13 +10,8 @@ import { endAccessWithoutJob } from './staff/records-access.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { watchBudget } from './plans/budget.js';
 import { sendLifecycleMail } from './lifecycle.js';
-import { sendPlanEndMail } from './billing/plan-mail.js';
-import { confirmWaiting } from './billing/confirm.js';
-import { loadBillingConfig } from './billing/config.js';
-import { endWithdrawnPlans } from './billing/withdrawal.js';
-import { processDueInvoices } from './billing/invoicing/queue.js';
-import { watchEuThreshold } from 'billing-service/domain/threshold.js';
-import { watchVatCeiling } from './billing/invoicing/ceiling.js';
+import { sendPlanEndMail } from './plans/plan-mail.js';
+import { billingJobs } from './billing/client.js';
 import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
 import { mailWaitingAlerts } from './plans/watch.js';
@@ -50,15 +45,9 @@ export const JOBS: Job[] = [
   // The reminder to add an appointment's documents (SPINE_NUDGE_DAYS) and the mail two weeks before a trial ends; no medical content in either.
   { name: 'mailing the reminders and the trial summaries', run: () => sendLifecycleMail(getAccountsStore()) },
   { name: 'mailing a plan’s last day and a trial’s end', run: () => sendPlanEndMail(getAccountsStore()) },
-  // A purchase or a renewal the payment provider's message has not told of: asked of the provider (billing/confirm.ts); the operator is told of a purchase unconfirmed after a day.
-  { name: 'asking the payment provider what it did not tell', run: async () => { const config = loadBillingConfig(); return config.enabled ? confirmWaiting(getAccountsStore(), config) : 0; } },
-  { name: 'ending the plans withdrawn from', run: () => endWithdrawnPlans() },
-  // The invoices the operator owes for payments the provider is not the seller of, whose first try did not finish (SPINE_INVOICING_PROVIDER); nothing without it.
-  { name: 'issuing the invoices that are owed', run: () => processDueInvoices() },
-  // Sales to consumers in other EU countries against the yearly threshold (docs/billing.md): the operator is told at 70% and 90%.
-  { name: 'watching the EU sales threshold', run: () => watchEuThreshold(getAccountsStore()) },
-  // The turnover of the year against the ceiling of art. 310 (395,000 lei) that makes the company a VAT payer: the operator is told at 70%, 90% and when it is reached; nothing once registered.
-  { name: 'watching the ceiling for VAT registration', run: () => watchVatCeiling(getAccountsStore()) },
+  // Billing's own work while it runs in this process (`billing-service/jobs/index.ts`): what the payment provider did not tell, the plans withdrawn from, the invoices owed, the
+  // EU threshold and the ceiling for VAT registration; nothing where plans are off.
+  ...billingJobs(),
   // What the models in use cost on the providers' price pages, against what the estimate uses: proposals for the admin page, and the operator told once of a difference; nothing is applied.
   { name: 'reading the model prices', run: () => watchPricesDaily(getAccountsStore()) },
   // An invitation's reward, once the purchase it waits for is past its fourteen days and still stands (S-79).

@@ -2,10 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { loadBillingConfig } from '../billing/config.js';
-import type { Enabled } from '../billing/provider.js';
-import { resetCatalog } from '../billing/catalog.js';
-import { plansFor } from '../plans/mapping.js';
+import { resetPrices as resetCatalog } from 'billing-service/domain/prices.js';
+import { productsOf } from 'billing-service/domain/events.js';
+import { spinePlans } from '../plans/mapping.js';
+import { billingStore } from '../billing/store.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
@@ -132,11 +132,11 @@ describe('the catalog on the admin page', () => {
     expect(api.checkouts.at(-1)!.get('line_items[0][price]')).toBe(made.id);
 
     // a subscription on the price that was replaced is still the plan it was bought as
-    const plans = await plansFor(loadBillingConfig() as Enabled);
-    expect(plans.planOf(['price_env_month'])).toBe('premium');
-    expect(plans.planOf(['price_env_ess_month'])).toBe('essential');
-    expect(plans.planOf([made.id])).toBe('premium');
-    expect(plans.capped(['price_env_founding'])).toBe(true);
+    const products = (ids: string[]) => productsOf({ store: billingStore() }, 'stripe', ids);
+    expect(spinePlans.planOf(await products(['price_env_month']))).toBe('premium');
+    expect(spinePlans.planOf(await products(['price_env_ess_month']))).toBe('essential');
+    expect(spinePlans.planOf(await products([made.id]))).toBe('premium');
+    expect(spinePlans.capped(await products(['price_env_founding']))).toBe(true);
   });
 
   it('shows the catalog\u2019s price on the account page as well as on the pricing page, and the founding and Essential ones too', async () => {

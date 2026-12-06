@@ -1,5 +1,6 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { subscriptionEntitles } from 'spine-core/billing/plans.js';
+import { subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { addExtraPages } from './addons.js';
 import { logFailure } from '../failure.js';
 import { utcDay } from './window.js';
@@ -63,7 +64,7 @@ export async function noteInviteePurchase(store: AccountsStore, buyerId: string,
  * plan, or has asked to withdraw and has not been paid back yet (SECURITY.md S-136).
  */
 async function standsFrom(store: AccountsStore, buyerId: string, boughtAt: string, now: Date): Promise<Date | null> {
-  const [sub, withdrawing] = await Promise.all([store.billing.get(buyerId), store.billing.openWithdrawalOf(buyerId)]);
+  const [sub, withdrawing] = await Promise.all([subscriptionOf(store, buyerId), withdrawalOpen(store, buyerId)]);
   if (withdrawing || !subscriptionEntitles(sub, now)) return null;
   const from = sub?.started_at && sub.started_at > boughtAt ? sub.started_at : boughtAt;
   return new Date(Date.parse(from) + REWARD_AFTER_DAYS * 86_400_000);
@@ -79,7 +80,7 @@ export async function rewardDue(store: AccountsStore, now: Date = new Date()): P
   let rewarded = 0;
   for (const buyerId of await store.invitations.due(daysBefore(now, REWARD_AFTER_DAYS))) {
     // Being withdrawn from: it waits for that to be done, and then has no plan.
-    if (await store.billing.openWithdrawalOf(buyerId)) continue;
+    if (await withdrawalOpen(store, buyerId)) continue;
     // The purchase noted is past its days already; what is left to see is whether the plan it has now is.
     const from = await standsFrom(store, buyerId, new Date(0).toISOString(), now);
     if (!from) await store.invitations.take(buyerId, daysBefore(now, LINK_DAYS));

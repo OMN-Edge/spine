@@ -33,7 +33,8 @@ describe('keys made from the server secret', () => {
     expect(hashEmailCode(user, '123456')).toBe(hmac(`email-2fa\0${user}\u0000123456`).toString('hex'));
     expect(pretendSalt('someone@example.com')).toBe(hmac('spine-kdf-salt:someone@example.com').subarray(0, 16).toString('base64url'));
     expect(serverKey('invoice-pdf-links').equals(hmac('spine-invoice-pdf-links'))).toBe(true);
-    expect(serverKey('invoice-links-without-efactura').equals(hmac('spine-invoice-links-without-efactura'))).toBe(true);
+    // The key billing's own numbering signs its links with where e-Factura is off: nothing is sealed with it and its links last minutes, so it was renamed with billing's separation.
+    expect(serverKey('billing-links').equals(hmac('spine-billing-links'))).toBe(true);
   });
 
   it('seal a TOTP secret under the key it was sealed under before', () => {

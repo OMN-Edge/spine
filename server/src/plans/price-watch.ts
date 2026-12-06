@@ -1,6 +1,6 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { createHash } from 'node:crypto';
-import { alertOperator } from '../billing/invoicing/alert.js';
+import { alertBilling as alertOperator } from '../staff/notices.js';
 import { askRelay } from '../relay/ask.js';
 import { isProvider, storedModels } from '../relay/ai-models.js';
 import { fairUseView, pricesOf, syncFairUse } from './fair-use.js';
@@ -38,7 +38,7 @@ export async function lastFetch(store: Pick<AccountsStore, 'settings'>): Promise
 export async function refreshPrices(store: AccountsStore, now: Date = new Date(), fetcher: typeof fetch = fetch): Promise<PriceFetch> {
   const today = utcDay(now);
   const { prices, problems, pages } = await fetchPrices(today, fetcher);
-  const rate = await eurPerUsd(undefined, now.getTime());
+  const rate = await eurPerUsd();
   if (rate === null) problems.push('the National Bank’s rates could not be read, so the dollar prices could not be turned into euros');
   const wanted = await modelsInUse(store);
   const proposals = rate === null ? [] : proposalsFor(wanted, prices, rate);

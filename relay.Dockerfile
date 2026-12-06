@@ -8,11 +8,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY core/package.json core/
+COPY billing/client/package.json billing/client/
 COPY billing/service/package.json billing/service/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN npm ci
 COPY core core
+COPY billing/client billing/client
 COPY billing/service billing/service
 COPY server server
 RUN npm run build:server && npm run smoke -w spine-server && rm -rf node_modules && npm ci --omit=dev --workspace spine-server
@@ -24,6 +26,8 @@ WORKDIR /app
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/core/package.json core/
 COPY --from=build /app/core/dist core/dist
+COPY --from=build /app/billing/client/package.json billing/client/
+COPY --from=build /app/billing/client/dist billing/client/dist
 COPY --from=build /app/billing/service/package.json billing/service/
 COPY --from=build /app/billing/service/dist billing/service/dist
 COPY --from=build /app/server/package.json server/

@@ -7,8 +7,8 @@ import { MailerConfigError, MailerDisabledError } from '../mail/types.js';
 import { publicUrl, ConfigError } from 'spine-core/config.js';
 import { loadConfig, loadMailConfig, loadRegistrationMode } from '../config.js';
 import { resetMail, verificationMail } from '../identity/index.js';
-import { invoiceReadyMail } from '../billing/invoice-mail.js';
-import { withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
+import { invoiceReadyMail } from '../plans/invoice-mail.js';
+import { withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
 
 /** A mail's own words, without the footer every mail ends with (why it was sent, that it never carries the records, how to reach the operator). */
 const bodyOf = (text: string) => text.split('\n--\n')[0];

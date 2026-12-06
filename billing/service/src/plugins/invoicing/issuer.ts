@@ -76,7 +76,12 @@ export interface InvoiceIssuer {
   /** Reverses an invoice with a storno (a new invoice that is its exact negative), once: null where the service says it was reversed already. */
   /** `on` is when the refund was made (ISO): where the issuer dates the storno itself, by that day and not the day it is made (an issuer whose service dates it has no say). */
   /** `part`, only where `reversesPart`: a storno of that much of the invoice (a refund of part of the payment), once for its key. */
-  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: { key: string; grossMinor: number }): Promise<IssuedInvoice | null>;
+  /** `record`: billing's own copy of the invoice (the document as the buyer reads it, JSON), which a plugin that did not number the invoice makes the credit note from; one that did may ignore it. */
+  reverse(invoice: Pick<IssuedInvoice, 'id' | 'series' | 'number'>, reason: string, on?: string, part?: { key: string; grossMinor: number }, record?: string | null): Promise<IssuedInvoice | null>;
+  /** Whether it puts the VAT on each line itself when it makes the document (from the buyer's country and the company's registration); where it does not, the queue puts it on the draft. */
+  readonly decidesVat?: boolean;
+  /** Whether it keeps each document's content itself (the company's own numbering does): billing then keeps no copy of its own. */
+  readonly keepsDocuments?: boolean;
   /** Whether it can reverse part of an invoice (`reverse` with `part`); where it cannot, a refund of part of a payment is left to the operator. */
   readonly reversesPart?: boolean;
   /** Sends an invoice already issued to ANAF's e-Factura, where `issue` did not (or the first try failed): the issuer's own word for how far it got: `code` 0 is the authority still deciding (asked again later), 1 accepted, 2 refused, 3 sent with no answer (it may have it: never sent again by itself), -1 not applicable. */

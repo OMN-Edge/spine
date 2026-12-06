@@ -1,4 +1,4 @@
-import { alert as alertOperator } from '../host.js';
+import type { Core } from '../context.js';
 import type { Sale } from '../plugins/payments/provider.js';
 import type { BillingStore } from '../store/port.js';
 import { bnrRate } from './bnr.js';
@@ -32,7 +32,7 @@ export async function euSalesTotals(store: BillingStore, now = new Date()): Prom
 }
 
 /** Tells the operator once for each of 70%, 90% and 100% of the threshold in a year (the larger of this year's total and last year's, since either counts). */
-export async function watchEuThreshold(store: BillingStore, now = new Date()): Promise<number> {
+export async function watchEuThreshold({ store, alert }: Core, now = new Date()): Promise<number> {
   const totals = await euSalesTotals(store, now);
   const share = Math.max(totals.thisYear, totals.lastYear) / totals.limit;
   const said = new Set((await store.settings.all()).map(s => s.key));
@@ -42,7 +42,7 @@ export async function watchEuThreshold(store: BillingStore, now = new Date()): P
     const key = `eu_threshold_alerted:${totals.year}:${percent}`;
     if (!said.has(key)) {
       await store.settings.set(key, '1', now.toISOString());
-      await alertOperator('the EU consumer sales threshold', [`Sales to consumers in other EU countries ${label}: ${(totals.thisYear / 100).toFixed(2)} EUR this year, ${(totals.lastYear / 100).toFixed(2)} EUR last year, against ${(totals.limit / 100).toFixed(0)} EUR.`, 'Past it, the buyer’s country’s VAT applies and the one-stop shop (OSS): talk to the accountant before the next sale.']);
+      await alert('the EU consumer sales threshold', [`Sales to consumers in other EU countries ${label}: ${(totals.thisYear / 100).toFixed(2)} EUR this year, ${(totals.lastYear / 100).toFixed(2)} EUR last year, against ${(totals.limit / 100).toFixed(0)} EUR.`, 'Past it, the buyer’s country’s VAT applies and the one-stop shop (OSS): talk to the accountant before the next sale.']);
       told++;
     }
     // Only the highest reached is told of; the lower ones are marked so they are not told later.

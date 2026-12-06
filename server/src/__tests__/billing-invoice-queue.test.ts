@@ -3,30 +3,32 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { draftOf, issuerOf, MAX_ATTEMPTS, processInvoice, reverseRefunded, type InvoicingContext } from '../billing/invoicing/queue.js';
+import { draftOf, makerOf, MAX_ATTEMPTS, processInvoice, reverseRefunded, type InvoicingContext } from 'billing-service/domain/queue.js';
 import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice } from 'billing-service/plugins/invoicing/issuer.js';
-import type { Sale } from '../billing/provider.js';
+import type { Sale } from 'billing-service/plugins/payments/provider.js';
+import { billingStore } from '../billing/store.js';
 import { buildTestApp } from './helpers/app.js';
 
-/** The queue of invoices the operator owes (`billing/invoicing/queue.ts`): what is done with a payment, and what a failure of the service does and does not lose. */
+/** The queue of invoices the operator owes (`billing-service/domain/queue.ts`): what is done with a payment, and what a failure of the service does and does not lose. */
 const SALE: Sale = { reason: 'purchase', paidAt: '2026-11-15T10:00:00.000Z', currency: 'EUR', buyer: { name: 'Eva Test', email: 'eva@spine.test', country: 'FR' }, lines: [{ name: 'Spine Premium', amountMinor: 4900, quantity: 1 }] };
-const CONFIG = { enabled: true as const, issuer: 'billyou' as const, vatPercent: 21, efactura: false, mail: true, billyou: { apiKey: 'k', seriesId: 's', zeroVat: null } };
+const CONFIG = { vatPercent: 21, efactura: false };
+const LOG = { info: () => {}, warn: () => {}, error: () => {} };
 
-interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[]; parts: Array<{ reason: string; part?: { key: string; grossMinor: number } }> }
+interface Fake { issuer: InvoiceIssuer; drafts: InvoiceDraft[]; sent: number; reversed: string[]; records: Array<string | null | undefined>; parts: Array<{ reason: string; part?: { key: string; grossMinor: number } }> }
 /** An issuer that answers from a script: each call to `issue` takes the next answer, an `Error` being thrown. */
 function fake(answers: Array<IssuedInvoice | Error>, over: { repeatSafe?: boolean; reversesPart?: boolean; anaf?: Array<{ sent: boolean; code: number; text: string } | Error>; reverse?: Array<IssuedInvoice | null | Error> } = {}): Fake {
-  const out: Fake = { drafts: [], sent: 0, reversed: [], parts: [], issuer: undefined as never };
+  const out: Fake = { drafts: [], sent: 0, reversed: [], records: [], parts: [], issuer: undefined as never };
   out.issuer = {
     id: 'fake', repeatSafe: over.repeatSafe ?? true, ...(over.reversesPart ? { reversesPart: true } : {}),
     async issue(draft) { out.drafts.push(draft); const next = answers.shift(); if (!next) throw new Error('unexpected call'); if (next instanceof Error) throw next; return next; },
     async pdfUrl() { return 'https://pdf.example/x.pdf'; },
-    async reverse(invoice, reason, _on, part) { out.reversed.push(invoice.id); out.parts.push({ reason, ...(part ? { part } : {}) }); const next = over.reverse?.shift(); if (next === undefined) throw new Error('unexpected reverse'); if (next instanceof Error) throw next; return next; },
+    async reverse(invoice, reason, _on, part, record) { out.reversed.push(invoice.id); out.records.push(record); out.parts.push({ reason, ...(part ? { part } : {}) }); const next = over.reverse?.shift(); if (next === undefined) throw new Error('unexpected reverse'); if (next instanceof Error) throw next; return next; },
     async sendToAnaf() { out.sent++; const next = over.anaf?.shift() ?? { sent: true, code: 1, text: '' }; if (next instanceof Error) throw next; return next; },
   };
   return out;
 }
 const MADE: IssuedInvoice = { id: 'inv_1', series: 'SPN', number: '00001', link: null };
-const ctx = (f: Fake, at: string, over: Partial<InvoicingContext> = {}, config: Partial<typeof CONFIG> = {}): InvoicingContext => ({ issuer: f.issuer, config: { ...CONFIG, ...config }, readSale: async () => SALE, now: () => new Date(at), ...over });
+const ctx = (f: Fake, at: string, over: Partial<InvoicingContext> = {}, config: Partial<typeof CONFIG> = {}): InvoicingContext => ({ store: billingStore(), log: LOG, alert: async () => {}, issuer: f.issuer, config: { ...CONFIG, ...config }, readSale: async () => SALE, now: () => new Date(at), ...over });
 const T0 = '2026-11-15T12:00:00.000Z';
 const plus = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
 let n = 0;
@@ -71,24 +73,18 @@ describe('the queue of invoices', () => {
     expect(f.drafts.map(d => d.lines[0]!.vatPercent)).toEqual([21, 0]);
   });
 
-  it('tells the account once that the invoice is made, where Spine is to tell the buyer (the issuer never mails), and never fails the invoice if the telling fails', async () => {
+  it('tells the app once that the invoice is made (the issuer never mails; whether the buyer is mailed is the app\u2019s), and never fails the invoice if the telling fails', async () => {
     const f = fake([MADE]);
     const ref = await queued(T0, 'user-told');
     const told: unknown[] = [];
-    expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
-    expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }, { mail: true }))).toBe('done');
-    // With what the mail says of the payment: what it was (a plan bought), the subscription its next payment is asked by, and the issuer's reference its kept document is found by.
+    expect(await processInvoice(ref, ctx(f, T0, { made: async d => { told.push(d); } }))).toBe('done');
+    expect(await processInvoice(ref, ctx(f, plus(T0, 60_000), { made: async d => { told.push(d); } }))).toBe('done');
+    // With what the app says of the payment: what it was (a plan bought), the subscription its next payment is asked by, and the issuer's reference its kept document is found by.
     expect(told).toEqual([{ ref, issuerRef: MADE.id, userId: 'user-told', number: 'SPN-00001', credit: false, reason: 'purchase', subscriptionId: null }]);
-    // With the mail off nobody is told of, and no issuer is asked to mail either.
-    const g = fake([MADE]);
-    const other = await queued(T0, 'user-told');
-    const none: unknown[] = [];
-    await processInvoice(other, ctx(g, T0, { made: async d => { none.push(d); } }, { mail: false }));
-    expect(none).toEqual([]);
-    // A mail that cannot be sent leaves the invoice made.
+    // A telling that fails leaves the invoice made.
     const h = fake([MADE]);
     const broken = await queued(T0, 'user-told');
-    expect(await processInvoice(broken, ctx(h, T0, { made: async () => { throw new Error('mailer down'); } }, { mail: true }))).toBe('done');
+    expect(await processInvoice(broken, ctx(h, T0, { made: async () => { throw new Error('mailer down'); } }))).toBe('done');
   });
 
   it('sends it to e-Factura when the operator asked, and says so when ANAF refuses it', async () => {
@@ -222,7 +218,7 @@ describe('the queue of invoices', () => {
     const f = fake([MADE, MADE], { anaf: [{ sent: true, code: 0, text: '' }, { sent: true, code: 0, text: '' }] });
     const ref = await queued();
     const told: unknown[] = [];
-    const c = ctx(f, T0, { made: async d => { told.push(d); } }, { efactura: true, mail: true });
+    const c = ctx(f, T0, { made: async d => { told.push(d); } }, { efactura: true });
     await Promise.all([processInvoice(ref, c), processInvoice(ref, c)]);
     expect([f.drafts.length, f.sent, told.length]).toEqual([1, 1, 1]);
     // While it is being sent it is still taken: the hourly work does not send it too.
@@ -286,51 +282,49 @@ describe('the queue of invoices', () => {
     expect(await row(storno)).toMatchObject({ state: 'done', issuer_ref: 'storno_1', number: '00002' });
   });
 
-  it('reverses an invoice with the service that made it, though the settings name another since, and sends that storno to e-Factura from there', async () => {
-    // Made by the service named then; the settings now name another (Billyou, then Spine's own numbering: two payments of 4 Dec 2026 were refunded so).
-    const then = fake([MADE], { reverse: [{ id: 'storno_then', series: 'BY', number: '00007', link: null }], anaf: [{ sent: true, code: 1, text: '' }] });
-    then.issuer = { ...then.issuer, id: 'billyou' };
-    const ref = await queued();
-    await processInvoice(ref, ctx(then, T0));
-    expect(await row(ref)).toMatchObject({ issuer: 'billyou' });
-    const now = fake([]);
-    await reverseRefunded([ref], true, 're_1', ctx(now, T0, { issuerNamed: id => (id === 'billyou' ? then.issuer : null) }, { efactura: true }));
-    expect(now.reversed).toEqual([]);
-    expect(then.reversed).toEqual(['inv_1']);
-    expect(then.sent).toBe(1);
-    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'done', issuer: 'billyou', issuer_ref: 'storno_then', number: '00007' });
-  });
-
-  it('reverses with Billyou an invoice of Billyou\'s from before the row said who made it, though the settings name Spine\'s own numbering', async () => {
-    // The live service, 6 Dec 2026: a refund of a payment invoiced by Billyou on 23 Nov went to its own numbering, which answered "there is no invoice".
+  it('reverses an invoice from billing\u2019s own copy of it with the company\u2019s plugin, where the row records none (made before it was kept): no guess from the shape of an id', async () => {
+    // The live service, 6 Dec 2026: a refund of a payment numbered by another service before the row recorded who numbered it. The plugin the company uses now makes the credit
+    // note from the copy billing kept of the invoice, whatever the invoice's id looks like.
     const store = getAccountsStore();
     const ref = `cs_before_${++n}`;
     await store.billing.queueInvoice(ref, null, T0);
     await store.billing.updateInvoice(ref, { state: 'done', issuer_ref: '6b048156ffa245944cd22dbe', series: 'BY', number: '00004' }, T0);
+    await store.billing.keepInvoiceDocument(ref, JSON.stringify({ kind: 'invoice', id: 'BY-00004' }), T0);
     expect((await row(ref))!.issuer).toBeNull();
-    const billyou = fake([], { reverse: [{ id: 'storno_by', series: 'BY', number: '00005', link: null }] });
-    billyou.issuer = { ...billyou.issuer, id: 'billyou' };
-    const own = fake([]);
-    own.issuer = { ...own.issuer, id: 'spine' };
-    await reverseRefunded([ref], true, 're_3', ctx(own, T0, { issuerNamed: id => (id === 'billyou' ? billyou.issuer : null) }));
-    expect(own.reversed).toEqual([]);
-    expect(billyou.reversed).toEqual(['6b048156ffa245944cd22dbe']);
-    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'done', issuer_ref: 'storno_by' });
-    // One of the settings' own, from before as well, stays with it.
-    expect(issuerOf({ issuer: null, issuer_ref: 'cs_test_paid_1' }, { issuer: own.issuer }).name).toBe('spine');
-    expect(issuerOf({ issuer: 'spine', issuer_ref: '6b048156ffa245944cd22dbe' }, { issuer: own.issuer }).name).toBe('spine');
+    const own = fake([], { reverse: [{ id: 'credit_own', series: 'SPN', number: '00005', link: null }] });
+    own.issuer = { ...own.issuer, id: 'efactura' };
+    await reverseRefunded([ref], true, 're_3', ctx(own, T0));
+    expect(own.reversed).toEqual(['6b048156ffa245944cd22dbe']);
+    expect(own.records).toEqual([JSON.stringify({ kind: 'invoice', id: 'BY-00004' })]);
+    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'done', issuer_ref: 'credit_own', number: '00005' });
+    expect(makerOf({ issuer: null }, { issuer: own.issuer })).toEqual({ name: 'efactura', same: true });
+    expect(makerOf({ issuer: 'billyou' }, { issuer: own.issuer })).toEqual({ name: 'billyou', same: false });
   });
 
-  it('leaves to the operator, with the reason, a storno whose service is no longer set up, and sends nothing to the one the settings name', async () => {
+  it('leaves to the operator, with the reason, a storno of an invoice another plugin numbered, and sends nothing to the company\u2019s current one', async () => {
     const then = fake([MADE]);
     then.issuer = { ...then.issuer, id: 'billyou' };
     const ref = await queued();
     await processInvoice(ref, ctx(then, T0));
+    expect(await row(ref)).toMatchObject({ issuer: 'billyou' });
     const now = fake([], { reverse: [{ id: 'wrong', series: 'X', number: '1', link: null }] });
-    await reverseRefunded([ref], true, 're_2', ctx(now, T0));
+    now.issuer = { ...now.issuer, id: 'efactura' };
+    await reverseRefunded([ref], true, 're_2', ctx(now, T0, {}, { efactura: true }));
     expect(now.reversed).toEqual([]);
-    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'failed' });
-    expect((await row(`storno:${ref}`))!.last_error).toContain('made by billyou, which is no longer set up here');
+    expect(now.sent).toBe(0);
+    expect(await row(`storno:${ref}`)).toMatchObject({ state: 'failed', issuer: 'billyou' });
+    expect((await row(`storno:${ref}`))!.last_error).toContain('the invoice was numbered by billyou, and the company numbers with efactura now: make its credit note there, then settle it here');
+  });
+
+  it('leaves to the operator an invoice another plugin numbered that is still to be sent to e-Factura', async () => {
+    const store = getAccountsStore();
+    const ref = `cs_issued_${++n}`;
+    await store.billing.queueInvoice(ref, null, T0);
+    await store.billing.updateInvoice(ref, { state: 'issued', issuer_ref: 'inv_by', series: 'BY', number: '00008', issuer: 'billyou' }, T0);
+    const now = fake([]);
+    expect(await processInvoice(ref, ctx(now, T0, {}, { efactura: true }))).toBe('failed');
+    expect(now.sent).toBe(0);
+    expect((await row(ref))!.last_error).toContain('send it to e-Factura there');
   });
 
   it('is done where the service says it was reversed already, and sends a storno to e-Factura when the operator asked', async () => {

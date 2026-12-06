@@ -6,8 +6,8 @@ import path from 'path';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { forgetRates } from 'billing-service/domain/bnr.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
-import { changeSeller } from '../billing/invoicing/seller.js';
-import { changeVat } from '../billing/invoicing/vat.js';
+import { changeSeller } from 'billing-service/domain/invoices/seller.js';
+import { changeVat } from 'billing-service/domain/invoices/vat.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
 

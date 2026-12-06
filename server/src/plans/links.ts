@@ -1,6 +1,6 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { linkKey } from 'spine-core/billing/plans.js';
-import { loadBillingConfig } from '../billing/config.js';
+import { billingOn } from '../billing/settings.js';
 import { standingOf, type Standing } from './seat.js';
 import { fairUseOf, syncFairUse } from './fair-use.js';
 import { windowMonths } from './window.js';
@@ -15,7 +15,7 @@ import { windowMonths } from './window.js';
  * records. An emergency card is never counted or stopped.
  */
 async function counters(userId: string, now: Date) {
-  if (!loadBillingConfig().enabled) return null;
+  if (!billingOn()) return null;
   const store = getAccountsStore();
   const standing = await standingOf(store, userId, now);
   if (!standing) return null;

@@ -5,10 +5,11 @@ import { bnrRate } from '../../domain/bnr.js';
 import { InvoiceError, type InvoiceIssuer } from './issuer.js';
 
 /**
- * Spine's own e-Factura link as the billing code uses it: the ANAF package (`packages/anaf/`) does the work and throws its own error; this turns it into the one the queue
- * decides by (`InvoiceError`, with the same `retry` and status), and gives the folder the two things that are Spine's: the National Bank's rate and the path a PDF is served at.
+ * The company's own numbering as an invoicing plugin: the ANAF code (`plugins/tax/anaf/`) does the work and throws its own error; this turns it into the one the queue decides by
+ * (`InvoiceError`, with the same `retry` and status), and gives it the National Bank's rate. A document's PDF is made here and given as a file (`api/app.ts`); the address in its
+ * links is billing's own (`PDF_PATH`), where the service of step 2 serves it.
  */
-export const PDF_PATH = '/api/billing/invoice-pdf';
+const PDF_PATH = '/v1/invoices';
 
 /** The issuer the queue calls, with the PDF the route serves. */
 export type EfacturaForBilling = Omit<AnafEfactura, 'issuer'> & { issuer: InvoiceIssuer & Pick<EfacturaIssuer, 'pdf' | 'pdfByAnaf'> };
@@ -21,6 +22,8 @@ function asInvoiceIssuer(issuer: EfacturaIssuer): EfacturaForBilling['issuer'] {
   return {
     id: issuer.id,
     repeatSafe: issuer.repeatSafe,
+    keepsDocuments: true,
+    decidesVat: true,
     ...(issuer.reversesPart ? { reversesPart: true } : {}),
     issue: wrapped(issuer.issue.bind(issuer)),
     pdfUrl: wrapped(issuer.pdfUrl.bind(issuer)),

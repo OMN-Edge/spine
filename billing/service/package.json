@@ -20,12 +20,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "billing-client": "*",
     "dejavu-fonts-ttf": "^2.37.3",
     "pdfkit": "^0.20.2"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
     "@types/pdfkit": "^0.17.7",
+    "pdfjs-dist": "^6.4.299",
     "typescript": "^5.5.0",
     "vitest": "^5.0.5"
   }

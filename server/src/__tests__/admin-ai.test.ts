@@ -11,7 +11,7 @@ import { pricesOf, resetFairUse, syncFairUse } from '../plans/fair-use.js';
 import { changeModelPrice } from '../plans/fair-use-admin.js';
 
 const alerts: Array<{ subject: string; lines: string[] }> = [];
-vi.mock('../billing/invoicing/alert.js', () => ({ alertOperator: async (subject: string, lines: string[]) => { alerts.push({ subject, lines }); } }));
+vi.mock('../staff/notices.js', async importOriginal => ({ ...(await importOriginal<typeof import('../staff/notices.js')>()), alertBilling: async (subject: string, lines: string[]) => { alerts.push({ subject, lines }); } }));
 const { watchPrices, watchPricesDaily, differing, lastFetch } = await import('../plans/price-watch.js');
 
 /** The operator's AI page: which model each provider answers with (saved only once the relay says the provider is configured and answers), and what each model costs (read from the providers' pages, applied by an administrator). */
