@@ -108,6 +108,7 @@
 - The whole code was reviewed on 2026-12-03 (S-82 to S-143, all fixed), and everything changed since by someone who had not written it on 2026-12-04: sign-in and roles on each new route, the request logs, the relay, the assistant's tools, payments and the files made on the device. [SECURITY.md](SECURITY.md) has what was found.
 - Names staff search invoices by are not in an address, so not in a request log.
 - The relay's database login reads Spine's copy of each account's plan and none of billing's tables, where the payment provider's ids are.
+- What changed after that review was reviewed again on 2026-12-06, before 1.0.0, and nothing new was found: billing as its own part and its routes, the payment webhook, Spine's own copy of each plan and the relay's database login, the ANAF signed-copy download, invoice PDF links, a shared link's key in the address and its forgotten-key state, and the refactors of the store, the routes, the vault's keys and the screens' buttons.
 - A share link is copied only if what it covers can still be worked out; a damaged one could have shared everything (S-81).
 - Reading the billing details is limited, so one account cannot use up the operator's requests to Stripe (S-78), and the sign-in codes sent by mail are limited across sign-ins.
 - If an emergency card cannot be taken down, the person it is for is not deleted until it can. A card that should move to a new account with the records is tried again until it has.
