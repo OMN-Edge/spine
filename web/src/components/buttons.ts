@@ -34,7 +34,7 @@ export function action({ kind = 'filled', size = 'md', full = false }: { kind?: 
 
 /** The filled action that ends a form on a card (sign-in, a password, a payment), as wide as the card. */
 export const buttonClass = action({ size: 'lg', full: true });
-/** Its outlined companion, as wide as the card. */
+/** Its outlined companion, as wide as the card: what a page of settings uses for an action that is not what its section is for, so it does not shout (T-23, `account-buttons.test.ts`). */
 export const secondaryButtonClass = action({ kind: 'outlined', size: 'lg', full: true });
 /** A small outlined action. */
 export const outlinedButtonClass = action({ kind: 'outlined', size: 'sm' });

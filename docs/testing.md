@@ -16,8 +16,8 @@ Five words this page uses:
 | Command | `npm test` | `npm run test:integration -w spine-server` |
 | Where | `core/src/__tests__/` (the units), `server/src/__tests__/` (the whole composed app), `web/src/` (the device) and `packages/*/src/__tests__/` (invoices and billing) | `server/src/__integration__/` |
 | Model | Never. Scripted stand-ins; `vitest.config.ts` blanks the provider key so a test cannot call one by accident | The one named in `.env` |
-| Speed, cost | Seconds, free | Minutes, a few hundred model calls (the configured model's price) |
-| Run it | On every change | All of it before a release; after changing a prompt, a tool, the pipeline, a provider or the model, the flows that change concerns |
+| Speed, cost | Seconds, free | About twenty minutes and some 2.5 million tokens in and 0.3 million out for the whole suite, paid at the configured model's price ([What the checks cost](#what-the-checks-cost)) |
+| Run it | On every change | All of it before a pull request to `main` (a release); after changing a prompt, a tool, the pipeline, a provider or the model, only the flows that change concerns |
 
 The unit suite is the net under every change. The integration suite is what tells you that a prompt still gets a real model to do the right thing, which nothing else can.
 
@@ -74,6 +74,21 @@ The structural rules (layering, what the shared code may import, what ships in a
 | `npm run smoke -w spine-server` | Does every process of the server start? | a build |
 | `npm run check-embeddings -w spine-server` | Does the embedding model of the settings answer? One small call; if it fails, it lists the models the provider serves where it can | a build, `.env` and `relay.env` |
 | `npm run test:integration -w spine-server` | Does a real model do the right thing with the prompts? | a model in `.env` |
+
+### What the checks cost
+
+Every check above runs on the machine it is started on and is free, except those that call a model or a provider with the keys of `.env`: they are paid by whoever's project those keys bill, at the model's price. Measured on 2026-12-06 with Gemini 3.5 Flash on Vertex AI (Cloud Monitoring's token counts for the hours of the runs; the price is Google's list price of $1.50 a million tokens in and $9 a million out, to be checked against the provider's pricing page when it changes):
+
+| Check | What it calls | One run |
+|---|---|---|
+| `npm run test:integration -w spine-server`, all of it | The model, a few hundred times, and the embeddings | About 2.1 to 2.6 million tokens in and 0.3 million out: some $6 to $7 |
+| `npm run test:integration -- <flow>` | The same, for one or two flows | The two grouping flows: about 0.11 million in and 0.01 million out, some $0.30 |
+| `SPINE_CHECK_REAL=1` on `check:app`, `check:sort` and the `*-try` scripts | The model and the embeddings, as the flows do | Comparable to the flows the run goes through; not measured one by one |
+| `check:admin-ai`, `check-embeddings` | One small call each | Cents |
+| `check:buy-flow`, `screens` | Stripe's sandbox | Free (test mode) |
+| Everything else (the unit suites on every engine, `check:browser`, `check:webkit`, `check:app`, `check:sort`, `check:erase`, the smoke test, the scans) | A scripted stand-in for the model; nothing outside the machine | Free |
+
+So the paid checks are run where they answer something the free ones cannot: the flows a change to a prompt, a tool, the pipeline or the model concerns, when it is made; and the whole suite once before a pull request to `main`, not before every deploy of a branch. A deploy between two releases runs every free check.
 
 ### What CI runs, on your machine
 
