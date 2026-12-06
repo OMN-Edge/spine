@@ -2,20 +2,15 @@ import type { FastifyInstance } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import { logger } from 'spine-core/logger.js';
-import { COUNTS, FOUNDING_LIMIT, PAST_DUE_GRACE_DAYS, isUpgrade, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count, type PaidPlan } from 'spine-core/billing/plans.js';
-import { loadBillingConfig } from '../billing/config.js';
+import { FOUNDING_LIMIT, isUpgrade, subscriptionEntitles, type PaidPlan } from 'spine-core/billing/plans.js';
+import { loadBillingConfig, needsDetails } from '../billing/config.js';
 import { loadPrices } from '../billing/catalog.js';
-import { renewalOf } from '../billing/renewal.js';
 import { awaitingWord, confirmSubscription } from '../billing/confirm.js';
 import { billingProvider, MANAGE_ACTIONS, type Buyer, type ManageAction } from '../billing/provider.js';
-import { applyProviderEvent, awaitsProvider, type Outcome } from 'spine-billing/events.js';
+import { applyProviderEvent, type Outcome } from 'spine-billing/events.js';
 import { plansFor } from '../plans/mapping.js';
 import { withCatalog, type Priced } from '../plans/products.js';
-import { vaultBytesFor, liveSharesFor } from '../plans/entitlements.js';
-import { importGrant, pagesAllowed } from '../plans/carry.js';
-import { TOTALS, totalKey } from '../plans/totals.js';
 import { standingOf } from '../plans/seat.js';
-import { inviteToken, keptBonus, rewardsOnTheWay, MAX_REWARDED, BONUS_PAGES, REWARD_PAGES } from '../plans/invitations.js';
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
 import { contextFromSettings, efacturaFromSettings, invoiceNewPayment, reverseRefunded } from '../billing/invoicing/queue.js';
 import { linkIsValid, signedLink } from 'spine-anaf/index.js';
@@ -24,10 +19,10 @@ import { invoiceSummary } from '../billing/invoicing/summary.js';
 import { PDF_PATH } from 'spine-billing/invoicing/efactura.js';
 import { alertOperator } from '../billing/invoicing/alert.js';
 import { withdrawalReceivedMail } from '../billing/withdrawal-mail.js';
-import { endWithdrawnPlan } from '../billing/withdrawal.js';
+import { endWithdrawnPlan, withdrawalOf } from '../billing/withdrawal.js';
 import { getMailer, sendQuietly } from '../mail/index.js';
 import { randomUUID } from 'node:crypto';
-import { grantOnce, mayBuy, takeBack, topupLeft, type Addon } from '../plans/addons.js';
+import { grantOnce, mayBuy, takeBack, type Addon } from '../plans/addons.js';
 import { currentOperator } from '../operator.js';
 import { recipientLanguage, recipientOf } from '../mail/i18n.js';
 import { pageInfo, pagingOf } from './paging.js';
@@ -35,6 +30,7 @@ import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck, type CodeProblem } f
 import { reasonOf } from '../failure.js';
 import { utcDay } from '../plans/window.js';
 import { serverKey } from '../config.js';
+import { planView } from '../plans/view.js';
 
 /** The billing configuration with what the operator's catalog has on sale (`plans/products.ts`): what the pricing page shows and a checkout charges. */
 async function pricesConfig(): Promise<Priced | { enabled: false }> {
@@ -52,12 +48,6 @@ async function buyerOf(userId: string): Promise<Buyer | undefined> {
   return user ? { customerId: held ?? sub?.customer_id ?? null, email: user.email, language: user.language, hasDetails: held !== null } : undefined;
 }
 
-/** The day a plan whose payment is failing stops giving what it gives, unless the payment goes through first: the grace after the period's end (`subscriptionEntitles`). */
-function stopsAt(sub: { status: string; current_period_end: string | null }): string | null {
-  if (sub.status !== 'past_due' || !sub.current_period_end) return null;
-  return new Date(Date.parse(sub.current_period_end) + PAST_DUE_GRACE_DAYS * 86_400_000).toISOString();
-}
-
 /**
  * The day a plan bought on `from` next renews, as the provider counts it: the same day of the next month or year, and the month's last day where it has no such day
  * (bought on 31 January, renewed on 28 or 29 February). Shown before the purchase; after it the provider's own day is shown.
@@ -69,27 +59,6 @@ export function renewalDay(from: Date, interval: 'month' | 'year'): string {
   return new Date(Date.UTC(year, month, Math.min(from.getUTCDate(), lastDay))).toISOString().slice(0, 10);
 }
 
-/** The days a buyer has to withdraw from a purchase (EU consumer law, for a digital service). */
-const WITHDRAWAL_DAYS = 14;
-
-/**
- * Whether the account may ask to withdraw from its purchase: where the operator is the seller (Stripe), with a subscription that runs, no request open already, and within
- * fourteen days of the day this subscription was bought (`started_at`: a later plan has its own fourteen days, a renewal has none); for a subscription from before that day
- * was kept, of the account's first payment, where the invoices record it. The operator decides each request; this only says whether to offer the button.
- */
-async function withdrawalOf(userId: string, config: ReturnType<typeof loadBillingConfig>): Promise<{ allowed: boolean; until: string | null; requested: boolean }> {
-  const store = getAccountsStore();
-  const [sub, open, first] = await Promise.all([store.billing.get(userId), store.billing.openWithdrawalOf(userId), store.billing.firstPaymentAt(userId)]);
-  const bought = sub?.started_at ?? first;
-  const until = bought ? new Date(Date.parse(bought) + WITHDRAWAL_DAYS * 86_400_000).toISOString() : null;
-  const running = config.enabled && sub?.provider === 'stripe' && !!sub.subscription_id && subscriptionEntitles(sub, new Date());
-  return { allowed: !!running && !open && (until === null || Date.parse(until) > Date.now()), until, requested: !!open };
-}
-
-/** Whether a purchase here needs the billing details first: wherever there are plans. The payment provider's page is not where a buyer is described: the invoice, and the PDF the buyer is given, are made from what the app collected, whichever service issues it. */
-function needsDetails(config: ReturnType<typeof loadBillingConfig>): boolean {
-  return config.enabled;
-}
 
 /**
  * Plans and payment (SECURITY.md **M-45**, `docs/billing.md`). The server holds which plan an account has, never a card: the person pays on
@@ -114,102 +83,13 @@ export async function billingRoutes(app: FastifyInstance) {
     const config = await pricesConfig();
     if (!config.enabled) return reply.header('Cache-Control', 'no-store').send({ enabled: false });
     const store = getAccountsStore();
-    const user = await store.users.findById(req.userId);
-    if (!user) return reply.status(401).send({ error: 'not authenticated' });
     const now = new Date();
-    let sub = await store.billing.get(req.userId);
     // A purchase whose subscription message has not come half a minute on: the provider is asked for it, so the plan's renewal is the provider's day (`billing/confirm.ts`).
-    if (sub && awaitingWord(config, sub, now.getTime()) === 'purchase' && (await confirmSubscription(config, sub, now.getTime())) === 'applied') sub = await store.billing.get(req.userId);
-    // A seat in another's plan has that plan, and its allowances are the plan's, counted in a pool under the account that pays, with each account
-    // held to a cap of its own (SECURITY.md M-52).
-    const standing = (await standingOf(store, req.userId, now))!;
-    const e = standing.entitlements;
-    const pooled = standing.seat !== 'none';
-    // A count a person sees: what the plan (or the account) has used, and the allowance, or none (null) where only adding is limited and using is not.
-    const finite = (n: number) => (Number.isFinite(n) ? n : null);
-    const read = async (meter: Count) => {
-      const own = await store.usage.aiUsed(req.userId, meterKey(meter, e, now));
-      const plan = pooled ? await store.usage.aiUsed(standing.holder, meterKey(meter, e, now, true)) : own;
-      // The one-off import is for a yearly plan only (`plans/carry.ts`): a monthly plan shows none.
-      const grant = (n: number) => (meter === 'import' ? importGrant(n, standing.subscription?.interval ?? null) : n);
-      const cap = e.memberCap ? finite(grant(e.memberCap[meter])) : null;
-      // The pages carry from month to month on a paid plan: the allowance is what can be added by the end of this month, and `monthly` what each month adds.
-      const carries = meter === 'pages' && e.carryMonths > 1 && e.aiPeriod === 'month';
-      const allowance = carries ? await pagesAllowed(store, pooled ? standing.holder : req.userId, e, e.allowance.pages, now, pooled) : finite(grant(e.allowance[meter]));
-      const ownCap = carries && e.memberCap ? await pagesAllowed(store, req.userId, e, e.memberCap.pages, now, false) : cap;
-      return {
-        used: plan,
-        allowance,
-        ...(carries ? { monthly: e.allowance.pages } : {}),
-        ...(ownCap !== null ? { own_used: own, own_cap: ownCap } : {}),
-      };
-    };
-    // What links send, and what the owner's own devices read: the plan's views and bytes of the month (plans/links.ts).
-    const linkUse = async (what: 'views' | 'egress') => store.usage.aiUsed(pooled ? standing.holder : req.userId, linkKey(what, now, pooled));
-    const totals = Object.fromEntries(await Promise.all(TOTALS.map(async c => [c, await store.usage.aiUsed(req.userId, totalKey(c))] as const)));
-    const topup = await topupLeft(store, req.userId);
-    const [meters, vault, shares, vaultLimit, sharesLimit, held, pool, linkViews, linkBytes] = await Promise.all([
-      Promise.all(COUNTS.map(async m => [m, await read(m)] as const)).then(Object.fromEntries),
-      store.vault.usage(req.userId),
-      store.shared.usage(req.userId, now.toISOString()),
-      vaultBytesFor(req.userId),
-      liveSharesFor(req.userId),
-      store.billing.foundingHeld(),
-      pooled ? store.family.pool(standing.holder, now.toISOString()) : Promise.resolve(null),
-      linkUse('views'), linkUse('egress'),
-    ]);
-    // What the next payment will be, as the provider says it (`billing/renewal.ts`): the page names the sum beside the day. The day is the provider's too: until its
-    // subscription message has replaced the end a purchase was given for the meantime (`awaitsProvider`), none is said.
-    const renewal = sub && subscriptionEntitles(sub, now) ? await renewalOf(config, sub) : null;
-    return reply.header('Cache-Control', 'no-store').send({
-      enabled: true,
-      plan: e.plan,
-      seat: standing.seat,
-      trial_ends_at: e.plan === 'trial' ? trialEnd(user) : null,
-      subscription: sub && subscriptionEntitles(sub, now)
-        ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? stopsAt(sub) ?? sub.current_period_end : null, renews_at: sub.cancel_scheduled || sub.status === 'past_due' || awaitsProvider(sub) ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
-        : null,
-      can_manage: !!sub?.customer_id && sub.provider === config.provider,
-      // A plan paused after its payment failed (by the payment provider after its last try, or here once the grace has passed): nothing is given until it is paid, and paying resumes it.
-      paused: !!sub && (sub.status === 'paused' || (sub.status === 'past_due' && !subscriptionEntitles(sub, now))) && sub.provider === config.provider && !!sub.subscription_id,
-      // Whether a purchase asks for the billing details first (the operator issues the invoices).
-      billing_details: needsDetails(config),
-      // Whether to offer withdrawing from the purchase (the fourteen days), and until when.
-      withdrawal: await withdrawalOf(req.userId, config),
-      // Reading is by the month (the trial's, once); chat and translation are always by the month.
-      // What a person sees counted: pages read, questions asked, pages translated, and the archive import. Only adding has an allowance; using is counted.
-      ai: { period: e.aiPeriod, reading: meters.pages, chat: meters.messages, translation: meters.translated, import: meters.import },
-      // What this account has done in all (never the pool's): pages read for it, questions answered, pages translated.
-      totals: totals,
-      // Only the free plan limits them: null is no limit, only counted.
-      links: { views: { used: linkViews, allowance: finite(e.linkViews) }, bytes: { used: linkBytes, allowance: finite(e.linkBytes) } },
-      // On a plan with seats storage and links are the plan's, over all its accounts: what is shown is the plan's, not this account's share of it.
-      vault: { used_bytes: pool ? pool.bytes : vault.bytes, limit_bytes: pooled ? Math.min(e.vaultBytes ?? vaultLimit, vaultLimit * standing.entitlements.seats) : vaultLimit },
-      // Only the free plan limits how many are live; null is no limit but the instance's.
-      shares: { live: pool ? pool.links : shares.bundles, limit: e.liveShares === null ? null : sharesLimit },
-      // What is bought once: which of them this account may buy now (and the operator sells), and what is left of it.
-      addons: {
-        page_topup: { buyable: !!config.addons.pageTopup && mayBuy('page_topup', e.plan), pages_left: topup },
-      },
-      // The link this account can send: both sides get pages when someone makes an account with it, and it is rewarded for at most `max` of them.
-      // `on_the_way`: the day each reward still waiting arrives (a purchase's withdrawal window), never who bought.
-      invite: { token: inviteToken(req.userId), pages: BONUS_PAGES, reward_pages: REWARD_PAGES, rewarded: Math.min(MAX_REWARDED, await store.usage.aiUsed(req.userId, 'bonus:rewarded')), max: MAX_REWARDED, on_the_way: await rewardsOnTheWay(store, req.userId) },
-      features: { translation: e.translation, chat: e.chat, linking: e.linking, related: e.related, files_export: e.filesExport, approval_mode: e.approvalMode, delegation: e.delegation },
-      people: { limit: e.profiles },
-      // What the app holds itself to, because the server cannot count into sealed records (`core/src/plan-limits.ts`).
-      // While pages of a top-up are left, the plan's limit on pages kept does not stop them being added: they were paid for, and each one added is still counted against the
-      // top-up by the relay, which refuses once it is used (the vault's bytes stay limited too). Once it is, the limit holds again; nothing kept is ever taken away.
-      limits: await (async () => {
-        if (e.keptPages === null) return { pages: null, pages_bonus: 0, topup_left: 0 };
-        const [bonus, left] = await Promise.all([keptBonus(store, req.userId), topupLeft(store, req.userId)]);
-        return { pages: left > 0 ? null : e.keptPages + bonus, pages_bonus: bonus, topup_left: left };
-      })(),
-      seats: { limit: e.seats },
-      prices: await loadPrices(config),
-      essential: !!config.essential,
-      family: !!config.family,
-      founding_left: Math.max(0, FOUNDING_LIMIT - held),
-    });
+    const sub = await store.billing.get(req.userId);
+    if (sub && awaitingWord(config, sub, now.getTime()) === 'purchase') await confirmSubscription(config, sub, now.getTime());
+    const view = await planView(store, req.userId, config, now);
+    if (!view) return reply.status(401).send({ error: 'not authenticated' });
+    return reply.header('Cache-Control', 'no-store').send(view);
   });
 
   // The billing details an invoice needs (where the operator issues invoices): read to fill the form, and kept as the provider's customer, never here.
