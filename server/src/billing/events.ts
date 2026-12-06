@@ -12,6 +12,7 @@ import { withdrawalAcceptedMail } from '../plans/withdrawal-mail.js';
 import { utcDay } from '../plans/window.js';
 import { logFailure } from '../failure.js';
 import { invoiceMailOn } from './settings.js';
+import { EARLIER_FOUNDING_MARK, keepPlan, noteWithdrawal } from './subscription.js';
 
 /**
  * Spine's reactions to what billing tells it (docs/billing-service.md, "Events to the app"), in Spine's own terms: what its plans, seats and gates read (its copy of the
@@ -42,6 +43,8 @@ export async function onBillingEvent(event: BillingEvent): Promise<void> {
     }
     case 'invoice.made': return invoiceMade(store, event.data);
     case 'withdrawal.decided': {
+      // Decided: the request is no longer open (`subscription.ts`), before anything is mailed.
+      await noteWithdrawal(store, event.data.customer, null);
       const user = await store.users.findById(event.data.customer);
       if (user) await sendQuietly(withdrawalAcceptedMail(recipientOf(user), event.data.refunded_minor, event.data.currency), 'a withdrawal mail');
       return;
@@ -53,10 +56,14 @@ export async function onBillingEvent(event: BillingEvent): Promise<void> {
 const MAILS: Array<[SubscriptionChange, typeof paymentFailedMail]> = [['payment_failed', paymentFailedMail], ['paused', planPausedMail], ['resumed', planResumedMail]];
 
 async function subscriptionChanged(store: AccountsStore, userId: string, sub: Subscription, changes: SubscriptionChange[], at: Date): Promise<void> {
-  // Spine's copy of the subscription: in this process billing's row is that copy (`subscription.ts`), so nothing is written here; step 2 writes it from `sub`.
+  // An account that is gone has no copy to keep (billing tells of a deleted customer's subscription only to alert its operator).
+  if (!(await store.users.findById(userId))) return;
+  // Spine's copy of the subscription (`subscription.ts`), what its plans, seats and gates read: a later word replaces it, an earlier one (repeated or late) does not.
+  await keepPlan(store, userId, sub, at.toISOString());
   // A founding place is taken for good the first time an account has the founding price: counted once, by the day and with no account in the count, so it is not given back
-  // when the subscription ends or the account is deleted (the founding price is for the first who ever bought it). The account's own mark makes it once.
-  if (sub.founding && (await store.usage.aiAdd(userId, 'founding:counted', 1)) === 1) await store.metrics.bump('founding_taken', utcDay(new Date()));
+  // when the subscription ends or the account is deleted (the founding price is for the first who ever bought it). The account's mark in its copy makes it once; one marked
+  // before the copy was counted then.
+  if (sub.founding && (await store.plans.takeFounding(userId)) && (await store.usage.aiUsed(userId, EARLIER_FOUNDING_MARK)) === 0) await store.metrics.bump('founding_taken', utcDay(new Date()));
   // The first plan an invited account buys rewards whoever invited it (`plans/invitations.ts`), once its fourteen days have passed; a plan the operator gave is no purchase.
   if (!sub.granted && subscriptionEntitles(sub, at)) await noteInviteePurchase(store, userId).catch(logFailure('rewarding an invitation', { account: userId }));
   const mail = MAILS.find(([change]) => changes.includes(change));

@@ -4,6 +4,7 @@ import { meterKey } from 'spine-core/billing/plans.js';
 import { standingOf } from '../plans/seat.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
+import { putSubscription, askWithdrawal, decideWithdrawal } from './helpers/plans.js';
 
 /** The subscriptions on the admin page (an administrator's list), and what a withdrawal request shows of the use made since the purchase. */
 const ADMIN = 'admin-subscriptions@spine.test';
@@ -24,7 +25,7 @@ describe('the subscriptions and the use shown with a withdrawal', () => {
 
   async function subscriber(name: string, provider: 'stripe' | 'operator', status = 'active') {
     const user = await createTestUser(`${name}@spine.test`);
-    await store().billing.put({
+    await putSubscription(store(), {
       user_id: user.id, provider, customer_id: provider === 'stripe' ? `cus_${name}` : null, subscription_id: provider === 'stripe' ? `sub_${name}` : null, interval: provider === 'stripe' ? 'month' : null,
       plan: 'premium', status, founding: false, current_period_end: new Date(Date.now() + 20 * 86_400_000).toISOString(), cancel_scheduled: provider === 'operator', updated_at: new Date().toISOString(),
     });
@@ -57,14 +58,14 @@ describe('the subscriptions and the use shown with a withdrawal', () => {
     const user = await subscriber('sub-asks', 'stripe');
     await store().billing.queueInvoice('cs_sub_asks', user.id, ago(3));
     const standing = (await standingOf(store(), user.id, new Date()))!;
-    await store().billing.requestWithdrawal('w_asks_1', user.id, new Date().toISOString());
+    await askWithdrawal(store(), 'w_asks_1', user.id, new Date().toISOString());
     const list = async () => ((await app.inject({ method: 'GET', url: '/api/admin/withdrawals', headers: { cookie: await as(ADMIN) } })).json().requests as Array<{ email: string; used: { pages: number; questions: number; translated: number } | null; earlier_refunds: number }>).find(r => r.email === 'sub-asks@spine.test')!;
     expect(await list()).toMatchObject({ used: { pages: 0, questions: 0, translated: 0 }, earlier_refunds: 0 });
     await store().usage.aiAdd(user.id, meterKey('messages', standing.entitlements, new Date()), 4);
     expect((await list()).used).toMatchObject({ questions: 4 });
     // A request that was paid back earlier is counted against the account when it asks again.
-    await store().billing.decideWithdrawal('w_asks_1', { state: 'refunded', refundedMinor: 1000, note: null }, new Date().toISOString());
-    await store().billing.requestWithdrawal('w_asks_2', user.id, new Date().toISOString());
+    await decideWithdrawal(store(), 'w_asks_1', { state: 'refunded', refundedMinor: 1000, note: null }, new Date().toISOString());
+    await askWithdrawal(store(), 'w_asks_2', user.id, new Date().toISOString());
     expect((await list()).earlier_refunds).toBe(1);
   });
 });

@@ -10,6 +10,7 @@ import { resetWatch } from '../plans/watch.js';
 import { euroKey, readersEuroKey } from '../plans/cost.js';
 import { storedModels } from '../relay/ai-models.js';
 import { resetMailer, type Mailer } from '../mail/index.js';
+import { putSubscription } from './helpers/plans.js';
 
 /**
  * SECURITY.md S-143: the relay signs in to the database as a login of its own, which may do what the relay does and nothing else. Everything the relay asks of the store runs here
@@ -43,7 +44,7 @@ describe('the relay’s own login to the database', () => {
     usePool(() => db);
     server = createAccountsStore({ adapter: 'postgres', location: 'postgres://pglite/relay' });
     for (const id of ['payer', 'member', 'alone', 'answers']) await server.users.create({ id, email: `${id}@spine.test`, passwordHash: 'secret-hash', createdAt: at, verifiedAt: at });
-    await server.billing.put({ user_id: 'payer', provider: 'stripe', customer_id: 'c', subscription_id: 's', interval: 'year', plan: 'family', status: 'active', founding: false, current_period_end: new Date(NOW.getTime() + 9e9).toISOString(), cancel_scheduled: false, updated_at: at });
+    await putSubscription(server, { user_id: 'payer', provider: 'stripe', customer_id: 'c', subscription_id: 's', interval: 'year', plan: 'family', status: 'active', founding: false, current_period_end: new Date(NOW.getTime() + 9e9).toISOString(), cancel_scheduled: false, updated_at: at });
     await db.query(`INSERT INTO family_members (member_id, organizer_id, joined_at) VALUES ('member', 'payer', '${at}')`);
     await server.shared.put('payer', { id: 'link', expiresAt: '2999-01-01T00:00:00.000Z', requireApproval: false, size: 1, blobs: 0, blobBytes: 0 }, at);
     await setRelayLogin(openPool('postgres://pglite/relay'), 'a'.repeat(48));

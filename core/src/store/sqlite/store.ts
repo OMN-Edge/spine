@@ -21,6 +21,7 @@ import { enrolmentRepository } from './enrolments.js';
 import { invitationRepository } from './invitations.js';
 import { usageRepository } from './usage.js';
 import { billingRepository, catalogRepository, metricsRepository, settingsRepository, waitlistRepository } from './billing.js';
+import { planStateRepository } from './plans.js';
 import { changeLog } from './changes.js';
 import { fileRegistryRepository } from './file-registry.js';
 import { matchDecisionRepository } from './match-decisions.js';
@@ -104,6 +105,7 @@ function accountsOf(db: Database): AccountRepositories {
     shared: sharedRepository(db),
     maintenance: maintenanceRepository(db),
     billing: billingRepository(db),
+    plans: planStateRepository(db),
     metrics: metricsRepository(db),
     waitlist: waitlistRepository(db),
     settings: settingsRepository(db),

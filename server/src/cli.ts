@@ -236,8 +236,8 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
 
       // As for an owner deleting it: a subscription that renews would go on charging a person who has no account to cancel it from.
       const sub = await subscriptionOf(store, user.id);
-      if (sub && sub.provider !== 'operator' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
-        io.err(`${email} has a paid plan that renews (${sub.subscription_id}): cancel it at the payment provider first`);
+      if (sub && sub.kind !== 'granted' && !sub.cancel_scheduled && subscriptionOpen(sub, new Date())) {
+        io.err(`${email} has a paid plan that renews: cancel it at the payment provider first`);
         return 1;
       }
 

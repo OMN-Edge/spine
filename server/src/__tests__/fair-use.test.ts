@@ -20,6 +20,7 @@ import { costKey, tokenKey } from '../plans/cost.js';
 import { usageReport, formatReport } from '../usage-report.js';
 import { dropStaleHolders } from '../staff/jobs.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
+import { putSubscription } from './helpers/plans.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
@@ -55,7 +56,7 @@ describe('the hidden fair-use ceilings', () => {
   };
   const account = async (plan: 'premium' | 'family' | null = 'premium', interval: 'month' | 'year' = 'year', periodEnd: string | null = null) => {
     const user = await createTestUser(`ceiling-${++n}@spine.test`, { createdAt: LONG_AGO });
-    if (plan) await store().billing.put({ user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval, plan, status: 'active', founding: false, current_period_end: periodEnd, cancel_scheduled: false, updated_at: LONG_AGO });
+    if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval, plan, status: 'active', founding: false, current_period_end: periodEnd, cancel_scheduled: false, updated_at: LONG_AGO });
     return user;
   };
   const at = (iso: string) => createRelayGate(() => store(), () => new Date(iso));
@@ -302,7 +303,7 @@ describe('the hidden fair-use ceilings', () => {
       await add(user.id, '2026-09:messages', ceiling);
       expect(await at('2027-06-15T12:00:00Z').admit(user.id, 'agent', { work: 'question-bil-00002' })).toMatchObject({ code: 'fair_use' });
       // It renews: the new year began in September 2027, and what was used in the one before no longer counts.
-      await store().billing.put({ ...sub!, current_period_end: '2028-09-20T00:00:00Z' });
+      await putSubscription(store(), { ...sub!, current_period_end: '2028-09-20T00:00:00Z' });
       expect(windowMonths(await store().billing.get(user.id), new Date('2027-10-05T00:00:00Z'))[0]).toBe('2027-09');
       expect(await at('2027-10-05T12:00:00Z').admit(user.id, 'agent', { work: 'question-bil-00003' })).toBeNull();
     });

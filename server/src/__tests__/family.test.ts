@@ -12,6 +12,7 @@ import { standingOf } from '../plans/seat.js';
 import { INSTANCE, costKey, instanceCostKey, poolCostKey, readersEuroKey } from '../plans/cost.js';
 import { accountEntitlements, liveSharesFor, vaultBytesFor } from '../plans/entitlements.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
+import { putSubscription } from './helpers/plans.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const BILLING = {
@@ -33,7 +34,7 @@ describe('seats in a shared plan', () => {
 
   const account = async (plan: 'family' | 'premium' | null = null) => {
     const user = await createTestUser(`seat-${++n}@spine.test`, { createdAt: LONG_AGO });
-    if (plan) await store().billing.put({ user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+    if (plan) await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan, status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
     const cookie = await loginAs(app, user.email, user.password);
     return { ...user, cookie };
   };
@@ -328,7 +329,7 @@ describe('seats in a shared plan', () => {
       const payer = await account('family');
       const member = await account();
       const i = await invite(payer);
-      await store().billing.put({ user_id: payer.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'family', status: 'canceled', founding: false, current_period_end: LONG_AGO, cancel_scheduled: false, updated_at: LONG_AGO });
+      await putSubscription(store(), { user_id: payer.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'family', status: 'canceled', founding: false, current_period_end: LONG_AGO, cancel_scheduled: false, updated_at: LONG_AGO });
       const res = await call(member, 'POST', '/api/family/join', { id: i.id, secret: i.secret });
       expect(res.statusCode).toBe(402);
       expect(res.json().code).toBe('plan_ended');
@@ -438,10 +439,10 @@ describe('seats in a shared plan', () => {
       const member = await account();
       await join(payer, member);
       const sub = (await store().billing.get(payer.id))!;
-      await store().billing.put({ ...sub, status: 'canceled', current_period_end: LONG_AGO });
+      await putSubscription(store(), { ...sub, status: 'canceled', current_period_end: LONG_AGO });
       expect(await accountEntitlements(member.id)).toMatchObject({ plan: 'free' });
       expect(await store().family.membership(member.id)).not.toBeNull();
-      await store().billing.put({ ...sub });
+      await putSubscription(store(), { ...sub });
       expect(await accountEntitlements(member.id)).toMatchObject({ plan: 'family' });
     });
 

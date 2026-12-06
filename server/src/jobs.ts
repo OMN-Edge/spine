@@ -87,6 +87,9 @@ export async function runJobs(log: (message: string, detail: Record<string, unkn
 async function main(): Promise<void> {
   const { useAccountsStore } = await import('./store.js');
   useAccountsStore();
+  // As the server does when it starts (index.ts): Spine's copy of the plans, filled once from billing for the accounts that have none, before the jobs read it.
+  const { fillPlanCopies } = await import('./billing/fill.js');
+  await fillPlanCopies().catch(err => console.error(`jobs: the copy of the plans could not be filled from billing ${JSON.stringify({ err: reasonOf(err) })}`));
   const failed = await runJobs((message, detail) => console.error(`jobs: ${message} ${JSON.stringify(detail)}`));
   console.log(`jobs: ${JOBS.length - failed} of ${JOBS.length} done`);
   process.exit(failed === 0 ? 0 : 1);

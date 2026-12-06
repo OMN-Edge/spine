@@ -249,8 +249,14 @@ describe('S16 — Spine reaches billing through its client alone', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('reads none of billing\u2019s tables but through its side: no store.billing nor store.catalog call elsewhere in the server or core (the store itself implements them; the web app has no store)', () => {
-    const offenders = spine().filter(f => !rel(f).startsWith('core/src/store/') && !rel(f).startsWith('web/')).filter(f => /\.(billing|catalog)\.[A-Za-z]+\(|\befactura[A-Z][A-Za-z]*\(/.test(code(f))).map(rel);
+  /** The one file of Spine that hands billing its tables (billing's store port over the accounts store, while billing runs in this process). */
+  const PORT = `${SIDE}store.ts`;
+  /** A call of a repository of billing's tables, or a use of them handed on (`store.billing`, `getAccountsStore().catalog`). */
+  const readsBilling = (text: string) => /\.(billing|catalog)\.[A-Za-z]+\(|\befactura[A-Z][A-Za-z]*\(|\b(store|tx|accounts|getAccountsStore\(\)|store\(\))\.(billing|catalog)\b/.test(text);
+
+  it('reads none of billing\u2019s tables but through the store port: no store.billing nor store.catalog anywhere in the server or core, its own side included, but in the port (the store itself implements them; the web app has no store)', () => {
+    const files = [...production('core'), ...production('server')].filter(f => !rel(f).startsWith('core/src/store/') && rel(f) !== PORT);
+    const offenders = files.filter(f => readsBilling(code(f))).map(rel);
     expect(offenders).toEqual([]);
   });
 
@@ -263,7 +269,10 @@ describe('S16 — Spine reaches billing through its client alone', () => {
 
   it('the checks above can fail: they see an import, a table read and a provider\u2019s name', () => {
     expect(packageOf('billing-service/api/app.js')).toBe('billing-service');
-    expect(/\.(billing|catalog)\.[A-Za-z]+\(/.test(code(path.join(repo, SIDE, 'subscription.ts')))).toBe(true);
+    expect(readsBilling(code(path.join(repo, PORT)))).toBe(true);
+    expect(readsBilling('const sub = await store.billing.get(userId);')).toBe(true);
+    expect(readsBilling('const { total } = await getAccountsStore().catalog.list();')).toBe(true);
+    expect(readsBilling('const port = { billing: store.billing };')).toBe(true);
     expect(/stripe|billyou|anaf|efactura/i.test(code(path.join(repo, 'server/src/billing/settings.ts')) + 'stripe')).toBe(true);
   });
 });

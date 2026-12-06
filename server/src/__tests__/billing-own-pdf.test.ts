@@ -15,6 +15,7 @@ import { testCore } from './helpers/billing-context.js';
 import { resetMailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { askWithdrawal, decideWithdrawal } from './helpers/plans.js';
 
 /**
  * Billing's own PDF of an invoice Billyou issued (`billing-service/domain/invoices/copy.ts`): the seller comes from the admin page, a copy of the invoice is kept when it is made, the PDF is made from
@@ -214,8 +215,8 @@ describe('Spine’s own PDF of an invoice a service issued', () => {
       await reverseRefunded(['cs_own_told'], true, 're_own_told', telling(SALE));
       expect(sent).toHaveLength(4);
       expect(sent[3]!.subject).toBe('Your refund');
-      await store().billing.requestWithdrawal('wd-own-told', b.id, new Date().toISOString());
-      await store().billing.decideWithdrawal('wd-own-told', { state: 'refunded', refundedMinor: 1900, note: null }, new Date().toISOString());
+      await askWithdrawal(store(), 'wd-own-told', b.id, new Date().toISOString());
+      await decideWithdrawal(store(), 'wd-own-told', { state: 'refunded', refundedMinor: 1900, note: null }, new Date().toISOString());
       await reverseRefunded(['cs_own_told2'], true, 're_own_told2', telling(SALE));
       expect(sent).toHaveLength(4);
     } finally { resetMailer(null); process.env.SPINE_INVOICING_MAIL = 'off'; }

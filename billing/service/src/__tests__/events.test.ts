@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, subscriptionView } from '../domain/events.js';
+import type { BillingEvent } from 'billing-client/index.js';
+import type { BillingContext } from '../context.js';
+import { changesOf, subscriptionView, tellSubscription } from '../domain/events.js';
 import type { SubscriptionRecord } from '../store/port.js';
 
 const row = (over: Partial<SubscriptionRecord> = {}): SubscriptionRecord => ({
@@ -28,9 +30,26 @@ describe('what the app is told of a subscription', () => {
     expect(changesOf(row({ updated_at: '1970-01-01T00:00:00.000Z' }), row({ current_period_end: '2028-03-01T00:00:00.000Z' }))).toEqual([]);
   });
 
-  it('gives the app no provider id, and says whether the operator gave the plan', () => {
+  it('gives the app no provider id, and says whether the operator gave the plan or who bills it', () => {
     const view = subscriptionView(row({ provider: 'operator', started_at: '2026-11-01T00:00:00.000Z' }));
-    expect(view).toEqual({ plan: 'gold', status: 'active', interval: 'year', current_period_end: '2027-03-01T00:00:00.000Z', cancel_scheduled: false, started_at: '2026-11-01T00:00:00.000Z', founding: false, granted: true, awaiting: false, updated_at: '2026-12-01T00:00:00.000Z' });
-    expect(JSON.stringify(subscriptionView(row()))).not.toMatch(/c1|s1|pay/);
+    expect(view).toEqual({ plan: 'gold', status: 'active', interval: 'year', current_period_end: '2027-03-01T00:00:00.000Z', cancel_scheduled: false, started_at: '2026-11-01T00:00:00.000Z', founding: false, granted: true, biller: null, awaiting: false, updated_at: '2026-12-01T00:00:00.000Z' });
+    // The provider's ids stay in billing; who bills it is said by name, for the app to show.
+    expect(JSON.stringify(subscriptionView(row()))).not.toMatch(/c1|s1/);
+    expect(subscriptionView(row()).biller).toBe('pay');
+  });
+
+  it('tells the subscription as the store keeps it, at the moment billing changed it, so an app keeping a copy orders words by billing’s time and not the provider’s', async () => {
+    const sent: BillingEvent[] = [];
+    // The store keeps the day it was bought, which the row given to it did not carry.
+    const kept = row({ started_at: '2026-11-01T00:00:00.000Z', updated_at: '1970-01-01T00:00:00.000Z' });
+    const ctx = { store: { billing: { get: async () => kept } }, emit: async (e: BillingEvent) => { sent.push(e); } } as unknown as BillingContext;
+    const before = Date.now();
+    await tellSubscription(ctx, 'cust-1', ['started'], row({ updated_at: '1970-01-01T00:00:00.000Z' }));
+    expect(sent).toHaveLength(1);
+    const event = sent[0]!;
+    expect(event.type).toBe('subscription.changed');
+    expect(event.type === 'subscription.changed' && event.data.subscription.started_at).toBe('2026-11-01T00:00:00.000Z');
+    expect(event.type === 'subscription.changed' && event.data.subscription.awaiting).toBe(true);
+    expect(Date.parse(event.at)).toBeGreaterThanOrEqual(before);
   });
 });

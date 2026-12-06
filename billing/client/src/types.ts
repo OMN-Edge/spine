@@ -52,6 +52,8 @@ export interface Subscription {
   founding: boolean;
   /** The operator gave it without a payment (until `current_period_end`). */
   granted: boolean;
+  /** Who bills it, as billing names its payment connection (for the app to show, as the operator's list does); null for a plan the operator gave. */
+  biller: string | null;
   /** A purchase whose subscription the payment provider has not confirmed yet: its end is the one given for the meantime, not a renewal's day. */
   awaiting: boolean;
   /** When billing last changed it (ISO). */
@@ -166,7 +168,11 @@ export interface WithdrawalRequest {
 }
 
 /** A subscription as the operator's list shows it (the app adds who the customer is). */
-export interface SubscriptionRow { customer: string; plan: string; interval: 'month' | 'year' | null; provider: string; status: string; founding: boolean; until: string | null; ends: boolean }
+export interface SubscriptionRow {
+  customer: string; plan: string; interval: 'month' | 'year' | null; provider: string; status: string; founding: boolean; until: string | null; ends: boolean;
+  /** The subscription as `GET /v1/customers/:ref` gives it: what an app fills its own copy from where it has none (`subscription.changed` keeps it after). */
+  subscription: Subscription;
+}
 
 export type InvoiceState = 'pending' | 'issued' | 'done' | 'failed' | 'check';
 

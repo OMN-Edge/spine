@@ -20,7 +20,7 @@ billing/                     everything of billing; imports nothing of Spine (a 
 └── client/                  `billing-client`: the types, the HTTP client, the signature check of an event; what an app depends on
 ```
 
-Spine depends on `billing-client` alone (`server/src/billing/` keeps only its side: the client's settings, the events it reacts to, and its copy of each account's subscription).
+Spine depends on `billing-client` alone (`server/src/billing/` keeps only its side: the client's settings, the events it reacts to, and its copy of each account's subscription). That copy is Spine's own table, `plan_state`, which its plans, seats, gates and relay read: written from every `subscription.changed` (a word billing gave later replaces an earlier one, never the other way, so an event repeated or late changes nothing), filled once at start-up from the admin list of subscriptions for an account that has none (`fill.ts`), and holding Spine's mark of a founding place taken and the day of an open withdrawal (noted when Spine asks, cleared by `withdrawal.decided`). Spine reads none of billing's tables; while billing runs in Spine's process only `server/src/billing/store.ts` hands them to billing.
 
 ## The model
 
@@ -76,7 +76,7 @@ Billing tells the app what happened by `POST` to the app's webhook URL, signed (
 
 | Event | Data |
 |---|---|
-| `subscription.changed` | The customer's subscription as `GET /v1/customers/:ref` gives it, and what changed (`started`, `renewed`, `plan_changed`, `payment_failed`, `paused`, `resumed`, `ended`) |
+| `subscription.changed` | The customer's subscription as `GET /v1/customers/:ref` gives it, and what changed (`started`, `renewed`, `plan_changed`, `payment_failed`, `paused`, `resumed`, `ended`); `at` is when billing changed it, which an app keeping a copy orders words by |
 | `payment.succeeded` | Customer, amount, what was bought (a plan or an add-on and its quantity) |
 | `payment.refunded` | Customer, amount, what it was for |
 | `invoice.made` | Customer, number, credit or not, what for, total, currency |

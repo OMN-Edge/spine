@@ -19,6 +19,7 @@ import { accountRoutes } from './routes/accounts.js';
 import { waitlistRoutes } from './routes/waitlist.js';
 import { delegationRoutes } from './routes/delegation.js';
 import { billingRoutes } from './routes/billing.js';
+import { fillPlanCopies } from './billing/fill.js';
 import { familyRoutes } from './routes/family.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { ownAccountRoutes } from './routes/own-account.js';
@@ -216,6 +217,12 @@ try {
 if (accounts.length === 0) {
   app.log.warn('no user accounts exist — create one with: npm run cli -- create-user <email>');
 }
+// Spine's copy of the plans, filled once from billing for the accounts that have none (a database from before the copy): before the server listens, so no account is taken for
+// one without a plan while it fills. A copy that exists is left as it is; a failure is said and the server starts all the same (the next start tries again).
+await fillPlanCopies().then(
+  filled => { if (filled > 0) app.log.info({ filled }, 'filled the copy of the plans from billing'); },
+  err => app.log.error({ err: reasonOf(err) }, 'the copy of the plans could not be filled from billing'),
+);
 const noContact = contactWarning();
 if (noContact) app.log.warn(noContact);
 

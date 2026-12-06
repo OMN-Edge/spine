@@ -7,7 +7,7 @@ import { FOUNDING_LIMIT, isUpgrade, subscriptionEntitles, type PaidPlan } from '
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
 import { billing } from '../billing/client.js';
 import { billingOn } from '../billing/settings.js';
-import { foundingHeld, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { foundingHeld, noteWithdrawal, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { offerOf, onSale, priceFor, pricesOf } from '../plans/products.js';
 import { standingOf } from '../plans/seat.js';
 import { withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
@@ -102,6 +102,8 @@ export async function billingRoutes(app: FastifyInstance) {
     if (!user) return reply.status(404).send({ error: 'not found' });
     const asked = await passing(reply, () => billing().requestWithdrawal(req.userId));
     if (sent(asked)) return asked;
+    // Spine's own note of the open request (`billing/subscription.ts`), which its purchases and rewards wait on until billing says it is decided.
+    await noteWithdrawal(getAccountsStore(), req.userId, asked.requested_at);
     const ended = await billing().endSubscription(req.userId);
     // The confirmation of the request, on a durable medium, and the operator told: neither says more than that a request was made.
     await sendQuietly(withdrawalReceivedMail(recipientOf(user), asked.requested_at), 'the withdrawal confirmation');
@@ -227,7 +229,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (standing?.seat === 'member') return { ok: false, error: 403, body: { error: 'the account that pays for the plan changes it', code: 'not_the_payer' } } as const;
     const sub = await subscriptionOf(store, userId);
     // A subscription a payment provider bills (not a plan the operator gave); billing checks it is the provider's in use.
-    if (!sub || !subscriptionEntitles(sub, now) || !sub.subscription_id || sub.provider === 'operator' || !sub.interval || sub.cancel_scheduled) {
+    if (!sub || !subscriptionEntitles(sub, now) || sub.kind === 'granted' || !sub.interval || sub.cancel_scheduled) {
       return { ok: false, error: 409, body: { error: 'this account has no running subscription to change', code: 'no_subscription' } } as const;
     }
     // Moving up counts what is left of the period as paid, and a withdrawal pays back what was: neither is changed while money is owed, either way (SECURITY.md S-134).

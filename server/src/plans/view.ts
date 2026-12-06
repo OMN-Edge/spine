@@ -1,7 +1,7 @@
 import type { AccountsStore } from 'spine-core/store/types.js';
 import { COUNTS, FOUNDING_LIMIT, PAST_DUE_GRACE_DAYS, linkKey, meterKey, subscriptionEntitles, trialEnd, type Count } from 'spine-core/billing/plans.js';
 import { billing } from '../billing/client.js';
-import { foundingHeld, subscriptionOf } from '../billing/subscription.js';
+import { billerOf, foundingHeld, subscriptionOf } from '../billing/subscription.js';
 import { offerOf, pricesOf } from './products.js';
 import { liveSharesFor, vaultBytesFor } from './entitlements.js';
 import { importGrant, pagesAllowed } from './carry.js';
@@ -81,7 +81,7 @@ export async function planView(store: AccountsStore, userId: string, now: Date) 
     seat: standing.seat,
     trial_ends_at: e.plan === 'trial' ? trialEnd(user) : null,
     subscription: sub && subscriptionEntitles(sub, now)
-      ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? stopsAt(sub) ?? sub.current_period_end : null, renews_at: sub.cancel_scheduled || sub.status === 'past_due' || awaiting ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: sub.provider, stops_at: stopsAt(sub) }
+      ? { status: sub.status, interval: sub.interval, founding: sub.founding, ends_at: sub.cancel_scheduled ? stopsAt(sub) ?? sub.current_period_end : null, renews_at: sub.cancel_scheduled || sub.status === 'past_due' || awaiting ? null : sub.current_period_end, renews_minor: renewal?.minor ?? null, currency: renewal?.currency ?? null, provider: billerOf(sub), stops_at: stopsAt(sub) }
       : null,
     can_manage: customer.manageable,
     // A plan paused after its payment failed (by the payment provider after its last try, or here once the grace has passed): nothing is given until it is paid, and paying resumes it.

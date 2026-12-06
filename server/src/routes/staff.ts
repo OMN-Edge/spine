@@ -3,7 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import type { JobLevel, NoticeMode } from 'spine-core/store/types.js';
 import { meterKey } from 'spine-core/billing/plans.js';
-import { subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { billerOf, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { logger } from 'spine-core/logger.js';
 import { mailAfter, secondFactorMethod } from '../identity/index.js';
 import { jobsMail } from '../staff/mail.js';
@@ -174,7 +174,7 @@ export async function staffRoutes(app: FastifyInstance, doors: Doors) {
         created_at: user.created_at, approved: user.approved === 1, email_confirmed: !!user.email_verified_at, two_step: !!(await secondFactorMethod(user)),
         plan: e ? { plan: e.plan, trial: e.aiPeriod === 'trial', seat: standing?.seat ?? 'none', pages: Number.isFinite(e.allowance.pages) ? e.allowance.pages : null } : null,
         // Payments are billing's and the administrator's; support sees the plan and its state.
-        subscription: sub ? { plan: sub.plan, interval: sub.interval, status: sub.status, until: sub.current_period_end, ends: sub.cancel_scheduled, provider: jobs.billing !== 'off' || jobs.admin ? sub.provider : null } : null,
+        subscription: sub ? { plan: sub.plan, interval: sub.interval, status: sub.status, until: sub.current_period_end, ends: sub.cancel_scheduled, provider: jobs.billing !== 'off' || jobs.admin ? billerOf(sub) : null } : null,
         this_month: { pages: used[0]!, questions: used[1]! },
         sessions: sessions.length, last_seen: sessions.reduce<string | null>((a, x) => (!a || x.last_seen_at > a ? x.last_seen_at : a), null),
         withdrawal: withdrawal ? { requested_at: withdrawal.requested_at } : null,

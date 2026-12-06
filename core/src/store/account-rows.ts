@@ -1,6 +1,6 @@
 import type {
   DelegationRecord, EfacturaDocument, InvoiceIndex, JobLevel, NoticeMode, OperatorLogRecord, PasskeyRecord, QueuedInvoice, SharedBundle, SharedOpen, SharedRequest,
-  StaffRecord, SubscriptionRecord, SupportMessageRecord, VaultKeysRecord, VaultObjectMeta, WithdrawalRecord,
+  PlanState, StaffRecord, SubscriptionRecord, SupportMessageRecord, VaultKeysRecord, VaultObjectMeta, WithdrawalRecord,
 } from './types.js';
 
 /**
@@ -151,6 +151,28 @@ export const asSubscription = (r: Row): SubscriptionRecord => ({
   updated_at: text(r.updated_at),
   started_at: textOrNull(r.started_at),
 });
+
+/** Spine's copy of an account's plan (`types/plans.ts`): the columns a statement reads, and the order `put` and `fill` write them in after the account. */
+export const PLAN_STATE_COLUMNS = 'user_id, plan, status, billing_interval, founding, current_period_end, cancel_scheduled, started_at, kind, biller, awaiting, updated_at';
+
+export const asPlanState = (r: Row): PlanState => ({
+  user_id: text(r.user_id),
+  plan: r.plan === 'family' ? 'family' : r.plan === 'essential' ? 'essential' : 'premium',
+  status: text(r.status),
+  interval: (r.billing_interval as PlanState['interval']) ?? null,
+  founding: Number(r.founding) === 1,
+  current_period_end: textOrNull(r.current_period_end),
+  cancel_scheduled: Number(r.cancel_scheduled) === 1,
+  started_at: textOrNull(r.started_at),
+  kind: r.kind === 'granted' ? 'granted' : 'paid',
+  biller: textOrNull(r.biller),
+  awaiting: Number(r.awaiting) === 1,
+  updated_at: text(r.updated_at),
+});
+
+/** The values `put` and `fill` write, after the account and before the time, in the order of `PLAN_STATE_COLUMNS`. */
+export const planStateValues = (s: Omit<PlanState, 'user_id' | 'updated_at'>): unknown[] =>
+  [s.plan, s.status, s.interval, s.founding ? 1 : 0, s.current_period_end, s.cancel_scheduled ? 1 : 0, s.started_at, s.kind, s.biller, s.awaiting ? 1 : 0];
 
 /** The fields of a queued invoice and of an e-Factura document a patch may set: the statements are built from what a patch names, never from its keys. */
 export const INVOICE_FIELDS = ['state', 'attempts', 'next_attempt_at', 'last_error', 'issuer_ref', 'series', 'number', 'resume', 'eu_minor', 'refund_minor', 'issuer'];

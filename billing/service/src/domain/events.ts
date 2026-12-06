@@ -18,7 +18,7 @@ export const awaitedSince = (record: { updated_at: string; current_period_end: s
 export function subscriptionView(r: SubscriptionRecord): Subscription {
   return {
     plan: r.plan, status: r.status, interval: r.interval, current_period_end: r.current_period_end, cancel_scheduled: r.cancel_scheduled, started_at: r.started_at ?? null,
-    founding: r.founding, granted: r.provider === 'operator', awaiting: awaitsProvider(r), updated_at: r.updated_at,
+    founding: r.founding, granted: r.provider === 'operator', biller: r.provider === 'operator' ? null : r.provider, awaiting: awaitsProvider(r), updated_at: r.updated_at,
   };
 }
 
@@ -85,10 +85,19 @@ async function noteSecondSubscription(ctx: BillingContext, previous: Subscriptio
   await ctx.store.metrics.bump('second_subscription', day());
 }
 
-/** Writes the row and tells the app what its subscription is now. */
-async function keep(ctx: BillingContext, previous: SubscriptionRecord | null, next: SubscriptionRecord, statuses: boolean, at: string): Promise<void> {
+/**
+ * Writes the row and tells the app what its subscription is now: the row as the store keeps it (the day it was bought is the store's to keep), at the moment it was written, so an
+ * app that keeps a copy takes the latest word billing gave and not the provider's own time, which a purchase's placeholder and a late message do not follow.
+ */
+async function keep(ctx: BillingContext, previous: SubscriptionRecord | null, next: SubscriptionRecord, statuses: boolean): Promise<void> {
   await ctx.store.billing.put(next);
-  await ctx.emit(eventOf('subscription.changed', { customer: next.user_id, subscription: subscriptionView(next), changes: changesOf(previous, next, statuses) }, at));
+  await tellSubscription(ctx, next.user_id, changesOf(previous, next, statuses), next);
+}
+
+/** Tells the app of the customer's subscription as the store now holds it (`next` where it cannot be read back). */
+export async function tellSubscription(ctx: BillingContext, customer: string, changes: SubscriptionChange[], next: SubscriptionRecord): Promise<void> {
+  const stored = (await ctx.store.billing.get(customer)) ?? next;
+  await ctx.emit(eventOf('subscription.changed', { customer, subscription: subscriptionView(stored), changes }));
 }
 
 /**
@@ -125,7 +134,7 @@ export async function applyProviderEvent(ctx: BillingContext, provider: Provider
     if (previous?.subscription_id && event.subscriptionId && previous.subscription_id !== event.subscriptionId
       && (event.status === 'canceled' || (plans.entitles(previous, new Date(at)) && !plans.entitles(next, new Date(at))))) return 'ignored';
     await noteSecondSubscription(ctx, previous, provider, event.subscriptionId, at);
-    await keep(ctx, previous, next, true, at);
+    await keep(ctx, previous, next, true);
     return 'applied';
   }
   // A purchase completed: link the customer to the provider's customer and subscription at once, with a short placeholder end that the subscription message replaces, so a
@@ -140,7 +149,7 @@ export async function applyProviderEvent(ctx: BillingContext, provider: Provider
         cancel_scheduled: false, updated_at: BEFORE_ANY_MESSAGE, started_at: at,
       };
   await noteSecondSubscription(ctx, previous, provider, subscriptionId, at);
-  await keep(ctx, previous, next, false, at);
+  await keep(ctx, previous, next, false);
   await ctx.emit(eventOf('payment.succeeded', { customer: userId, payment: event.saleRef ?? event.transactionId ?? event.id, bought: { kind: 'plan', plan: next.plan } }, at));
   return 'applied';
 }

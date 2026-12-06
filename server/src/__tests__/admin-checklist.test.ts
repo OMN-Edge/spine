@@ -10,6 +10,7 @@ import { changeSeller } from 'billing-service/domain/invoices/seller.js';
 import { changeVat } from 'billing-service/domain/invoices/vat.js';
 import { forgetChecks, type Checklist } from '../admin-checklist.js';
 import { forgetChecks as forgetBillingChecks } from 'billing-service/domain/checklist.js';
+import { askWithdrawal } from './helpers/plans.js';
 
 /** The admin Overview's checklist: each setup step ticked from what its own page keeps, the issues shown only while they are there, one failed check said without hiding the rest, and who may read it. */
 const SELLER = {
@@ -134,7 +135,7 @@ describe('the admin checklist', () => {
 
   it('lists what waits for the operator: a withdrawal and an account to approve', async () => {
     const buyer = await createTestUser('buyer-checklist@spine.test');
-    await getAccountsStore().billing.requestWithdrawal('w-checklist', buyer.id, new Date().toISOString());
+    await askWithdrawal(getAccountsStore(), 'w-checklist', buyer.id, new Date().toISOString());
     await createTestUser('waiting-checklist@spine.test', { approved: false });
     const c = await read();
     expect(c.issues).toEqual(expect.arrayContaining([{ id: 'withdrawals', count: 1 }, { id: 'approvals', count: 1 }]));

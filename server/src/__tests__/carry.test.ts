@@ -7,6 +7,7 @@ import { pagesAllowed } from '../plans/carry.js';
 import { standingOf } from '../plans/seat.js';
 import { PLANS } from 'spine-core/billing/plans.js';
 import { loginAs } from './helpers/app.js';
+import { putSubscription } from './helpers/plans.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 
@@ -18,7 +19,7 @@ describe('the pages kept from month to month', () => {
   beforeAll(async () => { app = await buildTestApp(); });
   const premium = async () => {
     const user = await createTestUser(`carry-${++n}@spine.test`, { createdAt: LONG_AGO });
-    await store().billing.put({ user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+    await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
     return user;
   };
   const gate = (iso: string) => createRelayGate(() => store(), () => new Date(iso));
@@ -96,7 +97,7 @@ describe('the pages kept from month to month', () => {
 
   it('gives the one-off import to a yearly plan only, all of it at once, and none to a monthly plan', async () => {
     const monthly = await createTestUser(`carry-${++n}-monthly@spine.test`, { createdAt: LONG_AGO });
-    await store().billing.put({ user_id: monthly.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+    await putSubscription(store(), { user_id: monthly.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
     const yearly = await premium();
     const importing = (id: string) => gate('2027-01-10T00:00:00Z').admit(id, 'extraction', { pages: 1 });
     // The month's own pages used up, so only the import can let a page in.
@@ -111,7 +112,7 @@ describe('the pages kept from month to month', () => {
   it('shows the account page the import of a yearly plan and none for a monthly one', async () => {
     Object.assign(process.env, { SPINE_BILLING: 'on', STRIPE_SECRET_KEY: ['sk', 'test', 'x'].join('_'), STRIPE_WEBHOOK_SECRET: 'whsec_test' });
     const monthly = await createTestUser(`carry-${++n}-view-monthly@spine.test`, { createdAt: LONG_AGO });
-    await store().billing.put({ user_id: monthly.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
+    await putSubscription(store(), { user_id: monthly.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'month', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: LONG_AGO });
     const yearly = await premium();
     const view = async (u: { email: string; password: string }) => (await app.inject({ method: 'GET', url: '/api/billing', headers: { cookie: await loginAs(app, u.email, u.password) } })).json();
     expect((await view(yearly)).ai.import).toMatchObject({ allowance: 250 });

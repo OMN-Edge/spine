@@ -11,6 +11,7 @@ import { CatalogError, drift, loadCatalog, onSalePrices, publish, setPrice, setP
 import { retryInvoice, settleInvoice } from '../domain/queue.js';
 import { euSalesTotals } from '../domain/threshold.js';
 import { suggestedRefund } from '../domain/withdrawal-share.js';
+import { subscriptionView } from '../domain/events.js';
 import { ANAF_STATES, archivedPdf, archivedSigned, invoiceArchive } from '../domain/invoices/archive.js';
 import { buildJournal, periodBounds } from '../domain/invoices/journal.js';
 import { changeSeller, sellerOf } from '../domain/invoices/seller.js';
@@ -342,7 +343,7 @@ export async function saveVat(ctx: BillingContext, body: unknown): Promise<Admin
 export async function subscriptions(ctx: BillingContext, page: Page): Promise<{ total: number; subscriptions: SubscriptionRow[] }> {
   const { billing } = ctx.store;
   const [rows, total] = await Promise.all([billing.subscriptions(page.limit, page.offset), billing.subscriptionCount()]);
-  return { total, subscriptions: rows.map(r => ({ customer: r.user_id, plan: r.plan, interval: r.interval, provider: r.provider, status: r.status, founding: r.founding, until: r.current_period_end, ends: r.cancel_scheduled })) };
+  return { total, subscriptions: rows.map(r => ({ customer: r.user_id, plan: r.plan, interval: r.interval, provider: r.provider, status: r.status, founding: r.founding, until: r.current_period_end, ends: r.cancel_scheduled, subscription: subscriptionView(r) })) };
 }
 
 export const checklist = (ctx: BillingContext, now?: Date): Promise<ChecklistPart> => checklistOf(ctx, now);

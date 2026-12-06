@@ -3,6 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { DEFAULT_PAGE, MAX_PAGE, pagingOf } from '../routes/paging.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, TEST_PASSWORD } from './helpers/seed.js';
+import { putSubscription, askWithdrawal } from './helpers/plans.js';
 
 /**
  * Every list a route gives has a size (T-31): a page of the newest first, with the total, so no screen grows with the data. Each list is walked here, page by page: every row seen once,
@@ -72,7 +73,7 @@ describe('the pages of a list', () => {
     it('gives the subscriptions a page at a time, with their emails, newest change first', async () => {
       for (let i = 0; i < COUNT; i++) {
         const user = await createTestUser(`subscriber-${String(i).padStart(2, '0')}@spine.test`);
-        await store().billing.put({ user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: null, plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: true, updated_at: new Date(Date.UTC(2026, 1, 1, 0, i)).toISOString() });
+        await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: null, plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: true, updated_at: new Date(Date.UTC(2026, 1, 1, 0, i)).toISOString() });
       }
       const { seen, totals } = await walk('/api/admin/subscriptions', 'subscriptions', r => String(r.email));
       expect(totals).toEqual([COUNT]);
@@ -85,7 +86,7 @@ describe('the pages of a list', () => {
     it('gives the open withdrawal requests a page at a time, with what the operator weighs for each', async () => {
       for (let i = 0; i < 12; i++) {
         const user = await createTestUser(`asker-${String(i).padStart(2, '0')}@spine.test`);
-        await store().billing.requestWithdrawal(`w_page_${String(i).padStart(2, '0')}`, user.id, new Date(Date.UTC(2026, 2, 1, 0, i)).toISOString());
+        await askWithdrawal(store(), `w_page_${String(i).padStart(2, '0')}`, user.id, new Date(Date.UTC(2026, 2, 1, 0, i)).toISOString());
       }
       const { seen, totals } = await walk('/api/admin/withdrawals', 'requests', r => String(r.id));
       expect(totals).toEqual([12]);

@@ -1,4 +1,7 @@
-import type { SubscriptionRecord } from '../store/types.js';
+import type { PlanState } from '../store/types.js';
+
+/** What says which plan an account has: Spine's copy of it (`store/types/plans.ts`), or any record with these fields. */
+type Held = Pick<PlanState, 'plan' | 'status' | 'current_period_end'>;
 
 /**
  * What each plan includes, and the one function that says what an account has now. Pure: the relay, the routes and the account page all
@@ -155,7 +158,7 @@ const trialStart = (account: { created_at: string; approved_at?: string | null }
 export const trialEnd = (account: { created_at: string; approved_at?: string | null }): string => addMonths(trialStart(account), TRIAL_MONTHS).toISOString();
 
 /** Whether a subscription gives the paid plan at `now`: running (an end set for a date ahead included), late within the grace, or paused but paid up to a date still ahead. Cancelled at once gives nothing. */
-export function subscriptionEntitles(sub: Pick<SubscriptionRecord, 'status' | 'current_period_end'> | null, now: Date): boolean {
+export function subscriptionEntitles(sub: Pick<PlanState, 'status' | 'current_period_end'> | null, now: Date): boolean {
   if (!sub) return false;
   const end = sub.current_period_end ? Date.parse(sub.current_period_end) : null;
   if (sub.status === 'active' || sub.status === 'trialing') return end === null || end + 24 * 3600e3 > now.getTime();
@@ -168,14 +171,14 @@ export function subscriptionEntitles(sub: Pick<SubscriptionRecord, 'status' | 'c
 }
 
 /** Whether the provider may still charge for the subscription, though it may give nothing now: a late payment is tried again after the grace has passed (SECURITY.md S-133). */
-export const subscriptionOpen = (sub: SubscriptionRecord | null, now: Date): boolean => subscriptionEntitles(sub, now) || sub?.status === 'past_due';
+export const subscriptionOpen = (sub: Held | null, now: Date): boolean => subscriptionEntitles(sub, now) || sub?.status === 'past_due';
 
-export function planOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): PlanId {
+export function planOf(account: { created_at: string; approved_at?: string | null }, sub: Held | null, now: Date): PlanId {
   if (sub && subscriptionEntitles(sub, now)) return sub.plan;
   return now.getTime() < Date.parse(trialEnd(account)) ? 'trial' : 'free';
 }
 
-export function entitlementsOf(account: { created_at: string; approved_at?: string | null }, sub: SubscriptionRecord | null, now: Date): Entitlements {
+export function entitlementsOf(account: { created_at: string; approved_at?: string | null }, sub: Held | null, now: Date): Entitlements {
   const plan = planOf(account, sub, now);
   return { plan, ...PLANS[plan] };
 }

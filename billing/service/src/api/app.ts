@@ -9,7 +9,7 @@ import type { BillingProvider, Buyer } from '../plugins/payments/provider.js';
 import { reasonOf } from '../reason.js';
 import { CODE_PROBLEMS, checkCode, orderOf, type CodeCheck } from '../domain/codes.js';
 import { awaitingWord, confirmSubscription } from '../domain/confirm.js';
-import { applyProviderEvent, subscriptionView } from '../domain/events.js';
+import { applyProviderEvent, subscriptionView, tellSubscription } from '../domain/events.js';
 import { loadPrices, onSaleOnly } from '../domain/prices.js';
 import { onSalePrices } from '../domain/products.js';
 import { renewalOf } from '../domain/renewal.js';
@@ -250,7 +250,7 @@ export async function grant(ctx: BillingContext, ref: string, input: { plan: str
   const now = new Date().toISOString();
   const next = { user_id: ref, provider: 'operator', customer_id: null, subscription_id: null, interval: null, plan: input.plan, status: 'active', founding: false, current_period_end: input.until, cancel_scheduled: true, updated_at: now };
   await ctx.store.billing.put(next);
-  await ctx.emit(eventOf('subscription.changed', { customer: ref, subscription: subscriptionView(next), changes: existing?.provider === 'operator' && existing.status !== 'canceled' ? [] : ['started'] }));
+  await tellSubscription(ctx, ref, existing?.provider === 'operator' && existing.status !== 'canceled' ? [] : ['started'], next);
 }
 
 export async function revokeGrant(ctx: BillingContext, ref: string): Promise<void> {
@@ -259,5 +259,5 @@ export async function revokeGrant(ctx: BillingContext, ref: string): Promise<voi
   const now = new Date().toISOString();
   const next = { ...existing, status: 'canceled', current_period_end: now, updated_at: now };
   await ctx.store.billing.put(next);
-  await ctx.emit(eventOf('subscription.changed', { customer: ref, subscription: subscriptionView(next), changes: ['ended'] }));
+  await tellSubscription(ctx, ref, ['ended'], next);
 }

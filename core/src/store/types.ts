@@ -2,6 +2,7 @@ import type { UserRepository, InvitationRepository, EnrolmentRepository, CookieS
 import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, CatalogRepository, WaitlistRepository } from './types/billing.js';
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
+import type { PlanStateRepository } from './types/plans.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
 import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
@@ -9,6 +10,7 @@ export * from './types/identity.js';
 export * from './types/billing.js';
 export * from './types/people.js';
 export * from './types/operator.js';
+export * from './types/plans.js';
 export * from './types/sealed.js';
 export * from './types/records.js';
 
@@ -57,7 +59,8 @@ export * from './types/records.js';
  *     user (it is what says who that is), and holding no record.
  *  8. `billing.findBySubscription`/`findByCustomer`/`recordEvent`/`pruneEvents`/`foundingHeld`/`subscriptions` (the operator's list of what accounts pay for) and the invoice queue (`queueInvoice`, `invoicesDue`, `invoice`, `updateInvoice`, `claimInvoice`, `partsReversed`) — the payment provider's side (SECURITY.md **M-45**):
  *     a webhook names the provider's own ids, which the server recorded when it first heard of them, and the count of founding prices is of
- *     all accounts. Nothing here answers more than a plan.
+ *     all accounts. Nothing here answers more than a plan. Spine's own copy of the plans likewise: `plans.list`/`count`/`foundingTaken` (the hourly
+ *     mails, the founding places left) are across all accounts, and answer a plan, never a record.
  *  9. `metrics.*`, `waitlist.*`, `settings.*` and `catalog.*` — counts a day under a name, addresses of people who are not accounts, the few settings
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
  * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
@@ -80,6 +83,8 @@ export interface AccountsStore {
   cookieSessions: CookieSessionRepository;
   maintenance: MaintenanceRepository;
   billing: BillingRepository;
+  /** Spine's own copy of each account's plan, kept from billing's events (`types/plans.ts`): what the plans, seats and gates read. */
+  plans: PlanStateRepository;
   metrics: MetricsRepository;
   waitlist: WaitlistRepository;
   settings: OperatorSettingsRepository;

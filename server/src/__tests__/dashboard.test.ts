@@ -8,6 +8,7 @@ import { dashboardOf, stateOf } from '../dashboard.js';
 import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { runJobs, JOBS } from '../jobs.js';
 import { forgetOperatorSettings } from '../operator-settings.js';
+import { putSubscription } from './helpers/plans.js';
 
 const LONG_AGO = '2020-01-01T00:00:00.000Z';
 const ADMIN = 'admin-dash@spine.test';
@@ -110,7 +111,7 @@ describe('the dashboard', () => {
     }
     // A change binds the relay at once on this instance, with no file.
     const user = await createTestUser('ceiling-sub@spine.test', { createdAt: '2020-01-01T00:00:00.000Z' });
-    await store().billing.put({ user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: '2020-01-01T00:00:00.000Z' });
+    await putSubscription(store(), { user_id: user.id, provider: 'operator', customer_id: null, subscription_id: null, interval: 'year', plan: 'premium', status: 'active', founding: false, current_period_end: null, cancel_scheduled: false, updated_at: '2020-01-01T00:00:00.000Z' });
     const gate = createRelayGate(() => store());
     expect(await gate.admit(user.id, 'agent', { work: 'question-ceiling-0001' })).toBeNull();
     expect((await put(asAdmin, 'premium.yearly.messages', 1)).statusCode).toBe(200);

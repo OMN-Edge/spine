@@ -1,4 +1,4 @@
-import type { AccountsStore, SubscriptionRecord } from 'spine-core/store/types.js';
+import type { AccountsStore, PlanState } from 'spine-core/store/types.js';
 import { entitlementsOf, type Entitlements } from 'spine-core/billing/plans.js';
 import { subscriptionOf } from '../billing/subscription.js';
 
@@ -14,7 +14,7 @@ export interface Standing {
   /** `organizer`: pays for a plan with seats; `member`: holds a seat in another's plan; `none`: neither. */
   seat: 'organizer' | 'member' | 'none';
   /** The subscription the plan is from (the organizer's, for a member), which says when the billing year began; null on the trial and the free plan. */
-  subscription: SubscriptionRecord | null;
+  subscription: PlanState | null;
 }
 
 export async function standingOf(store: AccountsStore, userId: string, now: Date): Promise<Standing | null> {
