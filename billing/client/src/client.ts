@@ -1,6 +1,6 @@
 import type {
   AdminCounts, AdminReply, BillingDetails, Company, ChangeOutcome, ChangePreview, CheckoutInput, CheckoutPreview, ChecklistPart, Customer, Invoice, InvoicePdf, Page, PortalAction, PriceList,
-  RetryOutcome, SubscriptionRow, WithdrawalRequest,
+  RetryOutcome, SubscriptionRow, WithdrawalRequest, WithdrawalStanding,
 } from './types.js';
 
 /**
@@ -20,6 +20,8 @@ export interface BillingClient {
   rate(currency: string): Promise<number>;
   /** `GET /v1/customers/:ref`. `refresh` asks the payment provider for the subscription first (before a change of plan, or after a purchase whose message is late). */
   customer(ref: string, options?: { refresh?: boolean }): Promise<Customer>;
+  /** `GET /v1/customers/:ref/withdrawal`: whether the customer may withdraw now and whether a request is open, from billing's own records (no payment provider is asked). */
+  withdrawal(ref: string): Promise<WithdrawalStanding>;
   /** The billing details held for the customer, to fill the form again; null where none are. */
   details(ref: string): Promise<BillingDetails | null>;
   /** `PUT /v1/customers/:ref/details`: keeps the billing details (checked by the app first), with the address and language the provider's own mails use. */

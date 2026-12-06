@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BillingError, type BillingDetails, type ChangeOutcome, type ChangePreview, type CheckoutInput, type CheckoutPreview, type Customer, type Invoice, type InvoicePdf, type Page,
-  type PortalAction, type PriceList, type RetryOutcome, type Company,
+  type PortalAction, type PriceList, type RetryOutcome, type Company, type WithdrawalStanding,
 } from 'billing-client/index.js';
 import { day, eventOf, type BillingContext, type Enabled } from '../context.js';
 import { paymentProvider } from '../plugins/payments/index.js';
@@ -79,6 +79,12 @@ export async function customer(ctx: BillingContext, ref: string, options: { refr
     ref, subscription: sub ? subscriptionView(sub) : null, withdrawal, first_payment: first, has_details: held !== null, next_payment: next,
     manageable: ours && !!sub?.customer_id, payable: ours && !!sub?.subscription_id,
   };
+}
+
+/** The customer's standing to withdraw, from billing's records alone: what an app asks before it refuses a purchase on a request it thinks is open. */
+export async function withdrawal(ctx: BillingContext, ref: string): Promise<WithdrawalStanding> {
+  on(ctx);
+  return withdrawalOf(ctx, ref);
 }
 
 export async function details(ctx: BillingContext, ref: string): Promise<BillingDetails | null> {

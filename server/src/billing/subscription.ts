@@ -1,4 +1,5 @@
 import type { Subscription } from 'billing-client/index.js';
+import { billing } from './client.js';
 import type { AccountsStore, PlanState, PlanStateInput } from 'spine-core/store/types.js';
 
 /**
@@ -24,10 +25,17 @@ export const foundingHeld = (store: AccountsStore): Promise<number> => store.pla
 export const EARLIER_FOUNDING_MARK = 'founding:counted';
 
 /** The account's request to withdraw from its purchase that billing has not decided yet, and when it was made: noted when Spine asks (`routes/billing.ts`), cleared by `withdrawal.decided`. */
-export async function withdrawalOpen(store: AccountsStore, userId: string): Promise<{ requested_at: string } | null> {
+export async function withdrawalOpen(store: AccountsStore, userId: string, { confirm }: { confirm?: (userId: string) => Promise<boolean> } = {}): Promise<{ requested_at: string } | null> {
   const at = await store.plans.withdrawalOf(userId);
-  return at ? { requested_at: at } : null;
+  if (!at) return null;
+  // Where a purchase is refused on it, billing is asked whether the request is still open: a decision whose word never reached Spine would otherwise refuse the account for good.
+  // It is asked only when the mark is there, which is rare, so a purchase does not wait on billing otherwise.
+  if (confirm && !(await confirm(userId))) { await store.plans.setWithdrawal(userId, null); return null; }
+  return { requested_at: at };
 }
+
+/** Whether billing still has the account's withdrawal open (what `withdrawalOpen` confirms its mark with before a purchase is refused on it). */
+export const stillRequested = async (userId: string): Promise<boolean> => (await billing().withdrawal(userId)).requested;
 
 /** Notes the account's request to withdraw (when billing took it), or that billing decided it (null). */
 export const noteWithdrawal = (store: AccountsStore, userId: string, requestedAt: string | null): Promise<void> => store.plans.setWithdrawal(userId, requestedAt);

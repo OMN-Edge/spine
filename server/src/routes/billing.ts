@@ -7,7 +7,7 @@ import { FOUNDING_LIMIT, isUpgrade, subscriptionEntitles, type PaidPlan } from '
 import { billingDetailsSchema } from 'spine-core/billing/billing-details.js';
 import { billing } from '../billing/client.js';
 import { billingOn } from '../billing/settings.js';
-import { foundingHeld, noteWithdrawal, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
+import { foundingHeld, noteWithdrawal, stillRequested, subscriptionOf, withdrawalOpen } from '../billing/subscription.js';
 import { offerOf, onSale, priceFor, pricesOf } from '../plans/products.js';
 import { standingOf } from '../plans/seat.js';
 import { withdrawalReceivedMail } from '../plans/withdrawal-mail.js';
@@ -177,7 +177,7 @@ export async function billingRoutes(app: FastifyInstance) {
     if (sub?.status === 'past_due') return { ok: false, status: 409, body: { error: 'the last payment did not go through and may still be tried again', code: 'payment_owed' } } as const;
     if (subscriptionEntitles(sub, now)) return { ok: false, status: 409, body: { error: 'this account already has a plan; change it from the billing page', code: 'already_subscribed' } } as const;
     // The withdrawal is paid back first: until then the account's purchase is the one it is for, which the refund is worked out from.
-    if (await withdrawalOpen(store, userId)) return { ok: false, status: 409, body: { error: 'the last purchase is being paid back', code: 'withdrawal_open' } } as const;
+    if (await withdrawalOpen(store, userId, { confirm: stillRequested })) return { ok: false, status: 409, body: { error: 'the last purchase is being paid back', code: 'withdrawal_open' } } as const;
     // The founding price goes to the first places on the yearly plan; it is locked for as long as the subscription runs.
     const founding = plan === 'premium' && interval === 'year' && (await foundingHeld(store)) < FOUNDING_LIMIT;
     const price = priceFor(offer, plan, interval, founding);
@@ -234,7 +234,7 @@ export async function billingRoutes(app: FastifyInstance) {
     }
     // Moving up counts what is left of the period as paid, and a withdrawal pays back what was: neither is changed while money is owed, either way (SECURITY.md S-134).
     if (sub.status !== 'active' && sub.status !== 'trialing') return { ok: false, error: 409, body: { error: 'the last payment did not go through: pay it first, then change the plan', code: 'payment_owed' } } as const;
-    if (await withdrawalOpen(store, userId)) return { ok: false, error: 409, body: { error: 'this purchase is being withdrawn from', code: 'withdrawal_open' } } as const;
+    if (await withdrawalOpen(store, userId, { confirm: stillRequested })) return { ok: false, error: 409, body: { error: 'this purchase is being withdrawn from', code: 'withdrawal_open' } } as const;
     const from = sub.plan as PaidPlan;
     if (!isUpgrade(from, sub.interval, plan, interval)) return { ok: false, error: 409, body: { error: 'only a change to a higher plan, or to yearly, is made here', code: 'not_an_upgrade' } } as const;
     const price = priceFor(offerOf(await billing().prices({ amounts: false })), plan, interval);

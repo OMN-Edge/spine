@@ -95,6 +95,21 @@ describe('Spine’s copy of each account’s plan', () => {
     await onBillingEvent({ id: `ev-${++n}`, type: 'withdrawal.decided', at: new Date().toISOString(), data: { customer: user.id, refunded_minor: 100, currency: 'EUR' } });
     expect(await withdrawalOpen(store(), user.id)).toBeNull();
   });
+
+  it('clears a mark billing no longer holds open when a purchase would be refused on it, and keeps one it does', async () => {
+    const user = await account('withdrawal-lost');
+    await onBillingEvent(changed(user.id, sub(), new Date().toISOString()));
+    await store().plans.setWithdrawal(user.id, '2026-12-03T08:00:00.000Z');
+    const asked: string[] = [];
+    // Billing still has it: the mark stays and the purchase is refused.
+    expect(await withdrawalOpen(store(), user.id, { confirm: async id => { asked.push(id); return true; } })).toEqual({ requested_at: '2026-12-03T08:00:00.000Z' });
+    // Its decision never reached Spine: the mark goes, and the account may buy again.
+    expect(await withdrawalOpen(store(), user.id, { confirm: async id => { asked.push(id); return false; } })).toBeNull();
+    expect(await store().plans.withdrawalOf(user.id)).toBeNull();
+    // With no mark, billing is not asked at all.
+    expect(await withdrawalOpen(store(), user.id, { confirm: async id => { asked.push(id); return false; } })).toBeNull();
+    expect(asked).toEqual([user.id, user.id]);
+  });
 });
 
 describe('filling the copy from billing at start-up', () => {

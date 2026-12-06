@@ -15,6 +15,7 @@ export function localClient(context: () => BillingContext): BillingClient {
     seller: () => app.seller(c()),
     rate: currency => app.rate(currency),
     customer: (ref, options) => app.customer(c(), ref, options),
+    withdrawal: ref => app.withdrawal(c(), ref),
     details: ref => app.details(c(), ref),
     saveDetails: (ref, input) => app.saveDetails(c(), ref, input),
     checkoutPreview: (ref, input) => app.checkoutPreview(c(), ref, input),
