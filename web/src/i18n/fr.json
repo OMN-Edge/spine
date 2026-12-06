@@ -3212,6 +3212,7 @@
  "Total": "Total",
  "Credit note for {number}": "Avoir pour {number}",
  "Open the PDF of {number}": "Ouvrir le PDF de {number}",
+ "Download ANAF’s signed copy of {number}": "Télécharger la copie signée par l’ANAF de {number}",
  "{n} invoice is being made or sent.|{n} invoices are being made or sent.": "{n} facture est en cours d’émission ou d’envoi.|{n} factures sont en cours d’émission ou d’envoi.",
  "Ended for {n} person.|Ended for {n} people.": "Terminé pour {n} personne.|Terminé pour {n} personnes.",
  "End {code} for everyone using it?": "Mettre fin à {code} pour tous ceux qui l’utilisent ?",

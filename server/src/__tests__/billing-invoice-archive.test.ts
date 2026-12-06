@@ -31,6 +31,8 @@ describe('the archive of invoices', () => {
       await billing().efacturaUpdateDocument(id, { ...(input ? { input: JSON.stringify({ ...input, id: `SPN-${String(d.number).padStart(5, '0')}` }) } : {}), anaf_state: state, anaf_message: state === 'nok' ? 'cumpărător lipsă' : null }, at);
     };
     await own('cs_1', 'invoice', '2026-11-20', doc({}), 'ok');
+    // ANAF's signed answer to it, as ANAF sends it: a ZIP (here only its first bytes and a name).
+    await billing().efacturaUpdateDocument('cs_1', { signed: Buffer.from('PK\u0003\u0004 signed by ANAF').toString('base64') }, at);
     await own('cs_2', 'invoice', '2026-12-02', doc({ buyer: { ...doc({}).buyer, name: 'Anna Test' } }), 'nok');
     await own('storno:cs_1', 'credit', '2026-12-03', doc({ kind: 'credit', reverses: 'SPN-00001' }), null, 'cs_1');
     await own('cs_3', 'invoice', '2026-12-04', null, null); // numbered, and waiting for a seller
@@ -63,6 +65,17 @@ describe('the archive of invoices', () => {
     expect((await rows({ month: '2026-12' })).map(r => r.number)).toEqual(['SPN-00004', 'SPN-00003', 'SPN-00002']);
     expect(await rows({ anaf: 'nok' })).toEqual([expect.objectContaining({ number: 'SPN-00002', message: 'cumpărător lipsă' })]);
     expect((await find({ month: '2026-12', limit: 1 })).json()).toMatchObject({ total: 3, months: ['2026-12', '2026-11'] });
+  });
+
+  it('downloads ANAF’s signed copy of one ANAF accepted, as ANAF gave it, and is for the billing job alone', async () => {
+    const all = await rows();
+    expect(all.filter(r => r.signed).map(r => r.number)).toEqual(['SPN-00001']);
+    const res = await get('/cs_1/anaf.zip');
+    expect([res.statusCode, res.headers['content-type'], res.headers['content-disposition'], res.rawPayload.toString()]).toEqual([200, 'application/zip', 'attachment; filename="SPN-00001-ANAF.zip"', 'PK\u0003\u0004 signed by ANAF']);
+    // Refused, not sent, a service's, unknown: nothing signed to give.
+    for (const id of ['cs_2', 'storno:cs_1', 'cs_b1', 'cs_none']) expect((await get(`/${encodeURIComponent(id)}/anaf.zip`)).statusCode, id).toBe(404);
+    const other = await createTestUser('other-signed@spine.test');
+    expect([(await get('/cs_1/anaf.zip', '')).statusCode, (await get('/cs_1/anaf.zip', await loginAs(app, other.email, other.password))).statusCode]).toEqual([401, 403]);
   });
 
   it('opens the PDF of one that was kept, and is for the billing job alone', async () => {

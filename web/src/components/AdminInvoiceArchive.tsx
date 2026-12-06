@@ -76,8 +76,13 @@ export function ArchiveList({ view, filter, onFilter, onPage }: { view: View; fi
 
   const filtered = !!(filter.search || filter.month || filter.anaf);
   const total = (r: ArchivedInvoice) => (r.total_minor === null || !r.currency ? '–' : format.cents(r.total_minor, r.currency));
-  const pdf = (r: ArchivedInvoice) => r.pdf && (
-    <a href={`/api/admin/invoices/archive/${encodeURIComponent(r.id)}/pdf`} target="_blank" rel="noopener" aria-label={t('Open the PDF of {number}', { number: r.number })} className="-my-2 -mr-3 shrink-0 px-3 py-2 font-medium text-brand-700 hover:underline">PDF</a>
+  const link = '-mr-3 block px-3 py-1 font-medium text-brand-700 hover:underline';
+  // The PDF as the buyer has it, and under it ANAF's signed copy where ANAF has accepted one of Spine's own.
+  const pdf = (r: ArchivedInvoice) => (r.pdf || r.signed) && (
+    <div className="-my-1 shrink-0 text-right">
+      {r.pdf && <a href={`/api/admin/invoices/archive/${encodeURIComponent(r.id)}/pdf`} target="_blank" rel="noopener" aria-label={t('Open the PDF of {number}', { number: r.number })} className={link}>PDF</a>}
+      {r.signed && <a href={`/api/admin/invoices/archive/${encodeURIComponent(r.id)}/anaf.zip`} download aria-label={t('Download ANAF’s signed copy of {number}', { number: r.number })} title={t('Download ANAF’s signed copy of {number}', { number: r.number })} className={link}>ZIP</a>}
+    </div>
   );
   const other = (n: string) => <button key={n} type="button" onClick={() => { setTyped(n); onFilter({ search: n, month: '', anaf: '' }); }} className="text-brand-700 hover:underline">{n}</button>;
   /** The document it belongs with: the invoice a credit note is for, or the credit notes for an invoice. */

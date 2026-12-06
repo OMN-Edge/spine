@@ -3212,6 +3212,7 @@
  "Total": "Total",
  "Credit note for {number}": "Factură storno pentru {number}",
  "Open the PDF of {number}": "Deschide PDF-ul {number}",
+ "Download ANAF’s signed copy of {number}": "Descarcă copia semnată de ANAF a {number}",
  "{n} invoice is being made or sent.|{n} invoices are being made or sent.": "{n} factură este în curs de emitere sau trimitere.|{n} facturi sunt în curs de emitere sau trimitere.|{n} de facturi sunt în curs de emitere sau trimitere.",
  "Ended for {n} person.|Ended for {n} people.": "S-a încheiat pentru {n} persoană.|S-a încheiat pentru {n} persoane.|S-a încheiat pentru {n} de persoane.",
  "End {code} for everyone using it?": "Închei {code} pentru toți cei care îl folosesc?",

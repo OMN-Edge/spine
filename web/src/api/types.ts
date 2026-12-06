@@ -671,6 +671,8 @@ export interface FairUseSection { title: string; rows: Array<{ path: string; lab
 export interface ArchivedInvoice {
   id: string; number: string; kind: 'invoice' | 'credit'; date: string; buyer: string | null; reverses: string | null; reversed_by: string[];
   anaf: 'ok' | 'sent' | 'nok' | 'abroad' | 'waiting' | null; message: string | null; what: string | null; total_minor: number | null; currency: string | null; pdf: boolean;
+  /** ANAF's signed ZIP is kept and can be downloaded. */
+  signed: boolean;
 }
 /** The admin checklist: each setup step done or not, and the issues present now (`count` is a number, a percentage or days, as the issue says). */
 export interface AdminChecklist {

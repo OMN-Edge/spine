@@ -17,7 +17,7 @@ import { changeFairUse, fairUseSections } from '../plans/fair-use-admin.js';
 import { syncFairUse } from '../plans/fair-use.js';
 import { pageInfo, pagingOf } from './paging.js';
 import { anafFromSettings, retryInvoice, settleInvoice } from '../billing/invoicing/queue.js';
-import { ANAF_STATES, archivedPdf, invoiceArchive } from '../billing/invoicing/archive.js';
+import { ANAF_STATES, archivedPdf, archivedSigned, invoiceArchive } from '../billing/invoicing/archive.js';
 import { loadBillingConfig } from '../billing/config.js';
 import { billingProvider } from '../billing/provider.js';
 import { withdrawalAcceptedMail } from '../billing/withdrawal-mail.js';
@@ -124,6 +124,12 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const made = await archivedPdf(req.params.id);
     if (!made) return reply.status(404).send({ error: 'no copy of this invoice was kept' });
     return reply.header('Cache-Control', 'private, no-store').header('Content-Type', 'application/pdf').header('Content-Disposition', `inline; filename="${made.number.replace(/[^A-Za-z0-9_.-]/g, '_')}.pdf"`).send(made.pdf);
+  });
+  // ANAF's signed answer (the e-Factura original with ANAF's signature), which ANAF keeps for 60 days and Spine for as long as the invoice.
+  app.get<{ Params: { id: string } }>('/api/admin/invoices/archive/:id/anaf.zip', { preHandler: [requireAuth, door('billing')], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const kept = await archivedSigned(req.params.id);
+    if (!kept) return reply.status(404).send({ error: 'ANAF has not given a signed copy of this document' });
+    return reply.header('Cache-Control', 'private, no-store').header('Content-Type', 'application/zip').header('Content-Disposition', `attachment; filename="${kept.number.replace(/[^A-Za-z0-9_.-]/g, '_')}-ANAF.zip"`).send(kept.zip);
   });
 
   // Spine's own link to ANAF's e-Factura (`SPINE_INVOICING_PROVIDER=spine` with `SPINE_EFACTURA=on`, docs/efactura.md): whether the operator has authorised it, and until when.

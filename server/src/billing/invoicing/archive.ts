@@ -27,6 +27,8 @@ export interface ArchiveRow {
   currency: string | null;
   /** There is a document to open. */
   pdf: boolean;
+  /** ANAF's signed answer is kept (its ZIP: the XML and ANAF's signature on it), for Spine's own documents ANAF has accepted. */
+  signed: boolean;
 }
 export const ANAF_STATES = ['ok', 'sent', 'nok', 'abroad', 'waiting'] as const;
 export interface ArchiveFilter { search?: string; /** YYYY-MM */ month?: string; anaf?: string }
@@ -55,9 +57,11 @@ async function entries(): Promise<Entry[]> {
   ].sort((a, b) => b.date.localeCompare(a.date) || b.order - a.order || b.id.localeCompare(a.id));
 }
 
-const documentOf = async (id: string, own: boolean): Promise<string | null> => {
+const documentOf = async (id: string, own: boolean): Promise<{ input: string | null; signed: boolean }> => {
   const { billing } = getAccountsStore();
-  return own ? (await billing.efacturaDocument(id))?.input ?? null : billing.invoiceDocument(id);
+  if (!own) return { input: await billing.invoiceDocument(id), signed: false };
+  const d = await billing.efacturaDocument(id);
+  return { input: d?.input ?? null, signed: !!d?.signed };
 };
 
 export async function invoiceArchive(filter: ArchiveFilter, limit: number, offset: number): Promise<{ total: number; months: string[]; rows: ArchiveRow[] }> {
@@ -67,11 +71,11 @@ export async function invoiceArchive(filter: ArchiveFilter, limit: number, offse
     (!filter.month || e.date.startsWith(`${filter.month}-`)) && (!filter.anaf || e.anaf === filter.anaf)
     && (!search || fold(e.number).includes(search) || fold(e.buyer ?? '').includes(search) || fold(e.reverses ?? '').includes(search)));
   const rows = await Promise.all(found.slice(offset, offset + limit).map(async (e): Promise<ArchiveRow> => {
-    const kept = await documentOf(e.id, e.own);
+    const { input: kept, signed } = await documentOf(e.id, e.own);
     const said = kept ? summaryOf(kept) : null;
     return {
       id: e.id, number: e.number, kind: e.kind, date: e.date, buyer: e.buyer, reverses: e.reverses, reversed_by: all.filter(c => c.kind === 'credit' && c.reverses === e.number).map(c => c.number),
-      anaf: e.anaf, message: e.message, what: said?.what ?? null, total_minor: said?.totalMinor ?? null, currency: said?.currency ?? null, pdf: kept !== null,
+      anaf: e.anaf, message: e.message, what: said?.what ?? null, total_minor: said?.totalMinor ?? null, currency: said?.currency ?? null, pdf: kept !== null, signed,
     };
   }));
   return { total: found.length, months: [...new Set(all.map(e => e.date.slice(0, 7)))], rows };
@@ -80,8 +84,15 @@ export async function invoiceArchive(filter: ArchiveFilter, limit: number, offse
 /** The document as the buyer has it, drawn from what was kept of it, and its number for the file's name; null where none was kept. */
 export async function archivedPdf(id: string): Promise<{ pdf: Buffer; number: string } | null> {
   const own = await getAccountsStore().billing.efacturaDocument(id);
-  const kept = own ? own.input : await documentOf(id, false);
+  const kept = own ? own.input : (await documentOf(id, false)).input;
   if (!kept) return null;
   const doc = JSON.parse(kept) as UblDocument;
   return { pdf: await renderInvoicePdf(doc, { brand: invoiceBrand(), ...(own ? { efacturaIndex: own.anaf_index } : {}) }), number: doc.id };
+}
+
+/** ANAF's signed answer for one of Spine's own documents, as ANAF gave it (a ZIP of the XML and ANAF's signature), and its number for the file's name; null where none is kept. */
+export async function archivedSigned(id: string): Promise<{ zip: Buffer; number: string } | null> {
+  const own = await getAccountsStore().billing.efacturaDocument(id);
+  if (!own?.signed) return null;
+  return { zip: Buffer.from(own.signed, 'base64'), number: printed(own) };
 }
