@@ -52,7 +52,7 @@ function fakeProvider(options: { failOn?: string; catalog?: boolean } = {}) {
     async readPrice(id: string) {
       const found = [...prices.values()].find(p => p.id === id);
       if (!found || !found.active) throw new Error('not there');
-      return { amount: found.input.amountMinor / 100, currency: found.input.currency.toUpperCase(), interval: found.input.period === 'once' ? null : found.input.period, productId: `prod_${found.input.productId}` };
+      return { amount: found.input.amountMinor / 100, amountMinor: found.input.amountMinor, currency: found.input.currency.toUpperCase(), interval: found.input.period === 'once' ? null : found.input.period, productId: `prod_${found.input.productId}` };
     },
   } as unknown as BillingProvider;
   return { provider, prices, products, calls };

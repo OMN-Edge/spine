@@ -1,11 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { AnafError } from './error.js';
+import { AnafError, reasonOf } from './error.js';
 import type { InvoiceDraft, Issuer, IssuedInvoice, RefundPart } from './invoice.js';
 import type { DocumentStore, StoredDocument } from './store.js';
 import { AnafLink, pdfOf, type UploadResult } from './anaf.js';
 import { renderInvoicePdf, type DocumentBrand } from './document.js';
 import type { VatTreatment } from './vat.js';
 import { buildUbl, routeOf, UblError, type UblBuyer, type UblDocument, type UblLine, type UblSeller, type ZeroVat } from './ubl.js';
+import { netOfGross, romanianDate, vatOfNet } from './format.js';
 
 /**
  * The operator's own invoicing, with no service between it and ANAF: Spine numbers the invoice in the operator's series, writes it as the e-Factura XML, keeps it, and
@@ -45,13 +46,11 @@ export interface EfacturaIssuer extends Issuer {
 }
 
 const printed = (d: Pick<StoredDocument, 'series' | 'number'>): string => `${d.series}-${String(d.number).padStart(5, '0')}`;
-/** The date in Romania, which an invoice is dated by. */
-const romanianDate = (d: Date): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 /** The same of a time as text; null for one that is no time. */
 const romanianDay = (iso: string): string | null => { const at = Date.parse(iso); return Number.isFinite(at) ? romanianDate(new Date(at)) : null; };
 
 /** What a line comes to with its VAT, as the document states it (the VAT of the line's net, rounded). */
-const grossOf = (l: UblLine): number => l.netMinor + Math.round((l.netMinor * l.vatPercent) / 100);
+const grossOf = (l: UblLine): number => l.netMinor + vatOfNet(l.netMinor, l.vatPercent);
 
 /**
  * The lines of a credit note for part of an invoice (a withdrawal paid back less the days used, art. 330 alin. (2)): each line's share of what was paid back, in proportion to what
@@ -66,7 +65,7 @@ export function partLines(lines: UblLine[], grossMinor: number): UblLine[] {
     const share = i === lines.length - 1 ? left : Math.round((grossMinor * grossOf(l)) / total);
     left -= share;
     const { discount: _discount, ...rest } = l;
-    return { ...rest, netMinor: l.vatPercent > 0 ? Math.round((share * 100) / (100 + l.vatPercent)) : share };
+    return { ...rest, netMinor: netOfGross(share, l.vatPercent) };
   });
 }
 
@@ -81,7 +80,7 @@ export function netLines(lines: InvoiceDraft['lines']): UblDocument['lines'] {
   const nets = new Array<number>(lines.length).fill(0);
   for (const [percent, indexes] of byRate) {
     const gross = indexes.reduce((sum, i) => sum + lines[i]!.amountMinor, 0);
-    const net = percent > 0 ? Math.round((gross * 100) / (100 + percent)) : gross;
+    const net = netOfGross(gross, percent);
     let left = net;
     indexes.forEach((i, n) => {
       const share = n === indexes.length - 1 ? left : Math.round((net * lines[i]!.amountMinor) / (gross || 1));
@@ -89,10 +88,9 @@ export function netLines(lines: InvoiceDraft['lines']): UblDocument['lines'] {
       left -= share;
     });
   }
-  const netOf = (gross: number, percent: number): number => (percent > 0 ? Math.round((gross * 100) / (100 + percent)) : gross);
   lines.forEach((l, i) => {
     const line: UblLine = { name: l.name, quantity: l.quantity, netMinor: nets[i]!, vatPercent: l.vatPercent };
-    const off = l.discount && l.discount.amountMinor > 0 ? netOf(l.amountMinor + l.discount.amountMinor, l.vatPercent) - nets[i]! : 0;
+    const off = l.discount && l.discount.amountMinor > 0 ? netOfGross(l.amountMinor + l.discount.amountMinor, l.vatPercent) - nets[i]! : 0;
     if (l.discount && off > 0) line.discount = { netMinor: off, ...(l.discount.code ? { code: l.discount.code } : {}), ...(l.discount.percent ? { percent: l.discount.percent } : {}) };
     const from = l.period ? romanianDay(l.period.from) : null;
     const to = l.period ? romanianDay(l.period.to) : null;
@@ -158,7 +156,7 @@ export function efacturaIssuer(settings: EfacturaSettings, store: Store, link: A
       let rate: number | undefined;
       if (taxed && draft.currency.toUpperCase() !== 'RON') {
         if (!settings.exchangeRate) throw new AnafError('an invoice with VAT in another currency needs the National Bank\'s rate', false);
-        try { rate = await settings.exchangeRate(draft.currency, doc.issue_date); } catch (err) { throw new AnafError(`the exchange rate could not be read: ${err instanceof Error ? err.message : String(err)}`, true); }
+        try { rate = await settings.exchangeRate(draft.currency, doc.issue_date); } catch (err) { throw new AnafError(`the exchange rate could not be read: ${reasonOf(err)}`, true); }
       }
       // No seller yet: the invoice is numbered and waits, and is made once an administrator has saved one.
       const seller = await settings.seller();

@@ -1,4 +1,3 @@
-import { createHmac } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { documentOfDraft, renderInvoicePdf, vatTreatment, type UblDocument } from 'spine-anaf/index.js';
 import { bnrRate } from 'spine-billing/invoicing/bnr.js';
@@ -8,6 +7,7 @@ import { invoiceBrand } from './brand.js';
 import { sellerOf } from './seller.js';
 import { vatOf } from './vat.js';
 import type { InvoicingConfig } from './config.js';
+import { reasonOf } from '../../failure.js';
 
 /**
  * Spine's own PDF of an invoice a service issued (Billyou): the service numbers the invoice and sends it to e-Factura, and the document the buyer reads is Spine's, made by the
@@ -33,7 +33,7 @@ export function keepDocument(config: Active, now: () => Date = () => new Date())
       const date = dateOf(draft.paidAt, now().getTime());
       // VAT in another currency is also stated in lei (BR-RO-030); none charged, nothing to state.
       const taxed = draft.lines.some(l => l.vatPercent > 0);
-      const rate = taxed && draft.currency.toUpperCase() !== 'RON' ? await bnrRate(draft.currency, fetch, Date.now(), date).catch(err => { logger.warn('the rate for an invoice could not be read', { reason: err instanceof Error ? err.message : String(err) }); return undefined; }) : undefined;
+      const rate = taxed && draft.currency.toUpperCase() !== 'RON' ? await bnrRate(draft.currency, fetch, Date.now(), date).catch(err => { logger.warn('the rate for an invoice could not be read', { reason: reasonOf(err) }); return undefined; }) : undefined;
       // The mention for a line with no VAT is the buyer's own (exempt in Romania, not taxable outside the EU), as for Spine's own link.
       const { zeroVat } = vatTreatment(draft.buyer.country, date, { ...(await vatOf(store)), oss: false }, { exemptNote: config.exemptNote, exemptNoteEn: config.exemptNoteEn });
       // No reference to the payment is printed: it is the payment provider's own id (a checkout session), of no use to the buyer; the journal reads it from the queue.
@@ -58,5 +58,3 @@ export async function ownPdf(ref: string): Promise<Buffer | null> {
   return renderInvoicePdf(JSON.parse(kept) as UblDocument, { brand: invoiceBrand() });
 }
 
-/** The key that signs the links to such a PDF: made from the server's session secret, so there is no new secret to keep. */
-export const pdfKeyOf = (sessionSecret: string): Buffer => createHmac('sha256', sessionSecret).update('spine-invoice-pdf-links').digest();

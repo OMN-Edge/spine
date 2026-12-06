@@ -10,13 +10,13 @@ import { accessMail, mailAfter } from '../identity/index.js';
 import { named } from '../mail/i18n.js';
 import { removeShare } from '../shared-files.js';
 import { endOtherSessions } from '../identity/index.js';
-import { type SessionData } from '../identity/index.js';
 import { OBJECT_ID, readObject, removeObject, writeObject } from '../vault-files.js';
 import { sealed } from '../vault-keys.js';
 import { tellDates } from './reminders.js';
 import { PASS_MS, relaySettings } from './relay.js';
 import { issueToken } from '../relay/token.js';
-import { deleteObject, getObject, keepsPerson, listObjects, putObject, type ObjectReq, type ObjectScope } from './vault.js';
+import { deleteObject, getObject, keepsPerson, listObjects, putObject, type ObjectScope } from './vault.js';
+import { logFailure } from '../failure.js';
 
 /**
  * Letting another account into one profile (FR-PRF-02, SECURITY.md **M-49**). The owner's device seals the profile key under a key a one-time
@@ -51,7 +51,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   // Ciphertext arrives as the request body, as it is, as for the vault's own routes.
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: vaultLimits().objectBytes }, (_req, body, done) => done(null, body));
   const repo = () => getAccountsStore().delegations;
-  const sessionOf = (req: FastifyRequest) => req.session as unknown as SessionData;
+  const sessionOf = (req: FastifyRequest) => req.session;
 
   // --- The owner ----------------------------------------------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   const tellDelegate = async (req: FastifyRequest, grant: DelegationRecord, event: 'letIn' | 'paused' | 'resumed' | 'ended') => {
     const store = getAccountsStore();
     const [delegate, owner] = await Promise.all([store.users.findById(grant.delegate_user_id), store.users.findById(grant.owner_user_id)]);
-    if (delegate) mailAfter(req, delegate.id, accessMail(delegate, event, { email: named(owner) }), `access ${event}`);
+    if (delegate) mailAfter(delegate.id, accessMail(delegate, event, { email: named(owner) }), `access ${event}`);
   };
 
   // Ends a grant. It changes who can open a profile, so the password is asked again, as for the other settings that do. The answer names the
@@ -150,7 +150,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     if (grant.delegate_pin) {
       await endLinksOf(req.userId, grant.profile_id, grant.owner_user_id);
       const [owner, me] = await Promise.all([getAccountsStore().users.findById(grant.owner_user_id), getAccountsStore().users.findById(req.userId)]);
-      if (owner) mailAfter(req, owner.id, accessMail(owner, 'left', { email: named(me) }), 'access left');
+      if (owner) mailAfter(owner.id, accessMail(owner, 'left', { email: named(me) }), 'access left');
     }
     return reply.send({ ok: true });
   });
@@ -197,7 +197,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
     if (!claimed) return reply.status(404).send({ error: 'this code is not valid, or it has been used or has expired', code: 'invalid_code' });
     const owner = await getAccountsStore().users.findById(claimed.grant.owner_user_id);
     const delegate = await getAccountsStore().users.findById(req.userId);
-    if (owner) mailAfter(req, owner.id, accessMail(owner, 'accepted', { email: named(delegate) }), 'delegation accepted');
+    if (owner) mailAfter(owner.id, accessMail(owner, 'accepted', { email: named(delegate) }), 'delegation accepted');
     return reply.header('Cache-Control', 'no-store').send({ grant: { id: claimed.grant.id, profile_id: claimed.grant.profile_id, role: claimed.grant.role, owner_email: owner?.email ?? '' }, wrapped: claimed.wrapped });
   });
 
@@ -245,17 +245,17 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
   app.get<{ Params: { grant: string; id: string } }>('/api/delegated/:grant/objects/:id', { preHandler: gate }, async (req, reply) => {
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
-    return getObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+    return getObject(req, reply, s.ownerId, s.scope);
   });
   app.put<{ Params: { grant: string; id: string }; Body: Buffer }>('/api/delegated/:grant/objects/:id', { preHandler: gate }, async (req, reply) => {
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
-    return putObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+    return putObject(req, reply, s.ownerId, s.scope);
   });
   app.delete<{ Params: { grant: string; id: string }; Querystring: { base?: string } }>('/api/delegated/:grant/objects/:id', { preHandler: gate }, async (req, reply) => {
     const s = await scopeOf(req);
     if (!s) return reply.status(404).send({ error: 'not found' });
-    return deleteObject(req as unknown as ObjectReq, reply, s.ownerId, s.scope);
+    return deleteObject(req, reply, s.ownerId, s.scope);
   });
 
   // The pass to the relay for reading in this profile: in the name of the account that holds the profile, so what is read here is charged to the owner's plan and
@@ -306,18 +306,41 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       if (grant.delegate_pin === null) return reply.status(409).send({ error: 'the owner has not confirmed this person yet', code: 'not_confirmed' });
       // Who else looked after the person, read before the grant becomes the taker's own and is no longer listed.
       const others = (await repo().madeTo(req.userId)).find(g => g.id === grant.id)?.others ?? [];
-      const done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
-        async move => {
-          // The sealed files go across first; a failure here changes nothing at all.
-          for (const id of move.objectIds) {
-            const file = await readObject(move.fromUserId, id);
-            if (!file) throw new Error('a sealed object is missing');
-            await writeObject(req.userId, id, file);
-          }
-          await writeObject(req.userId, move.profileId, bytes);
-        });
+      if (!(await store.vault.getKeys(req.userId))) return reply.status(409).send({ error: 'this account has no vault yet', code: 'no_vault' });
+      const conflict = () => reply.status(409).send({ error: 'the records changed; try again', code: 'conflict' });
+      // The sealed files are copied across before the step, so the database's rows are not held locked while up to 100,000 of them are; the step
+      // then checks again under its locks, and whatever it refuses is taken back. Only the owner's live objects of this profile are copied, and only
+      // to ids the taker's vault has never held, whose files a copy cannot write over (S-112).
+      const from = grant.owner_user_id;
+      const ids = objectList.map(o => o.id as string);
+      const theirs = new Map((await store.vault.list(from, 0)).map(o => [o.id, o]));
+      const mine = new Set((await store.vault.list(req.userId, 0)).map(o => o.id));
+      if (new Set(ids).size !== ids.length || ids.some(id => { const o = theirs.get(id); return !o || o.deleted || o.kind === 'profile' || o.profile_id !== grant.profile_id; }) || [...ids, grant.profile_id].some(id => mine.has(id))) return conflict();
+      const copied: string[] = [];
+      const takeBack = async () => { for (const id of copied) await removeObject(req.userId, id).catch(logFailure('taking back a sealed object copied for a promotion that did not happen', { account: req.userId })); };
+      let done: Awaited<ReturnType<ReturnType<typeof repo>['promote']>>;
+      try {
+        for (const id of ids) {
+          const file = await readObject(from, id);
+          if (!file) throw new Error('a sealed object is missing');
+          copied.push(id);
+          await writeObject(req.userId, id, file);
+        }
+        copied.push(grant.profile_id);
+        await writeObject(req.userId, grant.profile_id, bytes);
+        done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
+          // Under the step's locks: what moves is what was copied, from the owner it was copied from, or nothing changes.
+          async move => {
+            const moving = [...move.objectIds].sort();
+            if (move.fromUserId !== from || move.profileId !== grant.profile_id || moving.length !== ids.length || [...ids].sort().some((id, i) => id !== moving[i])) throw new Error('the records changed during the promotion');
+          });
+      } catch (err) {
+        await takeBack();
+        throw err;
+      }
+      if (done === 'no_vault' || !done) await takeBack();
       if (done === 'no_vault') return reply.status(409).send({ error: 'this account has no vault yet', code: 'no_vault' });
-      if (!done) return reply.status(409).send({ error: 'the records changed; try again', code: 'conflict' });
+      if (!done) return conflict();
       // The others who looked after the person lose their access here, and the links they made of these records go with it (T-101).
       for (const other of others) {
         const holder = await getAccountsStore().users.findByEmail(other.delegate_email);
@@ -326,7 +349,7 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       // Committed: the copies in the old owner's vault are gone (their rows are tombstones). A failure here leaves stray sealed bytes nothing refers to.
       for (const id of [...done.objectIds, grant.profile_id]) await removeObject(done.fromUserId, id).catch(err => req.log.error({ err }, 'a sealed object could not be removed after a promotion'));
       const former = await store.users.findById(done.fromUserId);
-      if (former) mailAfter(req, former.id, accessMail(former, 'promoted', { email: named(await store.users.findById(req.userId)) }), 'promotion');
+      if (former) mailAfter(former.id, accessMail(former, 'promoted', { email: named(await store.users.findById(req.userId)) }), 'promotion');
       return reply.send({ seq: done.seq, profile_id: grant.profile_id });
     },
   );

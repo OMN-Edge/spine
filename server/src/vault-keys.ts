@@ -1,5 +1,5 @@
-import { createHmac } from 'crypto';
 import type { VaultKeys } from 'spine-core/store/types.js';
+import { serverMac } from './config.js';
 
 /**
  * What the server checks about the vault's keys: only their shape. It cannot check more, because everything in them is sealed or
@@ -63,6 +63,6 @@ export function parseVaultKeys(raw: unknown): VaultKeys | null {
  * A salt for an address that has no vault, the same every time for that address and unguessable without the server's secret, so asking
  * for the salt of an unknown address looks like asking for a real one.
  */
-export function pretendSalt(email: string, secret: string): string {
-  return createHmac('sha256', secret).update(`spine-kdf-salt:${email}`).digest().subarray(0, 16).toString('base64url');
+export function pretendSalt(email: string): string {
+  return serverMac([`spine-kdf-salt:${email}`]).subarray(0, 16).toString('base64url');
 }

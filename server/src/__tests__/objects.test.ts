@@ -29,7 +29,9 @@ function fakeBucket(bucketName: string) {
     const one = new RegExp(`^/storage/v1/b/${bucketName}/o/(.+)$`).exec(url.pathname);
     if (one) {
       const name = decodeURIComponent(one[1]);
-      if (method === 'GET') return objectsHeld.has(name) ? new Response(new Uint8Array(objectsHeld.get(name)!)) : json({ error: 'not found' }, 404);
+      if (method === 'GET' && !objectsHeld.has(name)) return json({ error: 'not found' }, 404);
+      // The bytes with `alt=media`, the object's metadata without (its size a decimal string, as the API gives it).
+      if (method === 'GET') return url.searchParams.get('alt') === 'media' ? new Response(new Uint8Array(objectsHeld.get(name)!)) : json({ name, size: String(objectsHeld.get(name)!.length) });
       if (method === 'DELETE') return objectsHeld.delete(name) ? new Response(null, { status: 204 }) : json({ error: 'not found' }, 404);
     }
     if (url.pathname === `/storage/v1/b/${bucketName}/o` && method === 'GET') {
@@ -70,6 +72,15 @@ function describeObjectStore(name: string, make: () => { store: ObjectStore; cle
       for await (const chunk of opened.body) chunks.push(Buffer.from(chunk));
       expect(Buffer.concat(chunks).equals(body)).toBe(true);
       await expect(store.stream('../x')).rejects.toThrow(/invalid/);
+    });
+
+    it('says how large an object is without reading it, and null for what it has not', async () => {
+      expect(await store.size('shares/s9/blob-a')).toBeNull();
+      await store.put('shares/s9/blob-a', Buffer.alloc(12_345, 1));
+      expect(await store.size('shares/s9/blob-a')).toBe(12_345);
+      await store.put('shares/s9/blob-a', Buffer.alloc(7, 1));
+      expect(await store.size('shares/s9/blob-a')).toBe(7);
+      await expect(store.size('../x')).rejects.toThrow(/invalid/);
     });
 
     it('replaces an object whole', async () => {

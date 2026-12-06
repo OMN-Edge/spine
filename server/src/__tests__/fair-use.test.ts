@@ -15,7 +15,7 @@ import { watchAccount, mailWaitingAlerts, resetWatch } from '../plans/watch.js';
 import { standingOf } from '../plans/seat.js';
 import { euroCeiling } from '../plans/ceiling.js';
 import { addExtraPages } from '../plans/addons.js';
-import { windowMonths } from '../plans/window.js';
+import { utcDay, utcMonth, windowMonths } from '../plans/window.js';
 import { costKey, tokenKey } from '../plans/cost.js';
 import { usageReport, formatReport } from '../usage-report.js';
 import { dropStaleHolders } from '../staff/jobs.js';
@@ -280,6 +280,14 @@ describe('the hidden fair-use ceilings', () => {
       expect(await at(now).admit(outside.id, 'agent', { work: 'question-win-00002' })).toBeNull();
       // And it rolls: a month later the first of them has gone out of the window.
       expect(await at('2027-08-15T12:00:00Z').admit(inside.id, 'agent', { work: 'question-win-00003' })).toBeNull();
+    });
+
+    it('are counted by the UTC month and day, whatever the clock of the machine says', () => {
+      // 23:30 on 31 January in Bucharest is still 31 January in UTC; 00:30 on 1 February in Bucharest is not yet February in UTC.
+      expect(utcMonth(new Date('2027-01-31T23:30:00+02:00'))).toBe('2027-01');
+      expect(utcMonth(new Date('2027-02-01T00:30:00+02:00'))).toBe('2027-01');
+      expect(utcDay(new Date('2027-02-01T00:30:00+02:00'))).toBe('2027-01-31');
+      expect(utcDay(new Date('2027-02-01T02:00:00+02:00'))).toBe('2027-02-01');
     });
 
     it('are the billing year for an annual one, from the month the year began, and a new year starts again at its renewal', async () => {

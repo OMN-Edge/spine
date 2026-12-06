@@ -1,6 +1,7 @@
 import { store as billingStore } from './host.js';
 import type { CatalogLink, CatalogPrice, CatalogProduct } from './store.js';
 import type { BillingProvider, ProviderCatalog } from './provider.js';
+import { reasonOf } from './reason.js';
 
 /**
  * The operator's product catalog: what is sold, each price as a version, and where each version is at the payment provider. **The application declares its products**
@@ -154,7 +155,7 @@ export async function publish(templates: ProductTemplate[], provider: BillingPro
       }
       reports.push({ product: view.id, state: sent ? 'published' : 'in_step', message: null });
     } catch (err) {
-      reports.push({ product: view.id, state: 'failed', message: err instanceof Error ? err.message : String(err) });
+      reports.push({ product: view.id, state: 'failed', message: reasonOf(err) });
     }
   }
   return reports;
@@ -206,8 +207,7 @@ export async function adopt(templates: ProductTemplate[], provider: BillingProvi
     const t = templateOf(templates, f.productId);
     const reading = await provider.readPrice(f.providerPriceId);
     const currency = reading.currency.toUpperCase();
-    const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
-    const minor = Math.round(reading.amount * 10 ** digits);
+    const minor = reading.amountMinor;
     if (!t.periods.includes(f.period) || !t.currencies.includes(currency)) throw new CatalogError(`${f.productId} cannot take the price ${f.providerPriceId} (${f.period}, ${currency})`);
     const links = await s.links(provider.id);
     if (links.some(l => l.provider_price_id === f.providerPriceId)) continue;
@@ -232,11 +232,10 @@ export async function drift(templates: ProductTemplate[], provider: BillingProvi
       if (!price.providerPriceId) continue;
       try {
         const reading = await provider.readPrice(price.providerPriceId);
-        const digits = new Intl.NumberFormat('en', { style: 'currency', currency: reading.currency }).resolvedOptions().maximumFractionDigits ?? 2;
-        const found = Math.round(reading.amount * 10 ** digits);
+        const found = reading.amountMinor;
         if (found !== price.current.amount_minor || reading.currency.toUpperCase() !== price.currency) out.push({ product: view.id, period: price.period, currency: price.currency, expectedMinor: price.current.amount_minor, foundMinor: found, message: null });
       } catch (err) {
-        out.push({ product: view.id, period: price.period, currency: price.currency, expectedMinor: price.current.amount_minor, foundMinor: null, message: err instanceof Error ? err.message : String(err) });
+        out.push({ product: view.id, period: price.period, currency: price.currency, expectedMinor: price.current.amount_minor, foundMinor: null, message: reasonOf(err) });
       }
     }
   }

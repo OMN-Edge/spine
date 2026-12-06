@@ -53,6 +53,9 @@ describe('seats in a shared plan', () => {
     expect((await call(who, 'GET', '/api/family')).json()).toEqual({ enabled: false });
     expect((await call(who, 'POST', '/api/family/invites')).statusCode).toBe(404);
     expect((await call(who, 'POST', '/api/family/join', { id: 'a'.repeat(22), secret: 'b'.repeat(43) })).statusCode).toBe(404);
+    for (const [method, url] of [['DELETE', '/api/family/invites/x'], ['DELETE', '/api/family/members/x'], ['POST', '/api/family/preview'], ['POST', '/api/family/leave']] as const) {
+      expect((await call(who, method, url, {})).json(), url).toEqual({ error: 'this instance has no plans' });
+    }
   });
 
   describe('inviting', () => {

@@ -2,14 +2,15 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import type { AccountsStore, UserRecord } from 'spine-core/store/types.js';
 import { publicUrl } from 'spine-core/config.js';
 import { logger } from 'spine-core/logger.js';
-import { getMailer, type MailMessage } from '../mail/index.js';
+import { sendQuietly, type MailMessage } from '../mail/index.js';
 import { composeMail } from '../mail/layout.js';
 import { recipientLanguage, tm, tmn } from '../mail/i18n.js';
 import { mailMoment } from '../mail/when.js';
-import { adminEmails } from '../config.js';
+import { adminEmails, alertEmail } from '../config.js';
 import { DEFAULT_HOURS, localParts, within, type Hours } from './hours.js';
 import { jobsOf, may, type Job } from './jobs.js';
 import { supportEvents } from './events.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * The people who hold a job are told what waits (DESIGN-10 section 5, D14, D15): at the start of their own day, one mail if anything of their jobs waits;
@@ -69,11 +70,7 @@ const waitsMail = (p: Person, lines: string[], first: boolean): MailMessage => {
   });
 };
 
-const send = async (message: MailMessage, what: string) => {
-  const mailer = getMailer();
-  if (!mailer.enabled) return;
-  await mailer.send(message).catch(err => logger.warn('a notice to the people who answer could not be sent', { what, reason: err instanceof Error ? err.message : String(err) }));
-};
+const send = async (message: MailMessage, what: string) => { await sendQuietly(message, 'a notice to the people who answer', { what }); };
 
 /**
  * The hourly pass (`jobs.ts`): for each person whose day starts within this hour, the morning mail; for each who chose one an hour, the hourly one while
@@ -129,7 +126,7 @@ let listening = false;
 export function listenForRequests(admins: () => Set<string> = adminEmails): void {
   if (listening) return;
   listening = true;
-  supportEvents.on('new', ({ at }) => { void noticeNewRequest(at, new Date(), admins()).catch(err => logger.warn('the new-request notice failed', { reason: err instanceof Error ? err.message : String(err) })); });
+  supportEvents.on('new', ({ at }) => { void noticeNewRequest(at, new Date(), admins()).catch(err => logger.warn('the new-request notice failed', { reason: reasonOf(err) })); });
 }
 
 /**
@@ -140,7 +137,7 @@ export function listenForRequests(admins: () => Set<string> = adminEmails): void
 export async function alertJob(job: Job, subject: string, lines: string[], path: string, now: Date = new Date(), admins: Set<string> = adminEmails()): Promise<number> {
   const store = getAccountsStore();
   const to = new Map<string, { email: string; language?: string | null; time_zone?: string | null; display_name?: string | null; hours: Hours }>();
-  const alert = process.env.SPINE_ALERT_EMAIL?.trim().toLowerCase();
+  const alert = alertEmail();
   if (alert) {
     const user = await store.users.findByEmail(alert);
     const row = user ? await store.staff.get(user.id) : null;

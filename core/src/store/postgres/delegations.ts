@@ -26,7 +26,7 @@ export function delegationRepository(q: Query, begin: Begin): DelegationReposito
         const others = (await many<{ id: string }>(run, "SELECT id FROM delegations WHERE owner_user_id = $1 AND profile_id = $2 AND id <> $3 AND state IN ('active', 'paused')", [from, profileId, grantId])).map(r => r.id).sort();
         const given = update.grants.map(x => x.id).sort();
         if (others.length !== given.length || others.some((x, i) => x !== given[i])) return null;
-        // The sealed files are copied across inside the step: if that fails, the step is undone.
+        // The caller's check of what moves (it has copied the sealed files across before the step): if that fails, the step is undone.
         await before({ fromUserId: from, profileId, objectIds: live });
         const bump = async (user: string) => Number((await one<{ seq: number }>(run, 'UPDATE vault_keys SET seq = seq + 1 WHERE user_id = $1 RETURNING seq', [user]))!.seq);
         const copy = (seq: number, size: number | null, wrapped: string, objectId: string) => run(

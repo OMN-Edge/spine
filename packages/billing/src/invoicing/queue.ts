@@ -3,6 +3,7 @@ import type { Sale, SaleReason } from '../provider.js';
 import type { InvoiceState, QueuedInvoice } from '../store.js';
 import { euMinorOf } from './threshold.js';
 import { InvoiceError, type InvoiceDraft, type InvoiceIssuer, type IssuedInvoice } from './issuer.js';
+import { reasonOf } from '../reason.js';
 
 /**
  * The invoices the operator owes for payments the provider is not the seller of (`SPINE_INVOICING_PROVIDER`, docs/billing.md, "Invoices"). A payment event puts the provider's
@@ -120,7 +121,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
         issued = await madeBy.issue(draft);
       }
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = reasonOf(err);
       if (!(err instanceof InvoiceError)) return later(current, reason);
       if (!err.retry) return stop(current, 'failed', reason);
       // No answer, or the service's own fault, and no way to ask whether it made the invoice anyway.
@@ -134,8 +135,8 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     const by = madeBy.id;
     await store.billing.updateInvoice(ref, { state: next, attempts: 0, last_error: null, issuer_ref: issued.id, series: issued.series, number: issued.number, issuer: by, ...(eu === undefined ? {} : { eu_minor: eu }) }, now().toISOString());
     await store.metrics.bump('invoice_issued', now().toISOString().slice(0, 10));
-    if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? reversedRef(ref) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: err instanceof Error ? err.message : String(err) }));
-    if (ctx.config.mail && ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: err instanceof Error ? err.message : String(err) }));
+    if (ctx.keep) await ctx.keep({ ref, credit: isStorno(ref), draft, reverses: isStorno(ref) ? reversedRef(ref) : null, issued }).catch(err => logger.warn('an invoice document could not be kept', { ref, reason: reasonOf(err) }));
+    if (ctx.config.mail && ctx.made) await ctx.made({ ref, issuerRef: issued.id, userId: current.user_id, number: `${issued.series}-${issued.number}`, credit: isStorno(ref), reason: sale?.reason ?? null, subscriptionId: sale?.subscriptionId ?? null }).catch(err => logger.warn('nobody was told of an invoice', { ref, reason: reasonOf(err) }));
     if (next === 'done') return 'done';
     current = { ...current, state: 'issued', attempts: 0, issuer_ref: issued.id, series: issued.series, number: issued.number, issuer: by };
   }
@@ -156,7 +157,7 @@ export async function processInvoice(ref: string, ctx: InvoicingContext): Promis
     await store.billing.updateInvoice(ref, { state: 'done', last_error: sent.code === -1 ? sent.text : null }, now().toISOString());
     return 'done';
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = reasonOf(err);
     return err instanceof InvoiceError && !err.retry ? stop(current, 'failed', reason) : later(current, reason);
   }
 }
@@ -222,7 +223,7 @@ export async function reverseRefunded(refs: string[], full: boolean, refundId: s
       return;
     }
   } catch (err) {
-    logger.error('a refund could not be queued or tried', { reason: err instanceof Error ? err.message : String(err) });
+    logger.error('a refund could not be queued or tried', { reason: reasonOf(err) });
   }
 }
 

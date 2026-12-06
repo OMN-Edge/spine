@@ -3,6 +3,7 @@ import type { InterfaceLanguage } from 'spine-core/languages.js';
 import { tm, recipientEmail, recipientLanguage, recipientName, recipientTimeZone, type Recipient } from './i18n.js';
 import { mailMoment } from './when.js';
 import type { MailMessage } from './types.js';
+import { operatorContactSetting } from '../config.js';
 
 /**
  * What an account message says, once: `composeMail` makes the plain-text part and the HTML part from it, so the two cannot drift.
@@ -56,7 +57,7 @@ const SANS = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helv
 const MONO = "'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace";
 
 /** The address the reader can write to (`SPINE_OPERATOR_CONTACT`), or null where the instance names none. */
-export const operatorContact = (): string | null => process.env.SPINE_OPERATOR_CONTACT?.trim() || null;
+export const operatorContact = (): string | null => operatorContactSetting();
 
 /** "When" in the table of facts: where a time is evidence (a sign-in, a change, a card opened, a request), it is a row of its own, not words in a sentence. */
 export const whenRow = (to: Recipient, at: string): [string, string] => [tm(recipientLanguage(to), 'When'), mailMoment(recipientLanguage(to), at, recipientTimeZone(to))];

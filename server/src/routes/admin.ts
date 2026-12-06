@@ -8,7 +8,7 @@ import { staffRoutes } from './staff.js';
 import { supportRoutes } from './support.js';
 import { SETTING_JOB } from '../operator-settings.js';
 import { approvedMail, deleteAccount, signInLink } from '../identity/index.js';
-import { getMailer } from '../mail/index.js';
+import { getMailer, sendQuietly } from '../mail/index.js';
 import { claimWelcome } from '../lifecycle.js';
 import { dashboardOf, type Dashboard } from '../dashboard.js';
 import { checklistOf, forgetChecks } from '../admin-checklist.js';
@@ -28,11 +28,14 @@ import { adminCatalogRoutes } from './admin-catalog.js';
 import { adminAiRoutes } from './admin-ai.js';
 import { adminCodesRoutes } from './admin-codes.js';
 import { changeSeller, sellerOf } from '../billing/invoicing/seller.js';
-import { loadInvoicingConfig } from '../billing/invoicing/config.js';
+import { invoicingSettings, type InvoicingConfig } from '../billing/invoicing/config.js';
 import { buildJournal, periodBounds } from '../billing/invoicing/journal.js';
 import { changeVat, vatChosen, vatOf } from '../billing/invoicing/vat.js';
 import { invoiceBrand } from '../billing/invoicing/brand.js';
 import { EU_VAT_RATES, journalCsv, renderJournalPdf } from 'spine-anaf/index.js';
+import { reasonOf } from '../failure.js';
+import { recipientOf } from '../mail/i18n.js';
+import { utcDay } from '../plans/window.js';
 
 /**
  * The operator's side, by job (SECURITY.md M-57; `staff/jobs.ts`): every route names the job it belongs to and whether it looks or changes, and the
@@ -46,6 +49,11 @@ export interface AdminRouteOptions {
   /** Whether a job needs two-step sign-in (D17): always in a deployment; a test of something else may leave it out. */
   secondStep?: boolean;
 }
+
+/** The invoicing settings as the admin pages read them: settings that cannot be read are invoicing off here (the checklist says why). */
+const invoicingNow = (): InvoicingConfig => { try { return invoicingSettings().invoicing; } catch { return { enabled: false }; } };
+/** Who numbers the invoices, or null where nobody does. */
+const invoicingIssuer = (): 'spine' | 'billyou' | null => { const config = invoicingNow(); return config.enabled ? config.issuer : null; };
 
 export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions = {}) {
   const admins = opts.admins ?? (() => adminEmails());
@@ -161,7 +169,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       await efactura.link.complete(code, state);
       return back('ok');
     } catch (err) {
-      logger.warn('the ANAF authorisation was not completed', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('the ANAF authorisation was not completed', { reason: reasonOf(err) });
       return back('error');
     }
   });
@@ -210,7 +218,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     const user = await store.users.findById(request.user_id);
     const at = new Date().toISOString();
     const mailer = getMailer();
-    const tell = async (message: ReturnType<typeof withdrawalAcceptedMail>) => { if (mailer.enabled) await mailer.send(message).catch(err => logger.warn('a withdrawal mail could not be sent', { reason: err instanceof Error ? err.message : String(err) })); };
+    const tell = async (message: ReturnType<typeof withdrawalAcceptedMail>) => { await sendQuietly(message, 'a withdrawal mail'); };
     const config = loadBillingConfig();
     const sub = await store.billing.get(request.user_id);
     // The one the request is for: the account may be gone, or have another since (SECURITY.md S-137).
@@ -221,10 +229,10 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
       const paid = await billingProvider(config).withdraw({ subscriptionId, amountMinor: typeof amount === 'number' ? Math.round(amount * 100) : null, key: `withdrawal:${id}`, since });
       await store.billing.decideWithdrawal(id, { state: 'refunded', refundedMinor: paid.refundedMinor, note: null }, at);
       await store.metrics.bump('withdrawal_refunded', at.slice(0, 10));
-      if (user) await tell(withdrawalAcceptedMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, paid.refundedMinor, paid.currency));
+      if (user) await tell(withdrawalAcceptedMail(recipientOf(user), paid.refundedMinor, paid.currency));
       return reply.send({ ok: true, refunded: paid.refundedMinor / 100, currency: paid.currency });
     } catch (err) {
-      logger.warn('a withdrawal could not be paid back', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a withdrawal could not be paid back', { reason: reasonOf(err) });
       return reply.status(502).send({ error: 'the payment provider could not do it; nothing is marked as decided, so it can be tried again' });
     }
   });
@@ -251,9 +259,9 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
 
   // Who the invoices are made out by (`billing/invoicing/seller.ts`): read by the marketing role too, changed by an administrator. It is what Spine's own PDF of an invoice a service issued shows.
   app.get('/api/admin/seller', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
-    let issuer: string | null = null;
-    let series: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; series = config.enabled && config.issuer === 'spine' ? config.direct.series : null; } catch { issuer = null; }
+    const config = invoicingNow();
+    const issuer = config.enabled ? config.issuer : null;
+    const series = config.enabled && config.issuer === 'spine' ? config.direct.series : null;
     return reply.header('Cache-Control', 'no-store').send({ seller: await sellerOf(getAccountsStore()), issuer, series, can_edit: await canChange(req, 'billing') });
   });
   app.put<{ Body: unknown }>('/api/admin/seller', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
@@ -266,15 +274,14 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   // The month's invoices and credit notes in one document for the accountant (`billing/invoicing/journal.ts`): a CSV a spreadsheet opens, or a PDF to print and sign. Billing's, who may
   // look being the accountant: it lists every buyer of the month by name. Nothing is kept of it; it is drawn from the documents each time.
   app.get<{ Querystring: { period?: string; format?: string } }>('/api/admin/invoices/export', { preHandler: [requireAuth, door('billing')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
-    let config;
-    try { config = loadInvoicingConfig(loadBillingConfig()); } catch { config = { enabled: false as const }; }
+    const config = invoicingNow();
     if (!config.enabled) return reply.status(404).send({ error: 'the operator does not issue invoices here' });
     const period = req.query.period ?? '';
     const format = req.query.format ?? 'csv';
     if (format !== 'csv' && format !== 'pdf') return reply.status(400).send({ error: 'the format is csv or pdf' });
     const made = await buildJournal(period);
     if (!made.ok) return reply.status(made.error.startsWith('the period') ? 400 : 409).send({ error: made.error });
-    if (periodBounds(period).from > new Date().toISOString().slice(0, 10)) return reply.status(400).send({ error: 'that period has not begun' });
+    if (periodBounds(period).from > utcDay(new Date())) return reply.status(400).send({ error: 'that period has not begun' });
     logger.info('the period\'s invoices were exported', { event: 'invoice_export', period, format, account: req.userId, rows: made.journal.rows.length });
     const name = `centralizator-facturi-${period}.${format}`;
     reply.header('Cache-Control', 'private, no-store').header('Content-Disposition', `attachment; filename="${name}"`);
@@ -285,14 +292,12 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
   // Whether the company is registered for VAT, from which day, and whether it has joined the One Stop Shop (`billing/invoicing/vat.ts`): what decides the VAT on each invoice Spine's own e-Factura link makes.
   // Read by the marketing role too, changed by an administrator who has typed the password lately.
   app.get('/api/admin/vat', { preHandler: [requireAuth, door('billing')] }, async (req, reply) => {
-    let issuer: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
+    const issuer = invoicingIssuer();
     const seller = await sellerOf(getAccountsStore());
     return reply.header('Cache-Control', 'no-store').send({ vat: await vatOf(getAccountsStore()), chosen: await vatChosen(getAccountsStore()), issuer, seller_has_vat_id: !!seller?.vatId, romania_rate: EU_VAT_RATES.RO, oss_available: issuer === 'spine', can_edit: await canChange(req, 'billing') });
   });
   app.put<{ Body: unknown }>('/api/admin/vat', { preHandler: [requireAuth, door('billing', 'change'), requireRecentAuth] }, async (req, reply) => {
-    let issuer: string | null = null;
-    try { const config = loadInvoicingConfig(loadBillingConfig()); issuer = config.enabled ? config.issuer : null; } catch { issuer = null; }
+    const issuer = invoicingIssuer();
     const problem = await changeVat(getAccountsStore(), req.body, new Date().toISOString(), { oss: issuer === 'spine' });
     if (problem) return reply.status(400).send({ error: problem });
     forgetChecks('turnover');
@@ -341,10 +346,7 @@ export async function adminRoutes(app: FastifyInstance, opts: AdminRouteOptions 
     if (user?.approved === 0 && !user.email_verified_at && getMailer().enabled) return reply.status(409).send({ error: 'the address is not confirmed yet: the person opens the link in their mail first', code: 'email_not_verified' });
     if (!user || !(await store.users.approve(user.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such account waiting for approval' });
     logger.info('an account was approved', { by: req.userId, userId: user.id });
-    const mailer = getMailer();
-    if (mailer.enabled) {
-      mailer.send(approvedMail(user, signInLink(), await claimWelcome(store, user.id))).catch(err => logger.error('could not send the approval mail', { err: err instanceof Error ? err.message : String(err) }));
-    }
+    if (getMailer().enabled) void sendQuietly(approvedMail(user, signInLink(), await claimWelcome(store, user.id)), 'the approval mail', { userId: user.id });
     return reply.send({ ok: true });
   });
 

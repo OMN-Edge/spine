@@ -20,6 +20,7 @@ import {
   isPlausibleEmail,
   normaliseEmail,
 } from './identity/index.js';
+import { reasonOf } from './failure.js';
 
 /**
  * Operator commands. Accounts are created here, not through the web app: there is
@@ -97,7 +98,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
     const config = loadStoreConfig();
     if (config.adapter !== 'postgres') { io.err('relay-login is for SPINE_STORE=postgres'); return 2; }
     const pool = openPool(config.location);
-    try { await setRelayLogin(pool, (await io.readPassword()).trim()); } catch (err) { io.err(err instanceof Error ? err.message : String(err)); return 1; } finally { await pool.end(); }
+    try { await setRelayLogin(pool, (await io.readPassword()).trim()); } catch (err) { io.err(reasonOf(err)); return 1; } finally { await pool.end(); }
     io.out('the relay may sign in to the database as spine_relay, with the password given');
     return 0;
   }
@@ -372,7 +373,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
         io.out(`ok: ${embedder.id}, ${v.length} numbers in ${Date.now() - started} ms`);
         return 0;
       } catch (err) {
-        io.err(`failed: ${err instanceof Error ? err.message : String(err)}`);
+        io.err(`failed: ${reasonOf(err)}`);
         // Most often the model is not one this endpoint serves: ask it which are.
         if (embedder.availableModels) {
           try {
@@ -381,7 +382,7 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
               ? `this endpoint serves these embedding models: ${served.join(', ')}. Set SPINE_EMBEDDING_MODEL to one of them.`
               : 'this endpoint lists no embedding models for this project.');
           } catch (listing) {
-            io.err(`could not list the endpoint's models either: ${listing instanceof Error ? listing.message : String(listing)}`);
+            io.err(`could not list the endpoint's models either: ${reasonOf(listing)}`);
           }
         }
         return 1;

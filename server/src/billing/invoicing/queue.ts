@@ -13,11 +13,13 @@ import { invoiceReadyMail } from '../invoice-mail.js';
 import { invoiceSummary } from './summary.js';
 import type { SaleReason } from 'spine-billing/provider.js';
 import { getMailer } from '../../mail/index.js';
-import { loadInvoicingConfig, type InvoicingConfig } from './config.js';
+import { invoicingSettings, type InvoicingConfig } from './config.js';
 import { keepDocument } from './own-pdf.js';
 import { sellerOf } from './seller.js';
 import { vatOf } from './vat.js';
 import { vatTreatment } from 'spine-anaf/index.js';
+import { reasonOf } from '../../failure.js';
+import { recipientOf } from '../../mail/i18n.js';
 
 /**
  * The queue of invoices (`spine-billing`, `invoicing/queue.ts`) with Spine's settings: which provider the operator named, made once for the process, the context a pass runs in, and the
@@ -49,23 +51,20 @@ export function issuerFor(config: Active): InvoiceIssuer { return build(config).
 
 /** Spine's own numbering, documents and PDFs, where Spine is the provider (with e-Factura on or off): the PDF route uses it; null where a service numbers the invoices or billing is off. */
 export function efacturaFromSettings(env: NodeJS.ProcessEnv = process.env): Efactura | null {
-  const billing = loadBillingConfig(env);
-  const config = loadInvoicingConfig(billing, env);
+  const config = invoicingSettings(env).invoicing;
   return config.enabled && config.issuer === 'spine' ? build(config).efactura : null;
 }
 
 /** Spine's own link to ANAF, where Spine is the provider and sends to e-Factura (`SPINE_EFACTURA=on`): the operator's authorisation page uses it; null otherwise. */
 export function anafFromSettings(env: NodeJS.ProcessEnv = process.env): Efactura | null {
-  const billing = loadBillingConfig(env);
-  const config = loadInvoicingConfig(billing, env);
+  const config = invoicingSettings(env).invoicing;
   return config.enabled && config.issuer === 'spine' && config.efactura ? build(config).efactura : null;
 }
 
 
 /** The context from the settings, or null where invoices are not issued. */
 export function contextFromSettings(env: NodeJS.ProcessEnv = process.env): InvoicingContext | null {
-  const billing = loadBillingConfig(env);
-  const config = loadInvoicingConfig(billing, env);
+  const { billing, invoicing: config } = invoicingSettings(env);
   if (!billing.enabled || !config.enabled) return null;
   const provider = billingProvider(billing as Enabled);
   // Through a service the VAT is put on the lines here, from the buyer's country and the company's registration, as Spine's own link does when it makes the invoice (`vat.ts`); the service takes only Romania's rates,
@@ -103,7 +102,7 @@ export async function invoiceNewPayment(ref: string, userId: string | null): Pro
     await store.billing.queueInvoice(ref, userId, new Date().toISOString());
     await processInvoice(ref, ctx);
   } catch (err) {
-    logger.error('an invoice could not be queued or tried', { ref, reason: err instanceof Error ? err.message : String(err) });
+    logger.error('an invoice could not be queued or tried', { ref, reason: reasonOf(err) });
   }
 }
 
@@ -144,9 +143,9 @@ async function tellOfInvoice(document: { ref: string; issuerRef: string; userId:
   const said = await invoiceSummary({ ref: document.ref, issuer_ref: document.issuerRef });
   const config = loadBillingConfig();
   const next = !document.credit && document.subscriptionId && config.enabled
-    ? await billingProvider(config).nextPayment(document.subscriptionId).catch(err => { logger.warn('a plan’s next payment could not be read for the mail', { reason: err instanceof Error ? err.message : String(err) }); return null; })
+    ? await billingProvider(config).nextPayment(document.subscriptionId).catch(err => { logger.warn('a plan’s next payment could not be read for the mail', { reason: reasonOf(err) }); return null; })
     : null;
-  await mailer.send(invoiceReadyMail({ email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name }, {
+  await mailer.send(invoiceReadyMail(recipientOf(user), {
     number: document.number, credit: document.credit, reason: document.reason,
     what: said?.what ?? null, totalMinor: said?.totalMinor ?? null, currency: said?.currency ?? null,
     renewal: next ? { at: next.at, minor: next.amountMinor, currency: next.currency } : null,

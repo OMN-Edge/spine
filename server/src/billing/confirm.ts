@@ -4,6 +4,7 @@ import { applyProviderEvent, awaitedSince, type Outcome } from 'spine-billing/ev
 import { plansFor } from '../plans/mapping.js';
 import { billingProvider, type Enabled } from './provider.js';
 import { alertOperator } from './invoicing/alert.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * A subscription whose provider's message has not come, asked of the provider instead. The provider tells the server by signed messages and sends one again for some
@@ -46,7 +47,7 @@ export async function confirmSubscription(config: Enabled, sub: SubscriptionReco
     if (!event) { logger.warn('the payment provider has no such subscription', { account: sub.user_id }); return null; }
     return await applyProviderEvent(provider.id, event, await plansFor(config));
   } catch (err) {
-    logger.warn('a subscription could not be read from the payment provider', { account: sub.user_id, reason: err instanceof Error ? err.message : String(err) });
+    logger.warn('a subscription could not be read from the payment provider', { account: sub.user_id, reason: reasonOf(err) });
     return null;
   }
 }

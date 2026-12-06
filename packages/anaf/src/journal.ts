@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
 import { totalsOf, type UblDocument, type UblSeller } from './ubl.js';
 import type { DocumentBrand } from './document.js';
+import { decimal, dotted, readable } from './format.js';
 
 /**
  * The month's invoices and credit notes in one document, for the accountant: a centralizer in the sense of OMFP 2634/2015, annex 1, point 20 ("o înregistrare ... pe baza unui centralizator
@@ -79,11 +80,9 @@ export function journalTotals(rows: JournalRow[]): { currency: string; invoices:
   return [...by.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
-/** An amount in a spreadsheet's Romanian way: a comma before two decimals and no grouping, so it is read as a number. */
-const plain = (minor: number): string => `${minor < 0 ? '-' : ''}${Math.floor(Math.abs(minor) / 100)},${String(Math.abs(minor) % 100).padStart(2, '0')}`;
-/** An amount to read: thousands apart by a space. */
-const spaced = (minor: number): string => plain(minor).replace(/\B(?=(\d{3})+(?!\d),)/g, ' ');
-const dotted = (iso: string): string => iso.split('-').reverse().join('.');
+/** An amount in a spreadsheet's Romanian way: a comma before two decimals and no grouping, so it is read as a number. An amount to read is `readable` (`format.ts`). */
+const plain = (minor: number): string => decimal(minor, ',');
+const spaced = readable;
 
 /**
  * A text cell that a spreadsheet will not run: a name that begins with `=`, `+`, `-`, `@`, a tab or a return is read as a formula by Excel and Calc, and a buyer writes their own

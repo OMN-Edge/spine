@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { AnafError } from './error.js';
+import { AnafError, reasonOf } from './error.js';
 import type { TokenStore } from './store.js';
 import { openText, sealText } from './seal.js';
 import { readZip } from './zip.js';
@@ -111,7 +111,7 @@ export class AnafLink {
         body: new URLSearchParams(form).toString(),
       });
     } catch (err) {
-      throw new AnafError(`ANAF's sign-in could not be reached: ${err instanceof Error ? err.message : String(err)}`, true);
+      throw new AnafError(`ANAF's sign-in could not be reached: ${reasonOf(err)}`, true);
     }
     const body = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; error?: string; error_description?: string };
     if (!res.ok || !body.access_token || !body.refresh_token) {
@@ -174,7 +174,7 @@ export class AnafLink {
       });
     } catch (err) {
       const code = ((err as { cause?: { code?: unknown } } | null)?.cause?.code ?? '') as string;
-      throw new AnafError(`ANAF could not be reached: ${err instanceof Error ? err.message : String(err)}`, true, null, !NOT_SENT.has(code));
+      throw new AnafError(`ANAF could not be reached: ${reasonOf(err)}`, true, null, !NOT_SENT.has(code));
     }
     const buffer = Buffer.from(await res.arrayBuffer());
     const type = res.headers.get('content-type') ?? '';
@@ -192,12 +192,12 @@ export class AnafLink {
    */
   async hello(): Promise<{ ok: boolean; status: number | null; message: string; certificateSeen: boolean }> {
     let token: string;
-    try { token = await this.accessToken(); } catch (err) { return { ok: false, status: null, message: err instanceof Error ? err.message : String(err), certificateSeen: false }; }
+    try { token = await this.accessToken(); } catch (err) { return { ok: false, status: null, message: reasonOf(err), certificateSeen: false }; }
     let res: Response;
     try {
       res = await this.fetcher(`${API}/TestOauth/jaxrs/hello?${new URLSearchParams({ name: 'Spine' })}`, { signal: AbortSignal.timeout(30_000), headers: { authorization: `Bearer ${token}`, accept: '*/*' } });
     } catch (err) {
-      return { ok: false, status: null, message: `ANAF could not be reached: ${err instanceof Error ? err.message : String(err)}`, certificateSeen: false };
+      return { ok: false, status: null, message: `ANAF could not be reached: ${reasonOf(err)}`, certificateSeen: false };
     }
     const text = (await res.text().catch(() => '')).slice(0, 4000);
     const taken = res.status === 200 && !/Request Rejected/.test(text.slice(0, 300));
@@ -280,7 +280,7 @@ export async function pdfOf(xml: string, kind: 'invoice' | 'credit', fetcher: ty
       method: 'POST', signal: AbortSignal.timeout(30_000), headers: { 'content-type': 'text/plain; charset=utf-8', accept: 'application/pdf' }, body: xml,
     });
   } catch (err) {
-    throw new AnafError(`ANAF's PDF service could not be reached: ${err instanceof Error ? err.message : String(err)}`, true);
+    throw new AnafError(`ANAF's PDF service could not be reached: ${reasonOf(err)}`, true);
   }
   const buffer = Buffer.from(await res.arrayBuffer());
   if (!res.ok || buffer.subarray(0, 4).toString('latin1') !== '%PDF') throw new AnafError(`ANAF's PDF service did not return a PDF (${res.status}): ${buffer.subarray(0, 200).toString('utf8')}`, res.status >= 500 || res.status === 429, res.status);

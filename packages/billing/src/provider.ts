@@ -126,7 +126,8 @@ export type ChangeOutcome = { status: 'done'; event: ProviderEvent } | { status:
 export type RetryOutcome = { status: 'paid' } | { status: 'declined'; reason: string | null } | { status: 'confirm'; url: string } | { status: 'nothing' };
 
 /** What the provider says one of its prices is: the amount in the major unit, its currency, and how often it repeats (null for a thing bought once). */
-export interface PriceReading { amount: number; currency: string; interval: string | null; /** The provider's id of the product it belongs to, when it says. */ productId?: string | null }
+/** A price as the provider holds it: `amountMinor` in the currency's smallest unit, as the provider counts it (cents; yen for JPY), and `amount` in the major unit for a page to show. */
+export interface PriceReading { amount: number; amountMinor: number; currency: string; interval: string | null; /** The provider's id of the product it belongs to, when it says. */ productId?: string | null }
 
 /**
  * A discount code a buyer types: a percentage off, for the first payment (`once`), a number of months (`repeating`) or as long as the subscription runs (`forever`), for some products

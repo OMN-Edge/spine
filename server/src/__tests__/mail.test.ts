@@ -1,5 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
-import { createMailer, MAILERS } from '../mail/index.js';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { createMailer, MAILERS, resetMailer, sendQuietly } from '../mail/index.js';
+import { recipientOf } from '../mail/i18n.js';
+import { logger } from 'spine-core/logger.js';
 import { parseSender } from '../mail/adapters/brevo.js';
 import { MailerConfigError, MailerDisabledError } from '../mail/types.js';
 import { publicUrl, ConfigError } from 'spine-core/config.js';
@@ -257,5 +259,33 @@ describe('the mail about an invoice', () => {
     expect(bare).not.toContain('Thank you for choosing');
     expect(bare).not.toMatch(/€|bought/);
     expect(said(invoiceReadyMail(to('en'), { number: 'SPN-00046', credit: true }).text)).toContain('Your payment has been refunded. The credit note SPN-00046 is in your account');
+  });
+});
+
+describe('sendQuietly — a mail nobody waits on', () => {
+  afterEach(() => { resetMailer(null); vi.restoreAllMocks(); });
+
+  it('says whether it was sent; with no mailer it sends nothing; a failure leaves a line with the reason and none of the message', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const message = { to: 'someone@example.com', subject: 'Reset', text: 'https://spine.example/reset#secret-token' };
+
+    resetMailer({ enabled: false, async send() { throw new Error('never called'); } });
+    expect(await sendQuietly(message, 'the reset mail')).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+
+    const sent: string[] = [];
+    resetMailer({ enabled: true, async send(m) { sent.push(m.to); } });
+    expect(await sendQuietly(message, 'the reset mail')).toBe(true);
+    expect(sent).toEqual(['someone@example.com']);
+
+    resetMailer({ enabled: true, async send() { throw new Error('provider answered 502'); } });
+    expect(await sendQuietly(message, 'the reset mail', { userId: 'u1' })).toBe(false);
+    expect(warn.mock.calls).toEqual([['could not send the reset mail', { userId: 'u1', reason: 'provider answered 502' }]]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-token');
+  });
+
+  it('recipientOf takes only what a mail is addressed with', () => {
+    const account = { email: 'a@example.com', language: 'ro', time_zone: 'Europe/Bucharest', display_name: 'Ana', password_hash: 'x' };
+    expect(recipientOf(account)).toEqual({ email: 'a@example.com', language: 'ro', time_zone: 'Europe/Bucharest', display_name: 'Ana' });
   });
 });

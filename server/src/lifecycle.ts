@@ -1,15 +1,16 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { AccountsStore, UserRecord } from 'spine-core/store/types.js';
 import { PLANS, trialEnd } from 'spine-core/billing/plans.js';
 import { publicUrl } from 'spine-core/config.js';
 import { logger } from 'spine-core/logger.js';
 import { composeMail } from './mail/layout.js';
 import { getMailer, type MailMessage } from './mail/index.js';
-import { recipientLanguage, recipientTimeZone, tm, tmn, type Recipient } from './mail/i18n.js';
+import { recipientLanguage, recipientOf, recipientTimeZone, tm, tmn, type Recipient } from './mail/i18n.js';
 import { mailDay } from './mail/when.js';
 import { standingOf } from './plans/seat.js';
 import { billingOn } from './billing/config.js';
 import { settingOf } from './operator-settings.js';
+import { reasonOf } from './failure.js';
+import { signedId } from './config.js';
 
 /**
  * The mail Spine sends on its own about using it (the marketing plan's "Automatic emails"): a welcome with the first step, a reminder now and then to add the
@@ -28,19 +29,10 @@ const DAY_MS = 24 * 3600e3;
 /** How long before the trial ends its mail is sent. */
 export const TRIAL_MAIL_DAYS = 14;
 
-const secret = () => process.env.SESSION_SECRET ?? '';
-const mac = (userId: string) => createHmac('sha256', secret()).update(`unsubscribe\0${userId}`, 'utf8').digest('hex').slice(0, 32);
+const unsubscribe = signedId('unsubscribe', 32, 200);
 /** What the link that stops these mails carries: the account and a signature only this server can make. In the footer's link it is in the address's fragment, which reaches no log; the mail program's own one-click unsubscribe (`oneClickUnsubscribe` in `mail/layout.ts`) posts it in the path, where a request log may keep it. It can only stop these mails. */
-export const unsubscribeToken = (userId: string): string => `${userId}.${mac(userId)}`;
-export function userOfUnsubscribeToken(token: unknown): string | null {
-  if (typeof token !== 'string' || token.length > 200) return null;
-  const dot = token.lastIndexOf('.');
-  if (dot < 1) return null;
-  const userId = token.slice(0, dot);
-  const given = Buffer.from(token.slice(dot + 1), 'utf8');
-  const expected = Buffer.from(mac(userId), 'utf8');
-  return given.length === expected.length && timingSafeEqual(given, expected) ? userId : null;
-}
+export const unsubscribeToken = (userId: string): string => unsubscribe.make(userId);
+export const userOfUnsubscribeToken = (token: unknown): string | null => unsubscribe.read(token);
 const unsubscribeLink = (userId: string) => publicUrl(`/unsubscribe#${unsubscribeToken(userId)}`);
 
 export function welcomeMail(to: Recipient): MailMessage {
@@ -136,7 +128,7 @@ export async function sendWelcome(store: AccountsStore, userId: string): Promise
   if (!mailer.enabled) return false;
   const user = await store.users.findById(userId);
   if (!user || !reachable(user) || !(await claim(store, userId, WELCOME))) return false;
-  await mailer.send(welcomeMail({ email: user.email, language: user.language, display_name: user.display_name }));
+  await mailer.send(welcomeMail(recipientOf(user)));
   return true;
 }
 
@@ -155,7 +147,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
       if (!reachable(row) || (await optedOut(store, row.id))) continue;
       const user = await store.users.findById(row.id);
       if (!user) continue;
-      const to = { email: user.email, language: user.language, time_zone: user.time_zone, display_name: user.display_name };
+      const to = recipientOf(user);
 
       // Two weeks before the trial ends, once: what was done, and the plan that fits.
       if (billing) {
@@ -181,7 +173,7 @@ export async function sendLifecycleMail(store: AccountsStore, now: Date = new Da
         }
       }
     } catch (err) {
-      logger.warn('a lifecycle mail could not be sent', { reason: err instanceof Error ? err.message : String(err) });
+      logger.warn('a lifecycle mail could not be sent', { reason: reasonOf(err) });
     }
   }
   return sent;

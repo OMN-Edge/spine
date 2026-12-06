@@ -124,6 +124,10 @@ describe('sealed shares on the server', () => {
     expect(meta.statusCode).toBe(410);
     expect((await get(`/api/shared/${share}/bundle`)).statusCode).toBe(410);
     expect((await publish(share, randomBytes(100))).statusCode).toBe(409);
+    // Every route of a reader says it ended in one answer, where some of them left `ended` out.
+    const ended = { error: 'this link is no longer active', ended: true };
+    for (const url of ['meta', 'bundle', 'blob/page-A_1', 'config', 'translations?lookup=x']) expect((await get(`/api/shared/${share}/${url}`)).json(), url).toEqual(ended);
+    for (const url of ['opened', 'relay-token', 'translations', 'access-request']) expect((await post(`/api/shared/${share}/${url}`, { check: 'c'.repeat(43) })).json(), url).toEqual(ended);
   });
 
   it('ends a share at its time, deletes the files, and the keys of any approval with them', async () => {
@@ -171,6 +175,21 @@ describe('sealed shares on the server', () => {
     expect((await publish(share, randomBytes(10), owner, { 'x-spine-kind': 'card' })).statusCode).toBe(404);
     expect((await publish(card, randomBytes(10))).statusCode).toBe(404);
     expect(Date.parse((await getAccountsStore().shared.get(share))!.expiresAt)).toBeLessThan(Date.now() + 25 * 3_600_000);
+  });
+
+  it('mails a card’s owner of the first opening in a quarter of an hour, not of every one', async () => {
+    const sent: MailMessage[] = [];
+    resetMailer({ enabled: true, async send(m) { sent.push(m); } });
+    try {
+      const card = id();
+      expect((await publish(card, randomBytes(10), owner, { 'x-spine-kind': 'card' })).statusCode).toBe(201);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      for (let i = 0; i < 3; i++) expect((await post(`/api/shared/${card}/opened`, { check: 'c'.repeat(43) })).statusCode).toBe(204);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      vi.setSystemTime(Date.now() + 16 * 60_000);
+      expect((await post(`/api/shared/${card}/opened`, { check: 'c'.repeat(43) })).statusCode).toBe(204);
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+    } finally { vi.useRealTimers(); resetMailer(null); }
   });
 
   it('counts a link past its end among the live ones again when it is sent again or given a new end (S-84)', async () => {

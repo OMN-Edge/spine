@@ -1,11 +1,11 @@
+import { envNumber } from './config.js';
 /**
  * How many reads of sealed objects one account (or one source of a share) may have open at once (SECURITY.md S-58). A read is streamed, so it
  * holds little memory, but each holds a file, a connection and a slice of the disk's and the card's time; a few dozen opened together and
  * left slow are enough to starve everyone else on a small host. `SPINE_MAX_CONCURRENT_READS`, default 8; a bad value gives the default.
  */
 export function maxConcurrentReads(env: NodeJS.ProcessEnv = process.env): number {
-  const n = Number(env.SPINE_MAX_CONCURRENT_READS);
-  return Number.isInteger(n) && n >= 1 ? n : 8;
+  return envNumber(env.SPINE_MAX_CONCURRENT_READS, 8);
 }
 
 const open = new Map<string, number>();

@@ -1,3 +1,4 @@
+import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { readBillingConfig, type BillingConfig } from './billing/config.js';
 import { readInvoicingConfig, type InvoicingConfig } from './billing/invoicing/config.js';
 import {
@@ -181,6 +182,111 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
+/**
+ * A number setting, read alike everywhere: unset, blank, not a finite number or below `min` gives `fallback`, so a bad value never loosens a
+ * limit; above `max` it is held to `max`. `fraction` says what a value with a fraction is: refused (the fallback, the default), rounded down
+ * (`floor`, after the check against `min`) or kept as it is (`keep`).
+ */
+export function envNumber(raw: string | undefined, fallback: number, opts: { min?: number; max?: number; fraction?: 'refuse' | 'floor' | 'keep' } = {}): number {
+  const { min = 1, max = Infinity, fraction = 'refuse' } = opts;
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min) return fallback;
+  if (!Number.isInteger(n) && fraction === 'refuse') return fallback;
+  return Math.min(fraction === 'floor' ? Math.floor(n) : n, max);
+}
+
+/** Any number above nothing: the `min` of a setting that may be a fraction but must be more than zero. */
+const ABOVE_ZERO = Number.MIN_VALUE;
+
+/** The ceilings on account mail and sign-ups an hour for the whole instance (S-51), and the month's AI cost past which sign-ups wait (`SPINE_AI_CEILING_EUR`; 0, unset, none). */
+export function signupLimits(env: NodeJS.ProcessEnv = process.env): { mailPerHour: number; signupsPerHour: number; aiCeilingEur: number } {
+  return {
+    mailPerHour: envNumber(env.SPINE_MAIL_MAX_PER_HOUR, 120),
+    signupsPerHour: envNumber(env.SPINE_SIGNUPS_MAX_PER_HOUR, 60),
+    aiCeilingEur: envNumber(env.SPINE_AI_CEILING_EUR, 0, { min: ABOVE_ZERO, fraction: 'keep' }),
+  };
+}
+
+/** The launch list (`routes/waitlist.ts`): whether the sign-in page offers it (`SPINE_WAITLIST=on`) and how many addresses it holds at most (`SPINE_WAITLIST_MAX`, 20,000). */
+export function waitlistSettings(env: NodeJS.ProcessEnv = process.env): { on: boolean; max: number } {
+  return { on: (env.SPINE_WAITLIST ?? 'off') === 'on', max: envNumber(env.SPINE_WAITLIST_MAX, 20_000) };
+}
+
+/** The operator's contact, which every mail and the pages name (`SPINE_OPERATOR_CONTACT`); null where there is none. */
+export const operatorContactSetting = (env: NodeJS.ProcessEnv = process.env): string | null => env.SPINE_OPERATOR_CONTACT?.trim() || null;
+
+/** The two settings security.txt is written from, raw: the contact for vulnerabilities (`SPINE_OPERATOR_SECURITY_CONTACT`) and the operator's own. */
+export const securityContactSettings = (env: NodeJS.ProcessEnv = process.env): { security?: string; operator?: string } => ({ security: env.SPINE_OPERATOR_SECURITY_CONTACT, operator: env.SPINE_OPERATOR_CONTACT });
+
+/** The address that also gets every alert, whatever the jobs say (`SPINE_ALERT_EMAIL`), lower-cased; undefined where there is none. */
+export const alertEmail = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.SPINE_ALERT_EMAIL?.trim().toLowerCase() || undefined;
+
+/** Where a shared link's footer leads (`SPINE_LANDING_URL`), raw: the recipient's core reads it as `landingUrl` does; empty where the operator named none. */
+export const landingSetting = (env: NodeJS.ProcessEnv = process.env): string => (env.SPINE_LANDING_URL ?? '').trim();
+
+/** The name an authenticator app shows for the account: the instance's domain, or "Archive" with none. */
+export const totpIssuer = (env: NodeJS.ProcessEnv = process.env): string => env.SPINE_DOMAIN || 'Archive';
+
+/** The relay's public keys a receipt may be signed with (`SPINE_RECEIPT_KEYS`), raw. */
+export const receiptKeysSetting = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.SPINE_RECEIPT_KEYS;
+
+/**
+ * The server's secret (`SESSION_SECRET`), which signs the session cookie and which every key and signed token below is made from. `loadConfig`
+ * refuses to start without it; the hourly job and the CLI never run that, so this refuses too, rather than sign a link with an empty key anyone
+ * could make.
+ */
+function serverSecret(env: NodeJS.ProcessEnv): string {
+  const secret = env.SESSION_SECRET;
+  if (!secret) throw new Error('SESSION_SECRET is not set');
+  return secret;
+}
+
+/**
+ * An HMAC-SHA256 under the server's secret of the parts joined by NUL. A signed token's first part names what it is for (`unsubscribe`,
+ * `invite`, `email-2fa`), so one made for one purpose is never good for another. Each purpose keeps the message it was made with when it had its
+ * own copy of this, so the links and codes already out stay good.
+ */
+export function serverMac(parts: string[], env: NodeJS.ProcessEnv = process.env): Buffer {
+  return createHmac('sha256', serverSecret(env)).update(parts.join('\0'), 'utf8').digest();
+}
+
+/** The keys made from the server's secret: the one TOTP secrets are sealed under (S-21), and the two that sign the links to an invoice's PDF. */
+export type ServerKeyPurpose = 'totp' | 'invoice-pdf-links' | 'invoice-links-without-efactura';
+
+/** A key made from the server's secret for one purpose; each is made as it was before there was one place for them, so nothing sealed or signed with one changes. */
+export function serverKey(purpose: ServerKeyPurpose, env: NodeJS.ProcessEnv = process.env): Buffer {
+  switch (purpose) {
+    case 'totp':
+      return Buffer.from(hkdfSync('sha256', serverSecret(env), 'spine', 'spine totp secret v1', 32));
+    case 'invoice-pdf-links':
+      return serverMac(['spine-invoice-pdf-links'], env);
+    case 'invoice-links-without-efactura':
+      return serverMac(['spine-invoice-links-without-efactura'], env);
+  }
+}
+
+/**
+ * A token that carries an account's id and a signature only this server can make, for one purpose: `make(id)` is `id.mac`, the first `hexLength`
+ * hex digits of `serverMac([purpose, id])`; `read(token)` is the id where the signature is right, else null (and for anything longer than
+ * `maxLength`). The unsubscribe link and the invitation link are made with it.
+ */
+export function signedId(purpose: string, hexLength: number, maxLength: number): { make: (id: string) => string; read: (token: unknown) => string | null } {
+  const mac = (id: string) => serverMac([purpose, id]).toString('hex').slice(0, hexLength);
+  return {
+    make: id => `${id}.${mac(id)}`,
+    read: token => {
+      if (typeof token !== 'string' || token.length > maxLength) return null;
+      const dot = token.lastIndexOf('.');
+      if (dot < 1) return null;
+      const id = token.slice(0, dot);
+      const given = Buffer.from(token.slice(dot + 1), 'utf8');
+      const expected = Buffer.from(mac(id), 'utf8');
+      return given.length === expected.length && timingSafeEqual(given, expected) ? id : null;
+    },
+  };
+}
+
 export interface SessionLimits {
   /** A sign-in unused for this long ends (`SPINE_SESSION_IDLE_HOURS`, default 24). */
   idleMs: number;
@@ -190,13 +296,9 @@ export interface SessionLimits {
 
 /** How long a sign-in lasts (SECURITY.md S-33). A bad value falls back to the default rather than lengthening a session. */
 export function sessionLimits(env: NodeJS.ProcessEnv = process.env): SessionLimits {
-  const positive = (raw: string | undefined, fallback: number, max: number) => {
-    const n = Number(raw);
-    return raw !== undefined && raw !== '' && Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
-  };
   return {
-    idleMs: positive(env.SPINE_SESSION_IDLE_HOURS, 24, 24 * 30) * 60 * 60 * 1000,
-    absoluteMs: positive(env.SPINE_SESSION_DAYS, 14, 90) * 24 * 60 * 60 * 1000,
+    idleMs: envNumber(env.SPINE_SESSION_IDLE_HOURS, 24, { min: ABOVE_ZERO, max: 24 * 30, fraction: 'keep' }) * 60 * 60 * 1000,
+    absoluteMs: envNumber(env.SPINE_SESSION_DAYS, 14, { min: ABOVE_ZERO, max: 90, fraction: 'keep' }) * 24 * 60 * 60 * 1000,
   };
 }
 
@@ -205,12 +307,8 @@ export function sessionLimits(env: NodeJS.ProcessEnv = process.env): SessionLimi
  * account (default 5120) `SPINE_VAULT_MAX_OBJECT_MB` for one object (default 100) and `SPINE_VAULT_MAX_OBJECTS` for how many an account holds (default 50,000; the quota counts bytes, so without it a million one-byte objects fit). A bad value gives the default.
  */
 export function vaultLimits(env: NodeJS.ProcessEnv = process.env): { accountBytes: number; objectBytes: number; objects: number } {
-  const mb = (raw: string | undefined, fallback: number) => {
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 1 ? Math.floor(n) * 1024 * 1024 : fallback * 1024 * 1024;
-  };
-  const objects = Number(env.SPINE_VAULT_MAX_OBJECTS);
-  return { accountBytes: mb(env.SPINE_VAULT_MAX_MB, 5120), objectBytes: mb(env.SPINE_VAULT_MAX_OBJECT_MB, 100), objects: Number.isInteger(objects) && objects >= 1 ? objects : 50_000 };
+  const mb = (raw: string | undefined, fallback: number) => envNumber(raw, fallback, { fraction: 'floor' }) * 1024 * 1024;
+  return { accountBytes: mb(env.SPINE_VAULT_MAX_MB, 5120), objectBytes: mb(env.SPINE_VAULT_MAX_OBJECT_MB, 100), objects: envNumber(env.SPINE_VAULT_MAX_OBJECTS, 50_000) };
 }
 
 /**
@@ -225,11 +323,10 @@ export function vaultLimits(env: NodeJS.ProcessEnv = process.env): { accountByte
  */
 export function demoUploads(env: NodeJS.ProcessEnv = process.env): { uploads: number; pages: number } | null {
   if ((env.SPINE_DEMO_UPLOADS ?? '').trim().toLowerCase() !== 'on') return null;
-  const n = (raw: string | undefined, fallback: number) => (Number.isInteger(Number(raw)) && Number(raw) >= 1 ? Number(raw) : fallback);
-  return { uploads: n(env.SPINE_DEMO_MAX_UPLOADS, 3), pages: n(env.SPINE_DEMO_MAX_PAGES, 5) };
+  return { uploads: envNumber(env.SPINE_DEMO_MAX_UPLOADS, 3), pages: envNumber(env.SPINE_DEMO_MAX_PAGES, 5) };
 }
 
 export function sharedLimits(env: NodeJS.ProcessEnv = process.env): { partBytes: number; totalBytes: number; live: number } {
-  const n = (raw: string | undefined, fallback: number) => (Number.isFinite(Number(raw)) && Number(raw) >= 1 ? Math.floor(Number(raw)) : fallback);
+  const n = (raw: string | undefined, fallback: number) => envNumber(raw, fallback, { fraction: 'floor' });
   return { partBytes: n(env.SPINE_SHARE_MAX_MB, 100) * 1024 * 1024, totalBytes: n(env.SPINE_SHARE_MAX_TOTAL_MB, 1024) * 1024 * 1024, live: n(env.SPINE_SHARE_MAX_LIVE, 50) };
 }

@@ -68,3 +68,8 @@ export function loadBillingConfig(env: NodeJS.ProcessEnv = process.env): Billing
   if (problems.length > 0) throw new ConfigError(problems);
   return config;
 }
+
+/** Whether a purchase here needs the billing details first: wherever there are plans. The payment provider's page is not where a buyer is described: the invoice, and the PDF the buyer is given, are made from what the app collected, whichever service issues it. */
+export function needsDetails(config: BillingConfig): boolean {
+  return config.enabled;
+}

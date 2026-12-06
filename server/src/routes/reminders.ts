@@ -3,7 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import { MAX_REMINDERS, isReminderDay } from 'spine-core/reminders/index.js';
 import { OBJECT_ID } from '../vault-files.js';
-import { getMailer } from '../mail/index.js';
+import { getMailer, sendQuietly } from '../mail/index.js';
 import { remindersDueMail } from '../identity/index.js';
 
 /**
@@ -59,7 +59,9 @@ export async function remindDue(now = new Date()): Promise<number> {
     // One mail a day, whatever was told since: a device let in could name a new one every hour (S-116).
     const today = `mail:reminders:${at.slice(0, 10)}`;
     if (!user || (await store.usage.seen(user.id, today))) continue;
-    await mailer.send(remindersDueMail(user, c.n)).then(async () => { sent++; await store.usage.see(user.id, today, at); }, () => { failed = true; });
+    if (!(await sendQuietly(remindersDueMail(user, c.n), 'the reminders mail', { userId: user.id }))) { failed = true; continue; }
+    sent++;
+    await store.usage.see(user.id, today, at);
   }
   if (failed) await store.maintenance.releaseReminders(at);
   return sent;

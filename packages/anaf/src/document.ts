@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
 import { countyName } from './counties.js';
 import { listNetOf, noteOf, totalsOf, type UblDocument } from './ubl.js';
+import { dotted, readable, vatOfNet } from './format.js';
 
 /**
  * The invoice as a person reads it: an A4 page made from the same stored document the XML is written from (`UblDocument`), so the two cannot disagree, and with no
@@ -61,12 +62,9 @@ const PAGE = { w: 595.28, h: 841.89, margin: 48 };
 const FONT = createRequire(import.meta.url).resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
 const BOLD = createRequire(import.meta.url).resolve('dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf');
 
-/** An amount as the buyer's page writes it: thousands apart by a space, two decimals after a comma. */
-const amount = (minor: number): string => {
-  const abs = Math.abs(minor);
-  return `${minor < 0 ? '-' : ''}${String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')},${String(abs % 100).padStart(2, '0')}`;
-};
-const day = (iso: string): string => iso.split('-').reverse().join('.');
+/** An amount as the buyer's page writes it, and a day (`format.ts`). */
+const amount = readable;
+const day = dotted;
 
 /** A country's name in the page's language ("Italy", "România"); its code where the runtime knows none. */
 function countryName(code: string, language: DocumentLanguage): string {
@@ -208,8 +206,8 @@ export function renderInvoicePdf(doc: UblDocument, options: DocumentOptions = {}
     // The line is at its list price; a discount is the row beneath it, so the two add to what was charged, without VAT and in the VAT.
     const discount = line.discount && line.discount.netMinor > 0 ? line.discount : null;
     const list = listNetOf(line);
-    const vat = Math.round((line.netMinor * line.vatPercent) / 100);
-    const listVat = discount ? Math.round((list * line.vatPercent) / 100) : vat;
+    const vat = vatOfNet(line.netMinor, line.vatPercent);
+    const listVat = discount ? vatOfNet(list, line.vatPercent) : vat;
     pdf.font('b').fontSize(9).fillColor(INK).text(line.name, cols[0]!.x, y, { width: cols[0]!.w });
     pdf.font('r').fontSize(9).fillColor(INK);
     pdf.text(String(sign * line.quantity), cols[1]!.x, y, { width: cols[1]!.w, align: 'right', lineBreak: false });

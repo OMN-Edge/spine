@@ -20,6 +20,7 @@ import { watchVatCeiling } from './billing/invoicing/ceiling.js';
 import { watchPricesDaily } from './plans/price-watch.js';
 import { rewardDue } from './plans/invitations.js';
 import { mailWaitingAlerts } from './plans/watch.js';
+import { reasonOf } from './failure.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -88,7 +89,7 @@ export async function runJobs(log: (message: string, detail: Record<string, unkn
       await job.run();
     } catch (err) {
       failed++;
-      log(`${job.name} failed`, { err: err instanceof Error ? err.message : String(err) });
+      log(`${job.name} failed`, { err: reasonOf(err) });
     }
   }
   return failed;

@@ -1,8 +1,9 @@
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { logger } from 'spine-core/logger.js';
-import { journalRowOf, type Journal, type JournalRow, type UblDocument } from 'spine-anaf/index.js';
+import { journalRowOf, romanianDate, type Journal, type JournalRow, type UblDocument } from 'spine-anaf/index.js';
 import { bnrRate } from 'spine-billing/invoicing/bnr.js';
 import { sellerOf } from './seller.js';
+import { reasonOf } from '../../failure.js';
 
 /**
  * The month's summary for the accountant (`packages/anaf/src/journal.ts` draws it): the invoices and credit notes dated in the month, from the documents kept for each, whichever way they
@@ -20,7 +21,7 @@ export const periodBounds = (period: string): { from: string; to: string } => {
   const [y, m] = period.split('-').map(Number) as [number, number];
   return { from: first(y, m), to: first(y, m + 1) };
 };
-const day = (iso: string): string => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Bucharest' });
+const day = (iso: string): string => romanianDate(new Date(iso));
 const shifted = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString();
 
 export async function buildJournal(period: string, now: () => Date = () => new Date(), rateOf: typeof bnrRate = bnrRate): Promise<JournalAnswer> {
@@ -46,7 +47,7 @@ export async function buildJournal(period: string, now: () => Date = () => new D
     const currency = doc.currency.toUpperCase();
     if (currency === 'RON') return Promise.resolve(1);
     const key = `${currency}|${doc.issueDate}`;
-    if (!rates.has(key)) rates.set(key, rateOf(currency, fetch, now().getTime(), doc.issueDate).catch(err => { logger.warn('a rate for the month\'s summary could not be read', { reason: err instanceof Error ? err.message : String(err) }); return null; }));
+    if (!rates.has(key)) rates.set(key, rateOf(currency, fetch, now().getTime(), doc.issueDate).catch(err => { logger.warn('a rate for the month\'s summary could not be read', { reason: reasonOf(err) }); return null; }));
     return rates.get(key)!;
   };
   const rows: JournalRow[] = [];

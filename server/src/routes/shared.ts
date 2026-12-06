@@ -1,11 +1,19 @@
 import { existsSync, readFileSync } from 'fs';
 import { timingSafeEqual } from 'crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { v4 as uuidv4 } from 'uuid';
+import type { SharedBundle } from 'spine-core/store/types.js';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** The live link a reader's route is for: set by `liveShare` (below) before the handler runs. Unset on a route without it. */
+    share: SharedBundle;
+  }
+}
 import { getAccountsStore } from 'spine-core/store/index.js';
-import { sharedLimits } from '../config.js';
+import { landingSetting, receiptKeysSetting, sharedLimits } from '../config.js';
 import { accountEntitlements, liveSharesFor } from '../plans/entitlements.js';
-import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, readBlob, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
+import { BLOB_NAME, KEPT_LOOKUP, KEPT_NAME, SHARE_ID, blobNames, inboxNames, keptNames, blobSize, readKept, removeBlob, removeBlobs, removeInbox, removeShare, streamBlob, streamBundle, writeBlob, writeBundle, writeKept } from '../shared-files.js';
 import { createHash } from 'crypto';
 import { RECEIPT_TASKS, receiptKeys, receiptMessage, receiptSchema, signedBy } from 'spine-core/relay/receipt.js';
 import { readSlots } from '../read-slots.js';
@@ -19,21 +27,20 @@ const MAX_BLOBS = 10_000;
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import { countryOf } from '../geo.js';
 import { accessRequestMail, cardOpenedMail, cardReviewMail } from '../identity/index.js';
-import { getMailer } from '../mail/index.js';
+import { getMailer, sendQuietly } from '../mail/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { issueToken } from '../relay/token.js';
 import { relaySettings, relayEnv } from './relay.js';
-import { windowLimiter } from '../rate-limit.js';
-import { logger } from 'spine-core/logger.js';
+import { FixedWindows, windowLimiter } from '../rate-limit.js';
 import { chargeLink, linksRefuse } from '../plans/links.js';
+import { logFailure } from '../failure.js';
+import { utcDay } from '../plans/window.js';
 
 /** What a link answers when its owner's plan has used up the month's views or bytes. */
 const LINK_LIMIT = { error: 'this link has reached its limit for the month; it opens again next month', code: 'link_limit' } as const;
 /** What it answers past a hidden fair-use ceiling: neutral, and with no number or time. */
 const LINK_PAUSED = { error: 'this link is not available just now', code: 'fair_use' } as const;
 
-/** What a failure of something done after the answer, with nobody waiting on it, leaves: a line, with the reason and no content. */
-const later = (what: string) => (err: unknown) => logger.warn(`${what} failed`, { error: err instanceof Error ? err.message : String(err) });
 
 /**
  * The server's part of an encrypted share (SECURITY.md M-36, docs/crypto-design.md stage 4). A link is a sealed copy of what it
@@ -72,7 +79,8 @@ const CARD_MAX_BYTES = 64 * 1024;
 const CARD_REVIEW_MS = 365 * 24 * 60 * 60 * 1000;
 /** An owner is told of a card being opened at most this often, however often it is. */
 const CARD_MAIL_EVERY_MS = 15 * 60 * 1000;
-const cardMailed = new Map<string, number>();
+/** When each card's owner was last mailed of an opening, in the process: bounded and pruned as any window is (`rate-limit.ts`). */
+const cardMailed = new FixedWindows(() => ({ mailed: false }));
 
 export const SHARE_PASS_MS = 2 * 60 * 1000;
 
@@ -94,7 +102,7 @@ export async function relaySigned(raw: unknown, linkId: string, now = Date.now()
   const parsed = receiptSchema.safeParse(raw);
   if (!parsed.success) return false;
   const { sig, ...signed } = parsed.data;
-  const key = (await receiptKeys(process.env.SPINE_RECEIPT_KEYS)).get(signed.key);
+  const key = (await receiptKeys(receiptKeysSetting())).get(signed.key);
   if (!key || signed.subject !== `share:${linkId}` || !(RECEIPT_TASKS as readonly string[]).includes(signed.task)) return false;
   if (signed.at < now - KEPT_FRESH_MS || signed.at > now + 5 * 60_000) return false;
   return signedBy(key, receiptMessage(signed), sig);
@@ -117,7 +125,7 @@ export async function remindCardReviews(now = new Date()): Promise<number> {
     // Marked first: a mail that fails is not tried every hour, and the next year's reminder is the retry. Whoever marks it is the one that mails it,
     // so several instances running this pass at once send one mail, not one each.
     if (!(await store.shared.markReminded(due.id, now.toISOString(), year))) continue;
-    await mailer.send(cardReviewMail(owner)).then(() => { sent++; }, () => undefined);
+    if (await sendQuietly(cardReviewMail(owner), 'the card-review mail', { account: owner.id })) sent++;
   }
   return sent;
 }
@@ -163,7 +171,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
       return reply.status(429).send({ error: 'this has been read a great deal from here; try again later', code: 'read_budget' });
     }
     // What a link sends is counted against the owner's plan (`plans/links.ts`), as it starts: a read that is cut short still cost what it sent.
-    if (counted) await chargeLink(counted.userId, opened.size, counted.view).catch(() => undefined);
+    if (counted) await chargeLink(counted.userId, opened.size, counted.view).catch(logFailure('counting what a link sent', { account: counted.userId }));
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a sealed copy could not be read to the end'));
     return reply.type('application/octet-stream').header('content-length', String(opened.size)).header('Cache-Control', 'no-store').header('X-Robots-Tag', 'noindex, nofollow').send(opened.body);
@@ -175,11 +183,46 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!bundle) return null;
     if (bundle.revokedAt || Date.parse(bundle.expiresAt) <= Date.now()) {
       // Ended: nothing of it should be left on disk, whenever this is noticed.
-      if (bundle.size > 0 || bundle.blobs > 0) void sweepShares().catch(later('removing an ended share'));
+      if (bundle.size > 0 || bundle.blobs > 0) void sweepShares().catch(logFailure('removing an ended share'));
       return 'ended' as const;
     }
     return bundle;
   };
+
+  /**
+   * A route of a link's reader, before its handler: a link that is no share answers 404, one that ended 410 (and says so, `ended`), and where
+   * `key` names where the value only the share's key makes is sent (S-48, S-91), a request without it answers 403. `card` says what a card is
+   * to the route: refused (it has no model calls nor translations), read without the key (it is opened from a printed code), or held to the
+   * key as a share is. The live link is `req.share`.
+   */
+  const liveShare = (opts: { key?: 'header' | 'body'; card?: 'refused' | 'keyless' | 'checked' } = {}) => async (req: FastifyRequest, reply: FastifyReply) => {
+    const bundle = await live((req.params as { id: string }).id);
+    if (!bundle) return reply.status(404).send({ error: 'not found' });
+    if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
+    if (bundle.kind === 'card' && opts.card === 'refused') return reply.status(404).send({ error: 'not found' });
+    if (opts.key && !(bundle.kind === 'card' && opts.card === 'keyless')) {
+      const given = opts.key === 'header' ? req.headers['x-spine-check'] : (req.body as { check?: unknown } | undefined)?.check;
+      if (!showsKey(bundle, given)) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+    }
+    req.share = bundle;
+  };
+
+  /** What the owner's device sends with a copy or a card beside its bytes: the value only its key makes, and whose records it is of. */
+  const readShareHeaders = (req: FastifyRequest): { passCheck: string; profile: string | null } | { error: string } => {
+    const passCheck = req.headers['x-spine-pass-check'];
+    if (typeof passCheck !== 'string' || !PASS_CHECK.test(passCheck)) return { error: 'the pass check is needed, in the expected form' };
+    const profile = req.headers['x-spine-profile'];
+    if (profile !== undefined && (typeof profile !== 'string' || !OBJECT_ID.test(profile))) return { error: 'the person is not named in the expected form' };
+    return { passCheck, profile: profile ?? null };
+  };
+
+  /** What the store's refusal of a copy or a card answers. */
+  const refusedPut = (reply: FastifyReply, put: 'taken' | 'revoked' | 'too_many_cards', what: 'card' | 'share') => {
+    if (put === 'too_many_cards') return reply.status(409).send({ error: 'too many cards are on; turn one off first', code: 'too_many_cards' });
+    return reply.status(put === 'taken' ? 404 : 409).send({ error: put === 'taken' ? 'not found' : what === 'card' ? 'this card was turned off' : 'this share was revoked' });
+  };
+
+  const noRoom = (reply: FastifyReply) => reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
 
   // ── The owner's ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -189,14 +232,11 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     // The emergency card: one sealed bundle with no end of its own, outside the plan's share limits (it is on every plan), small, and never waiting for approval.
     if (req.headers['x-spine-kind'] === 'card') {
       if (!SHARE_ID.test(id) || !Buffer.isBuffer(req.body) || req.body.length === 0 || req.body.length > CARD_MAX_BYTES) return reply.status(400).send({ error: 'an id and a sealed card of at most 64 KB are needed' });
-      if (!(await spaceFor(req.body.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
-      const cardCheck = req.headers['x-spine-pass-check'];
-      if (typeof cardCheck !== 'string' || !PASS_CHECK.test(cardCheck)) return reply.status(400).send({ error: 'the pass check is needed, in the expected form' });
-      const person = req.headers['x-spine-profile'];
-      if (person !== undefined && (typeof person !== 'string' || !OBJECT_ID.test(person))) return reply.status(400).send({ error: 'the person is not named in the expected form' });
-      const put = await getAccountsStore().shared.put(req.userId, { id, expiresAt: CARD_NO_END, requireApproval: false, size: req.body.length, blobs: 0, blobBytes: 0, kind: 'card', passCheck: cardCheck, profileId: (person as string | undefined) ?? null }, new Date().toISOString());
-      if (put === 'too_many_cards') return reply.status(409).send({ error: 'too many cards are on; turn one off first', code: 'too_many_cards' });
-      if (put !== 'ok') return reply.status(put === 'taken' ? 404 : 409).send({ error: put === 'taken' ? 'not found' : 'this card was turned off' });
+      if (!(await spaceFor(req.body.length))) return noRoom(reply);
+      const sent = readShareHeaders(req);
+      if ('error' in sent) return reply.status(400).send(sent);
+      const put = await getAccountsStore().shared.put(req.userId, { id, expiresAt: CARD_NO_END, requireApproval: false, size: req.body.length, blobs: 0, blobBytes: 0, kind: 'card', passCheck: sent.passCheck, profileId: sent.profile }, new Date().toISOString());
+      if (put !== 'ok') return refusedPut(reply, put, 'card');
       await writeBundle(id, req.body);
       return reply.status(201).send({ ok: true });
     }
@@ -225,16 +265,14 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (used.bytes - (replacing ? existing.size + (keep ? 0 : existing.blobBytes) : 0) + req.body.length > limits.totalBytes) return reply.status(413).send({ error: 'the shares hold too much; revoke one first', code: 'full' });
     // What a recipient's browser must show to get the pass for its model calls: a value only the share's key makes, which the owner's device
     // sends with the copy (S-48). A copy sent again without one keeps the value it has.
-    if (!(await spaceFor(req.body.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
-    const passCheck = req.headers['x-spine-pass-check'];
-    if (typeof passCheck !== 'string' || !PASS_CHECK.test(passCheck)) return reply.status(400).send({ error: 'the pass check is needed, in the expected form' });
-    // A device that has not heard of a key changed on another would put the copy back under the old one, and the old address would open again (S-96).
-    if (replacing && existing.passCheck && existing.passCheck !== passCheck && req.headers['x-spine-new-key'] !== '1') return reply.status(409).send({ error: 'this link’s key was changed on another device; open the records again and retry', code: 'key_changed' });
+    if (!(await spaceFor(req.body.length))) return noRoom(reply);
     // Which person's records the copy is of, as the device that made it says: their owner may end it, and it ends with its maker's access (T-101).
-    const profile = req.headers['x-spine-profile'];
-    if (profile !== undefined && (typeof profile !== 'string' || !OBJECT_ID.test(profile))) return reply.status(400).send({ error: 'the person is not named in the expected form' });
-    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck, profileId: (profile as string | undefined) ?? null }, new Date().toISOString());
-    if (put !== 'ok') return reply.status(put === 'taken' ? 404 : 409).send({ error: put === 'taken' ? 'not found' : 'this share was revoked' });
+    const sent = readShareHeaders(req);
+    if ('error' in sent) return reply.status(400).send(sent);
+    // A device that has not heard of a key changed on another would put the copy back under the old one, and the old address would open again (S-96).
+    if (replacing && existing.passCheck && existing.passCheck !== sent.passCheck && req.headers['x-spine-new-key'] !== '1') return reply.status(409).send({ error: 'this link’s key was changed on another device; open the records again and retry', code: 'key_changed' });
+    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck: sent.passCheck, profileId: sent.profile }, new Date().toISOString());
+    if (put !== 'ok') return refusedPut(reply, put, 'share');
     if (!keep) await removeBlobs(id);
     await writeBundle(id, req.body);
     return reply.status(201).send({ ok: true });
@@ -270,13 +308,14 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const bundle = await ownBundle(req.userId, req.params.id);
     if (!bundle) return reply.status(404).send({ error: 'not found' });
     if (!BLOB_NAME.test(name) || !Buffer.isBuffer(req.body) || req.body.length === 0) return reply.status(400).send({ error: 'a name and the sealed file are needed' });
-    if (!(await spaceFor(req.body.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
-    const old = await readBlob(bundle.id, name);
-    if (!old && bundle.blobs >= MAX_BLOBS) return reply.status(413).send({ error: 'a share holds at most 10,000 page images', code: 'full' });
+    if (!(await spaceFor(req.body.length))) return noRoom(reply);
+    // Only its size: an image sent again replaces the one before, which is counted out (a size, never read: it can be large).
+    const old = await blobSize(bundle.id, name);
+    if (old === null && bundle.blobs >= MAX_BLOBS) return reply.status(413).send({ error: 'a share holds at most 10,000 page images', code: 'full' });
     const used = await store.shared.usage(req.userId, new Date().toISOString());
-    if (used.bytes - (old?.length ?? 0) + req.body.length > limits.totalBytes) return reply.status(413).send({ error: 'the shares hold too much; revoke one first', code: 'full' });
+    if (used.bytes - (old ?? 0) + req.body.length > limits.totalBytes) return reply.status(413).send({ error: 'the shares hold too much; revoke one first', code: 'full' });
     await writeBlob(bundle.id, name, req.body);
-    if (old) await store.shared.removeBlob(req.userId, bundle.id, old.length);
+    if (old !== null) await store.shared.removeBlob(req.userId, bundle.id, old);
     await store.shared.addBlob(req.userId, bundle.id, req.body.length);
     return reply.status(201).send({ ok: true });
   });
@@ -298,9 +337,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     let removed = 0;
     for (const name of await blobNames(bundle.id)) {
       if (kept.has(name)) continue;
-      const bytes = await readBlob(bundle.id, name);
+      const size = await blobSize(bundle.id, name);
       await removeBlob(bundle.id, name);
-      if (bytes) await getAccountsStore().shared.removeBlob(req.userId, bundle.id, bytes.length);
+      if (size !== null) await getAccountsStore().shared.removeBlob(req.userId, bundle.id, size);
       removed++;
     }
     return reply.send({ removed });
@@ -310,7 +349,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const { expires_at: expires, require_approval: approval } = req.body ?? {};
     if (expires !== undefined && (typeof expires !== 'string' || !ISO.test(expires) || Date.parse(expires) <= Date.now() || Date.parse(expires) - Date.now() > 31 * 24 * 60 * 60 * 1000)) return reply.status(400).send({ error: 'expires_at must be a time within the next 31 days' });
     if (approval !== undefined && typeof approval !== 'boolean') return reply.status(400).send({ error: 'require_approval must be true or false' });
-    if (approval === true && req.userId && (await accountEntitlements(req.userId))?.approvalMode === false) return reply.status(402).send({ error: 'approving visitors is not part of the account’s plan', code: 'plan_required' });
+    if (approval === true && (await accountEntitlements(req.userId))?.approvalMode === false) return reply.status(402).send({ error: 'approving visitors is not part of the account’s plan', code: 'plan_required' });
     // Giving one that ended a new end makes it live again, so it takes a place among the live ones.
     const ended = expires !== undefined && SHARE_ID.test(req.params.id) ? await getAccountsStore().shared.get(req.params.id) : null;
     if (ended && ended.userId === req.userId && Date.parse(ended.expiresAt) <= Date.now() && (await getAccountsStore().shared.usage(req.userId, new Date().toISOString())).bundles >= (await liveSharesFor(req.userId))) {
@@ -328,7 +367,7 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (!SHARE_ID.test(req.params.id)) return reply.status(404).send({ error: 'not found' });
     const found = await store.shared.get(req.params.id);
     const keeper = found?.profileId && found.userId !== req.userId && (await store.delegations.ownedBy(req.userId)).some(g => g.delegate_pin !== null && g.delegate_user_id === found.userId && g.profile_id === found.profileId) && (await keepsPerson(req.userId, found.userId, found.profileId));
-    const by = keeper ? found!.userId : req.userId;
+    const by = keeper && found ? found.userId : req.userId;
     if (!(await store.shared.revoke(by, req.params.id, new Date().toISOString()))) return reply.status(404).send({ error: 'not found' });
     await removeShare(req.params.id);
     return reply.send({ ok: true });
@@ -400,29 +439,23 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
 
   const read = { config: { rateLimit: opts.readPerSource ?? { max: 60, timeWindow: '1 minute' } } };
 
-  app.get<{ Params: { id: string } }>('/api/shared/:id/meta', read, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle) return reply.status(404).send({ error: 'not found' });
-    if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
+  app.get<{ Params: { id: string } }>('/api/shared/:id/meta', { ...read, preHandler: liveShare() }, async (req, reply) => {
+    const bundle = req.share;
     return reply.header('Cache-Control', 'no-store').send({ kind: bundle.kind, expires_at: bundle.kind === 'card' ? null : bundle.expiresAt, approval: bundle.requireApproval, size: bundle.size, blobs: bundle.blobs, relay: relaySettings() !== null });
   });
 
-  app.get<{ Params: { id: string } }>('/api/shared/:id/bundle', read, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle) return reply.status(404).send({ error: 'not found' });
-    if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
-    // What it reads is counted on the owner's plan, so the id alone (it is in the address and in logs) reads nothing: the browser shows what only the key makes (S-91).
-    if (bundle.kind === 'share' && !showsKey(bundle, req.headers['x-spine-check'])) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+  // What it reads is counted on the owner's plan, so the id alone (it is in the address and in logs) reads nothing: the browser shows what only the key makes (S-91).
+  app.get<{ Params: { id: string } }>('/api/shared/:id/bundle', { ...read, preHandler: liveShare({ key: 'header', card: 'keyless' }) }, async (req, reply) => {
+    const bundle = req.share;
     const refused = await limited(bundle);
     if (refused) return reply.status(429).send(refused === 'plan' ? LINK_LIMIT : LINK_PAUSED);
     return sendSealed(req, reply, `bundle:${bundle.id}`, () => streamBundle(bundle.id), bundle.kind === 'share' ? { userId: bundle.userId, view: true } : undefined);
   });
 
-  app.get<{ Params: { id: string; n: string } }>('/api/shared/:id/blob/:n', { config: { rateLimit: opts.readPerSource ?? { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const bundle = await live(req.params.id);
+  app.get<{ Params: { id: string; n: string } }>('/api/shared/:id/blob/:n', { config: { rateLimit: opts.readPerSource ?? { max: 600, timeWindow: '1 minute' } }, preHandler: liveShare({ key: 'header', card: 'keyless' }) }, async (req, reply) => {
+    const bundle = req.share;
     const name = req.params.n;
-    if (!bundle || bundle === 'ended' || !BLOB_NAME.test(name)) return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
-    if (bundle.kind === 'share' && !showsKey(bundle, req.headers['x-spine-check'])) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+    if (!BLOB_NAME.test(name)) return reply.status(404).send({ error: 'not found' });
     const refused = await limited(bundle);
     if (refused) return reply.status(429).send(refused === 'plan' ? LINK_LIMIT : LINK_PAUSED);
     return sendSealed(req, reply, `blob:${bundle.id}`, () => streamBlob(bundle.id, name), bundle.kind === 'share' ? { userId: bundle.userId, view: false } : undefined);
@@ -433,11 +466,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
   const perLink = windowLimiter(opts.requestPerLink ?? { max: 10, windowMs: 60 * 60 * 1000 }, req => (req.params as { id?: string }).id ?? '', 'too many requests for this link, try again later', 'share access request per link');
   app.post<{ Params: { id: string }; Body: { key?: unknown; note?: unknown } }>(
     '/api/shared/:id/access-request',
-    { config: { rateLimit: opts.requestPerSource ?? { max: 10, timeWindow: '1 minute' } }, preHandler: perLink },
+    { config: { rateLimit: opts.requestPerSource ?? { max: 10, timeWindow: '1 minute' } }, preHandler: [perLink, liveShare()] },
     async (req, reply) => {
-      const bundle = await live(req.params.id);
-      if (!bundle) return reply.status(404).send({ error: 'not found' });
-      if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
+      const bundle = req.share;
       const key = req.body?.key;
       if (typeof key !== 'string' || !VISITOR_KEY.test(key)) return reply.status(400).send({ error: 'a public key is needed' });
       if (!bundle.requireApproval) return reply.status(409).send({ error: 'this link does not need approval' });
@@ -454,20 +485,17 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
         const again = (await getAccountsStore().shared.pendingRequests(bundle.userId)).find(r => r.bundleId === bundle.id && r.visitorKey === key);
         return reply.header('Cache-Control', 'no-store').send({ request_id: again?.id ?? null, status: again?.status ?? 'pending', known: true });
       }
-      const mailer = getMailer();
-      if (mailer.enabled) {
+      if (getMailer().enabled) {
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country)).catch(later('mailing the owner about a request to open a share'));
+        if (owner) void sendQuietly(accessRequestMail(owner, publicUrl(`/share-requests/${id}`), requestedAt, country), 'the mail of a request to open a share', { account: owner.id });
       }
       return reply.status(202).header('Cache-Control', 'no-store').send({ request_id: id, status: 'pending' });
     },
   );
 
   // The browser asks what became of its request; an approval carries the share key wrapped to its own key.
-  app.get<{ Params: { id: string; rid: string } }>('/api/shared/:id/access-request/:rid', read, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle) return reply.status(404).send({ error: 'not found' });
-    if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
+  app.get<{ Params: { id: string; rid: string } }>('/api/shared/:id/access-request/:rid', { ...read, preHandler: liveShare() }, async (req, reply) => {
+    const bundle = req.share;
     const found = await getAccountsStore().shared.getRequest(bundle.id, req.params.rid);
     if (!found) return reply.status(404).send({ error: 'not found' });
     return reply.header('Cache-Control', 'no-store').send({ status: found.status, wrapped_key: found.status === 'approved' ? found.wrappedKey : null });
@@ -477,22 +505,19 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
   // world and when are kept; never an address.
   // It takes the value only the share's key makes, as the pass does, and the store keeps at most a thousand openings waiting to be collected
   // for a share, so the owner's record of who read a link cannot be filled by someone who holds only its id (S-54).
-  app.post<{ Params: { id: string }; Body: { document_id?: unknown; check?: unknown } }>('/api/shared/:id/opened', { config: { rateLimit: opts.readPerSource ?? { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
-    if (!showsKey(bundle, req.body?.check)) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+  app.post<{ Params: { id: string }; Body: { document_id?: unknown; check?: unknown } }>('/api/shared/:id/opened', { config: { rateLimit: opts.readPerSource ?? { max: 120, timeWindow: '1 minute' } }, preHandler: liveShare({ key: 'body' }) }, async (req, reply) => {
+    const bundle = req.share;
     const doc = req.body?.document_id;
     if (doc !== undefined && doc !== null && (typeof doc !== 'string' || !DOC_ID.test(doc))) return reply.status(400).send({ error: 'document_id must be an id' });
     await getAccountsStore().shared.logOpen(bundle.id, new Date().toISOString(), await countryOf(req.ip ?? null), (doc as string | null | undefined) ?? null, typeof doc === 'string');
-    if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', new Date().toISOString().slice(0, 10)).catch(() => undefined);
+    if (typeof doc !== 'string') await getAccountsStore().metrics.bump(bundle.kind === 'card' ? 'card_opened' : 'share_opened', utcDay(new Date())).catch(logFailure('counting a link opened'));
     if (bundle.kind === 'card' && typeof doc !== 'string') {
       // Every opening is logged (above); the owner is mailed the first in a while, so a card shown ten times at a desk is one mail.
-      const last = cardMailed.get(bundle.id) ?? 0;
-      const mailer = getMailer();
-      if (mailer.enabled && Date.now() - last > CARD_MAIL_EVERY_MS) {
-        cardMailed.set(bundle.id, Date.now());
+      const last = cardMailed.current(bundle.id, Date.now(), CARD_MAIL_EVERY_MS);
+      if (getMailer().enabled && !last.mailed) {
+        cardMailed.keep(bundle.id, { ...last, mailed: true });
         const owner = await getAccountsStore().users.findById(bundle.userId);
-        if (owner) void mailer.send(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null))).catch(later('mailing the owner about a card being opened'));
+        if (owner) void sendQuietly(cardOpenedMail(owner, new Date().toISOString(), await countryOf(req.ip ?? null)), 'the mail of a card being opened', { account: owner.id });
       }
     }
     return reply.status(204).send();
@@ -500,24 +525,19 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
 
   // How the recipient's browser should behave when it translates or asks a question: the same settings as the owner's device is given, with
   // the relay as the model's host. Settings only (model names, switches), nothing secret.
-  app.get<{ Params: { id: string } }>('/api/shared/:id/config', read, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
+  app.get<{ Params: { id: string } }>('/api/shared/:id/config', { ...read, preHandler: liveShare() }, async (_req, reply) => {
     const settings = relaySettings();
     // Where the footer leads is the operator's to name, relay or no relay: the recipient's core cannot read this process's environment.
-    const landing = (process.env.SPINE_LANDING_URL ?? '').trim();
+    const landing = landingSetting();
     return reply.header('Cache-Control', 'no-store').send({ env: { ...(landing ? { SPINE_LANDING_URL: landing } : {}), ...(settings ? relayEnv(settings) : {}) } });
   });
 
   // A pass for the model calls a recipient's browser makes while reading (translating, asking): good for the share's own time only,
   // counted against the share. Whoever holds the link may make them, as they may read what it shares: the id is in the address and in logs,
   // so it is not enough, and the browser shows a value only the key makes (S-48); a copy with none stored is refused.
-  app.post<{ Params: { id: string }; Body: { check?: unknown } }>('/api/shared/:id/relay-token', { config: { rateLimit: opts.readPerSource ?? { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
-    // A card is read, never asked about: it has no model calls.
-    if (bundle.kind === 'card') return reply.status(404).send({ error: 'not found' });
-    if (!showsKey(bundle, req.body?.check)) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+  // A card is read, never asked about: it has no model calls.
+  app.post<{ Params: { id: string }; Body: { check?: unknown } }>('/api/shared/:id/relay-token', { config: { rateLimit: opts.readPerSource ?? { max: 30, timeWindow: '1 minute' } }, preHandler: liveShare({ key: 'body', card: 'refused' }) }, async (req, reply) => {
+    const bundle = req.share;
     const settings = relaySettings();
     if (!settings) return reply.status(503).send({ error: 'this instance has no relay for model calls', code: 'no_relay' });
     const left = Date.parse(bundle.expiresAt) - Date.now();
@@ -528,12 +548,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
   // A reader's page keeps a translation it caused (SECURITY.md M-56): one call, sealed with the link's key (the server cannot open it), beside the
   // relay's receipt, under a lookup made from the key. Only with the value only the key makes, for a live link that is not a card, with a receipt
   // the relay signed for this link's pass lately, once a receipt, within the link's count and the free-space reserve (S-56). Gone with the link.
-  app.post<{ Params: { id: string }; Body: { check?: unknown; lookup?: unknown; receipt?: unknown; sealed?: unknown } }>('/api/shared/:id/translations', { config: { rateLimit: opts.readPerSource ?? { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
-    if (bundle.kind === 'card') return reply.status(404).send({ error: 'not found' });
-    const { check, lookup, receipt, sealed } = req.body ?? {};
-    if (!showsKey(bundle, check)) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+  app.post<{ Params: { id: string }; Body: { check?: unknown; lookup?: unknown; receipt?: unknown; sealed?: unknown } }>('/api/shared/:id/translations', { config: { rateLimit: opts.readPerSource ?? { max: 120, timeWindow: '1 minute' } }, preHandler: liveShare({ key: 'body', card: 'refused' }) }, async (req, reply) => {
+    const bundle = req.share;
+    const { lookup, receipt, sealed } = req.body ?? {};
     if (typeof lookup !== 'string' || !KEPT_LOOKUP.test(lookup) || typeof sealed !== 'string' || !SEALED.test(sealed) || sealed.length > Math.ceil(KEPT_MAX_BYTES * 4 / 3)) {
       return reply.status(400).send({ error: 'a lookup and a sealed call of at most 256 KB are needed' });
     }
@@ -543,17 +560,14 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (held.includes(name)) return reply.send({ ok: true });
     if (held.length >= KEPT_PER_LINK) return reply.status(429).send({ error: 'this link keeps no more translations', code: 'kept_full' });
     const bytes = Buffer.from(JSON.stringify({ receipt, sealed }));
-    if (!(await spaceFor(bytes.length))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
+    if (!(await spaceFor(bytes.length))) return noRoom(reply);
     await writeKept(bundle.id, name, bytes);
     return reply.status(201).send({ ok: true });
   });
 
   // What is kept for a lookup, for the next reader's page to check against its own text before it asks the model (M-56).
-  app.get<{ Params: { id: string }; Querystring: { lookup?: string } }>('/api/shared/:id/translations', read, async (req, reply) => {
-    const bundle = await live(req.params.id);
-    if (!bundle || bundle === 'ended') return reply.status(bundle === 'ended' ? 410 : 404).send({ error: bundle === 'ended' ? 'this link is no longer active' : 'not found' });
-    if (bundle.kind === 'card') return reply.status(404).send({ error: 'not found' });
-    if (!showsKey(bundle, req.headers['x-spine-check'])) return reply.status(403).send({ error: 'the share’s key is needed for this', code: 'share_key_needed' });
+  app.get<{ Params: { id: string }; Querystring: { lookup?: string } }>('/api/shared/:id/translations', { ...read, preHandler: liveShare({ key: 'header', card: 'refused' }) }, async (req, reply) => {
+    const bundle = req.share;
     const lookup = req.query.lookup;
     if (typeof lookup !== 'string' || !KEPT_LOOKUP.test(lookup)) return reply.status(400).send({ error: 'a lookup is needed' });
     const calls: unknown[] = [];

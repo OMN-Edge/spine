@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,6 +41,9 @@ export default defineConfig({
       // Files the tests write go in a directory of their own, never in the repository's.
       DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'spine-test-data-')),
       ANTHROPIC_API_KEY: '',
+      // The server's secret, made for this run and in no file: every signed link and sealed key is made from it, and a process without one refuses
+      // to make any (config.ts `serverKey`), as the server does. `buildTestApp` uses the same one.
+      SESSION_SECRET: `session-${randomBytes(24).toString('hex')}`,
     },
     coverage: {
       provider: 'v8',

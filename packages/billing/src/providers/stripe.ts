@@ -82,7 +82,9 @@ function codeOf(promo: Record<string, unknown>): DiscountCode | null {
 const withSessionRef = (url: string): string => `${url}${url.includes('?') ? '&' : '?'}ref={CHECKOUT_SESSION_ID}`;
 /** An id that may come bare or expanded into the object it names. */
 const idOf = (v: unknown): string | null => str(v) ?? (v && typeof v === 'object' ? str((v as { id?: unknown }).id) : null);
-const isoOfUnix = (v: unknown): string | null => (typeof v === 'number' && Number.isFinite(v) ? new Date(v * 1000).toISOString() : null);
+/** How many digits a currency's smallest unit is of its major one (2 for the euro, 0 for the yen, 3 for the dinar), as `Intl` knows it. */
+const minorDigits = (currency: string): number => new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+const isoOfUnix =(v: unknown): string | null => (typeof v === 'number' && Number.isFinite(v) ? new Date(v * 1000).toISOString() : null);
 /** The time a line pays for, from the two instants Stripe gives; null where either is missing or they are the same (a thing bought once has no period). */
 function periodOf(start: unknown, end: unknown): { from: string; to: string } | null {
   const from = isoOfUnix(start);
@@ -614,15 +616,14 @@ export function stripeProvider(config: Enabled, presentation: Presentation): Bil
       },
     },
 
-    /** What Stripe says about a price: its amount in the major unit, its currency and how often it repeats (null for a thing bought once). */
+    /** What Stripe says about a price: its amount as Stripe counts it and in the major unit, its currency and how often it repeats (null for a thing bought once). */
     async readPrice(id: string): Promise<PriceReading> {
       const price = await call('GET', `/v1/prices/${encodeURIComponent(id)}`);
       const minor = price.unit_amount;
       const currency = str(price.currency)?.toUpperCase();
       if (price.active === false || typeof minor !== 'number' || !Number.isInteger(minor) || minor < 0 || !currency) throw new Error('a price the payment provider returned cannot be shown');
-      const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
       const interval = (price.recurring as { interval?: unknown } | null | undefined)?.interval;
-      return { amount: minor / 10 ** digits, currency, interval: typeof interval === 'string' ? interval : null, productId: idOf(price.product) };
+      return { amount: minor / 10 ** minorDigits(currency), amountMinor: minor, currency, interval: typeof interval === 'string' ? interval : null, productId: idOf(price.product) };
     },
 
     async previewChange(subscriptionId: string, priceId: string, at: number): Promise<ChangePreview> {

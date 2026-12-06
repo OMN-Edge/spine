@@ -1,5 +1,6 @@
 import type { InvoiceDraft, InvoiceIssuer, IssuedInvoice } from './issuer.js';
 import { InvoiceError } from './issuer.js';
+import { reasonOf } from '../reason.js';
 
 /**
  * Billyou (billyou.ro, run by Billu SRL), a Romanian invoicing service with an API. What is used is Billyou's own API reference (`openapi-snapshot.json`, as the
@@ -67,7 +68,7 @@ export function billyouIssuer(settings: BillyouSettings): InvoiceIssuer {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch (err) {
-      throw new InvoiceError(`Billyou could not be reached: ${err instanceof Error ? err.message : String(err)}`, true);
+      throw new InvoiceError(`Billyou could not be reached: ${reasonOf(err)}`, true);
     }
     const answer = (await res.json().catch(() => ({}))) as BillyouAnswer;
     if (!res.ok || answer.success === false) {

@@ -4,6 +4,7 @@ import { resolveDataDir } from 'spine-core/config.js';
 import { logger } from 'spine-core/logger.js';
 import type { PlanId } from 'spine-core/billing/plans.js';
 import type { AccountsStore } from 'spine-core/store/types.js';
+import { reasonOf } from '../failure.js';
 
 /**
  * The hidden fair-use ceilings (SECURITY.md **M-45**): what no use of an archive reaches and an abuse of an account does, so that one hostile account
@@ -143,7 +144,7 @@ function current(env: NodeJS.ProcessEnv = process.env): Loaded {
   if (loaded && loaded.mtime === mtime) return loaded.value;
   let value: Loaded = { fairUse: DEFAULTS, watch: DEFAULT_WATCH, prices: DEFAULT_PRICES };
   if (file && mtime) {
-    try { value = merge(value, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch (err) { logger.warn('the fair-use file could not be read; the built-in ceilings are used', { reason: err instanceof Error ? err.message : String(err) }); }
+    try { value = merge(value, JSON.parse(fs.readFileSync(file, 'utf8'))); } catch (err) { logger.warn('the fair-use file could not be read; the built-in ceilings are used', { reason: reasonOf(err) }); }
   }
   if (overrides) value = merge(value, overrides);
   loaded = { at: now, mtime, value };

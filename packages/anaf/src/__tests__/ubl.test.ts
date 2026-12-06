@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildUbl, digitsOf, money, routeOf, totalsOf, UblError, type UblDocument } from '../ubl.js';
+import { buildUbl, digitsOf, routeOf, totalsOf, UblError, type UblDocument } from '../ubl.js';
+import { decimal as money } from '../format.js';
 import { netLines, partLines } from '../issuer.js';
 
 /** The e-Factura XML (`ubl.ts`): what ANAF's rules ask of it, and that the files are valid UBL against the OASIS schemas the repository keeps. */

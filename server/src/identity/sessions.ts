@@ -42,7 +42,7 @@ export type DeviceState = 'first' | 'known' | 'new';
  */
 export async function startSession(req: FastifyRequest, reply: FastifyReply, userId: string, authVersion: number, options: { passwordTyped?: boolean } = {}): Promise<DeviceState> {
   const now = new Date();
-  const session = req.session as SessionData;
+  const session = req.session;
   session.userId = userId;
   session.authVersion = authVersion;
   session.sid = randomUUID();
