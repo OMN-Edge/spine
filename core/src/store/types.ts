@@ -1430,7 +1430,7 @@ export interface DelegationRepository {
    * has no way to know their keys and they never met, so they are invited again, or, given a key, is paused holding it (the one the old owner's
    * pin of the new owner makes authentic); the owner it came from gets a grant of their own (`former.grantId`), a guardian's, paused, with the new
    * key sealed to them, so the new owner decides whether they come back; the old `self` grant ends; invitations for the profile are cancelled. `before` receives what is to move
-   * and runs once the step is known to be possible and before anything changes (it copies the sealed files across), so its failure changes
+   * and runs once the step is known to be possible and before anything changes (the caller, which copied the sealed files across before, checks there that they are what moves), so its failure changes
    * nothing. Not subject to the plan's limits on people or size: nothing is refused because of what a plan holds. Null if it is not possible
    * (the grant is not the caller's, active and `self`; the objects named are not exactly the profile's live ones; the grants are not exactly the
    * others held; the new owner's vault has, or had, an object of one of the ids, whose file would be written over); `no_vault` if the new owner has none.

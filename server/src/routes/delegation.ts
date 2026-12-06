@@ -16,6 +16,7 @@ import { tellDates } from './reminders.js';
 import { PASS_MS, relaySettings } from './relay.js';
 import { issueToken } from '../relay/token.js';
 import { deleteObject, getObject, keepsPerson, listObjects, putObject, type ObjectScope } from './vault.js';
+import { logFailure } from '../failure.js';
 
 /**
  * Letting another account into one profile (FR-PRF-02, SECURITY.md **M-49**). The owner's device seals the profile key under a key a one-time
@@ -305,18 +306,41 @@ export async function delegationRoutes(app: FastifyInstance, opts: DelegationRou
       if (grant.delegate_pin === null) return reply.status(409).send({ error: 'the owner has not confirmed this person yet', code: 'not_confirmed' });
       // Who else looked after the person, read before the grant becomes the taker's own and is no longer listed.
       const others = (await repo().madeTo(req.userId)).find(g => g.id === grant.id)?.others ?? [];
-      const done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
-        async move => {
-          // The sealed files go across first; a failure here changes nothing at all.
-          for (const id of move.objectIds) {
-            const file = await readObject(move.fromUserId, id);
-            if (!file) throw new Error('a sealed object is missing');
-            await writeObject(req.userId, id, file);
-          }
-          await writeObject(req.userId, move.profileId, bytes);
-        });
+      if (!(await store.vault.getKeys(req.userId))) return reply.status(409).send({ error: 'this account has no vault yet', code: 'no_vault' });
+      const conflict = () => reply.status(409).send({ error: 'the records changed; try again', code: 'conflict' });
+      // The sealed files are copied across before the step, so the database's rows are not held locked while up to 100,000 of them are; the step
+      // then checks again under its locks, and whatever it refuses is taken back. Only the owner's live objects of this profile are copied, and only
+      // to ids the taker's vault has never held, whose files a copy cannot write over (S-112).
+      const from = grant.owner_user_id;
+      const ids = objectList.map(o => o.id as string);
+      const theirs = new Map((await store.vault.list(from, 0)).map(o => [o.id, o]));
+      const mine = new Set((await store.vault.list(req.userId, 0)).map(o => o.id));
+      if (new Set(ids).size !== ids.length || ids.some(id => { const o = theirs.get(id); return !o || o.deleted || o.kind === 'profile' || o.profile_id !== grant.profile_id; }) || [...ids, grant.profile_id].some(id => mine.has(id))) return conflict();
+      const copied: string[] = [];
+      const takeBack = async () => { for (const id of copied) await removeObject(req.userId, id).catch(logFailure('taking back a sealed object copied for a promotion that did not happen', { account: req.userId })); };
+      let done: Awaited<ReturnType<ReturnType<typeof repo>['promote']>>;
+      try {
+        for (const id of ids) {
+          const file = await readObject(from, id);
+          if (!file) throw new Error('a sealed object is missing');
+          copied.push(id);
+          await writeObject(req.userId, id, file);
+        }
+        copied.push(grant.profile_id);
+        await writeObject(req.userId, grant.profile_id, bytes);
+        done = await repo().promote(req.userId, grant.id, { profileWrapped, profileSize: bytes.length, objects: objectList.map(o => ({ id: o.id as string, wrappedKey: o.wrapped_key as string })), grants: grantList.map(g => ({ id: g.id as string, wrappedKey: g.wrapped_key === null ? null : (g.wrapped_key as string) })), former: { grantId: (formerId as string | undefined) ?? randomUUID(), wrappedKey: formerKey } }, new Date().toISOString(),
+          // Under the step's locks: what moves is what was copied, from the owner it was copied from, or nothing changes.
+          async move => {
+            const moving = [...move.objectIds].sort();
+            if (move.fromUserId !== from || move.profileId !== grant.profile_id || moving.length !== ids.length || [...ids].sort().some((id, i) => id !== moving[i])) throw new Error('the records changed during the promotion');
+          });
+      } catch (err) {
+        await takeBack();
+        throw err;
+      }
+      if (done === 'no_vault' || !done) await takeBack();
       if (done === 'no_vault') return reply.status(409).send({ error: 'this account has no vault yet', code: 'no_vault' });
-      if (!done) return reply.status(409).send({ error: 'the records changed; try again', code: 'conflict' });
+      if (!done) return conflict();
       // The others who looked after the person lose their access here, and the links they made of these records go with it (T-101).
       for (const other of others) {
         const holder = await getAccountsStore().users.findByEmail(other.delegate_email);
