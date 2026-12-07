@@ -16,6 +16,8 @@ export default function SaveStatus() {
     window.addEventListener(SAVE_STATE_CHANGED, on);
     return () => window.removeEventListener(SAVE_STATE_CHANGED, on);
   }, []);
+  // Said on the page too, for what waits for it from outside (the app check waits for the save before a reload, as a person would be warned to).
+  useEffect(() => { document.documentElement.dataset.saved = state.unsaved ? 'no' : 'yes'; }, [state.unsaved]);
   useEffect(() => {
     if (!state.unsaved) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
