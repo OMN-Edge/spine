@@ -553,6 +553,38 @@ try {
   const reviewedDoc = waiting[0]?.replace('?edit=1', '');
   const reviewNote = 'Compared with the paper copy at the clinic';
   const reviewValue = 'Value set in the review';
+  // Presses Review and watches the next seven seconds: whether the form came, and whether it went again by itself. Pressed again (up to three
+  // times) only to read what was saved; a second press needed, or a form that closed itself, is the app's to explain and fails the step that asked.
+  const pressReview = async () => {
+    const presses = [];
+    let kept = null;
+    for (let attempt = 0; attempt < 3 && !kept; attempt++) {
+      // What the click reached, and whether the button moved between being aimed at and pressed: a press that misses is told from one that is ignored.
+      await p.evaluate(() => { if (!window.__clicks) { window.__clicks = []; document.addEventListener('click', e => window.__clicks.push((e.target.closest?.('button,a')?.innerText ?? e.target.tagName ?? '').trim().slice(0, 40)), true); } window.__clicks.length = 0; });
+      const button = await el(p, () => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled));
+      const aimed = await button.boundingBox();
+      await button.click();
+      const pressedAt = await button.boundingBox().catch(() => null);
+      const seen = await p.evaluate(() => new Promise(done => {
+        let opened = false; const start = Date.now();
+        const tick = () => {
+          const form = document.querySelector('#d-notes');
+          if (form) opened = true;
+          if (form && Date.now() - start > 1500) return done({ opened, open: true, ms: Date.now() - start });
+          if (!form && opened) return done({ opened, open: false, ms: Date.now() - start });
+          if (Date.now() - start > 7000) return done({ opened, open: !!form, ms: Date.now() - start });
+          setTimeout(tick, 100);
+        };
+        tick();
+      }));
+      seen.clicked = await p.evaluate(() => window.__clicks.slice());
+      if (aimed && pressedAt && (Math.abs(aimed.y - pressedAt.y) > 1 || Math.abs(aimed.x - pressedAt.x) > 1)) seen.moved = { from: [Math.round(aimed.x), Math.round(aimed.y)], to: [Math.round(pressedAt.x), Math.round(pressedAt.y)] };
+      if (!pressedAt) seen.gone = true;
+      presses.push(seen);
+      if (seen.open) kept = await p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
+    }
+    return { kept, presses, first: presses.length === 1 && presses[0].open };
+  };
   let reviewedOk = false;
   if (reviewedDoc) {
     await (await p.$(`a[href="${waiting[0]}"]`)).click();
@@ -566,28 +598,29 @@ try {
     // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
     const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
     check(saved, 'Done closes the form and marks the document reviewed');
-    // Review is pressed again where the form did not open: on a slower machine the press can land while the page is still drawn again after a save or a discard.
-    const inForm = async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const review = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
-        if (!review) return null;
-        await review.click();
-        if (await p.waitForSelector('#d-notes', { timeout: 7000 }).then(() => true, () => false)) {
-          return p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
-        }
-      }
-      return null;
-    };
-    const again = await inForm();
-    check(again?.note === reviewNote && again.values.includes(reviewValue), `Review opens the form again with the note and the value saved in it (${JSON.stringify(again)?.slice(0, 160)})`);
+    const again = await pressReview();
+    check(again.first && again.kept?.note === reviewNote && again.kept.values.includes(reviewValue), `Review opens the form again at the first press, with the note and the value saved in it (${JSON.stringify(again).slice(0, 300)})`);
     await p.type('#d-notes', ' and not kept');
     // The button is waited for, as Done is: on a slower machine it is not there the moment the typing ends, and the general click would go looking in the menus.
     const discard = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Discard changes' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
-    if (discard) await discard.click();
+    // Pressed in the page, and the Review button that comes back watched frame by frame: where it first stands and where it stands three
+    // seconds later, in the page (not the window), so a page that moves under a press on its way is seen on any machine.
+    const jump = discard ? await p.evaluate(() => new Promise(done => {
+      [...document.querySelectorAll('button')].find(x => x.innerText.trim() === 'Discard changes' && !x.disabled)?.click();
+      let first = null; const start = performance.now();
+      const tick = () => {
+        const r = !document.querySelector('#d-notes') && [...document.querySelectorAll('button')].find(x => x.innerText.trim() === 'Review');
+        if (r) { const y = Math.round(r.getBoundingClientRect().top + scrollY); if (first === null) first = y; if (performance.now() - start > 3000) return done({ first, last: y }); }
+        else if (performance.now() - start > 10000) return done({ first, last: null });
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    })) : null;
+    check(!!jump && jump.last !== null && jump.first === jump.last, `after Discard changes the page does not move under the Review button (${JSON.stringify(jump)})`);
     const discarded = !!discard && await p.waitForFunction(() => !document.querySelector('#d-notes'), { timeout: 10000 }).then(() => true, () => false);
-    const afterDiscard = discarded ? await inForm() : null;
-    check(discarded && afterDiscard?.note === reviewNote, `Discard changes closes the form and leaves what was saved (${JSON.stringify({ button: !!discard, discarded, note: afterDiscard?.note?.slice(0, 60) })})`);
-    if (afterDiscard) await click('Discard changes');
+    const afterDiscard = discarded ? await pressReview() : null;
+    check(discarded && afterDiscard.first && afterDiscard.kept?.note === reviewNote, `Discard changes closes the form and leaves what was saved, and Review opens it again at the first press (${JSON.stringify({ button: !!discard, discarded, presses: afterDiscard?.presses, note: afterDiscard?.kept?.note?.slice(0, 60) })})`);
+    if (afterDiscard?.kept) await click('Discard changes');
     await go('/review');
     await wait(1500);
     const left = await queued();
@@ -611,7 +644,9 @@ try {
     if (zipBytes) { const z = path.join(saves, 'document.zip.check'); fs.writeFileSync(z, zipBytes); try { zipManifest = JSON.parse(execFileSync('unzip', ['-p', z, 'manifest.json']).toString()); } catch { /* not a zip with a manifest */ } }
     check(!!zipManifest && zipManifest.format === 'spine-export' && zipManifest.files.some(f => f.documents.length > 0), 'the ZIP of one document is a Spine export with the document in it');
   }
-  await wait(3000); // the save
+  // Everything saved before the reload, as a person leaving is warned until it is: waited for, not guessed at.
+  const savedBeforeReload = await p.waitForFunction(() => document.documentElement.dataset.saved === 'yes', { timeout: 60000 }).then(() => true, () => false);
+  if (!savedBeforeReload) console.log(`     before the reload the page still says something is unsaved (${await p.evaluate(() => document.documentElement.dataset.saved)})`);
   const sealedBefore = vaultGets.length;
   await p.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
   check(await waitFor('Open your records'), 'after a reload the key is gone and is asked for again');
@@ -642,9 +677,11 @@ try {
   if (reviewedDoc && reviewedOk) {
     await go(reviewedDoc);
     const marked = await p.waitForFunction(() => [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
-    await (await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled), { timeout: 20000 })).asElement().click();
-    const kept = await p.waitForSelector('#d-notes', { timeout: 10000 }).then(() => p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) })), () => null);
-    check(marked && kept?.note === reviewNote && kept.values.includes(reviewValue), 'after the reload the reviewed document still has its mark, its note and its value, read back from the vault');
+    const { kept, presses } = await pressReview();
+    const closedByItself = presses.some(x => x.opened && !x.open);
+    const ok = marked && kept?.note === reviewNote && kept.values.includes(reviewValue) && !closedByItself && presses.length === 1;
+    if (!ok) console.log(`     the reviewed document after the reload: ${JSON.stringify({ savedBeforeReload, marked, presses, kept })}`);
+    check(ok, 'after the reload the reviewed document still has its mark, its note and its value, read back from the vault, and Review opens it at the first press');
     if (kept) await click('Discard changes');
   }
   // Search runs on the device too: the words index and the vectors are in the database it holds.
