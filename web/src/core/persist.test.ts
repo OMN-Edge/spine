@@ -129,6 +129,25 @@ describe('what the device keeps in the vault', () => {
     expect(one.changed).toEqual([1]);
   });
 
+  it('keeps another device’s changes it could not apply, and applies them and says so at the next save', async () => {
+    // Between sending its own changes and applying the others', a request can start a transaction on this device, and applying is refused:
+    // the changes were already counted as seen, and stayed out until the app was opened again (two devices editing at once, CI, 2026-12-07).
+    const { store } = fakeVault();
+    const one = await device(store);
+    const two = await device(store);
+    await one.p.load(); await two.p.load();
+    await addDoc(two.db, 'd7', 'ferritin');
+    await two.p.save();
+    const apply = one.db.changes.apply.bind(one.db.changes);
+    let refuse = true;
+    one.db.changes.apply = async changes => { if (refuse) { refuse = false; throw new Error('changes cannot be applied inside a transaction'); } return apply(changes); };
+    await expect(one.p.save()).rejects.toThrow('inside a transaction');
+    expect(await one.db.documents.findFor(USER, 'd7')).toBeNull();
+    await one.p.save();
+    expect((await one.db.documents.findFor(USER, 'd7'))?.ai_summary).toBe('ferritin');
+    expect(one.changed).toEqual([1]);
+  });
+
   it('records opened to read only send nothing and keep nothing waiting, and still take in what others write', async () => {
     const { store, log } = fakeVault();
     const owner = await device(store);

@@ -141,6 +141,8 @@ export class Persistence {
   /** What `load` has opened so far, for the line it logs. */
   private loaded = { bytes: 0, objects: 0 };
   onChanged: (() => void) | null = null;
+  /** Other devices' changes fetched while they could not be applied (a request was in a transaction): applied first at the next save. */
+  private unapplied: Change[] = [];
   /** A person was added, changed or removed elsewhere (another device, or taken over by the person): the list of people is read again. */
   onPeople: (() => void) | null = null;
 
@@ -427,9 +429,18 @@ export class Persistence {
       }
     }
     for (const change of await this.pullSegments(objects)) incoming.push(change);
+    // What could not be applied before comes first: those changes are counted as seen and would not be fetched again.
+    if (this.unapplied.length > 0) incoming.unshift(...this.unapplied);
     if (incoming.length > 0) {
-      // A change is applied outside any transaction; if a request is in the middle of one, the next save tries again.
-      const n = await this.records.changes.apply(incoming);
+      // A change is applied outside any transaction; if a request is in the middle of one, the changes wait here and the next save applies them.
+      let n: number;
+      try {
+        n = await this.records.changes.apply(incoming);
+      } catch (err) {
+        this.unapplied = incoming;
+        throw err;
+      }
+      this.unapplied = [];
       // What the guide marked (a tip shown, the first steps put away) changes nothing on screen: it is taken in without telling the person (T-95).
       if (n > 0 && incoming.some(c => !QUIET.has(c.t))) this.onChanged?.();
     }
