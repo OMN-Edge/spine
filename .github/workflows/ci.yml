@@ -64,6 +64,17 @@ jobs:
         env:
           CHROME: /usr/bin/google-chrome
           CHROME_FLAGS: --no-sandbox
+  # The whole app again on a page four times slower: a slow device's timing (the take-over that ran ahead of the page, v1.0.0) fails here, not on a person's phone.
+  browser-app-slow:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: npm }
+      - run: ./scripts/check.sh browser-app-slow
+        env:
+          CHROME: /usr/bin/google-chrome
+          CHROME_FLAGS: --no-sandbox
   # The web app builds to the same files twice, and its hashes.txt (the list a site publishes, which scripts/verify-build.mjs compares) is kept with the run.
   reproducible:
     runs-on: ubuntu-latest

@@ -150,6 +150,40 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '
 // SPINE_CHECK_SLOW=<n> runs every page n times slower (Chrome's CPU throttling), as a slower machine such as CI's would: a step that only passes on a fast laptop fails here too.
 const SLOW = Number(process.env.SPINE_CHECK_SLOW) || 0;
 if (SLOW > 1) browser.on('targetcreated', async target => { if (target.type() === 'page') await (await target.page())?.emulateCPUThrottling(SLOW).catch(() => undefined); });
+// SPINE_CHECK_JITTER=<seed> holds each request a page (or its core, in its worker) makes to the server or the relay for a while chosen
+// from the seed, so two things the app does at once finish in another order than on a quiet machine: the timing bugs a slowed run does not
+// find (a pull arriving while a change is applied). Half go at once, the rest wait up to 1.2 s. The delay is a function of the seed, the
+// request (method and path) and how many times it was made, so a failing seed run again holds the same requests the same way, as near as
+// the order the app makes them in allows. `random` picks a seed; it is printed either way.
+const JITTER = process.env.SPINE_CHECK_JITTER === 'random' ? String(Math.floor(Math.random() * 2 ** 31)) : process.env.SPINE_CHECK_JITTER ?? '';
+let jittered = 0;
+if (JITTER) {
+  console.log(`     requests held at random, seed ${JITTER} (SPINE_CHECK_JITTER=${JITTER} runs the same again)`);
+  const seen = new Map();
+  const hash = text => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+  const holdFor = request => {
+    let path; try { path = new URL(request.url()).pathname.replace(/[0-9a-f-]{16,}/gi, ':id'); } catch { return 0; }
+    if (!/^\/(api|v1)\//.test(path)) return 0;
+    const key = `${request.method()} ${path}`; const nth = (seen.get(key) ?? 0) + 1; seen.set(key, nth);
+    const roll = hash(`${JITTER}|${key}|${nth}`) % 1000;
+    return roll < 500 ? 0 : (roll - 500) * 2.4;
+  };
+  browser.on('targetcreated', async target => {
+    if (target.type() !== 'page') return;
+    const page = await target.page().catch(() => null);
+    if (!page) return;
+    // Each request of a page held up to 1.2 s, a navigation that loads many is given longer than Puppeteer's thirty seconds.
+    page.setDefaultNavigationTimeout(120000);
+    await page.setRequestInterception(true, true).catch(() => undefined);
+    page.on('request', request => {
+      if (request.isInterceptResolutionHandled()) return;
+      const ms = holdFor(request);
+      if (ms > 0) jittered += 1;
+      // Let go later, unless a step's own handler answered it first (that one then wins, unheld).
+      setTimeout(() => { if (!request.isInterceptResolutionHandled()) request.continue().catch(() => undefined); }, ms);
+    });
+  });
+}
 // The element `fn` finds on `page`, waited for (twenty seconds, longer when slowed) rather than looked for once: a page still drawing is not a missing
 // button. Throws with what it looked for, so a step never presses nothing or crashes on null.
 const el = async (page, fn, ...args) => {
@@ -283,9 +317,25 @@ try {
     check(shown && closed && !hasText(await said(), 'uploads are being read'), 'the demo shows the assistant with one worked answer and takes no question, and no upload is said to be read');
     await d.evaluate(() => document.querySelector('aside[aria-label="Ask your records"] button[aria-label="Close"]')?.click());
     // The list shows a title in the screen's language as soon as its translation is read, so on a quick machine the link may already say the English one.
+    // Watched frame by frame from the press: which title the document's heading shows first. Drawn before its kept translation was looked
+    // for, it showed the Romanian and the English replaced it a moment later, moving everything under it. The heading only: another part of
+    // the page once named it in Romanian in the same frame as the heading said it in English, which is not what this is about.
+    const firstTitle = d.evaluate(() => new Promise(done => {
+      const start = performance.now();
+      const tick = () => {
+        const text = location.pathname.startsWith('/documents/') ? document.querySelector('main h1')?.innerText ?? '' : '';
+        if (text.includes('Radiografie pulmonară: condensare')) return done('Romanian');
+        if (text.includes('Chest X-ray: left lower lobe consolidation')) return done('English');
+        if (performance.now() - start > 90000) return done(null);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
     await d.evaluate(() => [...document.querySelectorAll('a')].find(a => /Radiografie pulmonară: condensare|Chest X-ray: left lower lobe consolidation/.test(a.innerText))?.click());
     for (let t = 0; t < 90000 && !(await d.evaluate(() => location.pathname)).startsWith('/documents/'); t += 250) await pause(250);
     check((await d.evaluate(() => location.pathname)).startsWith('/documents/') && await waitDemo('Chest X-ray: left lower lobe consolidation', 90000),'a sample document opens, already translated into the screen\u2019s language with no model');
+    const firstShown = await firstTitle;
+    check(firstShown === 'English', `it is drawn in the screen\u2019s language from the first frame, not in the original replaced a moment later (first: ${firstShown})`);
     // On a phone a document opens on its paper, also after the last one was left on what was read (T-76).
     const wide = d.viewport();
     await d.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
@@ -356,6 +406,10 @@ try {
     const callsAtAdd = relay.calls.length;
     await press('Add to my records');
     check(await waitDemo('documents from the demo are in your records now', 60000), 'and adds them');
+    // Saved before the reload, as a person leaving is warned until it is (the page says so on its root): reloaded at once, a slow
+    // save was lost with the page, and the account held nothing (a run with the requests held at random, seed 1969226527).
+    const keptSaved = await d.waitForFunction(() => document.documentElement.dataset.saved === 'yes', { timeout: 60000 }).then(() => true, () => false);
+    check(keptSaved, 'what was kept from the demo is saved before the page is left');
     await d.reload({ waitUntil: 'networkidle0' });
     await waitDemo('Open your records');
     await d.type('input[type=password]', MASTER); await press('Open');
@@ -598,6 +652,11 @@ try {
     // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
     const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
     check(saved, 'Done closes the form and marks the document reviewed');
+    // What was saved is translated again, in two steps, each of which moves the page: a person sees it settle before pressing
+    // Review, and so does the check (the page says so, as it says whether everything is saved). Pressed while it moved, the press
+    // could land on what moved under it.
+    const settled = await p.waitForFunction(() => document.documentElement.dataset.translating !== 'yes', { timeout: 60000 * Math.max(1, SLOW / 2) }).then(() => true, () => false);
+    check(settled, 'after Done the translation of what was saved arrives and the page settles');
     const again = await pressReview();
     check(again.first && again.kept?.note === reviewNote && again.kept.values.includes(reviewValue), `Review opens the form again at the first press, with the note and the value saved in it (${JSON.stringify(again).slice(0, 300)})`);
     await p.type('#d-notes', ' and not kept');
@@ -1138,7 +1197,7 @@ try {
       const around = await g3.evaluate(() => document.body.innerText);
       check(/Storia clinica/.test(around) && /Analisi nel tempo/.test(around) && !/Medical history/.test(around), 'and the page around the documents is in Italian too');
       // A real model takes its time: the calls are counted once they have had it.
-      for (let t = 0; t < (REAL ? 90000 : 5000) && !relay.calls.slice(callsBefore).some(c => c.task === 'translation'); t += 1000) await wait(1000);
+      for (let t = 0; t < (REAL || JITTER ? 90000 : 5000) && !relay.calls.slice(callsBefore).some(c => c.task === 'translation'); t += 1000) await wait(1000);
       const translations = relay.calls.slice(callsBefore).filter(c => c.task === 'translation').length;
       check(translations > 0, `the translation went to the model through the relay (${translations} call(s))`);
       check((await box.evaluate(e => e.innerText)).includes('Ital'), 'and the language they picked is the one shown');
@@ -1202,9 +1261,10 @@ try {
     await press('Close');
     await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     // On a phone a shared document is two views, as the owner's own page is, what was read first: a link's reader came for what the papers say, so it opens there, and the paper is the other tab.
-    // The page lays itself out again for the phone: it is waited for (a slower machine, as CI's, takes longer than a fixed pause), up to ten seconds.
+    // The page lays itself out again for the phone (Puppeteer reloads it to make it a touch screen): it is waited for (a slower machine, as
+    // CI's, takes longer than a fixed pause), up to ten seconds, or a minute with the requests held at random, the reload asking for each again.
     let views = { tabs: [], details: false };
-    for (let t = 0; t < 10000; t += 250) {
+    for (let t = 0; t < (JITTER ? 60000 : 10000); t += 250) {
       await wait(250);
       views = await g3.evaluate(() => {
         const tabs = [...document.querySelectorAll('[role=tab]')].map(b => ({ name: b.innerText.trim(), on: b.getAttribute('aria-selected') === 'true' }));
@@ -1212,6 +1272,7 @@ try {
       });
       if (views.tabs.length > 0 && views.details) break;
     }
+    if (!views.tabs.length) console.log(`     the recipient's page: ${await g3.evaluate(() => `${location.pathname} ${document.body.innerText.replace(/\s+/g, ' ').slice(0, 300)}`)}`);
     check(views.tabs.map(x => x.name).join() === 'What was read,The paper' && views.tabs[0].on && views.details,
       `on a phone a shared document opens on what was read, with the paper in the other tab (${JSON.stringify(views)})`);
     await shot('share-phone-read');
@@ -1514,8 +1575,10 @@ try {
       if (downloads2) fs.rmSync(downloads2, { recursive: true, force: true });
       };
       await exportAgain('right after the import');
-      await wait(8000); // the save
-      await q.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
+      // Saved before the page is left, as a person is warned until it is (the page says so on its root), not a fixed eight seconds; and
+      // loaded, not waited on until the network is idle: with requests held at random, something is always in flight.
+      await q.waitForFunction(() => document.documentElement.dataset.saved === 'yes', { timeout: 120000 }).catch(() => undefined);
+      await q.goto(`http://localhost:${front}/`, { waitUntil: 'load' });
       await waitFor2('Open your records');
       await type2('input[type=password]', MASTER); await click2('Open');
       let shown = 0;
@@ -2349,4 +2412,5 @@ try {
   fs.rmSync(data, { recursive: true, force: true });
   fs.rmSync(sandbox, { recursive: true, force: true });
 }
+if (JITTER) console.log(`     ${jittered} request(s) held, seed ${JITTER}${failed ? ` (run it again with SPINE_CHECK_JITTER=${JITTER})` : ''}`);
 process.exit(failed ? 1 : 0);

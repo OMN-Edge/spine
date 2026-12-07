@@ -23,6 +23,11 @@ browser-chrome() { npm ci && npm run build && npm run check:browser -w spine-web
 # Playwright's image has no compiler, and nothing the WebKit check runs needs better-sqlite3 (the server's native SQLite: the device uses WebAssembly), so there the install skips the packages' install scripts.
 browser-webkit() { if [ -n "${SPINE_BROWSER_IMAGE:-}" ]; then npm ci --ignore-scripts; else npm ci; fi && npm run build && if [ -n "${CI:-}" ] && [ -z "${SPINE_BROWSER_IMAGE:-}" ]; then npx playwright-core install --with-deps webkit; else npx playwright-core install webkit; fi && npm run check:webkit -w spine-web; }
 browser-app() { npm ci && npm run build && npm run check:app -w spine-web; }
+# The whole app again, with every page four times slower (Chrome's CPU throttling): the bugs of a slow device, a step that passes only on a quick machine.
+browser-app-slow() { npm ci && npm run build && SPINE_CHECK_SLOW=4 npm run check:app -w spine-web; }
+# The whole app with the requests to the server and the relay held at random (a new seed each run, printed; SPINE_CHECK_JITTER=<seed> runs one again):
+# the bugs of two things finishing in another order.
+browser-app-jitter() { npm ci && npm run build && SPINE_CHECK_JITTER="${SPINE_CHECK_JITTER:-random}" npm run check:app -w spine-web; }
 scan() {
   command -v gitleaks >/dev/null || { echo "gitleaks is not installed (brew install gitleaks)" >&2; exit 1; }
   command -v semgrep  >/dev/null || { echo "semgrep is not installed (brew install semgrep)" >&2; exit 1; }
@@ -48,9 +53,11 @@ case "${1:-all}" in
   browser-chrome) browser-chrome ;;
   browser-webkit) browser-webkit ;;
   browser-app) browser-app ;;
+  browser-app-slow) browser-app-slow ;;
+  browser-app-jitter) browser-app-jitter ;;
   repro) repro ;;
   scan) scan ;;
   scan-semgrep) scan_semgrep ;;
   all) server; web; scan ;;
-  *) echo "usage: $0 [server|web|browser|browser-chrome|browser-webkit|browser-app|repro|scan|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [server|web|browser|browser-chrome|browser-webkit|browser-app|browser-app-slow|browser-app-jitter|repro|scan|all]" >&2; exit 2 ;;
 esac

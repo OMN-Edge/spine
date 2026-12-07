@@ -14,10 +14,23 @@ permissions:
   contents: read
 
 jobs:
+  # No run on this commit has failed, and CI on main passed on it (scripts/release-gate.mjs): asked first, and again just before pushing.
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read         # the runs on this commit
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      # A script of the repository with no dependency, in a job that can only read.
+      - run: node scripts/release-gate.mjs
+        env: { GITHUB_TOKEN: '${{ github.token }}' }
   checks:
     uses: ./.github/workflows/ci.yml
   build:
-    needs: checks
+    needs: [gate, checks]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -44,8 +57,21 @@ jobs:
           path: images/
           if-no-files-found: error
           retention-days: 1
-  publish:
+  gate-again:
     needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read         # the runs on this commit
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      # Images are pushed only once the release of this commit has passed whole: on a05846d8 the release's checks failed and these, run apart, passed.
+      - run: node scripts/release-gate.mjs --wait-for=release
+        env: { GITHUB_TOKEN: '${{ github.token }}' }
+  publish:
+    needs: gate-again
     runs-on: ubuntu-latest
     permissions:
       contents: read
