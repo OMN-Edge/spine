@@ -7,6 +7,8 @@
 - A change made on another device while this one was in the middle of a request was fetched and then dropped: it reached this device only when the app was opened again, and the page did not say the records had changed. It now waits and is taken in at the next save, a few seconds later, with the notice.
 - Taking over the records you were kept at eighteen could end on the list of people, without the line that says they are yours now and what happens to who kept them: a slower phone drew the page again at the records' old address first. It now opens their page and says it.
 - A document in another language than the screens no longer jumps when its review is closed: the translation came back a moment later and moved the page, the Review button too, so a press could land on the text instead.
+- A document in another language than the screens was drawn in its own language and replaced by the translation a moment later. When the translation is kept on the device it is drawn at once.
+- A person just added could be gone again for a moment: opening them straight away went back to the list of people, the name of the person open could leave the header, and a person just deleted could come back to the list. The list was read again from the vault while the person was being added, and that older reading replaced it.
 
 ## 1.0.0
 
