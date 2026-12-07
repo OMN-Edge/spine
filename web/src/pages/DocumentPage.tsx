@@ -105,15 +105,18 @@ export default function DocumentPage() {
   useSectionFlash(!loading && !!doc, () => setPhoneView('read'));
 
   // The document in the reader's language, once the model has had it; until then (and when it is already in that
-  // language) the original shows. Not while editing: an edit is made to what was read, not to a translation of it.
-  const needsTranslation = !!doc && !draft && doc.language !== lang;
+  // language) the original shows. Not while editing: an edit is made to what was read, not to a translation of it. The translation is
+  // still kept while the form is open, so closing it shows the page as it was at once: fetched again, it replaced the original a moment
+  // later and moved everything under it, the Review button too, under a press already on its way.
+  const translates = !!doc && doc.language !== lang;
+  const needsTranslation = translates && !draft;
   const tr = useTranslation(
-    needsTranslation && doc ? `${doc.id}|${doc.title}|${doc.ai_summary}|${doc.user_notes}|${(doc.fields ?? []).map(f => f.id + f.value).join()}` : null,
+    translates && doc ? `${doc.id}|${doc.title}|${doc.ai_summary}|${doc.user_notes}|${(doc.fields ?? []).map(f => f.id + f.value).join()}` : null,
     (l, part) => api.documents.translation(doc!.id, l, part),
     l => api.documents.translationKept(doc!.id, l),
   );
   // The assistant's "Looking at" line names the document as this page does: its title in the reader's language, and its date.
-  const lookedAt = doc ? [documentTitle({ ...doc, title: (tr.showing ? tr.translation?.title : null) ?? doc.title }, t), doc.doc_date ? format.date(doc.doc_date) : null].filter(Boolean).join(', ') : null;
+  const lookedAt = doc ? [documentTitle({ ...doc, title: (needsTranslation && tr.showing ? tr.translation?.title : null) ?? doc.title }, t), doc.doc_date ? format.date(doc.doc_date) : null].filter(Boolean).join(', ') : null;
   useScreenLabel(lookedAt);
   // "Download the PDF" and "Export for Spine (ZIP)" take a while: busy meanwhile, and said when they fail, as a link's reader's copy is.
   const pdf = useBusyAction(() => documentPdf(doc!.id, doc!.title ?? '', pages.map(p => p.id), screensIn(lang)));
@@ -144,7 +147,7 @@ export default function DocumentPage() {
       </div>
     );
   }
-  const shown = tr.showing ? tr.translation : null;
+  const shown = needsTranslation && tr.showing ? tr.translation : null;
   const title = shown?.title ?? doc.title;
   // A section pulses until its own part has arrived: the title, summary, notes and specialties come first, the fields and results after.
   const waitingHead = needsTranslation && tr.translating && !tr.translation;

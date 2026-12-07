@@ -603,7 +603,20 @@ try {
     await p.type('#d-notes', ' and not kept');
     // The button is waited for, as Done is: on a slower machine it is not there the moment the typing ends, and the general click would go looking in the menus.
     const discard = await p.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Discard changes' && !b.disabled), { timeout: 20000 }).then(h => h.asElement(), () => null);
-    if (discard) await discard.click();
+    // Pressed in the page, and the Review button that comes back watched frame by frame: where it first stands and where it stands three
+    // seconds later, in the page (not the window), so a page that moves under a press on its way is seen on any machine.
+    const jump = discard ? await p.evaluate(() => new Promise(done => {
+      [...document.querySelectorAll('button')].find(x => x.innerText.trim() === 'Discard changes' && !x.disabled)?.click();
+      let first = null; const start = performance.now();
+      const tick = () => {
+        const r = !document.querySelector('#d-notes') && [...document.querySelectorAll('button')].find(x => x.innerText.trim() === 'Review');
+        if (r) { const y = Math.round(r.getBoundingClientRect().top + scrollY); if (first === null) first = y; if (performance.now() - start > 3000) return done({ first, last: y }); }
+        else if (performance.now() - start > 10000) return done({ first, last: null });
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    })) : null;
+    check(!!jump && jump.last !== null && jump.first === jump.last, `after Discard changes the page does not move under the Review button (${JSON.stringify(jump)})`);
     const discarded = !!discard && await p.waitForFunction(() => !document.querySelector('#d-notes'), { timeout: 10000 }).then(() => true, () => false);
     const afterDiscard = discarded ? await pressReview() : null;
     check(discarded && afterDiscard.first && afterDiscard.kept?.note === reviewNote, `Discard changes closes the form and leaves what was saved, and Review opens it again at the first press (${JSON.stringify({ button: !!discard, discarded, presses: afterDiscard?.presses, note: afterDiscard?.kept?.note?.slice(0, 60) })})`);
