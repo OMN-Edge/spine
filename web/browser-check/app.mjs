@@ -559,7 +559,12 @@ try {
     const presses = [];
     let kept = null;
     for (let attempt = 0; attempt < 3 && !kept; attempt++) {
-      await (await el(p, () => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled))).click();
+      // What the click reached, and whether the button moved between being aimed at and pressed: a press that misses is told from one that is ignored.
+      await p.evaluate(() => { if (!window.__clicks) { window.__clicks = []; document.addEventListener('click', e => window.__clicks.push((e.target.closest?.('button,a')?.innerText ?? e.target.tagName ?? '').trim().slice(0, 40)), true); } window.__clicks.length = 0; });
+      const button = await el(p, () => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review' && !b.disabled));
+      const aimed = await button.boundingBox();
+      await button.click();
+      const pressedAt = await button.boundingBox().catch(() => null);
       const seen = await p.evaluate(() => new Promise(done => {
         let opened = false; const start = Date.now();
         const tick = () => {
@@ -572,6 +577,9 @@ try {
         };
         tick();
       }));
+      seen.clicked = await p.evaluate(() => window.__clicks.slice());
+      if (aimed && pressedAt && (Math.abs(aimed.y - pressedAt.y) > 1 || Math.abs(aimed.x - pressedAt.x) > 1)) seen.moved = { from: [Math.round(aimed.x), Math.round(aimed.y)], to: [Math.round(pressedAt.x), Math.round(pressedAt.y)] };
+      if (!pressedAt) seen.gone = true;
       presses.push(seen);
       if (seen.open) kept = await p.evaluate(() => ({ note: document.querySelector('#d-notes').value, values: [...document.querySelectorAll('textarea[aria-label="Field value"]')].map(x => x.value) }));
     }
