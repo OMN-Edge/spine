@@ -11,7 +11,7 @@ import { DateInput } from '../components/DateInput';
 import ProfileAccess from '../components/ProfileAccess';
 import { YouMark } from '../components/YouMark';
 import { vaultState } from '../crypto/vault-state';
-import { recentlyTookOver, rememberTookOver } from '../invite';
+import { recentlyTookOver, rememberTookOver, whereGone } from '../invite';
 import { ageOn, isAdult, parseBorn } from 'spine-core/family';
 import { useI18n } from '../i18n';
 import { OWN_DEFAULT_NAME, realName } from '../own-name';
@@ -38,8 +38,8 @@ export default function Person() {
 
   if (!people) return <Loading className="text-gray-500" />;
   const p = people.profiles.find(x => x.id === id);
-  // Gone from this account (taken over, access ended, deleted elsewhere): the list, where the strip at the top says why.
-  if (!p) return <Navigate to="/profiles" replace />;
+  // Gone from this account (taken over, access ended, deleted elsewhere): the list, where the strip at the top says why, or the records just taken over.
+  if (!p) return <Navigate to={whereGone(id, people.profiles.map(x => x.id))} replace />;
   const label = personLabel(p.name, t);
   const age = ageOn(p.born);
   const ownCount = people.profiles.filter(x => !x.shared).length;
@@ -98,7 +98,7 @@ export default function Person() {
       const own = people.profiles.find(x => !x.shared);
       if (people.current === p.id && own) await openPerson(own.id);
       await session.promote(entry);
-      rememberTookOver(); // before the records open: the page is drawn anew then, and starts from this
+      rememberTookOver(entry.grant.profile_id); // before the records open: the page is drawn anew then, and starts from this
       await device.reloadKeys();
       await openPerson(entry.grant.profile_id);
       // A card the old owner's account published for this person becomes this account's, so its printed code is theirs to replace or turn off.

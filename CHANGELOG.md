@@ -5,6 +5,7 @@
 ## Unreleased
 
 - A change made on another device while this one was in the middle of a request was fetched and then dropped: it reached this device only when the app was opened again, and the page did not say the records had changed. It now waits and is taken in at the next save, a few seconds later, with the notice.
+- Taking over the records you were kept at eighteen could end on the list of people, without the line that says they are yours now and what happens to who kept them: a slower phone drew the page again at the records' old address first. It now opens their page and says it.
 
 ## 1.0.0
 
