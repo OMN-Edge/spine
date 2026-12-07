@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { forgetInvite, keepInvite, pendingInvite, rememberJoined, recentlyJoined, rememberTookOver, recentlyTookOver } from './invite';
+import { forgetInvite, keepInvite, pendingInvite, rememberJoined, recentlyJoined, rememberTookOver, recentlyTookOver, whereGone } from './invite';
 
 /** A tab's session storage, as far as the helpers use it. */
 function fakeSession() {
@@ -41,13 +41,21 @@ describe('that records were just taken over, for the page of people', () => {
 
   it('is there for a minute after, and not before or later, and breaks nothing where nothing is kept', () => {
     expect(recentlyTookOver(1_000)).toBe(false);
-    rememberTookOver(1_000);
+    rememberTookOver('p-alex', 1_000);
     expect(recentlyTookOver(1_000 + 59_999)).toBe(true);
     expect(recentlyTookOver(1_000 + 60_000)).toBe(false);
     expect(recentlyTookOver(500)).toBe(false);
     delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
-    expect(() => rememberTookOver()).not.toThrow();
+    expect(() => rememberTookOver('p-alex')).not.toThrow();
     expect(recentlyTookOver()).toBe(false);
+  });
+
+  it('sends the page of records just taken over, drawn again at their old address, to their new page, and any other gone person to the list', () => {
+    rememberTookOver('p-alex', 1_000);
+    expect(whereGone('grant:g-1', ['p-own', 'p-alex'], 2_000)).toBe('/people/p-alex');
+    expect(whereGone('grant:g-1', ['p-own'], 2_000)).toBe('/profiles');
+    expect(whereGone('p-alex', ['p-own'], 2_000)).toBe('/profiles');
+    expect(whereGone('grant:g-1', ['p-own', 'p-alex'], 61_000)).toBe('/profiles');
   });
 });
 

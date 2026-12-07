@@ -2,6 +2,11 @@
 
 1.0.0 is a public preview. From here the numbers mean: the last one, fixes; the middle one, something new; the first one, something to do for whoever runs an instance. An existing database gets new tables and columns by itself at the start; a change that needs more ([docs/design-decisions.md](docs/design-decisions.md#records-and-the-store), "Schema changes") is a new first number. Releases are tags `vX.Y.Z` that match `web/package.json` ([docs/releasing.md](docs/releasing.md)). One line per change a person running or using Spine would notice; the commits say the rest.
 
+## Unreleased
+
+- A change made on another device while this one was in the middle of a request was fetched and then dropped: it reached this device only when the app was opened again, and the page did not say the records had changed. It now waits and is taken in at the next save, a few seconds later, with the notice.
+- Taking over the records you were kept at eighteen could end on the list of people, without the line that says they are yours now and what happens to who kept them: a slower phone drew the page again at the records' old address first. It now opens their page and says it.
+
 ## 1.0.0
 
 ### Breaking changes, for whoever runs an instance
@@ -39,6 +44,7 @@
 - Documents are narrowed with buttons, on your timeline and on a shared link: consultations by specialty, and investigations (which were called imaging) to the ECGs, ultrasounds, X-rays, CTs, MRIs and endoscopies.
 - The assistant on a shared link is the same on a phone as your own: a round button, a panel that fits above the keyboard, and a page that stays still behind it.
 - Fixed: some names and titles stayed untranslated because the AI model now and then answers with nothing; it is asked again.
+- A document held twice (scanned again) is no longer suggested as related to itself, though its two readings are titled a little differently.
 - Trends joins a test that was named two ways by itself when that is certain, and asks when it is not. A join can be undone with "Separate".
 - The assistant helps with using Spine on every plan, on every page, and "Show me" marks the button it names.
 - An answer takes the time it needs, and a connection lost on the way is tried again. The buttons the assistant prepares stay in the conversation until you use them or load the page again.

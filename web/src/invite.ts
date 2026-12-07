@@ -37,12 +37,30 @@ export function rememberJoined(owner: string, now = Date.now()): void {
 /** That records were just taken over, for the same reason: opening them is a change of person, and the page is drawn anew. */
 const TOOK_OVER = 'spine-took-over';
 
-export function rememberTookOver(now = Date.now()): void {
-  try { sessionStorage.setItem(TOOK_OVER, String(now)); } catch { /* the page's own state shows it, if it survives */ }
+export function rememberTookOver(profileId: string, now = Date.now()): void {
+  try { sessionStorage.setItem(TOOK_OVER, JSON.stringify({ id: profileId, at: now })); } catch { /* the page's own state shows it, if it survives */ }
+}
+
+/** The person whose records were just taken over, or '' where none were in the last minute. */
+export function tookOverRecently(now = Date.now()): string {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(TOOK_OVER) ?? 'null') as { id?: unknown; at?: unknown } | null;
+    return kept && typeof kept.id === 'string' && typeof kept.at === 'number' && now - kept.at >= 0 && now - kept.at < JOINED_FOR_MS ? kept.id : '';
+  } catch { return ''; }
 }
 
 export function recentlyTookOver(now = Date.now()): boolean {
-  try { const at = Number(sessionStorage.getItem(TOOK_OVER)); return at > 0 && now - at >= 0 && now - at < JOINED_FOR_MS; } catch { return false; }
+  return tookOverRecently(now) !== '';
+}
+
+/**
+ * Where the page of a person this account no longer has goes: the list, where the strip at the top says why, or, where that person's records were just
+ * taken over, their new page. Taking over opens the records, and the page is drawn anew at the old address (`grant:...`) before it moves on: a slower
+ * device drew it there first, and was sent to the list without being told the records are theirs now.
+ */
+export function whereGone(id: string, ids: string[], now = Date.now()): string {
+  const moved = tookOverRecently(now);
+  return moved && moved !== id && ids.includes(moved) ? `/people/${encodeURIComponent(moved)}` : '/profiles';
 }
 
 export function recentlyJoined(now = Date.now()): string {
