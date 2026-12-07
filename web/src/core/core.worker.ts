@@ -20,6 +20,7 @@ import { openSealedCache } from '../crypto/sealed-cache';
 import type { FromWorker, PasskeyUnlock, Part, Person, ToWorker } from './protocol';
 import { OWN_DEFAULT_NAME, realName } from '../own-name';
 import { jsonInit, responseError } from '../http';
+import { oneAtATime } from './one-at-a-time';
 
 /**
  * The core in a Web Worker: the page sends requests, the worker answers them from the database it holds. The vault is opened here, with
@@ -181,11 +182,11 @@ async function openProfile(profileId: string, listed: Listing): Promise<void> {
  * (SECURITY.md M-51), whose records this account no longer holds. If that one was open, the first of this account's own opens instead:
  * what was not saved of it could not be saved anyway.
  */
-// One reading at a time, each after the last, so a reading asked for after a change always starts after it.
-let rereading: Promise<void> = Promise.resolve();
+// One change to the list at a time, readings and this device's own changes alike: a reading asked for after a change starts after it, and
+// one that started before a person was added ends before they are listed, so the list it read cannot put back the one before them.
+const changePeople = oneAtATime();
 function peopleChanged(): Promise<void> {
-  rereading = rereading.catch(() => undefined).then(rereadPeople);
-  return rereading;
+  return changePeople(rereadPeople);
 }
 async function rereadPeople(): Promise<void> {
   if (!session) return;
@@ -283,8 +284,12 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       const born = m.kind === 'child' ? parseBorn(m.born ?? '') : null;
       if (m.kind === 'child' && !born) throw Object.assign(new Error('a child’s profile needs a birth date'), { status: 400 });
       const extra = m.kind === 'child' ? { kind: 'child' as const, born: born! } : {};
-      const id = await session.createProfile(name, extra);
-      knownProfiles = [...knownProfiles.filter(p => !p.shared), { id, name, ...extra }, ...knownProfiles.filter(p => p.shared)];
+      const id = await changePeople(async () => {
+        if (!session) throw locked();
+        const made = await session.createProfile(name, extra);
+        knownProfiles = [...knownProfiles.filter(p => !p.shared), { id: made, name, ...extra }, ...knownProfiles.filter(p => p.shared)];
+        return made;
+      });
       post({ id: m.id, ok: true, body: new TextEncoder().encode(JSON.stringify({ id })).buffer as ArrayBuffer });
     } else if (m.type === 'acceptOlder') {
       if (!core) throw locked();
@@ -306,10 +311,11 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         await core.close(m.force);
         core = null;
         await openProfile(m.profileId, await (grants.get(m.profileId)?.session ?? session).list(0));
-        if (drop) {
-          await session.removeProfile(drop).catch(err => console.warn('the empty records could not be removed:', (err as Error)?.message));
-          knownProfiles = knownProfiles.filter(p => p.id !== drop);
-        }
+        const dropped = drop;
+        if (dropped) await changePeople(async () => {
+          await session?.removeProfile(dropped).catch(err => console.warn('the empty records could not be removed:', (err as Error)?.message));
+          knownProfiles = knownProfiles.filter(p => p.id !== dropped);
+        });
       }
       post({ id: m.id, ok: true });
     } else if (m.type === 'startDemo') {
