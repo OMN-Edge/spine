@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- "Check the values read with low confidence" could open an empty list: it counted the results read with low confidence (a lab value, a vital) but listed only the other values. The results are listed too now, with Keep and Save as the others.
+
 ## 1.0.0
 
 ### Breaking changes, for whoever runs an instance

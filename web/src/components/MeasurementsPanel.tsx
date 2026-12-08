@@ -22,6 +22,12 @@ export interface DraftMeasurement {
 
 const shown = (n: number | null) => (n === null ? '' : String(Number(n.toFixed(4))));
 
+/** A row as the document's update takes it: what the review form and the queue of values to check both send. */
+export const measurementInput = (m: Omit<DraftMeasurement, 'key' | 'removed'>) => ({
+  name: m.name.trim(), canonical: m.canonical, value: m.value.trim(), unit: m.unit.trim() || null,
+  ref_low: m.ref_low.trim() || null, ref_high: m.ref_high.trim() || null, taken_on: m.taken_on || null,
+});
+
 export const draftMeasurement = (m: Measurement): DraftMeasurement => ({
   key: m.id, id: m.id, name: m.name, canonical: m.canonical, value: m.value_text, unit: m.unit ?? '',
   ref_low: shown(m.ref_low), ref_high: shown(m.ref_high), taken_on: m.taken_on ?? '', page_id: m.page_id, removed: false,
