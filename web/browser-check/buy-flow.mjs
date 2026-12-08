@@ -66,7 +66,7 @@ const waitFor = async (s, ms = 20000) => { for (let t = 0; t < ms; t += 250) { i
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
 const shot = async name => { await p.screenshot({ path: path.join(out, `${name}.png`), fullPage: true }); };
-const phone = async name => { await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(400); const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); await shot(name); await p.setViewport({ width: 1280, height: 900 }); return over; };
+const phone = async name => { await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 }); await wait(400); const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); if (over > 0) console.log(`     ${name}: ${over}px too wide, past the edge:`, JSON.stringify(await p.evaluate(() => [...document.querySelectorAll('body *')].map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.right > window.innerWidth + 1 && r.width > 0).map(([e, r]) => `${e.tagName.toLowerCase()}.${String(e.className).slice(0, 60)} ${Math.round(r.left)}-${Math.round(r.right)}`).slice(0, 8)))); await shot(name); await p.setViewport({ width: 1280, height: 900 }); return over; };
 const clickText = async (label, within = 'button, a') => {
   const el = (await p.evaluateHandle((label, within) => [...document.querySelectorAll(within)].find(b => b.textContent.trim() === label && !b.disabled), label, within)).asElement();
   if (!el) throw new Error(`nothing enabled says "${label}"`);
@@ -78,7 +78,9 @@ const made = { customer: null, coupon: null };
 /** Goes to a page of the app by its address. A page loaded afresh opens with the records locked (the key is not kept across a load), so the password is typed again. */
 const go = async route => {
   await p.goto(`http://localhost:${port}${route}`, { waitUntil: 'networkidle0' });
-  if ((await text()).includes('Open your records')) {
+  // The unlock screen, where the page has one: the page after paying is drawn locked on purpose (it shows only the plan and the invoice), and
+  // its "Open your records" is a link into the app, not a password to type.
+  if ((await text()).includes('Open your records') && (await p.$('input[type=password]'))) {
     await p.type('input[type=password]', MASTER);
     await clickText('Open');
     for (let t = 0; t < 30000 && (await text()).includes('Open your records'); t += 250) await wait(250);

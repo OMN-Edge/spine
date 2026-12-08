@@ -106,7 +106,8 @@ export function CodesPanel({ codes, products, failed, canChange = true, onMade, 
       {failed && <p role="alert" className="text-sm text-red-700">{failed}</p>}
       {codes && codes.length === 0 && <p className="text-sm text-gray-600">{t('No codes yet. The first one you make shows here, with how often it was used.')}</p>}
       {codes && codes.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-surface">
+        // Relative, so the hidden "State" heading (absolutely placed, as sr-only is) stays inside the box that scrolls instead of widening the page on a phone.
+        <div className="relative overflow-x-auto rounded-xl border border-gray-200 bg-surface">
           <table className="w-full min-w-[40rem] text-sm">
             <thead><tr className="border-b border-gray-200 text-left text-xs text-gray-600"><th className="px-4 py-2.5 font-medium">{t('Code')}</th><th className="px-4 py-2.5 font-medium">{t('Discount')}</th><th className="px-4 py-2.5 font-medium">{t('For')}</th><th className="px-4 py-2.5 font-medium">{t('Used')}</th><th className="px-4 py-2.5 font-medium">{t('Until')}</th><th className="px-4 py-2.5 font-medium">{t('First purchase only')}</th><th className="px-4 py-2.5"><span className="sr-only">{t('State')}</span></th></tr></thead>
             <tbody className="tabular-nums">
