@@ -109,7 +109,7 @@ const teenPassword = execFileSync('node', ['dist/cli.js', 'create-user', 'teen@e
 const TEEN_MASTER = 'saffron-kettle-4Wq-meadow-anvil-62';
 const JSQR = fs.readFileSync(path.join(root, 'node_modules/jsqr/dist/jsQR.js'), 'utf8');
 const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', relay.url);
-const puts = []; // when the owner's device sent a sealed copy
+const puts = []; // the sealed copies the owner's device sent: when, to which link, and what the server answered
 const asked = []; // every address the browsers asked the server for: a key in the part after the # would never be among them
 const vaultGets = []; // the single sealed objects that were read from the server (not listings, not writes)
 let failVaultWrites = false; // when set, the vault refuses writes, as a server that is down or a vault that is full would
@@ -120,8 +120,10 @@ const proxy = http.createServer((req, res) => {
     res.writeHead(503, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ error: 'test: the vault is not taking writes' }));
   }
-  if (req.method === 'PUT' && req.url.startsWith('/api/shared/')) puts.push(Date.now());
+  const put = req.method === 'PUT' && req.url.startsWith('/api/shared/') ? { at: Date.now(), url: req.url, status: 0 } : null;
+  if (put) puts.push(put);
   const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => {
+    if (put) put.status = r.statusCode;
     res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP });
     r.pipe(res);
   });
@@ -1826,11 +1828,18 @@ try {
       await e.bringToFront();
       await e.evaluate(() => { history.pushState(null, '', '/account'); dispatchEvent(new PopStateEvent('popstate')); });
       check(await eWait('Add a device', 15000), 'the new device has the account page');
+      const askedBefore = asked.length;
+      const codeButton = () => e.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.innerText.trim() === 'Show a code'); const r = b?.getBoundingClientRect(); return r ? `${Math.round(r.x)},${Math.round(r.y)}` : 'none'; });
+      // The cards above it (the plan, the seats, the people, passkeys) each come from a request of their own and take no room until it is answered:
+      // pressed while one arrives, the press lands on whatever has moved under it. Pressed once it has stood still for a second.
+      let wasAt = await codeButton();
+      for (let t = 0, still = 0; t < 15000 && still < 1000; t += 250) { await wait(250); const now = await codeButton(); still = now === wasAt && now !== 'none' ? still + 250 : 0; wasAt = now; }
       await clickIn(e, 'Show a code');
-      let asked = false;
-      for (let t = 0; t < 10000 && !asked; t += 250) { asked = await e.evaluate(() => !!document.querySelector('dialog[open] input[type=password]')); if (!asked) await wait(250); }
-      check(asked, 'a sensitive action on a device signed in without a password asks for it, in a dialog');
-      if (asked) {
+      let askedFor = false;
+      for (let t = 0; t < 10000 && !askedFor; t += 250) { askedFor = await e.evaluate(() => !!document.querySelector('dialog[open] input[type=password]')); if (!askedFor) await wait(250); }
+      if (!askedFor) console.log(`     Show a code: at ${wasAt} before the press, ${await codeButton()} after; asked the server since: ${JSON.stringify(asked.slice(askedBefore).filter(u => u.startsWith('/api/')).slice(0, 12))}`);
+      check(askedFor, 'a sensitive action on a device signed in without a password asks for it, in a dialog');
+      if (askedFor) {
         const inside = () => e.evaluate(() => { const at = document.activeElement; return !at || at === document.body || !!at.closest('dialog[open]'); });
         const startsIn = await e.evaluate(() => !!document.activeElement?.closest('dialog[open]'));
         const focusStays = [];
@@ -2318,7 +2327,8 @@ try {
     await wait(300);
     const seatLink = (await text()).match(/https?:\/\/\S+\/family#\S+/)?.[0] ?? '';
     check(/\/family#[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/.test(seatLink), 'its secret is after the #, which a browser does not send');
-    check(/An invitation waits until/.test(await text()), 'and the invitation is listed as waiting');
+    // The link is shown as soon as the invitation is made, and the card asks the server again for the list it is then in: waited for.
+    check(await waitFor('An invitation waits until', 15000), 'and the invitation is listed as waiting');
     await shot(p, '1-payer-invitation-made');
     {
       const sctx = await browser.createBrowserContext();
@@ -2422,11 +2432,15 @@ try {
     for (let t = 0; t < 30000 && !removedHere; t += 500) { await wait(500); const now = await text(); removedHere = !hasText(now, 'Radiografie pulmonară') && !now.includes('Remove the sample records'); }
     check(removedHere, 'and removes them');
     for (let t = 0; t < 120000 && puts.length === before; t += 1000) await wait(1000);
-    console.log(`     the copy was sent again ${puts.length > before ? Math.round((puts[before] - removedAt) / 1000) + ' s' : 'never'} after the removal`);
+    console.log(`     the copy was sent again ${puts.length > before ? Math.round((puts[before].at - removedAt) / 1000) + ' s' : 'never'} after the removal`);
     const ctx = await browser.createBrowserContext();
-    const r = await ctx.newPage();
+    let r = null;
     let gone = false;
     for (let t = 0; t < 60000 && !gone; t += 6000) {
+      // A new page for each look: going again to the address a page is on, the key after the # and all, is a move within it and loads
+      // nothing, so a page that opened just before the new copy arrived would go on showing the one it read.
+      await r?.close();
+      r = await ctx.newPage();
       await r.goto(full, { waitUntil: 'load' });
       // With nothing left to share the copy is not usable: the page says the link is unavailable, which is also the proof it was made again.
       const settled = () => r.evaluate(() => /Shared securely via Spine|Link unavailable/.test(document.body.innerText));
@@ -2435,6 +2449,7 @@ try {
       if (!gone) await wait(4000);
     }
     if (!gone) console.log('     recipient says:', (await r.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 400));
+    if (!gone) console.log('     copies sent after removal:', JSON.stringify(puts.slice(before).map(x => [Math.round((x.at - removedAt) / 1000), x.url.replace(/^\/api\/shared\//, '').slice(0, 60), x.status])), '| device on shares:', JSON.stringify(diagnostics.filter(d => /share/i.test(d)).slice(-6)));
     if (!gone) console.log('     shared requests after removal:', JSON.stringify(asked.filter(u => u.includes('/api/shared/')).slice(-12)), '| owner console:', errors.slice(-3));
     check(gone, 'the link made earlier no longer shows what the owner removed, without the owner touching the link');
     await ctx.close();
