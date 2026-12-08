@@ -44,6 +44,8 @@ jobs:
         run: |
           version="$(node -p "require('./web/package.json').version")"
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::the tag is $GITHUB_REF_NAME but web/package.json says $version"; exit 1; }
+      - name: The changelog has this version, and nothing left under Unreleased
+        run: node scripts/changelog-ready.mjs
       - run: npm ci && npm run build:libs
       - name: Build the web app from this commit
         run: SPINE_COMMIT="$GITHUB_SHA" npm run build -w spine-web
