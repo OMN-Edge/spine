@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TranslatedDocument } from '../api';
 import { LANGUAGES, useI18n } from './index';
 
@@ -19,6 +19,12 @@ export const countryName = (code: string | null | undefined, lang: string): stri
   try { return new Intl.DisplayNames([lang], { type: 'region' }).of(code) ?? code; } catch { return code; }
 };
 
+// How many pages are looking for or making a translation now. The page's root says so (`data-translating`), as it says whether
+// everything is saved: what is on screen is still to change, in up to two steps, and the app check waits for it before it presses
+// something there, as a person sees the page settle.
+let busy = 0;
+const markBusy = (step: number) => { busy += step; document.documentElement.dataset.translating = busy > 0 ? 'yes' : 'no'; };
+
 /**
  * A document in the reader's language, in two steps: the title, summary, notes and specialties first (`head`, one short
  * model call), then the fields and results (`full`). `translation` is null until it is ready (or when none applies);
@@ -37,10 +43,16 @@ export function useTranslation(
   const [translation, setTranslation] = useState<TranslatedDocument | null>(null);
   const [state, setState] = useState<'idle' | 'working' | 'failed' | 'partial'>('idle');
   const [showOriginal, setShowOriginal] = useState(false);
+  // Which key and language the kept translation has been looked for: until then `ready` is false, so a page opening a document
+  // can wait that moment and draw it in the reader's language at once, instead of the original replaced a moment later.
+  const [checked, setChecked] = useState<string | null>(null);
+  const ready = !kept || !key || checked === `${lang}|${key}`;
 
   useEffect(() => {
-    setTranslation(null);
     setShowOriginal(false);
+    // With a kept translation to look for, what is on screen stays until that answers (a fraction of a second): cleared at once, the
+    // original showed between the two whenever the key changed under a page already drawn, and moved everything under it.
+    if (!key || !kept) setTranslation(null);
     if (!key) { setState('idle'); return; }
     let live = true;
     // The short parts first, so the page is in the reader's language after one quick call; the fields and results
@@ -57,13 +69,18 @@ export function useTranslation(
     };
     if (!kept) { make(); return () => { live = false; }; }
     setState('idle');
+    const looked = () => setChecked(`${lang}|${key}`);
     kept(lang)
-      .then(found => { if (!live) return; if (found) setTranslation(found); else make(); })
-      .catch(() => { if (live) make(); });
+      .then(found => { if (!live) return; looked(); setTranslation(found); if (!found) make(); })
+      .catch(() => { if (live) { looked(); setTranslation(null); make(); } });
     return () => { live = false; };
     // `load` is a new function each render; what identifies the request is the document and the language.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, lang]);
+
+  // Before the paint, so nothing that reads the page sees it settled between the key changing and the work starting.
+  const pending = !ready || state === 'working';
+  useLayoutEffect(() => { if (!pending) return; markBusy(1); return () => markBusy(-1); }, [pending]);
 
   const active = !!translation && translation.status !== 'same' && translation.status !== 'off' && translation.status !== 'unavailable';
   return {
@@ -73,6 +90,8 @@ export function useTranslation(
     /** A translation exists to show or hide. */
     active,
     translating: state === 'working',
+    /** The kept translation has been looked for (or there is no such thing to look for): what is drawn now is what to draw. */
+    ready,
     failed: state === 'failed',
     /** The title and summary were translated but the fields and results could not be. */
     partial: state === 'partial',

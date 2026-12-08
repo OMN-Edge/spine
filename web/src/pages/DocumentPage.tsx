@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
 import { saveBlob, useBusyAction } from '../save-blob';
@@ -115,6 +115,7 @@ export default function DocumentPage() {
     (l, part) => api.documents.translation(doc!.id, l, part),
     l => api.documents.translationKept(doc!.id, l),
   );
+  const drawnFor = useRef<string | null>(null);
   // The assistant's "Looking at" line names the document as this page does: its title in the reader's language, and its date.
   const lookedAt = doc ? [documentTitle({ ...doc, title: (needsTranslation && tr.showing ? tr.translation?.title : null) ?? doc.title }, t), doc.doc_date ? format.date(doc.doc_date) : null].filter(Boolean).join(', ') : null;
   useScreenLabel(lookedAt);
@@ -122,7 +123,12 @@ export default function DocumentPage() {
   const pdf = useBusyAction(() => documentPdf(doc!.id, doc!.title ?? '', pages.map(p => p.id), screensIn(lang)));
   const zip = useBusyAction(() => downloadFromDevice(`/api/documents/${doc!.id}/export`, 'spine-document.zip'));
 
-  if (loading) return <Loading />;
+  // A document in another language is first drawn once its kept translation has been looked for (a fraction of a second, on the
+  // device): drawn at once, the original showed and the translation replaced it a moment later, moving everything under it.
+  // Only the first time for this document: later changes (an edit closed with Done) do not take the page away.
+  const waitForKept = needsTranslation && !tr.ready && drawnFor.current !== doc?.id;
+  if (doc && !waitForKept) drawnFor.current = doc.id;
+  if (loading || waitForKept) return <Loading />;
   if (!doc) return <p className="text-red-500 text-sm">{t('Document not found')}</p>;
   // Opened by its address while it is being read: there is nothing to show yet, so it says so and opens itself when the reading ends (the page asks again every few seconds).
   if (beingRead && draft === null && !doc.title) {

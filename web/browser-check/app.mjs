@@ -150,6 +150,40 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '
 // SPINE_CHECK_SLOW=<n> runs every page n times slower (Chrome's CPU throttling), as a slower machine such as CI's would: a step that only passes on a fast laptop fails here too.
 const SLOW = Number(process.env.SPINE_CHECK_SLOW) || 0;
 if (SLOW > 1) browser.on('targetcreated', async target => { if (target.type() === 'page') await (await target.page())?.emulateCPUThrottling(SLOW).catch(() => undefined); });
+// SPINE_CHECK_JITTER=<seed> holds each request a page (or its core, in its worker) makes to the server or the relay for a while chosen
+// from the seed, so two things the app does at once finish in another order than on a quiet machine: the timing bugs a slowed run does not
+// find (a pull arriving while a change is applied). Half go at once, the rest wait up to 1.2 s. The delay is a function of the seed, the
+// request (method and path) and how many times it was made, so a failing seed run again holds the same requests the same way, as near as
+// the order the app makes them in allows. `random` picks a seed; it is printed either way.
+const JITTER = process.env.SPINE_CHECK_JITTER === 'random' ? String(Math.floor(Math.random() * 2 ** 31)) : process.env.SPINE_CHECK_JITTER ?? '';
+let jittered = 0;
+if (JITTER) {
+  console.log(`     requests held at random, seed ${JITTER} (SPINE_CHECK_JITTER=${JITTER} runs the same again)`);
+  const seen = new Map();
+  const hash = text => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+  const holdFor = request => {
+    let path; try { path = new URL(request.url()).pathname.replace(/[0-9a-f-]{16,}/gi, ':id'); } catch { return 0; }
+    if (!/^\/(api|v1)\//.test(path)) return 0;
+    const key = `${request.method()} ${path}`; const nth = (seen.get(key) ?? 0) + 1; seen.set(key, nth);
+    const roll = hash(`${JITTER}|${key}|${nth}`) % 1000;
+    return roll < 500 ? 0 : (roll - 500) * 2.4;
+  };
+  browser.on('targetcreated', async target => {
+    if (target.type() !== 'page') return;
+    const page = await target.page().catch(() => null);
+    if (!page) return;
+    // Each request of a page held up to 1.2 s, a navigation that loads many is given longer than Puppeteer's thirty seconds.
+    page.setDefaultNavigationTimeout(120000);
+    await page.setRequestInterception(true, true).catch(() => undefined);
+    page.on('request', request => {
+      if (request.isInterceptResolutionHandled()) return;
+      const ms = holdFor(request);
+      if (ms > 0) jittered += 1;
+      // Let go later, unless a step's own handler answered it first (that one then wins, unheld).
+      setTimeout(() => { if (!request.isInterceptResolutionHandled()) request.continue().catch(() => undefined); }, ms);
+    });
+  });
+}
 // The element `fn` finds on `page`, waited for (twenty seconds, longer when slowed) rather than looked for once: a page still drawing is not a missing
 // button. Throws with what it looked for, so a step never presses nothing or crashes on null.
 const el = async (page, fn, ...args) => {
@@ -283,9 +317,25 @@ try {
     check(shown && closed && !hasText(await said(), 'uploads are being read'), 'the demo shows the assistant with one worked answer and takes no question, and no upload is said to be read');
     await d.evaluate(() => document.querySelector('aside[aria-label="Ask your records"] button[aria-label="Close"]')?.click());
     // The list shows a title in the screen's language as soon as its translation is read, so on a quick machine the link may already say the English one.
+    // Watched frame by frame from the press: which title the document's heading shows first. Drawn before its kept translation was looked
+    // for, it showed the Romanian and the English replaced it a moment later, moving everything under it. The heading only: another part of
+    // the page once named it in Romanian in the same frame as the heading said it in English, which is not what this is about.
+    const firstTitle = d.evaluate(() => new Promise(done => {
+      const start = performance.now();
+      const tick = () => {
+        const text = location.pathname.startsWith('/documents/') ? document.querySelector('main h1')?.innerText ?? '' : '';
+        if (text.includes('Radiografie pulmonară: condensare')) return done('Romanian');
+        if (text.includes('Chest X-ray: left lower lobe consolidation')) return done('English');
+        if (performance.now() - start > 90000) return done(null);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
     await d.evaluate(() => [...document.querySelectorAll('a')].find(a => /Radiografie pulmonară: condensare|Chest X-ray: left lower lobe consolidation/.test(a.innerText))?.click());
     for (let t = 0; t < 90000 && !(await d.evaluate(() => location.pathname)).startsWith('/documents/'); t += 250) await pause(250);
     check((await d.evaluate(() => location.pathname)).startsWith('/documents/') && await waitDemo('Chest X-ray: left lower lobe consolidation', 90000),'a sample document opens, already translated into the screen\u2019s language with no model');
+    const firstShown = await firstTitle;
+    check(firstShown === 'English', `it is drawn in the screen\u2019s language from the first frame, not in the original replaced a moment later (first: ${firstShown})`);
     // On a phone a document opens on its paper, also after the last one was left on what was read (T-76).
     const wide = d.viewport();
     await d.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
@@ -356,6 +406,10 @@ try {
     const callsAtAdd = relay.calls.length;
     await press('Add to my records');
     check(await waitDemo('documents from the demo are in your records now', 60000), 'and adds them');
+    // Saved before the reload, as a person leaving is warned until it is (the page says so on its root): reloaded at once, a slow
+    // save was lost with the page, and the account held nothing (a run with the requests held at random, seed 1969226527).
+    const keptSaved = await d.waitForFunction(() => document.documentElement.dataset.saved === 'yes', { timeout: 60000 }).then(() => true, () => false);
+    check(keptSaved, 'what was kept from the demo is saved before the page is left');
     await d.reload({ waitUntil: 'networkidle0' });
     await waitDemo('Open your records');
     await d.type('input[type=password]', MASTER); await press('Open');
@@ -393,9 +447,48 @@ try {
     await (await p.waitForSelector('[role=menu] a[href="/account"]', { visible: true })).click();
   };
   // Sign out is in the account's menu in the top bar; the account page has buttons of its own that start the same way (the sessions').
+  // The account's menu is opened only when it is not open already (a second press would close it), and opened again when a press reached
+  // nothing (the page redrawn under it); never opened, the step says what the button was.
   const signOut = async () => {
-    await p.click('nav button[aria-label="Account and settings"]');
-    await (await p.waitForFunction(() => [...document.querySelectorAll('[role=menu] button')].find(b => b.innerText.trim() === 'Sign out'))).asElement().click();
+    const menuButton = 'nav button[aria-label="Account and settings"]';
+    for (let tries = 1; tries <= 3; tries++) {
+      const button = await p.waitForSelector(menuButton, { visible: true, timeout: 30000 });
+      if (await button.evaluate(b => b.getAttribute('aria-expanded') !== 'true')) await button.click();
+      const item = await p.waitForFunction(() => [...document.querySelectorAll('[role=menu] button')].find(b => b.innerText.trim() === 'Sign out'), { timeout: 10000 }).catch(() => null);
+      if (item) { await item.asElement().click(); return; }
+      console.log(`     sign out: no Sign out in the account's menu after press ${tries} (aria-expanded ${await p.$eval(menuButton, b => b.getAttribute('aria-expanded')).catch(() => 'none')})`);
+    }
+    throw new Error('the account menu never offered Sign out');
+  };
+  // "Confirm it is you", answered as a person would when it comes within `ms`: the box is cleared first (said when it was not empty), and
+  // what the dialog says afterwards is printed when it does not close. A sensitive action asks it when the password was typed more than ten
+  // minutes ago (REAUTH_WINDOW_MS), which a slowed or delayed run reaches at other steps than a normal one.
+  const answerPassword = async (ms = 10000) => {
+    for (let t = 0; t < ms; t += 250) {
+      const box = await p.$('[role=dialog] input[type=password]');
+      if (box) {
+        const had = await box.evaluate(i => i.value.length);
+        if (had) console.log(`     the password box already held ${had} character(s)`);
+        await box.evaluate(i => { i.focus(); i.select(); });
+        await p.keyboard.press('Backspace');
+        await box.type(MASTER); // the account's password since its first sign-in chose it (the one create-user printed is gone)
+        await p.keyboard.press('Enter');
+        for (let u = 0; u < 20000; u += 250) { if (!(await p.$('[role=dialog] input[type=password]'))) return true; await wait(250); }
+        console.log(`     the password dialog stayed open: ${(await p.$eval('[role=dialog]', d => d.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200)}`);
+        return false;
+      }
+      await wait(250);
+    }
+    return false;
+  };
+  // Waits for what a sensitive action shows, answering "Confirm it is you" if it comes first.
+  const waitAnswering = async (what, ms = 20000) => {
+    for (let t = 0; t < ms; t += 250) {
+      if (await p.$('[role=dialog] input[type=password]')) await answerPassword(250);
+      if ((await text()).includes(what)) return true;
+      await wait(250);
+    }
+    return false;
   };
   // A page that is not in the top bar itself is under More, and Sign out under the account's menu: they are opened when what is asked for is not on the page.
   // What is asked for is waited for on the page first (it may not be drawn yet), and only then looked for in the menus; never found, the step says what it looked for.
@@ -461,7 +554,7 @@ try {
     await type('form input[maxlength="60"]', guest);
     if (may) await p.evaluate(m => [...document.querySelectorAll('form label')].find(l => l.innerText.trim().startsWith(m))?.querySelector('input')?.click(), may);
     await click('Make the invitation');
-    const made = await waitFor(`An invitation for ${guest}`, 20000);
+    const made = await waitAnswering(`An invitation for ${guest}`);
     await p.evaluate(() => [...document.querySelectorAll('summary')].find(x => x.innerText.trim() === 'Or read them a code')?.click());
     await wait(300);
     const code = (await text()).match(/\b([0-9A-Z]{4}-){4}[0-9A-Z]{2}\b/)?.[0] ?? '';
@@ -598,6 +691,11 @@ try {
     // The sample is in Romanian and the screens in English, so what the page shows after Done is the translation of what was saved; what was saved is read in the form.
     const saved = await p.waitForFunction(() => !document.querySelector('#d-notes') && [...document.querySelectorAll('span')].some(s => s.innerText.trim() === 'Reviewed'), { timeout: 20000 }).then(() => true, () => false);
     check(saved, 'Done closes the form and marks the document reviewed');
+    // What was saved is translated again, in two steps, each of which moves the page: a person sees it settle before pressing
+    // Review, and so does the check (the page says so, as it says whether everything is saved). Pressed while it moved, the press
+    // could land on what moved under it.
+    const settled = await p.waitForFunction(() => document.documentElement.dataset.translating !== 'yes', { timeout: 60000 * Math.max(1, SLOW / 2) }).then(() => true, () => false);
+    check(settled, 'after Done the translation of what was saved arrives and the page settles');
     const again = await pressReview();
     check(again.first && again.kept?.note === reviewNote && again.kept.values.includes(reviewValue), `Review opens the form again at the first press, with the note and the value saved in it (${JSON.stringify(again).slice(0, 300)})`);
     await p.type('#d-notes', ' and not kept');
@@ -1138,7 +1236,7 @@ try {
       const around = await g3.evaluate(() => document.body.innerText);
       check(/Storia clinica/.test(around) && /Analisi nel tempo/.test(around) && !/Medical history/.test(around), 'and the page around the documents is in Italian too');
       // A real model takes its time: the calls are counted once they have had it.
-      for (let t = 0; t < (REAL ? 90000 : 5000) && !relay.calls.slice(callsBefore).some(c => c.task === 'translation'); t += 1000) await wait(1000);
+      for (let t = 0; t < (REAL || JITTER ? 90000 : 5000) && !relay.calls.slice(callsBefore).some(c => c.task === 'translation'); t += 1000) await wait(1000);
       const translations = relay.calls.slice(callsBefore).filter(c => c.task === 'translation').length;
       check(translations > 0, `the translation went to the model through the relay (${translations} call(s))`);
       check((await box.evaluate(e => e.innerText)).includes('Ital'), 'and the language they picked is the one shown');
@@ -1202,9 +1300,10 @@ try {
     await press('Close');
     await g3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     // On a phone a shared document is two views, as the owner's own page is, what was read first: a link's reader came for what the papers say, so it opens there, and the paper is the other tab.
-    // The page lays itself out again for the phone: it is waited for (a slower machine, as CI's, takes longer than a fixed pause), up to ten seconds.
+    // The page lays itself out again for the phone (Puppeteer reloads it to make it a touch screen): it is waited for (a slower machine, as
+    // CI's, takes longer than a fixed pause), up to ten seconds, or a minute with the requests held at random, the reload asking for each again.
     let views = { tabs: [], details: false };
-    for (let t = 0; t < 10000; t += 250) {
+    for (let t = 0; t < (JITTER ? 60000 : 10000); t += 250) {
       await wait(250);
       views = await g3.evaluate(() => {
         const tabs = [...document.querySelectorAll('[role=tab]')].map(b => ({ name: b.innerText.trim(), on: b.getAttribute('aria-selected') === 'true' }));
@@ -1212,6 +1311,7 @@ try {
       });
       if (views.tabs.length > 0 && views.details) break;
     }
+    if (!views.tabs.length) console.log(`     the recipient's page: ${await g3.evaluate(() => `${location.pathname} ${document.body.innerText.replace(/\s+/g, ' ').slice(0, 300)}`)}`);
     check(views.tabs.map(x => x.name).join() === 'What was read,The paper' && views.tabs[0].on && views.details,
       `on a phone a shared document opens on what was read, with the paper in the other tab (${JSON.stringify(views)})`);
     await shot('share-phone-read');
@@ -1414,10 +1514,9 @@ try {
     await p.evaluate(() => { history.pushState(null, '', '/account'); dispatchEvent(new PopStateEvent('popstate')); });
     await waitFor('Export everything');
     await click('Export everything');
-    await wait(1500);
-    if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); }
     let zipPath = '';
     for (let t = 0; t < 60000 && !zipPath; t += 500) {
+      if (await p.$('[role=dialog] input[type=password]')) await answerPassword(250);
       await wait(500);
       const done = fs.readdirSync(downloads).filter(f => f.endsWith('.zip'));
       if (done.length) zipPath = path.join(downloads, done[0]);
@@ -1514,8 +1613,10 @@ try {
       if (downloads2) fs.rmSync(downloads2, { recursive: true, force: true });
       };
       await exportAgain('right after the import');
-      await wait(8000); // the save
-      await q.goto(`http://localhost:${front}/`, { waitUntil: 'networkidle0' });
+      // Saved before the page is left, as a person is warned until it is (the page says so on its root), not a fixed eight seconds; and
+      // loaded, not waited on until the network is idle: with requests held at random, something is always in flight.
+      await q.waitForFunction(() => document.documentElement.dataset.saved === 'yes', { timeout: 120000 }).catch(() => undefined);
+      await q.goto(`http://localhost:${front}/`, { waitUntil: 'load' });
       await waitFor2('Open your records');
       await type2('input[type=password]', MASTER); await click2('Open');
       let shown = 0;
@@ -1781,8 +1882,17 @@ try {
     await addPerson('Child');
     check(await waitFor('Child', 15000) && (await text()).includes('Open now'), 'another person is added next to the first');
     check(/Child\s+Only you can open these/.test(await text()), 'and the list says who else can open each: only you (T-93)');
-    await (await el(p, () => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.trim().startsWith('Child')))).click();
-    check(await waitFor('← People', 10000) && (await text()).includes('Who else can open Child’s records'), "a person's row opens their own page, with who else can open them");
+    // Where the page went after the press, printed when the person's page does not come: a press that reached nothing stays on the list,
+    // a person's page that could not find them goes back to it (`Person.tsx`, a list read before they were added).
+    const trail = [];
+    const onNav = f => { if (f === p.mainFrame()) trail.push(`${Math.round(performance.now())} ${new URL(f.url()).pathname}`); };
+    p.on('framenavigated', onNav);
+    const childRow = await el(p, () => [...document.querySelectorAll('a[href^="/people/"]')].find(a => a.innerText.trim().startsWith('Child')));
+    await childRow.click();
+    const personOpened = await waitFor('← People', 10000) && (await text()).includes('Who else can open Child’s records');
+    p.off('framenavigated', onNav);
+    if (!personOpened) console.log(`     after the press: ${trail.join(', ') || 'no navigation'}; the row is ${await childRow.evaluate(a => a.isConnected ? 'still on the page' : 'gone from the page')}`);
+    check(personOpened, "a person's row opens their own page, with who else can open them");
     await click('Open Child’s records');
     check(await waitFor('Look around the demo first', 30000), "the other person's records start empty, apart from the first person's");
     check(!hasText(await text(), 'Radiografie pulmonară'), "and none of the first person's documents are in them");
@@ -1811,7 +1921,7 @@ try {
     check(await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Delete for good')?.disabled === true), 'and does not delete before it is');
     await p.type('[role=alert] input', 'Temporary');
     await click('Delete for good');
-    for (let t = 0; t < 10000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); break; } await wait(250); }
+    await answerPassword();
     let gone = false;
     for (let t = 0; t < 45000 && !gone; t += 500) { gone = !(await text()).includes('Temporary') && (await text()).includes('Add a person'); if (!gone) await wait(500); }
     check(gone, 'the person is deleted, with their records');
@@ -2193,12 +2303,15 @@ try {
   {
     await click('Timeline');
     await openAccount();
-    check(await waitFor('Your family’s seats', 20000), 'the account page of an account on the family plan has a card for sharing it');
+    // The card's own line, not its title: the invitation card below names the title too ("given above, under …"), and it is drawn from
+    // another request, so under held requests it can be on the page before this card is.
+    check(await waitFor('Seats: 1 of 6', 20000) && (await text()).includes('Your family’s seats'), 'the account page of an account on the family plan has a card for sharing it');
     check(/Seats: 1 of 6/.test(await text()) && /People in the plan: \d+ of 6/.test(await text()), 'and says how many seats and how many people the plan holds');
     check((await text()).includes('A seat gives you no access to what they keep'), 'and that a seat gives the one who pays no access to what a member keeps');
-    check((await text()).includes('their seats end when this account is deleted'), 'and the delete screen of the one who pays says that deleting the account ends the seats');
+    // Drawn from the account's plan, a request of its own: waited for, not read once.
+    check(await waitFor('their seats end when this account is deleted', 20000), 'and the delete screen of the one who pays says that deleting the account ends the seats');
     await click('Invite a family member');
-    check(await waitFor('Send this link to the person', 20000), 'inviting shows a link once');
+    check(await waitAnswering('Send this link to the person'), 'inviting shows a link once');
     check(await p.evaluate(() => [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Copy link')) && !(await p.$('input[readonly]')), "the seat's link is copied or sent with a button, not read off a field (T-98)");
     // The seat's card, not the referral's, which has the same buttons.
     await p.evaluate(() => { const box = [...document.querySelectorAll('div')].find(d => d.firstElementChild?.textContent?.startsWith('Send this link to the person')); [...(box?.querySelectorAll('button') ?? [])].find(b => b.innerText.trim() === 'Show the link')?.click(); });
@@ -2267,13 +2380,14 @@ try {
     const cdp = await p.createCDPSession();
     await cdp.send('WebAuthn.enable');
     await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } });
-    const reauth = async () => { for (let t = 0; t < 10000; t += 250) { if (await p.$('[role=dialog] input[type=password]')) { await p.type('[role=dialog] input[type=password]', password); await p.keyboard.press('Enter'); return; } await wait(250); } };
+    const reauth = () => answerPassword();
     await openAccount();
     check(await waitFor('Add a passkey on this device'), 'the account page offers passkeys');
     check((await text()).includes('they lose access to them when this account is deleted'), 'deleting the account says that the people let into its records lose them');
     await click('Add a passkey on this device');
     await reauth();
-    check(await waitFor(`${new Date().getFullYear()}`, 15000) && (await text()).includes('added '), 'a passkey is added');
+    // The passkey's own line ("added <date>", said nowhere else on the page), waited for: the year alone is on the page already, in other dates.
+    check(await waitFor('added ', 15000) && (await text()).includes(`${new Date().getFullYear()}`), 'a passkey is added');
     check(await waitFor('This passkey can open your records', 5000), 'and the page says at once that it can open the records');
     await click('Open my records with it');
     await reauth();
@@ -2346,7 +2460,10 @@ try {
   server.kill();
   proxy.close();
   relay.close();
+  // SPINE_CHECK_KEEP_SERVER_LOG=<file> keeps the server's whole log, for a failure the dozen lines printed with it do not explain.
+  if (process.env.SPINE_CHECK_KEEP_SERVER_LOG) try { fs.copyFileSync(serverLogPath, process.env.SPINE_CHECK_KEEP_SERVER_LOG); } catch { /* none written */ }
   fs.rmSync(data, { recursive: true, force: true });
   fs.rmSync(sandbox, { recursive: true, force: true });
 }
+if (JITTER) console.log(`     ${jittered} request(s) held, seed ${JITTER}${failed ? ` (run it again with SPINE_CHECK_JITTER=${JITTER})` : ''}`);
 process.exit(failed ? 1 : 0);

@@ -102,6 +102,8 @@ CI runs the parts of `./scripts/check.sh` as separate jobs, and the two scans di
 | `all` (or nothing) | `server`, `web` and `scan` |
 | `repro` | The web build twice, compared |
 | `browser` | `check:browser`, `check:webkit` and `check:app`. One at a time: `browser-chrome`, `browser-webkit`, `browser-app` |
+| `browser-app-slow` | `check:app` with every page four times slower (`SPINE_CHECK_SLOW=4`): the bugs of a slow device. CI runs it on every pull request, beside the others |
+| `browser-app-jitter` | `check:app` with the requests held at random (`SPINE_CHECK_JITTER`, a new seed each run): the bugs of two things finishing in another order |
 
 No part runs `test:shim`, `test:postgres` or the coverage report: run those yourself. A change that touches the store, the change log or the vault is not done until `test:accounts`, `test:shim` and `check:app` have run: each has caught a bug the others could not.
 
@@ -240,11 +242,14 @@ npm run check:app -w spine-web       # the demo (with files of one's own, kept i
 
 **The QR codes are read back, not trusted.** The page draws three (the code that pairs a device, the card's address with its key, the card as text for use with no signal); `check:app` paints each on a canvas in a blank page and decodes it with jsQR (a dev dependency of the web app, Apache-2.0, never in the build), and compares what it holds with what the page shows. `web/src/emergency-qr.test.ts` holds the fullest card the schema allows, in Romanian and with emoji, to its byte limit and checks it still fits a code at the lowest error correction.
 
-`check:app` uses a stand-in for the model behind the real relay code. Two settings change what it does:
+`check:app` uses a stand-in for the model behind the real relay code. These settings change what it does:
 
 | | |
 |---|---|
 | `SPINE_CHECK_REAL=1` | Starts the relay as a process with the model, region, project and service account in `.env`, so the upload is read, the documents are embedded and a recipient's question is answered by the real provider (invented records only; the same cost and residency as the integration suite). |
+| `SPINE_CHECK_SLOW=<n>` | Every page n times slower (Chrome's CPU throttling), as on a slow phone or CI's machine; the waits grow with it. A step that passes only on a quick laptop fails here. |
+| `SPINE_CHECK_JITTER=<seed>` | Each request a page or its core makes to the server or the relay is held for a while chosen from the seed (half go at once, the rest wait up to 1.2 s), so things the app does at once finish in another order. `random` picks a seed; it is printed at the start and the end, and the same seed holds the same requests the same way again, as near as the order the app makes them in allows. |
+| `SPINE_CHECK_KEEP_SERVER_LOG=<file>` | The server's whole log is copied to this file before the run's data is removed: for a failure the dozen lines printed with it do not explain. |
 | `SPINE_CHECK_RESTORE=/path/to/export.zip` | Restores a Spine export through the Upload page and checks that every document of its manifest that is not set aside is on the timeline after a reload and an unlock, and that no model was asked to read or write one. Only counts are printed. |
 
 Every run also exports everything from the first account and imports it into a second one, then exports again and compares the two manifests (apart from ids, times, the order and numbering of the files, and episodes the app only proposed), before and after a reload: what comes out of one device is what another puts back.
