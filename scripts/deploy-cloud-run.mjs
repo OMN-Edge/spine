@@ -8,7 +8,8 @@
 // Without --apply that is all it does. With --apply it replaces the service (or the job), and a setting that runs now and is not in the result is not removed unless --allow-removal says so.
 //
 // What it reads, all outside git (the files are ignored):
-//   deploy/cloud-run/values.env          PROJECT_ID, INSTANCE, BUCKET, and optionally REGION (europe-west4) and DOMAIN (spinevault.eu)
+//   deploy/cloud-run/values.env          PROJECT_ID, INSTANCE, BUCKET, and optionally REGION (europe-west4), DOMAIN (spinevault.eu) and APP_MAX_SCALE or RELAY_MAX_SCALE
+//                                          (the most instances of that service, in place of the template's; keep it times the pool under the database's connections)
 //   deploy/cloud-run/overlay.<target>.env  the settings the templates leave out or comment out (billing, prices, contacts, models ...), one per line:
 //                                          NAME=value           a plain value
 //                                          NAME=secret:NAME[:KEY]  a Secret Manager secret (KEY is latest if left out)
@@ -96,12 +97,18 @@ function render(target) {
   if (overlay.length && !inserted) fail(`${target.file} has no env: block to put the overlay in`);
   let text = out.join('\n').replace(/\bPROJECT_ID\b/g, values.PROJECT_ID).replace(/\bINSTANCE\b/g, values.INSTANCE).replace(/\bBUCKET\b/g, values.BUCKET).replace(/\bTAG\b/g, tag);
   if (domain !== 'spinevault.eu') text = text.replace(/spinevault\.eu/g, domain);
+  const maxScale = values[`${target.key.toUpperCase()}_MAX_SCALE`];
+  if (maxScale !== undefined) {
+    if (!/^[1-9]\d{0,2}$/.test(maxScale)) fail(`${valuesFile}: ${target.key.toUpperCase()}_MAX_SCALE is a whole number of instances, 1 to 999`);
+    text = text.replace(/(autoscaling\.knative\.dev\/maxScale: )"\d+"/, `$1"${maxScale}"`);
+  }
   const left = text.split('\n').filter(l => !/^\s*#/.test(l) && /\bCHANGE\b/.test(l));
   if (left.length) fail(`${target.file} still has CHANGE in a setting that is on:\n${left.join('\n')}`);
   const settings = new Map();
   for (const line of text.split('\n')) { const e = entryOf(line); if (e) settings.set(e.name, e); }
   const image = /^\s*-? ?image: (\S+)/m.exec(text)?.[1];
-  return { text, settings, image };
+  const scale = /autoscaling\.knative\.dev\/maxScale: "(\d+)"/.exec(text)?.[1] ?? null;
+  return { text, settings, image, scale };
 }
 
 /** What runs now: the settings (value or secret) and the image. */
@@ -114,7 +121,8 @@ function live(target) {
     const ref = e.valueFrom?.secretKeyRef;
     settings.set(e.name, ref ? { name: e.name, secret: `${ref.name}:${ref.key}` } : { name: e.name, value: e.value ?? '' });
   }
-  return { settings, image: container.image };
+  const scale = target.kind === 'job' ? null : d.spec.template.metadata?.annotations?.['autoscaling.knative.dev/maxScale'] ?? null;
+  return { settings, image: container.image, scale };
 }
 
 const show = e => (e.secret ? `secret ${e.secret}` : JSON.stringify(e.value));
@@ -123,6 +131,7 @@ const same = (a, b) => a.secret === b.secret && a.value === b.value;
 function difference(now, next) {
   const rows = [];
   if (now.image !== next.image) rows.push(['change', 'image', `${now.image}  ->  ${next.image}`]);
+  if (next.scale !== null && now.scale !== next.scale) rows.push(['change', 'maxScale', `${now.scale ?? '(none)'}  ->  ${next.scale}`]);
   for (const [name, e] of next.settings) {
     const was = now.settings.get(name);
     if (!was) rows.push(['add', name, show(e)]);
