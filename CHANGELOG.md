@@ -4,12 +4,6 @@
 
 ## Unreleased
 
-- A change made on another device while this one was in the middle of a request was fetched and then dropped: it reached this device only when the app was opened again, and the page did not say the records had changed. It now waits and is taken in at the next save, a few seconds later, with the notice.
-- Taking over the records you were kept at eighteen could end on the list of people, without the line that says they are yours now and what happens to who kept them: a slower phone drew the page again at the records' old address first. It now opens their page and says it.
-- A document in another language than the screens no longer jumps when its review is closed: the translation came back a moment later and moved the page, the Review button too, so a press could land on the text instead.
-- A document in another language than the screens was drawn in its own language and replaced by the translation a moment later. When the translation is kept on the device it is drawn at once.
-- A person just added could be gone again for a moment: opening them straight away went back to the list of people, the name of the person open could leave the header, and a person just deleted could come back to the list. The list was read again from the vault while the person was being added, and that older reading replaced it.
-
 ## 1.0.0
 
 ### Breaking changes, for whoever runs an instance
@@ -52,6 +46,8 @@
 - The assistant helps with using Spine on every plan, on every page, and "Show me" marks the button it names.
 - An answer takes the time it needs, and a connection lost on the way is tried again. The buttons the assistant prepares stay in the conversation until you use them or load the page again.
 - "Write to a person", under the assistant, sends a question to the people who run Spine. It is sealed on your device, and the answer comes back in the same place. If they need to see your records, you can allow it for 24 hours and stop it at any time.
+- A document in another language than the screens no longer jumps when its review is closed: the translation came back a moment later and moved the page, the Review button too, so a press could land on the text instead.
+- A document in another language than the screens was drawn in its own language and replaced by the translation a moment later. When the translation is kept on the device it is drawn at once.
 
 **Sharing and the emergency card**
 
@@ -69,6 +65,8 @@
 - Each person has a page of their own under People: who can open their records, letting someone in, their name and birth date. A person other than yourself can be deleted there, with everything kept for them, after you type their name; the only person of an account cannot.
 - An invitation says whose records it is for and who sends it. Leaving records shared with you, and ending someone's access, ask first.
 - What someone you let in reads into a person's records counts against your plan, not theirs. A share link they make of those records can be ended by you, and ends with their access.
+- Taking over the records you were kept at eighteen could end on the list of people, without the line that says they are yours now and what happens to who kept them: a slower phone drew the page again at the records' old address first. It now opens their page and says it.
+- A person just added could be gone again for a moment: opening them straight away went back to the list of people, the name of the person open could leave the header, and a person just deleted could come back to the list. The list was read again from the vault while the person was being added, and that older reading replaced it.
 
 **Plans and paying**
 
@@ -89,6 +87,7 @@
 - Adding a passkey tells you whether it can also open your records. One kept by a password manager often cannot.
 - Start over erases your records and keeps your account as it is: the password, the recovery kit, the passkeys and the plan.
 - Sample records are no longer added to your account: the demo opens in a tab of its own. An account that has them can still remove them.
+- A change made on another device while this one was in the middle of a request was fetched and then dropped: it reached this device only when the app was opened again, and the page did not say the records had changed. It now waits and is taken in at the next save, a few seconds later, with the notice.
 
 ### For whoever runs an instance
 
@@ -111,6 +110,7 @@
 - If a subscription message from Stripe does not arrive, the server asks for it. ANAF is asked about an undecided invoice every hour for a day, then you are told; before, you were told after about twelve days.
 - The public pages carry their text in the HTML, so a search engine can read them, and `www.` leads to the plain address. `/source`, `/docs` and `/security` work without nginx too.
 - `scripts/deploy-cloud-run.mjs` deploys to Cloud Run and first shows what would change.
+- The admin's Codes page no longer scrolls sideways on a phone.
 
 ### Security and privacy
 
