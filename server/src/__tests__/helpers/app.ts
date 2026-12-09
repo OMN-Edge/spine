@@ -191,7 +191,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(vaultRoutes, options.vault ?? {});
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
   await app.register(inboxRoutes);
-  await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? (async () => null) });
+  await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);
   await app.register(billingRoutes);
   await app.register(familyRoutes, { perSource: 1000, instanceWide: 100000 });

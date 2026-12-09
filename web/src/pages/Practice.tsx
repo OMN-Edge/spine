@@ -259,7 +259,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
           <p className="mt-2 text-center font-mono text-xs">{code}</p>
         </div>
         <p className="text-sm text-gray-700">{t('Your sign for the desk. A patient scans it, sees your profile, and chooses what you see.')}</p>
-        <Link to="/practice/sign" className={action({ full: true })}>{t('Print the sign')}</Link>
+        <Link to="/practice/sign" className={`flex justify-center ${action({ full: true })}`}>{t('Print the sign')}</Link>
         <button type="button" onClick={() => void navigator.clipboard?.writeText(practiceAddress(practice.slug))} className={action({ kind: 'outlined', full: true })}>{t('Copy your profile’s address')}</button>
       </aside>
     </div>
@@ -276,6 +276,7 @@ function Sign() {
   if (!practice) return <div className={PAGE}><Loading /></div>;
   return (
     <div className={`${PAGE} max-w-xl text-center`}>
+      {practice.state !== 'open' && <p role="note" className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-left text-sm text-sky-900 print:hidden">{t('The code works once your practice is open: until then it opens a page saying there is no practice there. You can print it now and put it out when we mail you.')}</p>}
       <div className="leaf mx-auto p-8">
         <p className="font-display text-3xl">{doctorName(practice)}</p>
         <p className="mt-1 font-mono text-sm opacity-70">{practice.practises}</p>

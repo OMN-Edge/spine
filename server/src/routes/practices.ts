@@ -50,6 +50,9 @@ function fieldsOf(body: Record<string, unknown>): PracticeFields | null {
   return { title: title!, name: name!, practises: practises!, about: about!, hours: hours!, languages: (languages as string[]).filter(Boolean), places: (places as string[]).filter(Boolean), photo };
 }
 
+/** What the register said, kept: an entry, or null for none (or not asked; `asked` tells them apart where it matters). */
+const foundOf = (kept: string | null): RegisterEntry | null => { if (!kept) return null; const v = JSON.parse(kept) as RegisterEntry | { none: true }; return 'none' in v ? null : v; };
+
 /** What anyone with a practice's address reads: the doctor's own words, the register entry as stated, and the key a patient pins. */
 const publicOf = (p: PracticeRecord, publicKey: string | null) => ({
   slug: p.slug, title: p.title, name: p.name, practises: p.practises, about: p.about, languages: p.languages, hours: p.hours, places: p.places, photo: p.photo,
@@ -58,7 +61,7 @@ const publicOf = (p: PracticeRecord, publicKey: string | null) => ({
 });
 
 /** The doctor's own view of their practice: what anyone reads, and where it stands. */
-const ownOf = (p: PracticeRecord, publicKey: string | null) => ({ ...publicOf(p, publicKey), state: p.state, review_note: p.review_note, register_found: p.register_found ? JSON.parse(p.register_found) as RegisterEntry : null, register_at: p.register_at });
+const ownOf = (p: PracticeRecord, publicKey: string | null) => ({ ...publicOf(p, publicKey), state: p.state, review_note: p.review_note, register_found: foundOf(p.register_found), register_at: p.register_at });
 
 const linkOut = (l: PracticeLinkRecord, side: 'patient' | 'doctor') => ({
   id: l.id, state: l.state, via: l.via, created_at: l.created_at, ended_at: l.ended_at, last_at: l.last_at,
@@ -68,8 +71,8 @@ const linkOut = (l: PracticeLinkRecord, side: 'patient' | 'doctor') => ({
 });
 
 export interface PracticeRouteOptions extends Partial<Doors> {
-  /** Asks the dentists' register for a number (`practices/register.ts`); a process that does not look anything up passes one that answers null. */
-  lookUp: (number: string) => Promise<RegisterEntry | null>;
+  /** Asks the dentists' register for a number (`practices/register.ts`); null where nothing is looked up (`SPINE_REGISTER_LOOKUP=off`), so the review says it was not asked. */
+  lookUp: ((number: string) => Promise<RegisterEntry | null>) | null;
 }
 
 export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOptions) {
@@ -81,11 +84,13 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
   /** The register step for an entry: a dentist's number looked up once and the name compared, everything else left for a person. */
   const checkRegister = async (userId: string, p: PracticeRecord, entry: { body: PracticeRegister; number: string; link: string | null }, log: { warn: (o: object, m: string) => void }) => {
     let found: RegisterEntry | null = null;
-    if (entry.body === 'cmsr') {
-      try { found = await opts.lookUp(entry.number); } catch (err) { log.warn({ err: (err as Error).message }, 'the dentists’ register did not answer'); }
+    // What the review is told: the entry the register gave, that it gave none (`{"none":true}`), or nothing when it was not asked or did not answer.
+    let said: string | null = null;
+    if (entry.body === 'cmsr' && opts.lookUp) {
+      try { found = await opts.lookUp(entry.number); said = JSON.stringify(found ?? { none: true }); } catch (err) { log.warn({ err: (err as Error).message }, 'the dentists’ register did not answer'); }
     }
     const opens = entry.body === 'cmsr' && !!found && /^activ/i.test(found.status) && sameName(p.name, found.name);
-    await store().practices.setRegister(userId, { body: entry.body, number: entry.number, link: entry.link, found: found ? JSON.stringify(found) : null }, opens ? 'open' : 'review', new Date().toISOString());
+    await store().practices.setRegister(userId, { body: entry.body, number: entry.number, link: entry.link, found: said }, opens ? 'open' : 'review', new Date().toISOString());
     // What the store made of it: a practice a person declined waits for one again, whatever the lookup said.
     return { state: (await store().practices.mine(userId))?.state === 'open' ? 'open' as const : 'review' as const, found };
   };
@@ -301,7 +306,7 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     return reply.header('Cache-Control', 'no-store').send({
       practices: waiting.map((p, i) => ({
         user_id: p.user_id, email: users[i]?.email ?? null, title: p.title, name: p.name, practises: p.practises, places: p.places,
-        register: { body: p.register_body, number: p.register_number, link: p.register_link, found: p.register_found ? JSON.parse(p.register_found) as RegisterEntry : null, at: p.register_at },
+        register: { body: p.register_body, number: p.register_number, link: p.register_link, found: foundOf(p.register_found), asked: p.register_found !== null, at: p.register_at },
         profile: publicUrl(`/dr/${p.slug}`),
       })),
     });

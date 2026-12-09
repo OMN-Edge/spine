@@ -41,7 +41,7 @@ export interface ConnectionAsk { id: string; share_id: string; note: string; cre
 export interface SealedPracticeMessage { seq: number; mine: boolean; body: string; at: string }
 export interface WaitingPractice {
   user_id: string; email: string | null; title: string; name: string; practises: string; places: string[]; profile: string;
-  register: { body: PracticeRegisterBody | null; number: string | null; link: string | null; found: RegisterEntry | null; at: string | null };
+  register: { body: PracticeRegisterBody | null; number: string | null; link: string | null; found: RegisterEntry | null; asked: boolean; at: string | null };
 }
 
 /** A clinic's software the patient connected (the server's `routes/inboxes.ts`, docs/integrations.md). */

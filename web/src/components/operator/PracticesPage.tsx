@@ -43,7 +43,7 @@ function Waiting({ p, format, onDone }: { p: WaitingPractice; format: ReturnType
     setError('');
     try { await api.practice.decide(p.user_id, decision, note.trim()); onDone(); } catch { setError(t('It was not saved. Check your connection and try again.')); } finally { setBusy(false); }
   };
-  const lookUp = p.register.body === 'cmsr' ? 'https://cmsr.ro/membri2/' : p.register.link;
+  const lookUp = p.register.body === 'cmsr' && p.register.number ? `https://cmsr.ro/membri2/result.php?nume=&prenume=&colegiu=&cod_ru=${encodeURIComponent(p.register.number)}` : p.register.link;
   return (
     <li className="rounded-lg border border-gray-200 bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -55,7 +55,7 @@ function Waiting({ p, format, onDone }: { p: WaitingPractice; format: ReturnType
         <dt className="text-gray-500">{t('Register')}</dt><dd className="text-gray-900">{(p.register.body ?? '').toUpperCase()} {p.register.number}</dd>
         {lookUp && <><dt className="text-gray-500">{t('Where to look')}</dt><dd className="min-w-0 break-all"><a href={lookUp} target="_blank" rel="noreferrer noopener" className="text-brand-700 underline">{lookUp}</a></dd></>}
         <dt className="text-gray-500">{t('The register said')}</dt>
-        <dd className="text-gray-900">{p.register.found ? t('{name}, {college}, {status}', { name: p.register.found.name, college: p.register.found.college, status: p.register.found.status }) : p.register.body === 'cmsr' ? t('Nothing for this number') : t('Not asked: a person looks')}</dd>
+        <dd className="text-gray-900">{p.register.found ? t('{name}, {college}, {status}', { name: p.register.found.name, college: p.register.found.college, status: p.register.found.status }) : p.register.body === 'cmsr' && p.register.asked ? t('Nothing for this number') : t('Not asked: a person looks')}</dd>
       </dl>
       <p className="mt-2 text-sm"><a href={p.profile} target="_blank" rel="noreferrer" className="text-brand-700 underline">{t('The profile as written')}</a></p>
       {declining && (

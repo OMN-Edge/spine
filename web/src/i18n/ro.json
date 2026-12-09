@@ -3536,5 +3536,6 @@
  "Something sent to “{name}” was not in a form Spine takes, and was not taken in.": "Ceva trimis la „{name}” nu era într-o formă pe care Spine o preia și nu a fost preluat.",
  "Open the records this clinic was connected to first, then give the link.": "Deschide întâi documentele la care a fost conectată această clinică, apoi dă linkul.",
  "Something waits from this clinic. It is taken in when the records it was connected to are open.": "Ceva de la această clinică așteaptă. Se preia când sunt deschise documentele la care a fost conectată.",
- "Waits for the records it was connected to": "Așteaptă documentele la care a fost conectată"
+ "Waits for the records it was connected to": "Așteaptă documentele la care a fost conectată",
+ "The code works once your practice is open: until then it opens a page saying there is no practice there. You can print it now and put it out when we mail you.": "Codul funcționează după ce cabinetul tău e deschis: până atunci deschide o pagină care spune că acolo nu e niciun cabinet. Îl poți tipări acum și îl pui la vedere când îți scriem."
 }

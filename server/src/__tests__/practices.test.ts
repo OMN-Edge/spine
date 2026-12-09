@@ -79,7 +79,7 @@ describe('doctors on Spine', () => {
     expect((await call('GET', '/api/admin/practices', mkt)).statusCode).toBe(403);
     expect((await call('GET', '/api/admin/practices', sofia)).statusCode).toBe(403);
     const waiting = (await call('GET', '/api/admin/practices', desk)).json().practices;
-    expect(waiting).toEqual([expect.objectContaining({ user_id: mihaiId, name: 'Mihai Stan', register: expect.objectContaining({ body: 'cmr', link: expect.stringContaining('regmed.cmr.ro') }) })]);
+    expect(waiting).toEqual([expect.objectContaining({ user_id: mihaiId, name: 'Mihai Stan', register: expect.objectContaining({ body: 'cmr', link: expect.stringContaining('regmed.cmr.ro'), asked: false, found: null }) })]);
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, desk, { decision: 'declined' })).statusCode).toBe(400);
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, mkt, { decision: 'open' })).statusCode).toBe(403);
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, desk, { decision: 'declined', note: 'The address opens a certificate under another name.' })).statusCode).toBe(200);

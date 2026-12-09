@@ -59,7 +59,7 @@ export default function DoctorProfile() {
               <p role="alert" className="mt-5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{t('The key code on the sign you scanned is not this practice’s. Do not connect; tell the doctor.')}</p>
             ) : (
               <>
-                <Link to={`/dr/${slug}/connect${location.hash}`} className={`mt-6 ${action({ size: 'lg', full: true })}`}>
+                <Link to={`/dr/${slug}/connect${location.hash}`} className={`mt-6 flex justify-center ${action({ size: 'lg', full: true })}`}>
                   {authenticated ? t('Connect with {name}', { name: doctorName(practice) }) : t('Sign in to connect')}
                 </Link>
                 <p className="mt-2 text-center text-xs text-gray-500">{t('You choose what they see. Not for emergencies: call 112.')}</p>

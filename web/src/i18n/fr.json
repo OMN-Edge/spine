@@ -3536,5 +3536,6 @@
  "Something sent to “{name}” was not in a form Spine takes, and was not taken in.": "Un envoi à « {name} » n’était pas sous une forme que Spine accepte, et n’a pas été récupéré.",
  "Open the records this clinic was connected to first, then give the link.": "Ouvrez d’abord le dossier auquel cette clinique est connectée, puis donnez le lien.",
  "Something waits from this clinic. It is taken in when the records it was connected to are open.": "Quelque chose de cette clinique attend. Il est récupéré quand le dossier auquel elle est connectée est ouvert.",
- "Waits for the records it was connected to": "Attend le dossier auquel elle est connectée"
+ "Waits for the records it was connected to": "Attend le dossier auquel elle est connectée",
+ "The code works once your practice is open: until then it opens a page saying there is no practice there. You can print it now and put it out when we mail you.": "Le code fonctionne une fois votre cabinet ouvert : d’ici là, il ouvre une page indiquant qu’il n’y a pas de cabinet. Vous pouvez l’imprimer maintenant et l’afficher quand nous vous écrivons."
 }
