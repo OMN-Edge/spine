@@ -124,7 +124,7 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
     try {
       if (file) {
         try { await api.practice.certificate(file); } catch (err) {
-          setError((err as { code?: string }).code === 'type' ? t('The certificate must be a PDF or a photo (JPEG, PNG or WebP).') : (err as { status?: number }).status === 413 ? t('The file is larger than 8 MB. Take a photo of the certificate instead.') : t('It was not saved. Check your connection and try again.'));
+          setError((err as { code?: string }).code === 'declined' ? t('This practice was declined. Write to support from the assistant if you think it is a mistake.') : (err as { code?: string }).code === 'type' ? t('The certificate must be a PDF or a photo (JPEG, PNG or WebP).') : (err as { status?: number }).status === 413 ? t('The file is larger than 8 MB. Take a photo of the certificate instead.') : t('It was not saved. Check your connection and try again.'));
           return;
         }
       }
@@ -134,7 +134,7 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
       navigate('/practice/profile?first=1');
     } catch (err) {
       const code = (err as { code?: string }).code;
-      setError(code === 'number' ? t('A CMSR register number is eight digits.') : code === 'link' ? t('That is not an address of the physicians’ register (regmed.cmr.ro).') : t('It was not saved. Check your connection and try again.'));
+      setError(code === 'declined' ? t('This practice was declined. Write to support from the assistant if you think it is a mistake.') : code === 'number' ? t('A CMSR register number is eight digits.') : code === 'link' ? t('That is not an address of the physicians’ register (regmed.cmr.ro).') : t('It was not saved. Check your connection and try again.'));
     } finally { setBusy(false); }
   };
   return (
@@ -158,7 +158,7 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
         )}
         <div className="mb-4">
           <label htmlFor="certificate" className="block text-sm font-medium text-gray-800">{t('Your membership certificate')}</label>
-          <input id="certificate" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e => setFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm text-gray-700 file:mr-3 file:rounded file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-brand-800" />
+          <input id="certificate" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e => { setFile(e.target.files?.[0] ?? null); setError(''); }} className="mt-1 block w-full text-sm text-gray-700 file:mr-3 file:rounded file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-brand-800" />
           <p className="mt-1 text-xs text-gray-500">{practice.certificate && !file
             ? t('You gave one on {date}. Choose a file only to replace it.', { date: format.date(practice.certificate.uploaded_at) })
             : t('A photo or a PDF, with this year’s endorsement. Spine keeps it with your account, for its staff to look at; it is not shown to patients.')}</p>
@@ -191,7 +191,9 @@ function Waiting({ practice }: { practice: OwnPractice }) {
           <>
             <p className="mt-3 text-gray-700">{t('A person at Spine looked at the entry you gave and wrote:')}</p>
             <blockquote className="mt-2 rounded-lg border border-gray-200 bg-white px-4 py-3 text-gray-900">{practice.review_note}</blockquote>
-            <div className="mt-6"><RegisterForm practice={practice} /></div>
+            {practice.final
+              ? <p className="mt-4 text-gray-700">{t('This practice was declined. Write to support from the assistant if you think it is a mistake.')}</p>
+              : <div className="mt-6"><RegisterForm practice={practice} /></div>}
           </>
         ) : (
           <>

@@ -14,14 +14,14 @@ const PRACTICE_COLUMNS = 'user_id, slug, state, title, name, practises, about, l
 const LINK_COLUMNS = 'id, user_id, practice_user_id, state, via, patient_pin, doctor_pin, created_at, ended_at, ended_by, last_at, last_from, patient_seen_at, doctor_seen_at';
 const ASK_COLUMNS = 'id, user_id, practice_user_id, share_id, note, state, created_at, answered_at';
 const CERTIFICATE_COLUMNS = 'user_id, object_key, content_type, size, fingerprint, uploaded_at';
-const TRAIL_COLUMNS = 'id, user_id, register_body, register_number, name, fingerprint, fraud, fraud_note, email, profile, certificate_key, certificate_type, account_gone, created_at, updated_at';
+const TRAIL_COLUMNS = 'id, user_id, register_body, register_number, name, fingerprint, fraud, fraud_of, fraud_note, email, profile, certificate_key, certificate_type, account_gone, created_at, updated_at';
 const GRANT_COLUMNS = 'g.share_id, g.user_id, g.practice_user_id, g.wrapped_key, g.ends_at, g.created_at';
 
 const list = (v: unknown): string[] => {
   try { const parsed = JSON.parse(String(v ?? '[]')); return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []; } catch { return []; }
 };
 const asPractice = (r: Record<string, unknown>): PracticeRecord => ({ ...(r as unknown as PracticeRecord), languages: list(r.languages), places: list(r.places) });
-const asTrail = (r: Record<string, unknown>): PracticeTrailRecord => ({ ...(r as unknown as PracticeTrailRecord), fraud: Number(r.fraud) === 1, account_gone: Number(r.account_gone) === 1 });
+const asTrail = (r: Record<string, unknown>): PracticeTrailRecord => ({ ...(r as unknown as PracticeTrailRecord), fingerprint: (r.fingerprint as string) || null, fraud: Number(r.fraud) === 1, account_gone: Number(r.account_gone) === 1 });
 /** A register number as compared and kept in the trail: case, spaces, dots, dashes and slashes folded, so "40 172 236" and "40172236" are one. */
 export const foldNumber = (n: string) => n.toLowerCase().replace(/[\s.\-/]/g, '');
 const asMessage = (r: Record<string, unknown>): PracticeMessageRecord => ({ ...(r as unknown as PracticeMessageRecord), seq: Number(r.seq) });
@@ -50,11 +50,15 @@ export function practiceRepository(q: Query): PracticeRepository {
     async setRegister(userId, e, now) {
       // Every practice waits for a person after its register entry (docs/doctors.md): what the dentists' register said is for that person to read.
       await q(`UPDATE practices SET register_body = $2, register_number = $3, register_link = $4, register_found = $5, register_at = $6, updated_at = $6,
-        state = 'review', review_note = CASE WHEN state = 'declined' THEN review_note ELSE NULL END WHERE user_id = $1`,
+        state = 'review', review_note = CASE WHEN state = 'declined' THEN review_note ELSE NULL END
+        WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM practice_trail WHERE fraud_of = $1)`,
       [owner(userId), e.body, e.number, e.link, e.found, now]);
     },
     async toReview(userId, now) {
       await q("UPDATE practices SET state = 'review', updated_at = $2 WHERE user_id = $1 AND state IN ('open', 'review')", [owner(userId), now]);
+    },
+    async declinedAsFraud(userId) {
+      return (await countOf(q, 'SELECT COUNT(*) AS n FROM practice_trail WHERE fraud_of = $1', [owner(userId)])) > 0;
     },
 
     async certificate(userId) {
@@ -75,14 +79,15 @@ export function practiceRepository(q: Query): PracticeRepository {
     async remember(userId, e, id, now) {
       await q(`INSERT INTO practice_trail (id, user_id, register_body, register_number, name, fingerprint, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
         ON CONFLICT (user_id, register_body, register_number, fingerprint) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
-      [id, owner(userId), e.body, foldNumber(e.number), e.name, e.fingerprint, now]);
+      [id, owner(userId), e.body, foldNumber(e.number), e.name, e.fingerprint ?? '', now]);
     },
     async seenBefore(userId, e) {
       const number = foldNumber(e.number);
-      // A number matches only when there is one (a physician may give none); a certificate matches by its fingerprint.
-      return (await many(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE (user_id IS NULL OR user_id <> $1)
-        AND ((register_body = $2 AND register_number = $3 AND $3 <> '') OR (fingerprint IS NOT NULL AND fingerprint = $4))
-        ORDER BY updated_at DESC LIMIT 20`, [owner(userId), e.body, number, e.fingerprint ?? ''])).map(asTrail);
+      // A number matches only when there is one (a physician may give none); a certificate matches by its fingerprint. Frauds come first, so a run of
+      // throwaway entries cannot push one out of the twenty; the account's own rows only when they were a fraud's.
+      return (await many(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE (user_id IS NULL OR user_id <> $1 OR fraud = 1)
+        AND ((register_body = $2 AND register_number = $3 AND $3 <> '') OR (fingerprint <> '' AND fingerprint = $4) OR fraud_of = $1)
+        ORDER BY fraud DESC, updated_at DESC LIMIT 20`, [owner(userId), e.body, number, e.fingerprint ?? ''])).map(asTrail);
     },
     async declineAsFraud(practiceUserId, k, reviewerId, now) {
       const id = owner(practiceUserId);
@@ -92,17 +97,26 @@ export function practiceRepository(q: Query): PracticeRepository {
       // Nobody stays connected with it, nothing addressed to it opens, and no patient can connect again on their own (ended by the practice).
       await q("UPDATE practice_links SET state = 'ended', ended_at = $2, ended_by = practice_user_id WHERE practice_user_id = $1 AND state = 'open'", [id, now]);
       await q('DELETE FROM practice_grants WHERE practice_user_id = $1', [id]);
-      await q(`UPDATE practice_trail SET fraud = 1, fraud_note = $2, email = $3, profile = $4, certificate_key = COALESCE($5, certificate_key),
+      // A practice that never gave a register entry has no row yet: one is made, so what is kept is kept.
+      const p = await one<{ name: string; register_body: string | null; register_number: string | null }>(q, 'SELECT name, register_body, register_number FROM practices WHERE user_id = $1', [id]);
+      await q(`INSERT INTO practice_trail (id, user_id, register_body, register_number, name, fingerprint, created_at, updated_at)
+        SELECT $2, $1, $3, $4, $5, '', $6, $6 WHERE NOT EXISTS (SELECT 1 FROM practice_trail WHERE user_id = $1)`,
+      [id, `fraud-${id}`, p?.register_body ?? 'other', foldNumber(p?.register_number ?? ''), p?.name ?? '', now]);
+      await q(`UPDATE practice_trail SET fraud = 1, fraud_of = $1, fraud_note = $2, email = $3, profile = $4, certificate_key = COALESCE($5, certificate_key),
         certificate_type = COALESCE($6, certificate_type), updated_at = $7 WHERE user_id = $1`, [id, k.note, k.email, k.profile, k.certificateKey, k.certificateType, now]);
       return true;
     },
     async frauds() {
-      return (await many(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE fraud = 1 ORDER BY updated_at DESC LIMIT 200`)).map(asTrail);
+      // One for each account declined: its newest row stands for the rest.
+      return (await many(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail t WHERE fraud = 1
+        AND NOT EXISTS (SELECT 1 FROM practice_trail n WHERE n.fraud_of = t.fraud_of AND (n.updated_at > t.updated_at OR (n.updated_at = t.updated_at AND n.id > t.id)))
+        ORDER BY updated_at DESC LIMIT 200`)).map(asTrail);
     },
     async forgetFraud(trailId) {
       const r = await one(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE id = $1 AND fraud = 1`, [trailId]);
       if (!r) return null;
-      await q('DELETE FROM practice_trail WHERE id = $1', [trailId]);
+      // Every row of that account goes, with the email, the profile and the certificate they all hold.
+      await q('DELETE FROM practice_trail WHERE fraud_of = $1', [r.fraud_of]);
       return asTrail(r);
     },
     async trail(trailId) {

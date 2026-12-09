@@ -65,9 +65,11 @@ const publicOf = (p: PracticeRecord, publicKey: string | null) => ({
 });
 
 /** The doctor's own view of their practice: what anyone reads, and where it stands. */
-const ownOf = (p: PracticeRecord, publicKey: string | null, certificate: PracticeCertificateRecord | null) => ({
+const ownOf = (p: PracticeRecord, publicKey: string | null, certificate: PracticeCertificateRecord | null, final = false) => ({
   ...publicOf(p, publicKey), state: p.state, review_note: p.review_note, register_found: foundOf(p.register_found), register_at: p.register_at,
   certificate: certificate ? { content_type: certificate.content_type, size: certificate.size, uploaded_at: certificate.uploaded_at } : null,
+  /** Declined for good (as a fraud): the doctor's screen offers no new entry, only writing to support. */
+  final,
 });
 
 const linkOut = (l: PracticeLinkRecord, side: 'patient' | 'doctor') => ({
@@ -94,6 +96,8 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
    * Every practice then waits for a person (docs/doctors.md): the register is public, so a number and a name that match prove nothing alone.
    */
   const checkRegister = async (userId: string, p: PracticeRecord, entry: { body: PracticeRegister; number: string; link: string | null }, log: { warn: (o: object, m: string) => void }) => {
+    // A practice declined as a fraud stays as it was declined: nothing is looked up or written down for it.
+    if (await store().practices.declinedAsFraud(userId)) return { state: 'declined' as const, found: null };
     let found: RegisterEntry | null = null;
     // What the review is told: the entry the register gave, that it gave none (`{"none":true}`), or nothing when it was not asked or did not answer.
     let said: string | null = null;
@@ -103,8 +107,9 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     const now = new Date().toISOString();
     await store().practices.setRegister(userId, { body: entry.body, number: entry.number, link: entry.link, found: said }, now);
     const certificate = await store().practices.certificate(userId);
-    await store().practices.remember(userId, { body: entry.body, number: entry.number, name: p.name, fingerprint: certificate?.fingerprint ?? null }, randomUUID(), now);
-    return { state: 'review' as const, found };
+    // A physician's number is optional: the address of their entry stands for it, so the same entry is flagged either way.
+    await store().practices.remember(userId, { body: entry.body, number: entry.body === 'cmr' ? entry.number || entry.link || '' : entry.number, name: p.name, fingerprint: certificate?.fingerprint ?? null }, randomUUID(), now);
+    return { state: 'review' as 'review' | 'declined', found };
   };
   // The register step and the certificate, counted for each account (a clinic's doctors share one address): ten an hour each.
   const registerTries = windowLimiter({ max: 10, windowMs: 3_600_000 }, req => req.userId ?? null, 'too many tries, try again in an hour', 'practice register per account');
@@ -115,7 +120,7 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
 
   app.get('/api/practice', { preHandler: [requireAuth] }, async (req, reply) => {
     const p = await store().practices.mine(req.userId);
-    return reply.header('Cache-Control', 'no-store').send({ practice: p ? ownOf(p, await keyOf(req.userId), await store().practices.certificate(req.userId)) : null });
+    return reply.header('Cache-Control', 'no-store').send({ practice: p ? ownOf(p, await keyOf(req.userId), await store().practices.certificate(req.userId), await store().practices.declinedAsFraud(req.userId)) : null });
   });
 
   app.put<{ Body: Record<string, unknown> }>('/api/practice', { preHandler: [requireAuth], bodyLimit: 300_000 }, async (req, reply) => {
@@ -129,26 +134,31 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
       await checkRegister(req.userId, p, { body: before.register_body, number: before.register_number ?? '', link: before.register_link }, req.log);
       p = (await store().practices.mine(req.userId))!;
     }
-    return reply.send({ practice: ownOf(p, await keyOf(req.userId), await store().practices.certificate(req.userId)) });
+    return reply.send({ practice: ownOf(p, await keyOf(req.userId), await store().practices.certificate(req.userId), await store().practices.declinedAsFraud(req.userId)) });
   });
 
   // The college certificate, as a photo or a PDF (docs/doctors.md): kept with the account, readable by the support job. A new one replaces the old,
-  // and a practice that had already given its register entry goes back to a person with it.
-  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: CERTIFICATE_BYTES }, (_req, body, done) => done(null, body));
-  app.put<{ Body: Buffer }>('/api/practice/certificate', { preHandler: [requireAuth, certificateTries], bodyLimit: CERTIFICATE_BYTES }, async (req, reply) => {
-    const bytes = req.body;
-    if (!Buffer.isBuffer(bytes)) return reply.status(415).send({ error: 'the file itself, as application/octet-stream' });
-    const type = certificateType(bytes);
-    if (!type) return reply.status(400).send({ error: 'a PDF or a photo (JPEG, PNG, WebP)', code: 'type' });
-    const p = await store().practices.mine(req.userId);
-    if (!p) return reply.status(409).send({ error: 'write your name on the profile first', code: 'no_profile' });
-    const now = new Date().toISOString();
-    const { fingerprint } = await keepCertificate(req.userId, bytes, type, now);
-    if (p.register_body) {
-      await store().practices.remember(req.userId, { body: p.register_body, number: p.register_number ?? '', name: p.name, fingerprint }, randomUUID(), now);
-      await store().practices.toReview(req.userId, now);
-    }
-    return reply.send({ certificate: { content_type: type, size: bytes.length, uploaded_at: now } });
+  // and a practice that had already given its register entry goes back to a person with it. In a scope of its own, so that only this route takes
+  // raw bytes (and up to 8 MB of them).
+  await app.register(async scope => {
+    scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: CERTIFICATE_BYTES }, (_req, body, done) => done(null, body));
+    scope.put<{ Body: Buffer }>('/api/practice/certificate', { preHandler: [requireAuth, certificateTries], bodyLimit: CERTIFICATE_BYTES }, async (req, reply) => {
+      const bytes = req.body;
+      if (!Buffer.isBuffer(bytes)) return reply.status(415).send({ error: 'the file itself, as application/octet-stream' });
+      const type = certificateType(bytes);
+      if (!type) return reply.status(400).send({ error: 'a PDF or a photo (JPEG, PNG, WebP)', code: 'type' });
+      const p = await store().practices.mine(req.userId);
+      if (!p) return reply.status(409).send({ error: 'write your name on the profile first', code: 'no_profile' });
+      if (await store().practices.declinedAsFraud(req.userId)) return reply.status(403).send({ error: 'this practice was declined', code: 'declined' });
+      const now = new Date().toISOString();
+      const { fingerprint } = await keepCertificate(req.userId, bytes, type, now);
+      if (p.register_body) {
+        const number = p.register_body === 'cmr' ? p.register_number || p.register_link || '' : p.register_number ?? '';
+        await store().practices.remember(req.userId, { body: p.register_body, number, name: p.name, fingerprint }, randomUUID(), now);
+        await store().practices.toReview(req.userId, now);
+      }
+      return reply.send({ certificate: { content_type: type, size: bytes.length, uploaded_at: now } });
+    });
   });
 
   // The register entry. A dentist's number is looked up once in the college's public register: an active entry under the name the doctor gave
@@ -161,6 +171,8 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     if (!p || !p.name.trim()) return reply.status(409).send({ error: 'write your name on the profile first', code: 'no_profile' });
     if (!REGISTER_BODIES.includes(body as PracticeRegister)) return reply.status(400).send({ error: 'cmsr, cmr or other' });
     if (!(await store().practices.certificate(req.userId))) return reply.status(409).send({ error: 'give your college certificate first', code: 'no_certificate' });
+    // A practice declined as a fraud stays declined: nothing it sends puts it back before a person.
+    if (await store().practices.declinedAsFraud(req.userId)) return reply.status(403).send({ error: 'this practice was declined', code: 'declined' });
     if (body === 'cmsr') {
       if (typeof number !== 'string' || !CMSR_NUMBER.test(number)) return reply.status(400).send({ error: 'eight digits', code: 'number' });
       return reply.send(await checkRegister(req.userId, p, { body: 'cmsr', number, link: null }, req.log));

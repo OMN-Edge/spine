@@ -45,6 +45,8 @@ export default function PracticesPage() {
   );
 }
 
+const CERTIFICATE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+
 /** Opens a certificate's file in a tab of its own: fetched with the session, shown from a `blob:` address, never as a page of this site. */
 function CertificateButton({ of, label }: { of: { userId: string } | { trailId: string }; label: string }) {
   const { t } = useI18n();
@@ -52,10 +54,14 @@ function CertificateButton({ of, label }: { of: { userId: string } | { trailId: 
   const open = async () => {
     setError('');
     const tab = window.open('', '_blank');
+    if (tab) tab.opener = null;
     try {
       const res = await appFetch(api.practice.certificateUrl(of));
       if (!res.ok) throw new Error(String(res.status));
-      const url = URL.createObjectURL(await res.blob());
+      // The page's own address space: the blob is only ever a PDF or a picture, whatever the server said, so nothing in it runs as this site.
+      const type = res.headers.get('content-type')?.split(';')[0].trim() ?? '';
+      if (!CERTIFICATE_TYPES.includes(type)) throw new Error('not a certificate');
+      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type }));
       if (tab) tab.location.href = url; else window.location.assign(url);
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch {

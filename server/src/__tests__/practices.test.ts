@@ -214,6 +214,11 @@ describe('doctors on Spine', () => {
     expect((await call('POST', `/api/admin/practices/${copyId}/decision`, desk, { decision: 'fraud', note: 'Another dentist’s number and certificate.' })).statusCode).toBe(200);
     expect((await call('GET', '/api/connections', radu)).json().connections.find((c: { doctor: { slug: string } }) => c.doctor.slug === theirs.slug)).toMatchObject({ state: 'ended' });
     expect((await call('POST', '/api/connections', radu, { slug: theirs.slug, via: 'code' })).statusCode).toBe(404);
+    // Nothing it sends afterwards puts it back before a person: not a new entry, a new certificate or a new name.
+    expect((await call('POST', '/api/practice/register', copy, { body: 'other', number: 'Another register 77' })).json().code).toBe('declined');
+    expect((await certify(copy, pdf('something new'))).json().code).toBe('declined');
+    expect((await call('PUT', '/api/practice', copy, { ...profile, name: 'Someone Else' })).json().practice).toMatchObject({ state: 'declined', final: true });
+    expect((await call('GET', '/api/admin/practices', desk)).json().practices.find((p: { user_id: string }) => p.user_id === copyId)).toBeUndefined();
     const key = (await s.practices.certificate(copyId))!.object_key;
     await deleteAccount(copyId);
     expect(await objects().get(key)).not.toBeNull();

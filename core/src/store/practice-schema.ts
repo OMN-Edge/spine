@@ -44,15 +44,18 @@ CREATE TABLE IF NOT EXISTS practice_certificates (
 -- What is kept of each register entry an account gave, so the same number or the same certificate seen again is flagged: the register, the
 -- number, the name given and the certificate's fingerprint. It outlives the account (user_id is emptied when the account is deleted) with no end
 -- date. A practice declined as a fraud keeps more (the account's email, the profile as written, the certificate itself under certificate_key)
--- until a person deletes it at the request of the doctor whose name was used. No foreign key: the row is meant to outlive the account.
+-- until a person deletes it at the request of the doctor whose name was used; fraud_of names the account it came from, kept after user_id is emptied,
+-- so the account's rows are kept and deleted together. No foreign key: the row is meant to outlive the account.
+-- fingerprint is '' when no certificate was given, so the UNIQUE holds on both engines (a NULL never conflicts).
 CREATE TABLE IF NOT EXISTS practice_trail (
   id TEXT PRIMARY KEY,
   user_id TEXT,
   register_body TEXT NOT NULL,
   register_number TEXT NOT NULL,
   name TEXT NOT NULL,
-  fingerprint TEXT,
+  fingerprint TEXT NOT NULL DEFAULT '',
   fraud INTEGER NOT NULL DEFAULT 0,
+  fraud_of TEXT,
   fraud_note TEXT,
   email TEXT,
   profile TEXT,
@@ -66,6 +69,7 @@ CREATE TABLE IF NOT EXISTS practice_trail (
 CREATE INDEX IF NOT EXISTS idx_practice_trail_number ON practice_trail(register_body, register_number);
 CREATE INDEX IF NOT EXISTS idx_practice_trail_print ON practice_trail(fingerprint);
 CREATE INDEX IF NOT EXISTS idx_practice_trail_user ON practice_trail(user_id);
+CREATE INDEX IF NOT EXISTS idx_practice_trail_fraud ON practice_trail(fraud_of);
 
 -- A patient (user_id) connected with a practice. Who is connected with whom, and when they last wrote, is what the server sees of it.
 CREATE TABLE IF NOT EXISTS practice_links (

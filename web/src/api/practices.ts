@@ -29,6 +29,8 @@ export interface OwnPractice extends PublicPractice {
   register_at: string | null;
   /** The college certificate the doctor gave, kept for the support job (docs/doctors.md). */
   certificate: { content_type: string; size: number; uploaded_at: string } | null;
+  /** Declined for good: no new entry is offered. */
+  final: boolean;
 }
 
 export type PracticeProfileFields = Pick<PublicPractice, 'title' | 'name' | 'practises' | 'about' | 'languages' | 'hours' | 'places' | 'photo'>;

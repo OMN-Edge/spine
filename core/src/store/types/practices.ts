@@ -125,6 +125,8 @@ export interface PracticeTrailRecord {
   name: string;
   fingerprint: string | null;
   fraud: boolean;
+  /** The account a fraud's rows came from, kept after `user_id` is emptied: its rows are kept and deleted together. */
+  fraud_of: string | null;
   fraud_note: string | null;
   email: string | null;
   profile: string | null;
@@ -140,10 +142,12 @@ export interface PracticeRepository {
   mine(userId: string): Promise<PracticeRecord | null>;
   /** Makes the practice if there is none (a new slug, `draft`), then writes the fields. */
   save(userId: string, fields: PracticeFields, slug: string, now: string): Promise<PracticeRecord>;
-  /** Records the register entry a doctor gave and what the lookup found; the practice then waits for a person (`review`), whatever it was. */
+  /** Records the register entry a doctor gave and what the lookup found; the practice then waits for a person (`review`), unless it was declined as a fraud. */
   setRegister(userId: string, entry: { body: PracticeRegister; number: string; link: string | null; found: string | null }, now: string): Promise<void>;
-  /** Sends a practice back to a person (a new name, a new certificate): `review`, unless it is still being written. */
+  /** Sends a practice back to a person (a new name, a new certificate): `review`, unless it is still being written or declined. */
   toReview(userId: string, now: string): Promise<void>;
+  /** Whether a person declined this account's practice as a fraud: it then stays declined, whatever it sends. */
+  declinedAsFraud(userId: string): Promise<boolean>;
 
   // The certificate and what is kept of each entry.
   certificate(userId: string): Promise<PracticeCertificateRecord | null>;
@@ -153,16 +157,16 @@ export interface PracticeRepository {
   certificateHeld(objectKey: string): Promise<boolean>;
   /** Writes down a register entry with the name and the certificate's fingerprint, once for each number and certificate. */
   remember(userId: string, entry: { body: PracticeRegister; number: string; name: string; fingerprint: string | null }, id: string, now: string): Promise<void>;
-  /** The rows of other accounts (or of deleted ones) with the same number in the same register, or the same certificate. */
+  /** The rows of other accounts (or of deleted ones) with the same number in the same register, or the same certificate, and this account's own if it was declined as a fraud; frauds first. */
   seenBefore(userId: string, entry: { body: PracticeRegister; number: string; fingerprint: string | null }): Promise<PracticeTrailRecord[]>;
   /**
    * Declines a practice as a fraud, whatever its state: the practice is declined with the note, every connection with it ends (by the practice, so no
    * patient reopens it) and what is addressed to it is dropped, and its rows keep the email, the profile and the certificate.
    */
   declineAsFraud(practiceUserId: string, kept: { note: string; email: string | null; profile: string; certificateKey: string | null; certificateType: string | null }, reviewerId: string, now: string): Promise<boolean>;
-  /** The rows kept as frauds, newest first. */
+  /** The frauds kept, one for each account (its newest row), newest first. */
   frauds(): Promise<PracticeTrailRecord[]>;
-  /** Deletes one fraud row (at the request of the doctor whose name was used); returns it, so its certificate can be removed when nothing else holds it. */
+  /** Deletes a fraud's rows, every one of its account (at the request of the doctor whose name was used); returns the one named, so its certificate can be removed when nothing else holds it. */
   forgetFraud(id: string): Promise<PracticeTrailRecord | null>;
   /** One trail row, for the support job's view of a flag. */
   trail(id: string): Promise<PracticeTrailRecord | null>;

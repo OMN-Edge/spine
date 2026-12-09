@@ -39,7 +39,7 @@ export * from './types/records.js';
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Ten exceptions to the user-scoping rule, each named here so that an eleventh
+ * Eleven exceptions to the user-scoping rule, each named here so that a twelfth
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from
@@ -67,7 +67,11 @@ export * from './types/records.js';
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
  * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
  *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
- *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times.
+ *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times. The review of doctors'
+ *     practices is the same side (SECURITY.md **M-60**): `practices.waiting`, `decide`, `declineAsFraud`, `frauds`, `forgetFraud`, `trail` and
+ *     `certificateHeld`, reached only after the support job is checked.
+ * 11. `practices.bySlug` and `ofUsers` — a practice's profile is public on purpose (docs/doctors.md), read by its random address or by the accounts a
+ *     caller is connected with; `seenBefore(callerId, …)` is scoped by the caller and answers other accounts' register entries to the support job only.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a

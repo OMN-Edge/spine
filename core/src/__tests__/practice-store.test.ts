@@ -166,6 +166,10 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.seenBefore('radu', { body: 'cmsr', number: '40172236', fingerprint: null })).toMatchObject([
         { user_id: null, account_gone: true, name: 'Ioana Maria Mureșan', fingerprint: 'f2', fraud: false, email: null, certificate_key: null },
       ]);
+      // A practice that gave no certificate is written down once, however often it is written down.
+      await store.practices.remember('radu', { body: 'other', number: 'R 1', name: 'Radu', fingerprint: null }, 'r1', T(4));
+      await store.practices.remember('radu', { body: 'other', number: 'R 1', name: 'Radu Ionescu', fingerprint: null }, 'r2', T(5));
+      expect(await store.practices.seenBefore('sofia', { body: 'other', number: 'R 1', fingerprint: null })).toMatchObject([{ id: 'r1', name: 'Radu Ionescu', fingerprint: null }]);
     });
 
     it('declines a fraud whatever its state, ends what it had, and keeps everything until a person deletes it', async () => {
@@ -175,14 +179,20 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
       expect(await store.practices.declineAsFraud('ioana', { note: 'Someone else’s certificate.', email: 'ioana@example.com', profile: '{"name":"Ioana Mureșan"}', certificateKey: 'certificates/c1', certificateType: 'image/png' }, 'staff', T(4))).toBe(true);
       expect(await store.practices.mine('ioana')).toMatchObject({ state: 'declined', review_note: 'Someone else’s certificate.' });
+      expect(await store.practices.declinedAsFraud('ioana')).toBe(true);
+      await store.practices.setRegister('ioana', { body: 'other', number: 'X 1', link: null, found: null }, T(4));
+      expect((await store.practices.mine('ioana'))?.state).toBe('declined');
       // The patient cannot connect again on her own: the practice ended it.
       expect(await store.practices.connect('sofia', 'ioana', 'code', 'l2', T(5))).toMatchObject({ state: 'ended', ended_by: 'ioana' });
       expect(await store.practices.certificateHeld('certificates/c1')).toBe(true);
       await store.users.delete('ioana');
       const [kept] = await store.practices.frauds();
-      expect(kept).toMatchObject({ id: 't1', user_id: null, fraud: true, email: 'ioana@example.com', certificate_key: 'certificates/c1', fraud_note: 'Someone else’s certificate.' });
+      expect(kept).toMatchObject({ user_id: null, fraud: true, email: 'ioana@example.com', certificate_key: 'certificates/c1', fraud_note: 'Someone else’s certificate.' });
+      // A second entry of the same account is kept with the first, listed once, and deleted with it.
+      await store.practices.remember('ioana', { body: 'cmsr', number: '40172237', name: 'Ioana Mureșan', fingerprint: 'f1' }, 't9', T(3));
+      expect((await store.practices.frauds()).length).toBe(1);
       expect(await store.practices.forgetFraud('nope')).toBeNull();
-      expect(await store.practices.forgetFraud('t1')).toMatchObject({ certificate_key: 'certificates/c1' });
+      expect(await store.practices.forgetFraud(kept.id)).toMatchObject({ certificate_key: 'certificates/c1' });
       expect(await store.practices.frauds()).toEqual([]);
       expect(await store.practices.certificateHeld('certificates/c1')).toBe(false);
     });
