@@ -43,6 +43,12 @@ describe('a clinic’s inbox', () => {
     expect(pre.statusCode).toBe(204);
     expect(pre.headers['access-control-allow-origin']).toBe('*');
     expect((await call('GET', '/api/inboxes', { cookie: radu })).json().inboxes).toEqual([]);
+    // Ten open at most for an account, so one cannot fill the server with inboxes.
+    for (let i = 0; i < 10; i++) {
+      const res = await call('POST', '/api/inboxes', { cookie: radu }, { id: `inbox-of-radu-${String(i).padStart(6, '0')}`, label: 'x', profile_id: 'p', public_key: 'pk', sealed_private_key: 'sk', token_hash: String(i).padStart(64, 'a') });
+      expect(res.statusCode).toBe(200);
+    }
+    expect((await call('POST', '/api/inboxes', { cookie: radu }, { id: 'inbox-of-radu-eleventh', label: 'x', profile_id: 'p', public_key: 'pk', sealed_private_key: 'sk', token_hash: 'b'.repeat(64) })).json().code).toBe('too_many');
   });
 
   it('keeps sealed deliveries from another origin, mails the patient once with nothing of who, and lets only the patient take them', async () => {

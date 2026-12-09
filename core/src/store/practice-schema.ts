@@ -141,5 +141,13 @@ export const PRACTICE_ERASE = [
   'DELETE FROM practices WHERE user_id = $1',
 ] as const;
 
-/** What starting over removes: the shares are gone, so the grants made of them go too; the practice and its conversations stay. */
-export const PRACTICE_WIPE = ['DELETE FROM practice_grants WHERE user_id = $1'] as const;
+/**
+ * What starting over removes: the shares are gone, so the grants made of them go too; a clinic's inbox names a person whose records are gone, so it is
+ * ended with what waits in it; the practice and its conversations stay.
+ */
+export const PRACTICE_WIPE = [
+  'DELETE FROM practice_grants WHERE user_id = $1',
+  'DELETE FROM clinic_replies WHERE user_id = $1',
+  'DELETE FROM clinic_deliveries WHERE user_id = $1',
+  "UPDATE clinic_inboxes SET state = 'ended' WHERE user_id = $1",
+] as const;

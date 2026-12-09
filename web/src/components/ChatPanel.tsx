@@ -60,6 +60,7 @@ export default function ChatPanel() {
   // A doctor's conversation, or a doctor's ask to connect, opened from the list or from a mail's link (`/?talk=`); `sharing` opens the sheet to share with them at once.
   const [doctorId, setDoctorId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const talkReread = useRef<string | null>(null);
   const [supportId, setSupportId] = useState<string | null>(null);
   // Opened from the mail's link on a request: the panel opens on it, not on the assistant.
   const fromLink = useRef(false);
@@ -82,6 +83,8 @@ export default function ChatPanel() {
     const params = new URLSearchParams(location.search);
     const talk = params.get('talk');
     if (!talk || !doctors.connections) return;
+    // A connection made a moment ago (connecting from a doctor's profile leads here) is not in the list read before it: read it again, once.
+    if (talk !== 'open' && !doctors.connections.some(c => c.id === talk) && talkReread.current !== talk) { talkReread.current = talk; void doctors.refresh(); return; }
     fromLink.current = true;
     chat?.setOpen(true);
     const ask = doctors.asks[0];

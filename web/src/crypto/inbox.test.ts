@@ -69,6 +69,9 @@ describe('a clinic’s inbox', () => {
     const forged = toB64(s, s.crypto_box_seal(s.from_string(JSON.stringify({ envelope, sig: toB64(s, new Uint8Array(64)) })), fromB64(s, inbox.publicKey)));
     expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, forged)).toEqual({ ok: false, why: 'not_signed' });
     expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, 'not-a-box')).toEqual({ ok: false, why: 'does_not_open' });
+    // Signed by the clinic but not in the guide's shape (a visit with no files): not taken in.
+    const visitWithout = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control' } as never });
+    expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, visitWithout)).toEqual({ ok: false, why: 'malformed' });
   });
 
   it('answers a request for a link in a box only the clinic opens, from the inbox it scanned', async () => {

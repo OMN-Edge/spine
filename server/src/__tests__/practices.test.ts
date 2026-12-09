@@ -65,6 +65,10 @@ describe('doctors on Spine', () => {
     // What a person on the operator's side reads is not in the public profile.
     expect(pub).not.toHaveProperty('state');
     expect(pub).not.toHaveProperty('register_found');
+    // A name changed after it opened is checked again: under another name the register does not match, and it waits for a person.
+    expect((await call('PUT', '/api/practice', ioana, { ...profile, name: 'Someone Famous' })).json().practice.state).toBe('review');
+    expect((await call('GET', `/api/dr/${slug}`, null)).statusCode).toBe(404);
+    expect((await call('PUT', '/api/practice', ioana, profile)).json().practice.state).toBe('open');
   });
 
   it('makes a physician, and a dentist the register does not know, wait for the support job, which opens or declines with a reason', async () => {
@@ -81,6 +85,8 @@ describe('doctors on Spine', () => {
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, desk, { decision: 'declined', note: 'The address opens a certificate under another name.' })).statusCode).toBe(200);
     expect((await call('GET', '/api/practice', mihai)).json().practice).toMatchObject({ state: 'declined', review_note: 'The address opens a certificate under another name.' });
     expect(sent.map(m => m.subject)).toEqual(['Your practice on Spine is not open yet']);
+    // Giving the same entry again does not open a declined practice by itself: it waits for a person.
+    expect((await call('POST', '/api/practice/register', mihai, { body: 'cmr', link: 'https://regmed.cmr.ro/public/avizari/documente?docTip=aviz&docId=x1' })).json().state).toBe('review');
     // Giving it again waits again; opened, it is public.
     await call('POST', '/api/practice/register', mihai, { body: 'cmr', link: 'https://regmed.cmr.ro/public/avizari/documente?docTip=aviz&docId=x2' });
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
@@ -159,10 +165,13 @@ describe('doctors on Spine', () => {
     expect((await call('GET', `/api/practice/patients`, ioana)).json().patients.find((p: { id: string }) => p.id === conn.id).unread).toBe(false);
     expect((await call('GET', `/api/connections/${conn.id}/messages`, radu)).statusCode).toBe(404);
     expect((await call('POST', `/api/connections/${conn.id}/messages`, radu, { body: sealed(5) })).statusCode).toBe(404);
-    expect((await call('POST', `/api/connections/${conn.id}/end`, ioana)).statusCode).toBe(200);
+    expect((await call('POST', `/api/connections/${conn.id}/end`, sofia)).statusCode).toBe(200);
     expect((await call('POST', `/api/connections/${conn.id}/messages`, sofia, { body: sealed(6) })).statusCode).toBe(404);
-    // Only the patient opens it again, by the code.
+    // The patient who ended it opens it again, by the code.
     expect((await call('POST', '/api/connections', sofia, { slug, via: 'code' })).json().connection).toMatchObject({ id: conn.id, state: 'open' });
+    // One the doctor ended stays ended: the patient cannot open it again by themselves, so a doctor can stop someone who will not stop writing.
+    expect((await call('POST', `/api/connections/${conn.id}/end`, ioana)).statusCode).toBe(200);
+    expect((await call('POST', '/api/connections', sofia, { slug, via: 'code' })).json().code).toBe('ended_by_doctor');
   });
 
   it('answers a practice that does not exist, or is not open, the same', async () => {

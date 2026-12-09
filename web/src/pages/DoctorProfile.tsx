@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, type PatientConnection, type PublicPractice } from '../api';
 import { useAuth } from '../auth';
-import { doctorName, keyCodeFromAddress, keyForConnection } from '../practice';
-import { practiceKeyCode, sealLinkKeyFor, sealPracticeMessage } from '../crypto/practice';
+import { doctorName, keyPrintFromAddress, keyForConnection } from '../practice';
+import { practiceKeyCode, practiceKeyPrint, sealLinkKeyFor, sealPracticeMessage } from '../crypto/practice';
 import { vaultState } from '../crypto/vault-state';
 import { useI18n } from '../i18n';
 import { action } from '../components/buttons';
@@ -19,18 +19,22 @@ import { ProfileCard } from './Practice';
 function useProfile(slug: string | undefined) {
   const [practice, setPractice] = useState<PublicPractice | null | undefined>(undefined);
   const [code, setCode] = useState('');
+  const [print, setPrint] = useState('');
   useEffect(() => {
     if (!slug) return;
-    void api.practice.profile(slug).then(async r => { setPractice(r.practice); if (r.practice.public_key) setCode(await practiceKeyCode(r.practice.public_key)); }).catch(() => setPractice(null));
+    void api.practice.profile(slug).then(async r => {
+      setPractice(r.practice);
+      if (r.practice.public_key) { setCode(await practiceKeyCode(r.practice.public_key)); setPrint(await practiceKeyPrint(r.practice.public_key)); }
+    }).catch(() => setPractice(null));
   }, [slug]);
-  return { practice, code };
+  return { practice, code, print };
 }
 
-/** What the scanned code said of the key, against what the server gives: none to compare, the same, or not. */
-function keyCheck(hash: string, code: string): 'none' | 'same' | 'different' {
-  const scanned = keyCodeFromAddress(hash);
-  if (!scanned || !code) return 'none';
-  return scanned === code ? 'same' : 'different';
+/** What the scanned code said of the key, against the key the server gives: none to compare, the same, or not (the whole fingerprint is compared). */
+function keyCheck(hash: string, print: string): 'none' | 'same' | 'different' {
+  const scanned = keyPrintFromAddress(hash);
+  if (!scanned || !print) return 'none';
+  return scanned === print ? 'same' : 'different';
 }
 
 export default function DoctorProfile() {
@@ -39,8 +43,8 @@ export default function DoctorProfile() {
   const location = useLocation();
   const { authenticated } = useAuth();
   const options = usePublicOptions();
-  const { practice, code } = useProfile(slug);
-  const check = keyCheck(location.hash, code);
+  const { practice, code, print } = useProfile(slug);
+  const check = keyCheck(location.hash, print);
   return (
     <PublicPage options={options}>
       <div className="mx-auto max-w-xl px-4 py-10 sm:px-6">
@@ -93,13 +97,13 @@ export function ConnectWithDoctor() {
     setBusy(true);
     setError('');
     try {
-      const { connection } = await api.connections.connect(slug, keyCodeFromAddress(location.hash) ? 'code' : 'profile');
+      const { connection } = await api.connections.connect(slug, keyPrintFromAddress(location.hash) ? 'code' : 'profile');
       const trusted = await keyForConnection(connection.id, connection.pin, practice.public_key);
       if (!trusted || trusted.key === null) { setError(t('The key Spine gives for {name} is not the one this account kept. Nothing was shared.', { name })); return; }
       if (choice === 'visit') await shareTheVisit(connection, trusted.key, name, t('Today’s visit: everything, for 2 hours.'), unlocked);
       navigate(`/?talk=${connection.id}${choice === 'more' ? '&share=1' : ''}`);
     } catch (err) {
-      setError((err as { code?: string }).code === 'own' ? t('This is your own practice.') : t('You were not connected. Check your connection and try again.'));
+      setError((err as { code?: string }).code === 'own' ? t('This is your own practice.') : (err as { code?: string }).code === 'ended_by_doctor' ? t('This doctor ended the connection with you.') : t('You were not connected. Check your connection and try again.'));
     } finally {
       setBusy(false);
     }
@@ -139,5 +143,5 @@ async function shareTheVisit(connection: PatientConnection, doctorKey: Uint8Arra
   const made = await api.share.create({ label: name, scope: 'all', expires_hours: 2, include_scans: true, require_approval: false });
   const key = new URL(made.url).hash.slice(1);
   await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, doctorKey, key), made.expires_at);
-  await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { kind: 'shared', text, ask: null, documents: 0, until: made.expires_at }));
+  await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { by: 'patient', kind: 'shared', text, ask: null, documents: 0, until: made.expires_at }));
 }

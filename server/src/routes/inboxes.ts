@@ -23,6 +23,9 @@ const LABEL = 80;
 const DELIVERY_BYTES = 11_200_000;
 const WAITING = 30;
 const WAITING_BYTES = 80_000_000;
+/** What may wait in all of one account's inboxes, and how many it may have open: one account cannot fill the server with inboxes. */
+const ACCOUNT_BYTES = 120_000_000;
+const OPEN_INBOXES = 10;
 const REPLY_BYTES = 4_000;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -54,6 +57,7 @@ export async function inboxRoutes(app: FastifyInstance) {
       || typeof b.sealed_private_key !== 'string' || !B64.test(b.sealed_private_key) || b.sealed_private_key.length > SEALED_KEY_BYTES || typeof b.token_hash !== 'string' || !/^[0-9a-f]{64}$/.test(b.token_hash)) {
       return reply.status(400).send({ error: 'an inbox is its id, a name, whose records, its key twice and its token’s hash' });
     }
+    if ((await store().inboxes.list(req.userId)).filter(i => i.state === 'open').length >= OPEN_INBOXES) return reply.status(409).send({ error: 'ten clinics at most: disconnect one first', code: 'too_many' });
     await store().inboxes.create(req.userId, { id: b.id, label, profile_id: b.profile_id, public_key: b.public_key, sealed_private_key: b.sealed_private_key, token_hash: b.token_hash, created_at: new Date().toISOString() });
     return reply.send({ ok: true });
   });
@@ -120,7 +124,7 @@ export async function inboxRoutes(app: FastifyInstance) {
     if (typeof body !== 'string' || !B64.test(body) || body.length > DELIVERY_BYTES) return openToClinics(reply).status(400).send({ error: 'a sealed delivery, at most eight megabytes' });
     const at = new Date().toISOString();
     const before = (await store().inboxes.list(inbox.user_id)).find(i => i.id === inbox.id)?.waiting ?? 0;
-    const done = await store().inboxes.deliver(inbox.id, { id: randomUUID(), inbox_id: inbox.id, body, size: body.length, created_at: at }, WAITING, WAITING_BYTES);
+    const done = await store().inboxes.deliver(inbox.id, { id: randomUUID(), inbox_id: inbox.id, body, size: body.length, created_at: at }, WAITING, WAITING_BYTES, ACCOUNT_BYTES);
     if (done === 'full') return openToClinics(reply).status(429).send({ error: 'the inbox is full until the patient’s device takes in what waits', code: 'full' });
     // The patient is told something arrived, once while things wait, with nothing of who sent it or what (SECURITY.md P8).
     if (before === 0) {

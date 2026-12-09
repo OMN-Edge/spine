@@ -38,7 +38,14 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
   const theirs = useRef<Uint8Array | null>(null);
   const last = useRef(0);
 
+  const loading = useRef<Promise<void> | null>(null);
   const load = useCallback(async () => {
+    // One load at a time: two that started from the same last message would both add what came after it.
+    if (loading.current) { await loading.current; return; }
+    loading.current = loadOnce().finally(() => { loading.current = null; });
+    await loading.current;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadOnce = async () => {
     const unlocked = vaultState.session()?.unlocked;
     if (!unlocked) return;
     if (!theirs.current) {
@@ -51,11 +58,16 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
     }
     const { messages: rows } = await api.connections.messages(connection.id, last.current);
     if (rows.length === 0) { setMessages(m => m ?? []); return; }
-    const opened = await Promise.all(rows.map(async r => ({ seq: r.seq, mine: r.mine, at: r.at, message: await openPracticeMessage(unlocked, theirs.current!, r.body) })));
+    // A message whose sealed side is not the one the server says wrote it does not open: a box between two keys reads the same for both.
+    const other = side === 'patient' ? 'doctor' : 'patient';
+    const opened = await Promise.all(rows.map(async r => {
+      const message = await openPracticeMessage(unlocked, theirs.current!, r.body);
+      return { seq: r.seq, mine: r.mine, at: r.at, message: message && message.by === (r.mine ? side : other) ? message : null };
+    }));
     last.current = rows[rows.length - 1].seq;
-    setMessages(m => [...(m ?? []), ...opened]);
+    setMessages(m => [...(m ?? []).filter(x => !opened.some(o => o.seq === x.seq)), ...opened]);
     void api.connections.seen(connection.id).catch(() => undefined);
-  }, [connection.id, connection.pin, connection.otherKey, t]);
+  };
 
   useEffect(() => {
     theirs.current = null; last.current = 0; setMessages(null); setChanged(false);
@@ -63,7 +75,7 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
     // New messages, while the page is open and in view.
     const every = window.setInterval(() => { if (document.visibilityState === 'visible') void load().catch(() => undefined); }, 30_000);
     return () => window.clearInterval(every);
-  }, [load, t]);
+  }, [connection.id, connection.pin, connection.otherKey, load, t]);
 
   const send = async (message: PracticeMessage) => {
     const unlocked = vaultState.session()?.unlocked;
@@ -135,7 +147,7 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
       {connection.state === 'ended' ? (
         <p className="border-t border-gray-100 px-4 py-3 text-sm text-gray-600">{t('This connection has ended. What was written stays here for you to read.')}</p>
       ) : (
-        <form className="border-t border-gray-100 px-3 pt-3" onSubmit={e => { e.preventDefault(); const v = text.trim(); if (v) void send({ kind: asking ? 'ask' : 'text', text: v.slice(0, 4000) }); }}>
+        <form className="border-t border-gray-100 px-3 pt-3" onSubmit={e => { e.preventDefault(); const v = text.trim(); if (v) void send({ by: side, kind: asking ? 'ask' : 'text', text: v.slice(0, 4000) }); }}>
           {side === 'doctor' && (
             <label className="mb-2 flex items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" checked={asking} onChange={e => setAsking(e.target.checked)} />

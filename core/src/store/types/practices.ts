@@ -121,7 +121,10 @@ export interface PracticeRepository {
   decide(practiceUserId: string, state: 'open' | 'declined', note: string | null, reviewerId: string, now: string): Promise<boolean>;
 
   // Connections.
-  /** Connects a patient with an open practice, or opens an ended connection again; an open one is returned as it is. */
+  /**
+   * Connects a patient with an open practice, or opens again one the patient ended; an open one is returned as it is, and one the practice ended
+   * is returned ended (only the doctor's word ends that).
+   */
   connect(userId: string, practiceUserId: string, via: PracticeVia, id: string, now: string): Promise<PracticeLinkRecord>;
   /** The connections a patient has, and the ones a practice has. */
   linksOf(userId: string): Promise<PracticeLinkRecord[]>;
@@ -191,8 +194,11 @@ export interface InboxRepository {
 
   // The clinic's side, which has no account: the token is the proof, found by its hash.
   byToken(inboxId: string, tokenHash: string): Promise<InboxRecord | null>;
-  /** Keeps a delivery in an open inbox, unless `maxWaiting` wait already or they would pass `maxBytes`. */
-  deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number): Promise<'ok' | 'full'>;
+  /**
+   * Keeps a delivery in an open inbox, unless `maxWaiting` wait already, or they would pass `maxBytes`, or what waits in all the account's inboxes
+   * would pass `maxAccountBytes` (one account cannot fill the server with inboxes).
+   */
+  deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number, maxAccountBytes: number): Promise<'ok' | 'full'>;
   /** The replies waiting for the clinic, removed as they are given. */
   takeReplies(inboxId: string): Promise<InboxReplyRecord[]>;
 }

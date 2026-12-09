@@ -85,7 +85,9 @@ export function foldName(name: string): string {
 export function sameName(given: string, registered: string): boolean {
   const mine = foldName(given).split(' ').filter(Boolean);
   const theirs = new Set(foldName(registered).split(' '));
-  return mine.length >= 2 && mine.every(w => theirs.has(w));
+  // The register prints the surname first.
+  const surname = foldName(registered.trim().split(/\s+/)[0] ?? '').split(' ')[0];
+  return mine.length >= 2 && !!surname && mine.includes(surname) && mine.every(w => theirs.has(w));
 }
 
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;

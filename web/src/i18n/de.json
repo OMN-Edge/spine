@@ -3531,5 +3531,10 @@
  "This code connects a clinic’s software to someone’s Spine, so the clinic can send them each visit’s documents. It is meant to be scanned by that software at the desk, not by a phone.": "Dieser Code verbindet die Software einer Klinik mit dem Spine einer Person, damit die Klinik ihr die Dokumente jedes Besuchs senden kann. Er ist zum Scannen durch diese Software am Empfang gedacht, nicht durch ein Telefon.",
  "If you scanned it by mistake": "Wenn Sie ihn versehentlich gescannt haben",
  "Nothing happened: this page does nothing with the code. Tell the person who showed it to you; they can disconnect it in Spine.": "Es ist nichts passiert: Diese Seite tut nichts mit dem Code. Sagen Sie es der Person, die ihn Ihnen gezeigt hat; sie kann ihn in Spine trennen.",
- "Spine for doctors and clinics": "Spine für Ärzte und Kliniken"
+ "Spine for doctors and clinics": "Spine für Ärzte und Kliniken",
+ "This doctor ended the connection with you.": "Diese Praxis hat die Verbindung mit Ihnen beendet.",
+ "Something sent to “{name}” was not in a form Spine takes, and was not taken in.": "Etwas, das an „{name}“ gesendet wurde, hatte keine Form, die Spine annimmt, und wurde nicht aufgenommen.",
+ "Open the records this clinic was connected to first, then give the link.": "Öffnen Sie zuerst die Unterlagen, mit denen diese Klinik verbunden ist, und geben Sie dann den Link.",
+ "Something waits from this clinic. It is taken in when the records it was connected to are open.": "Etwas von dieser Klinik wartet. Es wird aufgenommen, wenn die Unterlagen geöffnet sind, mit denen sie verbunden ist.",
+ "Waits for the records it was connected to": "Wartet auf die verbundenen Unterlagen"
 }

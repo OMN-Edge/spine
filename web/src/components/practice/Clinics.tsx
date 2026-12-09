@@ -36,12 +36,14 @@ export function useClinicInboxes(active: boolean) {
         const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
         if (!key) continue;
         let pin = inbox.clinic_pin;
-        for (const d of (await api.inboxes.deliveries(inbox.id)).deliveries) {
+        for (const d of (await api.inboxes.deliveries(inbox.id)).deliveries) try {
           const opened = await openDelivery(unlocked, { id: inbox.id, public_key: inbox.public_key, clinic_pin: pin }, key, d.body);
           if (!opened.ok) {
             // Not from the clinic this inbox was connected to, or not a delivery at all: taken out, and said.
             await api.inboxes.take(inbox.id, d.id);
-            setNotices(n => [...n, t('Something sent to “{name}” was not signed by the clinic you connected, and was not taken in.', { name: inbox.label })]);
+            setNotices(n => [...n, opened.why === 'malformed'
+              ? t('Something sent to “{name}” was not in a form Spine takes, and was not taken in.', { name: inbox.label })
+              : t('Something sent to “{name}” was not signed by the clinic you connected, and was not taken in.', { name: inbox.label })]);
             continue;
           }
           if (opened.pinNow) { await api.inboxes.pin(inbox.id, opened.pinNow).catch(() => undefined); pin = opened.pinNow; }
@@ -54,6 +56,8 @@ export function useClinicInboxes(active: boolean) {
           } else {
             waiting.push({ inbox, delivery: d.id, clinic: e.clinic, hours: Math.min(720, Math.max(1, Math.round(e.request.hours || 2))), note: (e.request.note ?? '').slice(0, 300), at: e.at });
           }
+        } catch {
+          // One delivery that fails here (its files did not upload, the connection dropped) is tried again next round; the others go on.
         }
       }
       setRequests(waiting);
@@ -88,7 +92,7 @@ export function ClinicRows({ inboxes, requests, onOpen, onNew }: { inboxes: Clin
                 <button type="button" onClick={() => onOpen(i.id)} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-gray-50">
                   <VertebraMark state={asks > 0 ? 'waiting' : 'done'} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-sm text-gray-900">{i.label || t('A clinic’s software')}</span>
-                    <span className="block truncate text-xs text-gray-500">{asks > 0 ? t('Asks for a link for the visit') : i.last_at ? t('Last sent {when}', { when: format.relative(i.last_at) }) : t('Nothing sent yet')}</span></span>
+                    <span className="block truncate text-xs text-gray-500">{asks > 0 ? t('Asks for a link for the visit') : i.waiting > 0 ? t('Waits for the records it was connected to') : i.last_at ? t('Last sent {when}', { when: format.relative(i.last_at) }) : t('Nothing sent yet')}</span></span>
                   {asks > 0 && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">{t('Answer')}</span>}
                 </button>
               </li>
@@ -148,11 +152,15 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
   const format = useFormat();
   const [busy, setBusy] = useState(false);
   const [ending, setEnding] = useState(false);
+  const [error, setError] = useState('');
   const answer = async (r: LinkRequest, yes: boolean) => {
     const unlocked = vaultState.session()?.unlocked;
     if (!unlocked) return;
     setBusy(true);
+    setError('');
     try {
+      // The link is made of the records open now: only those the clinic was connected to may be given.
+      if (yes && (await device.profiles()).current !== inbox.profile_id) { setError(t('Open the records this clinic was connected to first, then give the link.')); return; }
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
       if (!key) return;
       if (yes) {
@@ -170,6 +178,8 @@ export function ClinicView({ inbox, requests, onChanged }: { inbox: ClinicInbox;
     <div className="flex-1 overflow-y-auto px-4 py-4">
       <h3 className="font-display text-xl text-gray-900">{inbox.label || t('A clinic’s software')}</h3>
       <p className="mt-1 text-sm text-gray-600">{t('Connected on {date}. It sends each visit’s documents to these records.', { date: format.date(inbox.created_at) })}</p>
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+      {inbox.waiting > 0 && mine.length === 0 && <p className="mt-3 text-sm text-gray-700">{t('Something waits from this clinic. It is taken in when the records it was connected to are open.')}</p>}
       {mine.map(r => (
         <div key={r.delivery} className="mt-4 rounded-lg border border-dashed border-brand-200 bg-white p-3">
           <p className="text-sm font-medium text-gray-900">{t('{clinic} asks for a link for the visit, for {hours} hours', { clinic: r.clinic.name, hours: r.hours })}</p>

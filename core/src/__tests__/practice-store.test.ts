@@ -38,21 +38,27 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.decide('ioana', 'declined', 'The address opens no certificate.', 'staff', T(4))).toBe(true);
       expect(await store.practices.decide('ioana', 'open', null, 'staff', T(5))).toBe(false);
       expect(await store.practices.mine('ioana')).toMatchObject({ state: 'declined', review_note: 'The address opens no certificate.', reviewed_by: 'staff' });
-      // Trying again with another entry clears the reason and waits again.
+      // Trying again waits for a person, whatever the lookup says: a declined practice never opens by itself.
       await store.practices.setRegister('ioana', { body: 'cmsr', number: '40172236', link: null, found: '{"status":"activ"}' }, 'open', T(6));
-      expect(await store.practices.bySlug('abc123def4')).toMatchObject({ state: 'open', review_note: null, register_number: '40172236' });
+      expect(await store.practices.bySlug('abc123def4')).toMatchObject({ state: 'review', register_number: '40172236' });
+      expect(await store.practices.decide('ioana', 'open', null, 'staff', T(7))).toBe(true);
+      expect(await store.practices.bySlug('abc123def4')).toMatchObject({ state: 'open', review_note: null });
       expect(await store.practices.bySlug('nope')).toBeNull();
     });
 
-    it('connects a patient, lets either side end it, and lets only the patient open it again', async () => {
+    it('connects a patient, lets either side end it, and lets the patient open again only what the patient ended', async () => {
       await open();
       const l = await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
       expect(l).toMatchObject({ id: 'l1', state: 'open', via: 'code' });
       expect((await store.practices.patientsOf('ioana')).map(x => x.user_id)).toEqual(['sofia']);
       expect(await store.practices.link('radu', 'l1')).toBeNull();
-      expect(await store.practices.end('ioana', 'l1', T(4))).toBe(true);
-      expect((await store.practices.link('sofia', 'l1'))?.state).toBe('ended');
+      expect(await store.practices.end('sofia', 'l1', T(4))).toBe(true);
+      expect((await store.practices.link('ioana', 'l1'))?.state).toBe('ended');
       expect((await store.practices.connect('sofia', 'ioana', 'profile', 'l2', T(5)))).toMatchObject({ id: 'l1', state: 'open', via: 'profile' });
+      // One the doctor ended stays ended when the patient connects again.
+      expect(await store.practices.end('ioana', 'l1', T(6))).toBe(true);
+      expect((await store.practices.connect('sofia', 'ioana', 'code', 'l3', T(7)))).toMatchObject({ id: 'l1', state: 'ended', ended_by: 'ioana' });
+      await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(5));
       await store.practices.pin('sofia', 'l1', 'pin-of-ioana');
       await store.practices.pin('ioana', 'l1', 'pin-of-sofia');
       expect(await store.practices.link('ioana', 'l1')).toMatchObject({ patient_pin: 'pin-of-ioana', doctor_pin: 'pin-of-sofia' });
@@ -107,10 +113,14 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.inboxes.byToken('in-1', 'th-1')).toMatchObject({ user_id: 'sofia', state: 'open' });
       expect(await store.inboxes.byToken('in-1', 'th-x')).toBeNull();
       const d = (id: string, size: number) => ({ id, inbox_id: 'in-1', body: 'sealed', size, created_at: T(2) });
-      expect(await store.inboxes.deliver('in-1', d('d1', 10), 2, 25)).toBe('ok');
-      expect(await store.inboxes.deliver('in-1', d('d2', 20), 2, 25)).toBe('full');
-      expect(await store.inboxes.deliver('in-1', d('d3', 10), 2, 25)).toBe('ok');
-      expect(await store.inboxes.deliver('in-1', d('d4', 1), 2, 25)).toBe('full');
+      expect(await store.inboxes.deliver('in-1', d('d1', 10), 2, 25, 1000)).toBe('ok');
+      expect(await store.inboxes.deliver('in-1', d('d2', 20), 2, 25, 1000)).toBe('full');
+      expect(await store.inboxes.deliver('in-1', d('d3', 10), 2, 25, 1000)).toBe('ok');
+      expect(await store.inboxes.deliver('in-1', d('d4', 1), 2, 25, 1000)).toBe('full');
+      // What waits in all of an account's inboxes is bounded too: a second inbox cannot take what would pass it.
+      await store.inboxes.create('sofia', { id: 'in-2', label: 'Other', profile_id: 'p-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: 'th-2', created_at: T(1) });
+      expect(await store.inboxes.deliver('in-2', { ...d('e1', 15), inbox_id: 'in-2' }, 9, 99, 30)).toBe('full');
+      expect(await store.inboxes.deliver('in-2', { ...d('e2', 10), inbox_id: 'in-2' }, 9, 99, 30)).toBe('ok');
       expect((await store.inboxes.list('sofia'))[0]).toMatchObject({ id: 'in-1', waiting: 2, last_at: T(2) });
       expect(await store.inboxes.deliveries('radu', 'in-1')).toEqual([]);
       expect((await store.inboxes.deliveries('sofia', 'in-1')).map(x => x.id)).toEqual(['d1', 'd3']);
@@ -124,8 +134,13 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.inboxes.takeReplies('in-1')).toEqual([]);
       // Ended, it takes nothing more in and what waited goes.
       expect(await store.inboxes.end('sofia', 'in-1', T(4))).toBe(true);
-      expect(await store.inboxes.deliver('in-1', d('d5', 1), 9, 99)).toBe('full');
+      expect(await store.inboxes.deliver('in-1', d('d5', 1), 9, 99, 1000)).toBe('full');
       expect(await store.inboxes.deliveries('sofia', 'in-1')).toEqual([]);
+      // Starting over ends the inboxes: the records they were for are gone.
+      await store.inboxes.create('sofia', { id: 'in-3', label: 'Third', profile_id: 'p-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: 'th-3', created_at: T(1) });
+      await store.users.wipe('sofia');
+      expect(await store.inboxes.byToken('in-3', 'th-3')).toMatchObject({ state: 'ended' });
+      expect(await store.inboxes.deliveries('sofia', 'in-2')).toEqual([]);
       await store.users.delete('sofia');
       expect(await store.inboxes.byToken('in-1', 'th-1')).toBeNull();
     });

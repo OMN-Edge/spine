@@ -78,6 +78,12 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   let envelope: Envelope;
   try { envelope = JSON.parse(signed.envelope) as Envelope; } catch { return { ok: false, why: 'malformed' }; }
   if (envelope?.v !== 1 || typeof envelope.clinic?.sign_key !== 'string' || typeof envelope.clinic?.box_key !== 'string' || typeof envelope.clinic?.name !== 'string') return { ok: false, why: 'malformed' };
+  // Each kind carries what it needs, in the form the guide gives: anything else is not taken in, whoever signed it.
+  const isFile = (f: unknown) => !!f && typeof (f as DeliveredFile).name === 'string' && typeof (f as DeliveredFile).type === 'string' && typeof (f as DeliveredFile).data === 'string';
+  const shaped = envelope.kind === 'visit'
+    ? typeof envelope.visit?.date === 'string' && typeof envelope.visit?.title === 'string' && Array.isArray(envelope.visit?.files) && envelope.visit.files.every(isFile)
+    : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
+  if (!shaped) return { ok: false, why: 'malformed' };
   let signKey: Uint8Array;
   try {
     signKey = fromB64(s, envelope.clinic.sign_key);

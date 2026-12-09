@@ -27,6 +27,8 @@ describe('the register step', () => {
     expect(sameName('Mureșan Ioana Maria', 'MUREŞAN IOANA-MARIA')).toBe(true);
     expect(sameName('Ioana Popescu', 'MUREŞAN IOANA-MARIA')).toBe(false);
     expect(sameName('Ioana', 'MUREŞAN IOANA-MARIA')).toBe(false);
+    // Given names alone are not enough: the register's surname is one of the words.
+    expect(sameName('Ioana Maria', 'MUREŞAN IOANA-MARIA')).toBe(false);
   });
 
   it('takes a physician’s address only from the physicians’ register', () => {

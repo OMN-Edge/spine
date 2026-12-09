@@ -12,8 +12,14 @@ import { visitorCode } from 'spine-core/share-code';
 
 const pinContext = (connectionId: string) => `practice:${connectionId}`;
 
-/** The eight characters a public key makes, which a doctor's sign and profile show for a patient to compare (S-40). */
+/** The eight characters a public key makes, which a doctor's sign and profile show for a person to read (S-40). */
 export const practiceKeyCode = (publicKey: string): Promise<string> => visitorCode(publicKey);
+
+/** The whole fingerprint of a public key (32 bytes of BLAKE2b), which a doctor's code carries for a device to compare: eight characters are for people. */
+export async function practiceKeyPrint(publicKey: string): Promise<string> {
+  const s = await sodium();
+  return toB64(s, s.crypto_generichash(32, s.from_string('spine/v1/practice/key'), fromB64(s, publicKey)));
+}
 
 /** This side's pin of the other side's key. */
 export async function pinKey(unlocked: UnlockedKeys, connectionId: string, publicKey: string): Promise<string> {
@@ -25,10 +31,12 @@ export type Trusted = { key: Uint8Array; pinned: boolean } | { key: null; change
 
 /**
  * The key this device trusts for the other side of a connection: the pinned one when there is a pin (a server's key that differs from it is
- * refused, `changed`), else the server's, which the caller then pins.
+ * refused, `changed`), else the server's, which the caller then pins. `pinnedBefore` is this device's own memory that it saw a pin for this
+ * connection: a server that drops the pin to hand out another key then finds the key refused, not trusted afresh.
  */
-export async function trustedKey(unlocked: UnlockedKeys, connectionId: string, pin: string | null, serverKey: string | null): Promise<Trusted | null> {
+export async function trustedKey(unlocked: UnlockedKeys, connectionId: string, pin: string | null, serverKey: string | null, pinnedBefore = false): Promise<Trusted | null> {
   const s = await sodium();
+  if (!pin && pinnedBefore) return { key: null, changed: true };
   if (pin) {
     const held = await openPin(unlocked.accountKey, pinContext(connectionId), pin);
     if (!held) return null;
@@ -39,11 +47,14 @@ export async function trustedKey(unlocked: UnlockedKeys, connectionId: string, p
   try { return { key: fromB64(s, serverKey), pinned: false }; } catch { return null; }
 }
 
-/** What a message holds once opened: words, a doctor's ask to see something, or the patient's answer to one. */
-export type PracticeMessage =
+/**
+ * What a message holds once opened: words, a doctor's ask to see something, or the patient's answer to one. `by` is the side that wrote it, inside
+ * the seal: a box between two keys opens the same for both sides, so it is what keeps a server from showing one side's message as the other's.
+ */
+export type PracticeMessage = { by: 'patient' | 'doctor' } & (
   | { kind: 'text'; text: string }
   | { kind: 'ask'; text: string }
-  | { kind: 'shared'; text: string; ask: number | null; documents: number; until: string };
+  | { kind: 'shared'; text: string; ask: number | null; documents: number; until: string });
 
 export async function sealPracticeMessage(unlocked: UnlockedKeys, theirKey: Uint8Array, message: PracticeMessage): Promise<string> {
   const s = await sodium();
@@ -57,7 +68,7 @@ export async function openPracticeMessage(unlocked: UnlockedKeys, theirKey: Uint
   if (!plain) return null;
   try {
     const m = JSON.parse(s.to_string(plain)) as PracticeMessage;
-    return m && typeof m.text === 'string' && ['text', 'ask', 'shared'].includes(m.kind) ? m : null;
+    return m && typeof m.text === 'string' && ['text', 'ask', 'shared'].includes(m.kind) && (m.by === 'patient' || m.by === 'doctor') ? m : null;
   } catch { return null; }
 }
 

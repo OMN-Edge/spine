@@ -43,9 +43,10 @@ export function practiceRepository(q: Query): PracticeRepository {
       return asPractice((await one(q, `SELECT ${PRACTICE_COLUMNS} FROM practices WHERE user_id = $1`, [id]))!);
     },
     async setRegister(userId, e, state, now) {
-      // A declined practice can try again with another entry; an open one keeps its state when only its number is written again.
+      // A declined practice can try again, but only a person opens it again: whatever the lookup says, it waits. An open one stays open when the
+      // lookup still matches.
       await q(`UPDATE practices SET register_body = $2, register_number = $3, register_link = $4, register_found = $5, register_at = $6, updated_at = $6,
-        state = CASE WHEN state = 'open' AND $7 = 'open' THEN 'open' ELSE $7 END, review_note = NULL WHERE user_id = $1`,
+        state = CASE WHEN state = 'declined' THEN 'review' ELSE $7 END, review_note = CASE WHEN state = 'declined' THEN review_note ELSE NULL END WHERE user_id = $1`,
       [owner(userId), e.body, e.number, e.link, e.found, now, state]);
     },
 
@@ -71,7 +72,8 @@ export function practiceRepository(q: Query): PracticeRepository {
       const patient = owner(userId);
       await q(`INSERT INTO practice_links (id, user_id, practice_user_id, via, created_at) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (user_id, practice_user_id) DO UPDATE SET state = 'open', ended_at = NULL, ended_by = NULL,
-          via = CASE WHEN practice_links.state = 'open' THEN practice_links.via ELSE excluded.via END`,
+          via = CASE WHEN practice_links.state = 'open' THEN practice_links.via ELSE excluded.via END
+        WHERE practice_links.state = 'open' OR practice_links.ended_by IS NULL OR practice_links.ended_by <> practice_links.practice_user_id`,
       [id, patient, practiceUserId, via, now]);
       return (await one(q, `SELECT ${LINK_COLUMNS} FROM practice_links WHERE user_id = $1 AND practice_user_id = $2`, [patient, practiceUserId])) as unknown as PracticeLinkRecord;
     },
@@ -150,8 +152,16 @@ export function practiceRepository(q: Query): PracticeRepository {
       const day = now.slice(0, 10);
       const today = await countOf(q, 'SELECT COUNT(*) AS n FROM practice_messages WHERE link_id = $1 AND user_id = $2 AND created_at >= $3', [linkId, id, day]);
       if (today >= maxPerDay) return 'too_many';
-      const r = await one<{ seq: number | string }>(q, `INSERT INTO practice_messages (link_id, seq, user_id, body, created_at)
-        SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3, $4 FROM practice_messages WHERE link_id = $1 RETURNING seq`, [linkId, id, body, now]);
+      // Two messages at once can take the same next number on Postgres (each reads the highest before the other writes): the second tries again.
+      let r: { seq: number | string } | null = null;
+      for (let attempt = 0; attempt < 5 && !r; attempt++) {
+        try {
+          r = await one<{ seq: number | string }>(q, `INSERT INTO practice_messages (link_id, seq, user_id, body, created_at)
+            SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3, $4 FROM practice_messages WHERE link_id = $1 RETURNING seq`, [linkId, id, body, now]);
+        } catch (err) {
+          if (!/unique|duplicate|23505/i.test(`${(err as { code?: string }).code ?? ''} ${(err as Error).message}`) || attempt === 4) throw err;
+        }
+      }
       if (!r) return null;
       await q('UPDATE practice_links SET last_at = $2, last_from = $3 WHERE id = $1', [linkId, now, id]);
       return Number(r.seq);
@@ -204,13 +214,14 @@ export function inboxRepository(q: Query): InboxRepository {
     async byToken(inboxId, tokenHash) {
       return one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND token_hash = $2`, [inboxId, tokenHash]);
     },
-    async deliver(inboxId, d, maxWaiting, maxBytes) {
+    async deliver(inboxId, d, maxWaiting, maxBytes, maxAccountBytes) {
       // One statement: the count and the bytes waiting are read where the row is written, so many sent at once cannot all pass.
       const n = await changed(q, `INSERT INTO clinic_deliveries (id, inbox_id, user_id, body, size, created_at)
         SELECT $1, i.id, i.user_id, $3, CAST($4 AS INTEGER), $5 FROM clinic_inboxes i WHERE i.id = $2 AND i.state = 'open'
           AND (SELECT COUNT(*) FROM clinic_deliveries WHERE inbox_id = $2) < $6
-          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE inbox_id = $2) + CAST($4 AS INTEGER) <= $7`,
-      [d.id, inboxId, d.body, d.size, d.created_at, maxWaiting, maxBytes]);
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE inbox_id = $2) + CAST($4 AS INTEGER) <= $7
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE user_id = i.user_id) + CAST($4 AS INTEGER) <= $8`,
+      [d.id, inboxId, d.body, d.size, d.created_at, maxWaiting, maxBytes, maxAccountBytes]);
       if (n === 1) await q('UPDATE clinic_inboxes SET last_at = $2 WHERE id = $1', [inboxId, d.created_at]);
       return n === 1 ? 'ok' : 'full';
     },

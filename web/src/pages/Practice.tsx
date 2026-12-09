@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { api, type OwnPractice, type PracticePatient, type PracticeProfileFields, type PracticeRegisterBody, type RegisterEntry } from '../api';
 import { doctorName, openAddressedLink, practiceAddress, practiceChanged, usePractice } from '../practice';
-import { practiceKeyCode } from '../crypto/practice';
+import { practiceKeyCode, practiceKeyPrint } from '../crypto/practice';
 import { useI18n, msg } from '../i18n';
 import { useFormat } from '../format';
 import { action } from '../components/buttons';
@@ -196,7 +196,8 @@ function Patients({ practice }: { practice: OwnPractice }) {
   const [error, setError] = useState('');
   const [code, setCode] = useState('');
   useEffect(() => { void api.practice.patients().then(setList).catch(() => setError(t('The list could not be loaded. Check your connection.'))); }, [t]);
-  useEffect(() => { if (practice.public_key) void practiceKeyCode(practice.public_key).then(setCode); }, [practice.public_key]);
+  const [print, setPrint] = useState('');
+  useEffect(() => { if (practice.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice.public_key]);
   const open = async (p: PracticePatient) => {
     const grant = [...p.grants].sort((a, b) => b.ends_at.localeCompare(a.ends_at))[0];
     if (!grant) return;
@@ -204,7 +205,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
     if (done === 'changed') setError(t('The key Spine gives for this patient is not the one kept when you connected. Nothing was opened.'));
     if (done === 'broken') setError(t('This link could not be opened. Ask the patient to share it again.'));
   };
-  const address = practiceAddress(practice.slug, code);
+  const address = practiceAddress(practice.slug, print);
   return (
     <div className={`${PAGE} grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]`}>
       <div>
@@ -254,7 +255,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
         <div className="leaf rotate-1 p-5">
           <p className="font-display text-lg">{doctorName(practice)}</p>
           <p className="font-mono text-xs opacity-70">{practice.practises}</p>
-          {code && <CardQr text={address} label={t('Your practice’s code')} className="mx-auto mt-3 h-40 w-40" />}
+          {print && <CardQr text={address} label={t('Your practice’s code')} className="mx-auto mt-3 h-40 w-40" />}
           <p className="mt-2 text-center font-mono text-xs">{code}</p>
         </div>
         <p className="text-sm text-gray-700">{t('Your sign for the desk. A patient scans it, sees your profile, and chooses what you see.')}</p>
@@ -270,14 +271,15 @@ function Sign() {
   const { t } = useI18n();
   const { practice } = usePractice();
   const [code, setCode] = useState('');
-  useEffect(() => { if (practice?.public_key) void practiceKeyCode(practice.public_key).then(setCode); }, [practice?.public_key]);
+  const [print, setPrint] = useState('');
+  useEffect(() => { if (practice?.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice?.public_key]);
   if (!practice) return <div className={PAGE}><Loading /></div>;
   return (
     <div className={`${PAGE} max-w-xl text-center`}>
       <div className="leaf mx-auto p-8">
         <p className="font-display text-3xl">{doctorName(practice)}</p>
         <p className="mt-1 font-mono text-sm opacity-70">{practice.practises}</p>
-        {code && <CardQr text={practiceAddress(practice.slug, code)} label={t('Your practice’s code')} className="mx-auto mt-6 h-64 w-64" />}
+        {print && <CardQr text={practiceAddress(practice.slug, print)} label={t('Your practice’s code')} className="mx-auto mt-6 h-64 w-64" />}
         <p className="mt-4 font-mono text-sm">{t('Scan with Spine to connect')}</p>
         <p className="mt-1 font-mono text-xs opacity-70">{t('Key code {code}', { code })}</p>
         {practice.register?.body && practice.register?.number && <p className="mt-1 font-mono text-xs opacity-70">{practice.register?.body.toUpperCase()} {practice.register?.number}</p>}
@@ -392,11 +394,23 @@ function ProfileSection({ title, children }: { title: string; children: ReactNod
   return <section className="p-5"><h2 className="mb-3 text-sm font-semibold text-gray-900">{title}</h2>{children}</section>;
 }
 
+/** A photo kept as a `data:` address, shown through a `blob:` one: the page's content policy lets images come from the page itself and from blobs, not from `data:`. */
+function usePhotoUrl(photo: string | null): string | null {
+  const url = useMemo(() => {
+    const m = photo ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(photo) : null;
+    if (!m) return null;
+    try { return URL.createObjectURL(new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] })); } catch { return null; }
+  }, [photo]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  return url;
+}
+
 /** A doctor's face: their photo, or their initials on the pine. */
 export function Face({ practice, size }: { practice: { photo: string | null; name: string }; size: string }) {
   const initials = practice.name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('');
-  return practice.photo
-    ? <img src={practice.photo} alt="" className={`${size} shrink-0 rounded-full object-cover`} />
+  const photo = usePhotoUrl(practice.photo);
+  return photo
+    ? <img src={photo} alt="" className={`${size} shrink-0 rounded-full object-cover`} />
     : <span aria-hidden className={`${size} inline-flex shrink-0 items-center justify-center rounded-full border border-brand-200 bg-brand-50 font-display text-brand-700`}>{initials}</span>;
 }
 

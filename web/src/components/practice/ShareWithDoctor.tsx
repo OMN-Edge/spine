@@ -89,7 +89,7 @@ export default function ShareWithDoctor({ connection, doctorName, ask, onDone, o
       if (!key) throw new Error('the new link carries no key');
       await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, trusted.key, key), made.expires_at);
       const what = everything ? t('I shared everything with you.') : ids.length === 1 ? t('I shared a document with you.') : t('I shared {n} documents with you.', { n: ids.length });
-      await api.connections.write(connection.id, await sealPracticeMessage(unlocked, trusted.key, { kind: 'shared', text: what, ask: ask?.seq ?? null, documents: everything ? 0 : ids.length, until: made.expires_at }));
+      await api.connections.write(connection.id, await sealPracticeMessage(unlocked, trusted.key, { by: 'patient', kind: 'shared', text: what, ask: ask?.seq ?? null, documents: everything ? 0 : ids.length, until: made.expires_at }));
       onDone();
     } catch {
       setError(t('Nothing was shared. Check your connection and try again.'));

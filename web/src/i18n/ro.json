@@ -3531,5 +3531,10 @@
  "This code connects a clinic’s software to someone’s Spine, so the clinic can send them each visit’s documents. It is meant to be scanned by that software at the desk, not by a phone.": "Acest cod conectează programul unei clinici la Spine-ul cuiva, ca clinica să-i poată trimite documentele fiecărei vizite. E făcut să fie scanat de acel program, la recepție, nu de un telefon.",
  "If you scanned it by mistake": "Dacă l-ai scanat din greșeală",
  "Nothing happened: this page does nothing with the code. Tell the person who showed it to you; they can disconnect it in Spine.": "Nu s-a întâmplat nimic: această pagină nu face nimic cu codul. Spune-i persoanei care ți l-a arătat; îl poate deconecta în Spine.",
- "Spine for doctors and clinics": "Spine pentru medici și clinici"
+ "Spine for doctors and clinics": "Spine pentru medici și clinici",
+ "This doctor ended the connection with you.": "Acest medic a încheiat conexiunea cu tine.",
+ "Something sent to “{name}” was not in a form Spine takes, and was not taken in.": "Ceva trimis la „{name}” nu era într-o formă pe care Spine o preia și nu a fost preluat.",
+ "Open the records this clinic was connected to first, then give the link.": "Deschide întâi documentele la care a fost conectată această clinică, apoi dă linkul.",
+ "Something waits from this clinic. It is taken in when the records it was connected to are open.": "Ceva de la această clinică așteaptă. Se preia când sunt deschise documentele la care a fost conectată.",
+ "Waits for the records it was connected to": "Așteaptă documentele la care a fost conectată"
 }

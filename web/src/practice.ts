@@ -41,13 +41,25 @@ export function usePractice(enabled = true): { practice: OwnPractice | null | un
 /** A doctor's name as patients read it: the title they gave and their name ("Dr. Ioana Mureșan"). */
 export const doctorName = (p: Pick<PublicPractice, 'title' | 'name'>): string => `${p.title} ${p.name}`.trim();
 
-/** The address a practice's code opens: its profile, with the eight characters of its key after the `#` for the patient's device to compare. */
-export const practiceAddress = (slug: string, keyCode?: string): string => `${window.location.origin}/dr/${slug}${keyCode ? `#k=${keyCode.replace('-', '')}` : ''}`;
+/** The address a practice's code opens: its profile, with the whole fingerprint of its key after the `#` for the patient's device to compare. */
+export const practiceAddress = (slug: string, keyPrint?: string): string => `${window.location.origin}/dr/${slug}${keyPrint ? `#k=${keyPrint}` : ''}`;
 
-/** The key code a scanned address carried, if any, in the form the screens show it (`ABCD-EFGH`). */
-export function keyCodeFromAddress(hash: string): string | null {
-  const m = /^#k=([A-Z0-9]{8})$/.exec(hash);
-  return m ? `${m[1].slice(0, 4)}-${m[1].slice(4)}` : null;
+/** The key's fingerprint a scanned address carried, if any. */
+export function keyPrintFromAddress(hash: string): string | null {
+  const m = /^#k=([A-Za-z0-9_-]{43})$/.exec(hash);
+  return m ? m[1] : null;
+}
+
+/** This device's memory of the connections it has seen pinned, so a pin the server drops is noticed (`trustedKey`). Best effort: storage may be off. */
+const PINNED = 'spine.practice-pinned';
+function pinnedHere(connectionId: string): boolean {
+  try { return (JSON.parse(localStorage.getItem(PINNED) ?? '[]') as string[]).includes(connectionId); } catch { return false; }
+}
+function rememberPinned(connectionId: string): void {
+  try {
+    const held = JSON.parse(localStorage.getItem(PINNED) ?? '[]') as string[];
+    if (!held.includes(connectionId)) localStorage.setItem(PINNED, JSON.stringify([...held, connectionId].slice(-500)));
+  } catch { /* storage off: the pin at the server still holds the key */ }
 }
 
 /**
@@ -57,9 +69,10 @@ export function keyCodeFromAddress(hash: string): string | null {
 export async function keyForConnection(connectionId: string, pin: string | null, serverKey: string | null): Promise<Trusted | null> {
   const unlocked = vaultState.session()?.unlocked;
   if (!unlocked) return null;
-  const trusted = await trustedKey(unlocked, connectionId, pin, serverKey);
-  if (trusted && 'pinned' in trusted && !trusted.pinned && serverKey) {
-    await api.connections.pin(connectionId, await pinKey(unlocked, connectionId, serverKey)).catch(() => undefined);
+  const trusted = await trustedKey(unlocked, connectionId, pin, serverKey, pinnedHere(connectionId));
+  if (trusted && 'pinned' in trusted) {
+    if (!trusted.pinned && serverKey) await api.connections.pin(connectionId, await pinKey(unlocked, connectionId, serverKey)).catch(() => undefined);
+    rememberPinned(connectionId);
   }
   return trusted;
 }

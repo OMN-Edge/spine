@@ -7,7 +7,7 @@ import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
 import { SHARE_ID } from '../shared-files.js';
 import { mailAfter } from '../identity/index.js';
-import { CMSR_NUMBER, REGISTER_BODIES, isCmrAddress, registerLink, sameName, type RegisterEntry } from '../practices/register.js';
+import { CMSR_NUMBER, REGISTER_BODIES, foldName, isCmrAddress, registerLink, sameName, type RegisterEntry } from '../practices/register.js';
 import { practiceAskMail, practiceDecisionMail, practiceMessageMail } from '../practices/mail.js';
 import { recipientOf } from '../mail/i18n.js';
 import { adminEmails } from '../config.js';
@@ -78,6 +78,17 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
   const deskLook = needs(doors, 'support', 'look');
   const deskChange = needs(doors, 'support', 'change');
   const keyOf = async (userId: string) => (await store().vault.getKeys(userId))?.public_key ?? null;
+  /** The register step for an entry: a dentist's number looked up once and the name compared, everything else left for a person. */
+  const checkRegister = async (userId: string, p: PracticeRecord, entry: { body: PracticeRegister; number: string; link: string | null }, log: { warn: (o: object, m: string) => void }) => {
+    let found: RegisterEntry | null = null;
+    if (entry.body === 'cmsr') {
+      try { found = await opts.lookUp(entry.number); } catch (err) { log.warn({ err: (err as Error).message }, 'the dentists’ register did not answer'); }
+    }
+    const opens = entry.body === 'cmsr' && !!found && /^activ/i.test(found.status) && sameName(p.name, found.name);
+    await store().practices.setRegister(userId, { body: entry.body, number: entry.number, link: entry.link, found: found ? JSON.stringify(found) : null }, opens ? 'open' : 'review', new Date().toISOString());
+    // What the store made of it: a practice a person declined waits for one again, whatever the lookup said.
+    return { state: (await store().practices.mine(userId))?.state === 'open' ? 'open' as const : 'review' as const, found };
+  };
   const openPractice = async (userId: string) => { const p = await store().practices.mine(userId); return p?.state === 'open' ? p : null; };
 
   // ---- The doctor's own practice ----
@@ -90,7 +101,14 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
   app.put<{ Body: Record<string, unknown> }>('/api/practice', { preHandler: [requireAuth], bodyLimit: 300_000 }, async (req, reply) => {
     const fields = fieldsOf(req.body ?? {});
     if (!fields) return reply.status(400).send({ error: 'one of the fields is too long or not what it may be' });
-    const p = await store().practices.save(req.userId, fields, newSlug(), new Date().toISOString());
+    const before = await store().practices.mine(req.userId);
+    let p = await store().practices.save(req.userId, fields, newSlug(), new Date().toISOString());
+    // A name is what the register step checked: changed once a practice has an entry, it is checked again (a dentist's looked up anew, any other
+    // waiting for a person), so a practice cannot open under one name and then go on under another.
+    if (before?.register_body && foldName(`${before.name}`) !== foldName(p.name)) {
+      await checkRegister(req.userId, p, { body: before.register_body, number: before.register_number ?? '', link: before.register_link }, req.log);
+      p = (await store().practices.mine(req.userId))!;
+    }
     return reply.send({ practice: ownOf(p, await keyOf(req.userId)) });
   });
 
@@ -106,11 +124,7 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     const now = new Date().toISOString();
     if (body === 'cmsr') {
       if (typeof number !== 'string' || !CMSR_NUMBER.test(number)) return reply.status(400).send({ error: 'eight digits', code: 'number' });
-      let found: RegisterEntry | null = null;
-      try { found = await opts.lookUp(number); } catch (err) { req.log.warn({ err: (err as Error).message }, 'the dentists’ register did not answer'); }
-      const opens = !!found && /^activ/i.test(found.status) && sameName(p.name, found.name);
-      await store().practices.setRegister(req.userId, { body: 'cmsr', number, link: null, found: found ? JSON.stringify(found) : null }, opens ? 'open' : 'review', now);
-      return reply.send({ state: opens ? 'open' : 'review', found });
+      return reply.send(await checkRegister(req.userId, p, { body: 'cmsr', number, link: null }, req.log));
     }
     if (body === 'cmr') {
       if (typeof link !== 'string' || !isCmrAddress(link)) return reply.status(400).send({ error: 'the address the QR code on your certificate opens, on regmed.cmr.ro', code: 'link' });
@@ -195,6 +209,7 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     if (!p || p.state !== 'open') return reply.status(404).send({ error: 'no such practice' });
     if (p.user_id === req.userId) return reply.status(409).send({ error: 'this is your own practice', code: 'own' });
     const l = await store().practices.connect(req.userId, p.user_id, via, randomUUID(), new Date().toISOString());
+    if (l.state === 'ended') return reply.status(409).send({ error: 'this doctor ended the connection', code: 'ended_by_doctor' });
     return reply.send({ connection: { ...linkOut(l, 'patient'), doctor: publicOf(p, await keyOf(p.user_id)) } });
   });
 
@@ -203,12 +218,16 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     const answer = req.body?.answer;
     if (answer !== 'yes' && answer !== 'no' && answer !== 'never') return reply.status(400).send({ error: 'yes, no or never' });
     const now = new Date().toISOString();
+    // A yes is kept only for a practice that is open now: otherwise the ask stays waiting, to be answered when it is.
+    const waiting = (await store().practices.asksTo(req.userId)).find(a => a.id === req.params.id);
+    if (!waiting) return reply.status(404).send({ error: 'no such ask' });
+    const p = await store().practices.mine(waiting.practice_user_id);
+    if (answer === 'yes' && (!p || p.state !== 'open')) return reply.status(409).send({ error: 'that practice is not open now', code: 'closed' });
     const ask = await store().practices.answer(req.userId, req.params.id, answer, now);
     if (!ask) return reply.status(404).send({ error: 'no such ask' });
-    if (answer !== 'yes') return reply.send({ ok: true });
-    const p = await store().practices.mine(ask.practice_user_id);
-    if (!p || p.state !== 'open') return reply.status(409).send({ error: 'that practice is not open now', code: 'closed' });
+    if (answer !== 'yes' || !p) return reply.send({ ok: true });
     const l = await store().practices.connect(req.userId, ask.practice_user_id, 'link', randomUUID(), now);
+    if (l.state === 'ended') return reply.status(409).send({ error: 'this doctor ended the connection', code: 'ended_by_doctor' });
     return reply.send({ connection: { ...linkOut(l, 'patient'), doctor: publicOf(p, await keyOf(p.user_id)) } });
   });
 
