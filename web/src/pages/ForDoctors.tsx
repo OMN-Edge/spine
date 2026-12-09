@@ -1,6 +1,6 @@
 import { useI18n } from '../i18n';
 import { Link } from 'react-router-dom';
-import { BUTTON, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { BUTTON, ExternalLink, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 import VertebraMark from '../components/VertebraMark';
 import { SharedPage } from '../components/PublicDrawings';
 
@@ -73,6 +73,10 @@ export default function ForDoctors() {
       <Section title={t('Opening a practice')}>
         <P>{t('You give your number in your college’s register. A dentist’s number is looked up once in the college’s public register; every other entry is looked at by a person at Spine before the practice opens. Your profile links to your entry there, so a patient can look for themselves. Spine does not vouch for anyone.')}</P>
         <P>{t('Then a profile: your name and photo, what you practise, the languages you speak, when you answer, and the places you see patients, if you want to list them.')}</P>
+      </Section>
+      <Section title={t('Clinic software that works with Spine')}>
+        <P>{t('A clinic’s own software can send each visit’s documents to a patient’s Spine, once the patient shows it a code at the desk, and ask for a link for the length of the visit, which the patient gives or refuses on their phone. It can never read anything else, or find a patient.')}</P>
+        <p className="mt-4"><ExternalLink href="/integrations">{t('The guide for clinic software')}</ExternalLink></p>
       </Section>
       <Section title={t('What Spine is')}>
         <P>{t('Spine keeps a person’s medical records in one place that only they can open, shows a report in the reader’s language, and lets them share exactly what a doctor needs.')}</P>

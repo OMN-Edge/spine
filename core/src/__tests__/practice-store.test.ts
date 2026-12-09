@@ -102,6 +102,34 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.post('sofia', 'l1', 'sealed-5', T(9), 9)).toBeNull();
     });
 
+    it('keeps a clinic’s deliveries within the inbox’s bounds, for its token only, and the replies until the clinic takes them', async () => {
+      await store.inboxes.create('sofia', { id: 'in-1', label: 'Clinica Albastră', profile_id: 'p-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: 'th-1', created_at: T(1) });
+      expect(await store.inboxes.byToken('in-1', 'th-1')).toMatchObject({ user_id: 'sofia', state: 'open' });
+      expect(await store.inboxes.byToken('in-1', 'th-x')).toBeNull();
+      const d = (id: string, size: number) => ({ id, inbox_id: 'in-1', body: 'sealed', size, created_at: T(2) });
+      expect(await store.inboxes.deliver('in-1', d('d1', 10), 2, 25)).toBe('ok');
+      expect(await store.inboxes.deliver('in-1', d('d2', 20), 2, 25)).toBe('full');
+      expect(await store.inboxes.deliver('in-1', d('d3', 10), 2, 25)).toBe('ok');
+      expect(await store.inboxes.deliver('in-1', d('d4', 1), 2, 25)).toBe('full');
+      expect((await store.inboxes.list('sofia'))[0]).toMatchObject({ id: 'in-1', waiting: 2, last_at: T(2) });
+      expect(await store.inboxes.deliveries('radu', 'in-1')).toEqual([]);
+      expect((await store.inboxes.deliveries('sofia', 'in-1')).map(x => x.id)).toEqual(['d1', 'd3']);
+      expect(await store.inboxes.take('radu', 'in-1', 'd1')).toBe(false);
+      expect(await store.inboxes.take('sofia', 'in-1', 'd1')).toBe(true);
+      expect(await store.inboxes.pin('sofia', 'in-1', 'pin-1')).toBe(true);
+      expect(await store.inboxes.pin('sofia', 'in-1', 'pin-2')).toBe(false);
+      expect(await store.inboxes.reply('radu', 'in-1', { id: 'r0', inbox_id: 'in-1', body: 'x', created_at: T(3) })).toBe(false);
+      expect(await store.inboxes.reply('sofia', 'in-1', { id: 'r1', inbox_id: 'in-1', body: 'boxed', created_at: T(3) })).toBe(true);
+      expect((await store.inboxes.takeReplies('in-1')).map(r => r.body)).toEqual(['boxed']);
+      expect(await store.inboxes.takeReplies('in-1')).toEqual([]);
+      // Ended, it takes nothing more in and what waited goes.
+      expect(await store.inboxes.end('sofia', 'in-1', T(4))).toBe(true);
+      expect(await store.inboxes.deliver('in-1', d('d5', 1), 9, 99)).toBe('full');
+      expect(await store.inboxes.deliveries('sofia', 'in-1')).toEqual([]);
+      await store.users.delete('sofia');
+      expect(await store.inboxes.byToken('in-1', 'th-1')).toBeNull();
+    });
+
     it('takes both sides away when either account is deleted', async () => {
       await open();
       await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));

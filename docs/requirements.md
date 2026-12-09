@@ -115,7 +115,7 @@ Added after the launch, on the owner's word of 2026-12-09 (docs/doctors.md, SECU
 | FR-DOC-05 | Connecting asks what the doctor may see: nothing, today's visit (everything, for two hours), or the documents the patient picks, for up to thirty days; the patient ends it or disconnects at any time | Must | Soon | Built |
 | FR-DOC-06 | Patient and doctor write to each other in conversations sealed between their two accounts, listed under the assistant in the chat panel; the assistant is not in them and they say they are not for emergencies | Must | Soon | Built |
 | FR-DOC-07 | A doctor can ask to see something in words; the patient's device offers the documents whose words match, and the patient chooses | Should | Soon | Built |
-| FR-DOC-08 | A clinic's own software can send each visit's documents to a patient's Spine once the patient connects it at the desk, and ask for a link for the length of the visit | Should | Soon | Not built |
+| FR-DOC-08 | A clinic's own software can send each visit's documents to a patient's Spine once the patient connects it at the desk, and ask for a link for the length of the visit (docs/integrations.md) | Should | Soon | Built |
 
 ### Translation
 

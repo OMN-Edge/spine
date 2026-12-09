@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AskView, DoctorRows, DoctorView, useDoctors } from './practice/Doctors';
+import { ClinicRows, ClinicView, NewClinic, useClinicInboxes } from './practice/Clinics';
 import { doctorName } from '../practice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
@@ -55,7 +56,7 @@ export default function ChatPanel() {
   const [putAway, setPutAway] = useState<string[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   // The conversation, or the list of them, or writing to a person, or a request to support (stage 10). Not remembered: the panel opens on the conversation.
-  const [view, setView] = useState<'chat' | 'history' | 'write' | 'support' | 'doctor' | 'ask'>('chat');
+  const [view, setView] = useState<'chat' | 'history' | 'write' | 'support' | 'doctor' | 'ask' | 'clinic' | 'clinic-new'>('chat');
   // A doctor's conversation, or a doctor's ask to connect, opened from the list or from a mail's link (`/?talk=`); `sharing` opens the sheet to share with them at once.
   const [doctorId, setDoctorId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -65,6 +66,8 @@ export default function ChatPanel() {
   const { lang } = useI18n();
   const support = useSupport(chat?.open ?? false);
   const doctors = useDoctors(chat?.open ?? false);
+  const clinics = useClinicInboxes(chat?.open ?? false);
+  const waitingForYou = doctors.unread + clinics.requests.length;
   const [contact, setContact] = useState<string | null>(null);
   useEffect(() => { api.auth.options().then(o => setContact(o.contact ?? null)).catch(() => undefined); }, []);
   // From the mail that says an answer waits (`/?support=open`): the panel opens on the newest request.
@@ -180,7 +183,7 @@ export default function ChatPanel() {
       )}
       {/* One floating thing, not two: what the app has to say (an upload read) is the button's count, and pressing it opens that conversation. */}
       <ChatButton
-        aside={away} pathname={location.pathname} label={chat.unread + support.unread + doctors.unread > 0 ? t('Ask your records') + ` (${chat.unread + support.unread + doctors.unread})` : t('Ask your records')}
+        aside={away} pathname={location.pathname} label={chat.unread + support.unread + waitingForYou > 0 ? t('Ask your records') + ` (${chat.unread + support.unread + waitingForYou})` : t('Ask your records')}
         onOpen={() => {
           chat.setOpen(true);
           const answered = support.requests?.find(r => r.unread);
@@ -190,7 +193,7 @@ export default function ChatPanel() {
       >
         {/* On a phone the note beside the button would cover a card: a dot says there is one, and the button opens it. */}
         {offerWelcome && <span className="sm:hidden absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-brand-600" aria-hidden="true" />}
-        {chat.unread + support.unread + doctors.unread > 0 && <span className="max-sm:absolute max-sm:-right-1 max-sm:-top-1 sm:ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-semibold text-white" aria-hidden="true">{chat.unread + support.unread + doctors.unread}</span>}
+        {chat.unread + support.unread + waitingForYou > 0 && <span className="max-sm:absolute max-sm:-right-1 max-sm:-top-1 sm:ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-semibold text-white" aria-hidden="true">{chat.unread + support.unread + waitingForYou}</span>}
       </ChatButton>
       </>
     );
@@ -207,7 +210,7 @@ export default function ChatPanel() {
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-400 bg-brand-50/80 text-sm font-medium text-brand-700">{t('Drop files to attach them')}</div>}
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
-          <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : view === 'write' ? t('Write to a person') : view === 'support' ? t('Support') : view === 'doctor' ? doctorName(doctors.connections?.find(c => c.id === doctorId)?.doctor ?? { title: '', name: '' }) : view === 'ask' ? t('A doctor asks to connect') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
+          <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : view === 'write' ? t('Write to a person') : view === 'support' ? t('Support') : view === 'doctor' ? doctorName(doctors.connections?.find(c => c.id === doctorId)?.doctor ?? { title: '', name: '' }) : view === 'ask' ? t('A doctor asks to connect') : view === 'clinic' ? (clinics.inboxes?.find(i => i.id === doctorId)?.label || t('A clinic’s software')) : view === 'clinic-new' ? t('Clinic software') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
           {/* Two lines, not one cut mid-word: a document's title is often longer than the panel is wide. */}
           <p className="mt-0.5 line-clamp-2 break-words text-xs text-gray-500">
             <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" aria-hidden="true" />
@@ -231,11 +234,23 @@ export default function ChatPanel() {
         <DoctorView key={doctorId} connection={doctors.connections.find(c => c.id === doctorId)!} startSharing={sharing} onChanged={() => void doctors.refresh()} />
       ) : view === 'ask' && doctors.asks.find(a => a.id === doctorId) ? (
         <AskView ask={doctors.asks.find(a => a.id === doctorId)!} onAnswered={async id => { await doctors.refresh(); if (id) { setDoctorId(id); setSharing(false); setView('doctor'); } else setView('history'); }} />
+      ) : view === 'clinic' && clinics.inboxes?.find(i => i.id === doctorId) ? (
+        <ClinicView inbox={clinics.inboxes.find(i => i.id === doctorId)!} requests={clinics.requests} onChanged={() => { void clinics.refresh(); setView('history'); }} />
+      ) : view === 'clinic-new' ? (
+        <NewClinic onDone={() => { void clinics.refresh(); setView('history'); }} />
       ) : view === 'history' ? (
         <div data-chat-scroll className="overscroll-contain flex-1 overflow-y-auto px-2 py-2">
           <p className="px-3 pb-1 pt-1 text-xs text-gray-500">{t('Your doctors')}</p>
           <DoctorRows connections={doctors.connections} asks={doctors.asks} current={doctorId}
             onOpen={id => { setDoctorId(id); setSharing(false); setView('doctor'); }} onAsk={id => { setDoctorId(id); setView('ask'); }} />
+          <p className="px-3 pb-1 pt-3 text-xs text-gray-500">{t('Clinic software')}</p>
+          {clinics.notices.length > 0 && (
+            <div role="status" className="mx-2 mb-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">
+              {clinics.notices.map((n, i) => <p key={i}>{n}</p>)}
+              <button type="button" onClick={clinics.dismiss} className="mt-1 underline">{t('Hide')}</button>
+            </div>
+          )}
+          <ClinicRows inboxes={clinics.inboxes} requests={clinics.requests} onOpen={id => { setDoctorId(id); setView('clinic'); }} onNew={() => setView('clinic-new')} />
           <p className="px-3 pb-1 pt-3 text-xs text-gray-500">{t('The assistant and support')}</p>
           {(support.requests ?? []).filter(r => r.row.state !== 'closed').length > 0 && (
             <ul className="space-y-0.5">

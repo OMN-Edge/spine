@@ -84,6 +84,46 @@ CREATE TABLE IF NOT EXISTS practice_messages (
   created_at TEXT NOT NULL,
   PRIMARY KEY (link_id, seq)
 );
+
+-- A clinic's software a patient connected at the desk (docs/integrations.md): an inbox only it can write to, by a token whose hash is kept here,
+-- sealed to a key pair the patient's device made (its private half sealed under the account key). The clinic's signing key, once pinned, is
+-- sealed under the account key too.
+CREATE TABLE IF NOT EXISTS clinic_inboxes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  label TEXT NOT NULL DEFAULT '',
+  profile_id TEXT NOT NULL,
+  public_key TEXT NOT NULL,
+  sealed_private_key TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  clinic_pin TEXT,
+  state TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  ended_at TEXT,
+  last_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_inboxes_user ON clinic_inboxes(user_id);
+
+-- What a clinic sent, sealed to the inbox's key, until the patient's device takes it in.
+CREATE TABLE IF NOT EXISTS clinic_deliveries (
+  id TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL REFERENCES clinic_inboxes(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  body TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_deliveries_inbox ON clinic_deliveries(inbox_id);
+
+-- What the patient's device answered a clinic (a link for the visit, or no), boxed to the clinic's key, until the clinic takes it.
+CREATE TABLE IF NOT EXISTS clinic_replies (
+  id TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL REFERENCES clinic_inboxes(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_replies_inbox ON clinic_replies(inbox_id);
 `;
 
 /**
@@ -91,6 +131,9 @@ CREATE TABLE IF NOT EXISTS practice_messages (
  * or as the practice. `$1` is the account; each store writes it in its own way.
  */
 export const PRACTICE_ERASE = [
+  'DELETE FROM clinic_replies WHERE user_id = $1',
+  'DELETE FROM clinic_deliveries WHERE user_id = $1',
+  'DELETE FROM clinic_inboxes WHERE user_id = $1',
   'DELETE FROM practice_messages WHERE link_id IN (SELECT id FROM practice_links WHERE user_id = $1 OR practice_user_id = $1)',
   'DELETE FROM practice_grants WHERE user_id = $1 OR practice_user_id = $1',
   'DELETE FROM practice_asks WHERE user_id = $1 OR practice_user_id = $1',

@@ -152,3 +152,47 @@ export interface PracticeRepository {
   post(userId: string, linkId: string, body: string, now: string, maxPerDay: number): Promise<number | 'too_many' | null>;
   messages(userId: string, linkId: string, after: number): Promise<PracticeMessageRecord[]>;
 }
+
+/**
+ * A clinic's software a patient connected at the desk (docs/integrations.md, SECURITY.md **M-60**): an inbox the clinic writes to with a
+ * token only it holds, sealed to a key pair the patient's device made. The server keeps the hash of the token, sealed deliveries until the
+ * patient's device takes them in, and the device's sealed replies until the clinic takes them.
+ */
+export interface InboxRecord {
+  id: string;
+  user_id: string;
+  /** What the patient called it ("Clinica Albastră"), on their device's screens; the server shows it to nobody else. */
+  label: string;
+  /** Whose records what it sends goes into, by the profile's random id: the person whose records were open when it was connected. */
+  profile_id: string;
+  public_key: string;
+  sealed_private_key: string;
+  token_hash: string;
+  /** The clinic's signing key, pinned by the patient's device on the first delivery, sealed under the account key. */
+  clinic_pin: string | null;
+  state: 'open' | 'ended';
+  created_at: string;
+  ended_at: string | null;
+  last_at: string | null;
+}
+
+export interface InboxDeliveryRecord { id: string; inbox_id: string; body: string; size: number; created_at: string }
+export interface InboxReplyRecord { id: string; inbox_id: string; body: string; created_at: string }
+
+export interface InboxRepository {
+  create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'>): Promise<void>;
+  /** The account's inboxes, each with how many deliveries wait in it. */
+  list(userId: string): Promise<Array<InboxRecord & { waiting: number }>>;
+  end(userId: string, inboxId: string, now: string): Promise<boolean>;
+  pin(userId: string, inboxId: string, pin: string): Promise<boolean>;
+  deliveries(userId: string, inboxId: string): Promise<InboxDeliveryRecord[]>;
+  take(userId: string, inboxId: string, deliveryId: string): Promise<boolean>;
+  reply(userId: string, inboxId: string, reply: InboxReplyRecord): Promise<boolean>;
+
+  // The clinic's side, which has no account: the token is the proof, found by its hash.
+  byToken(inboxId: string, tokenHash: string): Promise<InboxRecord | null>;
+  /** Keeps a delivery in an open inbox, unless `maxWaiting` wait already or they would pass `maxBytes`. */
+  deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number): Promise<'ok' | 'full'>;
+  /** The replies waiting for the clinic, removed as they are given. */
+  takeReplies(inboxId: string): Promise<InboxReplyRecord[]>;
+}

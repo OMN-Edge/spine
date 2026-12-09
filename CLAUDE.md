@@ -187,6 +187,7 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 | Sign-in, sessions, two-factor, passkeys | [docs/design-decisions.md](docs/design-decisions.md#accounts-and-sign-in) |
 | Profiles, family, the emergency card | [docs/design-decisions.md](docs/design-decisions.md#people-family-and-the-emergency-card) |
 | Doctors on Spine: practices, connections, conversations | [docs/doctors.md](docs/doctors.md) |
+| A clinic's software sending visits to Spine | [docs/integrations.md](docs/integrations.md) |
 | The device core, the vault, native tools | [docs/design-decisions.md](docs/design-decisions.md#the-device-and-the-vault) and [docs/crypto-design.md](docs/crypto-design.md) |
 | A setting | [docs/configuration.md](docs/configuration.md) |
 | Opening sign-up to anyone: limits, floods, what is missing | [docs/open-registration.md](docs/open-registration.md) |

@@ -43,6 +43,7 @@ import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
 import Practice from './pages/Practice';
 import DoctorProfile, { ConnectWithDoctor } from './pages/DoctorProfile';
+import InboxCode from './pages/InboxCode';
 import { usePractice } from './practice';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
@@ -478,6 +479,7 @@ export default function App() {
         <Route path="/pricing" element={<Pricing />} />
         <Route path="/for-doctors" element={<ForDoctors />} />
         <Route path="/dr/:slug" element={<DoctorProfile />} />
+        <Route path="/inbox" element={<InboxCode />} />
         <Route path="/dr/:slug/connect" element={<PrivateRoute inDemo={false}><ConnectWithDoctor /></PrivateRoute>} />
         <Route path="/practice/*" element={<PrivateRoute inDemo={false}><Practice /></PrivateRoute>} />
         <Route path="/how-it-works" element={<HowItWorks />} />

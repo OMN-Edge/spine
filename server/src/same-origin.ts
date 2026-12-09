@@ -8,8 +8,11 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
  */
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 const NOT_BROWSER_CALLS = new Set(['/api/billing/webhook']);
-/** A mail program's one-click unsubscribe (RFC 8058): it carries its own token, and all it can do is stop two mails. */
-const NOT_BROWSER_PREFIXES = ['/api/mail/unsubscribe/'];
+/**
+ * A mail program's one-click unsubscribe (RFC 8058): it carries its own token, and all it can do is stop two mails. A clinic's software writing to
+ * an inbox a patient connected (docs/integrations.md): it carries the inbox's token, sends no cookie, and may run in a page of another origin.
+ */
+const NOT_BROWSER_PREFIXES = ['/api/mail/unsubscribe/', '/api/inbox/'];
 
 export async function sameOriginOnly(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (SAFE.has(req.method)) return;

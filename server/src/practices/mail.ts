@@ -53,3 +53,15 @@ export function practiceDecisionMail(to: Recipient, opened: boolean, reason: str
     action: { label: tm(lang, 'Give it again'), url: publicUrl('/practice/register') },
   });
 }
+
+/** A clinic's software the person connected sent something to their Spine: said once while things wait, with nothing of who or what. */
+export function inboxMail(to: Recipient): MailMessage {
+  const lang = recipientLanguage(to);
+  return composeMail({
+    to,
+    subject: tm(lang, 'Something arrived in your Spine'),
+    heading: tm(lang, 'Something arrived in your Spine'),
+    intro: [tm(lang, 'A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.')],
+    action: { label: tm(lang, 'Open Spine'), url: publicUrl('/?talk=open') },
+  });
+}

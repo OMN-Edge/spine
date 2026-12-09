@@ -7,6 +7,7 @@ A doctor can open a **practice** on Spine, beside their own records in the same 
 - **A doctor** opens a practice from `/practice` (the page for doctors, `/for-doctors`, leads there). Three steps: who they are (title, name, what they practise), their entry in their college's register, and a profile (photo, places they see patients if they want to list them, languages, when they answer, a few words). Then a sign for the desk with a code. The practice is one entry in the menu that says whose records are open (`PersonMenu.tsx`): choosing it swaps the bar's pages for Patients, Conversations and Profile, and choosing a person goes back to the records. A doctor's own records and a practice never mix.
 - **A patient** connects by scanning the code on the doctor's sign, by opening the doctor's profile at `/dr/<address>`, or by saying yes to a doctor who read a link they sent. Connecting asks what the doctor may see: nothing for now, today's visit (everything, for two hours), or documents they choose (an hour to thirty days, as every link). The doctor then appears in the chat panel under "Your doctors", below the assistant and support, each with a conversation of its own.
 - **A conversation** carries words, a doctor's ask to see something, and the patient's answer to it. An ask is words; the patient's device finds documents whose words match it (a word search on the device, no model) and offers them first; the patient ticks the right ones and chooses how long. The doctor's side has "Open records", which opens what the patient shares now in a tab of its own, as any reader of a link.
+- **A clinic's software** is connected by the patient at the desk: "Connect a clinic's software" in the chat panel shows a code the software scans. The software then sends each visit's documents (taken in as uploads into the records that were open when the code was shown) and can ask for a link for the visit, which the patient gives or refuses on their phone. The protocol, and how such software should look and read, is [integrations.md](integrations.md).
 - **The operator's side** has Practices under Support (`/admin/support/practices`): the practices that did not open by themselves, with the register entry to look at, opened or declined with a reason the doctor reads.
 
 ## The register step
@@ -30,14 +31,16 @@ Spine does not confirm who anyone is, and says so: a profile shows the register 
 | A doctor's ask to connect, with their note | `practice_asks` | The patient; the doctor sees it as waiting whatever the answer |
 | A link addressed to a doctor: its key, boxed to the doctor's account key from the patient's | `practice_grants` | Only that doctor opens it, and only from that patient |
 | Messages | `practice_messages` | Boxed between the two accounts; the server sees sizes and times |
+| A clinic's software: the token's hash, whose records, the patient's name for it, the clinic's pinned signing key | `clinic_inboxes` | The patient; the pin is sealed under their account key |
+| What a clinic sent, and the patient's device's replies | `clinic_deliveries`, `clinic_replies` | Sealed to the inbox's key, and boxed to the clinic's key; removed once taken |
 
 A message and a link's key are `crypto_box_easy` from one account's private key to the other's public key (`web/src/crypto/practice.ts`), never an anonymous sealed box, so a box the server made with a key of its own does not open as the patient's. Each side pins the other's key the first time and refuses a different one later. A patient who scanned a sign also compares the eight characters of the doctor's key that the code carries after the `#` with the key the server hands out, before connecting. A doctor pins a patient's key the first time it is used, with nothing to compare it to: that is the gap SECURITY.md **M-60** names.
 
 ## Where the code is
 
 - Store: `core/src/store/types/practices.ts` (the repository and its records), `core/src/store/practices.ts` (written once for both engines; `sqlite/practices.ts` runs it over SQLite), `core/src/store/practice-schema.ts` (the tables, and what deleting an account removes of both sides).
-- Server: `server/src/routes/practices.ts`, `server/src/practices/register.ts`, `server/src/practices/mail.ts` (mail that says nothing of who wrote or what about).
-- Device: `web/src/crypto/practice.ts`, `web/src/practice.ts`, `web/src/pages/Practice.tsx`, `web/src/pages/DoctorProfile.tsx`, `web/src/components/practice/` (the conversation, sharing with a doctor, the patient's list in the chat panel, the ask on a shared page), `web/src/components/operator/PracticesPage.tsx`.
+- Server: `server/src/routes/practices.ts`, `server/src/routes/inboxes.ts` (a clinic's software), `server/src/practices/register.ts`, `server/src/practices/mail.ts` (mail that says nothing of who wrote or what about).
+- Device: `web/src/crypto/practice.ts`, `web/src/crypto/inbox.ts`, `web/src/practice.ts`, `web/src/pages/Practice.tsx`, `web/src/pages/DoctorProfile.tsx`, `web/src/components/practice/` (the conversation, sharing with a doctor, the patient's list in the chat panel, the ask on a shared page), `web/src/components/operator/PracticesPage.tsx`.
 
 ## Limits
 

@@ -1,7 +1,7 @@
 import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
-import type { PracticeAskRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository } from './types.js';
+import type { InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository } from './types.js';
 
 /**
  * Doctors on Spine (SECURITY.md **M-60**), written once for both engines: every statement is one statement, atomic on its own in SQLite and
@@ -159,6 +159,65 @@ export function practiceRepository(q: Query): PracticeRepository {
     async messages(userId, linkId, after) {
       if (!(await link(userId, linkId))) return [];
       return (await many(q, 'SELECT link_id, seq, user_id, body, created_at FROM practice_messages WHERE link_id = $1 AND seq > $2 ORDER BY seq LIMIT 200', [linkId, after])).map(asMessage);
+    },
+  };
+}
+
+const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, state, created_at, ended_at, last_at';
+
+/** A clinic's inbox (docs/integrations.md): every statement names the acting account, except the clinic's three, which name the inbox and its token's hash. */
+export function inboxRepository(q: Query): InboxRepository {
+  const own = (userId: string, inboxId: string) => one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND user_id = $2`, [inboxId, owner(userId)]);
+  return {
+    async create(userId, i) {
+      await q('INSERT INTO clinic_inboxes (id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [i.id, owner(userId), i.label, i.profile_id, i.public_key, i.sealed_private_key, i.token_hash, i.created_at]);
+    },
+    async list(userId) {
+      const rows = await many(q, `SELECT ${INBOX_COLUMNS.split(', ').map(c => `i.${c}`).join(', ')}, (SELECT COUNT(*) FROM clinic_deliveries d WHERE d.inbox_id = i.id) AS waiting
+        FROM clinic_inboxes i WHERE i.user_id = $1 ORDER BY i.created_at DESC`, [owner(userId)]);
+      return rows.map(r => ({ ...(r as unknown as InboxRecord), waiting: Number(r.waiting) }));
+    },
+    async end(userId, inboxId, now) {
+      const id = owner(userId);
+      // What waits goes with it: an ended inbox takes nothing more in, and the clinic is told nothing more.
+      await q('DELETE FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
+      await q('DELETE FROM clinic_replies WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
+      return (await changed(q, "UPDATE clinic_inboxes SET state = 'ended', ended_at = $3 WHERE id = $1 AND user_id = $2 AND state = 'open'", [inboxId, id, now])) === 1;
+    },
+    async pin(userId, inboxId, pin) {
+      return (await changed(q, 'UPDATE clinic_inboxes SET clinic_pin = $3 WHERE id = $1 AND user_id = $2 AND clinic_pin IS NULL', [inboxId, owner(userId), pin])) === 1;
+    },
+    async deliveries(userId, inboxId) {
+      return many<InboxDeliveryRecord>(q, 'SELECT id, inbox_id, body, size, created_at FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2 ORDER BY created_at, id', [inboxId, owner(userId)]);
+    },
+    async take(userId, inboxId, deliveryId) {
+      return (await changed(q, 'DELETE FROM clinic_deliveries WHERE id = $1 AND inbox_id = $2 AND user_id = $3', [deliveryId, inboxId, owner(userId)])) === 1;
+    },
+    async reply(userId, inboxId, r) {
+      const id = owner(userId);
+      if ((await own(id, inboxId))?.state !== 'open') return false;
+      await q('INSERT INTO clinic_replies (id, inbox_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5)', [r.id, inboxId, id, r.body, r.created_at]);
+      return true;
+    },
+
+    async byToken(inboxId, tokenHash) {
+      return one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND token_hash = $2`, [inboxId, tokenHash]);
+    },
+    async deliver(inboxId, d, maxWaiting, maxBytes) {
+      // One statement: the count and the bytes waiting are read where the row is written, so many sent at once cannot all pass.
+      const n = await changed(q, `INSERT INTO clinic_deliveries (id, inbox_id, user_id, body, size, created_at)
+        SELECT $1, i.id, i.user_id, $3, CAST($4 AS INTEGER), $5 FROM clinic_inboxes i WHERE i.id = $2 AND i.state = 'open'
+          AND (SELECT COUNT(*) FROM clinic_deliveries WHERE inbox_id = $2) < $6
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE inbox_id = $2) + CAST($4 AS INTEGER) <= $7`,
+      [d.id, inboxId, d.body, d.size, d.created_at, maxWaiting, maxBytes]);
+      if (n === 1) await q('UPDATE clinic_inboxes SET last_at = $2 WHERE id = $1', [inboxId, d.created_at]);
+      return n === 1 ? 'ok' : 'full';
+    },
+    async takeReplies(inboxId) {
+      const rows = await many<InboxReplyRecord>(q, 'SELECT id, inbox_id, body, created_at FROM clinic_replies WHERE inbox_id = $1 ORDER BY created_at, id', [inboxId]);
+      for (const r of rows) await q('DELETE FROM clinic_replies WHERE id = $1 AND inbox_id = $2', [r.id, inboxId]);
+      return rows;
     },
   };
 }

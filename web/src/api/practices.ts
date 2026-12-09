@@ -44,6 +44,9 @@ export interface WaitingPractice {
   register: { body: PracticeRegisterBody | null; number: string | null; link: string | null; found: RegisterEntry | null; at: string | null };
 }
 
+/** A clinic's software the patient connected (the server's `routes/inboxes.ts`, docs/integrations.md). */
+export interface ClinicInbox { id: string; label: string; profile_id: string; public_key: string; sealed_private_key: string; clinic_pin: string | null; state: 'open' | 'ended'; created_at: string; ended_at: string | null; last_at: string | null; waiting: number }
+
 export const practiceApi = {
   practice: {
     mine: () => req<{ practice: OwnPractice | null }>('/api/practice'),
@@ -67,5 +70,14 @@ export const practiceApi = {
     messages: (id: string, after = 0) => req<{ messages: SealedPracticeMessage[] }>(path`/api/connections/${id}/messages?after=${after}`),
     write: (id: string, body: string) => post<{ seq: number; at: string }>(path`/api/connections/${id}/messages`, { body }),
     seen: (id: string) => post<{ ok: boolean }>(path`/api/connections/${id}/seen`, {}),
+  },
+  inboxes: {
+    list: () => req<{ inboxes: ClinicInbox[] }>('/api/inboxes'),
+    create: (inbox: { id: string; label: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string }) => post<{ ok: boolean }>('/api/inboxes', inbox),
+    end: (id: string) => post<{ ok: boolean }>(path`/api/inboxes/${id}/end`, {}),
+    pin: (id: string, pin: string) => put<{ ok: boolean }>(path`/api/inboxes/${id}/pin`, { pin }),
+    deliveries: (id: string) => req<{ deliveries: Array<{ id: string; body: string; created_at: string }> }>(path`/api/inboxes/${id}/deliveries`),
+    take: (id: string, delivery: string) => del<{ ok: boolean }>(path`/api/inboxes/${id}/deliveries/${delivery}`),
+    reply: (id: string, body: string) => post<{ ok: boolean }>(path`/api/inboxes/${id}/replies`, { body }),
   },
 };

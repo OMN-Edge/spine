@@ -3,7 +3,7 @@ import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, 
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
-import type { PracticeRepository } from './types/practices.js';
+import type { InboxRepository, PracticeRepository } from './types/practices.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
 import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
@@ -98,6 +98,8 @@ export interface AccountsStore {
   support: SupportRepository;
   /** Doctors on Spine: practices, the patients connected with them, the shares addressed to them and the sealed conversations (`types/practices.ts`). */
   practices: PracticeRepository;
+  /** A clinic's software a patient connected: inboxes, sealed deliveries and replies (`types/practices.ts`). */
+  inboxes: InboxRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial

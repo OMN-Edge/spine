@@ -207,6 +207,9 @@ const ro: Record<string, string> = {
   "We looked at the register entry you gave and could not open your practice:": "Ne-am uitat la înscrierea din registru pe care ai dat-o și nu ți-am putut deschide cabinetul:",
   "You can give it again from your practice’s page.": "O poți da din nou de pe pagina cabinetului.",
   "Give it again": "Dă-o din nou",
+  "Something arrived in your Spine": "A sosit ceva în Spine",
+  "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Programul unei clinici pe care l-ai conectat a trimis ceva în Spine. E sigilat, iar dispozitivul tău îl preia data viitoare când deschizi Spine.",
+  "Open Spine": "Deschide Spine",
 };
 
 const fr: Record<string, string> = {
@@ -417,6 +420,9 @@ const fr: Record<string, string> = {
   "We looked at the register entry you gave and could not open your practice:": "Nous avons regardé l’inscription au registre que vous avez indiquée et n’avons pas pu ouvrir votre cabinet :",
   "You can give it again from your practice’s page.": "Vous pouvez l’indiquer à nouveau depuis la page de votre cabinet.",
   "Give it again": "L’indiquer à nouveau",
+  "Something arrived in your Spine": "Quelque chose est arrivé dans votre Spine",
+  "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Le logiciel d’une clinique que vous avez connecté a envoyé quelque chose à votre Spine. C’est scellé, et votre appareil le récupère la prochaine fois que vous ouvrez Spine.",
+  "Open Spine": "Ouvrir Spine",
 };
 
 const de: Record<string, string> = {
@@ -627,6 +633,9 @@ const de: Record<string, string> = {
   "We looked at the register entry you gave and could not open your practice:": "Wir haben den angegebenen Registereintrag angesehen und konnten Ihre Praxis nicht öffnen:",
   "You can give it again from your practice’s page.": "Sie können ihn auf der Seite Ihrer Praxis erneut angeben.",
   "Give it again": "Erneut angeben",
+  "Something arrived in your Spine": "Etwas ist in Ihrem Spine angekommen",
+  "A clinic’s software you connected sent something to your Spine. It is sealed, and your device takes it in the next time you open Spine.": "Die Software einer Klinik, die Sie verbunden haben, hat etwas an Ihr Spine gesendet. Es ist versiegelt, und Ihr Gerät nimmt es beim nächsten Öffnen von Spine auf.",
+  "Open Spine": "Spine öffnen",
 };
 
 export const DICTIONARIES = { ro, fr, de } as const;
