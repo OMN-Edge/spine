@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import PracticesPage from '../components/operator/PracticesPage';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { wherePersonWas } from '../safe-path';
 import { api, ApiError, type StaffJobs } from '../api';
@@ -36,7 +37,7 @@ import { Loading } from '../components/ui';
  */
 interface Job { id: JobId; label: string; base: string; pages: Array<[string, string]>; holds: (j: StaffJobs) => boolean }
 const JOBS: Job[] = [
-  { id: 'support', label: 'Support', base: '/admin/support', pages: [['requests', 'Requests'], ['accounts', 'Accounts']], holds: j => j.support },
+  { id: 'support', label: 'Support', base: '/admin/support', pages: [['requests', 'Requests'], ['accounts', 'Accounts'], ['practices', 'Practices']], holds: j => j.support },
   { id: 'billing', label: 'Billing', base: '/admin/billing', pages: [['subscriptions', 'Subscriptions'], ['withdrawals', 'Withdrawals'], ['invoices', 'Invoices'], ['products', 'Products and prices'], ['company', 'Company']], holds: j => j.billing !== 'off' },
   { id: 'marketing', label: 'Marketing', base: '/admin/marketing', pages: [['numbers', 'Numbers'], ['targets', 'Targets'], ['codes', 'Codes'], ['mail', 'Mail to people']], holds: j => j.marketing !== 'off' },
   { id: 'service', label: 'Service', base: '/admin/service', pages: [['setup', 'Before you sell'], ['ai', 'AI'], ['limits', 'Limits'], ['people', 'People']], holds: j => j.admin },
@@ -133,6 +134,7 @@ export default function Admin() {
               <Route path="support" element={<Navigate to="/admin/support/requests" replace />} />
               <Route path="support/requests" element={<Desk jobs={jobs} email={email} />} />
               <Route path="support/requests/:userId" element={<Desk jobs={jobs} email={email} />} />
+              <Route path="support/practices" element={<Wide><PracticesPage /></Wide>} />
             </>}
             {(jobs.support || jobs.billing !== 'off') && <>
               <Route path="support/accounts" element={<Wide><AccountsPage canApprove={jobs.support} /></Wide>} />

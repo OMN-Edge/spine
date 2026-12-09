@@ -8,8 +8,10 @@ import { adminApi } from './admin';
 import { chatApi } from './chat';
 import { shareApi } from './share';
 import { recordsApi } from './records';
+import { practiceApi } from './practices';
 
 export * from './types';
+export type * from './practices';
 export { ApiError, path } from './http';
 export { demoLanguageOf } from './records';
 
@@ -20,4 +22,5 @@ export const api = {
   ...chatApi,
   ...shareApi,
   ...recordsApi,
+  ...practiceApi,
 };

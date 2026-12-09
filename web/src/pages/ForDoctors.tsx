@@ -1,12 +1,15 @@
 import { useI18n } from '../i18n';
-import { P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Link } from 'react-router-dom';
+import { BUTTON, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import VertebraMark from '../components/VertebraMark';
 import { SharedPage } from '../components/PublicDrawings';
 
 /**
  * For the doctor a share link was sent to, and for the person about to send one: what arrives, and what can be relied on. The page a shared
  * view's footer leads to, and the door to whatever Spine later does for doctors, so it keeps its name and its place in the menu. Each answer
  * is what the shared page itself says or does (`PublicShareView.tsx`: read-only, the language of the documents, the original, the day it ends, what is
- * recorded of an opening) or what the help says of a link (`core/src/help.ts`, sharing); keep it true of the code.
+ * recorded of an opening) or what the help says of a link (`core/src/help.ts`, sharing); keep it true of the code. Under them, a practice on Spine
+ * (docs/doctors.md): how a patient connects (always their move), who can read what, conversations, and opening one with its register step.
  */
 export default function ForDoctors() {
   const { t } = useI18n();
@@ -36,6 +39,41 @@ export default function ForDoctors() {
           ))}
         </dl>
       </div>
+      <Section title={t('A practice on Spine')} lead={t('With a practice, the patients who choose you can connect with you, write to you and share what you need to see. It sits beside your own records in one account, and it is free for doctors.')}>
+        <p className="mt-2"><Link to="/practice" className={`inline-block ${BUTTON}`}>{t('Open a practice')}</Link></p>
+      </Section>
+      <Section title={t('A patient always makes the first move')}>
+        <ol className="grid gap-8 sm:grid-cols-3">
+          {[
+            [t('They reach you'), t('They scan the code on your desk, open your profile, or send you a link. You cannot look a patient up.'), 'ahead'],
+            [t('They say yes'), t('If you ask after reading their link, the request waits on their phone until they answer.'), 'waiting'],
+            [t('They choose what you see'), t('Nothing, today’s visit for two hours, or the documents they pick for up to 30 days. They can end it at any moment.'), 'done'],
+          ].map(([title, text, state]) => (
+            <li key={title}>
+              <VertebraMark state={state as 'ahead' | 'waiting' | 'done'} className="h-[16px] w-[28px]" />
+              <h3 className="mt-3 font-display text-xl">{title}</h3>
+              <p className="mt-1 leading-relaxed text-ink/80">{text}</p>
+            </li>
+          ))}
+        </ol>
+      </Section>
+      <section data-rail={t('Who can read what')} className="bg-band text-band-fg">
+        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:grid lg:grid-cols-12 lg:gap-x-10">
+          <h2 className="font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-[1.14] lg:col-span-4 lg:text-[1.9rem]">{t('Who can read what')}</h2>
+          <div className="mt-4 max-w-2xl space-y-4 text-lg leading-relaxed lg:col-span-8 lg:mt-1">
+            <p>{t('You read what a patient shares with you, for as long as they share it. Spine sees that a connection exists and when it was used, and nothing in it: what they share and what you write to each other is sealed on one device and opened on the other.')}</p>
+            <p>{t('Ending access stops what comes next. What you read while you had it may already be in your notes.')}</p>
+          </div>
+        </div>
+      </section>
+      <Section title={t('Conversations')}>
+        <P>{t('A patient you are connected with can write to you, and you to them. You can ask to see something; they choose what to share. You answer when you choose, and your profile says when that usually is.')}</P>
+        <P>{t('A conversation is between the two of you. Spine’s assistant is not in it, and both of you see before the first message that it is not for emergencies.')}</P>
+      </Section>
+      <Section title={t('Opening a practice')}>
+        <P>{t('You give your number in your college’s register. A dentist’s number is looked up once in the college’s public register; every other entry is looked at by a person at Spine before the practice opens. Your profile links to your entry there, so a patient can look for themselves. Spine does not vouch for anyone.')}</P>
+        <P>{t('Then a profile: your name and photo, what you practise, the languages you speak, when you answer, and the places you see patients, if you want to list them.')}</P>
+      </Section>
       <Section title={t('What Spine is')}>
         <P>{t('Spine keeps a person’s medical records in one place that only they can open, shows a report in the reader’s language, and lets them share exactly what a doctor needs.')}</P>
         <P>{t('If you would like your patients to bring their records this way, you can point them to Spine.')}</P>

@@ -20,8 +20,10 @@ describe('screenFromPath: the page the assistant is told', () => {
     expect(routes.length).toBeGreaterThan(20);
     const told = routes.map(r => [r, screenFromPath(r.replace(/:\w+/g, 'x')).page] as const);
     const named = told.filter(([, page]) => page !== 'other').map(([r]) => r);
-    // Pages a person passes through with nothing to ask about them yet (an invitation, the family offer, paying) may stay "the app".
-    const allowedOther = ['/invite', '/family', '/checkout', '/checkout/done', '/billing/returned'];
+    // Pages a person passes through with nothing to ask about them yet (an invitation, the family offer, paying) may stay "the app". So do a
+    // doctor's practice and connecting with one (docs/doctors.md): the assistant reads the person's own records, and nothing of a practice's
+    // patients is told to it.
+    const allowedOther = ['/invite', '/family', '/checkout', '/checkout/done', '/billing/returned', '/practice/*', '/dr/:slug/connect'];
     expect(told.filter(([r, page]) => page === 'other' && !allowedOther.includes(r))).toEqual([]);
     // Every page told is one the chat can name, and so one the core knows (its list is the same: core's screen test).
     for (const [, page] of told) expect(Object.keys(PAGE_NAMES)).toContain(page);

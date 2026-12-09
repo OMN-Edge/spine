@@ -22,6 +22,7 @@ import SharedDocumentView from '../components/SharedDocumentView';
 import SharedTrends from '../components/SharedTrends';
 import { readerFailure } from '../components/share-failure';
 import { Loading } from '../components/ui';
+import AskToConnect from '../components/practice/AskToConnect';
 
 /** The front page, with a note of where the visit came from, so the sign-ups a shared page brings can be counted (a count a day, never who). */
 function fromShare(url: string): string {
@@ -145,6 +146,7 @@ function SharedContent({ shareId }: { shareId: string }) {
 
   return (
     <div className="min-h-screen bg-gray-50">
+      {!forSupport && <AskToConnect shareId={shareId} />}
       {/* Room at the foot for the floating "Ask", so it never covers the last lines (T-70). */}
       {/* Opened from the support desk (T-174): whose records, that they are read only, until when, and that the person sees each opening. */}
       {forSupport && (

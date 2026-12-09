@@ -1,0 +1,120 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { createAccountsStore } from '../store/index.js';
+import type { AccountsStore, PracticeFields } from '../store/types.js';
+import { usePool } from '../store/postgres/pool.js';
+import { openPglite } from '../testing/pglite-pool.js';
+
+/**
+ * Doctors on Spine as both engines keep them (SECURITY.md M-60): a practice and its review, a connection only to an open practice and either
+ * side ending it, one ask for each link with a "never" that is told as "asked", a grant only of the patient's own live share to a practice
+ * they are connected with, sealed messages with a daily bound, and an account's deletion taking both sides away. The names are invented.
+ */
+const T = (m: number) => new Date(Date.UTC(2026, 11, 9, 8, m)).toISOString();
+const user = (id: string) => ({ id, email: `${id}@example.com`, passwordHash: 'x', createdAt: T(0), verifiedAt: T(0), consent: undefined });
+const fields: PracticeFields = { title: 'Dr.', name: 'Ioana Mureșan', practises: 'Dentist', about: '', languages: ['ro', 'en'], hours: 'Weekdays', places: ['Clinica Albastră, Cluj-Napoca'], photo: null };
+
+for (const engine of ['sqlite', 'postgres'] as const) {
+  describe(`doctors on Spine: ${engine}`, () => {
+    let store: AccountsStore;
+    beforeEach(async () => {
+      if (engine === 'postgres') usePool(openPglite);
+      store = createAccountsStore({ adapter: engine, location: engine === 'postgres' ? 'postgres://pglite/practices' : ':memory:' });
+      for (const id of ['ioana', 'sofia', 'radu', 'staff']) await store.users.create(user(id));
+    });
+    afterEach(async () => { await store.close(); if (engine === 'postgres') usePool(null); });
+
+    const open = async () => {
+      await store.practices.save('ioana', fields, 'abc123def4', T(1));
+      await store.practices.setRegister('ioana', { body: 'cmsr', number: '40172236', link: null, found: null }, 'open', T(2));
+    };
+
+    it('keeps a practice, waits for a person to look at it, and finds it by its address', async () => {
+      const p = await store.practices.save('ioana', fields, 'abc123def4', T(1));
+      expect(p).toMatchObject({ state: 'draft', slug: 'abc123def4', languages: ['ro', 'en'], places: ['Clinica Albastră, Cluj-Napoca'] });
+      // Saving again keeps the slug it was given first.
+      expect((await store.practices.save('ioana', { ...fields, hours: 'Mondays' }, 'zzzzzzzzzz', T(2))).slug).toBe('abc123def4');
+      await store.practices.setRegister('ioana', { body: 'cmr', number: '', link: 'https://regmed.cmr.ro/x', found: null }, 'review', T(3));
+      expect((await store.practices.waiting()).map(w => w.user_id)).toEqual(['ioana']);
+      expect(await store.practices.decide('ioana', 'declined', 'The address opens no certificate.', 'staff', T(4))).toBe(true);
+      expect(await store.practices.decide('ioana', 'open', null, 'staff', T(5))).toBe(false);
+      expect(await store.practices.mine('ioana')).toMatchObject({ state: 'declined', review_note: 'The address opens no certificate.', reviewed_by: 'staff' });
+      // Trying again with another entry clears the reason and waits again.
+      await store.practices.setRegister('ioana', { body: 'cmsr', number: '40172236', link: null, found: '{"status":"activ"}' }, 'open', T(6));
+      expect(await store.practices.bySlug('abc123def4')).toMatchObject({ state: 'open', review_note: null, register_number: '40172236' });
+      expect(await store.practices.bySlug('nope')).toBeNull();
+    });
+
+    it('connects a patient, lets either side end it, and lets only the patient open it again', async () => {
+      await open();
+      const l = await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
+      expect(l).toMatchObject({ id: 'l1', state: 'open', via: 'code' });
+      expect((await store.practices.patientsOf('ioana')).map(x => x.user_id)).toEqual(['sofia']);
+      expect(await store.practices.link('radu', 'l1')).toBeNull();
+      expect(await store.practices.end('ioana', 'l1', T(4))).toBe(true);
+      expect((await store.practices.link('sofia', 'l1'))?.state).toBe('ended');
+      expect((await store.practices.connect('sofia', 'ioana', 'profile', 'l2', T(5)))).toMatchObject({ id: 'l1', state: 'open', via: 'profile' });
+      await store.practices.pin('sofia', 'l1', 'pin-of-ioana');
+      await store.practices.pin('ioana', 'l1', 'pin-of-sofia');
+      expect(await store.practices.link('ioana', 'l1')).toMatchObject({ patient_pin: 'pin-of-ioana', doctor_pin: 'pin-of-sofia' });
+    });
+
+    it('takes one ask for each link and tells a doctor a "never" as an ask still waiting', async () => {
+      await open();
+      expect(await store.practices.ask('ioana', 'sofia', 'share-1', 'I read the X-ray.', 'a1', T(3))).toBe('ok');
+      expect(await store.practices.ask('ioana', 'sofia', 'share-1', 'again', 'a2', T(4))).toBe('asked');
+      expect((await store.practices.asksTo('sofia')).map(a => a.id)).toEqual(['a1']);
+      expect(await store.practices.answer('radu', 'a1', 'yes', T(5))).toBeNull();
+      expect(await store.practices.answer('sofia', 'a1', 'never', T(5))).toMatchObject({ state: 'never' });
+      // A later ask from another link of the same patient is kept as "never" and never shown to her.
+      expect(await store.practices.ask('ioana', 'sofia', 'share-2', 'please', 'a3', T(6))).toBe('ok');
+      expect(await store.practices.asksTo('sofia')).toEqual([]);
+    });
+
+    it('addresses only the patient’s own live share, to a practice they are connected with, and drops it when the share ends', async () => {
+      await open();
+      await store.shared.put('sofia', { id: 'share-1', expiresAt: T(120), requireApproval: true, size: 10, blobs: 0, blobBytes: 0 }, T(2));
+      await store.shared.put('radu', { id: 'share-r', expiresAt: T(120), requireApproval: true, size: 10, blobs: 0, blobBytes: 0 }, T(2));
+      const g = { share_id: 'share-1', practice_user_id: 'ioana', wrapped_key: 'sealed', ends_at: T(120), created_at: T(3) };
+      // Not connected yet: refused.
+      expect(await store.practices.grant('sofia', g)).toBe(false);
+      await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
+      expect(await store.practices.grant('sofia', g)).toBe(true);
+      // Someone else's share cannot be addressed by her.
+      expect(await store.practices.grant('sofia', { ...g, share_id: 'share-r' })).toBe(false);
+      expect((await store.practices.grantsTo('ioana', T(10))).map(x => x.share_id)).toEqual(['share-1']);
+      expect(await store.practices.grantsTo('ioana', T(121))).toEqual([]);
+      await store.practices.end('sofia', 'l1', T(11));
+      expect(await store.practices.grantsTo('ioana', T(12))).toEqual([]);
+    });
+
+    it('keeps sealed messages in order for the two sides only, with a daily bound', async () => {
+      await open();
+      await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
+      expect(await store.practices.post('sofia', 'l1', 'sealed-1', T(4), 2)).toBe(1);
+      expect(await store.practices.post('ioana', 'l1', 'sealed-2', T(5), 2)).toBe(2);
+      expect(await store.practices.post('radu', 'l1', 'sealed-x', T(6), 2)).toBeNull();
+      expect(await store.practices.post('sofia', 'l1', 'sealed-3', T(6), 2)).toBe(3);
+      expect(await store.practices.post('sofia', 'l1', 'sealed-4', T(7), 2)).toBe('too_many');
+      expect((await store.practices.messages('ioana', 'l1', 1)).map(m => [m.seq, m.user_id, m.body])).toEqual([[2, 'ioana', 'sealed-2'], [3, 'sofia', 'sealed-3']]);
+      expect(await store.practices.messages('radu', 'l1', 0)).toEqual([]);
+      expect(await store.practices.link('ioana', 'l1')).toMatchObject({ last_from: 'sofia', last_at: T(6) });
+      await store.practices.end('ioana', 'l1', T(8));
+      expect(await store.practices.post('sofia', 'l1', 'sealed-5', T(9), 9)).toBeNull();
+    });
+
+    it('takes both sides away when either account is deleted', async () => {
+      await open();
+      await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
+      await store.practices.post('ioana', 'l1', 'sealed', T(4), 5);
+      await store.practices.ask('ioana', 'sofia', 'share-1', '', 'a1', T(4));
+      await store.users.delete('sofia');
+      expect(await store.practices.patientsOf('ioana')).toEqual([]);
+      expect(await store.practices.asksBy('ioana')).toEqual([]);
+      await store.practices.connect('radu', 'ioana', 'code', 'l2', T(5));
+      await store.practices.post('radu', 'l2', 'sealed', T(6), 5);
+      await store.users.delete('ioana');
+      expect(await store.practices.linksOf('radu')).toEqual([]);
+      expect(await store.practices.bySlug('abc123def4')).toBeNull();
+    });
+  });
+}

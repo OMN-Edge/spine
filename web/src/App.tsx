@@ -41,6 +41,9 @@ import { pendingSeatInvite } from './seat';
 import { personLabel, readingOnly, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
 import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
+import Practice from './pages/Practice';
+import DoctorProfile, { ConnectWithDoctor } from './pages/DoctorProfile';
+import { usePractice } from './practice';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
 import SecurityChecks from './pages/SecurityChecks';
@@ -82,6 +85,12 @@ import { UpgradeHost } from './components/UpgradeDialog';
 import { action } from './components/buttons';
 
 /** The pages in the bar itself, in the order of the work: what is kept, adding to it, checking it, showing it, finding in it. The rest are under More. */
+/** The pages of a doctor's practice, in place of the records' while one is open (docs/doctors.md). */
+const PRACTICE_LINKS = [
+  { to: '/practice', label: msg('Patients') },
+  { to: '/practice/conversations', label: msg('Conversations') },
+  { to: '/practice/profile', label: msg('Profile') },
+];
 const NAV_LINKS = [
   { to: '/', label: msg('Timeline') },
   { to: '/upload', label: msg('Upload') },
@@ -118,6 +127,9 @@ function Layout({ children }: { children: React.ReactNode }) {
   useDueKeys(!demo && !!people);
   useInvitationFirst(demo, people);
   const { gone, dismiss: dismissGone } = usePersonGone();
+  // A doctor's practice is one choice in the same menu as the people; its pages take the records' place in the bar while it is open.
+  const { practice } = usePractice(!demo);
+  const inPractice = location.pathname === '/practice' || location.pathname.startsWith('/practice/');
 
   // Signing out drops what is on this device, so it does not go ahead over changes the vault does not have: the person is asked.
   const [losing, setLosing] = useState(false);
@@ -142,8 +154,9 @@ function Layout({ children }: { children: React.ReactNode }) {
   const leave = async () => { if (demoFromAccount) { window.location.assign('/'); return; } await leaveDemo(); navigate('/'); };
   // Where the operator lets visitors read files of their own, the demo has Upload too.
   const reading = readingOnly(people);
-  const links = (demo ? NAV_LINKS.filter(link => !NOT_IN_DEMO.has(link.to) || (link.to === '/upload' && demoUploads)) : NAV_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
-  const more = (demo ? MORE_LINKS.filter(link => !NOT_IN_DEMO.has(link.to)) : MORE_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
+  const records = (demo ? NAV_LINKS.filter(link => !NOT_IN_DEMO.has(link.to) || (link.to === '/upload' && demoUploads)) : NAV_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
+  const links = inPractice ? PRACTICE_LINKS : records;
+  const more = inPractice ? [] : (demo ? MORE_LINKS.filter(link => !NOT_IN_DEMO.has(link.to)) : MORE_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
   // How many documents wait, beside Review (the demo's records are asked too).
   const waiting = useReviewCount(true);
 
@@ -172,13 +185,13 @@ function Layout({ children }: { children: React.ReactNode }) {
       <TopBar
         wide={<>
           {links.map(link => (
-            <NavLink key={link.to} to={link.to} end={link.to === '/'} className={linkClass}>
+            <NavLink key={link.to} to={link.to} end={link.to === '/' || link.to === '/practice'} className={linkClass}>
               {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
             </NavLink>
           ))}
-          <MoreMenu links={more} />
+          {more.length > 0 && <MoreMenu links={more} />}
           <div className="ml-auto flex items-center gap-4">
-            {people && <PersonMenu people={people} />}
+            {people && <PersonMenu people={people} practice={practice ?? null} inPractice={inPractice} />}
             {demo ? (
               <>
                 <LanguageSwitcher />
@@ -190,23 +203,23 @@ function Layout({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </>}
-        narrow={people ? <PersonMenu people={people} /> : undefined}
+        narrow={people ? <PersonMenu people={people} practice={practice ?? null} inPractice={inPractice} /> : undefined}
         sheet={<>
           {links.map(link => (
             <NavLink
-              key={link.to} to={link.to} end={link.to === '/'}
+              key={link.to} to={link.to} end={link.to === '/' || link.to === '/practice'}
               className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}
             >
               {t(link.label)}{link.to === '/review' && <ReviewBadge count={waiting} />}
             </NavLink>
           ))}
-          {!demo && !reading && (
+          {!demo && !reading && !inPractice && (
             <NavLink to="/scan" className={({ isActive }) => `flex items-center py-3 text-base border-b border-gray-100 ${isActive ? 'text-gray-900 font-medium' : 'text-gray-600'}`}>
               {/* The same name as the Upload page's button for the camera. */}
               {t('Take a photo')}
             </NavLink>
           )}
-          <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('More')}</p>
+          {more.length > 0 && <p className="pt-4 pb-1 text-xs font-medium uppercase tracking-wide text-gray-500">{t('More')}</p>}
           {more.map(link => (
             <NavLink
               key={link.to} to={link.to}
@@ -464,6 +477,9 @@ export default function App() {
         <Route path="/trust" element={<Trust />} />
         <Route path="/pricing" element={<Pricing />} />
         <Route path="/for-doctors" element={<ForDoctors />} />
+        <Route path="/dr/:slug" element={<DoctorProfile />} />
+        <Route path="/dr/:slug/connect" element={<PrivateRoute inDemo={false}><ConnectWithDoctor /></PrivateRoute>} />
+        <Route path="/practice/*" element={<PrivateRoute inDemo={false}><Practice /></PrivateRoute>} />
         <Route path="/how-it-works" element={<HowItWorks />} />
         <Route path="/protection" element={<Protection />} />
         <Route path="/security-checks" element={<SecurityChecks />} />

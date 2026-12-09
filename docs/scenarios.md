@@ -1363,6 +1363,42 @@ The one who answers can ask from the desk (which asks them first); the person ge
 
 Status: auto (`support`: only the person's own share recorded, ended at once when the request is closed).
 
+## 20. Doctors on Spine
+
+### 20.1 Opening a practice
+A dentist opens `/practice`, writes who they are, gives their CMSR number and their profile, and prints the sign for the desk. A physician gives the address the QR code on their certificate opens and waits for a person.
+
+- A dentist whose number the register answers as active under the name they gave is open at once; the register asked once; any other answer waits.
+- A physician's entry and another country's always wait; someone with the support job opens or declines with a reason on Practices, the doctor is mailed, and both are in the operator's log.
+- The profile is public only while the practice is open, and shows the number as stated by the doctor with a link to the register.
+
+Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer).
+
+### 20.2 Connecting with a doctor
+A patient scans the code on the doctor's sign, checks the profile and chooses what the doctor may see: nothing, today's visit, or documents they choose.
+
+- A practice cannot connect with itself, and no doctor can connect with a patient.
+- A code whose key characters are not the practice's key says not to connect, and the button does not work.
+- Today's visit is a link of everything for two hours, addressed to the doctor alone and said in the conversation.
+
+Status: auto for the server's part (`practices.test.ts`) and the sealing (`web/src/crypto/practice.test.ts`).
+
+### 20.3 A doctor asks to connect after a link
+A doctor signed in to an open practice opens a link a patient sent, and the page offers to ask the patient to connect, with a note.
+
+- One ask for each link; the patient is mailed with no name in the mail; the doctor sees it waiting whatever the answer.
+- "Do not let them ask again" keeps that practice's later asks from being shown.
+
+Status: auto for the server's part (`practices.test.ts`).
+
+### 20.4 Writing to each other, and sharing what was asked
+Patient and doctor write in a conversation sealed between their accounts. The doctor asks to see something; the patient's device offers documents whose words match, the patient ticks them and chooses how long, and the doctor opens them from the conversation or the list of patients.
+
+- Each side pins the other's key, and a different key later opens nothing and is said.
+- Fifty messages a day for each side; ending the connection stops writing and the links listed to the doctor.
+
+Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.

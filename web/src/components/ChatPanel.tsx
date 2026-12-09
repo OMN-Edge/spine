@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { AskView, DoctorRows, DoctorView, useDoctors } from './practice/Doctors';
+import { doctorName } from '../practice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { api, type ChatSource, type ChatStep, type TrendName } from '../api';
@@ -53,12 +55,16 @@ export default function ChatPanel() {
   const [putAway, setPutAway] = useState<string[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   // The conversation, or the list of them, or writing to a person, or a request to support (stage 10). Not remembered: the panel opens on the conversation.
-  const [view, setView] = useState<'chat' | 'history' | 'write' | 'support'>('chat');
+  const [view, setView] = useState<'chat' | 'history' | 'write' | 'support' | 'doctor' | 'ask'>('chat');
+  // A doctor's conversation, or a doctor's ask to connect, opened from the list or from a mail's link (`/?talk=`); `sharing` opens the sheet to share with them at once.
+  const [doctorId, setDoctorId] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [supportId, setSupportId] = useState<string | null>(null);
   // Opened from the mail's link on a request: the panel opens on it, not on the assistant.
   const fromLink = useRef(false);
   const { lang } = useI18n();
   const support = useSupport(chat?.open ?? false);
+  const doctors = useDoctors(chat?.open ?? false);
   const [contact, setContact] = useState<string | null>(null);
   useEffect(() => { api.auth.options().then(o => setContact(o.contact ?? null)).catch(() => undefined); }, []);
   // From the mail that says an answer waits (`/?support=open`): the panel opens on the newest request.
@@ -68,6 +74,19 @@ export default function ChatPanel() {
     if (newest) { fromLink.current = true; chat?.setOpen(true); setSupportId(newest.row.id); setView('support'); void support.seen(newest.row.id); void support.loadHours(); }
     navigate({ pathname: location.pathname, search: '' }, { replace: true });
   }, [location.search, support.requests]); // eslint-disable-line react-hooks/exhaustive-deps
+  // From a doctor's mail or after connecting (`/?talk=<connection>` or `/?talk=open`): the panel opens on that conversation, or on the list.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const talk = params.get('talk');
+    if (!talk || !doctors.connections) return;
+    fromLink.current = true;
+    chat?.setOpen(true);
+    const ask = doctors.asks[0];
+    if (talk !== 'open' && doctors.connections.some(c => c.id === talk)) { setDoctorId(talk); setSharing(params.has('share')); setView('doctor'); }
+    else if (ask) { setDoctorId(ask.id); setView('ask'); }
+    else setView('history');
+    navigate({ pathname: location.pathname, search: '' }, { replace: true });
+  }, [location.search, doctors.connections]); // eslint-disable-line react-hooks/exhaustive-deps
   // A delete asks again, in place: this is which one is waiting for the yes ('all' for every conversation).
   const [confirming, setConfirming] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -161,16 +180,17 @@ export default function ChatPanel() {
       )}
       {/* One floating thing, not two: what the app has to say (an upload read) is the button's count, and pressing it opens that conversation. */}
       <ChatButton
-        aside={away} pathname={location.pathname} label={chat.unread + support.unread > 0 ? t('Ask your records') + ` (${chat.unread + support.unread})` : t('Ask your records')}
+        aside={away} pathname={location.pathname} label={chat.unread + support.unread + doctors.unread > 0 ? t('Ask your records') + ` (${chat.unread + support.unread + doctors.unread})` : t('Ask your records')}
         onOpen={() => {
           chat.setOpen(true);
           const answered = support.requests?.find(r => r.unread);
-          if (answered) { setSupportId(answered.row.id); setView('support'); } else if (chat.unread > 0 && waiting) void chat.openConversation(waiting.id);
+          const wrote = doctors.connections?.find(c => c.unread);
+          if (doctors.asks[0]) { fromLink.current = true; setDoctorId(doctors.asks[0].id); setView('ask'); } else if (wrote) { fromLink.current = true; setDoctorId(wrote.id); setSharing(false); setView('doctor'); } else if (answered) { setSupportId(answered.row.id); setView('support'); } else if (chat.unread > 0 && waiting) void chat.openConversation(waiting.id);
         }}
       >
         {/* On a phone the note beside the button would cover a card: a dot says there is one, and the button opens it. */}
         {offerWelcome && <span className="sm:hidden absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-brand-600" aria-hidden="true" />}
-        {chat.unread + support.unread > 0 && <span className="max-sm:absolute max-sm:-right-1 max-sm:-top-1 sm:ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-semibold text-white" aria-hidden="true">{chat.unread + support.unread}</span>}
+        {chat.unread + support.unread + doctors.unread > 0 && <span className="max-sm:absolute max-sm:-right-1 max-sm:-top-1 sm:ml-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-600 px-1 text-[10px] font-semibold text-white" aria-hidden="true">{chat.unread + support.unread + doctors.unread}</span>}
       </ChatButton>
       </>
     );
@@ -187,7 +207,7 @@ export default function ChatPanel() {
       {dragging && <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-400 bg-brand-50/80 text-sm font-medium text-brand-700">{t('Drop files to attach them')}</div>}
       <div className="flex items-start justify-between gap-3 px-4 pb-2 pt-3.5">
         <div className="min-w-0">
-          <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : view === 'write' ? t('Write to a person') : view === 'support' ? t('Support') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
+          <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : view === 'write' ? t('Write to a person') : view === 'support' ? t('Support') : view === 'doctor' ? doctorName(doctors.connections?.find(c => c.id === doctorId)?.doctor ?? { title: '', name: '' }) : view === 'ask' ? t('A doctor asks to connect') : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
           {/* Two lines, not one cut mid-word: a document's title is often longer than the panel is wide. */}
           <p className="mt-0.5 line-clamp-2 break-words text-xs text-gray-500">
             <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" aria-hidden="true" />
@@ -207,8 +227,16 @@ export default function ChatPanel() {
         </div>
       </div>
 
-      {view === 'history' ? (
+      {view === 'doctor' && doctors.connections?.find(c => c.id === doctorId) ? (
+        <DoctorView key={doctorId} connection={doctors.connections.find(c => c.id === doctorId)!} startSharing={sharing} onChanged={() => void doctors.refresh()} />
+      ) : view === 'ask' && doctors.asks.find(a => a.id === doctorId) ? (
+        <AskView ask={doctors.asks.find(a => a.id === doctorId)!} onAnswered={async id => { await doctors.refresh(); if (id) { setDoctorId(id); setSharing(false); setView('doctor'); } else setView('history'); }} />
+      ) : view === 'history' ? (
         <div data-chat-scroll className="overscroll-contain flex-1 overflow-y-auto px-2 py-2">
+          <p className="px-3 pb-1 pt-1 text-xs text-gray-500">{t('Your doctors')}</p>
+          <DoctorRows connections={doctors.connections} asks={doctors.asks} current={doctorId}
+            onOpen={id => { setDoctorId(id); setSharing(false); setView('doctor'); }} onAsk={id => { setDoctorId(id); setView('ask'); }} />
+          <p className="px-3 pb-1 pt-3 text-xs text-gray-500">{t('The assistant and support')}</p>
           {(support.requests ?? []).filter(r => r.row.state !== 'closed').length > 0 && (
             <ul className="space-y-0.5">
               {(support.requests ?? []).filter(r => r.row.state !== 'closed').map(r => (

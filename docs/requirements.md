@@ -102,6 +102,21 @@ One constraint shapes the AI path: the client cannot hold Spine's model API key,
 | FR-SHR-06 | The owner chooses per link whether the doctor can download or print | Should | Soon |
 | FR-SHR-07 | The shared view carries a discreet "Shared securely via Spine" footer linking to the landing page | Must | Launch |
 
+### Doctors on Spine
+
+Added after the launch, on the owner's word of 2026-12-09 (docs/doctors.md, SECURITY.md **M-60**).
+
+| ID | Requirement | Priority | Release | Status |
+| --- | --- | --- | --- | --- |
+| FR-DOC-01 | A doctor opens a practice beside their own records, in the same account, free; the menu that says whose records are open switches between them | Must | Soon | Built |
+| FR-DOC-02 | Opening a practice needs an entry in a college's register: a dentist's number is looked up once in the public register, everything else waits for a person with the support job, who opens or declines with a reason; Spine never says it verified anyone | Must | Soon | Built |
+| FR-DOC-03 | A practice has a public profile (name, photo, what they practise, places if they list them, languages, when they answer, the register entry as stated) and a sign for the desk with a code | Must | Soon | Built |
+| FR-DOC-04 | A patient always makes the first move: they connect by the code or the profile's address, or say yes to a doctor who read a link they sent; a doctor cannot look a patient up and is never told a no | Must | Soon | Built |
+| FR-DOC-05 | Connecting asks what the doctor may see: nothing, today's visit (everything, for two hours), or the documents the patient picks, for up to thirty days; the patient ends it or disconnects at any time | Must | Soon | Built |
+| FR-DOC-06 | Patient and doctor write to each other in conversations sealed between their two accounts, listed under the assistant in the chat panel; the assistant is not in them and they say they are not for emergencies | Must | Soon | Built |
+| FR-DOC-07 | A doctor can ask to see something in words; the patient's device offers the documents whose words match, and the patient chooses | Should | Soon | Built |
+| FR-DOC-08 | A clinic's own software can send each visit's documents to a patient's Spine once the patient connects it at the desk, and ask for a link for the length of the visit | Should | Soon | Not built |
+
 ### Translation
 
 | ID | Requirement | Priority | Release |

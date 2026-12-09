@@ -381,5 +381,13 @@
  "See the page": "Ver la página",
  "Only part of this document could be translated. The rest is shown in the original.": "Solo se ha podido traducir una parte de este documento. El resto se muestra en el original.",
  "Could not translate this document. Showing the original.": "No se ha podido traducir este documento. Se muestra el original.",
- "Page {n} of the file": "Página {n} del archivo"
+ "Page {n} of the file": "Página {n} del archivo",
+ "You asked to connect. The patient sees your profile and your note, and answers when they choose.": "Ha pedido conectar. El paciente ve su perfil y su nota, y responde cuando quiere.",
+ "You are signed in as {name}. If the patient connects with you, you can write to each other and they can share more later.": "Ha iniciado sesión como {name}. Si el paciente conecta con usted, podrán escribirse y podrá compartir más adelante.",
+ "Ask to connect": "Pedir conectar",
+ "A note for them (optional)": "Una nota para el paciente (opcional)",
+ "They see your profile and this note. If they say no, you are not told, and you cannot ask again from this link.": "El paciente ve su perfil y esta nota. Si dice que no, no se le informa, y desde este enlace no puede volver a pedirlo.",
+ "The request was not sent. Check your connection and try again.": "La solicitud no se envió. Compruebe su conexión e inténtelo de nuevo.",
+ "Send the request": "Enviar la solicitud",
+ "Cancel": "Cancelar"
 }

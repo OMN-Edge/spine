@@ -3,7 +3,7 @@
  * erase removes the same things whichever keeps the accounts. `ended_shares` is nobody's and is in neither.
  */
 export const ACCOUNT_TABLES = [
-  'support_messages', 'support_requests', 'support_holders', 'staff_roles', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'model_usage', 'ai_usage', 'relay_alerts', 'ai_seen', 'reminder_dues', 'plan_state', 'subscriptions', 'billing_customers', 'user_devices', 'user_tokens',
+  'practice_messages', 'practice_grants', 'practice_asks', 'practice_links', 'practices', 'support_messages', 'support_requests', 'support_holders', 'staff_roles', 'shared_requests', 'shared_opens', 'shared_bundles', 'user_sessions', 'cookie_sessions', 'model_usage', 'ai_usage', 'relay_alerts', 'ai_seen', 'reminder_dues', 'plan_state', 'subscriptions', 'billing_customers', 'user_devices', 'user_tokens',
   'user_passkeys', 'device_enrolments', 'vault_objects', 'vault_keys', 'user_recovery_codes', 'user_totp', 'invitations',
 ] as const;
 

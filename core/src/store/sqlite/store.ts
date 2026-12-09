@@ -37,6 +37,7 @@ import { sharedRepository } from './shared.js';
 import { copySlice } from './slice.js';
 import { staffRepository } from './staff.js';
 import { supportRepository } from './support.js';
+import { practiceRepository } from './practices.js';
 import type { AccountsStore, RecordsStore, Store, StoreConfig } from '../types.js';
 
 /**
@@ -115,6 +116,7 @@ function accountsOf(db: Database): AccountRepositories {
     reminderDates: reminderDateRepository(db),
     staff: staffRepository(db),
     support: supportRepository(db),
+    practices: practiceRepository(db),
   };
 }
 

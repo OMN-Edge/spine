@@ -3,6 +3,7 @@ import type { Database } from './driver.js';
 import type { NewUser, TotpRecord, UserRecord, UserRepository, UserTokenKind } from '../types.js';
 
 import { ACCOUNT_TABLES, WIPED_ACCOUNT_TABLES } from '../account-tables.js';
+import { PRACTICE_ERASE, PRACTICE_WIPE } from '../practice-schema.js';
 import { STARTER_TAGS } from '../../tags.js';
 import { countOf } from './sql.js';
 import { PASSKEY_COLUMNS, USER_COLUMNS, asPasskey } from '../account-rows.js';
@@ -168,14 +169,24 @@ export function userRepository(db: Database): UserRepository {
   // An account that invited others: the links to them go with it.
   const deleteInviterLinks = tables.has('invitations') ? db.prepare('DELETE FROM invitations WHERE inviter_id = ?') : null;
   const deleteUser = db.prepare('DELETE FROM users WHERE id = ?');
+  // Doctors on Spine name the account as the patient or as the practice (SECURITY.md M-60); they go first, before the tables keyed by `user_id`.
+  const practiceStatements = (texts: readonly string[]) => !tables.has('practices') ? [] : texts.map(t => {
+    const statement = db.prepare(t.replace(/\$1/g, '?'));
+    const n = t.split('$1').length - 1;
+    return (id: string) => statement.run(...Array.from({ length: n }, () => id));
+  });
+  const erasePractice = practiceStatements(PRACTICE_ERASE);
+  const wipePractice = practiceStatements(PRACTICE_WIPE);
   const wipeFrom = emptying([...RECORD_TABLES, ...WIPED_ACCOUNT_TABLES]);
   const wipeEverything = db.transaction((id: string) => {
+    for (const run of wipePractice) run(id);
     for (const statement of wipeFrom) statement.run(id);
     // Records shared with this account point at profiles that are gone, so the grant goes, both ways.
     deleteGrants.run(id, id);
     deleteInvites.run(id);
   });
   const deleteEverything = db.transaction((id: string) => {
+    for (const run of erasePractice) run(id);
     for (const statement of deleteFrom) statement.run(id);
     deleteGrants.run(id, id);
     deleteInvites.run(id);

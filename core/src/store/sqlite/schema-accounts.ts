@@ -1,4 +1,5 @@
 /** The SQL of this schema (see docs/architecture/data.md, Schema): idempotent \`CREATE TABLE IF NOT EXISTS\`, applied whenever a database is opened. */
+import { practiceSchema } from '../practice-schema.js';
 export const accountsSchema = `-- Idempotent: re-applied every boot. \`CREATE TABLE IF NOT EXISTS\` cannot alter an
 -- existing table, so a change to a table that already exists means recreating the
 -- database, which is only safe while it holds nothing (SECURITY.md M-10).
@@ -635,4 +636,4 @@ CREATE TABLE IF NOT EXISTS family_left (
   organizer_id TEXT NOT NULL,
   left_at TEXT NOT NULL
 );
-`;
+${practiceSchema}`;
