@@ -27,6 +27,8 @@ export interface OwnPractice extends PublicPractice {
   review_note: string | null;
   register_found: RegisterEntry | null;
   register_at: string | null;
+  /** The college certificate the doctor gave, kept for the support job (docs/doctors.md). */
+  certificate: { content_type: string; size: number; uploaded_at: string } | null;
 }
 
 export type PracticeProfileFields = Pick<PublicPractice, 'title' | 'name' | 'practises' | 'about' | 'languages' | 'hours' | 'places' | 'photo'>;
@@ -39,9 +41,21 @@ export interface PatientConnection extends LinkBase { doctor: PublicPractice; gr
 export interface PracticePatient extends LinkBase { name: string | null; public_key: string | null; grants: Array<{ share_id: string; wrapped_key: string; ends_at: string }> }
 export interface ConnectionAsk { id: string; share_id: string; note: string; created_at: string; doctor: PublicPractice }
 export interface SealedPracticeMessage { seq: number; mine: boolean; body: string; at: string }
+/** Another account's entry with the same number or certificate, as the support job's queue shows it. */
+export interface PracticeFlag {
+  trail_id: string; name: string; register: { body: PracticeRegisterBody; number: string }; why: Array<'number' | 'certificate'>;
+  state: PracticeState | 'deleted' | 'fraud'; email: string | null; profile: string | null; certificate: boolean; at: string;
+}
 export interface WaitingPractice {
   user_id: string; email: string | null; title: string; name: string; practises: string; places: string[]; profile: string;
-  register: { body: PracticeRegisterBody | null; number: string | null; link: string | null; found: RegisterEntry | null; asked: boolean; at: string | null };
+  register: { body: PracticeRegisterBody | null; number: string | null; link: string | null; found: RegisterEntry | null; asked: boolean; at: string | null; same_name: boolean | null };
+  certificate: { content_type: string; size: number; uploaded_at: string } | null;
+  flags: PracticeFlag[];
+}
+/** What is kept of a practice declined as a fraud, until the doctor whose name it used asks for it to be deleted. */
+export interface KeptFraud {
+  id: string; name: string; register: { body: PracticeRegisterBody; number: string }; email: string | null; note: string | null; account_gone: boolean; certificate: boolean; at: string;
+  profile: Partial<PublicPractice> | null;
 }
 
 /** A clinic's software the patient connected (the server's `routes/inboxes.ts`, docs/integrations.md). */
@@ -51,13 +65,19 @@ export const practiceApi = {
   practice: {
     mine: () => req<{ practice: OwnPractice | null }>('/api/practice'),
     save: (fields: PracticeProfileFields) => put<{ practice: OwnPractice }>('/api/practice', fields),
-    register: (entry: { body: PracticeRegisterBody; number?: string; link?: string }) => post<{ state: 'open' | 'review'; found: RegisterEntry | null }>('/api/practice/register', entry),
+    register: (entry: { body: PracticeRegisterBody; number?: string; link?: string }) => post<{ state: 'review'; found: RegisterEntry | null }>('/api/practice/register', entry),
+    /** The college certificate, a PDF or a photo, sent as it is. */
+    certificate: (file: Blob) => req<{ certificate: NonNullable<OwnPractice['certificate']> }>('/api/practice/certificate', { method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
     patients: () => req<{ patients: PracticePatient[]; asks: Array<{ id: string; share_id: string; created_at: string; state: 'waiting' }> }>('/api/practice/patients'),
     ask: (shareId: string, note: string) => post<{ ok: boolean }>('/api/practice/asks', { share_id: shareId, note }),
     /** A practice's public profile, by its address; 404 when none is open there. */
     profile: (slug: string) => req<{ practice: PublicPractice }>(path`/api/dr/${slug}`),
     waiting: () => req<{ practices: WaitingPractice[] }>('/api/admin/practices'),
-    decide: (userId: string, decision: 'open' | 'declined', note: string) => post<{ ok: boolean }>(path`/api/admin/practices/${userId}/decision`, { decision, note }),
+    decide: (userId: string, decision: 'open' | 'declined' | 'fraud', note: string) => post<{ ok: boolean }>(path`/api/admin/practices/${userId}/decision`, { decision, note }),
+    frauds: () => req<{ frauds: KeptFraud[] }>('/api/admin/practice-frauds'),
+    forgetFraud: (id: string) => del<{ ok: boolean }>(path`/api/admin/practice-frauds/${id}`),
+    /** The address of a certificate's file for the support job: a waiting practice's (by its account) or a kept fraud's (by its row). */
+    certificateUrl: (of: { userId: string } | { trailId: string }) => 'userId' in of ? path`/api/admin/practices/${of.userId}/certificate` : path`/api/admin/practice-trail/${of.trailId}/certificate`,
   },
   connections: {
     list: () => req<{ connections: PatientConnection[]; asks: ConnectionAsk[] }>('/api/connections'),

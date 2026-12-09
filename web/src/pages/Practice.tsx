@@ -107,6 +107,7 @@ const BODIES: Array<{ body: PracticeRegisterBody; label: string }> = [
 /** The register step: a dentist's number is looked up once; a physician's QR address and another country's entry wait for a person. */
 function RegisterForm({ practice }: { practice: OwnPractice }) {
   const { t } = useI18n();
+  const format = useFormat();
   const navigate = useNavigate();
   const [body, setBody] = useState<PracticeRegisterBody>(practice.register?.body ?? 'cmsr');
   const [number, setNumber] = useState(practice.register?.body === 'cmsr' ? practice.register?.number ?? '' : '');
@@ -115,10 +116,18 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [found, setFound] = useState<RegisterEntry | null>(null);
+  const [file, setFile] = useState<File | null>(null);
   const give = async () => {
+    if (!file && !practice.certificate) { setError(t('Add a photo or a PDF of your membership certificate.')); return; }
     setBusy(true);
     setError('');
     try {
+      if (file) {
+        try { await api.practice.certificate(file); } catch (err) {
+          setError((err as { code?: string }).code === 'type' ? t('The certificate must be a PDF or a photo (JPEG, PNG or WebP).') : (err as { status?: number }).status === 413 ? t('The file is larger than 8 MB. Take a photo of the certificate instead.') : t('It was not saved. Check your connection and try again.'));
+          return;
+        }
+      }
       const done = await api.practice.register(body === 'cmsr' ? { body, number: number.trim() } : body === 'cmr' ? { body, link: link.trim() } : { body, number: other.trim(), link: link.trim() || undefined });
       setFound(done.found);
       practiceChanged();
@@ -132,6 +141,7 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
     <div>
       <h2 className="font-display text-2xl text-gray-900">{t('Your entry in the college’s register')}</h2>
       <p className="mt-2 text-gray-700">{t('A practice on Spine is for doctors registered to practise. Your profile links to your entry in your college’s public register, so a patient can look for themselves.')}</p>
+      <p className="mt-2 text-gray-700">{t('A person at Spine looks at every practice before it opens: your certificate, your entry in the register and your name.')}</p>
       <div role="radiogroup" aria-label={t('Your register')} className="mt-4 flex flex-wrap gap-1">
         {BODIES.map(b => (
           <button key={b.body} type="button" role="radio" aria-checked={body === b.body} onClick={() => setBody(b.body)} className={body === b.body ? action({ size: 'sm' }) : action({ kind: 'outlined', size: 'sm' })}>{t(b.label)}</button>
@@ -146,6 +156,13 @@ function RegisterForm({ practice }: { practice: OwnPractice }) {
             <Field label={t('An address where it can be looked up (optional)')} value={link} onChange={e => setLink(e.target.value)} placeholder="https://" />
           </>
         )}
+        <div className="mb-4">
+          <label htmlFor="certificate" className="block text-sm font-medium text-gray-800">{t('Your membership certificate')}</label>
+          <input id="certificate" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e => setFile(e.target.files?.[0] ?? null)} className="mt-1 block w-full text-sm text-gray-700 file:mr-3 file:rounded file:border-0 file:bg-brand-50 file:px-3 file:py-2 file:text-brand-800" />
+          <p className="mt-1 text-xs text-gray-500">{practice.certificate && !file
+            ? t('You gave one on {date}. Choose a file only to replace it.', { date: format.date(practice.certificate.uploaded_at) })
+            : t('A photo or a PDF, with this year’s endorsement. Spine keeps it with your account, for its staff to look at; it is not shown to patients.')}</p>
+        </div>
         {found && <p className="mb-3 text-sm text-gray-800">{t('The register lists this number as {name}, {college}, {status}.', { name: found.name, college: found.college, status: found.status })}</p>}
         {error && <Notice kind="error">{error}</Notice>}
         <button type="submit" disabled={busy} className={action()}>{t('Next: your profile')}</button>
@@ -169,7 +186,7 @@ function Waiting({ practice }: { practice: OwnPractice }) {
     <div className={`${PAGE} grid gap-10 md:grid-cols-[14rem_minmax(0,36rem)]`}>
       <div className="md:pt-14"><Steps at={practice.state === 'declined' ? 2 : 3} /></div>
       <div>
-        <h1 className="font-display text-3xl text-gray-900">{practice.state === 'declined' ? t('Your practice is not open yet') : t('We are looking at your register entry')}</h1>
+        <h1 className="font-display text-3xl text-gray-900">{practice.state === 'declined' ? t('Your practice is not open yet') : t('We are looking at your certificate')}</h1>
         {practice.state === 'declined' ? (
           <>
             <p className="mt-3 text-gray-700">{t('A person at Spine looked at the entry you gave and wrote:')}</p>
@@ -178,7 +195,7 @@ function Waiting({ practice }: { practice: OwnPractice }) {
           </>
         ) : (
           <>
-            <p className="mt-3 text-gray-700">{t('A person at Spine opens your entry in the register and compares it with your name. You get a mail when your practice is open. Meanwhile you can write your profile; nobody can see it yet.')}</p>
+            <p className="mt-3 text-gray-700">{t('A person at Spine looks at your certificate and your entry in the register, and compares them with your name. You get a mail when your practice is open. Meanwhile you can write your profile; nobody can see it yet.')}</p>
             <p className="mt-6 flex flex-wrap gap-3"><Link to="/practice/profile" className={action()}>{t('Write your profile')}</Link><Link to="/practice/register" className={action({ kind: 'outlined' })}>{t('Change the register entry')}</Link></p>
           </>
         )}

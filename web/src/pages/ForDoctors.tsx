@@ -71,7 +71,7 @@ export default function ForDoctors() {
         <P>{t('A conversation is between the two of you. Spine’s assistant is not in it, and both of you see before the first message that it is not for emergencies.')}</P>
       </Section>
       <Section title={t('Opening a practice')}>
-        <P>{t('You give your number in your college’s register. A dentist’s number is looked up once in the college’s public register; every other entry is looked at by a person at Spine before the practice opens. Your profile links to your entry there, so a patient can look for themselves. Spine does not vouch for anyone.')}</P>
+        <P>{t('You give your college membership certificate and your number in your college’s register. A person at Spine looks at both before the practice opens. Your profile links to your entry in the register, so a patient can look for themselves; the certificate is never shown to patients. Spine does not vouch for anyone.')}</P>
         <P>{t('Then a profile: your name and photo, what you practise, the languages you speak, when you answer, and the places you see patients, if you want to list them.')}</P>
       </Section>
       <Section title={t('Clinic software that works with Spine')}>

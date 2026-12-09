@@ -103,13 +103,69 @@ export interface PracticeMessageRecord {
   created_at: string;
 }
 
+/** The college certificate a doctor gave: where its bytes are in the object store, and their fingerprint (SHA-256, hex). */
+export interface PracticeCertificateRecord {
+  user_id: string;
+  object_key: string;
+  content_type: string;
+  size: number;
+  fingerprint: string;
+  uploaded_at: string;
+}
+
+/**
+ * What is kept of a register entry an account gave (docs/doctors.md, "What is kept"): outlives the account, with `user_id` emptied. A fraud keeps the
+ * account's email, the profile as written (JSON) and the certificate (its object key) until a person deletes the row.
+ */
+export interface PracticeTrailRecord {
+  id: string;
+  user_id: string | null;
+  register_body: PracticeRegister;
+  register_number: string;
+  name: string;
+  fingerprint: string | null;
+  fraud: boolean;
+  fraud_note: string | null;
+  email: string | null;
+  profile: string | null;
+  certificate_key: string | null;
+  certificate_type: string | null;
+  account_gone: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface PracticeRepository {
   // The doctor's own practice.
   mine(userId: string): Promise<PracticeRecord | null>;
   /** Makes the practice if there is none (a new slug, `draft`), then writes the fields. */
   save(userId: string, fields: PracticeFields, slug: string, now: string): Promise<PracticeRecord>;
-  /** Records the register entry a doctor gave and what the lookup found, and moves the practice to `open` or `review`. */
-  setRegister(userId: string, entry: { body: PracticeRegister; number: string; link: string | null; found: string | null }, state: 'open' | 'review', now: string): Promise<void>;
+  /** Records the register entry a doctor gave and what the lookup found; the practice then waits for a person (`review`), whatever it was. */
+  setRegister(userId: string, entry: { body: PracticeRegister; number: string; link: string | null; found: string | null }, now: string): Promise<void>;
+  /** Sends a practice back to a person (a new name, a new certificate): `review`, unless it is still being written. */
+  toReview(userId: string, now: string): Promise<void>;
+
+  // The certificate and what is kept of each entry.
+  certificate(userId: string): Promise<PracticeCertificateRecord | null>;
+  /** Keeps the account's certificate, replacing any; returns the object key of the one it replaced, if any. */
+  setCertificate(userId: string, record: Omit<PracticeCertificateRecord, 'user_id'>): Promise<string | null>;
+  /** Whether a fraud row still holds this object (then it is not removed with the account or a replacement). */
+  certificateHeld(objectKey: string): Promise<boolean>;
+  /** Writes down a register entry with the name and the certificate's fingerprint, once for each number and certificate. */
+  remember(userId: string, entry: { body: PracticeRegister; number: string; name: string; fingerprint: string | null }, id: string, now: string): Promise<void>;
+  /** The rows of other accounts (or of deleted ones) with the same number in the same register, or the same certificate. */
+  seenBefore(userId: string, entry: { body: PracticeRegister; number: string; fingerprint: string | null }): Promise<PracticeTrailRecord[]>;
+  /**
+   * Declines a practice as a fraud, whatever its state: the practice is declined with the note, every connection with it ends (by the practice, so no
+   * patient reopens it) and what is addressed to it is dropped, and its rows keep the email, the profile and the certificate.
+   */
+  declineAsFraud(practiceUserId: string, kept: { note: string; email: string | null; profile: string; certificateKey: string | null; certificateType: string | null }, reviewerId: string, now: string): Promise<boolean>;
+  /** The rows kept as frauds, newest first. */
+  frauds(): Promise<PracticeTrailRecord[]>;
+  /** Deletes one fraud row (at the request of the doctor whose name was used); returns it, so its certificate can be removed when nothing else holds it. */
+  forgetFraud(id: string): Promise<PracticeTrailRecord | null>;
+  /** One trail row, for the support job's view of a flag. */
+  trail(id: string): Promise<PracticeTrailRecord | null>;
 
   // Anyone with the address (the profile is public by design).
   bySlug(slug: string): Promise<PracticeRecord | null>;

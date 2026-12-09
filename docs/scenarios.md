@@ -1366,10 +1366,13 @@ Status: auto (`support`: only the person's own share recorded, ended at once whe
 ## 20. Doctors on Spine
 
 ### 20.1 Opening a practice
-A dentist opens `/practice`, writes who they are, gives their CMSR number and their profile, and prints the sign for the desk. A physician gives the address the QR code on their certificate opens and waits for a person.
+A dentist opens `/practice`, writes who they are, gives a photo of their membership certificate and their CMSR number, writes their profile, and waits for a person; once open, they print the sign for the desk. A physician gives the certificate and the address the QR code on it opens.
 
-- A dentist whose number the register answers as active under the name they gave is open at once; the register asked once; any other answer waits.
-- A physician's entry and another country's always wait; someone with the support job opens or declines with a reason on Practices, the doctor is mailed, and both are in the operator's log.
+- No register entry without the certificate; the certificate is a PDF or a photo by its bytes, never shown to patients, and opened by the support job only as a file.
+- Every practice waits, a dentist whose number the register answers under their name too; the register is asked once and its answer, and whether the name is the same, is shown on Practices. Someone with the support job opens, declines with a reason, or declines as a fraud; the doctor is mailed, and each is in the operator's log.
+- Another account with the same number or certificate is flagged on Practices, whether it is open, waiting, declined, deleted or a fraud.
+- A fraud's connections end (and cannot be reopened by the patient), and its certificate, email and profile are kept after its account is deleted, until someone with the support job deletes them.
+- A new name or certificate sends an open practice back to a person.
 - The profile is public only while the practice is open, and shows the number as stated by the doctor with a link to the register.
 
 Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer).
@@ -1379,7 +1382,7 @@ A patient scans the code on the doctor's sign, checks the profile and chooses wh
 
 - A practice cannot connect with itself, and no doctor can connect with a patient.
 - A code whose key characters are not the practice's key says not to connect, and the button does not work.
-- Today's visit is a link of everything for two hours, addressed to the doctor alone and said in the conversation.
+- Today's visit is a link of everything for two hours, addressed to the doctor alone and said in the conversation; it lets the doctor ask Spine's assistant about it unless the patient takes that tick off.
 
 Status: auto for the server's part (`practices.test.ts`) and the sealing (`web/src/crypto/practice.test.ts`).
 

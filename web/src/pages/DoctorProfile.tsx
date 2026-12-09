@@ -6,6 +6,7 @@ import { doctorName, keyPrintFromAddress, keyForConnection } from '../practice';
 import { practiceKeyCode, practiceKeyPrint, sealLinkKeyFor, sealPracticeMessage } from '../crypto/practice';
 import { vaultState } from '../crypto/vault-state';
 import { useI18n } from '../i18n';
+import AssistantTick from '../components/practice/AssistantTick';
 import { action } from '../components/buttons';
 import { Loading } from '../components/ui';
 import { PublicPage, usePublicOptions } from '../components/PublicPage';
@@ -84,6 +85,7 @@ export function ConnectWithDoctor() {
   const navigate = useNavigate();
   const { practice, code } = useProfile(slug);
   const [choice, setChoice] = useState<Choice>('visit');
+  const [questions, setQuestions] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const check = keyCheck(location.hash, code);
@@ -100,7 +102,7 @@ export function ConnectWithDoctor() {
       const { connection } = await api.connections.connect(slug, keyPrintFromAddress(location.hash) ? 'code' : 'profile');
       const trusted = await keyForConnection(connection.id, connection.pin, practice.public_key);
       if (!trusted || trusted.key === null) { setError(t('The key Spine gives for {name} is not the one this account kept. Nothing was shared.', { name })); return; }
-      if (choice === 'visit') await shareTheVisit(connection, trusted.key, name, t('Today’s visit: everything, for 2 hours.'), unlocked);
+      if (choice === 'visit') await shareTheVisit(connection, trusted.key, name, t('Today’s visit: everything, for 2 hours.'), unlocked, questions);
       navigate(`/?talk=${connection.id}${choice === 'more' ? '&share=1' : ''}`);
     } catch (err) {
       setError((err as { code?: string }).code === 'own' ? t('This is your own practice.') : (err as { code?: string }).code === 'ended_by_doctor' ? t('This doctor ended the connection with you.') : t('You were not connected. Check your connection and try again.'));
@@ -130,6 +132,7 @@ export function ConnectWithDoctor() {
           ))}
         </div>
       </fieldset>
+      {choice === 'visit' && <AssistantTick name={name} checked={questions} onChange={setQuestions} />}
       <p className="mt-3 text-sm text-gray-600">{t('What they can see ends on its own. You can end it sooner, or disconnect, from the conversation. What they have already read may have been copied.')}</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <button type="button" disabled={busy || check === 'different'} onClick={() => void connect()} className={`mt-5 ${action({ size: 'lg', full: true })}`}>{t('Connect')}</button>
@@ -139,8 +142,8 @@ export function ConnectWithDoctor() {
 }
 
 /** Today's visit: everything in the open records, for two hours, addressed to the doctor alone and said in the conversation. */
-async function shareTheVisit(connection: PatientConnection, doctorKey: Uint8Array, name: string, text: string, unlocked: NonNullable<ReturnType<typeof vaultState.session>>['unlocked']) {
-  const made = await api.share.create({ label: name, scope: 'all', expires_hours: 2, include_scans: true, require_approval: false });
+async function shareTheVisit(connection: PatientConnection, doctorKey: Uint8Array, name: string, text: string, unlocked: NonNullable<ReturnType<typeof vaultState.session>>['unlocked'], questions: boolean) {
+  const made = await api.share.create({ label: name, scope: 'all', expires_hours: 2, include_scans: true, require_approval: false, allow_chat: questions });
   const key = new URL(made.url).hash.slice(1);
   await api.connections.grant(made.id, connection.id, await sealLinkKeyFor(unlocked, doctorKey, key), made.expires_at);
   await api.connections.write(connection.id, await sealPracticeMessage(unlocked, doctorKey, { by: 'patient', kind: 'shared', text, ask: null, documents: 0, until: made.expires_at }));

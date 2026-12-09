@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AskView, DoctorRows, DoctorView, useDoctors } from './practice/Doctors';
 import { ClinicRows, ClinicView, NewClinic, useClinicInboxes } from './practice/Clinics';
-import { doctorName } from '../practice';
+import { doctorName, inPractice } from '../practice';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { api, type ChatSource, type ChatStep, type TrendName } from '../api';
@@ -161,8 +161,9 @@ export default function ChatPanel() {
     // It wins over the note of an unread report: arriving from an upload, that report is nearly always unread, and the button still counts it.
     const offering = chat.enabled && chat.offer && !putAway.includes(chat.offer) && !offerSeen(chat.offer) ? chat.offer : null;
     const putOfferAway = (key: string) => { markOfferSeen(key); setPutAway(prev => [...prev, key]); };
-    // Otherwise, for a person who has not started yet, the welcome is offered the next few times the app is opened, and can be put away.
-    const offerWelcome = !waiting && !offering && guide?.welcome === 'note';
+    // Otherwise, for a person who has not started yet, the welcome is offered the next few times the app is opened, and can be put away. Not in a
+    // doctor's practice: its first steps are about the doctor's own records, and read there as if they were about the practice.
+    const offerWelcome = !waiting && !offering && guide?.welcome === 'note' && !inPractice(location.pathname);
     // On a phone the button steps aside while the page is read downwards, written in or asked about in place, and the note beside it goes with it (F-11).
     const away = steppedAside || bubbleHidden(location.pathname);
     const aside = away ? STEPPED_ASIDE : '';

@@ -39,6 +39,9 @@ export function usePractice(enabled = true): { practice: OwnPractice | null | un
 }
 
 /** A doctor's name as patients read it: the title they gave and their name ("Dr. Ioana Mureșan"). */
+/** Whether a page is one of a doctor's practice (`/practice/...`), where the records' own first steps are not offered. */
+export const inPractice = (pathname: string): boolean => pathname === '/practice' || pathname.startsWith('/practice/');
+
 export const doctorName = (p: Pick<PublicPractice, 'title' | 'name'>): string => `${p.title} ${p.name}`.trim();
 
 /** The address a practice's code opens: its profile, with the whole fingerprint of its key after the `#` for the patient's device to compare. */

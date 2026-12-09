@@ -4,10 +4,13 @@ import { resetMailer, type Mailer, type MailMessage } from '../mail/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import type { RegisterEntry } from '../practices/register.js';
+import { deleteAccount } from '../identity/index.js';
+import { objects } from '../objects/index.js';
 
 /**
- * Doctors on Spine through the composed app (SECURITY.md M-60): a dentist whose register entry matches opens by themselves and everyone else
- * waits for the support job; a profile is public only when open; a patient connects by the code, never the other way; a doctor who read a link
+ * Doctors on Spine through the composed app (SECURITY.md M-60): every practice gives its college certificate and waits for the support job, which
+ * reads what the dentists' register said and the flags for the same number or certificate on another account, and opens, declines, or declines as
+ * a fraud (kept after the account is deleted, until a person deletes it); a profile is public only when open; a patient connects by the code, never the other way; a doctor who read a link
  * asks once and is never told "no"; a share is addressed only to a connected doctor; and the two sides write sealed messages that the server
  * carries, mailing a new turn with nothing of it. Every name and number is invented.
  */
@@ -45,41 +48,60 @@ describe('doctors on Spine', () => {
   beforeEach(() => { sent = []; lookups = []; resetMailer(mailer); });
   const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, cookie: string | null, payload?: unknown) =>
     app.inject({ method, url, headers: cookie ? { cookie } : {}, ...(payload ? { payload: payload as Record<string, unknown> } : {}) });
+  const pdf = (n: string) => Buffer.from(`%PDF-1.4\n% invented certificate ${n}\n%%EOF\n`);
+  const certify = (cookie: string, bytes: Buffer) => app.inject({ method: 'PUT', url: '/api/practice/certificate', headers: { cookie, 'content-type': 'application/octet-stream' }, payload: bytes });
   const profile = { title: 'Dr.', name: 'Ioana Mureșan', practises: 'Dentist, endodontics', languages: ['Romanian', 'English'], hours: 'Weekdays, usually within a day', places: ['Clinica Albastră, Cluj-Napoca'] };
   let slug = '';
 
-  it('opens a dentist whose register entry is active under the name they gave, by itself', async () => {
+  it('makes a dentist whose register entry matches wait for a person too, with the certificate and what the register said', async () => {
     expect((await call('POST', '/api/practice/register', ioana, { body: 'cmsr', number: '40172236' })).json().code).toBe('no_profile');
     const saved = (await call('PUT', '/api/practice', ioana, profile)).json().practice;
-    expect(saved).toMatchObject({ state: 'draft', name: 'Ioana Mureșan', public_key: 'pk-0' });
+    expect(saved).toMatchObject({ state: 'draft', name: 'Ioana Mureșan', public_key: 'pk-0', certificate: null });
     slug = saved.slug;
     expect(slug).toMatch(/^[a-z0-9]{10}$/);
     // Not public until open.
     expect((await call('GET', `/api/dr/${slug}`, null)).statusCode).toBe(404);
+    // No register entry without the certificate, and the certificate is a PDF or a photo by its bytes, whatever it is called.
+    expect((await call('POST', '/api/practice/register', ioana, { body: 'cmsr', number: '40172236' })).json().code).toBe('no_certificate');
+    expect((await certify(ioana, Buffer.from('<html><script>alert(1)</script></html>'))).json().code).toBe('type');
+    expect((await certify(ioana, pdf('ioana'))).json().certificate).toMatchObject({ content_type: 'application/pdf' });
     expect((await call('POST', '/api/practice/register', ioana, { body: 'cmsr', number: '4017' })).json().code).toBe('number');
     const done = (await call('POST', '/api/practice/register', ioana, { body: 'cmsr', number: '40172236' })).json();
-    expect(done).toMatchObject({ state: 'open', found: { college: 'CMS Cluj' } });
+    expect(done).toMatchObject({ state: 'review', found: { college: 'CMS Cluj' } });
     expect(lookups).toEqual(['40172236']);
+    expect((await call('GET', `/api/dr/${slug}`, null)).statusCode).toBe(404);
+    const [waiting] = (await call('GET', '/api/admin/practices', desk)).json().practices;
+    expect(waiting).toMatchObject({ user_id: ioanaId, register: { found: { name: 'MUREȘAN IOANA' }, asked: true, same_name: true }, certificate: { content_type: 'application/pdf' }, flags: [] });
+    // The support job opens the certificate as a file, never as a page of this site.
+    const file = await call('GET', `/api/admin/practices/${ioanaId}/certificate`, desk);
+    expect(file.headers['content-disposition']).toMatch(/^attachment/);
+    expect(file.headers['content-security-policy']).toContain('sandbox');
+    expect(file.rawPayload.toString()).toContain('invented certificate ioana');
+    expect((await call('GET', `/api/admin/practices/${ioanaId}/certificate`, sofia)).statusCode).toBe(403);
+    expect((await call('POST', `/api/admin/practices/${ioanaId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
     const pub = (await call('GET', `/api/dr/${slug}`, null)).json().practice;
     expect(pub).toMatchObject({ name: 'Ioana Mureșan', register: { body: 'cmsr', number: '40172236', link: 'https://cmsr.ro/membri2/' }, public_key: 'pk-0' });
     // What a person on the operator's side reads is not in the public profile.
     expect(pub).not.toHaveProperty('state');
     expect(pub).not.toHaveProperty('register_found');
-    // A name changed after it opened is checked again: under another name the register does not match, and it waits for a person.
+    expect(pub).not.toHaveProperty('certificate');
+    // A name changed after it opened waits for a person again.
     expect((await call('PUT', '/api/practice', ioana, { ...profile, name: 'Someone Famous' })).json().practice.state).toBe('review');
     expect((await call('GET', `/api/dr/${slug}`, null)).statusCode).toBe(404);
-    expect((await call('PUT', '/api/practice', ioana, profile)).json().practice.state).toBe('open');
+    expect((await call('PUT', '/api/practice', ioana, profile)).json().practice.state).toBe('review');
+    expect((await call('POST', `/api/admin/practices/${ioanaId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
   });
 
   it('makes a physician, and a dentist the register does not know, wait for the support job, which opens or declines with a reason', async () => {
     await call('PUT', '/api/practice', mihai, { ...profile, name: 'Mihai Stan', practises: 'Cardiologist' });
+    await certify(mihai, pdf('mihai'));
     expect((await call('POST', '/api/practice/register', mihai, { body: 'cmr', link: 'https://example.com/fake' })).json().code).toBe('link');
     expect((await call('POST', '/api/practice/register', mihai, { body: 'cmr', link: 'https://regmed.cmr.ro/public/avizari/documente?docTip=aviz&docId=x1' })).json().state).toBe('review');
     expect(lookups).toEqual([]);
     expect((await call('GET', '/api/admin/practices', mkt)).statusCode).toBe(403);
     expect((await call('GET', '/api/admin/practices', sofia)).statusCode).toBe(403);
     const waiting = (await call('GET', '/api/admin/practices', desk)).json().practices;
-    expect(waiting).toEqual([expect.objectContaining({ user_id: mihaiId, name: 'Mihai Stan', register: expect.objectContaining({ body: 'cmr', link: expect.stringContaining('regmed.cmr.ro'), asked: false, found: null }) })]);
+    expect(waiting).toEqual([expect.objectContaining({ user_id: mihaiId, name: 'Mihai Stan', register: expect.objectContaining({ body: 'cmr', link: expect.stringContaining('regmed.cmr.ro'), asked: false, found: null, same_name: null }) })]);
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, desk, { decision: 'declined' })).statusCode).toBe(400);
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, mkt, { decision: 'open' })).statusCode).toBe(403);
     expect((await call('POST', `/api/admin/practices/${mihaiId}/decision`, desk, { decision: 'declined', note: 'The address opens a certificate under another name.' })).statusCode).toBe(200);
@@ -172,6 +194,47 @@ describe('doctors on Spine', () => {
     // One the doctor ended stays ended: the patient cannot open it again by themselves, so a doctor can stop someone who will not stop writing.
     expect((await call('POST', `/api/connections/${conn.id}/end`, ioana)).statusCode).toBe(200);
     expect((await call('POST', '/api/connections', sofia, { slug, via: 'code' })).json().code).toBe('ended_by_doctor');
+  });
+
+  it('flags another account with the same number or certificate, and keeps a fraud whole after its account is deleted, until a person deletes it', async () => {
+    const s = getAccountsStore();
+    await createTestUser('copy-dr@example.com');
+    const copy = await loginAs(app, 'copy-dr@example.com');
+    const copyId = (await s.users.findByEmail('copy-dr@example.com'))!.id;
+    await s.vault.putKeys(copyId, keys(9), new Date().toISOString());
+    const theirs = (await call('PUT', '/api/practice', copy, profile)).json().practice;
+    await certify(copy, pdf('ioana'));
+    await call('POST', '/api/practice/register', copy, { body: 'cmsr', number: '40172236' });
+    const flagged = (await call('GET', '/api/admin/practices', desk)).json().practices.find((p: { user_id: string }) => p.user_id === copyId);
+    expect(flagged.flags).toEqual([expect.objectContaining({ name: 'Ioana Mureșan', why: ['number', 'certificate'], state: 'open', email: 'ioana-dr@example.com' })]);
+    // A patient who connected with it is let go when it is declined as a fraud, and cannot connect again.
+    await call('POST', `/api/admin/practices/${copyId}/decision`, desk, { decision: 'open' });
+    await call('POST', '/api/connections', radu, { slug: theirs.slug, via: 'code' });
+    expect((await call('POST', `/api/admin/practices/${copyId}/decision`, desk, { decision: 'fraud' })).statusCode).toBe(400);
+    expect((await call('POST', `/api/admin/practices/${copyId}/decision`, desk, { decision: 'fraud', note: 'Another dentist’s number and certificate.' })).statusCode).toBe(200);
+    expect((await call('GET', '/api/connections', radu)).json().connections.find((c: { doctor: { slug: string } }) => c.doctor.slug === theirs.slug)).toMatchObject({ state: 'ended' });
+    expect((await call('POST', '/api/connections', radu, { slug: theirs.slug, via: 'code' })).statusCode).toBe(404);
+    const key = (await s.practices.certificate(copyId))!.object_key;
+    await deleteAccount(copyId);
+    expect(await objects().get(key)).not.toBeNull();
+    const [kept] = (await call('GET', '/api/admin/practice-frauds', desk)).json().frauds;
+    expect(kept).toMatchObject({ name: 'Ioana Mureșan', email: 'copy-dr@example.com', account_gone: true, certificate: true, note: 'Another dentist’s number and certificate.', profile: { name: 'Ioana Mureșan' } });
+    expect((await call('GET', `/api/admin/practice-trail/${kept.id}/certificate`, desk)).rawPayload.toString()).toContain('invented certificate ioana');
+    // Still flagged on the next account that tries.
+    await createTestUser('copy2-dr@example.com');
+    const copy2 = await loginAs(app, 'copy2-dr@example.com');
+    const copy2Id = (await s.users.findByEmail('copy2-dr@example.com'))!.id;
+    await call('PUT', '/api/practice', copy2, profile);
+    await certify(copy2, pdf('ioana'));
+    await call('POST', '/api/practice/register', copy2, { body: 'cmsr', number: '40172236' });
+    const again = (await call('GET', '/api/admin/practices', desk)).json().practices.find((p: { user_id: string }) => p.user_id === copy2Id);
+    expect(again.flags.map((f: { state: string }) => f.state).sort()).toEqual(['fraud', 'open']);
+    // Deleted at the real doctor's request: the record and its file go.
+    expect((await call('DELETE', `/api/admin/practice-frauds/${kept.id}`, mkt)).statusCode).toBe(403);
+    expect((await call('DELETE', `/api/admin/practice-frauds/${kept.id}`, desk)).statusCode).toBe(200);
+    expect(await objects().get(key)).toBeNull();
+    expect((await call('GET', '/api/admin/practice-frauds', desk)).json().frauds).toEqual([]);
+    await deleteAccount(copy2Id);
   });
 
   it('answers a practice that does not exist, or is not open, the same', async () => {

@@ -30,6 +30,43 @@ CREATE TABLE IF NOT EXISTS practices (
 );
 CREATE INDEX IF NOT EXISTS idx_practices_state ON practices(state);
 
+-- The college certificate a doctor gave for the register step: a photo or PDF in the object store under object_key, kept with the account and
+-- not end-to-end encrypted, so a person with the support job opens it. One for each account; a new one replaces it.
+CREATE TABLE IF NOT EXISTS practice_certificates (
+  user_id TEXT PRIMARY KEY REFERENCES users(id),
+  object_key TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  uploaded_at TEXT NOT NULL
+);
+
+-- What is kept of each register entry an account gave, so the same number or the same certificate seen again is flagged: the register, the
+-- number, the name given and the certificate's fingerprint. It outlives the account (user_id is emptied when the account is deleted) with no end
+-- date. A practice declined as a fraud keeps more (the account's email, the profile as written, the certificate itself under certificate_key)
+-- until a person deletes it at the request of the doctor whose name was used. No foreign key: the row is meant to outlive the account.
+CREATE TABLE IF NOT EXISTS practice_trail (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  register_body TEXT NOT NULL,
+  register_number TEXT NOT NULL,
+  name TEXT NOT NULL,
+  fingerprint TEXT,
+  fraud INTEGER NOT NULL DEFAULT 0,
+  fraud_note TEXT,
+  email TEXT,
+  profile TEXT,
+  certificate_key TEXT,
+  certificate_type TEXT,
+  account_gone INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (user_id, register_body, register_number, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_practice_trail_number ON practice_trail(register_body, register_number);
+CREATE INDEX IF NOT EXISTS idx_practice_trail_print ON practice_trail(fingerprint);
+CREATE INDEX IF NOT EXISTS idx_practice_trail_user ON practice_trail(user_id);
+
 -- A patient (user_id) connected with a practice. Who is connected with whom, and when they last wrote, is what the server sees of it.
 CREATE TABLE IF NOT EXISTS practice_links (
   id TEXT PRIMARY KEY,
@@ -128,7 +165,8 @@ CREATE INDEX IF NOT EXISTS idx_clinic_replies_inbox ON clinic_replies(inbox_id);
 
 /**
  * What an account's deletion removes of these, both sides: a connection, its messages, an ask and a grant name the account as the patient
- * or as the practice. `$1` is the account; each store writes it in its own way.
+ * or as the practice. `$1` is the account; each store writes it in its own way. The register trail is not removed but loses the account: it is
+ * what flags the same number or certificate on another account later (docs/doctors.md, "What is kept").
  */
 export const PRACTICE_ERASE = [
   'DELETE FROM clinic_replies WHERE user_id = $1',
@@ -138,7 +176,10 @@ export const PRACTICE_ERASE = [
   'DELETE FROM practice_grants WHERE user_id = $1 OR practice_user_id = $1',
   'DELETE FROM practice_asks WHERE user_id = $1 OR practice_user_id = $1',
   'DELETE FROM practice_links WHERE user_id = $1 OR practice_user_id = $1',
+  'DELETE FROM practice_certificates WHERE user_id = $1',
   'DELETE FROM practices WHERE user_id = $1',
+  // Kept, without the account: the register, the number, the name and the certificate's fingerprint (and, for a fraud, everything it held).
+  'UPDATE practice_trail SET user_id = NULL, account_gone = 1 WHERE user_id = $1',
 ] as const;
 
 /**

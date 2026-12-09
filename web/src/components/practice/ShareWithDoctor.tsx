@@ -6,6 +6,7 @@ import { keyForConnection } from '../../practice';
 import { msg, useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
+import AssistantTick from './AssistantTick';
 
 /**
  * The patient shares documents with a doctor they are connected with (SECURITY.md M-60): a share link like any other, of the documents chosen or
@@ -40,6 +41,7 @@ export default function ShareWithDoctor({ connection, doctorName, ask, onDone, o
   const [picked, setPicked] = useState<Map<string, Document>>(new Map());
   const [everything, setEverything] = useState(false);
   const [hours, setHours] = useState<number>(ask ? 24 * 7 : 2);
+  const [questions, setQuestions] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -84,6 +86,7 @@ export default function ShareWithDoctor({ connection, doctorName, ask, onDone, o
         expires_hours: hours,
         include_scans: true,
         require_approval: false,
+        allow_chat: questions,
       });
       const key = new URL(made.url).hash.slice(1);
       if (!key) throw new Error('the new link carries no key');
@@ -142,6 +145,7 @@ export default function ShareWithDoctor({ connection, doctorName, ask, onDone, o
           ))}
         </div>
       </fieldset>
+      <AssistantTick name={doctorName} checked={questions} onChange={setQuestions} />
       <p className="mt-4 text-xs leading-relaxed text-gray-500">{t('It ends on its own, and you can end it sooner from Share. What {name} has already read may have been copied.', { name: doctorName })}</p>
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
       <div className="mt-4 flex gap-2 pb-2">
