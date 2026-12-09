@@ -199,6 +199,9 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     const bundle = await live((req.params as { id: string }).id);
     if (!bundle) return reply.status(404).send({ error: 'not found' });
     if (bundle === 'ended') return reply.status(410).send({ error: 'this link is no longer active', ended: true });
+    // A link for an appointment opens only from its time (made when the appointment was booked): until then nothing of it is given, and the
+    // reader's page says when it opens.
+    if (bundle.opensAt && Date.parse(bundle.opensAt) > Date.now()) return reply.status(403).send({ error: 'this link opens later', code: 'not_yet', opens_at: bundle.opensAt });
     if (bundle.kind === 'card' && opts.card === 'refused') return reply.status(404).send({ error: 'not found' });
     if (opts.key && !(bundle.kind === 'card' && opts.card === 'keyless')) {
       const given = opts.key === 'header' ? req.headers['x-spine-check'] : (req.body as { check?: unknown } | undefined)?.check;
@@ -271,7 +274,10 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if ('error' in sent) return reply.status(400).send(sent);
     // A device that has not heard of a key changed on another would put the copy back under the old one, and the old address would open again (S-96).
     if (replacing && existing.passCheck && existing.passCheck !== sent.passCheck && req.headers['x-spine-new-key'] !== '1') return reply.status(409).send({ error: 'this link’s key was changed on another device; open the records again and retry', code: 'key_changed' });
-    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck: sent.passCheck, profileId: sent.profile }, new Date().toISOString());
+    // When the copy starts to open (a link for an appointment): before its end, or none.
+    const opens = req.headers['x-spine-opens'];
+    if (opens !== undefined && (typeof opens !== 'string' || !ISO.test(opens) || Date.parse(opens) >= Date.parse(expires))) return reply.status(400).send({ error: 'x-spine-opens must be a time before the end' });
+    const put = await store.shared.put(req.userId, { id, expiresAt: expires, requireApproval, size: req.body.length, blobs: keep ? existing.blobs : 0, blobBytes: keep ? existing.blobBytes : 0, passCheck: sent.passCheck, profileId: sent.profile, opensAt: typeof opens === 'string' ? new Date(opens).toISOString() : null }, new Date().toISOString());
     if (put !== 'ok') return refusedPut(reply, put, 'share');
     if (!keep) await removeBlobs(id);
     await writeBundle(id, req.body);

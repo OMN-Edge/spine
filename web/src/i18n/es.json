@@ -389,5 +389,6 @@
  "They see your profile and this note. If they say no, you are not told, and you cannot ask again from this link.": "El paciente ve su perfil y esta nota. Si dice que no, no se le informa, y desde este enlace no puede volver a pedirlo.",
  "The request was not sent. Check your connection and try again.": "La solicitud no se envió. Compruebe su conexión e inténtelo de nuevo.",
  "Send the request": "Enviar la solicitud",
- "Cancel": "Cancelar"
+ "Cancel": "Cancelar",
+ "This link opens on {when}. Open it again from then.": "Este enlace se abre el {when}. Vuelva a abrirlo a partir de entonces."
 }

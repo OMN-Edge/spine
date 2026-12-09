@@ -80,6 +80,8 @@ const IN_PLACE: InPlace[] = [
   ['share_links', 'overview', 'TEXT'],
   // Whether a link's reader may download the pages (T-68): every earlier link may not.
   ['share_links', 'allow_download', 'INTEGER NOT NULL DEFAULT 0'],
+  // When a link starts to open (a link for an appointment): every earlier link opens at once.
+  ['share_links', 'opens_at', 'TEXT'],
   ['share_links', 'include_scans', 'INTEGER NOT NULL DEFAULT 0'],
   ['share_links', 'language', 'TEXT'],
   ['share_links', 'allow_chat', 'INTEGER NOT NULL DEFAULT 0'],
@@ -105,7 +107,7 @@ const IN_PLACE: InPlace[] = [
   // The emergency card is a sealed bundle of its own kind; every earlier bundle is a share.
   ['shared_bundles', 'kind', "TEXT NOT NULL DEFAULT 'share'"],
   // When a card was last reviewed and last reminded about (the yearly reminder). Null for every earlier bundle.
-  ...textColumns('shared_bundles', ['reviewed_at', 'reminded_at', 'pass_check', 'profile_id']),
+  ...textColumns('shared_bundles', ['reviewed_at', 'reminded_at', 'pass_check', 'profile_id', 'opens_at']),
   // What a subscription is to (Premium, or the family plan). Every earlier one is Premium.
   ['subscriptions', 'plan', "TEXT NOT NULL DEFAULT 'premium'"],
   // When a subscription was bought (the fourteen days to withdraw start there): rows from before have none.

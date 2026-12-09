@@ -132,6 +132,8 @@ export interface ShareLink {
   allow_download: boolean;
   /** What the owner tells the doctor about the link, as JSON (`share-overview.ts`); null where nothing. */
   overview: string | null;
+  /** When the link starts to open (a link for an appointment, made when it is booked); null: at once. The server refuses a reader before then. */
+  opens_at: string | null;
 }
 
 export interface UnstructuredElement {

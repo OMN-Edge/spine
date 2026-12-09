@@ -183,6 +183,8 @@ ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS reminded_at TEXT;
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS pass_check TEXT;
 -- Which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101).
 ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS profile_id TEXT;
+-- When the copy starts to open (a link for an appointment); null: at once.
+ALTER TABLE shared_bundles ADD COLUMN IF NOT EXISTS opens_at TEXT;
 
 -- The addresses of shares and cards that ended and whose rows are gone: random ids, of nobody, so that none is ever published under again (SECURITY.md S-90).
 CREATE TABLE IF NOT EXISTS ended_shares (id TEXT PRIMARY KEY);

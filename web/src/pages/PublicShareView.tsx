@@ -55,11 +55,13 @@ export function matchesSearch(doc: SharedListDocument, query: string, original: 
 export default function PublicShareView() {
   const { id: shareId } = useParams<{ id: string }>();
   const { t } = useI18n();
-  const { state, ask, error, code } = useShareAccess(shareId);
+  const format = useFormat();
+  const { state, ask, error, code, opensAt } = useShareAccess(shareId);
 
   if (!shareId) return null;
   if (state === 'open') return <SharedContent shareId={shareId} />;
   if (state === 'checking') return <Loading className="min-h-screen flex items-center justify-center text-gray-500" />;
+  if (state === 'later') return <LinkUnavailable message={t('This link opens on {when}. Open it again from then.', { when: opensAt ? format.dateTime(opensAt) : '' })} />;
   if (state === 'gone' || state === 'unknown' || state === 'broken' || state === 'keyless' || state === 'limit' || state === 'paused') {
     return <LinkUnavailable message={state === 'gone' ? t('This link has ended. Ask the person who sent it for a new one.') : state === 'unknown' ? t('This link does not open. It may have ended a while ago, or the address may not be whole. Ask the person who sent it.') : state === 'limit' ? t('This link has reached its limit for this month. It opens again next month.') : state === 'paused' ? t('This link is not available just now. Try again later.') : state === 'keyless' ? t('For safety, this page does not keep the link once its tab has been closed, and a copy of its address leaves the link out. Open the link again from the message you received it in.') : t('This address is incomplete or damaged. Ask the person who shared it for the whole link.')} />;
   }

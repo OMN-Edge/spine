@@ -210,7 +210,8 @@ CREATE TABLE IF NOT EXISTS shared_bundles (
   reviewed_at TEXT, -- a card: when its owner last sent it or said it is still right
   reminded_at TEXT, -- a card: when the yearly reminder was last sent
   pass_check TEXT, -- a value only the share's key makes: what a recipient's browser shows to get the pass for its model calls (S-48); null for a copy made before it
-  profile_id TEXT -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
+  profile_id TEXT, -- which person's records a share is of (a random id): their owner may end it, and it ends with its maker's access (T-101)
+  opens_at TEXT -- when the copy starts to open (a link for an appointment); null: at once
 );
 
 -- The addresses of shares and cards that ended and whose rows are gone: random ids, of nobody, so that none is ever published under again (SECURITY.md S-90).

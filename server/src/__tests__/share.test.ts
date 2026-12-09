@@ -70,6 +70,16 @@ describe('POST /api/share-links', () => {
     expect((await make({ expires_hours: 2, expires_days: 2 })).statusCode).toBe(400);
   });
 
+  it('opens from the time asked, before its end, and keeps that time with the link', async () => {
+    const make = (payload: object) => app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'all', expires_hours: 24, ...payload } });
+    const opens = new Date(Date.now() + 20 * 3_600_000).toISOString();
+    const made = await make({ opens_at: opens });
+    expect(made.statusCode).toBe(201);
+    const listed = (await app.inject({ method: 'GET', url: '/api/share-links', headers: { cookie } })).json() as Array<{ id: string; opens_at: string | null }>;
+    expect(listed.find(l => l.id === made.json().id)?.opens_at).toBe(opens);
+    for (const bad of [new Date(Date.now() + 25 * 3_600_000).toISOString(), 'tomorrow', 12]) expect((await make({ opens_at: bad })).statusCode).toBe(400);
+  });
+
   it('returns 401 without auth', async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/share-links',

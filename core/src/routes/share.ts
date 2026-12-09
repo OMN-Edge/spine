@@ -24,6 +24,9 @@ import {
  * How long a link lives, from `expires_hours` (1 to 720) or `expires_days` (1 to 30), not both; seven days when neither is given
  * (FR-SHR-02: from one hour to thirty days). Whole numbers only, so a typo cannot make a link that already ended.
  */
+/** A full time with its zone, as a device sends it (`toISOString`). */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+
 function lifetimeMs(body: { expires_days?: unknown; expires_hours?: unknown }): { ms: number } | { error: string } {
   const { expires_days: days, expires_hours: hours } = body;
   if (days !== undefined && hours !== undefined) return { error: 'give expires_days or expires_hours, not both' };
@@ -358,9 +361,10 @@ export async function shareRoutes(app: HttpApp) {
       allow_chat?: unknown;
       allow_download?: unknown;
       overview?: unknown;
+      opens_at?: unknown;
     };
   }>('/api/share-links', async (req, reply) => {
-    const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody } = req.body ?? {};
+    const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody, opens_at: opensAt = null } = req.body ?? {};
     const said = readOverview(overviewBody);
     if ('error' in said) return reply.status(400).send({ error: said.error });
     const named = readLabel(label);
@@ -390,6 +394,10 @@ export async function shareRoutes(app: HttpApp) {
     const id = uuidv4();
     const now = new Date();
     const expires = new Date(now.getTime() + lifetime.ms);
+    // A link for an appointment, made when it is booked, opens only from a time before it: given, it is a time before the link's end.
+    if (opensAt !== null && (typeof opensAt !== 'string' || !ISO_TIME.test(opensAt) || Date.parse(opensAt) >= expires.getTime())) {
+      return reply.status(400).send({ error: 'opens_at must be a time before the link ends, or left out' });
+    }
 
     await getStore().shareLinks.create(req.userId, {
       id,
@@ -404,6 +412,7 @@ export async function shareRoutes(app: HttpApp) {
       allowChat: allow_chat,
       allowDownload: allow_download,
       overview: overviewText(said.overview),
+      opensAt: opensAt === null ? null : new Date(opensAt).toISOString(),
     });
 
     const host = hostOf();

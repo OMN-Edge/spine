@@ -19,9 +19,9 @@ export function sharedRepository(db: Database): SharedRepository {
   const get = db.prepare(`SELECT ${BUNDLE_COLUMNS} FROM shared_bundles WHERE id = ?`);
   const ownerOf = db.prepare('SELECT user_id FROM shared_bundles WHERE id = ? AND revoked_at IS NULL');
   const wasEnded = db.prepare('SELECT 1 FROM ended_shares WHERE id = ?');
-  const insert = db.prepare('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id, opens_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const cards = db.prepare("SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = ? AND kind = 'card' AND revoked_at IS NULL");
-  const replace = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ?, size = ?, blobs = ?, blob_bytes = ?, pass_check = COALESCE(?, pass_check), profile_id = COALESCE(?, profile_id) WHERE id = ? AND user_id = ?');
+  const replace = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ?, size = ?, blobs = ?, blob_bytes = ?, pass_check = COALESCE(?, pass_check), profile_id = COALESCE(?, profile_id), opens_at = ? WHERE id = ? AND user_id = ?');
   const reviewed = db.prepare('UPDATE shared_bundles SET reviewed_at = ?, reminded_at = NULL WHERE id = ?');
   const touchCard = db.prepare("UPDATE shared_bundles SET reviewed_at = ?, reminded_at = NULL WHERE id = ? AND user_id = ? AND kind = 'card' AND revoked_at IS NULL");
   const toRemind = db.prepare("SELECT id, user_id FROM shared_bundles WHERE kind = 'card' AND revoked_at IS NULL AND COALESCE(reviewed_at, created_at) < ? AND (reminded_at IS NULL OR reminded_at < ?)");
@@ -65,13 +65,13 @@ export function sharedRepository(db: Database): SharedRepository {
     const ended = !have && wasEnded.get(b.id) !== undefined;
     const decision = sharePut({ have, ended, liveCards: !have && kind === 'card' ? countOf(cards, userId) : 0 }, userId, kind);
     if (decision === 'insert') {
-      insert.run(b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, kind, kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null);
+      insert.run(b.id, userId, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, kind, kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null, b.opensAt ?? null);
       return 'ok' as const;
     }
     if (decision !== 'replace') return decision;
     // Sending a card again is looking at it: the year for the reminder starts over.
     if (kind === 'card') reviewed.run(now, b.id);
-    replace.run(b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.id, userId);
+    replace.run(b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.opensAt ?? null, b.id, userId);
     return 'ok' as const;
   });
 

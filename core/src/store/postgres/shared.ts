@@ -44,13 +44,13 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
         }
         const decision = sharePut({ have, ended, liveCards }, uid, kind);
         if (decision === 'insert') {
-          await run('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)', [b.id, uid, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, kind, kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null]);
+          await run('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id, opens_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)', [b.id, uid, now, b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, kind, kind === 'card' ? now : null, b.passCheck ?? null, b.profileId ?? null, b.opensAt ?? null]);
           return 'ok' as const;
         }
         if (decision !== 'replace') return decision;
         // Sending a card again is looking at it: the year for the reminder starts over.
         if (kind === 'card') await run('UPDATE shared_bundles SET reviewed_at = $1, reminded_at = NULL WHERE id = $2', [now, b.id]);
-        await run('UPDATE shared_bundles SET expires_at = $1, require_approval = $2, size = $3, blobs = $4, blob_bytes = $5, pass_check = COALESCE($6, pass_check), profile_id = COALESCE($7, profile_id) WHERE id = $8 AND user_id = $9', [b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.id, uid]);
+        await run('UPDATE shared_bundles SET expires_at = $1, require_approval = $2, size = $3, blobs = $4, blob_bytes = $5, pass_check = COALESCE($6, pass_check), profile_id = COALESCE($7, profile_id), opens_at = $10 WHERE id = $8 AND user_id = $9', [b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.id, uid, b.opensAt ?? null]);
         return 'ok' as const;
       });
     },
