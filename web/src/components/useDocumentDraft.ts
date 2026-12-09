@@ -3,7 +3,7 @@ import { api, type Document, type DocumentTypeGuide } from '../api';
 import { useI18n } from '../i18n';
 import type { DoctorChoice, DraftDoctor } from './DoctorsPanel';
 import { draftDoctor } from './DoctorsPanel';
-import { draftMeasurement, type DraftMeasurement } from './MeasurementsPanel';
+import { draftMeasurement, measurementInput, type DraftMeasurement } from './MeasurementsPanel';
 
 /** One row of the fields' form. */
 export interface DraftField {
@@ -118,10 +118,7 @@ export function useDocumentDraft() {
       return;
     }
     const originalM = new Map(measurements.map(m => [m.id, draftMeasurement(m)]));
-    const asInput = (m: DraftMeasurement) => ({
-      name: m.name.trim(), canonical: m.canonical, value: m.value.trim(), unit: m.unit.trim() || null,
-      ref_low: m.ref_low.trim() || null, ref_high: m.ref_high.trim() || null, taken_on: m.taken_on || null,
-    });
+    const asInput = measurementInput;
     const changedM = (m: DraftMeasurement) => {
       const o = originalM.get(m.id!)!;
       return JSON.stringify(asInput(m)) !== JSON.stringify(asInput({ ...o, canonical: m.canonical }));

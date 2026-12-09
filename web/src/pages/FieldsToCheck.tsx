@@ -8,13 +8,14 @@ import { useI18n } from '../i18n';
 import { inputClass } from '../components/AuthCard';
 import { Loading } from '../components/ui';
 import { action } from '../components/buttons';
+import { draftMeasurement, measurementInput } from '../components/MeasurementsPanel';
 
 /** Documents looked through for flagged values at once; the rest come when these are done. */
 const LOOK_AT = 60;
 
 /**
  * The values the model was unsure of, one at a time (T-26): the page it was read from with the place marked, the value as read, and Keep (it is right) or Save (corrected). Either makes the
- * value the owner's, so it is not flagged again. Values of results (a measurement) stay on their document's page, which this links to.
+ * value the owner's, so it is not flagged again. A result (a measurement) is checked here too, its value only: the rest of it (the unit, the range) is changed on its document's page.
  */
 export default function FieldsToCheck() {
   const { t } = useI18n();
@@ -37,13 +38,15 @@ export default function FieldsToCheck() {
   }, [t]);
 
   const current = queue?.[0];
-  useEffect(() => { setValue(current?.field.value ?? ''); setError(''); }, [current?.field.id]);
+  useEffect(() => { setValue(current?.value ?? ''); setError(''); }, [current?.id]);
 
   const settle = async (item: QueueItem, saved: string) => {
     setBusy(true); setError('');
     try {
-      await api.documents.update(item.documentId, { fields: { update: [{ id: item.field.id, label: item.field.label, value: saved }] } });
-      setQueue(q => (q ?? []).filter(i => i.field.id !== item.field.id));
+      await api.documents.update(item.documentId, item.kind === 'field'
+        ? { fields: { update: [{ id: item.id, label: item.field.label, value: saved }] } }
+        : { measurements: { update: [{ id: item.id, ...measurementInput({ ...draftMeasurement(item.result), value: saved }) }] } });
+      setQueue(q => (q ?? []).filter(i => i.id !== item.id));
     } catch { setError(t('Could not save this value.')); } finally { setBusy(false); }
   };
   const skip = () => setQueue(q => (q && q.length > 1 ? [...q.slice(1), q[0]!] : q));
@@ -62,20 +65,20 @@ export default function FieldsToCheck() {
         <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
           <div className="rounded-lg border border-gray-200 bg-white p-4">
             <p className="text-xs text-gray-500">{t('{n} left', { n: queue.length })} · <Link to={`/documents/${current.documentId}`} className="text-brand-600 hover:underline">{documentTitle({ title: current.documentTitle, doc_type: null, provider: null }, t)}</Link></p>
-            <label htmlFor="check-value" className="mt-3 block text-xs font-medium text-gray-500">{fieldName(current.field.label, t)}</label>
+            <label htmlFor="check-value" className="mt-3 block text-xs font-medium text-gray-500">{current.kind === 'field' ? fieldName(current.field.label, t) : current.result.unit ? `${current.result.name} (${current.result.unit})` : current.result.name}</label>
             <textarea id="check-value" rows={3} className={`${inputClass} mt-1`} value={value} onChange={e => setValue(e.target.value)} />
-            {current.field.source_snippet && <p className="text-xs text-gray-500 mb-3">{t('Read from: “{text}”', { text: current.field.source_snippet })}</p>}
+            {current.sourceSnippet && <p className="text-xs text-gray-500 mb-3">{t('Read from: “{text}”', { text: current.sourceSnippet })}</p>}
             {error && <p className="text-xs text-red-700 mb-2" role="alert">{error}</p>}
             <div className="flex flex-wrap gap-2">
-              {value.trim() === current.field.value.trim()
-                ? <button type="button" disabled={busy} onClick={() => void settle(current, current.field.value)} className={action()}>{t('Keep')}</button>
+              {value.trim() === current.value.trim()
+                ? <button type="button" disabled={busy} onClick={() => void settle(current, current.value)} className={action()}>{t('Keep')}</button>
                 : <button type="button" disabled={busy || !value.trim()} onClick={() => void settle(current, value.trim())} className={action()}>{t('Save the correction')}</button>}
               <button type="button" disabled={busy || queue.length < 2} onClick={skip} className={action({ kind: 'outlined' })}>{t('Skip')}</button>
             </div>
           </div>
           <div className="rounded-lg border border-gray-200 bg-white p-2">
             {current.page
-              ? <PageImageOverlay key={current.page.id} page={current.page} number={current.page.page_number} highlightField={{ id: current.field.id, page_id: current.field.page_id, bbox_x0: current.field.bbox_x0, bbox_y0: current.field.bbox_y0, bbox_x1: current.field.bbox_x1, bbox_y1: current.field.bbox_y1 }} />
+              ? <PageImageOverlay key={current.page.id} page={current.page} number={current.page.page_number} highlightField={{ id: current.id, ...current.box }} />
               : <p className="p-4 text-sm text-gray-500">{t('The page this was read from is not available.')}</p>}
           </div>
         </div>
