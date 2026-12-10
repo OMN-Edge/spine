@@ -9,7 +9,8 @@ Type=oneshot
 # Root, to stop and start spine-web and spine-relay; git, npm and every file it writes run as the checkout's owner. Root runs its own copy of the
 # script (install.sh -u), never the checkout's, which the owner can change.
 ExecStart=/usr/local/lib/spine/follow-branch.sh
-Environment=SPINE_DIR=SPINE_DIR
+# install.sh writes the checkout in for SPINE_DIR, everywhere in this file: the setting itself has another name.
+Environment=SPINE_CHECKOUT=SPINE_DIR
 Environment=SPINE_UPDATE_BRANCH=SPINE_BRANCH
 StateDirectory=spine-update
 # A build on a Raspberry Pi takes minutes, not hours.

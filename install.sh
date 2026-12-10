@@ -453,6 +453,8 @@ function install_update() {
   install -D -m 0755 -o root -g root "${SPINE_DIR}/scripts/follow-branch.sh" /usr/local/lib/spine/follow-branch.sh
   for unit in spine-update.service spine-update.timer; do
     sed -e "s|SPINE_DIR|${SPINE_DIR}|g" -e "s|SPINE_BRANCH|${branch}|g" "${SPINE_DIR}/systemd/${unit}" > "/etc/systemd/system/${unit}"
+    # A setting systemd could not read is ignored with a warning, and the script then runs without it: refuse here instead.
+    if grep -qE '^Environment=/' "/etc/systemd/system/${unit}"; then echo "ERROR: /etc/systemd/system/${unit} has a setting without a name"; exit 1; fi
     echo "  installed /etc/systemd/system/${unit}"
   done
   systemctl daemon-reload
