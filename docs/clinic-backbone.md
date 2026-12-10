@@ -45,11 +45,17 @@ On the owner's device: make `K`, a key pair, and `R`; show `R` once. Then `POST 
 ### 3. Records
 
 - `POST /api/backbone/clinics/<id>/files/<file>/records` with the sealed record as `application/octet-stream` (20 MB at most) and `X-Key-Version: <version>` (a browser app reads it back: the header is exposed). `file` is 1 to 64 characters of `A-Za-z0-9_-`; a file the clinic does not have yet is made shared by its first record (a care file is made first, in step 4). A care file takes records from those who open it for good, under its latest version (`400 version` otherwise, `403 ask` for someone who does not write it, `409 rotate` while it waits for a new version). The answer is the record's id, size and time. `413 { "code": "full" }` when the clinic holds all it may (1 GB unless the operator set otherwise), `507` when the server is short of room.
-- `GET /api/backbone/clinics/<id>/files?after=<file>` lists the files this member opens (every shared file, and the care files they are on, were given for now, or open as owner or admin when the clinic chose so), each with its `kind`, key version, whether it is `stale`, how many records it has and when the last was written, 200 at a time in order.
+- `GET /api/backbone/clinics/<id>/files?after=<file>` lists the files this member opens (every shared file, and the care files they are on, were given for now, or open as owner or admin when the clinic chose so), each with its `kind`, key version, whether it is `stale`, how many records it has, its current state's id (`state_id`, below) and when the last record was written, 200 at a time in order.
 - `GET /api/backbone/clinics/<id>/files/<file>/records?before=<time>` lists a file's records, newest first, 500 at a time.
 - `GET /api/backbone/clinics/<id>/records/<record>` answers the sealed bytes, with `X-Key-Version`.
 
-A care file's records answer `403 { "code": "ask" }` to someone who does not open it: the app offers to ask (step 4). Every one of these is in the log.
+**A file's current state.** Besides its records, a file can hold one state: whatever the app wants to read back whole in one call, such as what it knows of the patient now, rather than work it out from many records. The app seals it as it seals a record (usually JSON before sealing; Spine never sees which) and replaces it whole:
+
+- `PUT /api/backbone/clinics/<id>/files/<file>/state`, the same as writing a record (the same body, `X-Key-Version`, who may write it, and the same answers), 256 KB at most (`413 too_big`; keep larger things as records), with `X-Replaces: <the id of the state it replaces>`, or `none` for the file's first. Spine takes it only if that is still the current one: when someone else saved in between, it answers `409 { "code": "changed", "state_id" }`, and the app reads the newer state, applies its change to it, and saves again. Nobody's change is lost without being seen.
+- `GET /api/backbone/clinics/<id>/files/<file>/state` answers the current state's sealed bytes, with `X-Key-Version` and `X-State-Id` (what the next save sends as `X-Replaces`), or `404 { "code": "none" }`.
+- `GET /api/backbone/clinics/<id>/files/<file>/states?before=<time>` lists every state the file has had, the current one first, 500 at a time: a state replaced is kept, so the clinic can show what it was on a day. Each is read as a record, by its id. States are not in the file's records list, and they count toward the clinic's room as records do.
+
+A care file's records and state answer `403 { "code": "ask" }` to someone who does not open it: the app offers to ask (step 4). Every one of these is in the log.
 
 ### 4. Care files and who opens them
 
@@ -81,7 +87,7 @@ Spine knows who is on each care team and who asked for what, by member ids and f
 
 ### 6. The log
 
-`GET /api/backbone/clinics/<id>/log?before=<time>`, for the owner and admins: `member_id`, `action` (`created`, `write`, `read`, `list`, `invited`, `joined`, `key_given`, `removed`, `rotated`, `recovered`, `owner_changed`, `account_deleted`, `access_changed`, `file_created`, `care_added`, `care_removed`, `file_rotated`, `asked`, `ask_given`, `ask_declined`), `target_id` (whom the step was about: a member, the role invited, or the access chosen), `file_id`, `record_id`, `at`, newest first, 200 at a time.
+`GET /api/backbone/clinics/<id>/log?before=<time>`, for the owner and admins: `member_id`, `action` (`created`, `write`, `state_write`, `read`, `list`, `invited`, `joined`, `key_given`, `removed`, `rotated`, `recovered`, `owner_changed`, `account_deleted`, `access_changed`, `file_created`, `care_added`, `care_removed`, `file_rotated`, `asked`, `ask_given`, `ask_declined`), `target_id` (whom the step was about: a member, the role invited, or the access chosen), `file_id`, `record_id`, `at`, newest first, 200 at a time.
 
 ### 7. Removing someone
 
@@ -93,7 +99,7 @@ The owner signs in to the app with Spine on a new device and makes a new key pai
 
 ## What Spine keeps
 
-The clinic's name, the app it was set up through, its owner, its choice of who opens care files, the latest key version, the recovery key's public half and each version sealed to it; each member's account, role, public key, when they joined and were removed, and the key sealed to them; invitations by the hash of their code, for a week; sessions by the hash of their token, for twelve hours; each file's id, kind and key version, each care file's care team and its key of each version sealed to each who opens it and to the recovery key, and each ask (who, which file, given until when or declined); each record's sealed bytes, size, file id, key version, who wrote it and when; and the log. It opens none of what was sealed.
+The clinic's name, the app it was set up through, its owner, its choice of who opens care files, the latest key version, the recovery key's public half and each version sealed to it; each member's account, role, public key, when they joined and were removed, and the key sealed to them; invitations by the hash of their code, for a week; sessions by the hash of their token, for twelve hours; each file's id, kind and key version, each care file's care team and its key of each version sealed to each who opens it and to the recovery key, and each ask (who, which file, given until when or declined); each record's sealed bytes, size, file id, key version, whether it is a state, who wrote it and when, and each file's current state; and the log. It opens none of what was sealed.
 
 When the owner's Spine account is deleted, the clinic passes to the member who holds the latest key, an admin first (or, if none holds it, to an admin, then the member who joined first), and the log says so; the recovery key stays the one printed when the clinic was set up, so the clinic keeps that paper whoever owns it (replacing the recovery key is not built yet). A clinic with nobody else in it is deleted with its records. If the app the clinic was set up through is closed by Spine or its builder's account is deleted, its sessions stop; the clinic's rows stay until the operator and the clinic agree what to do with them. A member's account deleted removes their membership and what was sealed to them.
 

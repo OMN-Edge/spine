@@ -128,13 +128,18 @@ export interface BackboneRepository {
   hasRoom(clinicId: string, size: number, maxBytes: number): Promise<boolean>;
   /**
    * Keeps a record's row and counts its bytes, unless the clinic would pass `maxBytes`; a file the clinic has not got yet is made shared. `kind` is
-   * what the caller checked the file was: `kind` comes back when it is not (a care file made at the same moment), and nothing is kept.
+   * what the caller checked the file was: `kind` comes back when it is not (a care file made at the same moment), and nothing is kept. With `state`,
+   * the record becomes the file's current state only if `replaces` is the current one's id (null: it has none); `changed` otherwise, and nothing is kept.
    */
-  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number, kind: 'shared' | 'care'): Promise<'ok' | 'full' | 'kind'>;
+  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }): Promise<'ok' | 'full' | 'kind' | 'changed'>;
   /** The files this member may open (shared ones, care files they are on or were given for now, and every care file when `allCare`), in order. */
-  files(clinicId: string, who: { memberId: string; allCare: boolean; now: string }, limit: number, after: string | null): Promise<Array<{ file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; records: number; updated_at: string }>>;
-  /** A file's records, newest first, 500 at a time before a time. */
+  files(clinicId: string, who: { memberId: string; allCare: boolean; now: string }, limit: number, after: string | null): Promise<Array<{ file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; records: number; state_id: string | null; updated_at: string }>>;
+  /** A file's records (its states apart), newest first, 500 at a time before a time. */
   records(clinicId: string, fileId: string, before: string | null): Promise<BackboneRecord[]>;
+  /** The file's current state, if it has one. */
+  stateOf(clinicId: string, fileId: string): Promise<BackboneRecord | null>;
+  /** Every state the file has had, the current one first, 500 at a time before a time. */
+  states(clinicId: string, fileId: string, before: string | null): Promise<BackboneRecord[]>;
   record(clinicId: string, recordId: string): Promise<BackboneRecord | null>;
 
   // The log.

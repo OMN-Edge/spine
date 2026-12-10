@@ -230,29 +230,43 @@ export function backboneRepository(q: Query): BackboneRepository {
       const c = await one<{ bytes: number | string }>(q, 'SELECT bytes FROM backbone_clinics WHERE id = $1', [clinicId]);
       return !!c && Number(c.bytes) + size <= maxBytes;
     },
-    async putRecord(clinicId, r, maxBytes, kind) {
+    async putRecord(clinicId, r, maxBytes, kind, state) {
       // The file first: a record for a shared file never lands in a care file made at the same moment, nor the other way round.
       await q(`INSERT INTO backbone_files (clinic_id, file_id, kind, created_by, created_at) VALUES ($1, $2, 'shared', $3, $4) ON CONFLICT (clinic_id, file_id) DO NOTHING`, [clinicId, r.file_id, r.created_by, r.created_at]);
       const f = await one<{ kind: string }>(q, 'SELECT kind FROM backbone_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, r.file_id]);
       if (f?.kind !== kind) return 'kind';
       const n = await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND bytes + CAST($2 AS BIGINT) <= CAST($4 AS BIGINT)', [clinicId, r.size, r.created_at, maxBytes]);
       if (n !== 1) return 'full';
-      await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at]);
+      await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}, state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at, state ? 1 : 0]);
+      // A state takes the file's place in one statement, and only from the one its writer read: two writers never both win.
+      if (state && await changed(q, "UPDATE backbone_files SET state_id = $3 WHERE clinic_id = $1 AND file_id = $2 AND COALESCE(state_id, '') = $4", [clinicId, r.file_id, r.id, state.replaces ?? '']) !== 1) {
+        await q('DELETE FROM backbone_records WHERE id = $1', [r.id]);
+        await q('UPDATE backbone_clinics SET bytes = bytes - CAST($2 AS BIGINT) WHERE id = $1', [clinicId, r.size]);
+        return 'changed';
+      }
       return 'ok';
     },
     async files(clinicId, who, limit, after) {
       // Shared files, and the care files the member opens: on its care team, given for now, or every one when the clinic lets admins open them.
-      const rows = await many<{ file_id: string; kind: 'shared' | 'care'; key_version: number | string; stale: number | string; records: number | string; updated_at: string | null; created_at: string }>(q, `SELECT f.file_id, f.kind, f.key_version, f.stale, f.created_at,
-          (SELECT COUNT(*) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id) AS records,
+      const rows = await many<{ file_id: string; kind: 'shared' | 'care'; key_version: number | string; stale: number | string; records: number | string; state_id: string | null; updated_at: string | null; created_at: string }>(q, `SELECT f.file_id, f.kind, f.key_version, f.stale, f.state_id, f.created_at,
+          (SELECT COUNT(*) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id AND r.state = 0) AS records,
           (SELECT MAX(r.created_at) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id) AS updated_at
         FROM backbone_files f WHERE f.clinic_id = $1 AND f.file_id > $2 AND (f.kind = 'shared' OR $3 = 1
           OR EXISTS (SELECT 1 FROM backbone_care c WHERE c.clinic_id = f.clinic_id AND c.file_id = f.file_id AND c.member_id = $4)
           OR EXISTS (SELECT 1 FROM backbone_asks a WHERE a.clinic_id = f.clinic_id AND a.file_id = f.file_id AND a.member_id = $4 AND a.state = 'given' AND a.until > $5))
         ORDER BY f.file_id LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`, [clinicId, after ?? '', who.allCare ? 1 : 0, who.memberId, who.now]);
-      return rows.map(r => ({ file_id: r.file_id, kind: r.kind, key_version: Number(r.key_version), stale: Number(r.stale) === 1, records: Number(r.records), updated_at: r.updated_at ?? r.created_at }));
+      return rows.map(r => ({ file_id: r.file_id, kind: r.kind, key_version: Number(r.key_version), stale: Number(r.stale) === 1, records: Number(r.records), state_id: r.state_id ?? null, updated_at: r.updated_at ?? r.created_at }));
     },
     async records(clinicId, fileId, before) {
-      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND created_at < $3 ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before ?? '9999'])).map(asRecord);
+      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND state = 0 AND created_at < $3 ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before ?? '9999'])).map(asRecord);
+    },
+    async stateOf(clinicId, fileId) {
+      const r = await one(q, `SELECT ${RECORD_COLUMNS.split(', ').map(c => `r.${c}`).join(', ')} FROM backbone_files f JOIN backbone_records r ON r.id = f.state_id WHERE f.clinic_id = $1 AND f.file_id = $2`, [clinicId, fileId]);
+      return r ? asRecord(r) : null;
+    },
+    async states(clinicId, fileId, before) {
+      // A state whose writer lost the race was deleted then: these are the states that held the file's place.
+      return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND state = 1 AND created_at < $3 ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before ?? '9999'])).map(asRecord);
     },
     async record(clinicId, recordId) {
       const r = await one(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND id = $2`, [clinicId, recordId]);

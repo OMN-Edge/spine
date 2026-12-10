@@ -79,7 +79,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.backbone.hasRoom('c1', 600, 1000)).toBe(false);
       expect(await store.backbone.putRecord('c1', rec('r2', 600), 1000, 'shared')).toBe('full');
       expect(await store.backbone.putRecord('c1', rec('r3', 400, 'file-8'), 1000, 'shared')).toBe('ok');
-      expect(await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, null)).toEqual([{ file_id: 'file-7', kind: 'shared', key_version: 0, stale: false, records: 1, updated_at: T(5) }, { file_id: 'file-8', kind: 'shared', key_version: 0, stale: false, records: 1, updated_at: T(5) }]);
+      expect(await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, null)).toEqual([{ file_id: 'file-7', kind: 'shared', key_version: 0, stale: false, records: 1, state_id: null, updated_at: T(5) }, { file_id: 'file-8', kind: 'shared', key_version: 0, stale: false, records: 1, state_id: null, updated_at: T(5) }]);
       expect((await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, 'file-7')).map(f => f.file_id)).toEqual(['file-8']);
       expect((await store.backbone.records('c1', 'file-7', null)).map(r => r.id)).toEqual(['r1']);
       expect(await store.backbone.records('c1', 'file-7', T(5))).toEqual([]);
@@ -110,9 +110,21 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.backbone.putRecord('c1', rec('r2', 10, 'care-1'), 1000, 'shared')).toBe('kind');
       expect(await store.backbone.records('c1', 'care-1', null)).toEqual([]);
       expect(await store.backbone.putRecord('c1', rec('r3', 10, 'care-1'), 1000, 'care')).toBe('ok');
+      // A state replaces the current one only from it: the loser keeps nothing and is not counted; the one replaced stays as history.
+      const held = async () => (await store.backbone.clinicsOf('ana')).find(x => x.clinic.id === 'c1')!.clinic.bytes;
+      expect(await store.backbone.putRecord('c1', rec('s1', 10, 'care-1'), 1000, 'care', { replaces: null })).toBe('ok');
+      const bytes = await held();
+      expect(await store.backbone.putRecord('c1', rec('s2', 10, 'care-1'), 1000, 'care', { replaces: null })).toBe('changed');
+      expect(await held()).toBe(bytes);
+      expect(await store.backbone.putRecord('c1', rec('s3', 10, 'care-1'), 1000, 'care', { replaces: 's1' })).toBe('ok');
+      expect((await store.backbone.stateOf('c1', 'care-1'))?.id).toBe('s3');
+      expect((await store.backbone.states('c1', 'care-1', null)).map(r => r.id).sort()).toEqual(['s1', 's3']);
+      expect((await store.backbone.records('c1', 'care-1', null)).map(r => r.id)).toEqual(['r3']);
+      expect(await store.backbone.stateOf('c1', 'desk-1')).toBeNull();
       const names = async (memberId: string, allCare = false) => (await store.backbone.files('c1', { memberId, allCare, now: T(5) }, 10, null)).map(f => f.file_id);
       expect(await names('m-dan')).toEqual(['desk-1']);
       expect(await names('m-bog')).toEqual(['care-1', 'desk-1']);
+      expect((await store.backbone.files('c1', { memberId: 'm-bog', allCare: false, now: T(5) }, 10, null))[0]).toMatchObject({ records: 1, state_id: 's3' });
       expect(await names('m-car', true)).toEqual(['care-1', 'desk-1']);
       expect(await store.backbone.fileKeysOf('c1', 'care-1', 'recovery')).toEqual([{ version: 1, wrapped: 'f1-r' }]);
       // The desk asks once; it is given until a time, once, with the key sealed to it; it reads till then and lists the file.

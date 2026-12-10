@@ -186,6 +186,37 @@ describe('the clinic backbone', () => {
     expect(seen).not.toHaveProperty('keys');
     expect(seen).not.toHaveProperty('care_team');
 
+    // The file's current state: read in one call, replaced whole and never over a newer one, the ones it replaced kept as its history, apart from
+    // its records, and closed to whoever does not open the file.
+    const state = (who: string, file: string, replaces: string, version: number, body = randomBytes(200)) => bb(who, 'PUT', `${c}/files/${file}/state`, body, { 'content-type': 'application/octet-stream', 'x-key-version': String(version), 'x-replaces': replaces });
+    const held = async () => (await bb('olga', 'GET', c)).json().clinic.bytes;
+    expect((await bb('petra', 'GET', `${c}/files/${cf}/state`)).json().code).toBe('none');
+    const first = randomBytes(200);
+    const s1 = (await state('petra', cf, 'none', 2, first)).json().state.id;
+    const bytes = await held();
+    expect((await state('petra', cf, 'none', 2)).json()).toMatchObject({ code: 'changed', state_id: s1 });
+    expect(await held()).toBe(bytes);
+    const s2 = (await state('petra', cf, s1, 2)).json().state.id;
+    expect((await state('petra', cf, s1, 2)).json()).toMatchObject({ code: 'changed', state_id: s2 });
+    const current = await bb('petra', 'GET', `${c}/files/${cf}/state`);
+    expect(current.headers).toMatchObject({ 'x-state-id': s2, 'x-key-version': '2' });
+    expect(current.headers['access-control-expose-headers']).toContain('X-State-Id');
+    expect((await bb('petra', 'GET', `${c}/files/${cf}/states`)).json().states.map((x: { id: string }) => x.id)).toEqual([s2, s1]);
+    expect(Buffer.from((await bb('petra', 'GET', `${c}/records/${s1}`)).rawPayload).equals(first)).toBe(true);
+    expect((await bb('petra', 'GET', `${c}/files/${cf}/records`)).json().records.map((x: { id: string }) => x.id)).toEqual([rid]);
+    expect((await bb('petra', 'GET', `${c}/files`)).json().files.find((x: { file_id: string }) => x.file_id === cf)).toMatchObject({ records: 1, state_id: s2 });
+    for (const who of ['radu', 'sara']) {
+      expect((await bb(who, 'GET', `${c}/files/${cf}/state`)).json().code).toBe('ask');
+      expect((await bb(who, 'GET', `${c}/files/${cf}/states`)).statusCode).toBe(403);
+      expect((await state(who, cf, s2, 2)).json().code).toBe('ask');
+    }
+    expect((await state('petra', cf, s2, 1)).json().code).toBe('version');
+    expect((await state('petra', cf, 'not-a-state', 2)).json().code).toBe('replaces');
+    expect((await state('petra', cf, s2, 2, randomBytes(300 * 1024))).statusCode).toBe(413);
+    // A shared file keeps one too, under the clinic's key: the desk's.
+    expect((await state('sara', 'desk-1', 'none', 1)).statusCode).toBe(200);
+    expect((await bb('olga', 'GET', `${c}/log`)).json().log.map((e: { action: string }) => e.action)).toContain('state_write');
+
     // The desk asks; Dr. Petra sees it and gives two hours; the desk reads, never writes, and nothing once the hours pass.
     const ask = (await bb('sara', 'POST', `${c}/files/${cf}/asks`)).json().ask;
     expect((await bb('sara', 'POST', `${c}/files/${cf}/asks`)).json().ask.id).toBe(ask.id);

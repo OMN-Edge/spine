@@ -73,13 +73,15 @@ CREATE TABLE IF NOT EXISTS backbone_sessions (
 CREATE INDEX IF NOT EXISTS idx_backbone_sessions_user ON backbone_sessions(user_id);
 
 -- A file of the clinic: shared (sealed with the clinic's key, which every member holds) or a patient's care file (sealed with a key of its own, in
--- versions, sealed to whoever opens it). A care file is stale when someone who held its key left it, until a new version is made.
+-- versions, sealed to whoever opens it). A care file is stale when someone who held its key left it, until a new version is made. state_id is the
+-- record that is the file's current state, if the app keeps one.
 CREATE TABLE IF NOT EXISTS backbone_files (
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   file_id TEXT NOT NULL,
   kind TEXT NOT NULL,
   key_version INTEGER NOT NULL DEFAULT 0,
   stale INTEGER NOT NULL DEFAULT 0,
+  state_id TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (clinic_id, file_id)
@@ -122,13 +124,15 @@ CREATE TABLE IF NOT EXISTS backbone_asks (
 CREATE INDEX IF NOT EXISTS idx_backbone_asks_file ON backbone_asks(clinic_id, file_id, member_id);
 
 -- A record of a clinic's file (the clinic's own id for a patient's file, which Spine does not read), sealed by the app; its bytes are in the object
--- store. Records are never changed: a new version is a new record.
+-- store. Records are never changed: a new version is a new record. A state (state 1) is a record the app replaces as a whole: the file's
+-- state_id names the current one, and the ones it replaced stay as its history.
 CREATE TABLE IF NOT EXISTS backbone_records (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   file_id TEXT NOT NULL,
   key_version INTEGER NOT NULL,
   size BIGINT NOT NULL,
+  state INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );

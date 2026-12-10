@@ -1459,6 +1459,7 @@ The owner chooses that a patient's care file opens to the doctors treating them 
 - The desk is never on a care team; it asks, and someone who opens the file gives it 1 to 12 hours of reading, after which Spine refuses it again.
 - Someone taken off a care team, removed from the clinic, or deleted, and the admins when the owner closes care files to them, leave the file stale: no record is taken until a new version of its key names exactly those who open it.
 - The owner keeps the printed recovery key's way back to every care file; every step is in the log.
+- The dentist's app keeps what it knows of the patient now as the file's state: it reads it in one call and saves it whole; when the desk or another doctor saved a newer one in between, Spine refuses the save until the app has read that one, and every state replaced stays in the file's history.
 
 Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys in `web/src/crypto/backbone.test.ts`).
 
