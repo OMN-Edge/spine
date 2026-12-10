@@ -2,11 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
-import { fileOf, inboxAddress, newInbox, openDelivery, openInboxKey, sealReply, type ClinicSaid } from '../../crypto/inbox';
+import { fileOf, openDelivery, openInboxKey, sealReply, type ClinicSaid } from '../../crypto/inbox';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
-import CardQr from '../CardQr';
 import VertebraMark from '../VertebraMark';
 
 /**
@@ -76,8 +75,8 @@ export function useClinicInboxes(active: boolean) {
   return { inboxes, requests, notices, dismiss: () => setNotices([]), refresh };
 }
 
-/** The connected clinics in the list of conversations, and the way to connect one. */
-export function ClinicRows({ inboxes, requests, onOpen, onNew }: { inboxes: ClinicInbox[] | null; requests: LinkRequest[]; onOpen: (id: string) => void; onNew: () => void }) {
+/** The connected clinics in the list of conversations; a clinic is connected from its own app, with "Sign in with Spine". */
+export function ClinicRows({ inboxes, requests, onOpen }: { inboxes: ClinicInbox[] | null; requests: LinkRequest[]; onOpen: (id: string) => void }) {
   const { t } = useI18n();
   const format = useFormat();
   const open = (inboxes ?? []).filter(i => i.state === 'open');
@@ -99,48 +98,6 @@ export function ClinicRows({ inboxes, requests, onOpen, onNew }: { inboxes: Clin
             );
           })}
         </ul>
-      )}
-      <button type="button" onClick={onNew} className="mx-3 mt-1 text-sm text-brand-700 underline">{t('Connect a clinic’s software')}</button>
-    </div>
-  );
-}
-
-/** Making an inbox: a name the person recognises, then the code to show at the desk. */
-export function NewClinic({ onDone }: { onDone: () => void }) {
-  const { t } = useI18n();
-  const [label, setLabel] = useState('');
-  const [address, setAddress] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const make = async () => {
-    const unlocked = vaultState.session()?.unlocked;
-    if (!unlocked) return;
-    setBusy(true); setError('');
-    try {
-      const inbox = await newInbox(unlocked, window.location.origin);
-      const profile = (await device.profiles()).current;
-      await api.inboxes.create({ id: inbox.id, label: label.trim(), profile_id: profile, public_key: inbox.publicKey, sealed_private_key: inbox.sealedPrivateKey, token_hash: inbox.tokenHash });
-      setAddress(await inboxAddress(inbox.code));
-    } catch { setError(t('It was not saved. Check your connection and try again.')); } finally { setBusy(false); }
-  };
-  return (
-    <div className="flex-1 overflow-y-auto px-4 py-4">
-      <h3 className="font-display text-xl text-gray-900">{t('Connect a clinic’s software')}</h3>
-      {address ? (
-        <>
-          <p className="mt-2 text-sm text-gray-700">{t('Show this code to the clinic’s software at the desk. It can then send each visit’s documents to these records, and ask for a link for the visit, which you answer here.')}</p>
-          <CardQr text={address} label={t('The code for the clinic’s software')} className="mx-auto mt-4 h-56 w-56" />
-          <p className="mt-3 text-xs text-gray-500">{t('The code lets the clinic send, never read. Anyone who sees it could send too: show it only at the desk. You can disconnect the clinic here at any time.')}</p>
-          <button type="button" onClick={onDone} className={`mt-4 ${action({ full: true })}`}>{t('Done')}</button>
-        </>
-      ) : (
-        <form className="mt-3" onSubmit={e => { e.preventDefault(); void make(); }}>
-          <label htmlFor="clinic-label" className="block text-sm text-gray-700">{t('Which clinic is it?')}</label>
-          <input id="clinic-label" value={label} maxLength={80} onChange={e => setLabel(e.target.value)} placeholder={t('Clinica Albastră')} className="mt-1 w-full rounded border border-gray-300 px-3 py-2 text-base" />
-          <p className="mt-1 text-xs text-gray-500">{t('Only you see this name. What the clinic sends goes into the records open now.')}</p>
-          {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
-          <button type="submit" disabled={busy || !label.trim()} className={`mt-4 ${action({ full: true })}`}>{t('Show the code')}</button>
-        </form>
       )}
     </div>
   );

@@ -43,7 +43,9 @@ import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
 import Practice from './pages/Practice';
 import DoctorProfile, { ConnectWithDoctor } from './pages/DoctorProfile';
-import InboxCode from './pages/InboxCode';
+import ConnectApp from './pages/ConnectApp';
+import AppLink from './pages/AppLink';
+import ClinicApps from './pages/ClinicApps';
 import { usePractice } from './practice';
 import HowItWorks from './pages/HowItWorks';
 import Protection from './pages/Protection';
@@ -479,7 +481,9 @@ export default function App() {
         <Route path="/pricing" element={<Pricing />} />
         <Route path="/for-doctors" element={<ForDoctors />} />
         <Route path="/dr/:slug" element={<DoctorProfile />} />
-        <Route path="/inbox" element={<InboxCode />} />
+        <Route path="/connect-app" element={<PrivateRoute inDemo={false}><ConnectApp /></PrivateRoute>} />
+        <Route path="/app-link" element={<PrivateRoute inDemo={false}><AppLink /></PrivateRoute>} />
+        <Route path="/clinic-apps" element={<PrivateRoute inDemo={false}><ClinicApps /></PrivateRoute>} />
         <Route path="/dr/:slug/connect" element={<PrivateRoute inDemo={false}><ConnectWithDoctor /></PrivateRoute>} />
         <Route path="/practice/*" element={<PrivateRoute inDemo={false}><Practice /></PrivateRoute>} />
         <Route path="/how-it-works" element={<HowItWorks />} />

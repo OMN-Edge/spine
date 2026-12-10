@@ -1,0 +1,35 @@
+/** Clinic apps and "Sign in with Spine" (the server's `routes/apps.ts`, docs/integrations.md, SECURITY.md M-61). */
+import { path, req, post, put } from './http';
+
+export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice'] as const;
+export type AppScope = typeof APP_SCOPES[number];
+
+/** An app as the consent page shows it: open, and only for a return address it registered. */
+export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string }
+export interface AppGrant {
+  id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;
+  state: 'open' | 'ended'; created_at: string; updated_at: string; ended_at: string | null;
+}
+export interface ClinicApp {
+  id: string; name: string; contact: string; redirect_uris: string[]; sign_key: string; box_key: string; confidential: boolean;
+  state: 'review' | 'open' | 'declined'; review_note: string | null; created_at: string; updated_at: string;
+}
+export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
+export interface ConsentInbox { id: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string; clinic_pin: string }
+
+export const appsApi = {
+  apps: {
+    /** An open app, by its id, for a return address it registered; 404 otherwise. */
+    forConsent: (id: string, redirectUri: string) => req<{ app: AppForConsent }>(`${path`/api/oauth/apps/${id}`}?${new URLSearchParams({ redirect_uri: redirectUri })}`),
+    consent: (body: { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string }) =>
+      post<{ redirect: string }>('/api/oauth/consent', body),
+    grants: () => req<{ grants: AppGrant[] }>('/api/app-grants'),
+    endGrant: (id: string) => post<{ ok: boolean }>(path`/api/app-grants/${id}/end`, {}),
+    mine: () => req<{ apps: ClinicApp[] }>('/api/clinic-apps'),
+    register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),
+    change: (id: string, fields: ClinicAppFields) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
+    newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),
+    waiting: () => req<{ apps: Array<ClinicApp & { owner_email: string | null }> }>('/api/admin/clinic-apps'),
+    decide: (id: string, decision: 'open' | 'declined', note: string) => post<{ ok: boolean }>(path`/api/admin/clinic-apps/${id}/decision`, { decision, note }),
+  },
+};

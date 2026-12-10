@@ -4,13 +4,14 @@ import { openPin, sealPin } from './delegation.js';
 import type { UnlockedKeys } from './keys.js';
 
 /**
- * A clinic's software connected to a patient's Spine (docs/integrations.md, SECURITY.md **M-60**), on the patient's device. The device makes an
- * inbox: an X25519 key pair (the private half sealed under the account key, so every device of the account opens it) and a random token. The
- * code it shows holds the server's address, the inbox's id, its public key and the token; the clinic's software scans it and keeps them.
+ * A clinic's app a patient allowed to send them visits (docs/integrations.md, SECURITY.md **M-60**, **M-61**), on the patient's device. When they
+ * allow it, the device makes an inbox: an X25519 key pair (the private half sealed under the account key, so every device of the account opens it)
+ * and a random token. The server's address, the inbox's id, its public key and the token go to the app sealed with what else they ticked (`apps.ts`).
  *
  * A delivery is a sealed box to the inbox's key (`crypto_box_seal`) holding an envelope signed with the clinic's Ed25519 key
  * (`crypto_sign_detached` over the envelope's JSON as sent). Anyone could make a sealed box, so the signature is what says who sent it: the
- * device pins the clinic's signing key on the first delivery, under the account key, and opens nothing signed with another one after. A reply
+ * device pins the app's registered signing key when the person allows it (or, for an inbox with no pin, the first delivery's), under the account key,
+ * and opens nothing signed with another one after. A reply
  * (a link for the visit, or no) is a box from the inbox's private key to the clinic's box key (`crypto_box_easy`), so the clinic knows it came from
  * the inbox it scanned. The wire format is the guide's; `inbox.test.ts` plays the clinic from it.
  */
@@ -18,7 +19,7 @@ import type { UnlockedKeys } from './keys.js';
 const keyContext = (inboxId: string) => `spine/v1/inbox/${inboxId}/key`;
 const pinContext = (inboxId: string) => `inbox:${inboxId}`;
 
-/** What a clinic's software is told by the code it scans, as JSON after the `#` of `/inbox`. */
+/** What a clinic's app is told of the inbox made for it, inside what the person's device sealed to it. */
 export interface InboxCode { v: 1; server: string; inbox: string; key: string; token: string }
 
 export interface NewInbox { id: string; publicKey: string; sealedPrivateKey: string; token: string; tokenHash: string; code: InboxCode }
@@ -46,12 +47,6 @@ export async function newInbox(unlocked: UnlockedKeys, server: string): Promise<
     sealedPrivateKey: toB64(s, await seal(unlocked.accountKey, pair.privateKey, keyContext(id))),
     code: { v: 1, server, inbox: id, key: publicKey, token },
   };
-}
-
-/** The address the code shows: a page that says what it is for to a person who scans it by mistake, with the inbox after the `#`. */
-export async function inboxAddress(code: InboxCode): Promise<string> {
-  const s = await sodium();
-  return `${code.server}/inbox#${toB64(s, s.from_string(JSON.stringify(code)))}`;
 }
 
 /** The inbox's private key, opened under the account key; null if it does not open (another account's, or damaged). */
@@ -97,8 +92,17 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   return { ok: true, envelope, pinNow: await sealPin(unlocked.accountKey, pinContext(inbox.id), signKey) };
 }
 
-/** What the patient's device answers a clinic's request for a link: the link's whole address and when it ends, or no. */
-export type InboxReply = { v: 1; kind: 'link'; address: string; until: string } | { v: 1; kind: 'declined' };
+/**
+ * What the patient's device answers a clinic: the link's whole address and when it ends (and, for a link made when an appointment was booked, when it
+ * opens and the appointment's time), or no.
+ */
+export type InboxReply = { v: 1; kind: 'link'; address: string; until: string; opens?: string; appointment?: string } | { v: 1; kind: 'declined' };
+
+/** The app's signing key pinned for an inbox at once, when the app is registered with Spine and the person allows it: the first delivery has nothing to choose. */
+export async function pinAppKey(unlocked: UnlockedKeys, inboxId: string, signKey: string): Promise<string> {
+  const s = await sodium();
+  return sealPin(unlocked.accountKey, pinContext(inboxId), fromB64(s, signKey));
+}
 
 export async function sealReply(privateKey: Uint8Array, clinicBoxKey: string, reply: InboxReply): Promise<string> {
   const s = await sodium();

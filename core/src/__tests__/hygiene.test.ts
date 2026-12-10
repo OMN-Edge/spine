@@ -46,6 +46,9 @@ describe('screen text', () => {
   // trust anchors, which really are the server's. The records are on the device, so a new string that says the server does something with
   // them is the fault this list exists to stop. Add a string here only after checking it against where the code runs.
   const REVIEWED = new Set<string>([
+    // A clinic's app's own server, not Spine's: where the app keeps the secret Spine gave it (ClinicApps.tsx, docs/integrations.md).
+    'Keep it on the app’s server as you keep its other secrets. Spine keeps only its hash.',
+    'It runs on a server and can keep a secret',
     // Stage 10: the account's page names what the accounts database holds, which is the server's; a request to support is sealed on the device and the server carries bytes.
     "What the server holds about this account. Its documents are on its own devices: nobody here can see them.",
     "Sealed for Spine’s support. The server cannot read it.",

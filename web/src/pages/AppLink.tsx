@@ -1,0 +1,92 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { api, type AppForConsent, type AppGrant, type ClinicInbox } from '../api';
+import { device } from '../core/client';
+import { vaultState } from '../crypto/vault-state';
+import { openInboxKey, sealReply } from '../crypto/inbox';
+import { useI18n } from '../i18n';
+import { useFormat } from '../format';
+import { action } from '../components/buttons';
+import { Loading } from '../components/ui';
+import { backTo, linkRequestOf, windowOf } from '../app-requests';
+
+/**
+ * A link for an appointment, made when the person books it in a clinic's app (docs/integrations.md, SECURITY.md **M-61**). The app sends the person
+ * here with the appointment's time; they give the link or not. The link is of everything in the records the app sends visits to, opens 2 hours before
+ * the appointment and ends 2 hours after it (the server gives nothing of it outside that), and refreshes like any link while the person's Spine is
+ * open. Its address goes back to the app sealed from the inbox made for it to the app's box key, after the `#` of the address the app registered,
+ * so it is in no server's log; a no goes back the same way.
+ */
+export default function AppLink() {
+  const { t } = useI18n();
+  const format = useFormat();
+  const location = useLocation();
+  const request = useMemo(() => linkRequestOf(location.search), [location.search]);
+  const [app, setApp] = useState<AppForConsent | null | undefined>(undefined);
+  const [grant, setGrant] = useState<AppGrant | null>(null);
+  const [inbox, setInbox] = useState<ClinicInbox | null>(null);
+  const [open, setOpen] = useState<{ id: string; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!request) return;
+    void (async () => {
+      try {
+        const [{ app: a }, { grants }, { inboxes }, people] = await Promise.all([api.apps.forConsent(request.client_id, request.redirect_uri), api.apps.grants(), api.inboxes.list(), device.profiles()]);
+        const g = grants.find(x => x.app?.id === a.id && x.state === 'open' && x.scopes.includes('links')) ?? null;
+        setGrant(g);
+        setInbox(inboxes.find(i => i.id === g?.inbox_id && i.state === 'open') ?? null);
+        const current = people.profiles.find(p => p.id === people.current);
+        setOpen(current ? { id: current.id, name: current.name } : null);
+        setApp(a);
+      } catch { setApp(null); }
+    })();
+  }, [request]);
+
+  if (!request) return <Page><h1 className="font-display text-3xl text-gray-900">{t('This request is not complete')}</h1><p className="mt-3 text-gray-700">{t('Go back to the app and try again. If it happens again, tell the clinic.')}</p></Page>;
+  if (app === undefined) return <Page><Loading /></Page>;
+  if (app === null) return <Page><h1 className="font-display text-3xl text-gray-900">{t('This app is not open on Spine')}</h1><p className="mt-3 text-gray-700">{t('It is not registered with Spine, or it sent you from an address it did not register. Nothing was shared.')}</p></Page>;
+  if (!grant || !inbox) return <Page><h1 className="font-display text-3xl text-gray-900">{t('{app} cannot ask for links', { app: app.name })}</h1><p className="mt-3 text-gray-700">{t('You did not allow it to ask for links, or you ended what you allowed. Sign in to it with Spine again to allow it.')}</p><button type="button" onClick={() => window.location.assign(backTo(request, { refused: true }))} className={`mt-5 ${action({ kind: 'outlined' })}`}>{t('Back to {app}', { app: app.name })}</button></Page>;
+
+  const w = windowOf(request);
+  const wrongRecords = open?.id !== inbox.profile_id;
+  const give = async () => {
+    const unlocked = vaultState.session()?.unlocked;
+    if (!unlocked) return;
+    setBusy(true);
+    setError('');
+    try {
+      const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
+      if (!key) throw new Error('the inbox does not open');
+      const made = await api.share.create({ label: app.name, scope: 'all', expires_hours: w.hours, include_scans: true, require_approval: false, ...(w.opens ? { opens_at: w.opens.toISOString() } : {}) });
+      const sealed = await sealReply(key, app.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at, ...(w.opens ? { opens: w.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
+      window.location.assign(backTo(request, { sealed }));
+    } catch {
+      setError(t('The link was not made. Check your connection and try again.'));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Page>
+      <h1 className="font-display text-3xl leading-tight text-gray-900">{t('A link for your appointment at {app}', { app: app.name })}</h1>
+      <p className="mt-3 text-gray-700">{t('Your appointment is on {when}.', { when: format.dateTime(request.starts.toISOString()) })}</p>
+      {request.note && <p className="mt-2 rounded-lg border border-gray-200 bg-white px-4 py-3 text-gray-900">{request.note}</p>}
+      <p className="mt-3 text-gray-700">{w.opens
+        ? t('The link holds everything in these records. It opens on {opens} and ends on {until}. Until it opens, nobody can read it.', { opens: format.dateTime(w.opens.toISOString()), until: format.dateTime(w.until.toISOString()) })
+        : t('The link holds everything in these records. It opens now and ends on {until}.', { until: format.dateTime(w.until.toISOString()) })}</p>
+      <p className="mt-2 text-sm text-gray-600">{t('You see each time it is opened, and you can end it sooner from Share.')}</p>
+      {wrongRecords && <p role="alert" className="mt-3 text-sm text-red-700">{t('This app sends visits to other records than the ones open now. Open those records first, then come back from the app.')}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+      <div className="mt-5 flex flex-wrap gap-3">
+        <button type="button" disabled={busy || wrongRecords} onClick={() => void give()} className={action({ size: 'lg' })}>{t('Give the link')}</button>
+        <button type="button" disabled={busy} onClick={() => window.location.assign(backTo(request, { refused: true }))} className={action({ kind: 'outlined', size: 'lg' })}>{t('No')}</button>
+      </div>
+    </Page>
+  );
+}
+
+function Page({ children }: { children: React.ReactNode }) {
+  return <div className="mx-auto max-w-lg px-4 py-8">{children}</div>;
+}

@@ -60,8 +60,8 @@ export interface KeptFraud {
   profile: Partial<PublicPractice> | null;
 }
 
-/** A clinic's software the patient connected (the server's `routes/inboxes.ts`, docs/integrations.md). */
-export interface ClinicInbox { id: string; label: string; profile_id: string; public_key: string; sealed_private_key: string; clinic_pin: string | null; state: 'open' | 'ended'; created_at: string; ended_at: string | null; last_at: string | null; waiting: number }
+/** A clinic's app the patient allowed to send visits (the server's `routes/inboxes.ts`, docs/integrations.md). */
+export interface ClinicInbox { id: string; label: string; profile_id: string; public_key: string; sealed_private_key: string; clinic_pin: string | null; app_id: string | null; state: 'open' | 'ended'; created_at: string; ended_at: string | null; last_at: string | null; waiting: number }
 
 export const practiceApi = {
   practice: {
@@ -95,7 +95,6 @@ export const practiceApi = {
   },
   inboxes: {
     list: () => req<{ inboxes: ClinicInbox[] }>('/api/inboxes'),
-    create: (inbox: { id: string; label: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string }) => post<{ ok: boolean }>('/api/inboxes', inbox),
     end: (id: string) => post<{ ok: boolean }>(path`/api/inboxes/${id}/end`, {}),
     pin: (id: string, pin: string) => put<{ ok: boolean }>(path`/api/inboxes/${id}/pin`, { pin }),
     deliveries: (id: string) => req<{ deliveries: Array<{ id: string; body: string; created_at: string }> }>(path`/api/inboxes/${id}/deliveries`),

@@ -16,6 +16,7 @@ import Passkeys from '../components/Passkeys';
 import AddDevice from '../components/AddDevice';
 import RecoveryKitSettings from '../components/RecoveryKitSettings';
 import EmailRecovery from '../components/EmailRecovery';
+import AppsCard from '../components/AppsCard';
 import AccountLanguage from '../components/AccountLanguage';
 import MailNotes from '../components/MailNotes';
 import { checkPasswordPolicy, PasswordPolicyError } from '../crypto/password-policy';
@@ -94,6 +95,7 @@ export default function Account() {
         <Passkeys />
         <RecoveryKitSettings />
         <EmailRecovery />
+        <AppsCard />
 
         <h2 id="devices" className={heading}>{t('Devices')}</h2>
         <AddDevice />

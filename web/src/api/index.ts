@@ -9,9 +9,12 @@ import { chatApi } from './chat';
 import { shareApi } from './share';
 import { recordsApi } from './records';
 import { practiceApi } from './practices';
+import { appsApi } from './apps';
 
 export * from './types';
 export type * from './practices';
+export type * from './apps';
+export { APP_SCOPES } from './apps';
 export { ApiError, path } from './http';
 export { demoLanguageOf } from './records';
 
@@ -23,4 +26,5 @@ export const api = {
   ...shareApi,
   ...recordsApi,
   ...practiceApi,
+  ...appsApi,
 };
