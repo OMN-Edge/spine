@@ -10,6 +10,17 @@
 - **A release** is a pull request from `develop` into `main`, then the tag (below).
 - **An urgent fix** to what is released is a branch from `main` (`fix/<name>`), merged into `main` by pull request and then into `develop`, so the next release keeps it.
 
+## Following a branch
+
+A test machine can keep itself on `develop` (or any branch): `sudo ./install.sh -u` on it installs `spine-update.timer`, which every five minutes runs `scripts/follow-branch.sh`. When the branch has a new commit and every CI workflow on that commit passed (read from GitHub's public API: the repository must be public, and nothing on the machine holds a GitHub credential), it builds the commit in a folder beside the checkout (`<checkout>.next`), so a build that fails changes nothing. Then it runs the backup, keeps what runs in `<checkout>.previous`, stops `spine-web` and `spine-relay`, moves the checkout to the commit (detached), puts the new build in place and starts them. If the server does not answer `/healthz` within two minutes, the previous build comes back. A commit whose CI has not passed waits (a workflow run again and passing is enough); one whose build failed three times, or whose server did not start, is not tried again, and the next commit is. Merging into `develop` is then the deploy to that machine.
+
+- Its first run starts at once and deploys the branch as it is, whatever the checkout was on. What it did: `journalctl -u spine-update`. Which branch: `SPINE_UPDATE_BRANCH` in `.env` when `-u` ran (default `develop`).
+- Root runs a copy of the script in `/usr/local/lib/spine`, never the checkout's, and does nothing but stop and start the services: git, npm and every file it writes run as the checkout's owner. After the script itself changes, run `sudo ./install.sh -u` again (the journal says when the two differ).
+- A checkout with local changes to tracked files is left alone, with a line in the journal, until they are committed or undone.
+- To stop it: `sudo systemctl disable --now spine-update.timer`.
+- It never touches `.env`, `relay.env`, the data or the backups. A change that needs an empty database (a schema change that is not a new column with a default) fails to start, goes back, and waits for a person; the backup made just before it is there if the new version changed the data before it stopped.
+- It is not part of `-a`: a production host runs releases ([Cut a release](#cut-a-release)).
+
 ## Before a release: the security review
 
 No release is cut until what changed since the last one has been through the security review. Automated checks run on every change (CI: the tests, the dependency audit, gitleaks, semgrep, the three real-browser checks, the reproducible build); this is the part a person does, with the method of [threats.md](threats.md):

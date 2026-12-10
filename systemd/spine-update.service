@@ -1,0 +1,16 @@
+[Unit]
+Description=Spine — follow a branch: build and run its newest commit that passed CI (scripts/follow-branch.sh)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=SPINE_DIR
+
+[Service]
+Type=oneshot
+# Root, to stop and start spine-web and spine-relay; git, npm and every file it writes run as the checkout's owner. Root runs its own copy of the
+# script (install.sh -u), never the checkout's, which the owner can change.
+ExecStart=/usr/local/lib/spine/follow-branch.sh
+Environment=SPINE_DIR=SPINE_DIR
+Environment=SPINE_UPDATE_BRANCH=SPINE_BRANCH
+StateDirectory=spine-update
+# A build on a Raspberry Pi takes minutes, not hours.
+TimeoutStartSec=1h

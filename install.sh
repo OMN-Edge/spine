@@ -17,6 +17,7 @@ function usage() {
   printf "    -s      install and start systemd services\n"
   printf "    -r      install and start the relay for model calls on this machine (needs relay.env)\n"
   printf "    -n      set up nginx (certificates + site config, the relay's too when SPINE_RELAY_DOMAIN is set)\n"
+  printf "    -u      follow a branch: build and run its newest commit that passed CI, checked every five minutes (SPINE_UPDATE_BRANCH, default develop)\n"
   printf "\nFirst install, in one line (asks for what it is not given):\n"
   printf "  sudo SPINE_DOMAIN=spine.example.com ANTHROPIC_API_KEY=sk-ant-... $(basename $0) -a\n"
   printf "\nRebuild after code changes:\n"
@@ -442,6 +443,25 @@ function setup_nginx() {
   echo "nginx configured for ${DOMAIN}${RELAY_DOMAIN:+ and ${RELAY_DOMAIN}}."
 }
 
+# A test machine that keeps itself on a branch (docs/releasing.md, "Following a branch"): not part of -a, since a production host runs releases.
+function install_update() {
+  local branch="${SPINE_UPDATE_BRANCH:-$(env_value SPINE_UPDATE_BRANCH)}"
+  branch="${branch:-develop}"
+  if [[ ! "${branch}" =~ ^[A-Za-z0-9._/-]+$ ]]; then echo "ERROR: SPINE_UPDATE_BRANCH is not a branch name"; exit 1; fi
+  command -v rsync >/dev/null || apt-get install -y rsync
+  # Root runs its own copy: whoever can write the checkout cannot change what runs as root. Run -u again after the script changes.
+  install -D -m 0755 -o root -g root "${SPINE_DIR}/scripts/follow-branch.sh" /usr/local/lib/spine/follow-branch.sh
+  for unit in spine-update.service spine-update.timer; do
+    sed -e "s|SPINE_DIR|${SPINE_DIR}|g" -e "s|SPINE_BRANCH|${branch}|g" "${SPINE_DIR}/systemd/${unit}" > "/etc/systemd/system/${unit}"
+    echo "  installed /etc/systemd/system/${unit}"
+  done
+  systemctl daemon-reload
+  systemctl enable --now spine-update.timer
+  # The first run now, in the background: it builds and deploys the branch as it is (twelve minutes or so on a Raspberry Pi).
+  systemctl start --no-block spine-update.service
+  echo "This host now follows ${branch}: journalctl -u spine-update says what it did. To stop: sudo systemctl disable --now spine-update.timer"
+}
+
 function install_all() {
   require_root a
   install_deps
@@ -459,7 +479,7 @@ if [ $# -eq 0 ]; then
   exit 0
 fi
 
-while getopts "hadebsrn" arg; do
+while getopts "hadebsrnu" arg; do
   case ${arg} in
     h) usage; exit 0 ;;
     a) install_all ;;
@@ -469,6 +489,7 @@ while getopts "hadebsrn" arg; do
     s) require_root s; install_services ;;
     r) require_root r; install_relay ;;
     n) require_root n; setup_nginx ;;
+    u) require_root u; install_update ;;
     ?) echo "Invalid option: -${OPTARG}"; usage; exit 1 ;;
   esac
 done
