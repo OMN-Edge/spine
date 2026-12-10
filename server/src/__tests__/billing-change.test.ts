@@ -3,6 +3,7 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs, loginSession } from './helpers/app.js';
 import { OWNER_ID, createTestUser } from './helpers/seed.js';
 import { resetPrices as resetCatalog } from 'billing-service/domain/prices.js';
+import { resetRenewals } from 'billing-service/domain/renewal.js';
 import { setSale, PREMIUM_SALE, FAMILY_SALE, ESSENTIAL_SALE } from './helpers/catalog.js';
 import { putSubscription, askWithdrawal, decideWithdrawal } from './helpers/plans.js';
 
@@ -55,7 +56,8 @@ describe('changing the plan now', () => {
     resetCatalog();
     await setSale({ ...PREMIUM_SALE, ...FAMILY_SALE, ...ESSENTIAL_SALE });
   });
-  afterEach(() => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); });
+  // What the next payment will be is kept ten minutes by subscription and stamp: forgotten after each test, so one test's answer is never another's.
+  afterEach(() => { process.env = { ...saved }; vi.unstubAllGlobals(); resetCatalog(); resetRenewals(); });
 
   const holds = (plan: 'premium' | 'family' | 'essential', interval: 'month' | 'year', extra: Record<string, unknown> = {}) => putSubscription(getAccountsStore(), {
     user_id: OWNER_ID, provider: 'stripe', customer_id: 'cus_1', subscription_id: 'sub_1', interval, plan, status: 'active', founding: false,
@@ -140,7 +142,9 @@ describe('changing the plan now', () => {
     expect(calls).toEqual([]);
     const late = stripe('pri_year', { status: 'past_due' });
     expect((await change({ plan: 'family', interval: 'year', at: now() })).statusCode).toBe(409);
-    expect(late.filter(c => c.method === 'POST')).toEqual([]);
+    // No change reaches Stripe. Refreshing the account may ask what the next payment will be (a preview, a POST that makes nothing), depending on
+    // whether that answer is still cached: that is not a change.
+    expect(late.filter(c => c.method === 'POST' && c.path.startsWith('/v1/subscriptions'))).toEqual([]);
   });
 
   it('is the account that pays: a member of a family plan is told to ask it', async () => {
