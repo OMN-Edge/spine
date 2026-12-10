@@ -45,10 +45,11 @@ if [ "${ROOT}" -eq 1 ] && ! cmp -s "${BASH_SOURCE[0]}" "${SPINE_DIR}/scripts/fol
   say "scripts/follow-branch.sh in the checkout differs from the one installed: sudo ./install.sh -u puts it in place"
 fi
 
-# 1. What the branch points at now, against what was last deployed (not HEAD: a deploy cut short leaves HEAD moved and the build not).
+# 1. What the branch points at now, against what this script last deployed (not HEAD: a deploy cut short leaves HEAD moved and the build not;
+# and on its first run nothing is known of the build that runs, so it deploys the branch as it is).
 git_live fetch -q "${repo}" "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" || { say "GitHub could not be reached"; exit 0; }
 want="$(git_live rev-parse "refs/remotes/origin/${BRANCH}")"
-deployed="$(cat "${STATE}/deployed" 2>/dev/null || git_live rev-parse HEAD)"
+deployed="$(cat "${STATE}/deployed" 2>/dev/null || true)"
 [ "${want}" != "${deployed}" ] || exit 0
 if grep -qx "${want}" "${STATE}/refused" 2>/dev/null; then exit 0; fi
 
@@ -98,7 +99,7 @@ services() { systemctl "$1" spine-web; if systemctl is-enabled --quiet spine-rel
 answers() { for _ in $(seq 1 24); do sleep 5; curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1 && return 0; done; return 1; }
 
 # 4. Back up the data, keep what runs now, stop, move the checkout, put the new build in place, start.
-say "${want:0:8}: deploying over ${deployed:0:8}"
+over="${deployed:0:8}"; say "${want:0:8}: deploying over ${over:-what ran before}"
 if systemctl cat spine-backup.service >/dev/null 2>&1 && ! systemctl start spine-backup.service; then say "${want:0:8}: the backup before it failed; not deployed"; exit 1; fi
 [ -d "${PREVIOUS}" ] || install -d -o "${OWNER}" "${PREVIOUS}"
 copy_outputs "${SPINE_DIR}" "${PREVIOUS}"

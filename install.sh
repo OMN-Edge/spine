@@ -457,6 +457,8 @@ function install_update() {
   done
   systemctl daemon-reload
   systemctl enable --now spine-update.timer
+  # The first run now, in the background: it builds and deploys the branch as it is (twelve minutes or so on a Raspberry Pi).
+  systemctl start --no-block spine-update.service
   echo "This host now follows ${branch}: journalctl -u spine-update says what it did. To stop: sudo systemctl disable --now spine-update.timer"
 }
 
