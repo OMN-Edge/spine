@@ -127,6 +127,30 @@ describe('Sign in with Spine', () => {
     expect((await exchange(code)).json().error).toBe('invalid_grant');
   });
 
+  it('counts what the app used, month by month, for its builder and the support job, and never names a person', async () => {
+    // Signed in twice this month by the same person: two sign-ins, one person. And a visit sent to the inbox made for it.
+    const token = b64(32);
+    const box = { ...inbox(950), token_hash: createHash('sha256').update(token).digest('hex') };
+    for (const over of [{}, { inbox: box }]) {
+      const res = await consent(over);
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await exchange(new URL(res.json().redirect).searchParams.get('code')!)).statusCode).toBe(200);
+    }
+    const body = b64(300);
+    expect((await call('POST', `/api/inbox/${box.id}/deliveries`, null, { body }, { authorization: `Bearer ${token}` })).statusCode).toBe(200);
+    const used = (await call('GET', `/api/clinic-apps/${appId}/usage`, dev)).json();
+    const month = new Date().toISOString().slice(0, 7);
+    expect(used.months[0].month).toBe(month);
+    // Three sign-ins in all this month (one in the test before), by one person.
+    expect(used.months[0].amounts).toMatchObject({ sign_ins: 3, people: 1, deliveries: 1, delivery_bytes: body.length });
+    expect(used.now).toEqual({ connected: 1, clinics: 0, stored_bytes: 0 });
+    expect(JSON.stringify(used)).not.toContain('sofia');
+    // Another account's app is not theirs to see; the support job sees it, marketing does not.
+    expect((await call('GET', `/api/clinic-apps/${appId}/usage`, sofia)).statusCode).toBe(404);
+    expect((await call('GET', `/api/admin/clinic-apps/${appId}/usage`, desk)).json().months[0].amounts.sign_ins).toBe(3);
+    expect((await call('GET', `/api/admin/clinic-apps/${appId}/usage`, mkt)).statusCode).toBe(403);
+  });
+
   it('lets the support job close an open app: what people allowed it ends, its inboxes take nothing, and its tokens stop working', async () => {
     const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
     const code = new URL((await consent({ inbox: inbox(900) })).json().redirect).searchParams.get('code')!;

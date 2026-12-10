@@ -82,6 +82,13 @@ describe('the clinic backbone', () => {
     expect((await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}/records/${recordId}`)).statusCode).toBe(404);
     // The clinic's bytes are bounded.
     expect((await bb('ana', 'POST', `/api/backbone/clinics/${clinicId}/files/f-7c2a/records`, randomBytes(7000), { 'content-type': 'application/octet-stream', 'x-key-version': '1' })).json().code).toBe('full');
+     // What the app used is counted for its builder (billing later): one record written and one read, the bytes kept, and the clinic; the other app,
+    // which has the same person signed in and nothing written, counts nothing of it.
+    const used = (await app.inject({ method: 'GET', url: `/api/clinic-apps/${apps['Clinica Exemplu']}/usage`, headers: { cookie: cookies.dev } })).json();
+    expect(used.months[0].amounts).toMatchObject({ records_written: 1, bytes_written: 4000, records_read: 1, bytes_read: 4000, people: 2 });
+    expect(used.now).toMatchObject({ clinics: 1, stored_bytes: 4000 });
+    const other = (await app.inject({ method: 'GET', url: `/api/clinic-apps/${apps['Another app']}/usage`, headers: { cookie: cookies.dev } })).json();
+    expect(other.months[0].amounts).toEqual({ sign_ins: 1, people: 1 });
   });
 
   it('lets a member join by an invitation, read once the key is sealed to them, and reach nothing once removed', async () => {

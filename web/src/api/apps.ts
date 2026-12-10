@@ -15,6 +15,11 @@ export interface ClinicApp {
   state: 'review' | 'open' | 'declined'; review_note: string | null; created_at: string; updated_at: string;
 }
 export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
+/** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
+export type AppMetric = typeof APP_METRICS[number];
+export interface AppUsage { months: Array<{ month: string; amounts: Partial<Record<AppMetric, number>> }>; now: { connected: number; clinics: number; stored_bytes: number } }
+export type GuideName = 'integrations' | 'clinic-backbone';
 export interface ConsentInbox { id: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string; clinic_pin: string }
 
 export const appsApi = {
@@ -30,6 +35,10 @@ export const appsApi = {
     change: (id: string, fields: ClinicAppFields) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
     newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),
     waiting: () => req<{ apps: Array<ClinicApp & { owner_email: string | null }> }>('/api/admin/clinic-apps'),
+    usage: (id: string) => req<AppUsage>(path`/api/clinic-apps/${id}/usage`),
+    usageForDesk: (id: string) => req<AppUsage>(path`/api/admin/clinic-apps/${id}/usage`),
+    /** A guide for whoever builds an app, as Markdown (public). */
+    guide: (name: GuideName) => req<{ name: GuideName; title: string; markdown: string }>(path`/api/developer-guides/${name}`),
     decide: (id: string, decision: 'open' | 'declined', note: string) => post<{ ok: boolean }>(path`/api/admin/clinic-apps/${id}/decision`, { decision, note }),
   },
 };

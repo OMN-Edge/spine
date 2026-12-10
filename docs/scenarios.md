@@ -1431,6 +1431,15 @@ The owner of a clinic signs in to its app with Spine (with the clinic scope), se
 
 Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys from the guide in `web/src/crypto/backbone.test.ts`).
 
+### 20.8 Whoever builds a clinic's app reads the documentation, and sees what the app used
+A developer opens `/developers`, reads the guides there, points their coding assistant at Spine's documentation MCP server, and later sees what their app used each month on `/clinic-apps`; Spine's support job sees the same beside the app.
+
+- Every route an app calls is in the description (`/api/openapi.json`), and none it does not serve; each names a section of a guide that exists.
+- The MCP server lists the routes, gives one with its guide section, reads and searches the guides, from any origin and with no key; it calls no route.
+- Sign-ins, people (once a month each), deliveries and backbone records with their bytes are counted for the app, and its clinics and stored bytes shown; nobody is named, and only the app's owner and the support job read them.
+
+Status: auto (`server/src/__tests__/developers.test.ts`, the counts in `server/src/__tests__/apps.test.ts` and `backbone.test.ts`, `core/src/__tests__/practice-store.test.ts` on SQLite and Postgres, the page in `web/src/pages/public-pages.test.tsx`, the guides' Markdown in `web/src/components/LegalText.test.tsx`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.

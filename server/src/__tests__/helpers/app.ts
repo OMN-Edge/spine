@@ -145,6 +145,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { inboxRoutes } = await import('../../routes/inboxes.js');
   const { appRoutes } = await import('../../routes/apps.js');
   const { backboneRoutes } = await import('../../routes/backbone.js');
+  const { developerRoutes } = await import('../../routes/developers.js');
   const { relayRoutes } = await import('../../routes/relay.js');
   const { billingRoutes } = await import('../../routes/billing.js');
   const { familyRoutes } = await import('../../routes/family.js');
@@ -197,6 +198,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(inboxRoutes);
   await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
   await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes });
+  await app.register(developerRoutes);
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);
   await app.register(billingRoutes);

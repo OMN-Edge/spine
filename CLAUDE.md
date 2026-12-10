@@ -91,7 +91,7 @@ spine/
 │       ├── trust-anchors.ts, vault-keys.ts, backup.ts  # the signature trust anchors, the vault's keys, the VACUUM INTO snapshot + vault mirror run by spine-backup.timer
 │       ├── relay/          # the relay service: token.ts (the pass), relay.ts (checks, runs the task through the configured provider adapter, stores nothing), serve.ts (reads the settings and listens), main.ts (`node dist/relay/main.js`: registers the store and the vendors, then serves)
 │       ├── practices/      # doctors on Spine (docs/doctors.md): register.ts (the register step, the one CMSR lookup), certificates.ts, mail.ts; routes/practices.ts serves them
-│       ├── apps/           # "Sign in with Spine" for clinic apps (docs/integrations.md): tokens.ts (the EdDSA signer, pairwise subjects, PKCE); routes/apps.ts serves it
+│       ├── apps/           # "Sign in with Spine" for clinic apps (docs/integrations.md): tokens.ts (the EdDSA signer, pairwise subjects, PKCE), usage.ts (what each app used, by month), openapi.ts (the routes an app calls, described), guides.ts (the guides read from docs/), mcp.ts (the documentation as an MCP server); routes/apps.ts and routes/developers.ts serve them
 │       ├── backbone/       # the clinic backbone (docs/clinic-backbone.md): erase.ts (a deleted owner's clinics passed on); routes/backbone.ts serves it
 │       ├── routes/         # auth.ts (login + second step), accounts.ts, totp.ts, passkeys.ts, enrolment.ts (a device let in by one that is signed in), sessions.ts, own-account.ts, vault.ts, shared.ts, family.ts (accounts that share one plan, each holding a seat), reminders.ts (the dates of follow-up reminders, and the mail on the day), relay.ts, trust-anchors.ts
 │       ├── testing/        # stand-in.ts (a model for tests) and stand-in-relay.ts (the relay's entry point with it, for check:app): in no build
@@ -189,7 +189,7 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 | Sign-in, sessions, two-factor, passkeys | [docs/design-decisions.md](docs/design-decisions.md#accounts-and-sign-in) |
 | Profiles, family, the emergency card | [docs/design-decisions.md](docs/design-decisions.md#people-family-and-the-emergency-card) |
 | Doctors on Spine: practices, connections, conversations | [docs/doctors.md](docs/doctors.md) |
-| A clinic's app: "Sign in with Spine", visits, appointment links | [docs/integrations.md](docs/integrations.md) |
+| A clinic's app: "Sign in with Spine", visits, appointment links, the route description, the documentation MCP server, what an app uses | [docs/integrations.md](docs/integrations.md) |
 | A clinic's own records kept sealed for its app | [docs/clinic-backbone.md](docs/clinic-backbone.md) |
 | The device core, the vault, native tools | [docs/design-decisions.md](docs/design-decisions.md#the-device-and-the-vault) and [docs/crypto-design.md](docs/crypto-design.md) |
 | A setting | [docs/configuration.md](docs/configuration.md) |

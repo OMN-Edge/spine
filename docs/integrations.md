@@ -136,10 +136,20 @@ An app can also ask through the inbox, for a person who is at the desk with Spin
 
 The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. Spine's support job can also close an app that misbehaves, which does the same for everyone who allowed it. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. There is nothing for the app to call to end it itself: it forgets the inbox.
 
+## For developers
+
+Everything an app calls is described for machines at `https://<server>/api/openapi.json` (OpenAPI 3.1): each route with its parameters, its body, its answers and errors, and a link to the section of this page or [clinic-backbone.md](clinic-backbone.md) that explains it. The two guides are on Spine's own site at `/developers`, and as Markdown at `/api/developer-guides/integrations` and `/api/developer-guides/clinic-backbone`. Nothing of these needs a key: they describe the routes, and are the same for everyone.
+
+A coding assistant can read the same through Spine's documentation MCP server, at `https://<server>/api/mcp` (Streamable HTTP, answers as JSON). Its tools: `list_routes`, `get_route` (a route in full, with its guide section), `read_guide` and `search_docs`; the guides and the description are also its resources. It calls no route and reads no account: it is documentation. For Claude Code: `claude mcp add --transport http spine-docs https://<server>/api/mcp`.
+
+## What an app uses
+
+Spine counts what each app does, month by month, for billing apps later: sign-ins (tokens given), the different people who signed in, deliveries to inboxes and their bytes, and records written to and read from the clinic backbone with their bytes; and what the app holds now: the people who allowed it and have not ended it, its clinics, and the bytes they keep. Deliveries count what reached the app's inboxes, and a person connected to the app can send to their own inbox too (the token comes from their device), so a bill should rest on sign-ins, people and the backbone, not on deliveries. Counts never name a person: someone who signed in counts once a month, by the random id of what they allowed the app, kept only for that month. Whoever registered the app sees them at `/clinic-apps`, and Spine's support job beside the app; there is no charge for any of it yet.
+
 ## Testing an app
 
 Run a Spine of your own (`docs/self-host.md`), make an account, register the app at `/clinic-apps`, open it as an administrator (Support, Clinic apps), and sign in to it. `server/src/__tests__/apps.test.ts` plays the app's side of signing in, and `web/src/crypto/inbox.test.ts` of opening what was sealed, sending a visit and opening a reply, in TypeScript, from this page alone: they are the reference when a byte does not match.
 
 ## What Spine keeps
 
-For the app: its name, contact, return addresses, public keys, the hash of its secret, and the review. For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs; deleting the account that registered the app removes the app and ends every inbox made for it.
+For the app: its name, contact, return addresses, public keys, the hash of its secret, the review, and what it used each month (counts and bytes). For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs; deleting the account that registered the app removes the app and ends every inbox made for it.

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, type ClinicApp } from '../api';
 import { useI18n } from '../i18n';
 import { action } from '../components/buttons';
 import { Loading } from '../components/ui';
+import AppUsage from '../components/AppUsage';
 
 /**
  * Registering a clinic's app with Spine (docs/integrations.md, SECURITY.md **M-61**): its name, the addresses it sends people back to, and the public
@@ -20,7 +22,7 @@ export default function ClinicApps() {
   return (
     <div className="mx-auto max-w-2xl px-4 py-8">
       <h1 className="font-display text-3xl text-gray-900">{t('Clinic apps')}</h1>
-      <p className="mt-2 text-gray-700">{t('Register an app a clinic uses, so its patients and doctors can sign in to it with Spine. The guide says what it may do and how it should look:')} <a href="/integrations" className="text-brand-700 underline">{t('Apps that work with Spine')}</a>.</p>
+      <p className="mt-2 text-gray-700">{t('Register an app a clinic uses, so its patients and doctors can sign in to it with Spine. The guides say what it may do and how it should look:')} <Link to="/developers" className="text-brand-700 underline">{t('Build a clinic app on Spine')}</Link>.</p>
       {secret && (
         <div role="status" className="mt-5 rounded-lg border border-brand-200 bg-white p-4">
           <p className="font-medium text-gray-900">{t('The app’s secret, shown once')}</p>
@@ -53,6 +55,7 @@ function AppCard({ app, onChanged, onSecret }: { app: ClinicApp; onChanged: () =
         <button type="button" onClick={() => setEditing(e => !e)} className="text-brand-700 underline">{editing ? t('Cancel') : t('Change')}</button>
         {app.confidential && <button type="button" onClick={() => void api.apps.newSecret(app.id).then(r => onSecret(r.client_secret)).catch(() => undefined)} className="text-gray-600 underline">{t('A new secret')}</button>}
       </p>
+      {app.state !== 'review' && <AppUsage load={() => api.apps.usage(app.id)} />}
       {editing && <AppForm app={app} onDone={() => { setEditing(false); onChanged(); }} />}
     </li>
   );

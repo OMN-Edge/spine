@@ -79,4 +79,4 @@ Spine stores the clinic's records on the clinic's behalf, so the clinic and the 
 
 ## Testing an app
 
-`server/src/__tests__/backbone.test.ts` plays an app's side of every step above with the server, and `web/src/crypto/backbone.test.ts` the keys: the clinic's key sealed to members and to the recovery key, records under it, a new version after someone leaves, and the owner's recovery on a new device.
+Every route here is also in the description at `/api/openapi.json` and in Spine's documentation MCP server ([integrations.md](integrations.md), "For developers"). `server/src/__tests__/backbone.test.ts` plays an app's side of every step above with the server, and `web/src/crypto/backbone.test.ts` the keys: the clinic's key sealed to members and to the recovery key, records under it, a new version after someone leaves, and the owner's recovery on a new device.

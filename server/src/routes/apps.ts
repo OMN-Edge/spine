@@ -9,6 +9,7 @@ import { needs, type Doors } from '../staff/jobs.js';
 import { adminEmails } from '../config.js';
 import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } from '../apps/tokens.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
+import { countUse, usageSince } from '../apps/usage.js';
 
 /**
  * "Sign in with Spine" and the clinic apps registered for it (docs/integrations.md, SECURITY.md **M-61**). An account registers an app (its name, the
@@ -210,6 +211,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       }
       // The access token names the grant (a random id for this person and this app), never the account: two apps cannot join people by it.
       const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
+      await countUse(req.log, a.id, { sign_ins: 1 }, grant.id);
       return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: code.scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
     });
   });
@@ -257,7 +259,20 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     return done ? reply.send({ client_secret: secret }) : reply.status(404).send({ error: 'no such app' });
   });
 
+  // What the app used, month by month, and what it holds now: for its builder, and for the support job (billing later).
+  const usageOf = async (a: ClinicAppRecord) => ({ months: await store().apps.usage(a.id, usageSince()), now: await store().apps.standing(a.id) });
+
+  app.get<{ Params: { id: string } }>('/api/clinic-apps/:id/usage', { preHandler: [requireAuth] }, async (req, reply) => {
+    const a = APP_ID.test(req.params.id) ? (await store().apps.mine(req.userId)).find(x => x.id === req.params.id) : undefined;
+    return a ? reply.header('Cache-Control', 'no-store').send(await usageOf(a)) : reply.status(404).send({ error: 'no such app' });
+  });
+
   // ---- The operator's side (support): every app waits for a person ----
+
+  app.get<{ Params: { id: string } }>('/api/admin/clinic-apps/:id/usage', { preHandler: [requireAuth, deskLook] }, async (req, reply) => {
+    const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
+    return a ? reply.header('Cache-Control', 'no-store').send(await usageOf(a)) : reply.status(404).send({ error: 'no such app' });
+  });
 
   app.get('/api/admin/clinic-apps', { preHandler: [requireAuth, deskLook] }, async (_req, reply) => {
     const listed = [...await store().apps.waiting(), ...await store().apps.opened()];

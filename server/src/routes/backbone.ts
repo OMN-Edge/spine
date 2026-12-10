@@ -6,6 +6,7 @@ import { hashOf, signerFrom } from '../apps/tokens.js';
 import { objects } from '../objects/index.js';
 import { recordKey } from '../backbone/erase.js';
 import { spaceFor } from '../disk-space.js';
+import { countUse } from '../apps/usage.js';
 
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**): a clinic's app keeps the clinic's own records here, sealed on the staff's
@@ -223,6 +224,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
         return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
       }
       await log(found.clinic.id, found.member.id, 'write', { file: record.file_id, record: record.id });
+      await countUse(req.log, req.backbone!.appId, { records_written: 1, bytes_written: record.size });
       return reply.send({ record: { id: record.id, file_id: record.file_id, key_version: version, size: record.size, created_at: record.created_at } });
     });
   });
@@ -251,6 +253,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const bytes = r ? await objects().get(recordKey(found.clinic.id, r.id)) : null;
     if (!r || !bytes) return reply.status(404).send({ error: 'no such record' });
     await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
+    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytes.length });
     return reply.type('application/octet-stream').header('X-Key-Version', String(r.key_version)).send(bytes);
   });
 

@@ -221,6 +221,24 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_codes_user ON oauth_codes(user_id);
+
+-- What each app used, month by month (\`YYYY-MM\`), for billing it later (docs/integrations.md, "What an app uses"): counts and bytes, never a person.
+CREATE TABLE IF NOT EXISTS app_usage (
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  month TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  amount BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (app_id, month, metric)
+);
+
+-- The grants (a random id for one person and one app) that signed in to an app this month, only so each person counts once in \`people\`: a past
+-- month's rows go when the next is counted, and a person's go with their account.
+CREATE TABLE IF NOT EXISTS app_usage_people (
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  month TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  PRIMARY KEY (app_id, month, grant_id)
+);
 ${backboneSchema}`;
 
 /**
@@ -237,6 +255,8 @@ export const PRACTICE_ERASE = [
   // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
   "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",
   'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1) OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM app_usage WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM clinic_apps WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',

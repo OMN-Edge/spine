@@ -8,6 +8,7 @@ import HowItWorks from './HowItWorks';
 import Protection from './Protection';
 import Families, { FamiliesPage } from './Families';
 import ForDoctors from './ForDoctors';
+import Developers from './Developers';
 import Encryption from './Encryption';
 import SecurityChecks from './SecurityChecks';
 import Trust from './Trust';
@@ -515,5 +516,19 @@ describe('the plans page', () => {
     const pricing = { enabled: true, prices, essential: true, family: true, founding_left: 10 };
     expect(render(<PricingPage pricing={pricing} authenticated options={options} />, '/pricing')).toContain('href="/account"');
     expect(render(<PricingPage pricing={pricing} authenticated={false} options={options} />, '/pricing')).toContain('href="/register"');
+  });
+});
+
+describe('the page for whoever builds a clinic app', () => {
+  it('names the steps, links both guides and the clinic apps page, and gives the description and the MCP server’s address', () => {
+    Object.assign(globalThis.window, { location: { search: '', origin: 'https://spine.example' } });
+    const html = render(<Developers />, '/developers');
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(text(html)).toContain('Build a clinic app on Spine');
+    for (const to of ['/developers/integrations', '/developers/clinic-backbone', '/clinic-apps', '/api/openapi.json']) expect(html).toContain(`href="${to}"`);
+    expect(text(html)).toContain('claude mcp add --transport http spine-docs https://spine.example/api/mcp');
+    const ro = text(renderIn('ro', <Developers />, '/developers'));
+    expect(ro).toContain('Construiește o aplicație de clinică pe Spine');
+    expect(ro).not.toContain('How to start');
   });
 });

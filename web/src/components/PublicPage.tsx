@@ -98,6 +98,7 @@ export function PublicPage({ options, children, rail = true }: { options: Public
             {links.map(l => <Link key={l.to} to={l.to} className="hover:text-ink hover:underline">{l.label}</Link>)}
             <Link to="/encryption" className="hover:text-ink hover:underline">{t('Encryption, in detail')}</Link>
             <Link to="/security-checks" className="hover:text-ink hover:underline">{t('Security checks, for specialists')}</Link>
+            <Link to="/developers" className="hover:text-ink hover:underline">{t('For clinic app developers')}</Link>
           </nav>
           <nav aria-label={t('The rules')} className="flex flex-col gap-2">
             <Link to="/privacy" className="hover:text-ink hover:underline">{t('Privacy notice')}</Link>

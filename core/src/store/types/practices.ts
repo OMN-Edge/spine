@@ -320,6 +320,17 @@ export interface OAuthCodeRecord {
 
 export type ClinicAppFields = Pick<ClinicAppRecord, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
 
+/**
+ * What an app used, counted month by month for billing it later (docs/integrations.md, "What an app uses"): `sign_ins` (tokens given), `people`
+ * (different people who signed in), `deliveries` and `delivery_bytes` (visits and link requests sent to inboxes), `records_written`,
+ * `bytes_written`, `records_read` and `bytes_read` (on the clinic backbone).
+ */
+export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
+export type AppMetric = typeof APP_METRICS[number];
+export interface AppUsageMonth { month: string; amounts: Partial<Record<AppMetric, number>> }
+/** What an app holds now: the people who allowed it and have not ended it, and its clinics on the backbone with the bytes they keep. */
+export interface AppStanding { connected: number; clinics: number; stored_bytes: number }
+
 export interface AppRepository {
   // The account that registers apps.
   register(userId: string, app: ClinicAppFields & { id: string; secret_hash: string | null }, now: string): Promise<void>;
@@ -356,4 +367,13 @@ export interface AppRepository {
   putCode(userId: string, code: Omit<OAuthCodeRecord, 'user_id'>): Promise<void>;
   /** Takes a code once: it is gone after this, whether or not it is used. Null when there is none or it has passed its time. */
   takeCode(codeHash: string, now: string): Promise<OAuthCodeRecord | null>;
+
+  // What the app used (no acting user: the server counts what an app did, and the app's owner and the support job read it).
+  /** Adds to this month's counts. */
+  count(appId: string, month: string, amounts: Partial<Record<AppMetric, number>>): Promise<void>;
+  /** Counts a person (by their grant) once a month in `people`; true when this was their first this month. Earlier months' rows go. */
+  countPerson(appId: string, month: string, grantId: string): Promise<boolean>;
+  /** The counts of the months from `since` (`YYYY-MM`), newest first. */
+  usage(appId: string, since: string): Promise<AppUsageMonth[]>;
+  standing(appId: string): Promise<AppStanding>;
 }

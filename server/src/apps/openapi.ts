@@ -1,0 +1,112 @@
+/**
+ * The routes a clinic's app calls, described for machines (OpenAPI 3.1): served at `/api/openapi.json` and read by the documentation's MCP server
+ * (`apps/mcp.ts`). The guides are the contract (docs/integrations.md, docs/clinic-backbone.md); each operation names the section it is explained in.
+ * `openapi.test.ts` fails when a route an app calls is missing here, or one here is not served.
+ */
+type Schema = Record<string, unknown>;
+interface Op { method: 'get' | 'post' | 'put' | 'delete'; path: string; tag: Tag; summary: string; guide: string; params?: Param[]; body?: { type: string; schema: Schema; description?: string }; auth?: 'session' | 'access_token' | 'inbox_token'; ok: string; errors?: Record<string, string> }
+interface Param { name: string; in: 'path' | 'query' | 'header'; required?: boolean; description: string; schema?: Schema }
+type Tag = 'Sign in with Spine' | 'Visits and links' | 'Clinic backbone' | 'For developers';
+
+const str = (description?: string): Schema => ({ type: 'string', ...(description ? { description } : {}) });
+const b64 = (description: string): Schema => ({ type: 'string', pattern: '^[A-Za-z0-9_-]+$', description: `${description} (base64url, no padding)` });
+const obj = (properties: Record<string, Schema>, required: string[] = Object.keys(properties)): Schema => ({ type: 'object', properties, required });
+const id = (name: string, description: string): Param => ({ name, in: 'path', required: true, description, schema: { type: 'string', pattern: '^[A-Za-z0-9_-]{16,64}$' } });
+const INTEGRATIONS = 'integrations';
+const BACKBONE = 'clinic-backbone';
+const clinic = id('id', 'The clinic’s id.');
+
+export const OPERATIONS: Op[] = [
+  // ---- Sign in with Spine (docs/integrations.md, step 2) ----
+  { method: 'get', path: '/.well-known/openid-configuration', tag: 'Sign in with Spine', summary: 'What the server supports, for OpenID Connect clients.', guide: `${INTEGRATIONS}#2-signing-a-person-in`, ok: 'The discovery document.' },
+  { method: 'get', path: '/connect-app', tag: 'Sign in with Spine', summary: 'The authorization endpoint: a page the person is sent to, which sends them back to `redirect_uri` with a code.', guide: `${INTEGRATIONS}#2-signing-a-person-in`, ok: 'A page, for a browser.',
+    params: [
+      { name: 'response_type', in: 'query', required: true, description: '`code`.' },
+      { name: 'client_id', in: 'query', required: true, description: 'The app’s id.' },
+      { name: 'redirect_uri', in: 'query', required: true, description: 'One of the addresses the app registered, exactly.' },
+      { name: 'scope', in: 'query', required: true, description: '`openid` and any of `email profile health visits links practice clinic`, separated by spaces.' },
+      { name: 'state', in: 'query', description: 'Comes back exactly as sent.' },
+      { name: 'nonce', in: 'query', description: 'Comes back in the ID token and the sealed part.' },
+      { name: 'code_challenge', in: 'query', required: true, description: 'PKCE challenge.' },
+      { name: 'code_challenge_method', in: 'query', required: true, description: '`S256`.' },
+      { name: 'spine_doctor', in: 'query', description: 'Optional: a practice’s address, to offer the patient a tick to connect with that doctor.' },
+    ] },
+  { method: 'post', path: '/api/oauth/token', tag: 'Sign in with Spine', summary: 'Exchanges a code (once, within two minutes) for an ID token, an access token and what the person’s device sealed to the app.', guide: `${INTEGRATIONS}#2-signing-a-person-in`,
+    body: { type: 'application/x-www-form-urlencoded', schema: obj({ grant_type: str('`authorization_code`'), code: str(), client_id: str(), redirect_uri: str(), code_verifier: str('The PKCE verifier.'), client_secret: str('For an app registered with one.') }, ['grant_type', 'code', 'client_id', 'redirect_uri', 'code_verifier']) },
+    ok: '`{ access_token, token_type, expires_in, scope, id_token, spine_sealed }`.', errors: { 400: '`invalid_request`, `invalid_grant` (the code is spent either way), `unsupported_grant_type`.', 401: '`invalid_client`: no such open app, or the wrong secret.' } },
+  { method: 'get', path: '/api/oauth/userinfo', tag: 'Sign in with Spine', auth: 'access_token', summary: 'Who signed in: `sub`, and the email when it was allowed.', guide: `${INTEGRATIONS}#2-signing-a-person-in`, ok: '`{ sub, email?, email_verified? }`.', errors: { 401: 'The token is not good, or the person ended what they allowed.' } },
+  { method: 'get', path: '/api/oauth/jwks', tag: 'Sign in with Spine', summary: 'The key the ID tokens are signed with (Ed25519, EdDSA).', guide: `${INTEGRATIONS}#2-signing-a-person-in`, ok: '`{ keys: [<JWK>] }`.' },
+  { method: 'get', path: '/app-link', tag: 'Visits and links', summary: 'A page the person is sent to when they book, to give a link to their records for the appointment.', guide: `${INTEGRATIONS}#5-a-link-for-an-appointment-when-it-is-booked`, ok: 'A page; the person comes back to `redirect_uri` with `#spine_link=<reply>&state=…`.',
+    params: [
+      { name: 'client_id', in: 'query', required: true, description: 'The app’s id.' },
+      { name: 'redirect_uri', in: 'query', required: true, description: 'A registered address, exactly.' },
+      { name: 'state', in: 'query', description: 'Comes back exactly as sent.' },
+      { name: 'starts_at', in: 'query', required: true, description: 'The appointment’s start, ISO 8601 with its zone, within thirty days.' },
+      { name: 'ends_at', in: 'query', required: true, description: 'Its end, at most twelve hours after the start.' },
+      { name: 'note', in: 'query', description: 'One line, 200 characters at most.' },
+    ] },
+
+  // ---- Visits and link requests, through the inbox the person's device made (docs/integrations.md, steps 3, 4 and 6) ----
+  { method: 'get', path: '/api/inbox/{id}', tag: 'Visits and links', auth: 'inbox_token', summary: 'Whether the inbox is open, and its key.', guide: `${INTEGRATIONS}#3-is-the-inbox-open`, params: [id('id', 'The inbox’s id.')], ok: '`{ state: "open", public_key }`.', errors: { 404: 'Disconnected by the person, or the wrong token: the two are not told apart.' } },
+  { method: 'post', path: '/api/inbox/{id}/deliveries', tag: 'Visits and links', auth: 'inbox_token', summary: 'Sends a visit’s documents, or a request for a link, signed by the app and sealed to the inbox.', guide: `${INTEGRATIONS}#4-sending-a-visit`, params: [id('id', 'The inbox’s id.')],
+    body: { type: 'application/json', schema: obj({ body: b64('The signed envelope sealed to the inbox’s key, eight megabytes at most') }) }, ok: '`{ ok: true, at }`.', errors: { 400: 'Not a sealed body.', 404: 'Disconnected.', 429: '`full`: thirty deliveries or eighty megabytes wait for the person’s device.' } },
+  { method: 'get', path: '/api/inbox/{id}/replies', tag: 'Visits and links', auth: 'inbox_token', summary: 'The person’s device’s answers to link requests, each given once.', guide: `${INTEGRATIONS}#6-asking-for-a-link-through-the-inbox`, params: [id('id', 'The inbox’s id.')], ok: '`{ replies: [{ body, at }] }`.', errors: { 404: 'Disconnected.' } },
+
+  // ---- The clinic backbone (docs/clinic-backbone.md) ----
+  { method: 'post', path: '/api/backbone/sessions', tag: 'Clinic backbone', summary: 'A session of twelve hours, from an access token with the `clinic` scope.', guide: `${BACKBONE}#1-a-session`, body: { type: 'application/json', schema: obj({ access_token: str() }) }, ok: '`{ session, expires_at }`.', errors: { 401: '`token`: not an access token of an open app with the clinic scope.' } },
+  { method: 'get', path: '/api/backbone/clinics', tag: 'Clinic backbone', auth: 'session', summary: 'The clinics the person is in through this app, each with `me`.', guide: `${BACKBONE}#1-a-session`, ok: '`{ clinics: [...] }`.' },
+  { method: 'post', path: '/api/backbone/clinics', tag: 'Clinic backbone', auth: 'session', summary: 'Sets a clinic up, with the keys the owner’s device made.', guide: `${BACKBONE}#2-setting-a-clinic-up`,
+    body: { type: 'application/json', schema: obj({ name: str(), public_key: b64('The owner’s X25519 public key'), wrapped: b64('The clinic’s key sealed to it'), recovery_key: b64('The recovery key pair’s public half'), recovery_wrapped: b64('The clinic’s key sealed to it') }) }, ok: '`{ clinic, member }`.', errors: { 409: '`too_many`: five clinics for each owner.' } },
+  { method: 'get', path: '/api/backbone/clinics/{id}', tag: 'Clinic backbone', auth: 'session', summary: 'The clinic, `me`, the keys sealed to this member; `members` for owner and admins; `recovery` for the owner.', guide: `${BACKBONE}#2-setting-a-clinic-up`, params: [clinic], ok: 'The clinic’s view.' },
+  { method: 'post', path: '/api/backbone/clinics/{id}/invites', tag: 'Clinic backbone', auth: 'session', summary: 'An invitation, good once for a week (owner or admin; only the owner invites an admin).', guide: `${BACKBONE}#4-people`, params: [clinic], body: { type: 'application/json', schema: obj({ role: { type: 'string', enum: ['member', 'admin'] } }) }, ok: '`{ code, expires_at }`.' },
+  { method: 'post', path: '/api/backbone/invites/accept', tag: 'Clinic backbone', auth: 'session', summary: 'Joins a clinic by an invitation, with a key pair the person’s device made.', guide: `${BACKBONE}#4-people`, body: { type: 'application/json', schema: obj({ code: str(), public_key: b64('X25519 public key') }) }, ok: '`{ clinic, me }`.', errors: { 404: 'No such invitation, it ended, or another app’s clinic.' } },
+  { method: 'put', path: '/api/backbone/clinics/{id}/members/{mid}/keys', tag: 'Clinic backbone', auth: 'session', summary: 'Seals a version of the clinic’s key to a member (never replaces one).', guide: `${BACKBONE}#4-people`, params: [clinic, id('mid', 'The member’s id.')], body: { type: 'application/json', schema: obj({ version: { type: 'integer', minimum: 1 }, wrapped: b64('The key sealed to the member') }) }, ok: '`{ ok: true }`.', errors: { 409: '`has_key`.' } },
+  { method: 'delete', path: '/api/backbone/clinics/{id}/members/{mid}', tag: 'Clinic backbone', auth: 'session', summary: 'Removes a member; make a new key version at once.', guide: `${BACKBONE}#6-removing-someone`, params: [clinic, id('mid', 'The member’s id.')], ok: '`{ ok: true, rotate: true }`.' },
+  { method: 'post', path: '/api/backbone/clinics/{id}/keys', tag: 'Clinic backbone', auth: 'session', summary: 'A new version of the clinic’s key, sealed to every active member and to the recovery key.', guide: `${BACKBONE}#6-removing-someone`, params: [clinic],
+    body: { type: 'application/json', schema: obj({ version: { type: 'integer' }, wrapped: { type: 'array', items: obj({ member_id: str(), wrapped: b64('The key sealed to the member') }) }, recovery_wrapped: b64('The key sealed to the recovery key’s public half') }) }, ok: '`{ ok: true, key_version }`.', errors: { 409: '`stale` or `members`.' } },
+  { method: 'put', path: '/api/backbone/clinics/{id}/me/key', tag: 'Clinic backbone', auth: 'session', summary: 'The owner’s new device, after every other was lost: every version sealed to a new key pair.', guide: `${BACKBONE}#7-when-every-device-is-lost`, params: [clinic],
+    body: { type: 'application/json', schema: obj({ public_key: b64('X25519 public key'), wrapped: { type: 'array', items: obj({ version: { type: 'integer' }, wrapped: b64('The key sealed to it') }) } }) }, ok: '`{ ok: true }`.' },
+  { method: 'post', path: '/api/backbone/clinics/{id}/files/{file}/records', tag: 'Clinic backbone', auth: 'session', summary: 'Keeps a sealed record in a file (a new version; nothing is overwritten).', guide: `${BACKBONE}#3-records`,
+    params: [clinic, { name: 'file', in: 'path', required: true, description: 'The app’s file id, 1 to 64 of `A-Za-z0-9_-`.' }, { name: 'X-Key-Version', in: 'header', required: true, description: 'The version of the clinic’s key it is sealed with.' }],
+    body: { type: 'application/octet-stream', schema: { type: 'string', format: 'binary' }, description: '`nonce || crypto_secretbox_easy(...)`, 20 MB at most.' }, ok: '`{ record: { id, file_id, key_version, size, created_at } }`.', errors: { 413: '`full`: the clinic holds all it may.', 507: '`storage_low`.' } },
+  { method: 'get', path: '/api/backbone/clinics/{id}/files', tag: 'Clinic backbone', auth: 'session', summary: 'File ids, 200 at a time in order.', guide: `${BACKBONE}#3-records`, params: [clinic, { name: 'after', in: 'query', description: 'The last file id of the page before.' }], ok: '`{ files: [{ file_id, records, updated_at }] }`.' },
+  { method: 'get', path: '/api/backbone/clinics/{id}/files/{file}/records', tag: 'Clinic backbone', auth: 'session', summary: 'A file’s records, newest first, 500 at a time.', guide: `${BACKBONE}#3-records`, params: [clinic, { name: 'file', in: 'path', required: true, description: 'The file id.' }, { name: 'before', in: 'query', description: 'A time: records written before it.' }], ok: '`{ records: [...] }`.' },
+  { method: 'get', path: '/api/backbone/clinics/{id}/records/{rid}', tag: 'Clinic backbone', auth: 'session', summary: 'A record’s sealed bytes, with `X-Key-Version`.', guide: `${BACKBONE}#3-records`, params: [clinic, id('rid', 'The record’s id.')], ok: 'The sealed bytes (`application/octet-stream`).' },
+  { method: 'get', path: '/api/backbone/clinics/{id}/log', tag: 'Clinic backbone', auth: 'session', summary: 'Who did what, newest first, 200 at a time (owner and admins).', guide: `${BACKBONE}#5-the-log`, params: [clinic, { name: 'before', in: 'query', description: 'A time.' }], ok: '`{ log: [...] }`.' },
+
+  // ---- For developers ----
+  { method: 'get', path: '/api/openapi.json', tag: 'For developers', summary: 'This description.', guide: `${INTEGRATIONS}#for-developers`, ok: 'OpenAPI 3.1.' },
+  { method: 'get', path: '/api/developer-guides/{name}', tag: 'For developers', summary: 'A guide, as Markdown.', guide: `${INTEGRATIONS}#for-developers`, params: [{ name: 'name', in: 'path', required: true, description: '`integrations` or `clinic-backbone`.' }], ok: '`{ name, title, markdown }`.' },
+  { method: 'post', path: '/api/mcp', tag: 'For developers', summary: 'The documentation as an MCP server (Streamable HTTP, JSON answers): tools to list routes, read one, read and search the guides.', guide: `${INTEGRATIONS}#for-developers`, body: { type: 'application/json', schema: { type: 'object', description: 'A JSON-RPC 2.0 message.' } }, ok: 'A JSON-RPC answer; 202 for a notification.' },
+];
+
+const SECURITY: Record<NonNullable<Op['auth']>, string> = { session: 'backboneSession', access_token: 'accessToken', inbox_token: 'inboxToken' };
+
+/** The description, with the server's own address. */
+export function openApi(server: string, version: string): Record<string, unknown> {
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const op of OPERATIONS) {
+    const responses: Record<string, unknown> = { 200: { description: op.ok } };
+    for (const [status, description] of Object.entries(op.errors ?? {})) responses[status] = { description };
+    (paths[op.path] ??= {})[op.method] = {
+      tags: [op.tag], summary: op.summary, operationId: `${op.method}${op.path.replace(/[^A-Za-z0-9]+(.)?/g, (_m, c: string | undefined) => (c ?? '').toUpperCase())}`,
+      externalDocs: { description: 'The guide', url: `${server}/developers/${op.guide}` },
+      ...(op.params ? { parameters: op.params.map(p => ({ name: p.name, in: p.in, required: p.required ?? false, description: p.description, schema: p.schema ?? { type: 'string' } })) } : {}),
+      ...(op.body ? { requestBody: { required: true, ...(op.body.description ? { description: op.body.description } : {}), content: { [op.body.type]: { schema: op.body.schema } } } } : {}),
+      ...(op.auth ? { security: [{ [SECURITY[op.auth]]: [] }] } : {}),
+      responses,
+    };
+  }
+  return {
+    openapi: '3.1.0',
+    info: { title: 'Spine for clinic apps', version, description: 'The routes a clinic’s app calls: Sign in with Spine, visits and appointment links, and the clinic backbone. Every byte string is base64url without padding; what is sealed, Spine cannot read. The guides are the contract.' },
+    servers: [{ url: server }],
+    tags: (['Sign in with Spine', 'Visits and links', 'Clinic backbone', 'For developers'] as Tag[]).map(name => ({ name })),
+    components: { securitySchemes: {
+      accessToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT (at+jwt), ten minutes', description: 'From the token endpoint.' },
+      inboxToken: { type: 'http', scheme: 'bearer', description: 'The inbox’s token, from what the person’s device sealed to the app.' },
+      backboneSession: { type: 'http', scheme: 'bearer', description: 'A backbone session, from `POST /api/backbone/sessions`.' },
+    } },
+    paths,
+  };
+}

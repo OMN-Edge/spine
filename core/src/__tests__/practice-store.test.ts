@@ -231,6 +231,30 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('ended');
     });
 
+    it('counts what an app used, month by month, each person once a month, and forgets it with the app', async () => {
+      const app = { name: 'Clinica Exemplu', contact: '', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
+      await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
+      await store.apps.decide('app-1', 'open', null, 'staff', T(2));
+      await store.apps.allow('sofia', { id: 'g1', app_id: 'app-1', scopes: ['openid'], profile_id: null, inbox_id: null }, T(3));
+      // Counts at once add up; nothing is lost to a race of two.
+      await Promise.all([store.apps.count('app-1', '2026-11', { sign_ins: 1 }), store.apps.count('app-1', '2026-11', { sign_ins: 1, delivery_bytes: 5_000_000_000 })]);
+      expect(await store.apps.countPerson('app-1', '2026-11', 'g1')).toBe(true);
+      expect(await store.apps.countPerson('app-1', '2026-11', 'g1')).toBe(false);
+      // A new month: the person counts again there, and last month's list of who counted goes (the count stays).
+      expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
+      expect(await store.apps.usage('app-1', '2026-01')).toEqual([
+        { month: '2026-12', amounts: { people: 1 } },
+        { month: '2026-11', amounts: { sign_ins: 2, delivery_bytes: 5_000_000_000, people: 1 } },
+      ]);
+      expect(await store.apps.usage('app-1', '2026-12')).toHaveLength(1);
+      expect(await store.apps.standing('app-1')).toEqual({ connected: 1, clinics: 0, stored_bytes: 0 });
+      // The person's account goes: what counted them this month goes with it, the counts stay. The app's account goes: the counts go with the app.
+      await store.users.delete('sofia');
+      expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
+      await store.users.delete('radu');
+      expect(await store.apps.usage('app-1', '2026-01')).toEqual([]);
+    });
+
     it('takes both sides away when either account is deleted', async () => {
       await open();
       await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));

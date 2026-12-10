@@ -6,6 +6,7 @@ import type { InboxRecord } from 'spine-core/store/types.js';
 import { mailAfter } from '../identity/index.js';
 import { recipientOf } from '../mail/i18n.js';
 import { inboxMail } from '../practices/mail.js';
+import { countUse } from '../apps/usage.js';
 
 /**
  * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
@@ -130,6 +131,7 @@ export async function inboxRoutes(app: FastifyInstance) {
     const before = (await store().inboxes.list(inbox.user_id)).find(i => i.id === inbox.id)?.waiting ?? 0;
     const done = await store().inboxes.deliver(inbox.id, { id: randomUUID(), inbox_id: inbox.id, body, size: body.length, created_at: at }, WAITING, WAITING_BYTES, ACCOUNT_BYTES);
     if (done === 'full') return openToClinics(reply).status(429).send({ error: 'the inbox is full until the patient’s device takes in what waits', code: 'full' });
+    if (inbox.app_id) await countUse(req.log, inbox.app_id, { deliveries: 1, delivery_bytes: body.length });
     // The patient is told something arrived, once while things wait, with nothing of who sent it or what (SECURITY.md P8).
     if (before === 0) {
       const owner = await store().users.findById(inbox.user_id);

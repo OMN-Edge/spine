@@ -4,6 +4,7 @@ import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
 import { Loading } from '../ui';
+import AppUsage from '../AppUsage';
 
 /**
  * Clinic apps registered with Spine, those that wait first and then those open (an open one that misbehaves is closed here). Those that wait before people can sign in to them with Spine (docs/integrations.md, SECURITY.md **M-61**). Someone with the support job looks
@@ -47,6 +48,7 @@ function Waiting({ a, when, onDone }: { a: ClinicApp & { owner_email: string | n
         <dt className="text-gray-500">{t('Contact')}</dt><dd className="text-gray-900">{a.contact}</dd>
         <dt className="text-gray-500">{t('Returns to')}</dt><dd className="break-all text-gray-900">{a.redirect_uris.join(', ')}</dd>
       </dl>
+      {a.state === 'open' && <AppUsage load={() => api.apps.usageForDesk(a.id)} />}
       {declining && <textarea aria-label={t('Why, in words its owner reads')} rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} className="mt-3 w-full rounded border border-gray-300 px-3 py-2" />}
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
