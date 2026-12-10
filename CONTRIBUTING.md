@@ -9,6 +9,7 @@ The canonical repository is on GitHub; issues and pull requests go there. Public
 - **Structure.** [docs/structure-rules.md](docs/structure-rules.md) defines what a clean change is (direction of imports, what the shared code may use, nothing wired by default, every process started by a test) and `core/src/__tests__/architecture.test.ts` enforces it. An exception is added to the test and that page together.
 - **Checks.** `./scripts/check.sh all` runs the tests, the type-checks, the dependency audit, gitleaks and semgrep. CI runs those and two more you can run yourself: `./scripts/check.sh browser` (the app in a real browser) and `./scripts/check.sh repro` (the web app builds to the same files twice). A change that adds behaviour comes with a test that fails without it.
 - **No real data.** Samples, fixtures and screenshots use invented names, codes, values and dates. Never commit a real record.
+- **Branches.** A pull request goes to `develop`, not `main`: `main` holds releases only ([docs/releasing.md](docs/releasing.md#the-branches)).
 - **Commits** describe a finished unit of work, in plain prose.
 
 ## Keeping what we say true
