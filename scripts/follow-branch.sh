@@ -7,15 +7,18 @@
 # replaces the old, the services start, and if the server does not answer /healthz within two minutes the previous build comes back. Each step
 # is in the journal: journalctl -u spine-update.
 #
-# Root only runs this file, systemctl and curl; every git, npm and file operation runs as the checkout's owner. Settings: SPINE_DIR (the
+# Root only runs this file, systemctl and curl; every git, npm and file operation runs as the checkout's owner. Settings: SPINE_CHECKOUT (the
 # checkout; the unit sets it), SPINE_UPDATE_BRANCH (default develop), SPINE_UPDATE_REPO (default origin as an https address: the repository is
 # public and nothing here holds a credential). `--build-only` stops after the build and needs no root: a dry run of everything but the switch
 # (SPINE_UPDATE_WORK: where to build, default beside the checkout).
 set -euo pipefail
 ONLY_BUILD=0; [ "${1:-}" = "--build-only" ] && ONLY_BUILD=1
 
-SPINE_DIR="${SPINE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SPINE_DIR="${SPINE_CHECKOUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 OWNER="$(stat -c '%U' "${SPINE_DIR}")"
+# Root's own copy has no checkout around it: without SPINE_CHECKOUT it would look at /usr/local. And git, npm and the files are never root's.
+[ -e "${SPINE_DIR}/.git" ] && [ -f "${SPINE_DIR}/install.sh" ] || { echo "${SPINE_DIR} is not Spine's checkout: set SPINE_CHECKOUT (sudo ./install.sh -u does)" >&2; exit 1; }
+[ "${OWNER}" != "root" ] || { echo "${SPINE_DIR} belongs to root: it is built and run as the user who owns it, never as root" >&2; exit 1; }
 WORK="${SPINE_UPDATE_WORK:-$(dirname "${SPINE_DIR}")}"
 NEXT="${WORK}/$(basename "${SPINE_DIR}").next"
 PREVIOUS="${WORK}/$(basename "${SPINE_DIR}").previous"
