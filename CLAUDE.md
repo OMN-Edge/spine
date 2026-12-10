@@ -19,7 +19,7 @@ spine/
 ├── SECURITY.md             # Principles, controls, known gaps, how to report a vulnerability
 ├── CONTRIBUTING.md         # GitHub is canonical; licence, checks, no real data
 ├── Dockerfile, compose.yaml, Caddyfile  # one-command self-host (docs/self-host.md)
-├── install.sh              # All install steps: -a (all of them), -d (deps), -e (.env and relay.env, secrets generated), -b (build), -s (services), -r (the relay here), -n (nginx+cert)
+├── install.sh              # All install steps: -a (all of them), -d (deps), -e (.env and relay.env, secrets generated), -b (build), -s (services), -r (the relay here), -n (nginx+cert), -u (a test machine follows a branch: docs/releasing.md)
 ├── relay.env               # The relay's provider credential when it runs beside the server (copy from relay.env.example); the server never reads it
 ├── .env                    # Runtime config (copy from .env.example)
 ├── package.json            # npm workspaces: core, billing/client, billing/service, server, web (one install, one lockfile at the root)
@@ -96,7 +96,7 @@ spine/
 ├── web/                    # React + Vite + Tailwind; pages/Admin.tsx is `/admin`, the operator's page outside the app (components/operator/), pages/Pricing.tsx the public plans, crypto/ the keys and the vault, components/support/ the conversation with a person, browser-check/ the checks in real browsers
 ├── deploy/                 # gcp/ (one VM, docs/deploy-gcp.md) and cloud-run/ (services, job and build, docs/deploy-cloud-run.md): settings with no secret in them
 ├── nginx/                  # Site config template (spine.conf), the relay's site (spine-relay.conf), /source /docs /security redirects; security.txt is the server's answer
-└── systemd/                # spine-web.service, spine-backup.{service,timer}
+└── systemd/                # spine-web.service, spine-backup.{service,timer}, spine-update.{service,timer} (install.sh -u)
 ```
 
 ## Common commands

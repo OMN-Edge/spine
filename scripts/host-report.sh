@@ -53,6 +53,7 @@ inside() {
   sh_run "systemctl is-active spine-web spine-relay nginx"
   sh_run "systemctl list-timers 'spine*' --no-pager"
   sh_run "journalctl -u spine-backup -n 25 --no-pager"
+  sh_run "journalctl -u spine-update -n 25 --no-pager"
 
   section "space and the mount"
   sh_run "df -h '$data' ${bk:+'$bk'} /"
