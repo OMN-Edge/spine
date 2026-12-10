@@ -3637,5 +3637,7 @@
  "Check that the name is a clinic’s own, not one pretending to be another’s or Spine’s, and that the addresses belong to it. Open it, or say why not. An open app that misbehaves can be closed: everyone it signed in is signed out of it, and it can send nothing more.": "Verifică dacă numele e chiar al unei clinici, nu al cuiva care se dă drept alta sau drept Spine, și dacă adresele sunt ale ei. Deschide-o sau spune de ce nu. O aplicație deschisă care se poartă urât poate fi închisă: toți cei autentificați prin ea sunt deconectați, și nu mai poate trimite nimic.",
  "Close it, with a reason": "Închide-o, cu un motiv",
  "There is nothing in these records to share yet. Add your documents first, then give the link from the app again.": "Încă nu e nimic de partajat în aceste documente. Adaugă-ți întâi documentele, apoi dă linkul din nou din aplicație.",
- "You go back to {host} afterwards.": "După aceea te întorci la {host}."
+ "You go back to {host} afterwards.": "După aceea te întorci la {host}.",
+ "Work in the clinic’s own records with this app, as one of its staff": "Să lucrezi în documentele clinicii cu această aplicație, ca membru al echipei ei",
+ "you work in the clinic’s records with it": "lucrezi cu ea în documentele clinicii"
 }

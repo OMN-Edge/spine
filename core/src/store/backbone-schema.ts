@@ -1,0 +1,87 @@
+/**
+ * The clinic backbone's tables (docs/clinic-backbone.md, SECURITY.md **M-62**), one text for both engines: a clinic's own records kept for its app,
+ * sealed by the app with the clinic's key, which Spine never holds. Each schema file puts it at its end.
+ */
+export const backboneSchema = `
+-- A clinic using the backbone: its name, the app it was made through, and the clinic's key sealed under its recovery key (the printed key opens it).
+CREATE TABLE IF NOT EXISTS backbone_clinics (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  app_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  key_version INTEGER NOT NULL DEFAULT 1,
+  recovery_wrapped TEXT NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_clinics_user ON backbone_clinics(user_id);
+
+-- A person of the clinic: their Spine account, their role, and the public half of the key pair their device made for this clinic.
+CREATE TABLE IF NOT EXISTS backbone_members (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  role TEXT NOT NULL,
+  public_key TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  removed_at TEXT,
+  UNIQUE (clinic_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_members_user ON backbone_members(user_id);
+
+-- The clinic's key of each version, sealed to each member's public key: what a member's device opens to read and write.
+CREATE TABLE IF NOT EXISTS backbone_keys (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  version INTEGER NOT NULL,
+  member_id TEXT NOT NULL REFERENCES backbone_members(id),
+  wrapped TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, version, member_id)
+);
+
+-- An invitation to join a clinic, by the hash of its code, for a week.
+CREATE TABLE IF NOT EXISTS backbone_invites (
+  code_hash TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  role TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- A session of a person in the clinic's app, by the hash of its token: made from a "Sign in with Spine" access token, for twelve hours.
+CREATE TABLE IF NOT EXISTS backbone_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  app_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_sessions_user ON backbone_sessions(user_id);
+
+-- A record of a clinic's file (the clinic's own id for a patient's file, which Spine does not read), sealed by the app; its bytes are in the object
+-- store. Records are never changed: a new version is a new record.
+CREATE TABLE IF NOT EXISTS backbone_records (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  key_version INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_records_file ON backbone_records(clinic_id, file_id, created_at);
+
+-- Who opened or wrote what, and when, written by the server from the requests: the clinic reads it, Spine keeps it with the clinic.
+CREATE TABLE IF NOT EXISTS backbone_log (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  member_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  file_id TEXT,
+  record_id TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_log_clinic ON backbone_log(clinic_id, at);
+`;

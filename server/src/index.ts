@@ -21,6 +21,7 @@ import { delegationRoutes } from './routes/delegation.js';
 import { practiceRoutes } from './routes/practices.js';
 import { inboxRoutes } from './routes/inboxes.js';
 import { appRoutes } from './routes/apps.js';
+import { backboneRoutes } from './routes/backbone.js';
 import { lookUpCmsr } from './practices/register.js';
 import { billingRoutes } from './routes/billing.js';
 import { fillPlanCopies } from './billing/fill.js';
@@ -176,6 +177,8 @@ await app.register(delegationRoutes);
 await app.register(inboxRoutes);
 // "Sign in with Spine" for clinic apps (SECURITY.md M-61): tokens signed with a key derived from SPINE_OIDC_SECRET, else SESSION_SECRET.
 await app.register(appRoutes, { secret: process.env.SPINE_OIDC_SECRET || config.sessionSecret });
+// The clinic backbone (SECURITY.md M-62): a clinic's own records, sealed by its app; sessions made from a "Sign in with Spine" access token.
+await app.register(backboneRoutes, { secret: process.env.SPINE_OIDC_SECRET || config.sessionSecret });
 await app.register(practiceRoutes, { lookUp: process.env.SPINE_REGISTER_LOOKUP === 'off' ? null : number => lookUpCmsr(number) });
 await app.register(relayRoutes);
 await app.register(demoRelayRoutes);

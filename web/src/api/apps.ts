@@ -1,7 +1,7 @@
 /** Clinic apps and "Sign in with Spine" (the server's `routes/apps.ts`, docs/integrations.md, SECURITY.md M-61). */
 import { path, req, post, put } from './http';
 
-export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice'] as const;
+export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
 export type AppScope = typeof APP_SCOPES[number];
 
 /** An app as the consent page shows it: open, and only for a return address it registered. */

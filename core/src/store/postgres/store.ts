@@ -16,6 +16,7 @@ import { vaultRepository } from './vault.js';
 import { staffRepository } from './staff.js';
 import { supportRepository } from './support.js';
 import { appRepository, inboxRepository, practiceRepository } from '../practices.js';
+import { backboneRepository } from '../backbone.js';
 
 /** Held while the schema is applied, so two instances starting together do not both run it. */
 const SCHEMA_LOCK = 7377001;
@@ -109,6 +110,7 @@ function accountsOver(q: Query, begin: Begin): Omit<AccountsStore, 'close'> {
     practices: practiceRepository(q),
     inboxes: inboxRepository(q),
     apps: appRepository(q),
+    backbone: backboneRepository(q),
     transaction: fn => begin((tq, nested) => fn({ ...accountsOver(tq, nested), async close() {} })),
   };
 }

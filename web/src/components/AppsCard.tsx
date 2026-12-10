@@ -18,7 +18,7 @@ export default function AppsCard() {
   useEffect(load, [load]);
   const WHAT: Record<AppScope, string> = {
     openid: t('signs you in'), email: t('your email address'), profile: t('your name and date of birth'), health: t('your allergies, medicines and conditions'),
-    visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'),
+    visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'),
   };
   const end = async (id: string) => {
     setError('');
