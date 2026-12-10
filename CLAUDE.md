@@ -80,7 +80,7 @@ spine/
 │       ├── providers.ts    # registers the model providers the relay service runs; llm/adapters/ (anthropic, vertex) and embedding/adapters/ (vertex) hold them
 │       ├── driver-native.ts, driver-pg.ts # the native SQLite driver and the `pg` pool, both registered by useAccountsStore(); the store config says which is opened
 │       ├── dashboard.ts, operator-settings.ts, lifecycle.ts  # the numbers of the admin page (counts, never a person), the settings an administrator changes there (the targets, the AI budget and alert, the reminder interval; kept in `operator_settings`), and the mail about using Spine (welcome, reminder, trial summary; no medical content, with a link that stops them); routes/admin.ts serves the page's data
-│       ├── cli.ts          # operator commands: create-user, set-password, reset-link, disable-2fa, delete-user, list-users
+│       ├── cli.ts          # operator commands: create-user, set-password, reset-link, disable-2fa, delete-user, list-users, open-app; sandbox.ts and sandbox-host.ts: sandbox-people and what counts as a test copy (docs/integrations.md, "Testing an app")
 │       ├── trust-proxy.ts  # the only addresses whose X-Forwarded-For is believed (loopback, SPINE_TRUSTED_PROXIES), or the platform's hops (SPINE_TRUSTED_HOPS, Cloud Run) (one hop on Cloud Run itself, or two behind a load balancer whose SPINE_EDGE_SECRET the request carries); limiters key on req.ip
 │       ├── headers.ts, limits.ts, jobs.ts, local-files.ts  # for a host with no proxy of ours and no disk (docs/deploy-cloud-run.md): the security headers the server sets (SPINE_SERVER_HEADERS), limits counted in the database for every instance (SPINE_LIMITS), the hourly work as `node dist/jobs.js` (SPINE_JOBS), and whether the process keeps a file at all
 │       ├── staff/          # the jobs on the operator's side (support, billing, marketing): who holds one, at look or change, their notices and hours
@@ -137,6 +137,8 @@ cd server && npm run cli -- approve-user you@example.com      # an account waiti
 cd server && npm run cli -- disable-2fa you@example.com      # lost phone and recovery codes
 cd server && npm run cli -- delete-user you@example.com      # shows what it would remove; --yes to do it
 cd server && npm run cli -- list-users
+cd server && npm run cli -- open-app <client_id>             # opens a clinic app that waits for review, as the support job would
+cd server && npm run cli -- sandbox-people                   # a test copy only (SPINE_DOMAIN localhost or *.test): invented people to try a clinic app with
 cd server && npm run cli -- usage [--month=YYYY-MM] [--top=N]  # what each account used (AI cost estimate, questions, translation, links, storage) and how near the hidden ceilings
 
 # Install and build (npm workspaces: one install at the root; core is built first because server and web use it)

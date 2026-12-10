@@ -35,6 +35,8 @@ export interface MailerConfig {
   apiKey?: string;
   /** `name@example.com` or `Display Name <name@example.com>`. */
   sender?: string;
+  /** The file the `outbox` adapter writes to. */
+  outbox?: string;
   /** Injectable for tests. */
   fetchImpl?: typeof fetch;
 }

@@ -1,0 +1,180 @@
+// The steps of "Testing an app" in docs/integrations.md, run as a developer would on a test copy of Spine: the server with mail written to a
+// file and no relay, `cli sandbox-people`, the developer registering an app and saving its key file, `cli open-app`, a patient signing in to the
+// app, the app's server exchanging the code and opening what the patient's device sealed to it, and a visit sent to the patient's inbox and taken
+// in by their device. `npm run check:clinic-app` (needs `npm run build` and Google Chrome; CHROME and CHROME_FLAGS as for check:app). Exits 1 on a failure.
+import { spawn, execFileSync } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import puppeteer from 'puppeteer-core';
+import sodiumModule from 'libsodium-wrappers-sumo';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+
+const root = path.resolve(import.meta.dirname, '../..');
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-clinic-app-check-'));
+const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-clinic-app-keys-'));
+const UNSAFE = new Set([3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697]);
+let port;
+do { port = 3000 + Math.floor(Math.random() * 1000); } while ([port, port + 1000].some(n => UNSAFE.has(n)));
+const front = port + 1000;
+const base = `http://localhost:${front}`;
+const BACK = 'http://localhost:4000/after-spine'; // the app's own address while it is built: http is allowed for localhost
+const MASTER = 'amber-ferry-5Tq-willow-socket-27';
+const outbox = path.join(data, 'outbox.jsonl');
+const env = {
+  PATH: process.env.PATH, HOME: process.env.HOME, DATA_DIR: data, PORT: String(port), SESSION_SECRET: 'clinic-app-check-secret-clinic-app-1234',
+  SPINE_DOMAIN: `localhost:${front}`, SPINE_MAILER: 'outbox', // what the guide sets: no relay, mail written to a file
+};
+
+let failed = false;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; return ok; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const cli = (...args) => execFileSync('node', ['dist/cli.js', ...args], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
+
+// The test people, as the guide makes them.
+const people = Object.fromEntries(cli('sandbox-people').split('\n').filter(l => l.includes('\t')).map(l => { const [role, email, password] = l.split('\t'); return [email, { role, password }]; }));
+check(Object.keys(people).length === 5 && Object.values(people).every(p => p.password && !p.password.startsWith('(')), `sandbox-people makes the invented people, each with a password (${Object.keys(people).join(', ')})`);
+check(cli('sandbox-people').includes('already here'), 'and run again, it leaves them as they are');
+
+const CSP = fs.readFileSync(path.join(root, 'Caddyfile'), 'utf8').match(/Content-Security-Policy "([^"]+)"/)[1].replace('{$SPINE_RELAY_URL:}', '');
+const proxy = http.createServer((req, res) => {
+  const up = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, { ...r.headers, 'content-security-policy': CSP }); r.pipe(res); });
+  req.pipe(up);
+}).listen(front);
+const serverLog = fs.openSync(path.join(data, 'server.log'), 'w');
+const server = spawn('node', ['dist/index.js'], { cwd: path.join(root, 'server'), env, stdio: ['ignore', serverLog, serverLog] });
+let up = false;
+for (let t = 0; t < 30000 && !up; t += 250) { up = await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false); if (!up) await wait(250); }
+check(up, 'the server starts with no relay and SPINE_MAILER=outbox');
+
+const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: (process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean), defaultViewport: { width: 1280, height: 900 } });
+const end = code => { browser.close().catch(() => undefined); server.kill(); proxy.close(); fs.rmSync(data, { recursive: true, force: true }); fs.rmSync(downloads, { recursive: true, force: true }); process.exit(code); };
+const person = async () => {
+  const ctx = await browser.createBrowserContext();
+  const p = await ctx.newPage();
+  const text = () => p.evaluate(() => document.body.innerText);
+  const waitFor = async (what, ms = 20000) => { for (let t = 0; t < ms; t += 250) { if ((await text()).includes(what)) return true; await wait(250); } return false; };
+  const press = label => p.evaluate(l => { const e = [...document.querySelectorAll('button,a,label')].find(x => x.offsetParent && !x.disabled && x.innerText.trim().toLowerCase().startsWith(l.toLowerCase())); e?.click(); return !!e; }, label);
+  const go = async route => { await p.evaluate(r => { history.pushState(null, '', r); dispatchEvent(new PopStateEvent('popstate')); }, route); await wait(1500); };
+  // A first sign-in of an account the command made: the texts agreed to, the account's own password chosen, the recovery kit kept.
+  const firstSignIn = async email => {
+    await p.goto(`${base}/login`, { waitUntil: 'networkidle0' });
+    await p.type('input[type=email]', email); await p.type('input[type=password]', people[email].password);
+    await p.evaluate(() => document.querySelector('form button[type=submit]')?.click());
+    if (!await waitFor('Before you start')) return false;
+    for (const c of await p.$$('input[type=checkbox]')) await c.click();
+    await press('Agree and continue');
+    if (!await waitFor('Protect your records')) return false;
+    const pw = await p.$$('input[type=password]'); await pw[0].type(MASTER); await pw[1].type(MASTER); await press('Continue');
+    if (!await waitFor('recovery kit')) return false;
+    await (await p.$('input[type=checkbox]')).click(); await press('Continue');
+    return waitFor('Timeline', 30000);
+  };
+  const unlock = async () => {
+    if (!await waitFor('Open your records', 5000)) return;
+    await p.type('input[type=password]', MASTER);
+    await p.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Open')?.click());
+    await wait(3000);
+  };
+  return { ctx, p, text, waitFor, press, go, firstSignIn, unlock };
+};
+
+try {
+  // The developer registers the app, saves its key file, and reads its id.
+  const dev = await person();
+  check(await dev.firstSignIn('dev@example.test'), 'the developer signs in for the first time and sets up their vault');
+  const cdp = await dev.p.createCDPSession();
+  await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+  await dev.go('/clinic-apps');
+  const filled = await dev.p.evaluate((values) => {
+    const setValue = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    let n = 0;
+    for (const [label, v] of values) {
+      const lab = [...document.querySelectorAll('label')].find(x => x.innerText.trim().startsWith(label));
+      const input = lab?.htmlFor ? document.getElementById(lab.htmlFor) : lab?.querySelector('input,textarea') ?? lab?.nextElementSibling;
+      if (input) { setValue(input, v); n += 1; }
+    }
+    return n;
+  }, [['Its name, as patients and doctors know it', 'Clinica Exemplu'], ['How Spine reaches whoever runs it', 'it@clinica-exemplu.example'], ['Addresses it sends people back to, one a line', BACK]]);
+  check(filled === 3, 'the registration form takes the app’s name, contact and return address');
+  await dev.press('Save the key file');
+  let keyFile = null;
+  for (let t = 0; t < 10000 && !keyFile; t += 250) { const f = fs.readdirSync(downloads).find(x => x.endsWith('.json')); if (f) keyFile = JSON.parse(fs.readFileSync(path.join(downloads, f), 'utf8')); else await wait(250); }
+  check(keyFile?.kind === 'spine-app-keys' && !!keyFile.sign?.private && !!keyFile.box?.private, 'the page made the app’s keys and saved them as a key file');
+  await dev.press('I saved the key file'); await wait(400);
+  await dev.press('Register'); await wait(2500);
+  const app = await dev.p.evaluate(async () => (await (await fetch('/api/clinic-apps')).json()).apps?.[0] ?? null);
+  check(app?.state === 'review', `the app is registered and waits for review (${app?.state})`);
+  const secret = await dev.p.evaluate(() => document.querySelector('[role=status] .font-mono')?.textContent ?? '');
+  check(!!app && app.sign_key === keyFile?.sign?.public && app.box_key === keyFile?.box?.public, 'Spine was given the public halves of the key file’s keys');
+
+  // Opened from the command line, as the guide says.
+  check(/^opened/.test(cli('open-app', app.id)), 'cli open-app opens it');
+
+  // A patient signs in to the app.
+  const pat = await person();
+  check(await pat.firstSignIn('ana@example.test'), 'a patient signs in for the first time');
+  const verifier = randomBytes(48).toString('base64url');
+  const q = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope: 'openid email visits', state: 'st-1', nonce: 'n-1', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
+  let back = null;
+  pat.p.on('request', r => { if (r.url().startsWith(BACK)) back = new URL(r.url()); });
+  await pat.p.goto(`${base}/connect-app?${q}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  await pat.go(`/connect-app?${q}`);
+  check(await pat.waitFor('Clinica Exemplu'), 'the consent page names the app');
+  await pat.press('Allow');
+  for (let t = 0; t < 15000 && !back; t += 250) await wait(250);
+  check(back?.searchParams.get('state') === 'st-1' && !!back?.searchParams.get('code'), 'the patient comes back to the app’s address with a code and the state it sent');
+
+  // The app's server: the code for tokens, then what the patient's device sealed to it.
+  const form = { grant_type: 'authorization_code', code: back?.searchParams.get('code') ?? '', client_id: app.id, redirect_uri: BACK, code_verifier: verifier, ...(secret ? { client_secret: secret } : {}) };
+  const res = await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) });
+  const tokens = await res.json().catch(() => ({}));
+  check(res.ok && !!tokens.id_token && tokens.scope?.includes('visits'), `the code is exchanged for tokens (${res.status} ${tokens.scope ?? JSON.stringify(tokens)})`);
+  await sodiumModule.ready;
+  const s = sodiumModule;
+  const b64 = x => s.from_base64(x, s.base64_variants.URLSAFE_NO_PADDING);
+  const to64 = x => s.to_base64(x, s.base64_variants.URLSAFE_NO_PADDING);
+  let sealed = null;
+  try {
+    const outer = JSON.parse(s.to_string(b64(tokens.spine_sealed)));
+    const box = b64(outer.box);
+    sealed = JSON.parse(s.to_string(s.crypto_box_open_easy(box.slice(s.crypto_box_NONCEBYTES), box.slice(0, s.crypto_box_NONCEBYTES), b64(outer.from), b64(keyFile.box.private))));
+  } catch { /* checked below */ }
+  check(sealed?.client_id === app.id && sealed?.nonce === 'n-1' && !!sealed?.inbox?.token, 'the app opens what the patient’s device sealed to it, with the key file’s box key, and finds the inbox');
+
+  // A visit, signed and sealed as the guide's step 4 says.
+  const pdf = await PDFDocument.create();
+  pdf.addPage([595.28, 841.89]).drawText('Clinica Exemplu - control, tooth 36 (invented)', { x: 60, y: 760, size: 14, font: await pdf.embedFont(StandardFonts.Helvetica) });
+  const envelope = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date().toISOString(), kind: 'visit',
+    visit: { date: '2026-12-09', title: 'Control, tooth 36', files: [{ name: 'plan.pdf', type: 'application/pdf', data: to64(await pdf.save()) }] } });
+  const signed = JSON.stringify({ envelope, sig: to64(s.crypto_sign_detached(s.from_string(envelope), b64(keyFile.sign.private))) });
+  const body = to64(s.crypto_box_seal(s.from_string(signed), b64(sealed?.inbox?.key ?? '')));
+  const open = await fetch(`${base}/api/inbox/${sealed?.inbox?.inbox}`, { headers: { authorization: `Bearer ${sealed?.inbox?.token}` } });
+  check(open.ok && (await open.json()).state === 'open', 'the inbox answers that it is open');
+  const sent = await fetch(`${base}/api/inbox/${sealed?.inbox?.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed?.inbox?.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body }) });
+  check(sent.ok, `the visit is delivered (${sent.status})`);
+  // The patient opens Spine again (the app's address has nothing behind it here): their device takes the visit in while the records are open.
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  let taken = false;
+  for (let t = 0; t < 60000 && !taken; t += 1000) {
+    taken = await pat.p.evaluate(async () => { const r = await fetch('/api/inboxes'); return r.ok && (await r.json()).inboxes.every(i => i.waiting === 0); }).catch(() => false);
+    if (!taken) { await wait(1000); if (t % 10000 === 0) await pat.go(t % 20000 === 0 ? '/upload' : '/'); }
+  }
+  check(taken, 'the patient’s device takes the visit in');
+
+  // What the outbox holds: the mail a test copy would have sent, readable by its owner alone.
+  // A mail, sent as the server would send it: on a test copy it is a line in the outbox file, which only its owner reads.
+  const asked = await fetch(`${base}/api/auth/forgot`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ email: 'mihai@example.test' }) });
+  let mail = null;
+  for (let t = 0; t < 10000 && !mail; t += 250) { mail = fs.existsSync(outbox) ? fs.readFileSync(outbox, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).find(m => m.to === 'mihai@example.test') : null; if (!mail) await wait(250); }
+  check(asked.ok && !!mail && mail.text.includes(`localhost:${front}/`) && (fs.statSync(outbox).mode & 0o777) === 0o600, `a mail is written to the outbox, with its link to this copy, readable by its owner alone (${mail?.subject ?? asked.status})`);
+  await dev.ctx.close(); await pat.ctx.close();
+} catch (err) {
+  check(false, `the run stopped: ${err.stack?.split('\n').slice(0, 3).join(' ')}`);
+}
+console.log(failed ? 'clinic app check: FAILED' : 'clinic app check: ok');
+end(failed ? 1 : 0);

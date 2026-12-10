@@ -22,10 +22,13 @@ export default function Developers() {
       </PageIntro>
       <Section title={t('How to start')}>
         <ol className="list-decimal space-y-3 pl-5 leading-relaxed text-ink/80">
-          <li>{t('Sign in to Spine and register the app: its name, the addresses it sends people back to, and its two public keys.')} <TextLink to="/clinic-apps">{t('Register an app')}</TextLink></li>
+          <li>{t('Sign in to Spine and register the app: its name and the addresses it sends people back to. The page makes the app’s keys and gives them to you as a file to keep.')} <TextLink to="/clinic-apps">{t('Register an app')}</TextLink></li>
           <li>{t('A person at Spine checks it and opens it. You get the app’s id, and a secret for an app that runs on a server.')}</li>
           <li>{t('Sign people in with Spine, then call the routes the guides describe. Each person decides what the app may have, and can end it.')}</li>
         </ol>
+      </Section>
+      <Section title={t('Try it on your own machine')}>
+        <P>{t('Run a test copy of Spine with Docker: invented patients and a doctor in one command, your app opened with another, and mail written to a file instead of sent. It needs no AI service, and nothing on it is real.')} <TextLink to="/developers/integrations#testing-an-app">{t('How to set it up')}</TextLink></P>
       </Section>
       <Section title={t('The guides')}>
         <ul className="space-y-4">

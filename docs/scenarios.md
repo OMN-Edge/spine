@@ -1441,6 +1441,16 @@ A developer opens `/developers`, reads the guides there, points their coding ass
 
 Status: auto (`server/src/__tests__/developers.test.ts`, the keys in `apps.test.ts` and `web/src/crypto/app-keys.test.ts`, the counts in `server/src/__tests__/apps.test.ts` and `backbone.test.ts`, `core/src/__tests__/practice-store.test.ts` on SQLite and Postgres, the page in `web/src/pages/public-pages.test.tsx`, the guides' Markdown in `web/src/components/LegalText.test.tsx`).
 
+### 20.9 Whoever builds a clinic's app tries it on a test copy of Spine
+A developer runs Spine on their own machine with no AI service, makes invented people with one command, registers their app there, opens it with another, signs a patient in to it and sends a visit, and reads the mail the copy would have sent in a file.
+
+- `sandbox-people` makes a developer, two patients, a dentist with an open practice and a front-desk account, each password printed once; run again, it changes nothing; on a real address it refuses.
+- `open-app` opens a waiting app, logged as done from the command line; a declined app stays declined.
+- `SPINE_MAILER=outbox` writes each mail as a line in a file only its owner reads, and a server with a real address refuses to start with it.
+- The app registered on the copy signs a patient in, opens what the patient's device sealed to it with its key file, and delivers a visit the patient's device takes in.
+
+Status: auto (`server/src/__tests__/sandbox.test.ts`; the whole of it in a browser by `web/browser-check/clinic-app.mjs`, `npm run check:clinic-app`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.

@@ -1,6 +1,7 @@
 import { loadMailConfig } from '../config.js';
 import { createBrevoMailer } from './adapters/brevo.js';
 import { createNoneMailer } from './adapters/none.js';
+import { createOutboxMailer } from './adapters/outbox.js';
 import { MailerConfigError, type Mailer, type MailerConfig, type MailerFactory, type MailMessage } from './types.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
@@ -9,6 +10,7 @@ import { reasonOf } from '../failure.js';
 const ADAPTERS = {
   none: createNoneMailer,
   brevo: createBrevoMailer,
+  outbox: createOutboxMailer,
 } satisfies Record<string, MailerFactory>;
 
 export const MAILERS = Object.keys(ADAPTERS);

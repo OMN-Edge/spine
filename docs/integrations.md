@@ -150,7 +150,18 @@ Spine counts what each app does, month by month, for billing apps later: sign-in
 
 ## Testing an app
 
-Run a Spine of your own (`docs/self-host.md`), make an account, register the app at `/clinic-apps`, open it as an administrator (Support, Clinic apps), and sign in to it. `server/src/__tests__/apps.test.ts` plays the app's side of signing in, and `web/src/crypto/inbox.test.ts` of opening what was sealed, sending a visit and opening a reply, in TypeScript, from this page alone: they are the reference when a byte does not match.
+Build against a Spine of your own first, a test copy: nothing on it is real, so a test can be careless, and it needs no AI service, since an app calls none. The copy is a separate Spine: its accounts, apps and keys do not exist on any other, and an app is registered again on the real service when it is ready, where it waits for a person at Spine as every app does.
+
+1. **Start it.** With Docker ([self-host.md](self-host.md)): `SPINE_DOMAIN=localhost ./install.sh -e` (press Enter when it asks for an Anthropic API key: none is needed), add `SPINE_MAILER=outbox` to `.env`, then `docker compose up -d`. Spine is at `https://localhost`, with a certificate the browser warns about once. From a clone instead, [developing.md](developing.md) says how to run it.
+2. **Make the test people.** `docker compose exec web node dist/cli.js sandbox-people` makes five invented accounts and prints each one's password once: `dev@example.test` (whoever builds the app), two patients (`ana@example.test`, `mihai@example.test`), a dentist whose practice is open (`dentist@example.test`, for the `practice` scope and `spine_doctor`), and someone at the clinic's front desk (`desk@example.test`, for the [clinic backbone](clinic-backbone.md)). Each chooses its own password at its first sign-in, and its vault is made then, in the browser. Run again, it leaves the ones already there as they are.
+3. **Register the app** as `dev@example.test` at `/clinic-apps`, with a return address such as `http://localhost:4000/after-spine`, and keep the key file it saves (step 1 of the protocol).
+4. **Open it** with `docker compose exec web node dist/cli.js open-app <client_id>`, which does what a person at Spine does on the real service. A change to the app's name, contact or addresses, or new keys, make it wait again: open it again the same way.
+5. **Sign a patient in** to the app from another browser profile or a private window, then follow steps 2 to 7 of the protocol.
+6. **Read the mail.** With `SPINE_MAILER=outbox` nothing is sent: each message is a line of JSON in `outbox.jsonl` in the data directory (`docker compose exec web tail -f /data/outbox.jsonl`), with its codes and links: a code for the second step at sign-in, a link to reset a password, the message that an app's keys were replaced.
+
+The outbox and `sandbox-people` work only on a test copy: Spine refuses to start with `SPINE_MAILER=outbox`, and the command refuses to run, unless `SPINE_DOMAIN` is unset or is `localhost`, `127.0.0.1`, `[::1]` or a name under `.localhost` or `.test`; the command also refuses a database that holds any account not under `.test` or `.localhost`, so it cannot reach a real one from a test copy's shell. The copy answers on ports 80 and 443 of every network the machine is on: on a shared network, anyone there can reach it, which matters little while everything on it is invented.
+
+`server/src/__tests__/apps.test.ts` plays the app's side of signing in, `web/src/crypto/inbox.test.ts` of opening what was sealed, sending a visit and opening a reply, and `web/browser-check/clinic-app.mjs` runs the steps above in a browser and plays the app's server in JavaScript with libsodium: they are the reference when a byte does not match.
 
 ## What Spine keeps
 

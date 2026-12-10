@@ -22,6 +22,8 @@ function inline(text: string): ReactNode[] {
     if (link) {
       // Only a page of the app, a place on this page, https or mail: anything else (a `javascript:` address, `//another.host`) is shown as text.
       if (!/^(\/(?!\/)|#|https:\/\/|mailto:)/.test(link[2])) return <Fragment key={i}>{inline(link[1])}</Fragment>;
+      // The server's own pointers to the repository (server/src/routes/pointers.ts) are a page load, not a page of the app: the app has none by those names.
+      if (/^\/(docs|source|security|integrations)$/.test(link[2])) return <a key={i} href={link[2]} rel="external" className="text-brand-600 hover:underline">{inline(link[1])}</a>;
       if (link[2].startsWith('/')) return <Link key={i} to={link[2]} className="text-brand-600 hover:underline">{inline(link[1])}</Link>;
       if (link[2].startsWith('#')) return <a key={i} href={link[2]} className="text-brand-600 hover:underline">{inline(link[1])}</a>;
       return <a key={i} href={link[2]} target="_blank" rel="noopener noreferrer" className="text-brand-600 hover:underline">{inline(link[1])}</a>;

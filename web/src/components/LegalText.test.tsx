@@ -23,6 +23,14 @@ describe('the guides’ Markdown', () => {
     expect(html).not.toContain('target="_blank" rel="noopener noreferrer" class="text-brand-600 hover:underline">the step');
   });
 
+  it('loads the server\'s pointers to the repository as pages, and moves to a page of the app within it', () => {
+    const html = draw('[setup](/docs) [guide](/developers/clinic-backbone)');
+    expect(html).toContain('<a href="/docs" rel="external"');
+    const guide = html.match(/<a [^>]*href="\/developers\/clinic-backbone"[^>]*>/)?.[0] ?? '';
+    expect(guide).not.toBe('');
+    expect(guide).not.toContain('rel="external"');
+  });
+
   it('links only to the app, this page, https or mail, and shows anything else as text', () => {
     const html = draw('[a](javascript:alert(1)) [b](//evil.example/x) [c](https://example.com) [d](mailto:x@example.com)');
     expect(html).not.toContain('javascript:');
