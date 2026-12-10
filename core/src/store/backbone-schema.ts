@@ -3,15 +3,16 @@
  * sealed by the app with the clinic's key, which Spine never holds. Each schema file puts it at its end.
  */
 export const backboneSchema = `
--- A clinic using the backbone: its name, the app it was made through, and the clinic's key sealed under its recovery key (the printed key opens it).
+-- A clinic using the backbone: its name, the app it was made through, and the public half of the key pair its printed recovery key makes. Sizes are
+-- BIGINT: a clinic passes 2 GB.
 CREATE TABLE IF NOT EXISTS backbone_clinics (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
   app_id TEXT NOT NULL,
   name TEXT NOT NULL,
   key_version INTEGER NOT NULL DEFAULT 1,
-  recovery_wrapped TEXT NOT NULL,
-  bytes INTEGER NOT NULL DEFAULT 0,
+  recovery_key TEXT NOT NULL,
+  bytes BIGINT NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -40,6 +41,15 @@ CREATE TABLE IF NOT EXISTS backbone_keys (
   PRIMARY KEY (clinic_id, version, member_id)
 );
 
+-- Each version of the clinic's key sealed to the recovery key's public half: written once for each version, never replaced, so nobody (an admin
+-- included) can take the owner's way back from them.
+CREATE TABLE IF NOT EXISTS backbone_recovery (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  version INTEGER NOT NULL,
+  wrapped TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, version)
+);
+
 -- An invitation to join a clinic, by the hash of its code, for a week.
 CREATE TABLE IF NOT EXISTS backbone_invites (
   code_hash TEXT PRIMARY KEY,
@@ -55,6 +65,7 @@ CREATE TABLE IF NOT EXISTS backbone_sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
   app_id TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -67,7 +78,7 @@ CREATE TABLE IF NOT EXISTS backbone_records (
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   file_id TEXT NOT NULL,
   key_version INTEGER NOT NULL,
-  size INTEGER NOT NULL,
+  size BIGINT NOT NULL,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -79,6 +90,7 @@ CREATE TABLE IF NOT EXISTS backbone_log (
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   member_id TEXT NOT NULL,
   action TEXT NOT NULL,
+  target_id TEXT,
   file_id TEXT,
   record_id TEXT,
   at TEXT NOT NULL

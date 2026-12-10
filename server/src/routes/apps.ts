@@ -171,6 +171,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const g = await store().apps.endGrant(req.userId, req.params.id, now);
     if (!g) return reply.status(404).send({ error: 'no such connection' });
     if (g.inbox_id) await store().inboxes.end(req.userId, g.inbox_id, now);
+    // And every session of the clinic backbone made from it (M-62).
+    await store().backbone.endSessions(req.userId, g.id);
     return reply.send({ ok: true });
   });
 
