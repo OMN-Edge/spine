@@ -46,9 +46,14 @@ describe('a clinic’s inbox', () => {
     const inbox = await newInbox(sofia, 'https://spine.test');
     const s = await sodium();
     const albastra = await clinicApp('Clinica Albastră');
-    const sealed = await sealForApp(sofia, albastra.clinic.box_key, { v: 1, at: '2026-12-09T09:00:00.000Z', profile: { name: 'Sofia Exemplu', born: '1990-01-01' }, inbox: inbox.code });
+    const payload = { v: 1 as const, at: '2026-12-09T09:00:00.000Z', client_id: 'app-1', nonce: 'n-1', profile: { name: 'Sofia Exemplu', born: '1990-01-01' }, inbox: inbox.code };
+    const sealed = await sealForApp(sofia, { id: 'app-1', box_key: albastra.clinic.box_key }, payload);
     const opened = albastra.signedIn(sealed);
-    expect(opened.from).toBe(toB64(s, sofia.publicKey));
+    // Her key for this app: the same each time, not the account's, and another for every other app, so two apps cannot join her by it.
+    expect(opened.from).not.toBe(toB64(s, sofia.publicKey));
+    expect(albastra.signedIn(await sealForApp(sofia, { id: 'app-1', box_key: albastra.clinic.box_key }, payload)).from).toBe(opened.from);
+    expect(albastra.signedIn(await sealForApp(sofia, { id: 'app-2', box_key: albastra.clinic.box_key }, payload)).from).not.toBe(opened.from);
+    expect(opened.payload).toMatchObject({ client_id: 'app-1', nonce: 'n-1' });
     expect(opened.payload.profile).toEqual({ name: 'Sofia Exemplu', born: '1990-01-01' });
     const scanned = opened.payload.inbox as InboxCode;
     expect(scanned).toEqual({ v: 1, server: 'https://spine.test', inbox: inbox.id, key: inbox.publicKey, token: inbox.token });

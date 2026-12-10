@@ -27,9 +27,15 @@ import {
 /** A full time with its zone, as a device sends it (`toISOString`). */
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-function lifetimeMs(body: { expires_days?: unknown; expires_hours?: unknown }): { ms: number } | { error: string } {
-  const { expires_days: days, expires_hours: hours } = body;
-  if (days !== undefined && hours !== undefined) return { error: 'give expires_days or expires_hours, not both' };
+function lifetimeMs(body: { expires_days?: unknown; expires_hours?: unknown; expires_at?: unknown }): { ms: number } | { error: string } {
+  const { expires_days: days, expires_hours: hours, expires_at: at } = body;
+  if ([days, hours, at].filter(v => v !== undefined).length > 1) return { error: 'give one of expires_days, expires_hours or expires_at' };
+  // An exact end (a link for an appointment ends when the person was told it would), from a minute to thirty days on.
+  if (at !== undefined) {
+    const ms = typeof at === 'string' && ISO_TIME.test(at) ? Date.parse(at) - Date.now() : NaN;
+    if (!(ms >= 60_000 && ms <= 30 * 86_400_000)) return { error: 'expires_at must be a time from a minute to thirty days from now' };
+    return { ms };
+  }
   if (hours !== undefined) {
     if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > 720) return { error: 'expires_hours must be 1-720' };
     return { ms: hours * 3_600_000 };
@@ -362,6 +368,7 @@ export async function shareRoutes(app: HttpApp) {
       allow_download?: unknown;
       overview?: unknown;
       opens_at?: unknown;
+      expires_at?: unknown;
     };
   }>('/api/share-links', async (req, reply) => {
     const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody, opens_at: opensAt = null } = req.body ?? {};
@@ -556,6 +563,9 @@ export async function shareRoutes(app: HttpApp) {
       const lifetime = lifetimeMs(body);
       if ('error' in lifetime) return reply.status(400).send({ error: lifetime.error });
       patch.expiresAt = new Date(Date.now() + lifetime.ms).toISOString();
+      // A link that opens later cannot be made to end before it opens: it would never open.
+      const opens = (await getStore().shareLinks.findFor(req.userId, req.params.id))?.opens_at;
+      if (opens && Date.parse(patch.expiresAt) <= Date.parse(opens)) return reply.status(400).send({ error: 'this link opens later; it must end after it opens', code: 'ends_before_it_opens' });
     }
     for (const [key, field] of [['include_scans', 'includeScans'], ['require_approval', 'requireApproval'], ['allow_chat', 'allowChat'], ['allow_download', 'allowDownload']] as const) {
       if (body[key] === undefined) continue;

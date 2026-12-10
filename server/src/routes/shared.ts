@@ -358,6 +358,8 @@ export async function sharedRoutes(app: FastifyInstance, opts: SharedRouteOption
     if (approval === true && (await accountEntitlements(req.userId))?.approvalMode === false) return reply.status(402).send({ error: 'approving visitors is not part of the account’s plan', code: 'plan_required' });
     // Giving one that ended a new end makes it live again, so it takes a place among the live ones.
     const ended = expires !== undefined && SHARE_ID.test(req.params.id) ? await getAccountsStore().shared.get(req.params.id) : null;
+    // A link that opens later never ends before it opens.
+    if (ended?.opensAt && Date.parse(expires as string) <= Date.parse(ended.opensAt)) return reply.status(400).send({ error: 'this link opens later; it must end after it opens', code: 'ends_before_it_opens' });
     if (ended && ended.userId === req.userId && Date.parse(ended.expiresAt) <= Date.now() && (await getAccountsStore().shared.usage(req.userId, new Date().toISOString())).bundles >= (await liveSharesFor(req.userId))) {
       return reply.status(409).send({ error: 'too many shares are live; revoke one first', code: 'too_many' });
     }

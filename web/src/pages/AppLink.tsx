@@ -59,11 +59,13 @@ export default function AppLink() {
     try {
       const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
       if (!key) throw new Error('the inbox does not open');
-      const made = await api.share.create({ label: app.name, scope: 'all', expires_hours: w.hours, include_scans: true, require_approval: false, ...(w.opens ? { opens_at: w.opens.toISOString() } : {}) });
-      const sealed = await sealReply(key, app.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at, ...(w.opens ? { opens: w.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
+      // The window as it is now, with the exact end the person was shown: a link given later does not last longer.
+      const now = windowOf(request);
+      const made = await api.share.create({ label: app.name, scope: 'all', expires_at: now.until.toISOString(), include_scans: true, require_approval: false, ...(now.opens ? { opens_at: now.opens.toISOString() } : {}) });
+      const sealed = await sealReply(key, app.box_key, { v: 1, kind: 'link', address: made.url, until: made.expires_at, ...(now.opens ? { opens: now.opens.toISOString() } : {}), appointment: request.starts.toISOString() });
       window.location.assign(backTo(request, { sealed }));
-    } catch {
-      setError(t('The link was not made. Check your connection and try again.'));
+    } catch (err) {
+      setError((err as { code?: string }).code === 'nothing_to_share' ? t('There is nothing in these records to share yet. Add your documents first, then give the link from the app again.') : t('The link was not made. Check your connection and try again.'));
       setBusy(false);
     }
   };

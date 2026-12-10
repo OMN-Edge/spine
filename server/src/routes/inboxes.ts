@@ -103,7 +103,10 @@ export async function inboxRoutes(app: FastifyInstance) {
     const token = tokenOf(req);
     if (!token || !ID.test(req.params.id)) return null;
     const inbox = await store().inboxes.byToken(req.params.id, sha256(token));
-    return inbox?.state === 'open' ? inbox : null;
+    if (inbox?.state !== 'open') return null;
+    // An inbox made for a registered app works only while the app is open: one the support job closed, or that waits after a change, sends nothing.
+    if (inbox.app_id && (await store().apps.byId(inbox.app_id))?.state !== 'open') return null;
+    return inbox;
   };
 
   app.options('/api/inbox/:id', async (_req, reply) => openToClinics(reply).status(204).send());

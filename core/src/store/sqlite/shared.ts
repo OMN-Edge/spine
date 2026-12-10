@@ -21,7 +21,7 @@ export function sharedRepository(db: Database): SharedRepository {
   const wasEnded = db.prepare('SELECT 1 FROM ended_shares WHERE id = ?');
   const insert = db.prepare('INSERT INTO shared_bundles (id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, kind, reviewed_at, pass_check, profile_id, opens_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const cards = db.prepare("SELECT COUNT(*) AS n FROM shared_bundles WHERE user_id = ? AND kind = 'card' AND revoked_at IS NULL");
-  const replace = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ?, size = ?, blobs = ?, blob_bytes = ?, pass_check = COALESCE(?, pass_check), profile_id = COALESCE(?, profile_id), opens_at = ? WHERE id = ? AND user_id = ?');
+  const replace = db.prepare('UPDATE shared_bundles SET expires_at = ?, require_approval = ?, size = ?, blobs = ?, blob_bytes = ?, pass_check = COALESCE(?, pass_check), profile_id = COALESCE(?, profile_id), opens_at = COALESCE(?, opens_at) WHERE id = ? AND user_id = ?');
   const reviewed = db.prepare('UPDATE shared_bundles SET reviewed_at = ?, reminded_at = NULL WHERE id = ?');
   const touchCard = db.prepare("UPDATE shared_bundles SET reviewed_at = ?, reminded_at = NULL WHERE id = ? AND user_id = ? AND kind = 'card' AND revoked_at IS NULL");
   const toRemind = db.prepare("SELECT id, user_id FROM shared_bundles WHERE kind = 'card' AND revoked_at IS NULL AND COALESCE(reviewed_at, created_at) < ? AND (reminded_at IS NULL OR reminded_at < ?)");

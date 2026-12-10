@@ -19,13 +19,17 @@ export function requestOf(search: string): Request | null {
   return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
 }
 
-/** The address to send the person back to when they say no (RFC 6749 §4.1.2.1). */
-export function refusalTo(r: Request): string {
+/** The address to send the person back to when they say no (RFC 6749 §4.1.2.1), with the issuer, as a yes has (RFC 9207). */
+export function refusalTo(r: Request, issuer: string): string {
   const back = new URL(r.redirect_uri);
   back.searchParams.set('error', 'access_denied');
   if (r.state !== undefined) back.searchParams.set('state', r.state);
+  back.searchParams.set('iss', issuer);
   return back.toString();
 }
+
+/** A time as the guide asks for it: ISO 8601 with its zone (`Z` or an offset), so it is never read in the browser's own zone. */
+const ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 const HOUR = 3_600_000;
 const BEFORE = 2 * HOUR;
@@ -37,17 +41,18 @@ export interface LinkRequest { client_id: string; redirect_uri: string; state?: 
 export function linkRequestOf(search: string, now = Date.now()): LinkRequest | null {
   const q = new URLSearchParams(search);
   const client = q.get('client_id'), back = q.get('redirect_uri');
-  const starts = new Date(q.get('starts_at') ?? ''), ends = new Date(q.get('ends_at') ?? q.get('starts_at') ?? '');
-  if (!client || !back || Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime())) return null;
-  if (ends < starts || ends.getTime() - starts.getTime() > 12 * HOUR || ends.getTime() + AFTER <= now || starts.getTime() - now > 29 * 24 * HOUR) return null;
+  const startsAt = q.get('starts_at') ?? '', endsAt = q.get('ends_at') ?? '';
+  if (!client || !back || !ZONED.test(startsAt) || !ZONED.test(endsAt)) return null;
+  const starts = new Date(startsAt), ends = new Date(endsAt);
+  if (ends < starts || ends.getTime() - starts.getTime() > 12 * HOUR || ends.getTime() + AFTER <= now || starts.getTime() - now > 30 * 24 * HOUR) return null;
   return { client_id: client, redirect_uri: back, state: q.get('state') ?? undefined, starts, ends, note: (q.get('note') ?? '').slice(0, 200) };
 }
 
-/** When the link opens and ends, and how many hours it lives from now (what a link is made with). */
-export function windowOf(r: LinkRequest, now = Date.now()): { opens: Date | null; until: Date; hours: number } {
+/** When the link opens and ends: the link is made with exactly this end, whenever the person gives it. */
+export function windowOf(r: LinkRequest, now = Date.now()): { opens: Date | null; until: Date } {
   const until = new Date(r.ends.getTime() + AFTER);
   const opens = r.starts.getTime() - BEFORE > now ? new Date(r.starts.getTime() - BEFORE) : null;
-  return { opens, until, hours: Math.min(720, Math.max(1, Math.ceil((until.getTime() - now) / HOUR))) };
+  return { opens, until };
 }
 
 /** Where the person goes back: the app's address, with the sealed answer and the state after the `#`. */

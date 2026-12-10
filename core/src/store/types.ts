@@ -72,8 +72,9 @@ export * from './types/records.js';
  *     `certificateHeld`, reached only after the support job is checked.
  * 11. `practices.bySlug` and `ofUsers` — a practice's profile is public on purpose (docs/doctors.md), read by its random address or by the accounts a
  *     caller is connected with; `seenBefore(callerId, …)` is scoped by the caller and answers other accounts' register entries to the support job only.
- * 12. `apps.byId` and `apps.takeCode` — an app sends a person to Spine by its public id, and exchanges a one-time code it holds, before there is an acting
- *     user; `apps.waiting` and `decide` are the operator's side (support), as in 10.
+ * 12. `apps.byId`, `apps.takeCode` and `apps.grantById` — an app sends a person to Spine by its public id, exchanges a one-time code it holds, and asks
+ *     who signed in with a token that names the grant, before there is an acting user; `apps.waiting`, `opened`, `decide` and `close` are the operator's
+ *     side (support), as in 10.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a

@@ -59,6 +59,11 @@ describe('sealed shares on the server', () => {
     expect(meta.statusCode).toBe(403);
     expect(meta.json()).toMatchObject({ code: 'not_yet', opens_at: expect.stringMatching(/^\d{4}-/) });
     expect((await get(`/api/shared/${share}/bundle`)).statusCode).toBe(403);
+    // Sent again by a device that does not send the opening time, it keeps it.
+    expect((await publish(share, randomBytes(10), owner)).statusCode).toBe(201);
+    expect((await get(`/api/shared/${share}/meta`)).statusCode).toBe(403);
+    // Its end cannot be moved before its opening.
+    expect((await app.inject({ method: 'PATCH', url: `/api/shared/${share}`, headers: { cookie: owner }, payload: { expires_at: inHours(1) } })).json().code).toBe('ends_before_it_opens');
     // Sent again with an opening time already passed, it opens.
     expect((await publish(share, randomBytes(10), owner, { 'x-spine-opens': new Date(Date.now() - 60_000).toISOString() })).statusCode).toBe(201);
     expect((await get(`/api/shared/${share}/meta`)).statusCode).toBe(200);

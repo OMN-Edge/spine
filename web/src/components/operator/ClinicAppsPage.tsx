@@ -6,7 +6,7 @@ import { action } from '../buttons';
 import { Loading } from '../ui';
 
 /**
- * Clinic apps that wait before people can sign in to them with Spine (docs/integrations.md, SECURITY.md **M-61**). Someone with the support job looks
+ * Clinic apps registered with Spine, those that wait first and then those open (an open one that misbehaves is closed here). Those that wait before people can sign in to them with Spine (docs/integrations.md, SECURITY.md **M-61**). Someone with the support job looks
  * at the name (is it a clinic's, and not one pretending to be another's or Spine's), the addresses it sends people back to (do they belong to it),
  * and who registered it, and opens it or declines it with a reason its owner reads.
  */
@@ -19,8 +19,8 @@ export default function ClinicAppsPage() {
   useEffect(load, [load]);
   return (
     <div>
-      <h1 className="font-display text-2xl text-gray-900">{t('Clinic apps waiting')}</h1>
-      <p className="mt-1 max-w-2xl text-sm text-gray-600">{t('Check that the name is a clinic’s own, not one pretending to be another’s or Spine’s, and that the addresses belong to it. Open it, or say why not.')}</p>
+      <h1 className="font-display text-2xl text-gray-900">{t('Clinic apps')}</h1>
+      <p className="mt-1 max-w-2xl text-sm text-gray-600">{t('Check that the name is a clinic’s own, not one pretending to be another’s or Spine’s, and that the addresses belong to it. Open it, or say why not. An open app that misbehaves can be closed: everyone it signed in is signed out of it, and it can send nothing more.')}</p>
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       {apps === null ? <Loading className="mt-4 text-sm text-gray-500" /> : apps.length === 0 ? <p className="mt-6 text-sm text-gray-600">{t('Nothing waits.')}</p> : (
         <ul className="mt-6 space-y-4">{apps.map(a => <Waiting key={a.id} a={a} when={format.dateTime(a.updated_at)} onDone={load} />)}</ul>
@@ -41,7 +41,7 @@ function Waiting({ a, when, onDone }: { a: ClinicApp & { owner_email: string | n
   };
   return (
     <li className="rounded-lg border border-gray-200 bg-white p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2"><p className="font-medium text-gray-900">{a.name}</p><p className="text-xs text-gray-500">{when}</p></div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><p className="font-medium text-gray-900">{a.name} <span className="text-sm font-normal text-gray-600">{a.state === 'open' ? t('open') : t('waiting')}</span></p><p className="text-xs text-gray-500">{when}</p></div>
       <dl className="mt-3 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         <dt className="text-gray-500">{t('Registered by')}</dt><dd className="text-gray-900">{a.owner_email ?? ''}</dd>
         <dt className="text-gray-500">{t('Contact')}</dt><dd className="text-gray-900">{a.contact}</dd>
@@ -51,8 +51,10 @@ function Waiting({ a, when, onDone }: { a: ClinicApp & { owner_email: string | n
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         {declining
-          ? <><button type="button" disabled={busy || !note.trim()} onClick={() => void decide('declined')} className={action({ kind: 'danger', size: 'sm' })}>{t('Decline')}</button><button type="button" onClick={() => setDeclining(false)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Cancel')}</button></>
-          : <><button type="button" disabled={busy} onClick={() => void decide('open')} className={action({ size: 'sm' })}>{t('Open the app')}</button><button type="button" onClick={() => setDeclining(true)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Decline, with a reason')}</button></>}
+          ? <><button type="button" disabled={busy || !note.trim()} onClick={() => void decide('declined')} className={action({ kind: 'danger', size: 'sm' })}>{a.state === 'open' ? t('Close it') : t('Decline')}</button><button type="button" onClick={() => setDeclining(false)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Cancel')}</button></>
+          : a.state === 'open'
+            ? <button type="button" onClick={() => setDeclining(true)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Close it, with a reason')}</button>
+            : <><button type="button" disabled={busy} onClick={() => void decide('open')} className={action({ size: 'sm' })}>{t('Open the app')}</button><button type="button" onClick={() => setDeclining(true)} className={action({ kind: 'outlined', size: 'sm' })}>{t('Decline, with a reason')}</button></>}
       </div>
     </li>
   );

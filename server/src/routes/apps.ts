@@ -31,6 +31,8 @@ const NAME = 80;
 const ADDRESSES = 5;
 
 const line = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v.trim() : null);
+/** A value the app gets back exactly as it sent it (`state`, `nonce`): checked, never changed. */
+const exact = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v : null);
 
 /** A return address an app may register: https, or http on the machine itself while it is being built; no fragment, no user in it. */
 export function returnAddressOk(v: unknown): v is string {
@@ -119,35 +121,38 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const scopes = Array.isArray(b.scope) && b.scope.every(x => (SCOPES as readonly string[]).includes(x as string)) ? [...new Set(b.scope as Scope[])] : null;
     if (!scopes || !scopes.includes('openid')) return reply.status(400).send({ error: 'the scopes, with openid', code: 'scope' });
     if (typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256') return reply.status(400).send({ error: 'a PKCE challenge, S256', code: 'pkce' });
-    const state = b.state === undefined ? null : line(b.state, 500);
-    const nonce = b.nonce === undefined ? null : line(b.nonce, 200);
+    const state = b.state === undefined ? null : exact(b.state, 500);
+    const nonce = b.nonce === undefined ? null : exact(b.nonce, 200);
     if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined) return reply.status(400).send({ error: 'state and nonce are short text' });
     const sealed = b.sealed === undefined || b.sealed === null ? null : typeof b.sealed === 'string' && b.sealed.length <= SEALED_BYTES && /^[A-Za-z0-9_-]+$/.test(b.sealed) ? b.sealed : undefined;
     if (sealed === undefined) return reply.status(400).send({ error: 'what the device sealed, in base64url' });
     const now = new Date().toISOString();
-    // Visits and appointment links need an inbox, made on the device for this app.
-    let inboxId: string | null = null;
-    let profileId: string | null = null;
-    if (scopes.includes('visits') || scopes.includes('links')) {
-      const inbox = inboxFields(b.inbox as Record<string, unknown> | undefined);
-      if (!inbox) return reply.status(400).send({ error: 'visits and links need an inbox', code: 'inbox' });
+    // Everything is checked before anything is written, so a refusal leaves nothing behind.
+    if (b.practice !== undefined && b.practice !== null && (typeof b.practice !== 'string' || !SLUG.test(b.practice))) return reply.status(400).send({ error: 'a practice’s address' });
+    const inbox = scopes.includes('visits') || scopes.includes('links') ? inboxFields(b.inbox as Record<string, unknown> | undefined) : null;
+    if ((scopes.includes('visits') || scopes.includes('links')) && !inbox) return reply.status(400).send({ error: 'visits and links need an inbox', code: 'inbox' });
+    if (inbox) {
       const before = await s.apps.grantOf(req.userId, a.id);
       const open = (await s.inboxes.list(req.userId)).filter(i => i.state === 'open' && i.id !== before?.inbox_id);
       if (open.length >= OPEN_INBOXES_LIMIT) return reply.status(409).send({ error: 'ten clinics at most: disconnect one first', code: 'too_many' });
-      await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
-      inboxId = inbox.id;
-      profileId = inbox.profile_id;
     }
-    // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
-    if (b.practice !== undefined && b.practice !== null) {
-      if (typeof b.practice !== 'string' || !SLUG.test(b.practice)) return reply.status(400).send({ error: 'a practice’s address' });
-      const p = await s.practices.bySlug(b.practice);
-      if (p && p.state === 'open' && p.user_id !== req.userId) await s.practices.connect(req.userId, p.user_id, 'clinic', randomUUID(), now);
-    }
-    const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: profileId, inbox_id: inboxId }, now);
-    if (replaced) await s.inboxes.end(req.userId, replaced, now);
     const code = randomBytes(32).toString('base64url');
-    await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+    try {
+      // Visits and appointment links go to an inbox, made on the device for this app.
+      if (inbox) await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
+      const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null }, now);
+      if (replaced) await s.inboxes.end(req.userId, replaced, now);
+      // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
+      if (typeof b.practice === 'string') {
+        const p = await s.practices.bySlug(b.practice);
+        if (p && p.state === 'open' && p.user_id !== req.userId) await s.practices.connect(req.userId, p.user_id, 'clinic', randomUUID(), now);
+      }
+      await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+    } catch (err) {
+      // An inbox made for a consent that did not finish takes nothing in.
+      if (inbox) await s.inboxes.end(req.userId, inbox.id, now).catch(e => req.log.warn({ err: (e as Error).message }, 'the inbox of a consent that did not finish was not ended'));
+      throw err;
+    }
     const back = new URL(b.redirect_uri);
     back.searchParams.set('code', code);
     if (state !== null) back.searchParams.set('state', state);
@@ -161,7 +166,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     return reply.header('Cache-Control', 'no-store').send({ grants: grants.map(g => grantOut(g, apps.get(g.app_id) ?? null)) });
   });
 
-  app.post<{ Params: { id: string } }>('/api/app-grants/:id/end', { preHandler: [requireAuth] }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/app-grants/:id/end', { preHandler: [requireAuth], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const now = new Date().toISOString();
     const g = await store().apps.endGrant(req.userId, req.params.id, now);
     if (!g) return reply.status(404).send({ error: 'no such connection' });
@@ -201,20 +206,23 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
         const p = await s.practices.mine(user.id);
         if (p?.state === 'open') claims.spine_practice = { slug: p.slug, name: `${p.title} ${p.name}`.trim(), profile: publicUrl(`/dr/${p.slug}`) };
       }
-      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, uid: user.id });
+      // The access token names the grant (a random id for this person and this app), never the account: two apps cannot join people by it.
+      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
       return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: code.scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
     });
   });
 
   app.options('/api/oauth/userinfo', async (_req, reply) => openToApps(reply).status(204).send());
-  app.get('/api/oauth/userinfo', async (req, reply) => {
+  app.get('/api/oauth/userinfo', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     openToApps(reply);
     const m = typeof req.headers.authorization === 'string' ? /^Bearer (\S+)$/.exec(req.headers.authorization) : null;
-    const claims = m ? signer.verify(m[1]) : null;
-    if (!claims || claims.aud !== `${issuer()}/api/oauth/userinfo` || typeof claims.uid !== 'string') return reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_token"').send({ error: 'invalid_token' });
-    const grant = await store().apps.grantOf(claims.uid, String(claims.client_id));
-    const user = await store().users.findById(claims.uid);
-    if (!grant || grant.state !== 'open' || !user) return reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_token"').send({ error: 'invalid_token' });
+    const claims = m ? signer.verify(m[1], 'at+jwt') : null;
+    const refuse = () => reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_token"').send({ error: 'invalid_token' });
+    if (!claims || claims.aud !== `${issuer()}/api/oauth/userinfo` || typeof claims.gid !== 'string') return refuse();
+    const grant = await store().apps.grantById(claims.gid);
+    const a = grant ? await store().apps.byId(grant.app_id) : null;
+    const user = grant ? await store().users.findById(grant.user_id) : null;
+    if (!grant || grant.state !== 'open' || grant.app_id !== claims.client_id || a?.state !== 'open' || !user) return refuse();
     const scope = String(claims.scope ?? '').split(' ');
     return reply.send({ sub: claims.sub, ...(scope.includes('email') ? { email: user.email, email_verified: !!user.email_verified_at } : {}) });
   });
@@ -234,14 +242,14 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     return reply.send({ app: appOut((await store().apps.byId(id))!), client_secret: secret });
   });
 
-  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/clinic-apps/:id', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/clinic-apps/:id', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
     const fields = appFieldsOf(req.body ?? {});
     if (!fields) return reply.status(400).send({ error: 'a name, one to five return addresses (https), a signing key and a box key' });
     const done = await store().apps.change(req.userId, req.params.id, fields, new Date().toISOString());
     return done ? reply.send({ app: appOut((await store().apps.byId(req.params.id))!) }) : reply.status(404).send({ error: 'no such app' });
   });
 
-  app.post<{ Params: { id: string } }>('/api/clinic-apps/:id/secret', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
+  app.post<{ Params: { id: string } }>('/api/clinic-apps/:id/secret', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
     const secret = randomBytes(32).toString('base64url');
     const done = await store().apps.setSecret(req.userId, req.params.id, hashOf(secret), new Date().toISOString());
     return done ? reply.send({ client_secret: secret }) : reply.status(404).send({ error: 'no such app' });
@@ -250,9 +258,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   // ---- The operator's side (support): every app waits for a person ----
 
   app.get('/api/admin/clinic-apps', { preHandler: [requireAuth, deskLook] }, async (_req, reply) => {
-    const waiting = await store().apps.waiting();
-    const owners = await Promise.all(waiting.map(a => store().users.findById(a.user_id)));
-    return reply.header('Cache-Control', 'no-store').send({ apps: waiting.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null })) });
+    const listed = [...await store().apps.waiting(), ...await store().apps.opened()];
+    const owners = await Promise.all(listed.map(a => store().users.findById(a.user_id)));
+    return reply.header('Cache-Control', 'no-store').send({ apps: listed.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null })) });
   });
 
   app.post<{ Params: { id: string }; Body: { decision?: unknown; note?: unknown } }>('/api/admin/clinic-apps/:id/decision', { preHandler: [requireAuth, deskChange, requireRecentAuth] }, async (req, reply) => {
@@ -260,7 +268,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const text = line(note ?? '', 500);
     if ((decision !== 'open' && decision !== 'declined') || text === null || (decision === 'declined' && !text)) return reply.status(400).send({ error: 'open, or declined with a reason' });
     const at = new Date().toISOString();
-    const done = await store().apps.decide(req.params.id, decision, decision === 'declined' ? text : null, req.userId, at);
+    // An app waiting is opened or declined; one open is closed (declined), which ends what everyone allowed it and every inbox made for it.
+    const done = await store().apps.decide(req.params.id, decision, decision === 'declined' ? text : null, req.userId, at)
+      || (decision === 'declined' && await store().apps.close(req.params.id, text, req.userId, at));
     if (!done) return reply.status(404).send({ error: 'no app waits under that id' });
     await store().staff.log({ at, actor_id: req.userId, subject_id: req.params.id, kind: `clinic_app_${decision}`, detail: '' });
     return reply.send({ ok: true });

@@ -27,7 +27,8 @@ export default function ConnectApp() {
   const [doctor, setDoctor] = useState<PublicPractice | null>(null);
   const [who, setWho] = useState('');
   const [ticked, setTicked] = useState<Set<AppScope>>(new Set(request?.scope ?? []));
-  const [withDoctor, setWithDoctor] = useState(true);
+  // Off until the patient ticks it: a connection is always the patient's move (M-60).
+  const [withDoctor, setWithDoctor] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -60,7 +61,7 @@ export default function ConnectApp() {
     setError('');
     try {
       const scope = request.scope.filter(s => s === 'openid' || ticked.has(s));
-      const payload: AppPayload = { v: 1, at: new Date().toISOString() };
+      const payload: AppPayload = { v: 1, at: new Date().toISOString(), client_id: app.id, nonce: request.nonce ?? null };
       if (scope.includes('profile') || scope.includes('health')) {
         const view = await api.emergency.get();
         if (scope.includes('profile')) payload.profile = { name: view.from_profile.name, born: view.from_profile.born };
@@ -73,7 +74,7 @@ export default function ConnectApp() {
         inbox = { id: made.id, profile_id: profile, public_key: made.publicKey, sealed_private_key: made.sealedPrivateKey, token_hash: made.tokenHash, clinic_pin: await pinAppKey(unlocked, made.id, app.sign_key) };
         payload.inbox = made.code;
       }
-      const sealed = payload.profile || payload.health || payload.inbox ? await sealForApp(unlocked, app.box_key, payload) : null;
+      const sealed = payload.profile || payload.health || payload.inbox ? await sealForApp(unlocked, app, payload) : null;
       const { redirect } = await api.apps.consent({
         client_id: request.client_id, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
         sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}),
@@ -90,6 +91,7 @@ export default function ConnectApp() {
     <Page>
       <h1 className="font-display text-3xl leading-tight text-gray-900">{t('{app} wants to connect to your Spine', { app: app.name })}</h1>
       <p className="mt-2 text-gray-700">{t('Tick what it may have. Untick what it may not.')}</p>
+      <p className="mt-1 text-sm text-gray-600">{t('You go back to {host} afterwards.', { host: new URL(request.redirect_uri).host })}</p>
       <ul className="mt-5 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
         <li className="flex items-start gap-3 px-4 py-3"><input type="checkbox" checked disabled className="mt-1" aria-label={LABELS.openid} /><span className="text-gray-900">{LABELS.openid}</span></li>
         {optional.map(s => (
@@ -104,7 +106,7 @@ export default function ConnectApp() {
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <div className="mt-5 flex flex-wrap gap-3">
         <button type="button" disabled={busy} onClick={() => void allow()} className={action({ size: 'lg' })}>{t('Allow')}</button>
-        <button type="button" disabled={busy} onClick={() => window.location.assign(refusalTo(request))} className={action({ kind: 'outlined', size: 'lg' })}>{t('Not now')}</button>
+        <button type="button" disabled={busy} onClick={() => window.location.assign(refusalTo(request, window.location.origin))} className={action({ kind: 'outlined', size: 'lg' })}>{t('Not now')}</button>
       </div>
     </Page>
   );

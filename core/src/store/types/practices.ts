@@ -335,7 +335,14 @@ export interface AppRepository {
 
   // The operator's side, after the support job is checked.
   waiting(): Promise<ClinicAppRecord[]>;
+  /** The apps open now, for the support job to close one that misbehaves. */
+  opened(): Promise<ClinicAppRecord[]>;
+  /** Opens or declines an app waiting for review. */
   decide(appId: string, state: 'open' | 'declined', note: string | null, reviewerId: string, now: string): Promise<boolean>;
+  /** Closes an open app: declined with the note, every grant of it ended, its codes gone, and every inbox made for it ended (what waits in them too). */
+  close(appId: string, note: string, reviewerId: string, now: string): Promise<boolean>;
+  /** A grant by its id, for the userinfo route: the access token names the grant, never the account. */
+  grantById(grantId: string): Promise<AppGrantRecord | null>;
 
   // What a person allowed.
   /** Keeps what the person allowed the app, replacing what they allowed it before; returns the inbox it had, if another, to end. */

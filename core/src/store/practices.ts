@@ -342,9 +342,26 @@ export function appRepository(q: Query): AppRepository {
     async waiting() {
       return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE state = 'review' ORDER BY updated_at`)).map(asApp);
     },
+    async opened() {
+      return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE state = 'open' ORDER BY name LIMIT 500`)).map(asApp);
+    },
     async decide(appId, state, note, reviewerId, now) {
       return (await changed(q, "UPDATE clinic_apps SET state = $2, review_note = $3, reviewed_by = $4, reviewed_at = $5, updated_at = $5 WHERE id = $1 AND state = 'review'",
         [appId, state, note, owner(reviewerId), now])) === 1;
+    },
+    async close(appId, note, reviewerId, now) {
+      const n = await changed(q, "UPDATE clinic_apps SET state = 'declined', review_note = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $4 WHERE id = $1 AND state = 'open'", [appId, note, owner(reviewerId), now]);
+      if (n !== 1) return false;
+      await q("UPDATE app_grants SET state = 'ended', ended_at = $2, updated_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);
+      await q('DELETE FROM oauth_codes WHERE app_id = $1', [appId]);
+      await q('DELETE FROM clinic_deliveries WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
+      await q('DELETE FROM clinic_replies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
+      await q("UPDATE clinic_inboxes SET state = 'ended', ended_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);
+      return true;
+    },
+    async grantById(grantId) {
+      const r = await one(q, `SELECT ${GRANT_ROW_COLUMNS} FROM app_grants WHERE id = $1`, [grantId]);
+      return r ? asGrant(r) : null;
     },
     async allow(userId, g, now) {
       const before = await grantOf(userId, g.app_id);
@@ -366,6 +383,8 @@ export function appRepository(q: Query): AppRepository {
       return asGrant(r);
     },
     async putCode(userId, c) {
+      // Codes past their time go whenever one is made or taken, so an abandoned one is not kept beyond its two minutes for long.
+      await q('DELETE FROM oauth_codes WHERE expires_at <= $1', [c.created_at]);
       await q(`INSERT INTO oauth_codes (code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [c.code_hash, c.app_id, owner(userId), c.redirect_uri, c.code_challenge, c.nonce, JSON.stringify(c.scopes), c.sealed, c.expires_at, c.created_at]);
     },

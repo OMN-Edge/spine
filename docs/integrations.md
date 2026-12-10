@@ -58,7 +58,7 @@ Send the person to `https://<server>/connect-app` with:
 | `code_challenge`, `code_challenge_method` | PKCE: `S256` only |
 | `spine_doctor` | optional: the address of the doctor's practice (`slug` in their ID token), to offer the patient a tick to connect with them |
 
-The person signs in to Spine if they are not already, sees what the app asks for, and allows it or not. They come back to `redirect_uri` with `?code=…&state=…&iss=…`, or `?error=access_denied&state=…`. Check `state` and `iss` (the server's address). The code is good once, for two minutes.
+The person signs in to Spine if they are not already, sees what the app asks for, and allows it or not. They come back to `redirect_uri` with `?code=…&state=…&iss=…`, or `?error=access_denied&state=…&iss=…`. Check `state` (it comes back exactly as sent) and `iss` (the server's address). The code is good once, for two minutes.
 
 Then `POST /api/oauth/token` with a form: `grant_type=authorization_code`, `code`, `client_id`, `redirect_uri`, `code_verifier`, and `client_secret` for an app that has one. A wrong value of any kind spends the code. The answer:
 
@@ -66,14 +66,16 @@ Then `POST /api/oauth/token` with a form: `grant_type=authorization_code`, `code
 { "access_token": "…", "token_type": "Bearer", "expires_in": 600, "scope": "openid email visits", "id_token": "…", "spine_sealed": "…" }
 ```
 
-`scope` is what the person allowed, which may be less than was asked. The ID token is a JWT signed with EdDSA (Ed25519); check it with the key at `/api/oauth/jwks`: `iss`, `aud` (the app's id), `exp`, and `nonce`. `sub` is the person's identifier for this app: the same each time, different for every other app. With `email`: `email` and `email_verified`. With `practice`, for a doctor whose practice is open: `spine_practice` with its `slug`, the doctor's `name` and their profile's address. `GET /api/oauth/userinfo` with the access token answers `sub` and the email.
+`scope` is what the person allowed, which may be less than was asked. The ID token is a JWT signed with EdDSA (Ed25519); check it with the key at `/api/oauth/jwks`: `iss`, `aud` (the app's id), `exp`, and `nonce`. `sub` is the person's identifier for this app: the same each time, different for every other app. With `email`: `email` and `email_verified`. With `practice`, for a doctor whose practice is open: `spine_practice` with its `slug`, the doctor's `name` and their profile's address. `GET /api/oauth/userinfo` with the access token (a JWT of type `at+jwt`, ten minutes) answers `sub` and the email. Neither token carries anything that names the person across apps.
 
-`spine_sealed` is what the person's device sealed to the app, or null. It is base64url of `{"v":1,"from":"<the account's X25519 public key>","box":"<nonce || box>"}`; open the box with `crypto_box_open_easy(<box>, <nonce>, <from>, <the app's box private key>)` (the nonce is its first `crypto_box_NONCEBYTES`, 24 bytes). Keep `from` with `sub` the first time, and refuse a later one that names another key. Inside:
+`spine_sealed` is what the person's device sealed to the app, or null. It is base64url of `{"v":1,"from":"<the person's X25519 public key for this app>","box":"<nonce || box>"}`; open the box with `crypto_box_open_easy(<box>, <nonce>, <from>, <the app's box private key>)` (the nonce is its first `crypto_box_NONCEBYTES`, 24 bytes). `from` is the person's key for this app alone (another app is given another), the same from every device: keep it with `sub` the first time, and refuse a later one that names another key. Check that `client_id` inside is the app's and `nonce` the one sent, as in the ID token. Inside:
 
 ```json
 {
   "v": 1,
   "at": "2026-12-10T09:00:00.000Z",
+  "client_id": "<the app's id>",
+  "nonce": "<the nonce sent>",
   "profile": { "name": "Sofia Exemplu", "born": "1990-01-01" },
   "health": { "medications": ["…"], "allergies": ["…"], "conditions": ["…"], "blood_type": "", "notes": "", "written_on": "2026-11-30" },
   "inbox": { "v": 1, "server": "https://spinevault.eu", "inbox": "<id>", "key": "<the inbox's X25519 public key>", "token": "<token>" }
@@ -116,7 +118,7 @@ Files are PDFs or images (JPEG, PNG, HEIC), at most twenty, and the sealed body 
 
 ### 5. A link for an appointment, when it is booked
 
-With `links` allowed, when the person books, send them to `https://<server>/app-link` with `client_id`, `redirect_uri` (registered, exactly), `state`, `starts_at` and `ends_at` (the appointment, ISO 8601 with its zone, from now to thirty days on, at most twelve hours long), and an optional `note` (a line, 200 characters at most). Spine shows them the appointment and when the link will open and end; they give it or not. They come back to `redirect_uri` with the answer after the `#`, so it is in no server's log: `#spine_link=<reply>&state=…`, or `#error=access_denied&state=…`.
+With `links` allowed, when the person books, send them to `https://<server>/app-link` with `client_id`, `redirect_uri` (registered, exactly), `state`, `starts_at` and `ends_at`, both required (the appointment, ISO 8601 with its zone, `Z` or an offset, URL-encoded, starting within thirty days, at most twelve hours long), and an optional `note` (a line, 200 characters at most). Spine shows them the appointment and when the link will open and end; they give it or not. They come back to `redirect_uri` with the answer after the `#`, so it is in no server's log: `#spine_link=<reply>&state=…`, or `#error=access_denied&state=…`.
 
 The reply is a nonce (`crypto_box_NONCEBYTES`, 24 bytes) followed by a box; open it with `crypto_box_open_easy(<box>, <nonce>, <the inbox's public key>, <the app's box private key>)`. It opens only if the person's device made it, with the inbox made for the app, and holds:
 
@@ -132,7 +134,7 @@ An app can also ask through the inbox, for a person who is at the desk with Spin
 
 ### 7. When the person ends it
 
-The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. There is nothing for the app to call to end it itself: it forgets the inbox.
+The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. Spine's support job can also close an app that misbehaves, which does the same for everyone who allowed it. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. There is nothing for the app to call to end it itself: it forgets the inbox.
 
 ## Testing an app
 

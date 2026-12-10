@@ -50,7 +50,7 @@ export function sharedRepository(q: Query, begin: Begin): SharedRepository {
         if (decision !== 'replace') return decision;
         // Sending a card again is looking at it: the year for the reminder starts over.
         if (kind === 'card') await run('UPDATE shared_bundles SET reviewed_at = $1, reminded_at = NULL WHERE id = $2', [now, b.id]);
-        await run('UPDATE shared_bundles SET expires_at = $1, require_approval = $2, size = $3, blobs = $4, blob_bytes = $5, pass_check = COALESCE($6, pass_check), profile_id = COALESCE($7, profile_id), opens_at = $10 WHERE id = $8 AND user_id = $9', [b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.id, uid, b.opensAt ?? null]);
+        await run('UPDATE shared_bundles SET expires_at = $1, require_approval = $2, size = $3, blobs = $4, blob_bytes = $5, pass_check = COALESCE($6, pass_check), profile_id = COALESCE($7, profile_id), opens_at = COALESCE($10, opens_at) WHERE id = $8 AND user_id = $9', [b.expiresAt, b.requireApproval ? 1 : 0, b.size, b.blobs, b.blobBytes, b.passCheck ?? null, b.profileId ?? null, b.id, uid, b.opensAt ?? null]);
         return 'ok' as const;
       });
     },

@@ -6,7 +6,9 @@ import { createHash, createHmac, createPrivateKey, createPublicKey, hkdfSync, si
  * (`SPINE_OIDC_SECRET`, else `SESSION_SECRET`) with HKDF, so nothing new is stored and every instance signs with the same key; changing that
  * secret changes the key, and apps fetch the new one from the JWKS. Node's own crypto: the format is small enough to write here and test whole.
  */
-export interface Signer { kid: string; jwk: Record<string, string>; sign(claims: Record<string, unknown>): string; verify(token: string): Record<string, unknown> | null }
+/** `JWT` for an ID token; `at+jwt` for an access token (RFC 9068), so neither is taken for the other. */
+export type TokenType = 'JWT' | 'at+jwt';
+export interface Signer { kid: string; jwk: Record<string, string>; sign(claims: Record<string, unknown>, typ?: TokenType): string; verify(token: string, typ?: TokenType): Record<string, unknown> | null }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url');
 /** The DER that wraps a 32-byte Ed25519 seed as a PKCS #8 private key. */
@@ -20,18 +22,19 @@ export function signerFrom(secret: string): Signer {
   const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
   const kid = createHash('sha256').update(x).digest('base64url').slice(0, 16);
   const jwk = { kty: 'OKP', crv: 'Ed25519', x, kid, alg: 'EdDSA', use: 'sig' };
-  const header = b64url(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid }));
+  const header = (typ: TokenType) => b64url(JSON.stringify({ alg: 'EdDSA', typ, kid }));
   return {
     kid,
     jwk,
-    sign(claims) {
-      const body = `${header}.${b64url(JSON.stringify(claims))}`;
+    sign(claims, typ = 'JWT') {
+      const body = `${header(typ)}.${b64url(JSON.stringify(claims))}`;
       return `${body}.${sign(null, Buffer.from(body), privateKey).toString('base64url')}`;
     },
     /** The claims of a token this signer made and that has not passed its `exp`; null for anything else. */
-    verify(token) {
+    verify(token, typ = 'JWT') {
       const parts = token.split('.');
-      if (parts.length !== 3 || parts[0] !== header) return null;
+      // The header is fixed, the algorithm and the type with it: one this signer did not write is not read.
+      if (parts.length !== 3 || parts[0] !== header(typ)) return null;
       let ok = false;
       try { ok = verify(null, Buffer.from(`${parts[0]}.${parts[1]}`), publicKey, Buffer.from(parts[2], 'base64url')); } catch { return null; }
       if (!ok) return null;

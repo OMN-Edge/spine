@@ -78,6 +78,14 @@ describe('POST /api/share-links', () => {
     const listed = (await app.inject({ method: 'GET', url: '/api/share-links', headers: { cookie } })).json() as Array<{ id: string; opens_at: string | null }>;
     expect(listed.find(l => l.id === made.json().id)?.opens_at).toBe(opens);
     for (const bad of [new Date(Date.now() + 25 * 3_600_000).toISOString(), 'tomorrow', 12]) expect((await make({ opens_at: bad })).statusCode).toBe(400);
+    // An exact end, for a link that must end when the person was told.
+    const until = new Date(Date.now() + 30 * 3_600_000 + 123_000).toISOString();
+    const exact = await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'all', expires_at: until, opens_at: opens } });
+    expect(exact.json().expires_at).toBe(until);
+    expect((await app.inject({ method: 'POST', url: '/api/share-links', headers: { cookie }, payload: { scope: 'all', expires_at: until, expires_hours: 2 } })).statusCode).toBe(400);
+    // It cannot be made to end before it opens: it would never open.
+    const shortened = await app.inject({ method: 'PATCH', url: `/api/share-links/${exact.json().id}`, headers: { cookie }, payload: { expires_hours: 2 } });
+    expect(shortened.json().code).toBe('ends_before_it_opens');
   });
 
   it('returns 401 without auth', async () => {

@@ -13,6 +13,8 @@ export default function ClinicApps() {
   const { t } = useI18n();
   const [apps, setApps] = useState<ClinicApp[] | null>(null);
   const [secret, setSecret] = useState<{ id: string; value: string } | null>(null);
+  // A new form after each registration, so what was just sent is not left in it.
+  const [round, setRound] = useState(0);
   const load = useCallback(() => { void api.apps.mine().then(r => setApps(r.apps)).catch(() => setApps([])); }, []);
   useEffect(load, [load]);
   return (
@@ -29,7 +31,7 @@ export default function ClinicApps() {
       {apps === null ? <Loading className="mt-6" /> : (
         <ul className="mt-6 space-y-4">{apps.map(a => <AppCard key={a.id} app={a} onChanged={load} onSecret={value => setSecret({ id: a.id, value })} />)}</ul>
       )}
-      {apps !== null && apps.length < 5 && <AppForm onDone={(made, s) => { if (s) setSecret({ id: made.id, value: s }); load(); }} />}
+      {apps !== null && apps.length < 5 && <AppForm key={round} onDone={(made, s) => { if (s) setSecret({ id: made.id, value: s }); setRound(r => r + 1); load(); }} />}
     </div>
   );
 }

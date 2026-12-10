@@ -90,6 +90,19 @@ describe('Sign in with Spine', () => {
     expect(claims.sub).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.access_token}` })).json()).toMatchObject({ sub: claims.sub, email: 'sofia-ap@example.com' });
     expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.id_token}` })).statusCode).toBe(401);
+    // Neither token carries her account's id, so two apps cannot join her by it; the access token is typed as one.
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    for (const token of [tokens.id_token, tokens.access_token]) expect(Buffer.from(token.split('.')[1], 'base64url').toString()).not.toContain(sofiaId);
+    expect(JSON.parse(Buffer.from(tokens.access_token.split('.')[0], 'base64url').toString()).typ).toBe('at+jwt');
+  });
+
+  it('hands back state and nonce exactly as sent, and leaves no inbox behind a consent it refused', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    const back = new URL((await consent({ state: '  spaced state ', nonce: ' n ' })).json().redirect);
+    expect(back.searchParams.get('state')).toBe('  spaced state ');
+    const before = (await getAccountsStore().inboxes.list(sofiaId)).filter(i => i.state === 'open').length;
+    expect((await consent({ practice: '../nope' })).statusCode).toBe(400);
+    expect((await getAccountsStore().inboxes.list(sofiaId)).filter(i => i.state === 'open').length).toBe(before);
   });
 
   it('makes one inbox for the app, ends the one it replaces, and ends both what was allowed and the inbox when the person says', async () => {
@@ -112,5 +125,17 @@ describe('Sign in with Spine', () => {
     expect((await call('POST', `/api/app-grants/${grants[0].id}/end`, sofia)).statusCode).toBe(200);
     expect((await getAccountsStore().inboxes.list(sofiaId)).every(i => i.state === 'ended')).toBe(true);
     expect((await exchange(code)).json().error).toBe('invalid_grant');
+  });
+
+  it('lets the support job close an open app: what people allowed it ends, its inboxes take nothing, and its tokens stop working', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    const code = new URL((await consent({ inbox: inbox(900) })).json().redirect).searchParams.get('code')!;
+    const tokens = (await exchange(code)).json();
+    expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps.map((a: { id: string; state: string }) => [a.id, a.state])).toEqual([[appId, 'open']]);
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'declined', note: 'It asked patients for their passwords.' })).statusCode).toBe(200);
+    expect((await getAccountsStore().apps.grantOf(sofiaId, appId))?.state).toBe('ended');
+    expect((await getAccountsStore().inboxes.list(sofiaId)).find(i => i.id === inbox(900).id)?.state).toBe('ended');
+    expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.access_token}` })).statusCode).toBe(401);
+    expect((await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, null)).statusCode).toBe(404);
   });
 });
