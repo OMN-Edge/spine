@@ -3,7 +3,7 @@ import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, 
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
-import type { InboxRepository, PracticeRepository } from './types/practices.js';
+import type { AppRepository, InboxRepository, PracticeRepository } from './types/practices.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
 import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
@@ -39,7 +39,7 @@ export * from './types/records.js';
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Eleven exceptions to the user-scoping rule, each named here so that a twelfth
+ * Twelve exceptions to the user-scoping rule, each named here so that a thirteenth
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from
@@ -72,6 +72,8 @@ export * from './types/records.js';
  *     `certificateHeld`, reached only after the support job is checked.
  * 11. `practices.bySlug` and `ofUsers` — a practice's profile is public on purpose (docs/doctors.md), read by its random address or by the accounts a
  *     caller is connected with; `seenBefore(callerId, …)` is scoped by the caller and answers other accounts' register entries to the support job only.
+ * 12. `apps.byId` and `apps.takeCode` — an app sends a person to Spine by its public id, and exchanges a one-time code it holds, before there is an acting
+ *     user; `apps.waiting` and `decide` are the operator's side (support), as in 10.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -104,6 +106,8 @@ export interface AccountsStore {
   practices: PracticeRepository;
   /** A clinic's software a patient connected: inboxes, sealed deliveries and replies (`types/practices.ts`). */
   inboxes: InboxRepository;
+  /** Clinic apps registered with Spine, what people allowed them, and the codes of "Sign in with Spine" (`types/practices.ts`). */
+  apps: AppRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial

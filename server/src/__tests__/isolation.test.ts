@@ -170,6 +170,9 @@ describe('P1 — deny by default', () => {
     'GET /api/dr/:slug',
     // A clinic's software writing to an inbox a patient connected: no session, the inbox's token is the proof, and without it every route is one 404 (inboxes.test.ts, docs/integrations.md).
     'GET /api/inbox/:id', 'POST /api/inbox/:id/deliveries', 'GET /api/inbox/:id/replies', 'OPTIONS /api/inbox/:id', 'OPTIONS /api/inbox/:id/deliveries', 'OPTIONS /api/inbox/:id/replies',
+    // "Sign in with Spine" (M-61): what an app reads to sign people in, an app's public name for the consent page, the code's exchange (PKCE, the
+    // app's secret) and who signed in (the token): none takes a session.
+    'GET /.well-known/openid-configuration', 'GET /api/oauth/jwks', 'GET /api/oauth/apps/:id', 'POST /api/oauth/token', 'OPTIONS /api/oauth/token', 'GET /api/oauth/userinfo', 'OPTIONS /api/oauth/userinfo',
     // Public on purpose: the privacy notice, the terms and the intended purpose are read before an account exists (own-account.test.ts).
     'GET /api/legal/:doc',
     // Public on purpose: they are how a passkey signs in (passkeys.test.ts); each is rate limited and single use.

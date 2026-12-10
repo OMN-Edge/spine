@@ -20,6 +20,7 @@ import { waitlistRoutes } from './routes/waitlist.js';
 import { delegationRoutes } from './routes/delegation.js';
 import { practiceRoutes } from './routes/practices.js';
 import { inboxRoutes } from './routes/inboxes.js';
+import { appRoutes } from './routes/apps.js';
 import { lookUpCmsr } from './practices/register.js';
 import { billingRoutes } from './routes/billing.js';
 import { fillPlanCopies } from './billing/fill.js';
@@ -173,6 +174,8 @@ await app.register(vaultRoutes);
 await app.register(delegationRoutes);
 // Doctors on Spine (SECURITY.md M-60). `SPINE_REGISTER_LOOKUP=off` stops the one lookup in the dentists' public register: every practice then waits for a person.
 await app.register(inboxRoutes);
+// "Sign in with Spine" for clinic apps (SECURITY.md M-61): tokens signed with a key derived from SPINE_OIDC_SECRET, else SESSION_SECRET.
+await app.register(appRoutes, { secret: process.env.SPINE_OIDC_SECRET || config.sessionSecret });
 await app.register(practiceRoutes, { lookUp: process.env.SPINE_REGISTER_LOOKUP === 'off' ? null : number => lookUpCmsr(number) });
 await app.register(relayRoutes);
 await app.register(demoRelayRoutes);

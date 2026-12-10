@@ -1,0 +1,268 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { parse as parseQuery } from 'node:querystring';
+import { getAccountsStore } from 'spine-core/store/index.js';
+import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
+import type { AppGrantRecord, ClinicAppFields, ClinicAppRecord } from 'spine-core/store/types.js';
+import { publicUrl } from 'spine-core/config.js';
+import { needs, type Doors } from '../staff/jobs.js';
+import { adminEmails } from '../config.js';
+import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } from '../apps/tokens.js';
+import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
+
+/**
+ * "Sign in with Spine" and the clinic apps registered for it (docs/integrations.md, SECURITY.md **M-61**). An account registers an app (its name, the
+ * addresses it may send a person back to, its Ed25519 signing key and X25519 box key); a person with the support job opens it. A person then signs in
+ * to the app with Spine: the app sends them to Spine's consent page with PKCE (S256) and an exact return address; the person ticks what the app may
+ * have; their device seals what only it can read (their name, their health summary, the address of an inbox for visits) to the app's box key, and
+ * Spine answers the app a one-time code, which the app exchanges for an ID token (EdDSA) with that sealed part beside it. The server never reads the
+ * sealed part. A person ends what they allowed at any time, and the inbox made for it ends with it.
+ */
+export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice'] as const;
+type Scope = typeof SCOPES[number];
+const APP_ID = /^[A-Za-z0-9_-]{22}$/;
+const KEY = /^[A-Za-z0-9_-]{43}$/;
+const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+const SLUG = /^[a-z0-9]{10}$/;
+const SEALED_BYTES = 64_000;
+const CODE_MS = 2 * 60_000;
+const TOKEN_S = 10 * 60;
+const NAME = 80;
+const ADDRESSES = 5;
+
+const line = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v.trim() : null);
+
+/** A return address an app may register: https, or http on the machine itself while it is being built; no fragment, no user in it. */
+export function returnAddressOk(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length > 500) return false;
+  let u: URL;
+  try { u = new URL(v); } catch { return false; }
+  if (u.hash || u.username || u.password) return false;
+  return u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'));
+}
+
+function appFieldsOf(b: Record<string, unknown>): ClinicAppFields | null {
+  const name = line(b.name, NAME);
+  const contact = line(b.contact ?? '', 200);
+  const uris = Array.isArray(b.redirect_uris) && b.redirect_uris.length >= 1 && b.redirect_uris.length <= ADDRESSES && b.redirect_uris.every(returnAddressOk) ? b.redirect_uris as string[] : null;
+  if (!name || contact === null || !uris || typeof b.sign_key !== 'string' || !KEY.test(b.sign_key) || typeof b.box_key !== 'string' || !KEY.test(b.box_key)) return null;
+  return { name, contact, redirect_uris: [...new Set(uris)], sign_key: b.sign_key, box_key: b.box_key };
+}
+
+const appOut = (a: ClinicAppRecord) => ({
+  id: a.id, name: a.name, contact: a.contact, redirect_uris: a.redirect_uris, sign_key: a.sign_key, box_key: a.box_key, confidential: a.secret_hash !== null,
+  state: a.state, review_note: a.review_note, created_at: a.created_at, updated_at: a.updated_at,
+});
+const grantOut = (g: AppGrantRecord, app: ClinicAppRecord | null) => ({
+  id: g.id, app: app ? { id: app.id, name: app.name, box_key: app.box_key, sign_key: app.sign_key } : null, scopes: g.scopes, profile_id: g.profile_id, inbox_id: g.inbox_id,
+  state: g.state, created_at: g.created_at, updated_at: g.updated_at, ended_at: g.ended_at,
+});
+
+/** Token routes are called by an app's own server or page: any origin, no cookie. */
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type').header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
+
+export interface AppRouteOptions extends Partial<Doors> {
+  /** What the tokens are signed with and people's identifiers made from (`SPINE_OIDC_SECRET`, else `SESSION_SECRET`). */
+  secret: string;
+}
+
+export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
+  const store = () => getAccountsStore();
+  const doors: Doors = { admins: opts.admins ?? (() => adminEmails()), secondStep: opts.secondStep ?? true };
+  const deskLook = needs(doors, 'support', 'look');
+  const deskChange = needs(doors, 'support', 'change');
+  const signer: Signer = signerFrom(opts.secret);
+  const issuer = () => publicUrl('').replace(/\/$/, '');
+
+  // ---- What an app reads to sign people in (OpenID Connect Discovery) ----
+
+  app.get('/.well-known/openid-configuration', async (_req, reply) => {
+    const base = issuer();
+    return openToApps(reply).send({
+      issuer: base,
+      authorization_endpoint: `${base}/connect-app`,
+      token_endpoint: `${base}/api/oauth/token`,
+      userinfo_endpoint: `${base}/api/oauth/userinfo`,
+      jwks_uri: `${base}/api/oauth/jwks`,
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code'],
+      subject_types_supported: ['pairwise'],
+      id_token_signing_alg_values_supported: ['EdDSA'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+      scopes_supported: [...SCOPES],
+      claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'email', 'email_verified', 'spine_practice'],
+      authorization_response_iss_parameter_supported: true,
+    });
+  });
+
+  app.get('/api/oauth/jwks', async (_req, reply) => openToApps(reply).send({ keys: [signer.jwk] }));
+
+  // ---- An app, as the consent page and the link page show it ----
+
+  // Its name and keys, only when it is open and the return address is one it registered: a page never sends a person back anywhere else.
+  app.get<{ Params: { id: string }; Querystring: { redirect_uri?: string } }>('/api/oauth/apps/:id', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const a = APP_ID.test(req.params.id) ? await store().apps.byId(req.params.id) : null;
+    if (!a || a.state !== 'open' || !a.redirect_uris.includes(req.query.redirect_uri ?? '')) return reply.status(404).send({ error: 'no such app, or not that address' });
+    return reply.header('Cache-Control', 'no-store').send({ app: { id: a.id, name: a.name, box_key: a.box_key, sign_key: a.sign_key } });
+  });
+
+  // ---- The person's side ----
+
+  // What the person allows: a code for the app, sent back to the address it registered. The device made the inbox and sealed what only it reads.
+  app.post<{ Body: Record<string, unknown> }>('/api/oauth/consent', { preHandler: [requireAuth], bodyLimit: 100_000, config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const b = req.body ?? {};
+    const s = store();
+    const a = typeof b.client_id === 'string' && APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
+    if (!a || a.state !== 'open') return reply.status(404).send({ error: 'no such app' });
+    if (typeof b.redirect_uri !== 'string' || !a.redirect_uris.includes(b.redirect_uri)) return reply.status(400).send({ error: 'not an address this app registered', code: 'redirect_uri' });
+    const scopes = Array.isArray(b.scope) && b.scope.every(x => (SCOPES as readonly string[]).includes(x as string)) ? [...new Set(b.scope as Scope[])] : null;
+    if (!scopes || !scopes.includes('openid')) return reply.status(400).send({ error: 'the scopes, with openid', code: 'scope' });
+    if (typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256') return reply.status(400).send({ error: 'a PKCE challenge, S256', code: 'pkce' });
+    const state = b.state === undefined ? null : line(b.state, 500);
+    const nonce = b.nonce === undefined ? null : line(b.nonce, 200);
+    if (state === null && b.state !== undefined || nonce === null && b.nonce !== undefined) return reply.status(400).send({ error: 'state and nonce are short text' });
+    const sealed = b.sealed === undefined || b.sealed === null ? null : typeof b.sealed === 'string' && b.sealed.length <= SEALED_BYTES && /^[A-Za-z0-9_-]+$/.test(b.sealed) ? b.sealed : undefined;
+    if (sealed === undefined) return reply.status(400).send({ error: 'what the device sealed, in base64url' });
+    const now = new Date().toISOString();
+    // Visits and appointment links need an inbox, made on the device for this app.
+    let inboxId: string | null = null;
+    let profileId: string | null = null;
+    if (scopes.includes('visits') || scopes.includes('links')) {
+      const inbox = inboxFields(b.inbox as Record<string, unknown> | undefined);
+      if (!inbox) return reply.status(400).send({ error: 'visits and links need an inbox', code: 'inbox' });
+      const before = await s.apps.grantOf(req.userId, a.id);
+      const open = (await s.inboxes.list(req.userId)).filter(i => i.state === 'open' && i.id !== before?.inbox_id);
+      if (open.length >= OPEN_INBOXES_LIMIT) return reply.status(409).send({ error: 'ten clinics at most: disconnect one first', code: 'too_many' });
+      await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
+      inboxId = inbox.id;
+      profileId = inbox.profile_id;
+    }
+    // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
+    if (b.practice !== undefined && b.practice !== null) {
+      if (typeof b.practice !== 'string' || !SLUG.test(b.practice)) return reply.status(400).send({ error: 'a practice’s address' });
+      const p = await s.practices.bySlug(b.practice);
+      if (p && p.state === 'open' && p.user_id !== req.userId) await s.practices.connect(req.userId, p.user_id, 'clinic', randomUUID(), now);
+    }
+    const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: profileId, inbox_id: inboxId }, now);
+    if (replaced) await s.inboxes.end(req.userId, replaced, now);
+    const code = randomBytes(32).toString('base64url');
+    await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+    const back = new URL(b.redirect_uri);
+    back.searchParams.set('code', code);
+    if (state !== null) back.searchParams.set('state', state);
+    back.searchParams.set('iss', issuer());
+    return reply.send({ redirect: back.toString() });
+  });
+
+  app.get('/api/app-grants', { preHandler: [requireAuth] }, async (req, reply) => {
+    const grants = await store().apps.grants(req.userId);
+    const apps = new Map(await Promise.all([...new Set(grants.map(g => g.app_id))].map(async id => [id, await store().apps.byId(id)] as const)));
+    return reply.header('Cache-Control', 'no-store').send({ grants: grants.map(g => grantOut(g, apps.get(g.app_id) ?? null)) });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/app-grants/:id/end', { preHandler: [requireAuth] }, async (req, reply) => {
+    const now = new Date().toISOString();
+    const g = await store().apps.endGrant(req.userId, req.params.id, now);
+    if (!g) return reply.status(404).send({ error: 'no such connection' });
+    if (g.inbox_id) await store().inboxes.end(req.userId, g.inbox_id, now);
+    return reply.send({ ok: true });
+  });
+
+  // ---- The app's side: the code for tokens, and who signed in ----
+
+  await app.register(async scope => {
+    // The token endpoint takes a form (RFC 6749), and JSON for apps that send it.
+    scope.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 8_192 }, (_req, body, done) => done(null, parseQuery(body as string)));
+    scope.options('/api/oauth/token', async (_req, reply) => openToApps(reply).status(204).send());
+    scope.post<{ Body: Record<string, unknown> }>('/api/oauth/token', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+      openToApps(reply);
+      const b = req.body ?? {};
+      const refuse = (error: string, description: string, status = 400) => reply.status(status).send({ error, error_description: description });
+      if (b.grant_type !== 'authorization_code') return refuse('unsupported_grant_type', 'authorization_code only');
+      if (typeof b.code !== 'string' || typeof b.client_id !== 'string' || typeof b.redirect_uri !== 'string' || typeof b.code_verifier !== 'string') return refuse('invalid_request', 'code, client_id, redirect_uri and code_verifier');
+      const s = store();
+      const now = new Date().toISOString();
+      // The code goes whatever happens next: it is good once.
+      const code = await s.apps.takeCode(hashOf(b.code), now);
+      const a = APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
+      if (!a || a.state !== 'open') return refuse('invalid_client', 'no such app', 401);
+      if (a.secret_hash && !(typeof b.client_secret === 'string' && sameHash(hashOf(b.client_secret), a.secret_hash))) return refuse('invalid_client', 'the app’s secret', 401);
+      if (!code || code.app_id !== a.id || code.redirect_uri !== b.redirect_uri || !pkceMatches(b.code_verifier, code.code_challenge)) return refuse('invalid_grant', 'the code is not good for this');
+      const grant = await s.apps.grantOf(code.user_id, a.id);
+      const user = await s.users.findById(code.user_id);
+      if (!grant || grant.state !== 'open' || !user) return refuse('invalid_grant', 'the person ended it');
+      const iat = Math.floor(Date.now() / 1000);
+      const sub = subjectFor(opts.secret, a.id, user.id);
+      const claims: Record<string, unknown> = { iss: issuer(), sub, aud: a.id, iat, exp: iat + TOKEN_S };
+      if (code.nonce) claims.nonce = code.nonce;
+      if (code.scopes.includes('email')) { claims.email = user.email; claims.email_verified = !!user.email_verified_at; }
+      if (code.scopes.includes('practice')) {
+        const p = await s.practices.mine(user.id);
+        if (p?.state === 'open') claims.spine_practice = { slug: p.slug, name: `${p.title} ${p.name}`.trim(), profile: publicUrl(`/dr/${p.slug}`) };
+      }
+      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, uid: user.id });
+      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: code.scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
+    });
+  });
+
+  app.options('/api/oauth/userinfo', async (_req, reply) => openToApps(reply).status(204).send());
+  app.get('/api/oauth/userinfo', async (req, reply) => {
+    openToApps(reply);
+    const m = typeof req.headers.authorization === 'string' ? /^Bearer (\S+)$/.exec(req.headers.authorization) : null;
+    const claims = m ? signer.verify(m[1]) : null;
+    if (!claims || claims.aud !== `${issuer()}/api/oauth/userinfo` || typeof claims.uid !== 'string') return reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_token"').send({ error: 'invalid_token' });
+    const grant = await store().apps.grantOf(claims.uid, String(claims.client_id));
+    const user = await store().users.findById(claims.uid);
+    if (!grant || grant.state !== 'open' || !user) return reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_token"').send({ error: 'invalid_token' });
+    const scope = String(claims.scope ?? '').split(' ');
+    return reply.send({ sub: claims.sub, ...(scope.includes('email') ? { email: user.email, email_verified: !!user.email_verified_at } : {}) });
+  });
+
+  // ---- The account that registers apps ----
+
+  app.get('/api/clinic-apps', { preHandler: [requireAuth] }, async (req, reply) => reply.header('Cache-Control', 'no-store').send({ apps: (await store().apps.mine(req.userId)).map(appOut) }));
+
+  app.post<{ Body: Record<string, unknown> }>('/api/clinic-apps', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const fields = appFieldsOf(req.body ?? {});
+    if (!fields) return reply.status(400).send({ error: 'a name, one to five return addresses (https), a signing key and a box key' });
+    if ((await store().apps.mine(req.userId)).length >= 5) return reply.status(409).send({ error: 'five apps at most', code: 'too_many' });
+    const id = randomBytes(16).toString('base64url');
+    // An app on a server gets a secret, shown once; one in a page or a phone proves itself by PKCE alone.
+    const secret = req.body?.confidential === true ? randomBytes(32).toString('base64url') : null;
+    await store().apps.register(req.userId, { ...fields, id, secret_hash: secret ? hashOf(secret) : null }, new Date().toISOString());
+    return reply.send({ app: appOut((await store().apps.byId(id))!), client_secret: secret });
+  });
+
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/clinic-apps/:id', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
+    const fields = appFieldsOf(req.body ?? {});
+    if (!fields) return reply.status(400).send({ error: 'a name, one to five return addresses (https), a signing key and a box key' });
+    const done = await store().apps.change(req.userId, req.params.id, fields, new Date().toISOString());
+    return done ? reply.send({ app: appOut((await store().apps.byId(req.params.id))!) }) : reply.status(404).send({ error: 'no such app' });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/clinic-apps/:id/secret', { preHandler: [requireAuth, requireRecentAuth] }, async (req, reply) => {
+    const secret = randomBytes(32).toString('base64url');
+    const done = await store().apps.setSecret(req.userId, req.params.id, hashOf(secret), new Date().toISOString());
+    return done ? reply.send({ client_secret: secret }) : reply.status(404).send({ error: 'no such app' });
+  });
+
+  // ---- The operator's side (support): every app waits for a person ----
+
+  app.get('/api/admin/clinic-apps', { preHandler: [requireAuth, deskLook] }, async (_req, reply) => {
+    const waiting = await store().apps.waiting();
+    const owners = await Promise.all(waiting.map(a => store().users.findById(a.user_id)));
+    return reply.header('Cache-Control', 'no-store').send({ apps: waiting.map((a, i) => ({ ...appOut(a), owner_email: owners[i]?.email ?? null })) });
+  });
+
+  app.post<{ Params: { id: string }; Body: { decision?: unknown; note?: unknown } }>('/api/admin/clinic-apps/:id/decision', { preHandler: [requireAuth, deskChange, requireRecentAuth] }, async (req, reply) => {
+    const { decision, note } = req.body ?? {};
+    const text = line(note ?? '', 500);
+    if ((decision !== 'open' && decision !== 'declined') || text === null || (decision === 'declined' && !text)) return reply.status(400).send({ error: 'open, or declined with a reason' });
+    const at = new Date().toISOString();
+    const done = await store().apps.decide(req.params.id, decision, decision === 'declined' ? text : null, req.userId, at);
+    if (!done) return reply.status(404).send({ error: 'no app waits under that id' });
+    await store().staff.log({ at, actor_id: req.userId, subject_id: req.params.id, kind: `clinic_app_${decision}`, detail: '' });
+    return reply.send({ ok: true });
+  });
+}

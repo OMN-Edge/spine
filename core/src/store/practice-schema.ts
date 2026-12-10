@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS clinic_inboxes (
   sealed_private_key TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
   clinic_pin TEXT,
+  app_id TEXT,
   state TEXT NOT NULL DEFAULT 'open',
   created_at TEXT NOT NULL,
   ended_at TEXT,
@@ -165,6 +166,59 @@ CREATE TABLE IF NOT EXISTS clinic_replies (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_clinic_replies_inbox ON clinic_replies(inbox_id);
+
+-- A clinic's app registered with Spine (docs/integrations.md): its name, the addresses it may send a person back to, its signing and box keys, and
+-- a person's review (support). user_id is the account that registered it. Its id is the client_id of "Sign in with Spine".
+CREATE TABLE IF NOT EXISTS clinic_apps (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  contact TEXT NOT NULL DEFAULT '',
+  redirect_uris TEXT NOT NULL DEFAULT '[]',
+  sign_key TEXT NOT NULL,
+  box_key TEXT NOT NULL,
+  secret_hash TEXT,
+  state TEXT NOT NULL DEFAULT 'review',
+  review_note TEXT,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_apps_user ON clinic_apps(user_id);
+CREATE INDEX IF NOT EXISTS idx_clinic_apps_state ON clinic_apps(state);
+
+-- What a person allowed an app (user_id allowed app_id): the scopes ticked, whose records it sends to and the inbox made for it. One for each app.
+CREATE TABLE IF NOT EXISTS app_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  scopes TEXT NOT NULL DEFAULT '[]',
+  profile_id TEXT,
+  inbox_id TEXT,
+  state TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ended_at TEXT,
+  UNIQUE (user_id, app_id)
+);
+CREATE INDEX IF NOT EXISTS idx_app_grants_app ON app_grants(app_id);
+
+-- A sign-in's one-time code, by its hash, until the app exchanges it (a minute or two): the address it was given for, the PKCE challenge, the scopes, and
+-- what the person's device sealed to the app's box key (never readable here).
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash TEXT PRIMARY KEY,
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  redirect_uri TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  nonce TEXT,
+  scopes TEXT NOT NULL,
+  sealed TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_codes_user ON oauth_codes(user_id);
 `;
 
 /**
@@ -173,6 +227,11 @@ CREATE INDEX IF NOT EXISTS idx_clinic_replies_inbox ON clinic_replies(inbox_id);
  * what flags the same number or certificate on another account later (docs/doctors.md, "What is kept").
  */
 export const PRACTICE_ERASE = [
+  // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
+  "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",
+  'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM clinic_apps WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',
   'DELETE FROM clinic_deliveries WHERE user_id = $1',
   'DELETE FROM clinic_inboxes WHERE user_id = $1',

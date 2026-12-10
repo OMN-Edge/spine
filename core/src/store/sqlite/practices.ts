@@ -1,7 +1,7 @@
 import type { Database, Statement } from './driver.js';
 import type { Query } from '../postgres/query.js';
-import type { InboxRepository, PracticeRepository } from '../types.js';
-import { inboxRepository as inboxesOver, practiceRepository as over } from '../practices.js';
+import type { AppRepository, InboxRepository, PracticeRepository } from '../types.js';
+import { appRepository as appsOver, inboxRepository as inboxesOver, practiceRepository as over } from '../practices.js';
 
 /**
  * Doctors on Spine over SQLite: the repository written once in `../practices.ts`, handed a `Query` that runs its `$1`-style statements here.
@@ -30,4 +30,8 @@ export function practiceRepository(db: Database): PracticeRepository {
 
 export function inboxRepository(db: Database): InboxRepository {
   return inboxesOver(asQuery(db));
+}
+
+export function appRepository(db: Database): AppRepository {
+  return appsOver(asQuery(db));
 }

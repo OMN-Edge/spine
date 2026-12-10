@@ -197,6 +197,40 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.practices.certificateHeld('certificates/c1')).toBe(false);
     });
 
+    it('keeps a clinic app for a person to look at, what people allow it, and codes that are taken once', async () => {
+      const app = { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
+      await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
+      expect(await store.apps.byId('app-1')).toMatchObject({ state: 'review', redirect_uris: ['https://app.example.com/back'], user_id: 'radu' });
+      expect((await store.apps.waiting()).map(a => a.id)).toEqual(['app-1']);
+      expect(await store.apps.decide('app-1', 'open', null, 'staff', T(2))).toBe(true);
+      // Changing it sends it back to a person; nobody else can change it.
+      expect(await store.apps.change('sofia', 'app-1', { ...app, name: 'Taken' }, T(3))).toBe(false);
+      expect(await store.apps.change('radu', 'app-1', { ...app, name: 'Clinica Exemplu Nord' }, T(3))).toBe(true);
+      expect((await store.apps.byId('app-1'))?.state).toBe('review');
+      await store.apps.decide('app-1', 'open', null, 'staff', T(4));
+      // A person allows it; allowing again with a new inbox gives the old one back to be ended.
+      expect(await store.apps.allow('sofia', { id: 'g1', app_id: 'app-1', scopes: ['openid', 'visits'], profile_id: 'p1', inbox_id: 'in-1' }, T(5))).toBeNull();
+      expect(await store.apps.allow('sofia', { id: 'g2', app_id: 'app-1', scopes: ['openid'], profile_id: 'p1', inbox_id: 'in-2' }, T(6))).toBe('in-1');
+      expect(await store.apps.grantOf('sofia', 'app-1')).toMatchObject({ id: 'g1', scopes: ['openid'], inbox_id: 'in-2', state: 'open' });
+      // A code is taken once, and not after its time.
+      const code = { code_hash: 'h1', app_id: 'app-1', redirect_uri: 'https://app.example.com/back', code_challenge: 'c', nonce: null, scopes: ['openid'], sealed: null, expires_at: T(8), created_at: T(6) };
+      await store.apps.putCode('sofia', code);
+      expect(await store.apps.takeCode('h1', T(7))).toMatchObject({ user_id: 'sofia', scopes: ['openid'] });
+      expect(await store.apps.takeCode('h1', T(7))).toBeNull();
+      await store.apps.putCode('sofia', { ...code, code_hash: 'h2' });
+      expect(await store.apps.takeCode('h2', T(9))).toBeNull();
+      expect(await store.apps.endGrant('radu', 'g1', T(9))).toBeNull();
+      expect(await store.apps.endGrant('sofia', 'g1', T(9))).toMatchObject({ inbox_id: 'in-2' });
+      expect((await store.apps.grantOf('sofia', 'app-1'))?.state).toBe('ended');
+      // The account that registered it goes, and the app with it, with every grant, code and inbox made for it.
+      await store.inboxes.create('sofia', { id: 'in-3', label: 'Clinica', profile_id: 'p1', public_key: 'k', sealed_private_key: 's', token_hash: 'th-3', created_at: T(9), app_id: 'app-1' });
+      await store.apps.allow('sofia', { id: 'g3', app_id: 'app-1', scopes: ['openid'], profile_id: null, inbox_id: 'in-3' }, T(10));
+      await store.users.delete('radu');
+      expect(await store.apps.byId('app-1')).toBeNull();
+      expect(await store.apps.grants('sofia')).toEqual([]);
+      expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('ended');
+    });
+
     it('takes both sides away when either account is deleted', async () => {
       await open();
       await store.practices.connect('sofia', 'ioana', 'code', 'l1', T(3));
