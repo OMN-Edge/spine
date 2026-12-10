@@ -13,8 +13,11 @@ export interface AppGrant {
 export interface ClinicApp {
   id: string; name: string; contact: string; redirect_uris: string[]; sign_key: string; box_key: string; confidential: boolean;
   state: 'review' | 'open' | 'declined'; review_note: string | null; created_at: string; updated_at: string;
+  /** When its keys were last replaced, and when a person last looked at it; whether a sealed copy of its key file is kept. */
+  keys_changed_at: string | null; reviewed_at: string | null; has_sealed_keys: boolean;
 }
 export type ClinicAppFields = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
+export type ClinicAppDetails = Pick<ClinicApp, 'name' | 'contact' | 'redirect_uris'>;
 /** What an app used, month by month, and holds now (the server's `apps/usage.ts`), for billing it later. */
 export const APP_METRICS = ['sign_ins', 'people', 'deliveries', 'delivery_bytes', 'records_written', 'bytes_written', 'records_read', 'bytes_read'] as const;
 export type AppMetric = typeof APP_METRICS[number];
@@ -32,7 +35,10 @@ export const appsApi = {
     endGrant: (id: string) => post<{ ok: boolean }>(path`/api/app-grants/${id}/end`, {}),
     mine: () => req<{ apps: ClinicApp[] }>('/api/clinic-apps'),
     register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),
-    change: (id: string, fields: ClinicAppFields) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
+    change: (id: string, fields: ClinicAppDetails) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),
+    replaceKeys: (id: string, keys: Pick<ClinicApp, 'sign_key' | 'box_key'>) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}/keys`, keys),
+    keepSealedKeys: (id: string, sealed: string | null) => put<{ ok: boolean }>(path`/api/clinic-apps/${id}/sealed-keys`, { sealed }),
+    sealedKeys: (id: string) => req<{ sealed: string }>(path`/api/clinic-apps/${id}/sealed-keys`),
     newSecret: (id: string) => post<{ client_secret: string }>(path`/api/clinic-apps/${id}/secret`, {}),
     waiting: () => req<{ apps: Array<ClinicApp & { owner_email: string | null }> }>('/api/admin/clinic-apps'),
     usage: (id: string) => req<AppUsage>(path`/api/clinic-apps/${id}/usage`),

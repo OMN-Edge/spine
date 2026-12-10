@@ -180,6 +180,10 @@ CREATE TABLE IF NOT EXISTS clinic_apps (
   sign_key TEXT NOT NULL,
   box_key TEXT NOT NULL,
   secret_hash TEXT,
+  -- When its keys were last replaced (the support job asks why before opening it again), and the key file sealed under its owner's account key,
+  -- if they chose to keep a copy here: Spine cannot open it.
+  keys_changed_at TEXT,
+  sealed_keys TEXT,
   state TEXT NOT NULL DEFAULT 'review',
   review_note TEXT,
   reviewed_by TEXT,

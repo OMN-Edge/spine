@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
-import type { AppGrantRecord, ClinicAppFields, ClinicAppRecord } from 'spine-core/store/types.js';
+import type { AppGrantRecord, ClinicAppDetails, ClinicAppFields, ClinicAppRecord } from 'spine-core/store/types.js';
+import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
 import { adminEmails } from '../config.js';
@@ -44,16 +45,27 @@ export function returnAddressOk(v: unknown): v is string {
   return u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'));
 }
 
-function appFieldsOf(b: Record<string, unknown>): ClinicAppFields | null {
+/** An app's name, contact and return addresses, as its owner sends them. */
+function detailsOf(b: Record<string, unknown>): ClinicAppDetails | null {
   const name = line(b.name, NAME);
   const contact = line(b.contact ?? '', 200);
   const uris = Array.isArray(b.redirect_uris) && b.redirect_uris.length >= 1 && b.redirect_uris.length <= ADDRESSES && b.redirect_uris.every(returnAddressOk) ? b.redirect_uris as string[] : null;
-  if (!name || contact === null || !uris || typeof b.sign_key !== 'string' || !KEY.test(b.sign_key) || typeof b.box_key !== 'string' || !KEY.test(b.box_key)) return null;
-  return { name, contact, redirect_uris: [...new Set(uris)], sign_key: b.sign_key, box_key: b.box_key };
+  return name && contact !== null && uris ? { name, contact, redirect_uris: [...new Set(uris)] } : null;
 }
+/** The public halves of its two key pairs, made on its owner's device (the private halves never reach Spine). */
+const keysOf = (b: Record<string, unknown>): { sign_key: string; box_key: string } | null =>
+  typeof b.sign_key === 'string' && KEY.test(b.sign_key) && typeof b.box_key === 'string' && KEY.test(b.box_key) && b.sign_key !== b.box_key ? { sign_key: b.sign_key, box_key: b.box_key } : null;
+function appFieldsOf(b: Record<string, unknown>): ClinicAppFields | null {
+  const details = detailsOf(b);
+  const keys = keysOf(b);
+  return details && keys ? { ...details, ...keys } : null;
+}
+/** The key file sealed under the owner's account key on their device: base64url, a few hundred bytes. */
+const SEALED_KEYS = /^[A-Za-z0-9_-]{40,4000}$/;
 
 const appOut = (a: ClinicAppRecord) => ({
   id: a.id, name: a.name, contact: a.contact, redirect_uris: a.redirect_uris, sign_key: a.sign_key, box_key: a.box_key, confidential: a.secret_hash !== null,
+  keys_changed_at: a.keys_changed_at, has_sealed_keys: a.has_sealed_keys, reviewed_at: a.reviewed_at,
   state: a.state, review_note: a.review_note, created_at: a.created_at, updated_at: a.updated_at,
 });
 const grantOut = (g: AppGrantRecord, app: ClinicAppRecord | null) => ({
@@ -246,11 +258,47 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     return reply.send({ app: appOut((await store().apps.byId(id))!), client_secret: secret });
   });
 
+  // Its name, contact and addresses; never its keys, which are replaced on their own below.
   app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/clinic-apps/:id', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
-    const fields = appFieldsOf(req.body ?? {});
-    if (!fields) return reply.status(400).send({ error: 'a name, one to five return addresses (https), a signing key and a box key' });
+    const fields = detailsOf(req.body ?? {});
+    if (!fields) return reply.status(400).send({ error: 'a name and one to five return addresses (https)' });
     const done = await store().apps.change(req.userId, req.params.id, fields, new Date().toISOString());
     return done ? reply.send({ app: appOut((await store().apps.byId(req.params.id))!) }) : reply.status(404).send({ error: 'no such app' });
+  });
+
+  // New keys, after the old were lost or leaked: the app waits for a person again, who is told its keys changed, and everyone who allowed it signs
+  // in to it again (their devices pinned the old signing key, and open nothing signed with another).
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/clinic-apps/:id/keys', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 5, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const keys = keysOf(req.body ?? {});
+    if (!keys) return reply.status(400).send({ error: 'a signing key and a box key, public, base64url' });
+    const now = new Date().toISOString();
+    if (!(await store().apps.replaceKeys(req.userId, req.params.id, keys, now))) return reply.status(404).send({ error: 'no such app' });
+    // Told to the account's own address, as a password change is: someone who took the account over could change the app's contact, not this.
+    const owner = await store().users.findById(req.userId);
+    if (owner) mailAfter(owner.id, securityChangeMail(owner, 'appKeysReplaced', now), 'app keys replaced');
+    return reply.send({ app: appOut((await store().apps.byId(req.params.id))!) });
+  });
+
+  // A copy of the app's key file, sealed on the owner's device under their account key, so a lost file is not lost keys. Spine cannot open it; it
+  // is kept only for an account with a second step at sign-in, since the copy is as safe as the account.
+  app.put<{ Params: { id: string }; Body: { sealed?: unknown } }>('/api/clinic-apps/:id/sealed-keys', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const sealed = req.body?.sealed;
+    if (!APP_ID.test(req.params.id)) return reply.status(404).send({ error: 'no such app' });
+    if (sealed !== null && (typeof sealed !== 'string' || !SEALED_KEYS.test(sealed))) return reply.status(400).send({ error: 'the sealed key file, or null' });
+    if (sealed !== null) {
+      const user = await store().users.findById(req.userId);
+      if (!user || !(await secondFactorMethod(user))) return reply.status(403).send({ error: 'turn on a second step at sign-in first', code: 'second_step' });
+    }
+    const done = await store().apps.keepSealedKeys(req.userId, req.params.id, sealed, new Date().toISOString());
+    return done ? reply.send({ ok: true }) : reply.status(404).send({ error: 'no such app' });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/clinic-apps/:id/sealed-keys', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } }, async (req, reply) => {
+    // Only while the account still has a second step: the copy is as safe as the account, and one left with a password alone does not get it.
+    const user = await store().users.findById(req.userId);
+    if (!user || !(await secondFactorMethod(user))) return reply.status(403).send({ error: 'turn on a second step at sign-in first', code: 'second_step' });
+    const sealed = APP_ID.test(req.params.id) ? await store().apps.sealedKeys(req.userId, req.params.id) : null;
+    return sealed ? reply.header('Cache-Control', 'no-store').send({ sealed }) : reply.status(404).send({ error: 'no copy is kept for this app' });
   });
 
   app.post<{ Params: { id: string } }>('/api/clinic-apps/:id/secret', { preHandler: [requireAuth, requireRecentAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {

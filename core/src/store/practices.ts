@@ -308,10 +308,10 @@ export function inboxRepository(q: Query): InboxRepository {
   };
 }
 
-const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
+const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
 const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at';
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
-const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris) });
+const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
 const asCode = (r: Record<string, unknown>): OAuthCodeRecord => ({ ...(r as unknown as OAuthCodeRecord), scopes: list(r.scopes) });
 
@@ -339,8 +339,19 @@ export function appRepository(q: Query): AppRepository {
       return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE user_id = $1 ORDER BY created_at`, [owner(userId)])).map(asApp);
     },
     async change(userId, appId, a, now) {
-      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, sign_key = $6, box_key = $7, state = 'review', updated_at = $8
-        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), a.sign_key, a.box_key, now])) === 1;
+      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, state = 'review', updated_at = $6
+        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), now])) === 1;
+    },
+    async replaceKeys(userId, appId, k, now) {
+      return (await changed(q, `UPDATE clinic_apps SET sign_key = $3, box_key = $4, keys_changed_at = $5, sealed_keys = NULL, state = 'review', updated_at = $5
+        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), k.sign_key, k.box_key, now])) === 1;
+    },
+    async keepSealedKeys(userId, appId, sealed, now) {
+      return (await changed(q, 'UPDATE clinic_apps SET sealed_keys = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), sealed, now])) === 1;
+    },
+    async sealedKeys(userId, appId) {
+      const r = await one(q, 'SELECT sealed_keys FROM clinic_apps WHERE id = $1 AND user_id = $2', [appId, owner(userId)]);
+      return typeof r?.sealed_keys === 'string' ? r.sealed_keys : null;
     },
     async setSecret(userId, appId, secretHash, now) {
       return (await changed(q, 'UPDATE clinic_apps SET secret_hash = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), secretHash, now])) === 1;

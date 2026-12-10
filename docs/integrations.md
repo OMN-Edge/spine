@@ -32,16 +32,18 @@ Everything is JSON over HTTPS to one Spine server, except the token request, whi
 
 The cryptography is libsodium's (any binding: `libsodium-wrappers` in JavaScript, `pynacl` in Python, `sodium-native`, `libsodium` itself). Every byte string on the wire is base64url without padding.
 
-### 1. The app's keys, and registering the app
+### 1. Registering the app, and its keys
 
-Once, when the app is set up, make and keep:
+Register the app in Spine at `/clinic-apps`, signed in to an account of whoever builds it: its name as patients and doctors know it, a contact, and one to five addresses it sends people back to (https; `http://localhost` while it is built). Tick "It runs on a server and can keep a secret" for an app with a server: it gets a client secret, shown once. An app in a page or on a phone proves itself by PKCE alone. The page gives the app its `client_id`.
+
+The page makes the app's two key pairs in the browser, on the developer's own device:
 
 - a signing key pair, Ed25519 (`crypto_sign_keypair`): what every visit the app sends is signed with;
 - a box key pair, X25519 (`crypto_box_keypair`): what a person's device seals to the app.
 
-Register the app in Spine at `/clinic-apps` (signed in to an account of whoever builds it): its name as patients and doctors know it, a contact, one to five addresses it sends people back to (https; `http://localhost` while it is built), and the two public keys. Tick "It runs on a server and can keep a secret" for an app with a server: it gets a client secret, shown once. An app in a page or on a phone proves itself by PKCE alone. The page gives the app its `client_id`. A person at Spine opens the app before anyone can sign in; a change to it waits for them again.
+Spine is sent only the public halves. The private halves are in a key file the page offers, `spine-app-keys-<name>.json` (`sign.private` is libsodium's 64-byte secret key, `box.private` 32 bytes, both base64url); the app cannot be registered until the developer says the file is saved. Put it with the app's other secrets on its server. For an account with a second step at sign-in, the page can also keep a copy of the file sealed under the account's key, which Spine cannot open: "Save the key file again" downloads it from any device signed in to that account.
 
-Keep the private keys as you keep the app's other secrets. A person's device pins the app's signing key when they allow it, and opens nothing signed with another; an app that must change its keys registers the change and asks each person to sign in again.
+A person at Spine opens the app before anyone can sign in; a change to its name, contact or addresses waits for them again. The keys are not edited with the rest: "Replace the keys" makes new ones the same way, for a file that was lost or may be in someone else's hands. The account's address is sent a mail saying so, and the app waits for a person at Spine, who is told its keys changed, and everyone who allowed it signs in to it again: a person's device pins the app's signing key when they allow it, and opens nothing signed with another. Losing the keys loses no records, only that: what people's devices sealed to the old box key and the app had not opened yet.
 
 ### 2. Signing a person in
 

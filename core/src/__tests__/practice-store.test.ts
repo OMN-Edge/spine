@@ -208,6 +208,15 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.change('radu', 'app-1', { ...app, name: 'Clinica Exemplu Nord' }, T(3))).toBe(true);
       expect((await store.apps.byId('app-1'))?.state).toBe('review');
       await store.apps.decide('app-1', 'open', null, 'staff', T(4));
+      // A change never touches the keys; replacing them is its own step, which says when, sends it back, and drops the old key file's copy.
+      expect(await store.apps.keepSealedKeys('radu', 'app-1', 'sealed-file', T(4))).toBe(true);
+      expect(await store.apps.keepSealedKeys('sofia', 'app-1', 'theirs', T(4))).toBe(false);
+      expect(await store.apps.sealedKeys('sofia', 'app-1')).toBeNull();
+      expect(await store.apps.byId('app-1')).toMatchObject({ sign_key: 'sk', has_sealed_keys: true, keys_changed_at: null });
+      expect(await store.apps.replaceKeys('sofia', 'app-1', { sign_key: 'x', box_key: 'y' }, T(4))).toBe(false);
+      expect(await store.apps.replaceKeys('radu', 'app-1', { sign_key: 'sk2', box_key: 'bk2' }, T(4))).toBe(true);
+      expect(await store.apps.byId('app-1')).toMatchObject({ sign_key: 'sk2', box_key: 'bk2', state: 'review', keys_changed_at: T(4), has_sealed_keys: false });
+      await store.apps.decide('app-1', 'open', null, 'staff', T(4));
       // A person allows it; allowing again with a new inbox gives the old one back to be ended.
       expect(await store.apps.allow('sofia', { id: 'g1', app_id: 'app-1', scopes: ['openid', 'visits'], profile_id: 'p1', inbox_id: 'in-1' }, T(5))).toBeNull();
       expect(await store.apps.allow('sofia', { id: 'g2', app_id: 'app-1', scopes: ['openid'], profile_id: 'p1', inbox_id: 'in-2' }, T(6))).toBe('in-1');

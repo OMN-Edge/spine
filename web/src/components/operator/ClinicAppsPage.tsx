@@ -32,6 +32,7 @@ export default function ClinicAppsPage() {
 
 function Waiting({ a, when, onDone }: { a: ClinicApp & { owner_email: string | null }; when: string; onDone: () => void }) {
   const { t } = useI18n();
+  const format = useFormat();
   const [declining, setDeclining] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,6 +49,7 @@ function Waiting({ a, when, onDone }: { a: ClinicApp & { owner_email: string | n
         <dt className="text-gray-500">{t('Contact')}</dt><dd className="text-gray-900">{a.contact}</dd>
         <dt className="text-gray-500">{t('Returns to')}</dt><dd className="break-all text-gray-900">{a.redirect_uris.join(', ')}</dd>
       </dl>
+      {a.keys_changed_at && (!a.reviewed_at || a.keys_changed_at > a.reviewed_at) && <p className="mt-3 text-sm text-gray-900">{t('Its keys were replaced on {date}. Ask its owner why before opening it again.', { date: format.dateTime(a.keys_changed_at) })}</p>}
       {a.state === 'open' && <AppUsage load={() => api.apps.usageForDesk(a.id)} />}
       {declining && <textarea aria-label={t('Why, in words its owner reads')} rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} className="mt-3 w-full rounded border border-gray-300 px-3 py-2" />}
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}

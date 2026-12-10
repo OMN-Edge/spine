@@ -110,6 +110,7 @@ const ro: Record<string, string> = {
   'A passkey can now open your records': 'O cheie de acces îți poate deschide acum documentele',
   'A passkey was removed from your account': 'O cheie de acces a fost eliminată din contul tău',
   'Two-factor sign-in was turned on': 'Autentificarea în doi pași a fost activată',
+  'The keys of your clinic app were replaced': 'Cheile aplicației tale de clinică au fost înlocuite',
   'Two-factor sign-in was turned off': 'Autentificarea în doi pași a fost dezactivată',
   'Your password was reset with a link sent to this address, and your passkeys were removed': 'Parola ta a fost resetată cu un link trimis la această adresă, iar cheile tale de acces au fost eliminate',
   // Mail about using Spine (lifecycle.ts)
@@ -323,6 +324,7 @@ const fr: Record<string, string> = {
   'A passkey can now open your records': 'Une clé d’accès peut maintenant ouvrir vos documents',
   'A passkey was removed from your account': 'Une clé d’accès a été retirée de votre compte',
   'Two-factor sign-in was turned on': 'La connexion à deux facteurs a été activée',
+  'The keys of your clinic app were replaced': 'Les clés de votre app de clinique ont changé',
   'Two-factor sign-in was turned off': 'La connexion à deux facteurs a été désactivée',
   'Your password was reset with a link sent to this address, and your passkeys were removed': 'Votre mot de passe a été réinitialisé avec un lien envoyé à cette adresse, et vos clés d’accès ont été retirées',
   // Mail about using Spine (lifecycle.ts)
@@ -536,6 +538,7 @@ const de: Record<string, string> = {
   'A passkey can now open your records': 'Ein Passkey kann Ihre Unterlagen jetzt öffnen',
   'A passkey was removed from your account': 'Ein Passkey wurde aus Ihrem Konto entfernt',
   'Two-factor sign-in was turned on': 'Die Zwei-Faktor-Anmeldung wurde eingeschaltet',
+  'The keys of your clinic app were replaced': 'Die Schlüssel Ihrer Klinik-App wurden ersetzt',
   'Two-factor sign-in was turned off': 'Die Zwei-Faktor-Anmeldung wurde ausgeschaltet',
   'Your password was reset with a link sent to this address, and your passkeys were removed': 'Ihr Passwort wurde mit einem an diese Adresse gesendeten Link zurückgesetzt, und Ihre Passkeys wurden entfernt',
   // Mail about using Spine (lifecycle.ts)

@@ -282,6 +282,10 @@ export interface ClinicAppRecord {
   box_key: string;
   /** The hash of the app's secret, for an app on a server; null for one that proves itself by PKCE alone. */
   secret_hash: string | null;
+  /** When its keys were last replaced; null if never. */
+  keys_changed_at: string | null;
+  /** Whether its owner keeps a sealed copy of its key file here (the copy itself is read by `sealedKeys`). */
+  has_sealed_keys: boolean;
   state: 'review' | 'open' | 'declined';
   review_note: string | null;
   reviewed_by: string | null;
@@ -319,6 +323,8 @@ export interface OAuthCodeRecord {
 }
 
 export type ClinicAppFields = Pick<ClinicAppRecord, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
+/** What changing an app changes: never its keys, which are replaced on their own (`replaceKeys`). */
+export type ClinicAppDetails = Pick<ClinicAppRecord, 'name' | 'contact' | 'redirect_uris'>;
 
 /**
  * What an app used, counted month by month for billing it later (docs/integrations.md, "What an app uses"): `sign_ins` (tokens given), `people`
@@ -336,8 +342,14 @@ export interface AppRepository {
   register(userId: string, app: ClinicAppFields & { id: string; secret_hash: string | null }, now: string): Promise<void>;
   /** The apps this account registered. */
   mine(userId: string): Promise<ClinicAppRecord[]>;
-  /** Changes an app's fields; it then waits for a person again. */
-  change(userId: string, appId: string, app: ClinicAppFields, now: string): Promise<boolean>;
+  /** Changes an app's name, contact and addresses; it then waits for a person again. */
+  change(userId: string, appId: string, app: ClinicAppDetails, now: string): Promise<boolean>;
+  /** Replaces its public keys: it waits for a person again, says when its keys changed, and the sealed copy of the old key file goes. */
+  replaceKeys(userId: string, appId: string, keys: Pick<ClinicAppRecord, 'sign_key' | 'box_key'>, now: string): Promise<boolean>;
+  /** Keeps (or with null, removes) the key file sealed under the owner's account key. */
+  keepSealedKeys(userId: string, appId: string, sealed: string | null, now: string): Promise<boolean>;
+  /** The sealed key file, to its owner only. */
+  sealedKeys(userId: string, appId: string): Promise<string | null>;
   /** A new secret for the app (its hash), or none. */
   setSecret(userId: string, appId: string, secretHash: string | null, now: string): Promise<boolean>;
 
