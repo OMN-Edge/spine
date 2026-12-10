@@ -1451,6 +1451,17 @@ A developer runs Spine on their own machine with no AI service, makes invented p
 
 Status: auto (`server/src/__tests__/sandbox.test.ts`; the whole of it in a browser by `web/browser-check/clinic-app.mjs`, `npm run check:clinic-app`).
 
+### 20.10 A clinic chooses who opens each patient's file
+The owner chooses that a patient's care file opens to the doctors treating them and to the admins; the front desk makes a new patient's care file for a dentist, keeps the shared desk file (name, phone, appointments), and asks to open the care file when the patient is at the counter.
+
+- The roles are owner, admin, doctor and front desk; the owner chooses `everyone`, `care_team_and_admins` or `care_team`.
+- A care file has its own key, sealed to exactly those who open it and to the recovery key; anyone else (a doctor not on its care team, the desk) gets `403 ask` from its records, and does not see it in the list.
+- The desk is never on a care team; it asks, and someone who opens the file gives it 1 to 12 hours of reading, after which Spine refuses it again.
+- Someone taken off a care team, removed from the clinic, or deleted, and the admins when the owner closes care files to them, leave the file stale: no record is taken until a new version of its key names exactly those who open it.
+- The owner keeps the printed recovery key's way back to every care file; every step is in the log.
+
+Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys in `web/src/crypto/backbone.test.ts`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.

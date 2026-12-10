@@ -1,13 +1,16 @@
 import type { Query } from './postgres/query.js';
 import { changed, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
-import type { BackboneClinic, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository } from './types.js';
+import type { BackboneAsk, BackboneClinic, BackboneFile, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository } from './types.js';
 
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**), written once for both engines as `practices.ts` is. The routes check that the
  * acting account is an active member of the clinic, with the role a step needs, before they call anything that names only the clinic.
  */
-const CLINIC_COLUMNS = 'id, user_id, app_id, name, key_version, recovery_key, bytes, created_at, updated_at';
+const CLINIC_COLUMNS = 'id, user_id, app_id, name, key_version, recovery_key, access, bytes, created_at, updated_at';
+const FILE_COLUMNS = 'clinic_id, file_id, kind, key_version, stale, created_by, created_at';
+const ASK_COLUMNS = 'id, clinic_id, file_id, member_id, state, decided_by, until, created_at, decided_at';
+const asFile = (r: Record<string, unknown>): BackboneFile => ({ ...(r as unknown as BackboneFile), key_version: Number(r.key_version), stale: Number(r.stale) === 1 });
 const MEMBER_COLUMNS = 'id, clinic_id, user_id, role, public_key, state, created_at, removed_at';
 const RECORD_COLUMNS = 'id, clinic_id, file_id, key_version, size, created_by, created_at';
 const LOG_COLUMNS = 'id, clinic_id, member_id, action, target_id, file_id, record_id, at';
@@ -36,7 +39,7 @@ export function backboneRepository(q: Query): BackboneRepository {
 
     async createClinic(userId, c, now) {
       const id = owner(userId);
-      await q('INSERT INTO backbone_clinics (id, user_id, app_id, name, recovery_key, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $6)', [c.id, id, c.app_id, c.name, c.recovery_key, now]);
+      await q('INSERT INTO backbone_clinics (id, user_id, app_id, name, recovery_key, access, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $7, $6, $6)', [c.id, id, c.app_id, c.name, c.recovery_key, now, c.access]);
       await q('INSERT INTO backbone_recovery (clinic_id, version, wrapped) VALUES ($1, 1, $2)', [c.id, c.recovery_wrapped]);
       await q(`INSERT INTO backbone_members (id, clinic_id, user_id, role, public_key, created_at) VALUES ($1, $2, $3, 'owner', $4, $5)`, [c.member.id, c.id, id, c.member.public_key, now]);
       await q('INSERT INTO backbone_keys (clinic_id, version, member_id, wrapped) VALUES ($1, 1, $2, $3)', [c.id, c.member.id, c.member.wrapped]);
@@ -96,13 +99,19 @@ export function backboneRepository(q: Query): BackboneRepository {
       if (!m || new Set(wrapped.map(w => w.version)).size !== wrapped.length) return false;
       await q('UPDATE backbone_members SET public_key = $2 WHERE id = $1', [m.id, publicKey]);
       await q('DELETE FROM backbone_keys WHERE member_id = $1', [m.id]);
+      // The care files' keys sealed to the lost key pair open nothing now: they go, and the owner seals each again from the recovery key (`missing`).
+      await q('DELETE FROM backbone_file_keys WHERE clinic_id = $1 AND holder = $2', [clinicId, m.id]);
       for (const w of wrapped) await q('INSERT INTO backbone_keys (clinic_id, version, member_id, wrapped) VALUES ($1, $2, $3, $4)', [clinicId, w.version, m.id, w.wrapped]);
       return true;
     },
     async remove(clinicId, memberId, now) {
       const n = await changed(q, "UPDATE backbone_members SET state = 'removed', removed_at = $3 WHERE id = $1 AND clinic_id = $2 AND state = 'active' AND role <> 'owner'", [memberId, clinicId, now]);
-      if (n === 1) await q('DELETE FROM backbone_keys WHERE member_id = $1', [memberId]);
-      return n === 1;
+      if (n !== 1) return false;
+      await q('DELETE FROM backbone_keys WHERE member_id = $1', [memberId]);
+      // Each care file whose key they held is stale until a new version is made without them; their place on care teams and their asks go.
+      await q('UPDATE backbone_files SET stale = 1 WHERE clinic_id = $1 AND EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = $1 AND k.file_id = backbone_files.file_id AND k.holder = $2)', [clinicId, memberId]);
+      for (const t of ['backbone_file_keys WHERE holder', 'backbone_care WHERE member_id', 'backbone_asks WHERE member_id']) await q(`DELETE FROM ${t} = $2 AND clinic_id = $1`, [clinicId, memberId]);
+      return true;
     },
     async rotate(clinicId, version, wrapped, recoveryWrapped, now) {
       const c = await one<{ key_version: number }>(q, 'SELECT key_version FROM backbone_clinics WHERE id = $1', [clinicId]);
@@ -117,20 +126,130 @@ export function backboneRepository(q: Query): BackboneRepository {
       return 'ok';
     },
 
+    async setAccess(clinicId, access, now) {
+      const care = await one<{ n: number | string }>(q, "SELECT COUNT(*) AS n FROM backbone_files WHERE clinic_id = $1 AND kind = 'care'", [clinicId]);
+      if (access === 'everyone' && Number(care?.n ?? 0) > 0) return 'care_files';
+      if (access === 'care_team') {
+        // The owner and admins who are not on a care team stop opening that file: what was sealed to them goes, and the file waits for a new key.
+        const away = `SELECT k.file_id FROM backbone_file_keys k JOIN backbone_members m ON m.id = k.holder WHERE k.clinic_id = $1 AND m.role IN ('owner', 'admin')
+          AND NOT EXISTS (SELECT 1 FROM backbone_care c WHERE c.clinic_id = k.clinic_id AND c.file_id = k.file_id AND c.member_id = k.holder)`;
+        await q(`UPDATE backbone_files SET stale = 1 WHERE clinic_id = $1 AND file_id IN (${away})`, [clinicId]);
+        await q(`DELETE FROM backbone_file_keys WHERE clinic_id = $1 AND holder IN (SELECT id FROM backbone_members WHERE clinic_id = $1 AND role IN ('owner', 'admin'))
+          AND NOT EXISTS (SELECT 1 FROM backbone_care c WHERE c.clinic_id = backbone_file_keys.clinic_id AND c.file_id = backbone_file_keys.file_id AND c.member_id = backbone_file_keys.holder)`, [clinicId]);
+      }
+      await q('UPDATE backbone_clinics SET access = $2, updated_at = $3 WHERE id = $1', [clinicId, access, now]);
+      return 'ok';
+    },
+
+    async file(clinicId, fileId) {
+      const r = await one(q, `SELECT ${FILE_COLUMNS} FROM backbone_files WHERE clinic_id = $1 AND file_id = $2`, [clinicId, fileId]);
+      return r ? asFile(r) : null;
+    },
+    async createCareFile(clinicId, f, now) {
+      // The row is the claim on the id: one file of it, whoever asks at once.
+      if ((await changed(q, `INSERT INTO backbone_files (clinic_id, file_id, kind, key_version, created_by, created_at, stale) VALUES ($1, $2, 'care', 1, $3, $4, $5) ON CONFLICT (clinic_id, file_id) DO NOTHING`, [clinicId, f.file_id, f.created_by, now, f.stale ? 1 : 0])) !== 1) return false;
+      for (const m of f.care_team) await q('INSERT INTO backbone_care (clinic_id, file_id, member_id, added_by, added_at) VALUES ($1, $2, $3, $4, $5)', [clinicId, f.file_id, m, f.created_by, now]);
+      for (const k of f.keys) await q('INSERT INTO backbone_file_keys (clinic_id, file_id, version, holder, wrapped) VALUES ($1, $2, 1, $3, $4)', [clinicId, f.file_id, k.member_id, k.wrapped]);
+      await q("INSERT INTO backbone_file_keys (clinic_id, file_id, version, holder, wrapped) VALUES ($1, $2, 1, 'recovery', $3)", [clinicId, f.file_id, f.recovery_wrapped]);
+      return true;
+    },
+    async careTeam(clinicId, fileId) {
+      return (await many<{ member_id: string }>(q, 'SELECT member_id FROM backbone_care WHERE clinic_id = $1 AND file_id = $2 ORDER BY added_at, member_id', [clinicId, fileId])).map(r => r.member_id);
+    },
+    async fileKeysOf(clinicId, fileId, holder) {
+      return versionsOf(await many(q, 'SELECT version, wrapped FROM backbone_file_keys WHERE clinic_id = $1 AND file_id = $2 AND holder = $3 ORDER BY version', [clinicId, fileId, holder]));
+    },
+    async holders(clinicId, fileId, version) {
+      return (await many<{ holder: string }>(q, "SELECT holder FROM backbone_file_keys WHERE clinic_id = $1 AND file_id = $2 AND version = $3 AND holder <> 'recovery'", [clinicId, fileId, version])).map(r => r.holder);
+    },
+    async addToCare(clinicId, fileId, memberId, addedBy, now) {
+      await q('INSERT INTO backbone_care (clinic_id, file_id, member_id, added_by, added_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (clinic_id, file_id, member_id) DO NOTHING', [clinicId, fileId, memberId, addedBy, now]);
+    },
+    async giveFileKeys(clinicId, fileId, memberId, keys) {
+      let n = 0;
+      for (const k of keys) n += await changed(q, `INSERT INTO backbone_file_keys (clinic_id, file_id, version, holder, wrapped)
+        SELECT $1, $2, $3, $4, $5 WHERE EXISTS (SELECT 1 FROM backbone_files WHERE clinic_id = $1 AND file_id = $2 AND kind = 'care' AND key_version >= $3)
+        ON CONFLICT (clinic_id, file_id, version, holder) DO NOTHING`, [clinicId, fileId, k.version, memberId, k.wrapped]);
+      return n;
+    },
+    async removeFromCare(clinicId, fileId, memberId) {
+      await q('DELETE FROM backbone_care WHERE clinic_id = $1 AND file_id = $2 AND member_id = $3', [clinicId, fileId, memberId]);
+      if ((await changed(q, 'DELETE FROM backbone_file_keys WHERE clinic_id = $1 AND file_id = $2 AND holder = $3', [clinicId, fileId, memberId])) > 0) {
+        await q('UPDATE backbone_files SET stale = 1 WHERE clinic_id = $1 AND file_id = $2', [clinicId, fileId]);
+      }
+    },
+    async rotateFile(clinicId, fileId, version, keys, recoveryWrapped) {
+      const f = await one<{ key_version: number | string }>(q, "SELECT key_version FROM backbone_files WHERE clinic_id = $1 AND file_id = $2 AND kind = 'care'", [clinicId, fileId]);
+      if (!f || Number(f.key_version) + 1 !== version) return 'stale';
+      // The recovery key's row of the new version is the claim on it, as for the clinic's key.
+      if ((await changed(q, "INSERT INTO backbone_file_keys (clinic_id, file_id, version, holder, wrapped) VALUES ($1, $2, $3, 'recovery', $4) ON CONFLICT (clinic_id, file_id, version, holder) DO NOTHING", [clinicId, fileId, version, recoveryWrapped])) !== 1) return 'stale';
+      for (const k of keys) await q('INSERT INTO backbone_file_keys (clinic_id, file_id, version, holder, wrapped) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (clinic_id, file_id, version, holder) DO NOTHING', [clinicId, fileId, version, k.member_id, k.wrapped]);
+      await q('UPDATE backbone_files SET key_version = $3, stale = 0 WHERE clinic_id = $1 AND file_id = $2 AND key_version = $4', [clinicId, fileId, version, version - 1]);
+      return 'ok';
+    },
+
+    async ask(a) {
+      // One waiting ask for a file and a member, for a day (as long as it is shown to those who answer): asking again answers the one there; one older
+      // has lapsed. Keys left from an ask given earlier go: the member does not open the file now (the route checks), so they hold nothing of it.
+      const day = new Date(Date.parse(a.created_at) - 86_400_000).toISOString();
+      await q("UPDATE backbone_asks SET state = 'lapsed' WHERE clinic_id = $1 AND file_id = $2 AND member_id = $3 AND state = 'waiting' AND created_at <= $4", [a.clinic_id, a.file_id, a.member_id, day]);
+      await q('DELETE FROM backbone_file_keys WHERE clinic_id = $1 AND file_id = $2 AND holder = $3', [a.clinic_id, a.file_id, a.member_id]);
+      const waiting = await one<BackboneAsk>(q, `SELECT ${ASK_COLUMNS} FROM backbone_asks WHERE clinic_id = $1 AND file_id = $2 AND member_id = $3 AND state = 'waiting'`, [a.clinic_id, a.file_id, a.member_id]);
+      if (waiting) return waiting;
+      await q('INSERT INTO backbone_asks (id, clinic_id, file_id, member_id, created_at) VALUES ($1, $2, $3, $4, $5)', [a.id, a.clinic_id, a.file_id, a.member_id, a.created_at]);
+      return (await one<BackboneAsk>(q, `SELECT ${ASK_COLUMNS} FROM backbone_asks WHERE id = $1`, [a.id]))!;
+    },
+    async askById(clinicId, askId) {
+      return one<BackboneAsk>(q, `SELECT ${ASK_COLUMNS} FROM backbone_asks WHERE clinic_id = $1 AND id = $2`, [clinicId, askId]);
+    },
+    async asksFor(clinicId, memberId, now) {
+      const day = new Date(Date.parse(now) - 86_400_000).toISOString();
+      const waiting = await many<BackboneAsk>(q, `SELECT ${ASK_COLUMNS} FROM backbone_asks a WHERE a.clinic_id = $1 AND a.state = 'waiting' AND a.created_at > $3
+        AND EXISTS (SELECT 1 FROM backbone_files f JOIN backbone_file_keys k ON k.clinic_id = f.clinic_id AND k.file_id = f.file_id AND k.version = f.key_version
+          WHERE f.clinic_id = a.clinic_id AND f.file_id = a.file_id AND k.holder = $2) ORDER BY a.created_at`, [clinicId, memberId, day]);
+      const mine = await many<BackboneAsk>(q, `SELECT ${ASK_COLUMNS} FROM backbone_asks WHERE clinic_id = $1 AND member_id = $2 AND created_at > $3 ORDER BY created_at DESC`, [clinicId, memberId, day]);
+      return { waiting, mine };
+    },
+    async decide(clinicId, askId, d, now) {
+      const a = await one<{ file_id: string; member_id: string }>(q, "SELECT file_id, member_id FROM backbone_asks WHERE clinic_id = $1 AND id = $2 AND state = 'waiting'", [clinicId, askId]);
+      if (!a) return false;
+      if ((await changed(q, "UPDATE backbone_asks SET state = $3, decided_by = $4, until = $5, decided_at = $6 WHERE clinic_id = $1 AND id = $2 AND state = 'waiting'", [clinicId, askId, d.state, d.by, d.until, now])) !== 1) return false;
+      if (d.state === 'given') {
+        // What an earlier ask left sealed to them is replaced: they were not opening the file before this one.
+        await q('DELETE FROM backbone_file_keys WHERE clinic_id = $1 AND file_id = $2 AND holder = $3', [clinicId, a.file_id, a.member_id]);
+        for (const k of d.keys) await q('INSERT INTO backbone_file_keys (clinic_id, file_id, version, holder, wrapped) VALUES ($1, $2, $3, $4, $5)', [clinicId, a.file_id, k.version, a.member_id, k.wrapped]);
+      }
+      return true;
+    },
+    async grantUntil(clinicId, fileId, memberId, now) {
+      const r = await one<{ until: string }>(q, "SELECT MAX(until) AS until FROM backbone_asks WHERE clinic_id = $1 AND file_id = $2 AND member_id = $3 AND state = 'given' AND until > $4", [clinicId, fileId, memberId, now]);
+      return r?.until ?? null;
+    },
+
     async hasRoom(clinicId, size, maxBytes) {
       const c = await one<{ bytes: number | string }>(q, 'SELECT bytes FROM backbone_clinics WHERE id = $1', [clinicId]);
       return !!c && Number(c.bytes) + size <= maxBytes;
     },
-    async putRecord(clinicId, r, maxBytes) {
+    async putRecord(clinicId, r, maxBytes, kind) {
+      // The file first: a record for a shared file never lands in a care file made at the same moment, nor the other way round.
+      await q(`INSERT INTO backbone_files (clinic_id, file_id, kind, created_by, created_at) VALUES ($1, $2, 'shared', $3, $4) ON CONFLICT (clinic_id, file_id) DO NOTHING`, [clinicId, r.file_id, r.created_by, r.created_at]);
+      const f = await one<{ kind: string }>(q, 'SELECT kind FROM backbone_files WHERE clinic_id = $1 AND file_id = $2', [clinicId, r.file_id]);
+      if (f?.kind !== kind) return 'kind';
       const n = await changed(q, 'UPDATE backbone_clinics SET bytes = bytes + CAST($2 AS BIGINT), updated_at = $3 WHERE id = $1 AND bytes + CAST($2 AS BIGINT) <= CAST($4 AS BIGINT)', [clinicId, r.size, r.created_at, maxBytes]);
       if (n !== 1) return 'full';
       await q(`INSERT INTO backbone_records (${RECORD_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [r.id, clinicId, r.file_id, r.key_version, r.size, r.created_by, r.created_at]);
       return 'ok';
     },
-    async files(clinicId, limit, after) {
-      const rows = await many<{ file_id: string; records: number | string; updated_at: string }>(q, `SELECT file_id, COUNT(*) AS records, MAX(created_at) AS updated_at FROM backbone_records
-        WHERE clinic_id = $1 AND file_id > $2 GROUP BY file_id ORDER BY file_id LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`, [clinicId, after ?? '']);
-      return rows.map(r => ({ file_id: r.file_id, records: Number(r.records), updated_at: r.updated_at }));
+    async files(clinicId, who, limit, after) {
+      // Shared files, and the care files the member opens: on its care team, given for now, or every one when the clinic lets admins open them.
+      const rows = await many<{ file_id: string; kind: 'shared' | 'care'; key_version: number | string; stale: number | string; records: number | string; updated_at: string | null; created_at: string }>(q, `SELECT f.file_id, f.kind, f.key_version, f.stale, f.created_at,
+          (SELECT COUNT(*) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id) AS records,
+          (SELECT MAX(r.created_at) FROM backbone_records r WHERE r.clinic_id = f.clinic_id AND r.file_id = f.file_id) AS updated_at
+        FROM backbone_files f WHERE f.clinic_id = $1 AND f.file_id > $2 AND (f.kind = 'shared' OR $3 = 1
+          OR EXISTS (SELECT 1 FROM backbone_care c WHERE c.clinic_id = f.clinic_id AND c.file_id = f.file_id AND c.member_id = $4)
+          OR EXISTS (SELECT 1 FROM backbone_asks a WHERE a.clinic_id = f.clinic_id AND a.file_id = f.file_id AND a.member_id = $4 AND a.state = 'given' AND a.until > $5))
+        ORDER BY f.file_id LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`, [clinicId, after ?? '', who.allCare ? 1 : 0, who.memberId, who.now]);
+      return rows.map(r => ({ file_id: r.file_id, kind: r.kind, key_version: Number(r.key_version), stale: Number(r.stale) === 1, records: Number(r.records), updated_at: r.updated_at ?? r.created_at }));
     },
     async records(clinicId, fileId, before) {
       return (await many(q, `SELECT ${RECORD_COLUMNS} FROM backbone_records WHERE clinic_id = $1 AND file_id = $2 AND created_at < $3 ORDER BY created_at DESC, id DESC LIMIT 500`, [clinicId, fileId, before ?? '9999'])).map(asRecord);
@@ -167,7 +286,7 @@ export function backboneRepository(q: Query): BackboneRepository {
     },
     async deleteClinic(clinicId) {
       const ids = (await many<{ id: string }>(q, 'SELECT id FROM backbone_records WHERE clinic_id = $1', [clinicId])).map(r => r.id);
-      for (const t of ['backbone_log', 'backbone_records', 'backbone_keys', 'backbone_invites', 'backbone_recovery']) await q(`DELETE FROM ${t} WHERE clinic_id = $1`, [clinicId]);
+      for (const t of ['backbone_log', 'backbone_records', 'backbone_asks', 'backbone_file_keys', 'backbone_care', 'backbone_files', 'backbone_keys', 'backbone_invites', 'backbone_recovery']) await q(`DELETE FROM ${t} WHERE clinic_id = $1`, [clinicId]);
       await q('DELETE FROM backbone_members WHERE clinic_id = $1', [clinicId]);
       await q('DELETE FROM backbone_clinics WHERE id = $1', [clinicId]);
       return ids;

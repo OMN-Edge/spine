@@ -75,7 +75,7 @@ describe('for developers', () => {
     expect(route).toContain('crypto_box_seal');
     expect(route).toContain('"inboxToken"');
     expect((await callTool('get_route', { method: 'GET', path: '/api/accounts' })).isError).toBe(true);
-    expect((await callTool('read_guide', { name: 'clinic-backbone', section: '7-when-every-device-is-lost' })).content[0].text).toContain('PUT /api/backbone/clinics/<id>/me/key');
+    expect((await callTool('read_guide', { name: 'clinic-backbone', section: '8-when-every-device-is-lost' })).content[0].text).toContain('PUT /api/backbone/clinics/<id>/me/key');
     expect((await callTool('search_docs', { query: 'recovery key' })).content[0].text).toMatch(/^clinic-backbone#/);
     const resource = (await mcp({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'spine://openapi.json' } })).json().result.contents[0];
     expect(JSON.parse(resource.text).openapi).toBe('3.1.0');

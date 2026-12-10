@@ -255,6 +255,11 @@ export const PRACTICE_ERASE = [
   // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
   'DELETE FROM backbone_sessions WHERE user_id = $1',
   'DELETE FROM backbone_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  // A care file whose key the account held is stale: its next record waits for a new version of the key, without them.
+  'UPDATE backbone_files SET stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = backbone_files.clinic_id AND k.file_id = backbone_files.file_id AND k.holder IN (SELECT id FROM backbone_members WHERE user_id = $1))',
+  'DELETE FROM backbone_file_keys WHERE holder IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  'DELETE FROM backbone_care WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  'DELETE FROM backbone_asks WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_members WHERE user_id = $1',
   // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
   "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",

@@ -66,4 +66,26 @@ describe('the clinic backbone’s keys', () => {
     expect(app.open(plan, app.openAs(recoveryWrapped[2], pair))).toBe('Plan: crown in January.');
     expect(() => app.openAs(recoveryWrapped[2], app.recoveryPair(s.randombytes_buf(32)))).toThrow();
   });
+
+  it('opens a care file for its care team alone, for the desk only with what was sealed to it, and for the clinic again from the recovery key', async () => {
+    const app = await clinicApp();
+    const { s } = app;
+    const recovery = s.randombytes_buf(32);
+    const recoveryPublic = app.recoveryPair(recovery).publicKey;
+    const owner = app.member(), dentist = app.member(), other = app.member(), desk = app.member();
+    // The desk makes the care file of a new patient: a key of its own, sealed to the dentist, the owner and the recovery key; it keeps none.
+    const f1 = s.crypto_secretbox_keygen();
+    const sealed = { dentist: app.sealTo(f1, dentist.publicKey), owner: app.sealTo(f1, owner.publicKey), recovery: app.sealTo(f1, recoveryPublic) };
+    const chart = app.seal('{"kind":"tooth","tooth":26,"state":"root_canal","date":"2023-10-03"}', f1);
+    expect(app.open(chart, app.openAs(sealed.dentist, dentist))).toContain('root_canal');
+    expect(app.open(chart, app.openAs(sealed.owner, owner))).toContain('root_canal');
+    for (const who of [other, desk]) for (const w of Object.values(sealed)) expect(() => app.openAs(w, who)).toThrow();
+    // The desk asks and the dentist seals the key to it: it opens the chart; a new version made after it opens nothing for the desk.
+    expect(app.open(chart, app.openAs(app.sealTo(app.openAs(sealed.dentist, dentist), desk.publicKey), desk))).toContain('tooth');
+    const f2 = s.crypto_secretbox_keygen();
+    const later = app.seal('{"kind":"tooth","tooth":26,"state":"crown"}', f2);
+    expect(() => app.open(later, f1)).toThrow();
+    // Every device lost: the recovery key opens the care file's key too.
+    expect(app.open(chart, app.openAs(sealed.recovery, app.recoveryPair(recovery)))).toContain('root_canal');
+  });
 });

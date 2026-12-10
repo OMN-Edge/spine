@@ -21,7 +21,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       for (const id of ['ana', 'bogdan', 'carmen', 'dan']) await store.users.create(user(id));
     });
     afterEach(async () => { await store.close(); if (engine === 'postgres') usePool(null); });
-    const clinic = () => store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', recovery_wrapped: 'rw1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana' } }, T(1));
+    const clinic = () => store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana' } }, T(1));
     const rec = (id: string, size: number, file = 'file-7') => ({ id, clinic_id: 'c1', file_id: file, key_version: 1, size, created_by: 'm-ana', created_at: T(5) });
 
     it('keeps a clinic for its owner, takes an invitation once, and gives the key only to an active member', async () => {
@@ -29,8 +29,8 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect((await store.backbone.clinicsOf('ana')).map(x => [x.clinic.name, x.member.role])).toEqual([['Clinica Exemplu', 'owner']]);
       expect(await store.backbone.memberOf('bogdan', 'c1')).toBeNull();
       expect(await store.backbone.keysOf('m-ana')).toEqual([{ version: 1, wrapped: 'k1-ana' }]);
-      await store.backbone.invite('c1', { code_hash: 'h1', role: 'member', created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
-      expect(await store.backbone.accept('bogdan', 'h1', { id: 'm-bog', public_key: 'pk-bog' }, T(3))).toMatchObject({ role: 'member', state: 'active' });
+      await store.backbone.invite('c1', { code_hash: 'h1', role: 'doctor', created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
+      expect(await store.backbone.accept('bogdan', 'h1', { id: 'm-bog', public_key: 'pk-bog' }, T(3))).toMatchObject({ role: 'doctor', state: 'active' });
       expect(await store.backbone.accept('carmen', 'h1', { id: 'm-car', public_key: 'pk-car' }, T(3))).toBeNull();
       await store.backbone.invite('c1', { code_hash: 'h2', role: 'admin', created_by: 'm-ana', expires_at: T(4), created_at: T(2) });
       expect(await store.backbone.accept('carmen', 'h2', { id: 'm-car', public_key: 'pk-car' }, T(5))).toBeNull();
@@ -53,7 +53,7 @@ for (const engine of ['sqlite', 'postgres'] as const) {
 
     it('moves to a new key only for exactly the active members, and only from the version before', async () => {
       await clinic();
-      await store.backbone.invite('c1', { code_hash: 'h1', role: 'member', created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
+      await store.backbone.invite('c1', { code_hash: 'h1', role: 'doctor', created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
       await store.backbone.accept('bogdan', 'h1', { id: 'm-bog', public_key: 'pk-bog' }, T(3));
       expect(await store.backbone.rotate('c1', 2, [{ member_id: 'm-ana', wrapped: 'k2-ana' }], 'rw2', T(4))).toBe('members');
       expect(await store.backbone.rotate('c1', 3, [{ member_id: 'm-ana', wrapped: 'x' }, { member_id: 'm-bog', wrapped: 'y' }], 'rw2', T(4))).toBe('stale');
@@ -75,16 +75,16 @@ for (const engine of ['sqlite', 'postgres'] as const) {
     it('keeps records within the clinic’s bytes, lists them by file, and keeps the log', async () => {
       await clinic();
       expect(await store.backbone.hasRoom('c1', 600, 1000)).toBe(true);
-      expect(await store.backbone.putRecord('c1', rec('r1', 600), 1000)).toBe('ok');
+      expect(await store.backbone.putRecord('c1', rec('r1', 600), 1000, 'shared')).toBe('ok');
       expect(await store.backbone.hasRoom('c1', 600, 1000)).toBe(false);
-      expect(await store.backbone.putRecord('c1', rec('r2', 600), 1000)).toBe('full');
-      expect(await store.backbone.putRecord('c1', rec('r3', 400, 'file-8'), 1000)).toBe('ok');
-      expect(await store.backbone.files('c1', 10, null)).toEqual([{ file_id: 'file-7', records: 1, updated_at: T(5) }, { file_id: 'file-8', records: 1, updated_at: T(5) }]);
-      expect((await store.backbone.files('c1', 10, 'file-7')).map(f => f.file_id)).toEqual(['file-8']);
+      expect(await store.backbone.putRecord('c1', rec('r2', 600), 1000, 'shared')).toBe('full');
+      expect(await store.backbone.putRecord('c1', rec('r3', 400, 'file-8'), 1000, 'shared')).toBe('ok');
+      expect(await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, null)).toEqual([{ file_id: 'file-7', kind: 'shared', key_version: 0, stale: false, records: 1, updated_at: T(5) }, { file_id: 'file-8', kind: 'shared', key_version: 0, stale: false, records: 1, updated_at: T(5) }]);
+      expect((await store.backbone.files('c1', { memberId: 'm-ana', allCare: true, now: T(5) }, 10, 'file-7')).map(f => f.file_id)).toEqual(['file-8']);
       expect((await store.backbone.records('c1', 'file-7', null)).map(r => r.id)).toEqual(['r1']);
       expect(await store.backbone.records('c1', 'file-7', T(5))).toEqual([]);
       // Sizes past 2 GB, the default ceiling of 1 GB and more: BIGINT on Postgres.
-      expect(await store.backbone.putRecord('c1', rec('big', 3 * 2 ** 30, 'file-9'), 5 * 2 ** 30)).toBe('ok');
+      expect(await store.backbone.putRecord('c1', rec('big', 3 * 2 ** 30, 'file-9'), 5 * 2 ** 30, 'shared')).toBe('ok');
       expect((await store.backbone.memberOf('ana', 'c1'))?.clinic.bytes).toBe(3 * 2 ** 30 + 1000);
       expect(await store.backbone.record('c1', 'r3')).toMatchObject({ size: 400, key_version: 1 });
       expect(await store.backbone.record('c2', 'r3')).toBeNull();
@@ -94,14 +94,83 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect((await store.backbone.logOf('c1', T(7), 10)).map(l => l.id)).toEqual(['l1']);
     });
 
-    it('passes a deleted owner’s clinic to an admin first, and gives back one with nobody else', async () => {
+    it('keeps care files to their care team, marks them stale when someone who held a key leaves, and gives an ask once', async () => {
       await clinic();
-      await store.backbone.createClinic('ana', { id: 'c2', app_id: 'app-1', name: 'Alone', recovery_key: 'rk2', recovery_wrapped: 'r', member: { id: 'm-ana2', public_key: 'p', wrapped: 'w' } }, T(1));
-      for (const [code, who, role, mid] of [['h1', 'bogdan', 'member', 'm-bog'], ['h2', 'carmen', 'admin', 'm-car']] as const) {
+      for (const [code, who, role, mid] of [['h1', 'bogdan', 'doctor', 'm-bog'], ['h2', 'carmen', 'admin', 'm-car'], ['h3', 'dan', 'desk', 'm-dan']] as const) {
         await store.backbone.invite('c1', { code_hash: code, role, created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
         await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}` }, T(3));
       }
-      await store.backbone.putRecord('c2', { ...rec('r9', 10), clinic_id: 'c2' }, 1000);
+      const care = { file_id: 'care-1', created_by: 'm-dan', care_team: ['m-bog'], keys: [{ member_id: 'm-bog', wrapped: 'f1-bog' }, { member_id: 'm-ana', wrapped: 'f1-ana' }, { member_id: 'm-car', wrapped: 'f1-car' }], recovery_wrapped: 'f1-r' };
+      expect(await store.backbone.createCareFile('c1', care, T(4))).toBe(true);
+      expect(await store.backbone.createCareFile('c1', care, T(4))).toBe(false);
+      await store.backbone.putRecord('c1', rec('r1', 10, 'desk-1'), 1000, 'shared');
+      expect(await store.backbone.file('c1', 'care-1')).toMatchObject({ kind: 'care', key_version: 1, stale: false, created_by: 'm-dan' });
+      expect(await store.backbone.file('c1', 'desk-1')).toMatchObject({ kind: 'shared' });
+      // A record sent as for a shared file never lands in a care file of that id, and nothing is counted.
+      expect(await store.backbone.putRecord('c1', rec('r2', 10, 'care-1'), 1000, 'shared')).toBe('kind');
+      expect(await store.backbone.records('c1', 'care-1', null)).toEqual([]);
+      expect(await store.backbone.putRecord('c1', rec('r3', 10, 'care-1'), 1000, 'care')).toBe('ok');
+      const names = async (memberId: string, allCare = false) => (await store.backbone.files('c1', { memberId, allCare, now: T(5) }, 10, null)).map(f => f.file_id);
+      expect(await names('m-dan')).toEqual(['desk-1']);
+      expect(await names('m-bog')).toEqual(['care-1', 'desk-1']);
+      expect(await names('m-car', true)).toEqual(['care-1', 'desk-1']);
+      expect(await store.backbone.fileKeysOf('c1', 'care-1', 'recovery')).toEqual([{ version: 1, wrapped: 'f1-r' }]);
+      // The desk asks once; it is given until a time, once, with the key sealed to it; it reads till then and lists the file.
+      const a = await store.backbone.ask({ id: 'a1', clinic_id: 'c1', file_id: 'care-1', member_id: 'm-dan', created_at: T(5) });
+      expect((await store.backbone.ask({ id: 'a2', clinic_id: 'c1', file_id: 'care-1', member_id: 'm-dan', created_at: T(5) })).id).toBe(a.id);
+      expect((await store.backbone.asksFor('c1', 'm-bog', T(6))).waiting.map(x => x.id)).toEqual(['a1']);
+      expect((await store.backbone.asksFor('c1', 'm-dan', T(6))).waiting).toEqual([]);
+      expect(await store.backbone.decide('c1', 'a1', { state: 'given', by: 'm-bog', until: T(30), keys: [{ version: 1, wrapped: 'f1-dan' }] }, T(6))).toBe(true);
+      expect(await store.backbone.decide('c1', 'a1', { state: 'declined', by: 'm-bog', until: null, keys: [] }, T(6))).toBe(false);
+      expect(await store.backbone.grantUntil('c1', 'care-1', 'm-dan', T(10))).toBe(T(30));
+      expect(await store.backbone.grantUntil('c1', 'care-1', 'm-dan', T(31))).toBeNull();
+      expect(await names('m-dan')).toEqual(['care-1', 'desk-1']);
+      // An ask nobody answered in a day lapses: asking again makes a new one, and what an earlier given ask left sealed to the member goes.
+      expect((await store.backbone.ask({ id: 'a3', clinic_id: 'c1', file_id: 'care-1', member_id: 'm-dan', created_at: T(40) })).id).toBe('a3');
+      expect(await store.backbone.fileKeysOf('c1', 'care-1', 'm-dan')).toEqual([]);
+      expect((await store.backbone.ask({ id: 'a4', clinic_id: 'c1', file_id: 'care-1', member_id: 'm-dan', created_at: new Date(Date.parse(T(40)) + 2 * 86_400_000).toISOString() })).id).toBe('a4');
+      expect((await store.backbone.askById('c1', 'a3'))?.state).toBe('lapsed');
+      // Owner and admins off it by the owner's choice: their keys go, the file is stale; a new version only as the next number, once.
+      expect(await store.backbone.setAccess('c1', 'everyone', T(7))).toBe('care_files');
+      expect(await store.backbone.setAccess('c1', 'care_team', T(7))).toBe('ok');
+      expect(await store.backbone.fileKeysOf('c1', 'care-1', 'm-car')).toEqual([]);
+      expect(await store.backbone.holders('c1', 'care-1', 1)).toEqual(['m-bog']);
+      expect(await store.backbone.file('c1', 'care-1')).toMatchObject({ stale: true });
+      expect(await store.backbone.rotateFile('c1', 'care-1', 3, [{ member_id: 'm-bog', wrapped: 'f2' }], 'f2-r')).toBe('stale');
+      expect(await store.backbone.rotateFile('c1', 'care-1', 2, [{ member_id: 'm-bog', wrapped: 'f2' }], 'f2-r')).toBe('ok');
+      expect(await store.backbone.rotateFile('c1', 'care-1', 2, [{ member_id: 'm-bog', wrapped: 'f2b' }], 'f2-r')).toBe('stale');
+      expect(await store.backbone.file('c1', 'care-1')).toMatchObject({ key_version: 2, stale: false });
+      // A key already sealed is never replaced; a version that does not exist is not taken.
+      expect(await store.backbone.giveFileKeys('c1', 'care-1', 'm-bog', [{ version: 2, wrapped: 'other' }, { version: 3, wrapped: 'x' }])).toBe(0);
+      await store.backbone.addToCare('c1', 'care-1', 'm-ana', 'm-bog', T(8));
+      expect(await store.backbone.giveFileKeys('c1', 'care-1', 'm-ana', [{ version: 1, wrapped: 'a1' }, { version: 2, wrapped: 'a2' }])).toBe(2);
+      expect(await store.backbone.careTeam('c1', 'care-1')).toEqual(['m-bog', 'm-ana']);
+      await store.backbone.removeFromCare('c1', 'care-1', 'm-ana');
+      expect(await store.backbone.file('c1', 'care-1')).toMatchObject({ stale: true });
+      // The owner's recovery on a new device: the care files' keys sealed to the lost key pair go, to be sealed again.
+      await store.backbone.addToCare('c1', 'care-1', 'm-ana', 'm-bog', T(8));
+      await store.backbone.giveFileKeys('c1', 'care-1', 'm-ana', [{ version: 1, wrapped: 'a1' }, { version: 2, wrapped: 'a2' }]);
+      expect(await store.backbone.replaceOwnKey('ana', 'c1', 'pk-new', [{ version: 1, wrapped: 'k' }])).toBe(true);
+      expect(await store.backbone.fileKeysOf('c1', 'care-1', 'm-ana')).toEqual([]);
+      await store.backbone.removeFromCare('c1', 'care-1', 'm-ana');
+            // The doctor removed from the clinic: off the care team, their keys gone.
+      await store.backbone.rotateFile('c1', 'care-1', 3, [{ member_id: 'm-bog', wrapped: 'f3' }], 'f3-r');
+      expect(await store.backbone.remove('c1', 'm-bog', T(9))).toBe(true);
+      expect(await store.backbone.careTeam('c1', 'care-1')).toEqual([]);
+      expect(await store.backbone.file('c1', 'care-1')).toMatchObject({ key_version: 3, stale: true });
+      expect(await store.backbone.fileKeysOf('c1', 'care-1', 'm-bog')).toEqual([]);
+      await store.backbone.deleteClinic('c1');
+      expect(await store.backbone.file('c1', 'care-1')).toBeNull();
+    });
+
+    it('passes a deleted owner’s clinic to an admin first, and gives back one with nobody else', async () => {
+      await clinic();
+      await store.backbone.createClinic('ana', { id: 'c2', app_id: 'app-1', name: 'Alone', recovery_key: 'rk2', access: 'care_team_and_admins', recovery_wrapped: 'r', member: { id: 'm-ana2', public_key: 'p', wrapped: 'w' } }, T(1));
+      for (const [code, who, role, mid] of [['h1', 'bogdan', 'doctor', 'm-bog'], ['h2', 'carmen', 'admin', 'm-car']] as const) {
+        await store.backbone.invite('c1', { code_hash: code, role, created_by: 'm-ana', expires_at: T(60), created_at: T(2) });
+        await store.backbone.accept(who, code, { id: mid, public_key: `pk-${who}` }, T(3));
+      }
+      await store.backbone.putRecord('c2', { ...rec('r9', 10), clinic_id: 'c2' }, 1000, 'shared');
       expect(await store.backbone.handOver('ana', T(8))).toEqual({ passed: [{ clinic_id: 'c1', from: 'm-ana', to: 'm-car' }], alone: ['c2'], memberships: [{ clinic_id: 'c1', member_id: 'm-ana' }] });
       expect((await store.backbone.memberOf('carmen', 'c1'))).toMatchObject({ clinic: { user_id: 'carmen' }, member: { role: 'owner' } });
       expect(await store.backbone.deleteClinic('c2')).toEqual(['r9']);

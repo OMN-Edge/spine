@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
@@ -16,6 +16,8 @@ import { objects } from '../objects/index.js';
 const ADMIN = 'admin-bb@example.com';
 const BACK = 'https://clinic-app.example/after-spine';
 const b64 = (n: number) => randomBytes(n).toString('base64url');
+/** A second clinic's people: its owner, two doctors, the front desk and an admin. */
+const CARE = ['olga', 'petra', 'radu', 'sara', 'toma'];
 
 describe('the clinic backbone', () => {
   let app: Awaited<ReturnType<typeof buildTestApp>>;
@@ -27,10 +29,10 @@ describe('the clinic backbone', () => {
   let recordId = '';
   beforeAll(async () => {
     app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false }, backboneBytes: 10_000 });
-    for (const e of [ADMIN, 'dev-bb@example.com', 'ana-bb@example.com', 'bogdan-bb@example.com', 'desk-bb@example.com']) await createTestUser(e);
+    for (const e of [ADMIN, 'dev-bb@example.com', 'ana-bb@example.com', 'bogdan-bb@example.com', 'desk-bb@example.com', ...CARE.map(w => `${w}-bb@example.com`)]) await createTestUser(e);
     await giveJob('desk-bb@example.com', { support: true }, false);
     desk = await loginAs(app, 'desk-bb@example.com');
-    for (const who of ['dev', 'ana', 'bogdan']) cookies[who] = await loginAs(app, `${who}-bb@example.com`);
+    for (const who of ['dev', 'ana', 'bogdan', ...CARE]) cookies[who] = await loginAs(app, `${who}-bb@example.com`);
     for (const name of ['Clinica Exemplu', 'Another app']) {
       const made = (await app.inject({ method: 'POST', url: '/api/clinic-apps', headers: { cookie: cookies.dev }, payload: { name, redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32) } })).json();
       await app.inject({ method: 'POST', url: `/api/admin/clinic-apps/${made.app.id}/decision`, headers: { cookie: desk }, payload: { decision: 'open' } });
@@ -92,18 +94,19 @@ describe('the clinic backbone', () => {
   });
 
   it('lets a member join by an invitation, read once the key is sealed to them, and reach nothing once removed', async () => {
-    expect((await bb('bogdan', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'member' })).statusCode).toBe(404);
-    const { code } = (await bb('ana', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'member' })).json();
+    expect((await bb('bogdan', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'doctor' })).statusCode).toBe(404);
+    const { code } = (await bb('ana', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'doctor' })).json();
     expect((await bb('anaOther', 'POST', '/api/backbone/invites/accept', { code, public_key: b64(32) })).statusCode).toBe(404);
-    const { code: code2 } = (await bb('ana', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'member' })).json();
+    const { code: code2 } = (await bb('ana', 'POST', `/api/backbone/clinics/${clinicId}/invites`, { role: 'doctor' })).json();
     const joined = (await bb('bogdan', 'POST', '/api/backbone/invites/accept', { code: code2, public_key: b64(32) })).json();
-    expect(joined.me).toMatchObject({ role: 'member' });
+    expect(joined.me).toMatchObject({ role: 'doctor' });
     expect((await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}`)).json()).toMatchObject({ keys: [] });
     expect((await bb('ana', 'PUT', `/api/backbone/clinics/${clinicId}/members/${joined.me.id}/keys`, { version: 1, wrapped: b64(80) })).statusCode).toBe(200);
     const mine = (await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}`)).json();
     expect(mine.keys).toEqual([{ version: 1, wrapped: expect.any(String) }]);
     expect(mine).not.toHaveProperty('recovery');
-    expect(mine).not.toHaveProperty('members');
+    // Every member sees who is in the clinic, with their public keys: whoever makes a care file seals its key to them.
+    expect(mine.members.map((m: { role: string }) => m.role)).toEqual(['owner', 'doctor']);
     expect((await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}/records/${recordId}`)).statusCode).toBe(200);
     expect((await bb('bogdan', 'GET', `/api/backbone/clinics/${clinicId}/log`)).statusCode).toBe(403);
     // Removed, they reach nothing; the key moves on, sealed to exactly those who are left.
@@ -136,6 +139,116 @@ describe('the clinic backbone', () => {
     expect((await bb('ana2', 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
     expect((await bb('ana', 'GET', '/api/backbone/clinics')).statusCode).toBe(401);
     sessions.ana = (await signIn('ana')).json().session;
+  });
+
+  it('opens a patient’s care file to its care team (and the admins, as the owner chose), and to the front desk only when they ask and are given some hours', async () => {
+    for (const who of CARE) sessions[who] = (await signIn(who)).json().session;
+    const clinic = (await bb('olga', 'POST', '/api/backbone/clinics', { name: 'Cabinet Probă', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;
+    expect(clinic.access).toBe('care_team_and_admins');
+    const c = `/api/backbone/clinics/${clinic.id}`;
+    expect((await bb('olga', 'POST', `${c}/invites`, { role: 'member' })).statusCode).toBe(400);
+    const ids: Record<string, string> = { olga: (await bb('olga', 'GET', c)).json().me.id };
+    for (const [who, role] of [['petra', 'doctor'], ['radu', 'doctor'], ['sara', 'desk'], ['toma', 'admin']]) {
+      const { code } = (await bb('olga', 'POST', `${c}/invites`, { role })).json();
+      ids[who] = (await bb(who, 'POST', '/api/backbone/invites/accept', { code, public_key: b64(32) })).json().me.id;
+    }
+    const raw = (who: string, file: string, version: number, body = randomBytes(300)) => bb(who, 'POST', `${c}/files/${file}/records`, body, { 'content-type': 'application/octet-stream', 'x-key-version': String(version) });
+    const sealed = (...who: string[]) => who.map(w => ({ member_id: ids[w], wrapped: b64(80) }));
+
+    // The front desk keeps the patient's desk file (shared), and makes the care file of a new patient for Dr. Petra without opening it after.
+    expect((await raw('sara', 'desk-1', 1)).statusCode).toBe(200);
+    expect((await bb('sara', 'POST', `${c}/files`, { care_team: [ids.sara], keys: sealed('sara', 'olga', 'toma'), recovery_wrapped: b64(80) })).json().code).toBe('care_team');
+    const short = await bb('sara', 'POST', `${c}/files`, { care_team: [ids.petra], keys: sealed('petra'), recovery_wrapped: b64(80) });
+    expect(short.json()).toMatchObject({ code: 'members', openers: [ids.petra, ids.olga, ids.toma].sort() });
+    // Spine makes the id at random (nobody takes a patient's id first); made by the desk, which knew its first key, it waits for a new one.
+    const made = (await bb('sara', 'POST', `${c}/files`, { file_id: 'desk-1', care_team: [ids.petra], keys: sealed('petra', 'olga', 'toma'), recovery_wrapped: b64(80) })).json().file;
+    expect(made).toMatchObject({ kind: 'care', key_version: 1, stale: true, file_id: expect.stringMatching(/^c[A-Za-z0-9_-]{22}$/) });
+    const cf = made.file_id;
+    expect((await raw('petra', cf, 1)).json().code).toBe('rotate');
+    expect((await bb('petra', 'POST', `${c}/files/${cf}/keys`, { version: 2, keys: sealed('petra', 'olga', 'toma'), recovery_wrapped: b64(80) })).statusCode).toBe(200);
+
+    // Dr. Petra writes the chart under the file's own key; Dr. Radu, not on its care team, and the desk reach none of it; the admin opens it.
+    const rid = (await raw('petra', cf, 2)).json().record.id;
+    expect((await raw('petra', cf, 1)).json().code).toBe('version');
+    expect((await raw('radu', cf, 2)).json().code).toBe('ask');
+    for (const who of ['radu', 'sara']) {
+      expect((await bb(who, 'GET', `${c}/records/${rid}`)).json().code).toBe('ask');
+      expect((await bb(who, 'GET', `${c}/files/${cf}/records`)).statusCode).toBe(403);
+    }
+    expect((await bb('toma', 'GET', `${c}/records/${rid}`)).statusCode).toBe(200);
+    const names = async (who: string) => (await bb(who, 'GET', `${c}/files`)).json().files.map((f: { file_id: string }) => f.file_id);
+    expect(await names('sara')).toEqual(['desk-1']);
+    expect(await names('toma')).toEqual([cf, 'desk-1']);
+    expect(await names('petra')).toEqual([cf, 'desk-1']);
+    // The desk learns only that the care file exists, to ask: not who treats the patient, nor any key.
+    const seen = (await bb('sara', 'GET', `${c}/files/${cf}`)).json();
+    expect(seen).toMatchObject({ access: null });
+    expect(seen).not.toHaveProperty('keys');
+    expect(seen).not.toHaveProperty('care_team');
+
+    // The desk asks; Dr. Petra sees it and gives two hours; the desk reads, never writes, and nothing once the hours pass.
+    const ask = (await bb('sara', 'POST', `${c}/files/${cf}/asks`)).json().ask;
+    expect((await bb('sara', 'POST', `${c}/files/${cf}/asks`)).json().ask.id).toBe(ask.id);
+    expect((await bb('petra', 'GET', `${c}/asks`)).json().waiting).toEqual([expect.objectContaining({ id: ask.id, member_id: ids.sara })]);
+    expect((await bb('radu', 'GET', `${c}/asks`)).json().waiting).toEqual([]);
+    expect((await bb('radu', 'POST', `${c}/asks/${ask.id}/give`, { hours: 2, keys: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).statusCode).toBe(404);
+    expect((await bb('petra', 'POST', `${c}/asks/${ask.id}/give`, { hours: 13, keys: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).statusCode).toBe(400);
+    expect((await bb('petra', 'POST', `${c}/asks/${ask.id}/give`, { hours: 2, keys: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).statusCode).toBe(200);
+    expect((await bb('sara', 'GET', `${c}/records/${rid}`)).statusCode).toBe(200);
+    expect((await bb('sara', 'GET', `${c}/files/${cf}`)).json()).toMatchObject({ access: 'read', keys: [{ version: 1 }, { version: 2 }], until: expect.any(String) });
+    expect((await raw('sara', cf, 2)).json().code).toBe('ask');
+    expect((await bb('sara', 'POST', `${c}/files/${cf}/asks`)).json().code).toBe('open');
+    // Reading for some hours, the desk holds the key too, and still answers nobody's ask.
+    await bb('radu', 'POST', `${c}/files/${cf}/asks`);
+    expect((await bb('sara', 'GET', `${c}/asks`)).json().waiting).toEqual([]);
+    expect((await bb('petra', 'GET', `${c}/asks`)).json().waiting.map((a: { member_id: string }) => a.member_id)).toEqual([ids.radu]);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3 * 3_600_000 });
+    try {
+      expect((await bb('sara', 'GET', `${c}/records/${rid}`)).statusCode).toBe(403);
+      expect(await names('sara')).toEqual(['desk-1']);
+    } finally { vi.useRealTimers(); }
+
+    // Dr. Radu joins the care team and opens it; taken off, the file waits for a new key that names exactly those left.
+    expect((await bb('petra', 'PUT', `${c}/files/${cf}/members/${ids.sara}`, { keys: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).json().code).toBe('desk');
+    expect((await bb('petra', 'PUT', `${c}/files/${cf}/members/${ids.radu}`, { keys: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).statusCode).toBe(200);
+    expect((await bb('radu', 'GET', `${c}/records/${rid}`)).statusCode).toBe(200);
+    expect((await bb('petra', 'DELETE', `${c}/files/${cf}/members/${ids.radu}`)).json()).toMatchObject({ rotate: true });
+    expect((await bb('radu', 'GET', `${c}/records/${rid}`)).statusCode).toBe(403);
+    expect((await raw('petra', cf, 2)).json().code).toBe('rotate');
+    expect((await bb('petra', 'POST', `${c}/files/${cf}/keys`, { version: 3, keys: sealed('petra', 'olga', 'toma', 'radu'), recovery_wrapped: b64(80) })).json().code).toBe('members');
+    expect((await bb('petra', 'POST', `${c}/files/${cf}/keys`, { version: 3, keys: sealed('petra', 'olga', 'toma'), recovery_wrapped: b64(80) })).json()).toMatchObject({ key_version: 3 });
+    expect((await raw('petra', cf, 3)).statusCode).toBe(200);
+
+    // The owner chooses the care team alone: the admin stops opening it, and the file waits for a key without them.
+    expect((await bb('toma', 'PUT', `${c}/access`, { access: 'care_team' })).statusCode).toBe(403);
+    expect((await bb('olga', 'PUT', `${c}/access`, { access: 'everyone' })).json().code).toBe('care_files');
+    expect((await bb('olga', 'PUT', `${c}/access`, { access: 'care_team' })).statusCode).toBe(200);
+    expect((await bb('toma', 'GET', `${c}/records/${rid}`)).statusCode).toBe(403);
+    expect((await bb('petra', 'GET', `${c}/files/${cf}`)).json().file.stale).toBe(true);
+    expect((await bb('petra', 'POST', `${c}/files/${cf}/keys`, { version: 4, keys: sealed('petra'), recovery_wrapped: b64(80) })).statusCode).toBe(200);
+    expect((await bb('petra', 'DELETE', `${c}/files/${cf}/members/${ids.petra}`)).json().code).toBe('last');
+    // The owner, outside the care team now, still gets each version sealed to the recovery key: the clinic's way back with the printed key.
+    expect((await bb('olga', 'GET', `${c}/files/${cf}`)).json()).toMatchObject({ access: null, recovery: [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }] });
+    expect((await bb('toma', 'GET', `${c}/files/${cf}`)).json()).not.toHaveProperty('recovery');
+
+    // Back to the admins too: they open it again once someone who has the key seals each version to them.
+    expect((await bb('olga', 'PUT', `${c}/access`, { access: 'care_team_and_admins' })).statusCode).toBe(200);
+    expect((await bb('petra', 'GET', `${c}/files/${cf}`)).json().missing.sort()).toEqual([ids.olga, ids.toma].sort());
+    expect((await bb('petra', 'PUT', `${c}/files/${cf}/members/${ids.toma}`, { keys: [{ version: 1, wrapped: b64(80) }, { version: 2, wrapped: b64(80) }] })).statusCode).toBe(400);
+    expect((await bb('petra', 'PUT', `${c}/files/${cf}/members/${ids.toma}`, { keys: [1, 2, 3, 4].map(version => ({ version, wrapped: b64(80) })) })).statusCode).toBe(200);
+    expect((await bb('toma', 'GET', `${c}/files/${cf}`)).json().keys.map((k: { version: number }) => k.version)).toEqual([1, 2, 3, 4]);
+    // Giving what they have already is refused, and logs nothing.
+    expect((await bb('petra', 'PUT', `${c}/files/${cf}/members/${ids.toma}`, { keys: [1, 2, 3, 4].map(version => ({ version, wrapped: b64(80) })) })).json().code).toBe('has_key');
+    const actions = (await bb('olga', 'GET', `${c}/log`)).json().log.map((e: { action: string }) => e.action);
+    expect(actions).toEqual(expect.arrayContaining(['file_created', 'asked', 'ask_given', 'care_added', 'care_removed', 'file_rotated', 'access_changed']));
+
+    // The admin's account deleted: what was sealed to them goes, and the file waits for a key without them.
+    await deleteAccount((await getAccountsStore().users.findByEmail('toma-bb@example.com'))!.id);
+    expect((await bb('petra', 'GET', `${c}/files/${cf}`)).json().file.stale).toBe(true);
+
+    // A clinic that opens every file to everyone has no care files.
+    const open = (await bb('radu', 'POST', '/api/backbone/clinics', { name: 'Cabinet Deschis', access: 'everyone', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;
+    expect((await bb('radu', 'POST', `/api/backbone/clinics/${open.id}/files`, { care_team: [], keys: [], recovery_wrapped: b64(80) })).json().code).toBe('everyone');
   });
 
   it('passes the clinic on when its owner’s account is deleted, and removes one with nobody else in it, with its records', async () => {
