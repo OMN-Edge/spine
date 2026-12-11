@@ -2,7 +2,7 @@ import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
 import { APP_METRICS } from './types.js';
-import type { AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
+import type { AppEventKind, AppEventRecord, AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
 
 /**
  * Doctors on Spine (SECURITY.md **M-60**), written once for both engines: every statement is one statement, atomic on its own in SQLite and
@@ -313,6 +313,8 @@ const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, st
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
 const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
+const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at';
+const inList = (kinds: readonly AppEventKind[], from: number) => kinds.map((_, i) => `$${from + i}`).join(', ');
 const asCode = (r: Record<string, unknown>): OAuthCodeRecord => ({ ...(r as unknown as OAuthCodeRecord), scopes: list(r.scopes) });
 
 /** Clinic apps and "Sign in with Spine" (docs/integrations.md): every statement names the acting account, except the exceptions in `types.ts`. */
@@ -438,6 +440,26 @@ export function appRepository(q: Query): AppRepository {
       const connected = await countOf(q, "SELECT COUNT(*) AS n FROM app_grants WHERE app_id = $1 AND state = 'open'", [appId]);
       const clinics = await one(q, 'SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM backbone_clinics WHERE app_id = $1', [appId]);
       return { connected, clinics: Number(clinics?.n ?? 0), stored_bytes: Number(clinics?.bytes ?? 0) };
+    },
+    async record(userId, e) {
+      await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, owner(userId)]);
+    },
+    async recordGone(userId, events) {
+      owner(userId);
+      for (const e of events) await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL) ON CONFLICT (id) DO NOTHING`, [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at]);
+    },
+    async log(userId, grantId, kinds, since, limit) {
+      return many<AppEventRecord>(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE user_id = $1 AND grant_id = $2 AND at >= $3 AND kind IN (${inList(kinds, 5)})
+        ORDER BY at DESC, id DESC LIMIT $4`, [owner(userId), grantId, since, limit, ...kinds]);
+    },
+    async feed(appId, kinds, after, since, until, limit) {
+      return many<AppEventRecord>(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE app_id = $1 AND at >= $2 AND at <= $3
+        AND (at > $4 OR (at = $4 AND id > $5)) AND kind IN (${inList(kinds, 7)}) ORDER BY at, id LIMIT $6`,
+      [appId, since, until, after?.at ?? '', after?.id ?? '', limit, ...kinds]);
+    },
+    async pruneEvents(before, goneBefore) {
+      return (await changed(q, 'DELETE FROM app_events WHERE at < $1', [before])) + (await changed(q, 'DELETE FROM app_events WHERE user_id IS NULL AND at < $1', [goneBefore]));
     },
   };
 }

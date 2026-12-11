@@ -14,7 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.resolve(here, rel), 'utf8');
 /** The routes an app calls: every route of these files under these prefixes, as `METHOD /path/{param}`. */
 const APP_FILES = ['../routes/apps.ts', '../routes/inboxes.ts', '../routes/backbone.ts', '../routes/developers.ts'];
-const APP_PREFIXES = ['/.well-known/', '/api/oauth/token', '/api/oauth/userinfo', '/api/oauth/jwks', '/api/inbox/', '/api/backbone/', '/api/openapi.json', '/api/developer-guides/', '/api/mcp'];
+const APP_PREFIXES = ['/.well-known/', '/api/oauth/token', '/api/oauth/userinfo', '/api/oauth/jwks', '/api/inbox/', '/api/apps/events', '/api/backbone/', '/api/openapi.json', '/api/developer-guides/', '/api/mcp'];
 /** The pages an app sends a person to: in the description, served by the web app. */
 const PAGES = ['/connect-app', '/app-link'];
 

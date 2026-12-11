@@ -64,6 +64,8 @@ export const JOBS: Job[] = [
   { name: 'telling the people who answer what waits', run: () => noticeStaff() },
   // Requests closed a year ago, and the operator's log's lines older than a year (D11, D21).
   { name: 'removing old requests and log lines', run: async () => { const s = getAccountsStore(); const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString(); return (await s.support.prune(yearAgo)) + (await s.staff.pruneLog(yearAgo)); } },
+  // What clinic apps did, after a year; an account's "ended" kept for its apps after thirty days (docs/integrations.md, "What happened").
+  { name: 'removing old app events', run: () => getAccountsStore().apps.pruneEvents(new Date(Date.now() - 365 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString()) },
   // Where the country file is kept in the bucket, once a day; nothing anywhere else.
   { name: 'refreshing the country file', run: () => refreshCountryFile() },
 ];

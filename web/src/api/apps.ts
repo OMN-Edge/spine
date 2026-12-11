@@ -6,6 +6,9 @@ export type AppScope = typeof APP_SCOPES[number];
 
 /** An app as the consent page shows it: open, and only for a return address it registered. */
 export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string }
+/** What an app did, and what the person did about it: the kind and the time, never what was sent (docs/integrations.md, "What happened"). */
+export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'inbox_ended' | 'ended'; at: string }
+
 export interface AppGrant {
   id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;
   state: 'open' | 'ended'; created_at: string; updated_at: string; ended_at: string | null;
@@ -33,6 +36,7 @@ export const appsApi = {
       post<{ redirect: string }>('/api/oauth/consent', body),
     grants: () => req<{ grants: AppGrant[] }>('/api/app-grants'),
     endGrant: (id: string) => post<{ ok: boolean }>(path`/api/app-grants/${id}/end`, {}),
+    grantLog: (id: string) => req<{ entries: AppLogEntry[] }>(path`/api/app-grants/${id}/log`),
     mine: () => req<{ apps: ClinicApp[] }>('/api/clinic-apps'),
     register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),
     change: (id: string, fields: ClinicAppDetails) => put<{ app: ClinicApp }>(path`/api/clinic-apps/${id}`, fields),

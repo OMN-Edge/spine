@@ -116,7 +116,7 @@ Then:
 3. `body` = `crypto_box_seal(<signed's UTF-8 bytes>, <the inbox's public key>)`.
 4. `POST /api/inbox/<inbox>/deliveries` with the token and `{ "body": "<body>" }`.
 
-Files are PDFs or images (JPEG, PNG, HEIC), at most twenty, and the sealed body at most eight megabytes; send a large visit in several deliveries. Answers: `200 { "ok": true, "at": … }`; `400` for a body that is not one; `404` disconnected; `429 { "code": "full" }` when thirty deliveries (or eighty megabytes) wait for the patient's device, which takes them in when Spine is next open: try again later, and tell the staff the patient has not opened Spine.
+Files are PDFs or images (JPEG, PNG, HEIC), at most twenty, and the sealed body at most eight megabytes; send a large visit in several deliveries. Answers: `200 { "ok": true, "id": …, "at": … }`, where `id` names the delivery in the feed (step 8) when the person's device takes it in; `400` for a body that is not one; `404` disconnected; `429 { "code": "full" }` when thirty deliveries (or eighty megabytes) wait for the patient's device, which takes them in when Spine is next open: try again later, and tell the staff the patient has not opened Spine.
 
 ### 5. A link for an appointment, when it is booked
 
@@ -136,7 +136,28 @@ An app can also ask through the inbox, for a person who is at the desk with Spin
 
 ### 7. When the person ends it
 
-The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. Spine's support job can also close an app that misbehaves, which does the same for everyone who allowed it. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. There is nothing for the app to call to end it itself: it forgets the inbox.
+The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. Spine's support job can also close an app that misbehaves, which does the same for everyone who allowed it. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. The app learns of it from its feed (step 8), or from the next `404`. There is nothing for the app to call to end it itself: it forgets the inbox.
+
+### 8. What happened
+
+Spine never calls an app: it fetches no address an app or anyone else supplies. An app asks instead, every few minutes: `GET /api/apps/events?after=<next>` answers what happened that it cannot learn otherwise, oldest first, a hundred at a time, of the last thirty days:
+
+```json
+{ "events": [
+    { "id": "…", "kind": "taken", "sub": "<the person's sub>", "inbox": "<inbox id>", "delivery": "<the id step 4 gave>", "at": "2026-12-11T10:00:02.000Z" },
+    { "id": "…", "kind": "ended", "sub": "…", "inbox": "…", "at": "…" }
+  ], "next": "…", "more": false }
+```
+
+- `taken`: the person's device took in a delivery (a visit, or a request for a link).
+- `inbox_ended`: the person disconnected the inbox; they can still sign in to the app.
+- `ended`: the person ended all they allowed, or deleted their account. Sign-ins with them fail and the inbox is gone.
+
+`sub` is the person's identifier in the app's ID tokens. Keep `next` and send it the next time; with `more`, ask again at once. An event appears two seconds after it happens.
+
+The app proves itself with an assertion it makes for each call, the `Authorization: Bearer` of the request: a JWT with the header `{ "alg": "EdDSA", "typ": "JWT" }` and the claims `iss` and `sub` its `client_id`, `aud` `https://<server>/api/apps/events`, `exp` at most five minutes ahead, and a `jti` of 16 to 128 characters from `A-Za-z0-9_-`, new each time; signed with its signing key (`crypto_sign_detached` over `<header>.<claims>`, base64url). No secret travels, so an app in a page or on a phone calls it as a server does. Each assertion is good once; a wrong one, or one used before, answers `401 invalid_client`.
+
+The person sees the same history under Account, with each app they allowed: when it signed them in, sent them something and when they allowed, stopped or ended it; never what was sent.
 
 ## For developers
 
@@ -165,4 +186,4 @@ The outbox and `sandbox-people` work only on a test copy: Spine refuses to start
 
 ## What Spine keeps
 
-For the app: its name, contact, return addresses, public keys, the hash of its secret, the review, and what it used each month (counts and bytes). For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs; deleting the account that registered the app removes the app and ends every inbox made for it.
+For the app: its name, contact, return addresses, public keys, the hash of its secret, the review, what it used each month (counts and bytes), and what happened (step 8): the kind, the time and the person's `sub` for that app, kept a year. For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs, except an `ended` event for each app they allowed, kept thirty days without the account so the app learns of it; deleting the account that registered the app removes the app and ends every inbox made for it.

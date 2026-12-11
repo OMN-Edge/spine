@@ -66,3 +66,44 @@ export function sameHash(a: string, b: string): boolean {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
+
+/** How far ahead an app's assertion may end: a few minutes, so one that leaks is soon worth nothing (and each is good once besides). */
+export const ASSERTION_MAX_S = 5 * 60;
+
+/**
+ * An app's proof that a request is its own (RFC 7523's client assertion, with the app's Ed25519 signing key): a JWT with `alg` EdDSA, signed with the
+ * private half of the `sign_key` it registered, whose `iss` and `sub` are its `client_id`, `aud` the route's address, `exp` at most five minutes
+ * ahead and a `jti` of its own. Returns the claims when every part holds, null otherwise; the caller checks the `jti` is new.
+ */
+export function verifyAssertion(token: string, appId: string, signKey: string, audience: string, now = Date.now()): { jti: string; exp: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let header: Record<string, unknown>, claims: Record<string, unknown>;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Record<string, unknown>;
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>;
+  } catch { return null; }
+  // The algorithm is the verifier's: EdDSA, whatever else a header says.
+  if (header.alg !== 'EdDSA' || (header.typ !== undefined && header.typ !== 'JWT')) return null;
+  let ok = false;
+  try {
+    const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: signKey }, format: 'jwk' });
+    ok = verify(null, Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], 'base64url'));
+  } catch { return null; }
+  if (!ok) return null;
+  const { iss, sub, aud, exp, jti } = claims;
+  if (iss !== appId || sub !== appId || aud !== audience) return null;
+  if (typeof exp !== 'number' || exp * 1000 <= now || exp * 1000 > now + (ASSERTION_MAX_S + 30) * 1000) return null;
+  if (typeof jti !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(jti)) return null;
+  return { jti, exp };
+}
+
+/** The `iss` of a token before it is verified, only to find which app's key verifies it; nothing else is read from it. */
+export function issuerOf(token: string): string | null {
+  const body = token.split('.')[1];
+  if (!body) return null;
+  try {
+    const iss = (JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>).iss;
+    return typeof iss === 'string' ? iss : null;
+  } catch { return null; }
+}

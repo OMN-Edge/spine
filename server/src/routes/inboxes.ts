@@ -7,6 +7,7 @@ import { mailAfter } from '../identity/index.js';
 import { recipientOf } from '../mail/i18n.js';
 import { inboxMail } from '../practices/mail.js';
 import { countUse } from '../apps/usage.js';
+import { noteApp } from '../apps/events.js';
 
 /**
  * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
@@ -69,7 +70,9 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string } }>('/api/inboxes/:id/end', { preHandler: [requireAuth] }, async (req, reply) => {
+    const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === req.params.id);
     const done = await store().inboxes.end(req.userId, req.params.id, new Date().toISOString());
+    if (done && inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, 'inbox_ended', null, inbox.id);
     return done ? reply.send({ ok: true }) : reply.status(404).send({ error: 'no such inbox' });
   });
 
@@ -87,7 +90,12 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { id: string; delivery: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
-    await store().inboxes.take(req.userId, req.params.id, req.params.delivery);
+    const taken = await store().inboxes.take(req.userId, req.params.id, req.params.delivery);
+    if (taken) {
+      // The app is told its visit arrived (its feed), by the id it was given when it sent it.
+      const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === req.params.id);
+      if (inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, 'taken', req.params.delivery, inbox.id);
+    }
     return reply.send({ ok: true });
   });
 
@@ -128,16 +136,20 @@ export async function inboxRoutes(app: FastifyInstance) {
     const body = req.body?.body;
     if (typeof body !== 'string' || !B64.test(body) || body.length > DELIVERY_BYTES) return openToClinics(reply).status(400).send({ error: 'a sealed delivery, at most eight megabytes' });
     const at = new Date().toISOString();
+    const id = randomUUID();
     const before = (await store().inboxes.list(inbox.user_id)).find(i => i.id === inbox.id)?.waiting ?? 0;
-    const done = await store().inboxes.deliver(inbox.id, { id: randomUUID(), inbox_id: inbox.id, body, size: body.length, created_at: at }, WAITING, WAITING_BYTES, ACCOUNT_BYTES);
+    const done = await store().inboxes.deliver(inbox.id, { id, inbox_id: inbox.id, body, size: body.length, created_at: at }, WAITING, WAITING_BYTES, ACCOUNT_BYTES);
     if (done === 'full') return openToClinics(reply).status(429).send({ error: 'the inbox is full until the patient’s device takes in what waits', code: 'full' });
-    if (inbox.app_id) await countUse(req.log, inbox.app_id, { deliveries: 1, delivery_bytes: body.length });
+    if (inbox.app_id) {
+      await countUse(req.log, inbox.app_id, { deliveries: 1, delivery_bytes: body.length });
+      await noteApp(req.log, inbox.user_id, inbox.app_id, 'sent', id, inbox.id);
+    }
     // The patient is told something arrived, once while things wait, with nothing of who sent it or what (SECURITY.md P8).
     if (before === 0) {
       const owner = await store().users.findById(inbox.user_id);
       if (owner) mailAfter(owner.id, inboxMail(recipientOf(owner)), 'inbox_delivery');
     }
-    return openToClinics(reply).send({ ok: true, at });
+    return openToClinics(reply).send({ ok: true, id, at });
   });
 
   app.get<{ Params: { id: string } }>('/api/inbox/:id/replies', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
