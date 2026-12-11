@@ -49,6 +49,10 @@ describe('the details’ part', () => {
     expect(text(part)).toMatch(/Details a b c/);
   });
 
+  it('lists them on the owner’s page while nothing is being edited, where the page passes `false` for its form', () => {
+    expect(text(html(<FieldsSection fields={fields} title="Extracted fields" heading="h2" empty="No fields extracted" row={f => <i key={f.id}>{f.id}</i>}>{false}</FieldsSection>))).toMatch(/Extracted fields a b c/);
+  });
+
   it('says there are none where the page asks it to (the owner’s), and is left out where it does not (a link’s)', () => {
     expect(text(html(<FieldsSection fields={[]} title="Extracted fields" heading="h2" empty="No fields extracted" row={() => null} />))).toContain('No fields extracted');
     expect(html(<FieldsSection fields={[]} title="Details" heading="h3" row={() => null} />)).toBe('');
