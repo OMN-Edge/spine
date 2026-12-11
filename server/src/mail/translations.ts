@@ -2,6 +2,8 @@
 const ro: Record<string, string> = {
   "{n} person waits for an answer, since {when}.|{n} people wait for an answer, the oldest since {when}.": "{n} persoană așteaptă un răspuns, din {when}.|{n} persoane așteaptă un răspuns, cea mai veche din {when}.|{n} de persoane așteaptă un răspuns, cea mai veche din {when}.",
   "{n} account waits for approval.|{n} accounts wait for approval.": "{n} cont așteaptă aprobarea.|{n} conturi așteaptă aprobarea.|{n} de conturi așteaptă aprobarea.",
+  "{n} clinic app waits for review.|{n} clinic apps wait for review.": "{n} aplicație de clinică așteaptă verificarea.|{n} aplicații de clinică așteaptă verificarea.|{n} de aplicații de clinică așteaptă verificarea.",
+  "{n} practice waits for review.|{n} practices wait for review.": "{n} cabinet așteaptă verificarea.|{n} cabinete așteaptă verificarea.|{n} de cabinete așteaptă verificarea.",
   "{n} request to withdraw waits for a decision.|{n} requests to withdraw wait for a decision.": "{n} cerere de retragere așteaptă o decizie.|{n} cereri de retragere așteaptă o decizie.|{n} de cereri de retragere așteaptă o decizie.",
   "{n} invoice stopped and waits.|{n} invoices stopped and wait.": "{n} factură s-a oprit și așteaptă.|{n} facturi s-au oprit și așteaptă.|{n} de facturi s-au oprit și așteaptă.",
   "What waits for you at Spine": "Ce te așteaptă la Spine",
@@ -216,6 +218,8 @@ const ro: Record<string, string> = {
 const fr: Record<string, string> = {
   "{n} person waits for an answer, since {when}.|{n} people wait for an answer, the oldest since {when}.": "{n} personne attend une réponse, depuis {when}.|{n} personnes attendent une réponse, la plus ancienne depuis {when}.",
   "{n} account waits for approval.|{n} accounts wait for approval.": "{n} compte attend une approbation.|{n} comptes attendent une approbation.",
+  "{n} clinic app waits for review.|{n} clinic apps wait for review.": "{n} application de clinique attend une vérification.|{n} applications de clinique attendent une vérification.",
+  "{n} practice waits for review.|{n} practices wait for review.": "{n} cabinet attend une vérification.|{n} cabinets attendent une vérification.",
   "{n} request to withdraw waits for a decision.|{n} requests to withdraw wait for a decision.": "{n} demande de rétractation attend une décision.|{n} demandes de rétractation attendent une décision.",
   "{n} invoice stopped and waits.|{n} invoices stopped and wait.": "{n} facture s’est arrêtée et attend.|{n} factures se sont arrêtées et attendent.",
   "What waits for you at Spine": "Ce qui vous attend chez Spine",
@@ -430,6 +434,8 @@ const fr: Record<string, string> = {
 const de: Record<string, string> = {
   "{n} person waits for an answer, since {when}.|{n} people wait for an answer, the oldest since {when}.": "{n} Person wartet auf eine Antwort, seit {when}.|{n} Personen warten auf eine Antwort, die älteste seit {when}.",
   "{n} account waits for approval.|{n} accounts wait for approval.": "{n} Konto wartet auf Freigabe.|{n} Konten warten auf Freigabe.",
+  "{n} clinic app waits for review.|{n} clinic apps wait for review.": "{n} Klinik-App wartet auf Prüfung.|{n} Klinik-Apps warten auf Prüfung.",
+  "{n} practice waits for review.|{n} practices wait for review.": "{n} Praxis wartet auf Prüfung.|{n} Praxen warten auf Prüfung.",
   "{n} request to withdraw waits for a decision.|{n} requests to withdraw wait for a decision.": "{n} Widerruf wartet auf eine Entscheidung.|{n} Widerrufe warten auf eine Entscheidung.",
   "{n} invoice stopped and waits.|{n} invoices stopped and wait.": "{n} Rechnung ist hängen geblieben und wartet.|{n} Rechnungen sind hängen geblieben und warten.",
   "What waits for you at Spine": "Was bei Spine auf Sie wartet",

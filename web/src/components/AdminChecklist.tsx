@@ -29,6 +29,8 @@ export function useIssueWords(): (i: Issue) => IssueLine {
       case 'efactura_expiring': return { text: tn(n, 'The e-Factura authorisation ends in {n} day: authorise it again', 'The e-Factura authorisation ends in {n} days: authorise it again'), to: COMPANY, job: 'billing' };
       case 'withdrawals': return { text: tn(n, '{n} request to withdraw waits for your decision', '{n} requests to withdraw wait for your decision'), to: '/admin/billing/withdrawals', job: 'billing' };
       case 'approvals': return { text: tn(n, '{n} account waits for approval', '{n} accounts wait for approval'), to: '/admin/support/accounts', job: 'support' };
+      case 'apps_waiting': return { text: tn(n, '{n} clinic app waits for review', '{n} clinic apps wait for review'), to: '/admin/support/clinic-apps', job: 'support' };
+      case 'practices_waiting': return { text: tn(n, '{n} practice waits for review', '{n} practices wait for review'), to: '/admin/support/practices', job: 'support' };
       case 'vat_ceiling': return { text: t('This year’s turnover is at {n}% of the ceiling for VAT registration', { n }), to: COMPANY, job: 'billing' };
       case 'eu_threshold': return { text: t('Sales to consumers in other EU countries are at {n}% of the yearly threshold', { n }), to: COMPANY, job: 'billing' };
       case 'ai_above_alert': return { text: tn(n, '{n} account is above the AI cost alert this month', '{n} accounts are above the AI cost alert this month'), to: null, job: 'service' };

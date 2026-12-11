@@ -49,6 +49,10 @@ async function waitsFor(store: AccountsStore, p: Person, admins: Set<string>): P
     if (c.waiting > 0) lines.push(tmn(lang, c.waiting, '{n} person waits for an answer, since {when}.', '{n} people wait for an answer, the oldest since {when}.', { when: mailMoment(lang, c.oldest_waiting_at!, p.user.time_zone) }));
     const approvals = await store.users.countWaiting();
     if (approvals > 0) lines.push(tmn(lang, approvals, '{n} account waits for approval.', '{n} accounts wait for approval.'));
+    const apps = (await store.apps.waiting()).length;
+    if (apps > 0) lines.push(tmn(lang, apps, '{n} clinic app waits for review.', '{n} clinic apps wait for review.'));
+    const practices = (await store.practices.waiting()).length;
+    if (practices > 0) lines.push(tmn(lang, practices, '{n} practice waits for review.', '{n} practices wait for review.'));
   }
   if (may(jobs, 'billing')) {
     const { withdrawals_open: withdrawals, invoices } = await billing().admin.counts();
