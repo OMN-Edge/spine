@@ -1,0 +1,308 @@
+import type { Query } from './postgres/query.js';
+import { changed, countOf, many, one } from './postgres/query.js';
+import { owner } from './owner.js';
+import type { InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
+
+/**
+ * Doctors on Spine (SECURITY.md **M-60**), written once for both engines: every statement is one statement, atomic on its own in SQLite and
+ * Postgres alike, so no transaction is needed and the two stores run the same text (`sqlite/practices.ts` hands it a `Query` over SQLite).
+ * Every method names the acting account, as the patient or as the practice (SECURITY.md P12); `bySlug`, `ofUsers` and the review queue are
+ * the exceptions listed in `types.ts`.
+ */
+
+const PRACTICE_COLUMNS = 'user_id, slug, state, title, name, practises, about, languages, hours, places, photo, register_body, register_number, register_link, register_found, register_at, review_note, reviewed_by, reviewed_at, created_at, updated_at';
+const LINK_COLUMNS = 'id, user_id, practice_user_id, state, via, patient_pin, doctor_pin, created_at, ended_at, ended_by, last_at, last_from, patient_seen_at, doctor_seen_at';
+const ASK_COLUMNS = 'id, user_id, practice_user_id, share_id, note, state, created_at, answered_at';
+const CERTIFICATE_COLUMNS = 'user_id, object_key, content_type, size, fingerprint, uploaded_at';
+const TRAIL_COLUMNS = 'id, user_id, register_body, register_number, name, fingerprint, fraud, fraud_of, fraud_note, email, profile, certificate_key, certificate_type, account_gone, created_at, updated_at';
+const GRANT_COLUMNS = 'g.share_id, g.user_id, g.practice_user_id, g.wrapped_key, g.ends_at, g.created_at';
+
+const list = (v: unknown): string[] => {
+  try { const parsed = JSON.parse(String(v ?? '[]')); return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : []; } catch { return []; }
+};
+const asPractice = (r: Record<string, unknown>): PracticeRecord => ({ ...(r as unknown as PracticeRecord), languages: list(r.languages), places: list(r.places) });
+const asTrail = (r: Record<string, unknown>): PracticeTrailRecord => ({ ...(r as unknown as PracticeTrailRecord), fingerprint: (r.fingerprint as string) || null, fraud: Number(r.fraud) === 1, account_gone: Number(r.account_gone) === 1 });
+/** A register number as compared and kept in the trail: case, spaces, dots, dashes and slashes folded, so "40 172 236" and "40172236" are one. */
+export const foldNumber = (n: string) => n.toLowerCase().replace(/[\s.\-/]/g, '');
+const asMessage = (r: Record<string, unknown>): PracticeMessageRecord => ({ ...(r as unknown as PracticeMessageRecord), seq: Number(r.seq) });
+/** A grant is live while its share is: not revoked, not ended, and the grant's own end not passed. */
+const LIVE = 'JOIN shared_bundles b ON b.id = g.share_id AND b.user_id = g.user_id AND b.revoked_at IS NULL AND b.expires_at > $2 AND g.ends_at > $2';
+
+export function practiceRepository(q: Query): PracticeRepository {
+  const link = async (userId: string, linkId: string) => {
+    const r = await one(q, `SELECT ${LINK_COLUMNS} FROM practice_links WHERE id = $1 AND (user_id = $2 OR practice_user_id = $2)`, [linkId, owner(userId)]);
+    return (r as PracticeLinkRecord | null) ?? null;
+  };
+  return {
+    async mine(userId) {
+      const r = await one(q, `SELECT ${PRACTICE_COLUMNS} FROM practices WHERE user_id = $1`, [owner(userId)]);
+      return r ? asPractice(r) : null;
+    },
+    async save(userId, f: PracticeFields, slug, now) {
+      const id = owner(userId);
+      await q(`INSERT INTO practices (user_id, slug, title, name, practises, about, languages, hours, places, photo, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+        ON CONFLICT (user_id) DO UPDATE SET title = excluded.title, name = excluded.name, practises = excluded.practises, about = excluded.about,
+          languages = excluded.languages, hours = excluded.hours, places = excluded.places, photo = excluded.photo, updated_at = excluded.updated_at`,
+      [id, slug, f.title, f.name, f.practises, f.about, JSON.stringify(f.languages), f.hours, JSON.stringify(f.places), f.photo, now]);
+      return asPractice((await one(q, `SELECT ${PRACTICE_COLUMNS} FROM practices WHERE user_id = $1`, [id]))!);
+    },
+    async setRegister(userId, e, now) {
+      // Every practice waits for a person after its register entry (docs/doctors.md): what the dentists' register said is for that person to read.
+      await q(`UPDATE practices SET register_body = $2, register_number = $3, register_link = $4, register_found = $5, register_at = $6, updated_at = $6,
+        state = 'review', review_note = CASE WHEN state = 'declined' THEN review_note ELSE NULL END
+        WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM practice_trail WHERE fraud_of = $1)`,
+      [owner(userId), e.body, e.number, e.link, e.found, now]);
+    },
+    async toReview(userId, now) {
+      await q("UPDATE practices SET state = 'review', updated_at = $2 WHERE user_id = $1 AND state IN ('open', 'review')", [owner(userId), now]);
+    },
+    async declinedAsFraud(userId) {
+      return (await countOf(q, 'SELECT COUNT(*) AS n FROM practice_trail WHERE fraud_of = $1', [owner(userId)])) > 0;
+    },
+
+    async certificate(userId) {
+      const r = await one(q, `SELECT ${CERTIFICATE_COLUMNS} FROM practice_certificates WHERE user_id = $1`, [owner(userId)]);
+      return r ? ({ ...(r as unknown as PracticeCertificateRecord), size: Number(r.size) }) : null;
+    },
+    async setCertificate(userId, c) {
+      const id = owner(userId);
+      const before = await one<{ object_key: string }>(q, 'SELECT object_key FROM practice_certificates WHERE user_id = $1', [id]);
+      await q(`INSERT INTO practice_certificates (user_id, object_key, content_type, size, fingerprint, uploaded_at) VALUES ($1, $2, $3, CAST($4 AS INTEGER), $5, $6)
+        ON CONFLICT (user_id) DO UPDATE SET object_key = excluded.object_key, content_type = excluded.content_type, size = excluded.size,
+          fingerprint = excluded.fingerprint, uploaded_at = excluded.uploaded_at`, [id, c.object_key, c.content_type, c.size, c.fingerprint, c.uploaded_at]);
+      return before && before.object_key !== c.object_key ? before.object_key : null;
+    },
+    async certificateHeld(objectKey) {
+      return (await countOf(q, 'SELECT COUNT(*) AS n FROM practice_trail WHERE certificate_key = $1', [objectKey])) > 0;
+    },
+    async remember(userId, e, id, now) {
+      await q(`INSERT INTO practice_trail (id, user_id, register_body, register_number, name, fingerprint, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+        ON CONFLICT (user_id, register_body, register_number, fingerprint) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
+      [id, owner(userId), e.body, foldNumber(e.number), e.name, e.fingerprint ?? '', now]);
+    },
+    async seenBefore(userId, e) {
+      const number = foldNumber(e.number);
+      // A number matches only when there is one (a physician may give none); a certificate matches by its fingerprint. Frauds come first, so a run of
+      // throwaway entries cannot push one out of the twenty; the account's own rows only when they were a fraud's.
+      return (await many(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE (user_id IS NULL OR user_id <> $1 OR fraud = 1)
+        AND ((register_body = $2 AND register_number = $3 AND $3 <> '') OR (fingerprint <> '' AND fingerprint = $4) OR fraud_of = $1)
+        ORDER BY fraud DESC, updated_at DESC LIMIT 20`, [owner(userId), e.body, number, e.fingerprint ?? ''])).map(asTrail);
+    },
+    async declineAsFraud(practiceUserId, k, reviewerId, now) {
+      const id = owner(practiceUserId);
+      const n = await changed(q, "UPDATE practices SET state = 'declined', review_note = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $4 WHERE user_id = $1",
+        [id, k.note, owner(reviewerId), now]);
+      if (n !== 1) return false;
+      // Nobody stays connected with it, nothing addressed to it opens, and no patient can connect again on their own (ended by the practice).
+      await q("UPDATE practice_links SET state = 'ended', ended_at = $2, ended_by = practice_user_id WHERE practice_user_id = $1 AND state = 'open'", [id, now]);
+      await q('DELETE FROM practice_grants WHERE practice_user_id = $1', [id]);
+      // A practice that never gave a register entry has no row yet: one is made, so what is kept is kept.
+      const p = await one<{ name: string; register_body: string | null; register_number: string | null }>(q, 'SELECT name, register_body, register_number FROM practices WHERE user_id = $1', [id]);
+      await q(`INSERT INTO practice_trail (id, user_id, register_body, register_number, name, fingerprint, created_at, updated_at)
+        SELECT $2, $1, $3, $4, $5, '', $6, $6 WHERE NOT EXISTS (SELECT 1 FROM practice_trail WHERE user_id = $1)`,
+      [id, `fraud-${id}`, p?.register_body ?? 'other', foldNumber(p?.register_number ?? ''), p?.name ?? '', now]);
+      await q(`UPDATE practice_trail SET fraud = 1, fraud_of = $1, fraud_note = $2, email = $3, profile = $4, certificate_key = COALESCE($5, certificate_key),
+        certificate_type = COALESCE($6, certificate_type), updated_at = $7 WHERE user_id = $1`, [id, k.note, k.email, k.profile, k.certificateKey, k.certificateType, now]);
+      return true;
+    },
+    async frauds() {
+      // One for each account declined: its newest row stands for the rest.
+      return (await many(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail t WHERE fraud = 1
+        AND NOT EXISTS (SELECT 1 FROM practice_trail n WHERE n.fraud_of = t.fraud_of AND (n.updated_at > t.updated_at OR (n.updated_at = t.updated_at AND n.id > t.id)))
+        ORDER BY updated_at DESC LIMIT 200`)).map(asTrail);
+    },
+    async forgetFraud(trailId) {
+      const r = await one(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE id = $1 AND fraud = 1`, [trailId]);
+      if (!r) return null;
+      // Every row of that account goes, with the email, the profile and the certificate they all hold.
+      await q('DELETE FROM practice_trail WHERE fraud_of = $1', [r.fraud_of]);
+      return asTrail(r);
+    },
+    async trail(trailId) {
+      const r = await one(q, `SELECT ${TRAIL_COLUMNS} FROM practice_trail WHERE id = $1`, [trailId]);
+      return r ? asTrail(r) : null;
+    },
+
+    async bySlug(slug) {
+      const r = await one(q, `SELECT ${PRACTICE_COLUMNS} FROM practices WHERE slug = $1`, [slug]);
+      return r ? asPractice(r) : null;
+    },
+    async ofUsers(userIds) {
+      if (userIds.length === 0) return [];
+      const marks = userIds.map((_, i) => `$${i + 1}`).join(', ');
+      return (await many(q, `SELECT ${PRACTICE_COLUMNS} FROM practices WHERE user_id IN (${marks})`, userIds)).map(asPractice);
+    },
+
+    async waiting() {
+      return (await many(q, `SELECT ${PRACTICE_COLUMNS} FROM practices WHERE state = 'review' ORDER BY register_at, user_id`)).map(asPractice);
+    },
+    async decide(practiceUserId, state, note, reviewerId, now) {
+      return (await changed(q, "UPDATE practices SET state = $2, review_note = $3, reviewed_by = $4, reviewed_at = $5, updated_at = $5 WHERE user_id = $1 AND state = 'review'",
+        [practiceUserId, state, note, owner(reviewerId), now])) === 1;
+    },
+
+    async connect(userId, practiceUserId, via, id, now) {
+      const patient = owner(userId);
+      await q(`INSERT INTO practice_links (id, user_id, practice_user_id, via, created_at) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (user_id, practice_user_id) DO UPDATE SET state = 'open', ended_at = NULL, ended_by = NULL,
+          via = CASE WHEN practice_links.state = 'open' THEN practice_links.via ELSE excluded.via END
+        WHERE practice_links.state = 'open' OR practice_links.ended_by IS NULL OR practice_links.ended_by <> practice_links.practice_user_id`,
+      [id, patient, practiceUserId, via, now]);
+      return (await one(q, `SELECT ${LINK_COLUMNS} FROM practice_links WHERE user_id = $1 AND practice_user_id = $2`, [patient, practiceUserId])) as unknown as PracticeLinkRecord;
+    },
+    async linksOf(userId) {
+      return many<PracticeLinkRecord>(q, `SELECT ${LINK_COLUMNS} FROM practice_links WHERE user_id = $1 ORDER BY COALESCE(last_at, created_at) DESC`, [owner(userId)]);
+    },
+    async patientsOf(practiceUserId) {
+      return many<PracticeLinkRecord>(q, `SELECT ${LINK_COLUMNS} FROM practice_links WHERE practice_user_id = $1 ORDER BY COALESCE(last_at, created_at) DESC`, [owner(practiceUserId)]);
+    },
+    link,
+    async end(userId, linkId, now) {
+      const id = owner(userId);
+      return (await changed(q, "UPDATE practice_links SET state = 'ended', ended_at = $3, ended_by = $2 WHERE id = $1 AND (user_id = $2 OR practice_user_id = $2) AND state = 'open'", [linkId, id, now])) === 1;
+    },
+    async pin(userId, linkId, pin) {
+      const id = owner(userId);
+      return (await changed(q, `UPDATE practice_links SET patient_pin = CASE WHEN user_id = $2 THEN $3 ELSE patient_pin END,
+        doctor_pin = CASE WHEN practice_user_id = $2 THEN $3 ELSE doctor_pin END WHERE id = $1 AND (user_id = $2 OR practice_user_id = $2)`, [linkId, id, pin])) === 1;
+    },
+    async seen(userId, linkId, now) {
+      const id = owner(userId);
+      await q(`UPDATE practice_links SET patient_seen_at = CASE WHEN user_id = $2 THEN $3 ELSE patient_seen_at END,
+        doctor_seen_at = CASE WHEN practice_user_id = $2 THEN $3 ELSE doctor_seen_at END WHERE id = $1 AND (user_id = $2 OR practice_user_id = $2)`, [linkId, id, now]);
+    },
+
+    async ask(practiceUserId, ownerId, shareId, note, id, now) {
+      const doctor = owner(practiceUserId);
+      // One ask for each link; an account the patient said never to hear from again is stored as asked and told the same.
+      const never = await countOf(q, "SELECT COUNT(*) AS n FROM practice_asks WHERE practice_user_id = $1 AND user_id = $2 AND state = 'never'", [doctor, ownerId]);
+      const n = await changed(q, `INSERT INTO practice_asks (id, user_id, practice_user_id, share_id, note, state, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (practice_user_id, share_id) DO NOTHING`, [id, ownerId, doctor, shareId, note, never > 0 ? 'never' : 'waiting', now]);
+      return n === 1 ? 'ok' : 'asked';
+    },
+    async asksTo(userId) {
+      return many<PracticeAskRecord>(q, `SELECT ${ASK_COLUMNS} FROM practice_asks WHERE user_id = $1 AND state = 'waiting' ORDER BY created_at`, [owner(userId)]);
+    },
+    async asksBy(practiceUserId) {
+      return many<PracticeAskRecord>(q, `SELECT ${ASK_COLUMNS} FROM practice_asks WHERE practice_user_id = $1 ORDER BY created_at DESC`, [owner(practiceUserId)]);
+    },
+    async answer(userId, askId, answer, now) {
+      const id = owner(userId);
+      const n = await changed(q, "UPDATE practice_asks SET state = $3, answered_at = $4 WHERE id = $1 AND user_id = $2 AND state = 'waiting'", [askId, id, answer, now]);
+      if (n !== 1) return null;
+      if (answer === 'never') {
+        const r = await one<{ practice_user_id: string }>(q, 'SELECT practice_user_id FROM practice_asks WHERE id = $1 AND user_id = $2', [askId, id]);
+        if (r) await q("UPDATE practice_asks SET state = 'never' WHERE user_id = $1 AND practice_user_id = $2 AND state = 'waiting'", [id, r.practice_user_id]);
+      }
+      return one<PracticeAskRecord>(q, `SELECT ${ASK_COLUMNS} FROM practice_asks WHERE id = $1 AND user_id = $2`, [askId, id]);
+    },
+
+    async grant(userId, g) {
+      const id = owner(userId);
+      // Only a share the account itself holds can be addressed, and only to a practice it is connected with.
+      return (await changed(q, `INSERT INTO practice_grants (share_id, user_id, practice_user_id, wrapped_key, ends_at, created_at)
+        SELECT $1, $2, $3, $4, $5, $6 WHERE EXISTS (SELECT 1 FROM shared_bundles WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL)
+          AND EXISTS (SELECT 1 FROM practice_links WHERE user_id = $2 AND practice_user_id = $3 AND state = 'open')
+        ON CONFLICT (share_id) DO UPDATE SET wrapped_key = excluded.wrapped_key, ends_at = excluded.ends_at WHERE practice_grants.user_id = excluded.user_id AND practice_grants.practice_user_id = excluded.practice_user_id`,
+      [g.share_id, id, g.practice_user_id, g.wrapped_key, g.ends_at, g.created_at])) === 1;
+    },
+    async grantsTo(practiceUserId, now) {
+      return many<PracticeGrantRecord>(q, `SELECT ${GRANT_COLUMNS} FROM practice_grants g ${LIVE}
+        JOIN practice_links l ON l.user_id = g.user_id AND l.practice_user_id = g.practice_user_id AND l.state = 'open'
+        WHERE g.practice_user_id = $1 ORDER BY g.created_at DESC`, [owner(practiceUserId), now]);
+    },
+    async grantsBy(userId, now) {
+      return many<PracticeGrantRecord>(q, `SELECT ${GRANT_COLUMNS} FROM practice_grants g ${LIVE} WHERE g.user_id = $1 ORDER BY g.created_at DESC`, [owner(userId), now]);
+    },
+    async dropGrant(userId, shareId) {
+      await q('DELETE FROM practice_grants WHERE user_id = $1 AND share_id = $2', [owner(userId), shareId]);
+    },
+
+    async post(userId, linkId, body, now, maxPerDay) {
+      const id = owner(userId);
+      const l = await link(id, linkId);
+      if (!l || l.state !== 'open') return null;
+      const day = now.slice(0, 10);
+      const today = await countOf(q, 'SELECT COUNT(*) AS n FROM practice_messages WHERE link_id = $1 AND user_id = $2 AND created_at >= $3', [linkId, id, day]);
+      if (today >= maxPerDay) return 'too_many';
+      // Two messages at once can take the same next number on Postgres (each reads the highest before the other writes): the second tries again.
+      let r: { seq: number | string } | null = null;
+      for (let attempt = 0; attempt < 5 && !r; attempt++) {
+        try {
+          r = await one<{ seq: number | string }>(q, `INSERT INTO practice_messages (link_id, seq, user_id, body, created_at)
+            SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3, $4 FROM practice_messages WHERE link_id = $1 RETURNING seq`, [linkId, id, body, now]);
+        } catch (err) {
+          if (!/unique|duplicate|23505/i.test(`${(err as { code?: string }).code ?? ''} ${(err as Error).message}`) || attempt === 4) throw err;
+        }
+      }
+      if (!r) return null;
+      await q('UPDATE practice_links SET last_at = $2, last_from = $3 WHERE id = $1', [linkId, now, id]);
+      return Number(r.seq);
+    },
+    async messages(userId, linkId, after) {
+      if (!(await link(userId, linkId))) return [];
+      return (await many(q, 'SELECT link_id, seq, user_id, body, created_at FROM practice_messages WHERE link_id = $1 AND seq > $2 ORDER BY seq LIMIT 200', [linkId, after])).map(asMessage);
+    },
+  };
+}
+
+const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, state, created_at, ended_at, last_at';
+
+/** A clinic's inbox (docs/integrations.md): every statement names the acting account, except the clinic's three, which name the inbox and its token's hash. */
+export function inboxRepository(q: Query): InboxRepository {
+  const own = (userId: string, inboxId: string) => one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND user_id = $2`, [inboxId, owner(userId)]);
+  return {
+    async create(userId, i) {
+      await q('INSERT INTO clinic_inboxes (id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [i.id, owner(userId), i.label, i.profile_id, i.public_key, i.sealed_private_key, i.token_hash, i.created_at]);
+    },
+    async list(userId) {
+      const rows = await many(q, `SELECT ${INBOX_COLUMNS.split(', ').map(c => `i.${c}`).join(', ')}, (SELECT COUNT(*) FROM clinic_deliveries d WHERE d.inbox_id = i.id) AS waiting
+        FROM clinic_inboxes i WHERE i.user_id = $1 ORDER BY i.created_at DESC`, [owner(userId)]);
+      return rows.map(r => ({ ...(r as unknown as InboxRecord), waiting: Number(r.waiting) }));
+    },
+    async end(userId, inboxId, now) {
+      const id = owner(userId);
+      // What waits goes with it: an ended inbox takes nothing more in, and the clinic is told nothing more.
+      await q('DELETE FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
+      await q('DELETE FROM clinic_replies WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
+      return (await changed(q, "UPDATE clinic_inboxes SET state = 'ended', ended_at = $3 WHERE id = $1 AND user_id = $2 AND state = 'open'", [inboxId, id, now])) === 1;
+    },
+    async pin(userId, inboxId, pin) {
+      return (await changed(q, 'UPDATE clinic_inboxes SET clinic_pin = $3 WHERE id = $1 AND user_id = $2 AND clinic_pin IS NULL', [inboxId, owner(userId), pin])) === 1;
+    },
+    async deliveries(userId, inboxId) {
+      return many<InboxDeliveryRecord>(q, 'SELECT id, inbox_id, body, size, created_at FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2 ORDER BY created_at, id', [inboxId, owner(userId)]);
+    },
+    async take(userId, inboxId, deliveryId) {
+      return (await changed(q, 'DELETE FROM clinic_deliveries WHERE id = $1 AND inbox_id = $2 AND user_id = $3', [deliveryId, inboxId, owner(userId)])) === 1;
+    },
+    async reply(userId, inboxId, r) {
+      const id = owner(userId);
+      if ((await own(id, inboxId))?.state !== 'open') return false;
+      await q('INSERT INTO clinic_replies (id, inbox_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5)', [r.id, inboxId, id, r.body, r.created_at]);
+      return true;
+    },
+
+    async byToken(inboxId, tokenHash) {
+      return one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND token_hash = $2`, [inboxId, tokenHash]);
+    },
+    async deliver(inboxId, d, maxWaiting, maxBytes, maxAccountBytes) {
+      // One statement: the count and the bytes waiting are read where the row is written, so many sent at once cannot all pass.
+      const n = await changed(q, `INSERT INTO clinic_deliveries (id, inbox_id, user_id, body, size, created_at)
+        SELECT $1, i.id, i.user_id, $3, CAST($4 AS INTEGER), $5 FROM clinic_inboxes i WHERE i.id = $2 AND i.state = 'open'
+          AND (SELECT COUNT(*) FROM clinic_deliveries WHERE inbox_id = $2) < $6
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE inbox_id = $2) + CAST($4 AS INTEGER) <= $7
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE user_id = i.user_id) + CAST($4 AS INTEGER) <= $8`,
+      [d.id, inboxId, d.body, d.size, d.created_at, maxWaiting, maxBytes, maxAccountBytes]);
+      if (n === 1) await q('UPDATE clinic_inboxes SET last_at = $2 WHERE id = $1', [inboxId, d.created_at]);
+      return n === 1 ? 'ok' : 'full';
+    },
+    async takeReplies(inboxId) {
+      const rows = await many<InboxReplyRecord>(q, 'SELECT id, inbox_id, body, created_at FROM clinic_replies WHERE inbox_id = $1 ORDER BY created_at, id', [inboxId]);
+      for (const r of rows) await q('DELETE FROM clinic_replies WHERE id = $1 AND inbox_id = $2', [r.id, inboxId]);
+      return rows;
+    },
+  };
+}

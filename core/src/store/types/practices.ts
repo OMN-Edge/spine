@@ -1,0 +1,264 @@
+/**
+ * Doctors on Spine (docs/doctors.md, SECURITY.md **M-60**): a practice an account opens beside its own records, the patients who connect
+ * with it, what each lets it see and the conversation between them.
+ *
+ * What the server holds here is the doctor's public profile (it is meant to be read by anyone with its address), who is connected with
+ * whom and when, the share keys sealed to a doctor's account key, and sealed messages. It never holds a word of a message or a key it
+ * could open: a share's key is in a box only the doctor's private key opens, and a message is in a box only the two accounts open.
+ */
+
+/** Where a practice is: being written (`draft`), waiting for a person to look at its register entry (`review`), open, or declined. */
+export type PracticeState = 'draft' | 'review' | 'open' | 'declined';
+
+/** The register a doctor is in: the dentists' (CMSR), the physicians' (CMR), or another country's. */
+export type PracticeRegister = 'cmsr' | 'cmr' | 'other';
+
+/** What a doctor writes of themselves; every field but the register is optional. Lists are kept as JSON. */
+export interface PracticeFields {
+  title: string;
+  name: string;
+  practises: string;
+  about: string;
+  languages: string[];
+  hours: string;
+  places: string[];
+  /** A small picture as a `data:` address (checked by the route), or null. */
+  photo: string | null;
+}
+
+export interface PracticeRecord extends PracticeFields {
+  user_id: string;
+  /** The random part of the profile's address, `/dr/<slug>`. */
+  slug: string;
+  state: PracticeState;
+  register_body: PracticeRegister | null;
+  register_number: string | null;
+  /** The address the doctor gave (a physician's QR code opens one), or null. */
+  register_link: string | null;
+  /** What the dentists' register said of the number, as JSON, or null when it was not asked or did not answer. */
+  register_found: string | null;
+  register_at: string | null;
+  /** Why a person declined it, in their words, shown to the doctor. */
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** How a patient came to a practice: its code at the desk, its profile's address, a doctor's request after reading a link, or a clinic's software. */
+export type PracticeVia = 'code' | 'profile' | 'link';
+
+/** A patient (`user_id`) connected with a practice (`practice_user_id`). Ended by either side; only the patient opens it again. */
+export interface PracticeLinkRecord {
+  id: string;
+  user_id: string;
+  practice_user_id: string;
+  state: 'open' | 'ended';
+  via: PracticeVia;
+  /** The doctor's public key, sealed under the patient's account key on their device: what the patient's devices trust, never the server's copy. */
+  patient_pin: string | null;
+  /** The patient's public key, sealed under the doctor's account key. */
+  doctor_pin: string | null;
+  created_at: string;
+  ended_at: string | null;
+  ended_by: string | null;
+  last_at: string | null;
+  last_from: string | null;
+  patient_seen_at: string | null;
+  doctor_seen_at: string | null;
+}
+
+/**
+ * A doctor who opened a patient's link asks to connect (`practice_user_id` asks `user_id`, the link's owner). One ask for each link; the
+ * doctor sees it waiting whatever the answer, so a "no" is never told.
+ */
+export interface PracticeAskRecord {
+  id: string;
+  user_id: string;
+  practice_user_id: string;
+  share_id: string;
+  note: string;
+  state: 'waiting' | 'yes' | 'no' | 'never';
+  created_at: string;
+  answered_at: string | null;
+}
+
+/** A share link addressed to a doctor: its key sealed to the doctor's account public key on the patient's device. */
+export interface PracticeGrantRecord {
+  share_id: string;
+  user_id: string;
+  practice_user_id: string;
+  wrapped_key: string;
+  ends_at: string;
+  created_at: string;
+}
+
+/** A sealed message in a conversation; `user_id` is who wrote it. */
+export interface PracticeMessageRecord {
+  link_id: string;
+  seq: number;
+  user_id: string;
+  body: string;
+  created_at: string;
+}
+
+/** The college certificate a doctor gave: where its bytes are in the object store, and their fingerprint (SHA-256, hex). */
+export interface PracticeCertificateRecord {
+  user_id: string;
+  object_key: string;
+  content_type: string;
+  size: number;
+  fingerprint: string;
+  uploaded_at: string;
+}
+
+/**
+ * What is kept of a register entry an account gave (docs/doctors.md, "What is kept"): outlives the account, with `user_id` emptied. A fraud keeps the
+ * account's email, the profile as written (JSON) and the certificate (its object key) until a person deletes the row.
+ */
+export interface PracticeTrailRecord {
+  id: string;
+  user_id: string | null;
+  register_body: PracticeRegister;
+  register_number: string;
+  name: string;
+  fingerprint: string | null;
+  fraud: boolean;
+  /** The account a fraud's rows came from, kept after `user_id` is emptied: its rows are kept and deleted together. */
+  fraud_of: string | null;
+  fraud_note: string | null;
+  email: string | null;
+  profile: string | null;
+  certificate_key: string | null;
+  certificate_type: string | null;
+  account_gone: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PracticeRepository {
+  // The doctor's own practice.
+  mine(userId: string): Promise<PracticeRecord | null>;
+  /** Makes the practice if there is none (a new slug, `draft`), then writes the fields. */
+  save(userId: string, fields: PracticeFields, slug: string, now: string): Promise<PracticeRecord>;
+  /** Records the register entry a doctor gave and what the lookup found; the practice then waits for a person (`review`), unless it was declined as a fraud. */
+  setRegister(userId: string, entry: { body: PracticeRegister; number: string; link: string | null; found: string | null }, now: string): Promise<void>;
+  /** Sends a practice back to a person (a new name, a new certificate): `review`, unless it is still being written or declined. */
+  toReview(userId: string, now: string): Promise<void>;
+  /** Whether a person declined this account's practice as a fraud: it then stays declined, whatever it sends. */
+  declinedAsFraud(userId: string): Promise<boolean>;
+
+  // The certificate and what is kept of each entry.
+  certificate(userId: string): Promise<PracticeCertificateRecord | null>;
+  /** Keeps the account's certificate, replacing any; returns the object key of the one it replaced, if any. */
+  setCertificate(userId: string, record: Omit<PracticeCertificateRecord, 'user_id'>): Promise<string | null>;
+  /** Whether a fraud row still holds this object (then it is not removed with the account or a replacement). */
+  certificateHeld(objectKey: string): Promise<boolean>;
+  /** Writes down a register entry with the name and the certificate's fingerprint, once for each number and certificate. */
+  remember(userId: string, entry: { body: PracticeRegister; number: string; name: string; fingerprint: string | null }, id: string, now: string): Promise<void>;
+  /** The rows of other accounts (or of deleted ones) with the same number in the same register, or the same certificate, and this account's own if it was declined as a fraud; frauds first. */
+  seenBefore(userId: string, entry: { body: PracticeRegister; number: string; fingerprint: string | null }): Promise<PracticeTrailRecord[]>;
+  /**
+   * Declines a practice as a fraud, whatever its state: the practice is declined with the note, every connection with it ends (by the practice, so no
+   * patient reopens it) and what is addressed to it is dropped, and its rows keep the email, the profile and the certificate.
+   */
+  declineAsFraud(practiceUserId: string, kept: { note: string; email: string | null; profile: string; certificateKey: string | null; certificateType: string | null }, reviewerId: string, now: string): Promise<boolean>;
+  /** The frauds kept, one for each account (its newest row), newest first. */
+  frauds(): Promise<PracticeTrailRecord[]>;
+  /** Deletes a fraud's rows, every one of its account (at the request of the doctor whose name was used); returns the one named, so its certificate can be removed when nothing else holds it. */
+  forgetFraud(id: string): Promise<PracticeTrailRecord | null>;
+  /** One trail row, for the support job's view of a flag. */
+  trail(id: string): Promise<PracticeTrailRecord | null>;
+
+  // Anyone with the address (the profile is public by design).
+  bySlug(slug: string): Promise<PracticeRecord | null>;
+  /** The practices of these accounts, for the lists that name the other side. */
+  ofUsers(userIds: string[]): Promise<PracticeRecord[]>;
+
+  // The operator's side, after the job is checked (SECURITY.md **M-57**).
+  waiting(): Promise<PracticeRecord[]>;
+  decide(practiceUserId: string, state: 'open' | 'declined', note: string | null, reviewerId: string, now: string): Promise<boolean>;
+
+  // Connections.
+  /**
+   * Connects a patient with an open practice, or opens again one the patient ended; an open one is returned as it is, and one the practice ended
+   * is returned ended (only the doctor's word ends that).
+   */
+  connect(userId: string, practiceUserId: string, via: PracticeVia, id: string, now: string): Promise<PracticeLinkRecord>;
+  /** The connections a patient has, and the ones a practice has. */
+  linksOf(userId: string): Promise<PracticeLinkRecord[]>;
+  patientsOf(practiceUserId: string): Promise<PracticeLinkRecord[]>;
+  /** One connection, if the account is either side of it. */
+  link(userId: string, linkId: string): Promise<PracticeLinkRecord | null>;
+  end(userId: string, linkId: string, now: string): Promise<boolean>;
+  /** Keeps this side's sealed pin of the other's key. */
+  pin(userId: string, linkId: string, pin: string): Promise<boolean>;
+  seen(userId: string, linkId: string, now: string): Promise<void>;
+
+  // A doctor's ask after reading a link.
+  /** `asked` if this link was already asked from; `never` if the patient said not to be asked again (stored as asked, told as asked). */
+  ask(practiceUserId: string, ownerId: string, shareId: string, note: string, id: string, now: string): Promise<'ok' | 'asked'>;
+  asksTo(userId: string): Promise<PracticeAskRecord[]>;
+  asksBy(practiceUserId: string): Promise<PracticeAskRecord[]>;
+  answer(userId: string, askId: string, answer: 'yes' | 'no' | 'never', now: string): Promise<PracticeAskRecord | null>;
+
+  // Shares addressed to a doctor.
+  grant(userId: string, record: Omit<PracticeGrantRecord, 'user_id'>): Promise<boolean>;
+  /** The live ones addressed to a practice: their share still exists and has not ended. */
+  grantsTo(practiceUserId: string, now: string): Promise<PracticeGrantRecord[]>;
+  grantsBy(userId: string, now: string): Promise<PracticeGrantRecord[]>;
+  dropGrant(userId: string, shareId: string): Promise<void>;
+
+  // Conversations.
+  /** Adds a sealed message to an open connection the account is a side of; the new message's number, or null. */
+  post(userId: string, linkId: string, body: string, now: string, maxPerDay: number): Promise<number | 'too_many' | null>;
+  messages(userId: string, linkId: string, after: number): Promise<PracticeMessageRecord[]>;
+}
+
+/**
+ * A clinic's software a patient connected at the desk (docs/integrations.md, SECURITY.md **M-60**): an inbox the clinic writes to with a
+ * token only it holds, sealed to a key pair the patient's device made. The server keeps the hash of the token, sealed deliveries until the
+ * patient's device takes them in, and the device's sealed replies until the clinic takes them.
+ */
+export interface InboxRecord {
+  id: string;
+  user_id: string;
+  /** What the patient called it ("Clinica Albastră"), on their device's screens; the server shows it to nobody else. */
+  label: string;
+  /** Whose records what it sends goes into, by the profile's random id: the person whose records were open when it was connected. */
+  profile_id: string;
+  public_key: string;
+  sealed_private_key: string;
+  token_hash: string;
+  /** The clinic's signing key, pinned by the patient's device on the first delivery, sealed under the account key. */
+  clinic_pin: string | null;
+  state: 'open' | 'ended';
+  created_at: string;
+  ended_at: string | null;
+  last_at: string | null;
+}
+
+export interface InboxDeliveryRecord { id: string; inbox_id: string; body: string; size: number; created_at: string }
+export interface InboxReplyRecord { id: string; inbox_id: string; body: string; created_at: string }
+
+export interface InboxRepository {
+  create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'>): Promise<void>;
+  /** The account's inboxes, each with how many deliveries wait in it. */
+  list(userId: string): Promise<Array<InboxRecord & { waiting: number }>>;
+  end(userId: string, inboxId: string, now: string): Promise<boolean>;
+  pin(userId: string, inboxId: string, pin: string): Promise<boolean>;
+  deliveries(userId: string, inboxId: string): Promise<InboxDeliveryRecord[]>;
+  take(userId: string, inboxId: string, deliveryId: string): Promise<boolean>;
+  reply(userId: string, inboxId: string, reply: InboxReplyRecord): Promise<boolean>;
+
+  // The clinic's side, which has no account: the token is the proof, found by its hash.
+  byToken(inboxId: string, tokenHash: string): Promise<InboxRecord | null>;
+  /**
+   * Keeps a delivery in an open inbox, unless `maxWaiting` wait already, or they would pass `maxBytes`, or what waits in all the account's inboxes
+   * would pass `maxAccountBytes` (one account cannot fill the server with inboxes).
+   */
+  deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number, maxAccountBytes: number): Promise<'ok' | 'full'>;
+  /** The replies waiting for the clinic, removed as they are given. */
+  takeReplies(inboxId: string): Promise<InboxReplyRecord[]>;
+}

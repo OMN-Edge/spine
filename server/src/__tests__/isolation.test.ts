@@ -166,6 +166,10 @@ describe('P1 — deny by default', () => {
     'GET /api/share/:link/meta',
     // Public on purpose, and carrying no session: ANAF's redirect back from the certificate sign-in (the cookie is SameSite=strict) is trusted by the one-time state someone with the billing job asked for (billing-efactura.test.ts).
     'GET /api/admin/efactura/callback',
+    // Public on purpose: a doctor's practice profile, which is written to be read by anyone with its address, and answers only an open one (practices.test.ts, SECURITY.md M-60).
+    'GET /api/dr/:slug',
+    // A clinic's software writing to an inbox a patient connected: no session, the inbox's token is the proof, and without it every route is one 404 (inboxes.test.ts, docs/integrations.md).
+    'GET /api/inbox/:id', 'POST /api/inbox/:id/deliveries', 'GET /api/inbox/:id/replies', 'OPTIONS /api/inbox/:id', 'OPTIONS /api/inbox/:id/deliveries', 'OPTIONS /api/inbox/:id/replies',
     // Public on purpose: the privacy notice, the terms and the intended purpose are read before an account exists (own-account.test.ts).
     'GET /api/legal/:doc',
     // Public on purpose: they are how a passkey signs in (passkeys.test.ts); each is rate limited and single use.

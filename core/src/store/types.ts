@@ -3,6 +3,7 @@ import type { BillingRepository, MetricsRepository, OperatorSettingsRepository, 
 import type { FamilyRepository, ReminderDateRepository, DelegationRepository } from './types/people.js';
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
+import type { InboxRepository, PracticeRepository } from './types/practices.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
 import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
@@ -11,6 +12,7 @@ export * from './types/billing.js';
 export * from './types/people.js';
 export * from './types/operator.js';
 export * from './types/plans.js';
+export * from './types/practices.js';
 export * from './types/sealed.js';
 export * from './types/records.js';
 
@@ -37,7 +39,7 @@ export * from './types/records.js';
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Ten exceptions to the user-scoping rule, each named here so that an eleventh
+ * Eleven exceptions to the user-scoping rule, each named here so that a twelfth
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from
@@ -65,7 +67,11 @@ export * from './types/records.js';
  *     the operator changes from the admin page (targets, budgets), and the products and prices the operator sells: none of them belongs to a user.
  * 10. `staff.*` and the desk's side of `support.*` (`request`, `deskList`, `deskOf`, `addFromSupport`, `close`, `reopen`, `counts`, `withAccess`, `prune`) — the operator's side
  *     (SECURITY.md **M-57**, **M-58**): who holds which job, the operator's log, the support key, and the requests the people who answer see. The routes
- *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times.
+ *     reach them only after the job is checked on the server, and what they answer of a request is its sealed bytes and its times. The review of doctors'
+ *     practices is the same side (SECURITY.md **M-60**): `practices.waiting`, `decide`, `declineAsFraud`, `frauds`, `forgetFraud`, `trail` and
+ *     `certificateHeld`, reached only after the support job is checked.
+ * 11. `practices.bySlug` and `ofUsers` — a practice's profile is public on purpose (docs/doctors.md), read by its random address or by the accounts a
+ *     caller is connected with; `seenBefore(callerId, …)` is scoped by the caller and answers other accounts' register entries to the support job only.
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -94,6 +100,10 @@ export interface AccountsStore {
   reminderDates: ReminderDateRepository;
   staff: StaffRepository;
   support: SupportRepository;
+  /** Doctors on Spine: practices, the patients connected with them, the shares addressed to them and the sealed conversations (`types/practices.ts`). */
+  practices: PracticeRepository;
+  /** A clinic's software a patient connected: inboxes, sealed deliveries and replies (`types/practices.ts`). */
+  inboxes: InboxRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial

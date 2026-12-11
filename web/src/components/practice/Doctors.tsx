@@ -1,0 +1,143 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, type ConnectionAsk, type PatientConnection } from '../../api';
+import { doctorName } from '../../practice';
+import { useI18n } from '../../i18n';
+import { useFormat } from '../../format';
+import { action } from '../buttons';
+import VertebraMark from '../VertebraMark';
+import Thread from './Thread';
+import ShareWithDoctor from './ShareWithDoctor';
+
+/**
+ * The patient's doctors in the chat panel (docs/doctors.md, SECURITY.md M-60): under the assistant, the doctors this account is connected with and
+ * the asks waiting for an answer, each opening a conversation of its own. The assistant is never in one: it is a list of its own above them.
+ */
+export function useDoctors(active: boolean) {
+  const [connections, setConnections] = useState<PatientConnection[] | null>(null);
+  const [asks, setAsks] = useState<ConnectionAsk[]>([]);
+  const refresh = useCallback(async () => {
+    const r = await api.connections.list();
+    setConnections(r.connections);
+    setAsks(r.asks);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    const load = () => { if (live && document.visibilityState === 'visible') void refresh().catch(() => undefined); };
+    load();
+    // Every half a minute while the panel is open, every five otherwise: the dot on the button says a doctor wrote.
+    const every = window.setInterval(load, active ? 30_000 : 300_000);
+    return () => { live = false; window.clearInterval(every); };
+  }, [active, refresh]);
+  const unread = (connections ?? []).filter(c => c.unread).length + asks.length;
+  return { connections, asks, unread, refresh };
+}
+
+/** The doctors in the list of conversations: asks first, then each connection by its last word. */
+export function DoctorRows({ connections, asks, current, onOpen, onAsk }: {
+  connections: PatientConnection[] | null; asks: ConnectionAsk[]; current: string | null;
+  onOpen: (id: string) => void; onAsk: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const format = useFormat();
+  if (!connections || (connections.length === 0 && asks.length === 0)) {
+    return <p className="px-3 pb-2 text-xs leading-relaxed text-gray-500">{t('A doctor is listed here after you connect: scan the code at their desk with your phone’s camera, or open their profile’s address.')}</p>;
+  }
+  return (
+    <ul className="space-y-0.5">
+      {asks.map(a => (
+        <li key={a.id}>
+          <button type="button" onClick={() => onAsk(a.id)} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-gray-50">
+            <VertebraMark state="ahead" />
+            <span className="min-w-0 flex-1"><span className="block truncate text-sm text-gray-900">{doctorName(a.doctor)}</span><span className="block truncate text-xs text-gray-500">{t('Asks to connect, after the link you sent')}</span></span>
+            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-800">{t('Answer')}</span>
+          </button>
+        </li>
+      ))}
+      {connections.map(c => (
+        <li key={c.id}>
+          <button type="button" onClick={() => onOpen(c.id)} aria-current={c.id === current ? 'true' : undefined} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${c.id === current ? 'bg-brand-50' : 'hover:bg-gray-50'}`}>
+            <VertebraMark state={c.state === 'ended' ? 'ahead' : c.unread ? 'done' : 'waiting'} />
+            <span className="min-w-0 flex-1">
+              <span className={`block truncate text-sm text-gray-900 ${c.unread ? 'font-semibold' : ''}`}>{doctorName(c.doctor)}</span>
+              <span className="block truncate text-xs text-gray-500">
+                {c.state === 'ended' ? t('No longer connected') : c.grants.length > 0 ? t('Sees what you shared until {when}', { when: format.dateTime(c.grants.map(g => g.ends_at).sort().at(-1)!) }) : c.last_at ? format.relative(c.last_at) : t('No messages yet')}
+              </span>
+            </span>
+            {c.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-brand-600" aria-label={t('Unread')} />}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A doctor's conversation, the sheet to share with them, and ending the connection. */
+export function DoctorView({ connection, startSharing, onChanged }: { connection: PatientConnection; startSharing: boolean; onChanged: () => void }) {
+  const { t } = useI18n();
+  const format = useFormat();
+  const [sharing, setSharing] = useState<{ ask: { seq: number; text: string } | null } | null>(startSharing ? { ask: null } : null);
+  const [ending, setEnding] = useState(false);
+  const [round, setRound] = useState(0);
+  const name = doctorName(connection.doctor);
+  if (sharing) {
+    return <ShareWithDoctor connection={{ id: connection.id, pin: connection.pin, doctorKey: connection.doctor.public_key }} doctorName={name} ask={sharing.ask}
+      onDone={() => { setSharing(null); setRound(r => r + 1); onChanged(); }} onCancel={() => setSharing(null)} />;
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-2 text-xs">
+        <span className="min-w-0 flex-1 truncate text-gray-600">{connection.doctor.practises}{connection.doctor.hours ? ` · ${connection.doctor.hours}` : ''}</span>
+        {connection.state === 'open' && (ending ? (
+          <span className="flex items-center gap-2">
+            <button type="button" onClick={async () => { await api.connections.end(connection.id); for (const g of connection.grants) await api.share.revoke(g.share_id).catch(() => undefined); setEnding(false); onChanged(); }} className="font-medium text-red-600 hover:underline">{t('End the connection')}</button>
+            <button type="button" onClick={() => setEnding(false)} className="text-gray-500 hover:underline">{t('Cancel')}</button>
+          </span>
+        ) : <button type="button" onClick={() => setEnding(true)} className="text-gray-500 hover:underline">{t('Disconnect')}</button>)}
+      </div>
+      {connection.grants.length > 0 && connection.state === 'open' && (
+        <p className="flex items-center gap-2 bg-sky-50 px-4 py-2 text-xs text-sky-900">
+          <span className="flex-1">{t('{name} can see what you shared until {when}.', { name, when: format.dateTime(connection.grants.map(g => g.ends_at).sort().at(-1)!) })}</span>
+          <button type="button" onClick={async () => { for (const g of connection.grants) await api.share.revoke(g.share_id).catch(() => undefined); onChanged(); }} className="underline">{t('End it now')}</button>
+        </p>
+      )}
+      <Thread key={`${connection.id}-${round}`} side="patient"
+        connection={{ id: connection.id, state: connection.state, pin: connection.pin, otherKey: connection.doctor.public_key, otherName: name }}
+        onShare={ask => setSharing({ ask })} />
+    </div>
+  );
+}
+
+/** A doctor who read a link asks to connect: who, their note, and three answers. */
+export function AskView({ ask, onAnswered }: { ask: ConnectionAsk; onAnswered: (connectionId: string | null) => void }) {
+  const { t } = useI18n();
+  const format = useFormat();
+  const [busy, setBusy] = useState(false);
+  const answer = async (a: 'yes' | 'no' | 'never') => {
+    setBusy(true);
+    try { const r = await api.connections.answer(ask.id, a); onAnswered(r.connection?.id ?? null); } finally { setBusy(false); }
+  };
+  const name = doctorName(ask.doctor);
+  return (
+    <div className="flex-1 overflow-y-auto px-4 py-4">
+      <h3 className="font-display text-xl text-gray-900">{t('{name} asks to connect with you', { name })}</h3>
+      <ol className="mt-3 space-y-2 text-sm text-gray-800">
+        <li className="flex gap-3"><VertebraMark state="done" className="mt-1 h-[11px] w-[18px]" />{t('You sent a link, and they opened it.')}</li>
+        <li className="flex gap-3"><VertebraMark state="done" className="mt-1 h-[11px] w-[18px]" />{t('They asked to connect on {date}. That link is the only way they could reach you.', { date: format.date(ask.created_at) })}</li>
+        <li className="flex gap-3"><VertebraMark state="waiting" className="mt-1 h-[11px] w-[18px]" />{t('Your answer. Until you say yes they cannot write to you or see anything more.')}</li>
+      </ol>
+      <div className="mt-4 rounded-lg border border-gray-200 bg-white p-3">
+        <p className="font-medium text-gray-900">{ask.doctor.practises}</p>
+        {ask.doctor.places[0] && <p className="text-sm text-gray-600">{ask.doctor.places[0]}</p>}
+        {ask.doctor.register?.number && <p className="mt-1 text-xs text-gray-500">{t('{body} {number}, as stated by the doctor.', { body: ask.doctor.register.body.toUpperCase(), number: ask.doctor.register.number })}</p>}
+        <a href={`/dr/${ask.doctor.slug}`} target="_blank" rel="noreferrer" className="text-sm text-brand-700 underline">{t('Profile')}</a>
+        {ask.note && <p className="mt-3 border-t border-gray-100 pt-3 text-[15px] text-gray-900"><span className="mb-1 block text-xs text-gray-500">{t('Their note')}</span>{ask.note}</p>}
+      </div>
+      <div className="mt-4 flex flex-col gap-2">
+        <button type="button" disabled={busy} onClick={() => void answer('yes')} className={action({ full: true })}>{t('Say yes')}</button>
+        <button type="button" disabled={busy} onClick={() => void answer('no')} className={action({ kind: 'outlined', full: true })}>{t('Not now')}</button>
+        <button type="button" disabled={busy} onClick={() => void answer('never')} className="py-1 text-sm text-brand-700 underline">{t('Do not let them ask again')}</button>
+      </div>
+      <p className="mt-3 text-xs text-gray-500">{t('Saying yes lets you write to each other. You then choose what they see; nothing is shared until you do.')}</p>
+    </div>
+  );
+}

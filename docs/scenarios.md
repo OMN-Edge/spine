@@ -1363,6 +1363,54 @@ The one who answers can ask from the desk (which asks them first); the person ge
 
 Status: auto (`support`: only the person's own share recorded, ended at once when the request is closed).
 
+## 20. Doctors on Spine
+
+### 20.1 Opening a practice
+A dentist opens `/practice`, writes who they are, gives a photo of their membership certificate and their CMSR number, writes their profile, and waits for a person; once open, they print the sign for the desk. A physician gives the certificate and the address the QR code on it opens.
+
+- No register entry without the certificate; the certificate is a PDF or a photo by its bytes, never shown to patients, and opened by the support job only as a file.
+- Every practice waits, a dentist whose number the register answers under their name too; the register is asked once and its answer, and whether the name is the same, is shown on Practices. Someone with the support job opens, declines with a reason, or declines as a fraud; the doctor is mailed, and each is in the operator's log.
+- Another account with the same number or certificate is flagged on Practices, whether it is open, waiting, declined, deleted or a fraud.
+- A fraud's connections end (and cannot be reopened by the patient), and its certificate, email and profile are kept after its account is deleted, until someone with the support job deletes them.
+- A new name or certificate sends an open practice back to a person.
+- The profile is public only while the practice is open, and shows the number as stated by the doctor with a link to the register.
+
+Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer).
+
+### 20.2 Connecting with a doctor
+A patient scans the code on the doctor's sign, checks the profile and chooses what the doctor may see: nothing, today's visit, or documents they choose.
+
+- A practice cannot connect with itself, and no doctor can connect with a patient.
+- A code whose key characters are not the practice's key says not to connect, and the button does not work.
+- Today's visit is a link of everything for two hours, addressed to the doctor alone and said in the conversation; it lets the doctor ask Spine's assistant about it unless the patient takes that tick off.
+
+Status: auto for the server's part (`practices.test.ts`) and the sealing (`web/src/crypto/practice.test.ts`).
+
+### 20.3 A doctor asks to connect after a link
+A doctor signed in to an open practice opens a link a patient sent, and the page offers to ask the patient to connect, with a note.
+
+- One ask for each link; the patient is mailed with no name in the mail; the doctor sees it waiting whatever the answer.
+- "Do not let them ask again" keeps that practice's later asks from being shown.
+
+Status: auto for the server's part (`practices.test.ts`).
+
+### 20.4 Writing to each other, and sharing what was asked
+Patient and doctor write in a conversation sealed between their accounts. The doctor asks to see something; the patient's device offers documents whose words match, the patient ticks them and chooses how long, and the doctor opens them from the conversation or the list of patients.
+
+- Each side pins the other's key, and a different key later opens nothing and is said.
+- Fifty messages a day for each side; ending the connection stops writing and the links listed to the doctor.
+
+Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`).
+
+### 20.5 A clinic's software sends a visit
+At the desk the patient shows a code from "Connect a clinic's software"; the clinic's software scans it, sends the visit's documents after the visit, and at check-in asks for a link for two hours, which the patient gives on their phone.
+
+- Only with the code's token, from any origin; a disconnected inbox, an unknown one and a wrong token are one 404.
+- The patient's device takes the files in as uploads into the records open when the code was shown, and refuses anything signed by another key than the clinic's first.
+- A link's address goes back boxed to the clinic's key.
+
+Status: auto for the server's part (`server/src/__tests__/inboxes.test.ts` on SQLite, Postgres and the accounts-only store) and for both sides of the sealing, the clinic's played from docs/integrations.md (`web/src/crypto/inbox.test.ts`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.
