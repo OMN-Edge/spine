@@ -19,7 +19,7 @@ import { useGuide } from '../guide';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
 import { bubbleHidden, STEPPED_ASIDE } from './chat-bubble';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, saysThePage, SendButton, sendsOn, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from './chat-frame';
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';
 import { supportContext, useSupport } from './support/useSupport';
@@ -216,10 +216,12 @@ export default function ChatPanel() {
         <div className="min-w-0">
           <h2 className="truncate text-[0.95rem] font-medium text-gray-900">{view === 'history' ? t('Conversations') : view === 'write' ? t('Write to a person') : view === 'support' ? t('Support') : view === 'doctor' ? doctorName(doctors.connections?.find(c => c.id === doctorId)?.doctor ?? { title: '', name: '' }) : view === 'ask' ? t('A doctor asks to connect') : view === 'clinic' ? (clinics.inboxes?.find(i => i.id === doctorId)?.label || t('A clinic’s software')) : (chat.origin || turns[0]?.notice || turns[0]?.regroupNotice ? t(chat.title ?? '') : t('Ask your records'))}</h2>
           {/* Two lines, not one cut mid-word: a document's title is often longer than the panel is wide. */}
-          <p className="mt-0.5 line-clamp-2 break-words text-xs text-gray-500">
-            <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" aria-hidden="true" />
-            {t('Looking at: {page}', { page: chat.pageLabel ?? t(pageName(chat.page, location.pathname)) })}
-          </p>
+          {saysThePage(view) && (
+            <p className="mt-0.5 line-clamp-2 break-words text-xs text-gray-500">
+              <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 align-middle" aria-hidden="true" />
+              {t('Looking at: {page}', { page: chat.pageLabel ?? t(pageName(chat.page, location.pathname)) })}
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 items-center">
           <button type="button" onClick={() => setView(v => (v === 'history' ? 'chat' : 'history'))} aria-pressed={view === 'history'} title={t('History')} aria-label={t('History')} className={`${iconButton} ${view === 'history' ? 'bg-gray-100 text-gray-900' : ''}`}>

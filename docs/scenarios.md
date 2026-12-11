@@ -1374,8 +1374,11 @@ A dentist opens `/practice`, writes who they are, gives a photo of their members
 - A fraud's connections end (and cannot be reopened by the patient), and its certificate, email and profile are kept after its account is deleted, until someone with the support job deletes them.
 - A new name or certificate sends an open practice back to a person.
 - The profile is public only while the practice is open, and shows the number as stated by the doctor with a link to the register.
+- The doctor ticks the languages they speak from a list and picks when they answer from ready sentences (or writes it in their own words); a patient reads both in the language of their own screens, and a profile written before, or the doctor's own words, as written.
+- On the patients' page and on the sign, "Show the code" puts the code alone on the whole screen, white in both themes with the screen kept on, for a doctor who holds a phone out; the profile's address is copied or, on a phone, shared.
+- A conversation between a patient and a doctor is drawn from the same parts as the one with support (the other side's card, the bubble, the field), and the panel names the open page ("Looking at") only where the assistant is, never under a doctor's name.
 
-Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer).
+Status: auto (`server/src/__tests__/practices.test.ts` on SQLite, Postgres, the accounts-only store and the browser's SQLite; `core/src/__tests__/practice-store.test.ts`; `server/src/__tests__/practice-register.test.ts` reads the register's answer). Screens: `web/src/practice-words.test.ts` (languages and answering in the reader's language), `components/practice/CodeScreen.test.tsx` (the code on the whole screen), `components/chat-frame.test.tsx` (the conversations' shared parts), `components/ChatPanel.test.ts` (where the open page is named), `pages/public-pages.test.tsx` (the pages for doctors and for developers show the sign, the choices, a conversation and what a patient ticks).
 
 ### 20.2 Connecting with a doctor
 A patient scans the code on the doctor's sign, checks the profile and chooses what the doctor may see: nothing, today's visit, or documents they choose.

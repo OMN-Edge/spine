@@ -1,8 +1,9 @@
 import { useI18n } from '../i18n';
 import { Link } from 'react-router-dom';
-import { BUTTON, ExternalLink, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { BUTTON, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
 import VertebraMark from '../components/VertebraMark';
 import { SharedPage } from '../components/PublicDrawings';
+import { ConnectChoice, DeskSign, DrawnConversation } from '../components/PracticeDrawings';
 
 /**
  * For the doctor a share link was sent to, and for the person about to send one: what arrives, and what can be relied on. The page a shared
@@ -39,8 +40,17 @@ export default function ForDoctors() {
           ))}
         </dl>
       </div>
-      <Section title={t('A practice on Spine')} lead={t('With a practice, the patients who choose you can connect with you, write to you and share what you need to see. It sits beside your own records in one account, and it is free for doctors.')}>
-        <p className="mt-2"><Link to="/practice" className={`inline-block ${BUTTON}`}>{t('Open a practice')}</Link></p>
+      <Section title={t('A practice on Spine')}>
+        <div className="grid items-start gap-10 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div>
+            <p className="text-lg leading-relaxed text-ink/70">{t('With a practice, the patients who choose you can connect with you, write to you and share what you need to see. It sits beside your own records in one account, and it is free for doctors.')}</p>
+            <p className="mt-6"><Link to="/practice" className={`inline-block ${BUTTON}`}>{t('Open a practice')}</Link></p>
+          </div>
+          <figure>
+            <DeskSign />
+            <figcaption className="mt-4 text-center text-sm text-ink/60">{t('Your sign for the desk.')}</figcaption>
+          </figure>
+        </div>
       </Section>
       <Section title={t('A patient always makes the first move')}>
         <ol className="grid gap-8 sm:grid-cols-3">
@@ -56,27 +66,43 @@ export default function ForDoctors() {
             </li>
           ))}
         </ol>
+        <figure className="mt-10">
+          <ConnectChoice />
+          <figcaption className="mt-4 text-sm text-ink/60">{t('What your patient chooses, on their phone.')}</figcaption>
+        </figure>
       </Section>
-      <section data-rail={t('Who can read what')} className="bg-band text-band-fg">
+      <section data-rail={t('Write to each other')} className="bg-band text-band-fg">
         <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:grid lg:grid-cols-12 lg:gap-x-10">
-          <h2 className="font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-[1.14] lg:col-span-4 lg:text-[1.9rem]">{t('Who can read what')}</h2>
-          <div className="mt-4 max-w-2xl space-y-4 text-lg leading-relaxed lg:col-span-8 lg:mt-1">
-            <p>{t('You read what a patient shares with you, for as long as they share it. Spine sees that a connection exists and when it was used, and nothing in it: what they share and what you write to each other is sealed on one device and opened on the other.')}</p>
-            <p>{t('Ending access stops what comes next. What you read while you had it may already be in your notes.')}</p>
+          <h2 className="font-display text-[clamp(1.7rem,3.2vw,2.4rem)] font-normal leading-[1.14] lg:col-span-4 lg:text-[1.9rem]">{t('Write to each other')}</h2>
+          <div className="mt-6 grid items-start gap-10 lg:col-span-8 lg:mt-1 md:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+            <ul className="space-y-4 text-lg leading-relaxed">
+              <li>{t('Only the two of you read it: sealed on one device, opened on the other. Spine sees that you are connected and when, and nothing in it.')}</li>
+              <li>{t('You can ask to see something; your patient chooses what to share, and until when.')}</li>
+              <li>{t('It is not for emergencies, and Spine’s assistant is not in it.')}</li>
+              <li className="text-base opacity-80">{t('Ending access stops what comes next. What you read while you had it may already be in your notes.')}</li>
+            </ul>
+            <DrawnConversation />
           </div>
         </div>
       </section>
-      <Section title={t('Conversations')}>
-        <P>{t('A patient you are connected with can write to you, and you to them. You can ask to see something; they choose what to share. You answer when you choose, and your profile says when that usually is.')}</P>
-        <P>{t('A conversation is between the two of you. Spine’s assistant is not in it, and both of you see before the first message that it is not for emergencies.')}</P>
-      </Section>
       <Section title={t('Opening a practice')}>
-        <P>{t('You give your college membership certificate and your number in your college’s register. A person at Spine looks at both before the practice opens. Your profile links to your entry in the register, so a patient can look for themselves; the certificate is never shown to patients. Spine does not vouch for anyone.')}</P>
-        <P>{t('Then a profile: your name and photo, what you practise, the languages you speak, when you answer, and the places you see patients, if you want to list them.')}</P>
+        <ol className="grid gap-8 sm:grid-cols-3">
+          {[
+            [t('Your certificate and number'), t('Your college membership certificate and your number in its register. The certificate is never shown to patients.')],
+            [t('A person at Spine checks'), t('Both are looked at before the practice opens. Your profile links to your entry in the register, so a patient can look for themselves. Spine does not vouch for anyone.')],
+            [t('Your profile and your sign'), t('Your name and photo, what you practise, the languages you speak, when you answer, and where you see patients if you want to list them.')],
+          ].map(([title, text], i) => (
+            <li key={title}>
+              <p className="font-mono text-sm text-ink/50">{i + 1}</p>
+              <h3 className="mt-2 font-display text-xl">{title}</h3>
+              <p className="mt-1 leading-relaxed text-ink/80">{text}</p>
+            </li>
+          ))}
+        </ol>
       </Section>
       <Section title={t('Clinic apps that work with Spine')}>
-        <P>{t('A clinic’s own app can let patients and doctors sign in with Spine. A patient ticks what it may have: their name, their allergies and medicines, the documents of each visit sent to their Spine, and a link to their records when they book an appointment, which opens two hours before it and ends two hours after. The app can also offer a patient a tick to connect with you on Spine.')}</P>
-        <p className="mt-4"><ExternalLink href="/integrations">{t('The guide for clinic apps')}</ExternalLink></p>
+        <P>{t('A clinic’s own app can let patients and doctors sign in with Spine, send each visit’s documents to the patient’s Spine, and offer a patient a tick to connect with you.')}</P>
+        <p className="mt-4"><TextLink to="/developers">{t('For clinic app developers')}</TextLink></p>
       </Section>
       <Section title={t('What Spine is')}>
         <P>{t('Spine keeps a person’s medical records in one place that only they can open, shows a report in the reader’s language, and lets them share exactly what a doctor needs.')}</P>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { useI18n } from '../i18n';
 import { lockPage } from '../page-lock';
+import VertebraMark from './VertebraMark';
 import { STEPPED_ASIDE, useBubble, useTuckedWhileReading } from './chat-bubble';
 
 /**
@@ -150,6 +151,12 @@ export function ChatFrame({ frame, top = 'sm:top-3', children, ...rest }: { fram
   );
 }
 
+/**
+ * Whether the panel's head says which page is open ("Looking at: Timeline"): only where the assistant is, since it is the assistant that reads the page. Under a doctor's
+ * name or "Support" the same line read as that person looking at the owner's records (the review of 2026-12-11).
+ */
+export const saysThePage = (view: string): boolean => view === 'chat';
+
 export const iconButton = 'rounded-lg p-1.5 text-gray-500 transition hover:bg-gray-100 hover:text-gray-700';
 export const Icon = ({ d }: { d: string }) => (
   <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
@@ -172,6 +179,9 @@ export function useGrowingBox(input: RefObject<HTMLTextAreaElement | null>, ...w
   }, when); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+const sendArrow = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-500';
+const SEND_ICON = <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>;
+
 /** The arrow that sends, or the square that stops an answer on its way. */
 export function SendButton({ busy, disabled, onStop }: { busy: boolean; disabled: boolean; onStop: () => void }) {
   const { t } = useI18n();
@@ -180,8 +190,8 @@ export function SendButton({ busy, disabled, onStop }: { busy: boolean; disabled
       <span className="h-2.5 w-2.5 rounded-sm bg-white" aria-hidden="true" />
     </button>
   ) : (
-    <button type="submit" disabled={disabled} title={t('Ask')} aria-label={t('Ask')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white transition hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-500">
-      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+    <button type="submit" disabled={disabled} title={t('Ask')} aria-label={t('Ask')} className={sendArrow}>
+      {SEND_ICON}
     </button>
   );
 }
@@ -189,6 +199,39 @@ export function SendButton({ busy, disabled, onStop }: { busy: boolean; disabled
 /** What the person asked, at the right in the brand's tint, its corner towards them: the owner's chat, a link's, the support conversation and the desk's assistant alike. */
 export function UserBubble({ children }: { children: ReactNode }) {
   return <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-xl rounded-br-md bg-brand-50 px-3.5 py-2 text-sm text-gray-900">{children}</p>;
+}
+
+/**
+ * What the other person wrote, in a conversation between people (a doctor and a patient, a person and support): a card with the vertebra and their name, the
+ * same wherever people write to each other. `dashed` marks one that asks for something.
+ */
+export function OtherMessage({ name, dashed = false, children }: { name: string; dashed?: boolean; children: ReactNode }) {
+  return (
+    <div className={`rounded-lg border bg-white px-3.5 py-3 text-sm ${dashed ? 'border-dashed border-brand-200' : 'border-gray-200'}`}>
+      <p className="mb-1.5 flex items-center gap-2 font-medium text-gray-900"><VertebraMark />{name}</p>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The field a person writes to another person in: the chats' box and arrow, growing with what is typed, sent with Enter where there is a keyboard and with
+ * the arrow on a touch screen. It is inside the conversation's own `<form>`, whose submit sends. `before` is a button at its start (attach, share).
+ */
+export function WriteBox({ value, onChange, onSend, disabled, label, placeholder, id, before }: {
+  value: string; onChange: (value: string) => void; onSend: () => void; disabled: boolean; label: string; placeholder: string; id?: string; before?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const input = useRef<HTMLTextAreaElement>(null);
+  useGrowingBox(input, value);
+  return (
+    <div className={`${askBox} ${before ? '!pl-1.5' : ''}`}>
+      {before}
+      <textarea ref={input} id={id} rows={1} value={value} maxLength={4000} aria-label={label} placeholder={placeholder} onChange={e => onChange(e.target.value)}
+        onKeyDown={e => { if (sendsOn(e)) { e.preventDefault(); if (!disabled) onSend(); } }} className={askText} />
+      <button type="submit" disabled={disabled} title={t('Send')} aria-label={t('Send')} className={sendArrow}>{SEND_ICON}</button>
+    </div>
+  );
 }
 
 export const Thinking = () => (

@@ -11,6 +11,7 @@ import PeopleCard from '../components/PeopleCard';
 import InviteCard from '../components/InviteCard';
 import PlanCard from '../components/PlanCard';
 import AdministrationCard from '../components/AdministrationCard';
+import ClinicAppsCard from '../components/ClinicAppsCard';
 import SeatsCard from '../components/SeatsCard';
 import Passkeys from '../components/Passkeys';
 import AddDevice from '../components/AddDevice';
@@ -103,6 +104,7 @@ export default function Account() {
 
         <h2 id="data" className={heading}>{t('Data and privacy')}</h2>
         <YourData />
+        <ClinicAppsCard />
         <AdministrationCard />
         {/* Who operates this Spine: on the public pages, the legal pages and the sign-in, and here, rather than under every screen of the app. */}
         <CompanyLine className="mt-10 text-gray-500" />

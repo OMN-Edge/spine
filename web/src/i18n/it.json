@@ -390,5 +390,6 @@
  "The request was not sent. Check your connection and try again.": "La richiesta non è stata inviata. Controlli la connessione e riprovi.",
  "Send the request": "Invia la richiesta",
  "Cancel": "Annulla",
- "This link opens on {when}. Open it again from then.": "Questo link si apre il {when}. Lo apra di nuovo da quel momento."
+ "This link opens on {when}. Open it again from then.": "Questo link si apre il {when}. Lo apra di nuovo da quel momento.",
+ "Send": "Invia"
 }
