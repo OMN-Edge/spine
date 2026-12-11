@@ -228,6 +228,8 @@ export class VaultSession {
    * full listing the caller already holds, which says what the vault has, so what it no longer has is dropped from the copy.
    */
   useCache(cache: SealedCache | null, listed?: ObjectList): void {
+    // The one it replaces (another person opened) lets go of the storage: an open one left behind keeps a sign-out waiting in Safari.
+    if (this.cache && this.cache !== cache) this.cache.close();
     this.cache = cache;
     if (listed) this.dropUnlisted(listed);
   }
@@ -480,6 +482,8 @@ export class VaultSession {
 
   /** Signing out: the keys are wiped from memory. */
   async close(): Promise<void> {
+    this.cache?.close();
+    this.cache = null;
     if (this.owns) await lock(this.unlocked);
     for (const k of this.profileKeys.values()) (await sodium()).memzero(k);
     this.profileKeys.clear();

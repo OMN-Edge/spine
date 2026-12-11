@@ -179,7 +179,9 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
       async put(id, object) { kept.set(id, object); },
       async forget(id) { kept.delete(id); },
       async keepOnly(ids) { for (const id of [...kept.keys()]) if (!ids.has(id)) kept.delete(id); },
+      close() { closed.push('first'); },
     };
+    const closed: string[] = [];
     session.useCache(cache);
     const text = (b: Uint8Array) => new TextDecoder().decode(b);
     const asked = (id: string) => requests.filter(u => u.startsWith(`GET /api/vault/objects/${id}`)).length;
@@ -214,7 +216,13 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     const { seq } = await session.get('log-00000001', 'log');
     await session.remove('log-00000001', seq);
     expect(kept.has('log-00000001')).toBe(false);
+
+    // Another person opened: the copy replaced lets go of the browser's storage; signing out lets go of the one in use. Safari will not
+    // remove the storage at sign-out while either is still open, and the sign-out waited for it.
+    session.useCache({ ...cache, close() { closed.push('second'); } });
+    expect(closed).toEqual(['first']);
     await session.close();
+    expect(closed).toEqual(['first', 'second']);
   });
 
   it('opens with keys fetched ahead, asks for the listing once, and fetches what will be read as soon as it is named', async () => {
