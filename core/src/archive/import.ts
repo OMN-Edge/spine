@@ -148,6 +148,7 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     lastStamp = Math.max(Date.now(), lastStamp + 1);
     await store.sourceFiles.create(userId, {
       id: fileId, uploadedAt: new Date(lastStamp).toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
+      sentBy: file.sent_by, clinicRecord: file.clinic_record ? JSON.stringify(file.clinic_record) : null,
     });
     links.expect();
     startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => links.finished(fileIndex, ids));

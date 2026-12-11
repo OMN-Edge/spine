@@ -82,6 +82,15 @@ describe('the head of a document', () => {
     expect(head).toContain('Original text De întrebat de fier.');
   });
 
+  it('says who sent it, and carries no AI label on a summary the clinic wrote, though its translation does', () => {
+    const own = html(<DocumentHead heading="h1" title="Control" byline="20 Nov 2026" sentBy="Exemplu Dent" tags={[]} summary="Carie simplă pe 36." summaryBy="clinic" notes={null} />);
+    expect(text(own)).toContain('Sent by Exemplu Dent');
+    expect(own).not.toContain('Written by an AI model');
+    const translated = html(<DocumentHead heading="h2" title="Control" byline="" tags={[]} summary="Simple caries on 36." summaryBy="clinic" notes={null} original={{ summary: 'Carie simplă pe 36.', notes: null }} />);
+    expect(translated).toContain('Written by an AI model');
+    expect(html(<DocumentHead heading="h1" title="Blood count" byline="" tags={[]} summary="Normal values." notes={null} />)).toContain('Written by an AI model');
+  });
+
   it('is a first heading on the owner’s page and a second on a link’s, whose page has its own first', () => {
     expect(html(<DocumentHead heading="h1" title="Blood count" byline="" tags={[]} summary={null} notes={null} />)).toContain('<h1');
     expect(html(<DocumentHead heading="h2" title="Blood count" byline="" tags={[]} summary={null} notes={null} />)).toContain('<h2');

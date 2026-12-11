@@ -63,6 +63,10 @@ export interface NewSourceFile {
   sample?: boolean;
   /** Made by restoring an export. */
   fromExport?: boolean;
+  /** What a clinic sent with the file, as `clinic-record.ts` parsed it (JSON): read in place of the file (docs/integrations.md, step 4). */
+  clinicRecord?: string | null;
+  /** Who sent it: the name of the clinic's inbox it came to. */
+  sentBy?: string | null;
 }
 
 export interface PageRepository {
@@ -242,6 +246,7 @@ export interface DocumentPatch {
   provider?: string | null;
   doc_type?: string;
   ai_summary?: string | null;
+  summary_by?: 'clinic' | null;
   user_notes?: string | null;
   reviewed?: boolean;
   language?: string | null;

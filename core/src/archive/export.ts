@@ -1,3 +1,4 @@
+import { storedClinicRecord } from '../clinic-record.js';
 import { fileSystem } from '../files.js';
 import { newZip } from './zip-write.js';
 import { sha256, sha256Hex } from '../digest.js';
@@ -79,6 +80,7 @@ async function documentEntry(
     provider: doc.provider,
     doc_type: doc.doc_type,
     ai_summary: doc.ai_summary,
+    summary_by: doc.summary_by ?? null,
     user_notes: doc.user_notes,
     language: doc.language,
     reviewed: !!doc.reviewed,
@@ -177,6 +179,8 @@ export async function exportDocument(userId: string, documentId: string): Promis
     path: entryName,
     original_filename: upload.original_filename,
     photo_set: upload.photo_set,
+    sent_by: upload.sent_by ?? null,
+    clinic_record: storedClinicRecord(upload.clinic_record),
     sha256: sha256Hex(content),
     page_count: pages.length,
     pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1))),
@@ -231,6 +235,8 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
       path: entryName,
       original_filename: upload.original_filename,
       photo_set: upload.photo_set,
+      sent_by: upload.sent_by ?? null,
+      clinic_record: storedClinicRecord(upload.clinic_record),
       sha256: /^[0-9a-f]{64}$/.test(upload.checksum ?? '') ? upload.checksum! : await sha256OfFile(upload.file_path),
       page_count: pages.length,
       pages: await Promise.all(pages.map(p => pageEntry(store, userId, p, p.page_number, p.source_page))),

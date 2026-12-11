@@ -80,13 +80,15 @@ export type UploadOutcome =
   | { skipped: true; reason: 'not_pdf' | 'photo_needs_ai' | 'too_large' | 'too_many'; filename: string | null }
   /** The demo's uploads are used up (`demo/limits.ts`). */
   | { skipped: true; reason: 'demo_limit'; filename: string | null }
+  /** A visit's record that does not check (`clinic-record.ts`), with the first thing wrong. */
+  | { skipped: true; reason: 'bad_record'; why: string; filename: string | null }
   | { skipped: true; reason: 'duplicate'; existing_id: string };
 
 /**
  * A file that has just been written to `filePath` becomes an upload, or is refused and removed: only what can be
  * read is kept, and a copy of one already held is not. Shared by a file sent on its own and one found in a zip.
  */
-export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null }, options: { /** Kept but not read yet: the caller starts it (a zip's files, once all are saved). */ hold?: boolean } = {}): Promise<UploadOutcome> {
+export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null; /** A visit's record a clinic sent with it, checked (`clinic-record.ts`), as JSON. */ clinicRecord?: string | null; /** Who sent it: the clinic's inbox's name. */ sentBy?: string | null }, options: { /** Kept but not read yet: the caller starts it (a zip's files, once all are saved). */ hold?: boolean } = {}): Promise<UploadOutcome> {
   const store = getStore();
   // A file named as a PDF that is not one (cut short, damaged, or something else renamed) is refused, not read as text: the person meant a PDF.
   if (/\.pdf$/i.test(file.filename ?? '') && detectFileKind(file.path) === null) {
@@ -111,7 +113,7 @@ export async function acceptFile(userId: string, file: { id: string; path: strin
   }
   // A photo has no text for anything local to read, so the model reads it, and that sends the
   // image off this host: refused, with the reason, unless the operator has allowed it.
-  if (isImage(kind) && !aiReadingAllowed()) {
+  if (isImage(kind) && !aiReadingAllowed() && !file.clinicRecord) {
     fileSystem().rmSync(file.path);
     return { skipped: true, reason: 'photo_needs_ai', filename: file.filename };
   }
@@ -139,6 +141,8 @@ export async function acceptFile(userId: string, file: { id: string; path: strin
     mimeType: MIME_OF[kind], // what it is, not what the browser called it
     checksum: file.checksum,
     chatConversationId: file.chatConversationId ?? null,
+    clinicRecord: file.clinicRecord ?? null,
+    sentBy: file.sentBy ?? null,
   });
   if (!options.hold) startIngestionJob(file.id, userId);
   return { id: file.id, status: 'processing', filename: file.filename };

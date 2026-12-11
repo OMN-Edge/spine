@@ -27,9 +27,10 @@ export interface SliceTable {
 export const SLICE = {
   source_files: {
     // No file name, no path, no checksum: the recipient is shown a document, not an upload.
-    copy: ['id', 'user_id', 'uploaded_at', 'mime_type', 'page_count'],
+    // Who sent it, where a clinic's app did: a reader is shown who the record is from.
+    copy: ['id', 'user_id', 'uploaded_at', 'mime_type', 'page_count', 'sent_by'],
     set: { original_filename: 'shared', file_path: '', status: 'done', grouping_confirmed: 1 },
-    left: ['checksum', 'error_message', 'chat_conversation_id', 'photo_set', 'sample', 'raw_count', 'from_export'],
+    left: ['checksum', 'error_message', 'chat_conversation_id', 'photo_set', 'sample', 'raw_count', 'from_export', 'clinic_record'],
   },
   pages: {
     // `image_path` is set by the caller: the file in the share's own file system, only when scans are included.
@@ -39,7 +40,7 @@ export const SLICE = {
     left: ['image_path', 'is_continuation', 'continuation_confidence', 'continuation_reasoning', 'reviewed'],
   },
   documents: {
-    copy: ['id', 'user_id', 'source_file_id', 'page_start', 'page_end', 'title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'reviewed', 'language', 'owner_edited'],
+    copy: ['id', 'user_id', 'source_file_id', 'page_start', 'page_end', 'title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'summary_by', 'user_notes', 'reviewed', 'language', 'owner_edited'],
     set: { needs_reading: 0 },
     left: ['read_failure'], // a document in a copy has been read
   },

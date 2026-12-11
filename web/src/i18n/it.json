@@ -391,5 +391,6 @@
  "Send the request": "Invia la richiesta",
  "Cancel": "Annulla",
  "This link opens on {when}. Open it again from then.": "Questo link si apre il {when}. Lo apra di nuovo da quel momento.",
- "Send": "Invia"
+ "Send": "Invia",
+ "Sent by {name}": "Inviato da {name}"
 }

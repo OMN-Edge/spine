@@ -148,8 +148,11 @@ try {
   // A visit, signed and sealed as the guide's step 4 says.
   const pdf = await PDFDocument.create();
   pdf.addPage([595.28, 841.89]).drawText('Clinica Exemplu - control, tooth 36 (invented)', { x: 60, y: 760, size: 14, font: await pdf.embedFont(StandardFonts.Helvetica) });
-  const envelope = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date().toISOString(), kind: 'visit',
-    visit: { date: '2026-12-09', title: 'Control, tooth 36', files: [{ name: 'plan.pdf', type: 'application/pdf', data: to64(await pdf.save()) }] } });
+  const envelope = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu (as its envelope says)', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date().toISOString(), kind: 'visit',
+    visit: { date: '2026-12-09', title: 'Control, tooth 36',
+      // The file with the visit's record, read from the record; and a record alone, which the device writes out as pages (docs/integrations.md, step 4).
+      files: [{ name: 'plan.pdf', type: 'application/pdf', data: to64(await pdf.save()), record: { language: 'en', fields: [{ label: 'Diagnosis', value: 'Simple caries 36' }], tags: ['dentist'] } }],
+      records: [{ title: 'Periapical X-ray 36', doc_type: 'imaging', language: 'en', fields: [{ label: 'Finding', value: 'No periapical lesions' }] }] } });
   const signed = JSON.stringify({ envelope, sig: to64(s.crypto_sign_detached(s.from_string(envelope), b64(keyFile.sign.private))) });
   const body = to64(s.crypto_box_seal(s.from_string(signed), b64(sealed?.inbox?.key ?? '')));
   const open = await fetch(`${base}/api/inbox/${sealed?.inbox?.inbox}`, { headers: { authorization: `Bearer ${sealed?.inbox?.token}` } });
@@ -166,6 +169,16 @@ try {
     if (!taken) { await wait(1000); if (t % 10000 === 0) await pat.go(t % 20000 === 0 ? '/upload' : '/'); }
   }
   check(taken, 'the patient’s device takes the visit in');
+  // Each is one document on the timeline, read from what the clinic sent (no model asked: this copy has no relay), its values as sent.
+  const seen = [];
+  for (const [title, value] of [['Periapical X-ray 36', 'No periapical lesions'], ['Control, tooth 36', 'Simple caries 36']]) {
+    let listed = false;
+    for (let t = 0; t < 60000 && !listed; t += 5000) { await pat.go('/upload'); await pat.go('/'); listed = await pat.waitFor(title, 5000); }
+    const opened = listed && await pat.p.evaluate(l => { const e = [...document.querySelectorAll('a')].find(x => x.offsetParent && x.innerText.includes(l)); e?.click(); return !!e; }, title);
+    // Who sent it is the app's reviewed name, not what the envelope calls itself, as the sender and as the visit's clinic.
+    if (opened && await pat.waitFor(value, 15000) && (await pat.text()).includes('Sent by Clinica Exemplu') && !(await pat.text()).includes('as its envelope says')) seen.push(title);
+  }
+  check(seen.length === 2, `the file with its record and the record alone are each a document with the clinic's values, sent by the app's reviewed name (${seen.join(', ') || 'none'})`);
 
   // The app's feed (the guide's step 8): it proves itself with an assertion signed by its own key, and reads that the visit was taken in.
   await wait(2500);

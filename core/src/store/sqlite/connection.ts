@@ -143,6 +143,11 @@ const IN_PLACE: InPlace[] = [
   // Told apart from an upload read by the pipeline, so one interrupted by a reload is read again and a restore is not. Every earlier upload was read.
   ['source_files', 'from_export', 'INTEGER NOT NULL DEFAULT 0'],
   ['source_files', 'grouping_confirmed', 'INTEGER NOT NULL DEFAULT 1'],
+  // A visit's record a clinic sent with the file. Every earlier upload has none.
+  ['source_files', 'clinic_record', 'TEXT'],
+  // Who sent a clinic's file, and whose words a summary is. Every earlier upload is the owner's, every earlier summary a model's.
+  ['source_files', 'sent_by', 'TEXT'],
+  ['documents', 'summary_by', 'TEXT'],
 ];
 
 function addColumnsInPlace(db: Database): void {

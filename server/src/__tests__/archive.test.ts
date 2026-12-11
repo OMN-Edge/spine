@@ -81,12 +81,12 @@ const upload = (who: string, filename: string, content: Buffer) => {
 };
 
 /** An upload of three pages, read as two documents: pages 1-2, then page 3. The first has everything a document can hold. */
-async function archive(userId = OWNER_ID, tag = '') {
+async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord: string; sentBy: string }) {
   const store = getStore();
   const file = path.join(dir, `${uuidv4()}.pdf`);
   const pdf = makePdf(['First page of the lab report from the clinic', 'Second page continues the lab report results', 'Third page is a different prescription document'].map(t => `${t}${tag}`));
   writeFileSync(file, pdf);
-  const sf = await seedSourceFile({ userId, status: 'done', filePath: file });
+  const sf = await seedSourceFile({ userId, status: 'done', filePath: file, ...visit });
   await store.sourceFiles.setPageCount(userId, sf, 3);
 
   const ids: string[] = [];
@@ -230,6 +230,21 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     const again = (await upload(otherCookie, 'spine-lab-report.zip', exported)).json() as Array<Record<string, any>>;
     expect(again[0].zip).toMatchObject({ documents: 1, restored: 0, duplicates: 1 });
     expect(again[1]).toMatchObject({ skipped: true, reason: 'duplicate', existing_id: restored.id });
+  });
+
+  it('carries a clinic\'s visit through: its record, who sent it, and that its summary is the clinic\'s', async () => {
+    const record = { title: 'Control, dinte 36', date: '2026-11-20', summary: 'Carie simplă pe 36.', fields: [{ label: 'Diagnostic', value: 'Carie simplă 36' }] };
+    const d = await archive(OWNER_ID, ' visit', { clinicRecord: JSON.stringify(record), sentBy: 'Exemplu Dent' });
+    await getStore().documents.update(OWNER_ID, d.a, { summary_by: 'clinic' });
+    const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;
+    const results = (await upload(otherCookie, 'visit.zip', exported)).json() as Array<Record<string, any>>;
+    const restored = results.find(r => r.restored)!;
+    await untilDone(otherId, restored.id);
+    const row = await getStore().sourceFiles.findFor(otherId, restored.id);
+    expect(row).toMatchObject({ sent_by: 'Exemplu Dent' });
+    expect(JSON.parse(row!.clinic_record!)).toEqual(record);
+    const [doc] = await getStore().documents.listFor(otherId, { sourceFileId: restored.id, limit: 10, offset: 0 });
+    expect(doc).toMatchObject({ summary_by: 'clinic' });
   });
 
   it('puts a page that was turned back as it was turned, so its highlights are where its text is', async () => {

@@ -16,6 +16,8 @@ export type TranslationStop = 'plan' | 'allowance' | 'fair_use' | 'service';
 export interface Document extends Omit<CoreDocument, 'to_check' | 'needs_reading' | 'read_failure'> {
   /** Values read with low confidence and not yet confirmed or edited; 0 once the document is reviewed. */
   to_check?: number;
+  /** Who sent it, where a clinic's app did (GET /api/documents/:id). */
+  sent_by?: string | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];
@@ -504,6 +506,10 @@ export interface SharedDocument {
   document: {
     id: string; title: string | null; doc_date: string | null; provider: string | null; doc_type: string | null;
     ai_summary: string | null; user_notes: string | null; language: string | null; page_start: number; page_end: number;
+    /** `clinic`: the summary is a clinic's record's own words. */
+    summary_by?: 'clinic' | null;
+    /** Who sent it, where a clinic's app did. */
+    sent_by?: string | null;
   };
   fields: Array<{ id: string; label: string; value: string; group_no: number | null } & SharedPlace>;
   measurements: Array<{

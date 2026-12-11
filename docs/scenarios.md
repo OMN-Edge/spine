@@ -1415,6 +1415,21 @@ Someone registers a clinic's app at `/clinic-apps`; a person with the support jo
 
 Status: auto for the server's part, played from docs/integrations.md (`server/src/__tests__/apps.test.ts`, `inboxes.test.ts`; the store on SQLite and Postgres in `core/src/__tests__/practice-store.test.ts`), for both sides of the sealing (`web/src/crypto/inbox.test.ts`) and for reading the app's request (`web/src/app-requests.test.ts`).
 
+### 20.5b A clinic's app sends a visit's record with its files, or alone
+The app knows what the visit was (the diagnosis, the treatment, the doctor, a result) and sends it as a `record` beside a file, or a record with no file (docs/integrations.md, step 4).
+
+- A file with a record is one document, read from the record: its title, date, clinic, doctors, fields, results, follow-ups and tags are the ones sent; the file is kept as the original and its text layer for search, and no model reads its pages or looks for where a document ends, even where the operator has not allowed pictures to be read.
+- The record's free text (`text`) is the one part a model reads; what it finds is added where the record said nothing, and never over a value the record gave. A model that cannot use it leaves the record as it is, which is a reading already; a record with no text costs no model call.
+- A record alone is written out as text pages on the patient's device, so the visit has an original to look at, share and print, and is then read the same way. "Read again" reads such a document from its record again.
+- A record with a key not in the guide, or a value not in its form (a date that is not a day, a type Spine does not know, a list too long), keeps the whole visit out, and the patient is told it was not taken in. Every value is kept and shown as text.
+- A file sent with no record is read as any upload is (20.5). The guide asks an app to attach a record only to a file its own software made from the same data, and to send anything else (a report from elsewhere, a referral) without one.
+- The document says "Sent by" with the app's reviewed name, on the owner's page and in a share's copy, and a summary the clinic wrote carries no AI label. The visit's clinic, where a record names none, is that name, never what the envelope calls itself.
+- A file already in the records is left as it was, and the notice says so; a file the device's core refused is counted in the notice; a visit of more than twenty files and records takes the first twenty and says how many more were not taken in. A refusal of the whole request (no room on the plan) leaves the delivery for the next round.
+- The owner splitting such a document: the part holding the file's first page keeps the record; a part split off is read from its pages. No stamp of such a file is sent to a model.
+- An export and a restore keep the record, who sent it and whose summary it is.
+
+Status: auto (`core/src/__tests__/clinic-record.test.ts`: the record checked, its strings made safe, written out as text, the clinic's values standing over the model's; `server/src/__tests__/visit-record.test.ts`: a record read with no model call, its text alone read and added, the record kept when the model fails, a record alone made into pages, a record that does not check refused, a picture with a record taken where pictures are not read, the ordinary upload keeping no record; `web/src/crypto/inbox.test.ts`: a visit with records opened, the visit's title, date and clinic filling what a record leaves out, a record not in the guide's form keeping the visit out).
+
 ### 20.6 A link for an appointment, made when it is booked
 The patient books in the clinic's app; the app sends them to Spine with the appointment's time; they give the link and go back.
 

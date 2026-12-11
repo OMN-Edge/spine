@@ -110,6 +110,7 @@ export async function publicShareRoutes(app: HttpApp) {
       if (!shared) return reply.status(404).send({ error: 'not found' });
 
       const owner = link.userId;
+      const upload = await store.sourceFiles.findFor(owner, shared.source_file_id);
       const [fields, measurements, doctors, tags, pages, episodes] = await Promise.all([
         store.fields.listForDocument(owner, shared.id),
         store.measurements.listForDocument(owner, shared.id),
@@ -130,8 +131,10 @@ export async function publicShareRoutes(app: HttpApp) {
         .send({
           document: {
             id: shared.id, title: shared.title, doc_date: shared.doc_date, provider: shared.provider,
-            doc_type: shared.doc_type, ai_summary: shared.ai_summary, user_notes: shared.user_notes, language: shared.language,
+            doc_type: shared.doc_type, ai_summary: shared.ai_summary, summary_by: shared.summary_by ?? null, user_notes: shared.user_notes, language: shared.language,
             page_start: shared.page_start, page_end: shared.page_end,
+            // Who sent it, where a clinic's app did: the copy carries it so the reader sees whose record it is.
+            sent_by: upload?.sent_by ?? null,
           },
           // Ids are only there so a translation, which is keyed by them, can be laid over the details.
           fields: fields.map(f => ({ id: f.id, label: f.label, value: f.value, group_no: f.group_no, ...box(f) })),

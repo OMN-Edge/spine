@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
-import { fileOf, openDelivery, openInboxKey, sealReply, type ClinicSaid } from '../../crypto/inbox';
+import { openDelivery, openInboxKey, sealReply, VISIT_ITEMS, type ClinicSaid } from '../../crypto/inbox';
+import { takeInVisit } from '../../clinic-visit';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
@@ -20,7 +21,7 @@ export function useClinicInboxes(active: boolean) {
   const [requests, setRequests] = useState<LinkRequest[]>([]);
   const [notices, setNotices] = useState<string[]>([]);
   const busy = useRef(false);
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const refresh = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
@@ -48,10 +49,18 @@ export function useClinicInboxes(active: boolean) {
           if (opened.pinNow) { await api.inboxes.pin(inbox.id, opened.pinNow).catch(() => undefined); pin = opened.pinNow; }
           const e = opened.envelope;
           if (e.kind === 'visit') {
-            const files = await Promise.all(e.visit.files.slice(0, 20).map(fileOf));
-            if (files.length > 0) await api.sourceFiles.upload(files);
+            // Each file goes to the device's core with who sent it, the inbox's name (an app's reviewed one), never what the envelope calls itself;
+            // one with its record, or a record alone, is read from the record (`clinic-record.ts`). A refusal of the whole request throws: not taken, tried again.
+            const got = await takeInVisit(e, inbox.label, (file, record, sender) => api.sourceFiles.uploadVisit(file, record, sender));
             await api.inboxes.take(inbox.id, d.id);
-            setNotices(n => [...n, t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic: e.clinic.name, n: files.length, date: e.visit.date })]);
+            const clinic = inbox.label;
+            const said = [
+              got.taken > 0 ? t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, n: got.taken, date: e.visit.date }) : null,
+              got.already > 0 ? tn(got.already, '{n} document {clinic} sent was already in your records, and was left as it was.', '{n} documents {clinic} sent were already in your records, and were left as they were.', { clinic }) : null,
+              got.refused > 0 ? tn(got.refused, '{n} file {clinic} sent could not be taken in.', '{n} files {clinic} sent could not be taken in.', { clinic }) : null,
+              got.dropped > 0 ? tn(got.dropped, '{n} more was not taken in: one visit holds at most {max} documents.', '{n} more were not taken in: one visit holds at most {max} documents.', { max: VISIT_ITEMS }) : null,
+            ].filter(Boolean).join(' ');
+            if (said) setNotices(n => [...n, said]);
           } else {
             waiting.push({ inbox, delivery: d.id, clinic: e.clinic, hours: Math.min(720, Math.max(1, Math.round(e.request.hours || 2))), note: (e.request.note ?? '').slice(0, 300), at: e.at });
           }
@@ -65,7 +74,7 @@ export function useClinicInboxes(active: boolean) {
     } finally {
       busy.current = false;
     }
-  }, [t]);
+  }, [t, tn]);
   useEffect(() => {
     const load = () => { if (document.visibilityState === 'visible') void refresh(); };
     load();

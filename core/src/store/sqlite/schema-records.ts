@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS source_files (
   -- Photos the upload was made from, kept as they came (before straightening and enhancing) beside the PDF: the original stays the original.
   raw_count INTEGER NOT NULL DEFAULT 0,
   -- Made by restoring an export, which calls no model and cannot be started again from the file alone: a reload that interrupts it fails it instead of reading it.
-  from_export INTEGER NOT NULL DEFAULT 0
+  from_export INTEGER NOT NULL DEFAULT 0,
+  -- What a clinic's app sent with the file, its values as sent (JSON, clinic-record.ts): read in place of the file. Null for any other upload.
+  clinic_record TEXT,
+  -- Who sent it, for a file a clinic's app sent: the name of the inbox it came to. Null for the owner's own uploads.
+  sent_by TEXT
 );
 
 -- What the analysis of a mixed upload found: which pages belong together (JSON, see regroup/analyze.ts). One per upload, replaced
@@ -73,6 +77,7 @@ CREATE TABLE IF NOT EXISTS documents (
   provider TEXT,
   doc_type TEXT,
   ai_summary TEXT,
+  summary_by TEXT, -- 'clinic' where the summary is a clinic's record's, not a model's
   user_notes TEXT,
   reviewed INTEGER DEFAULT 0,
   language TEXT, -- what the document is written in (a two-letter code), as extraction found it; null if unknown
