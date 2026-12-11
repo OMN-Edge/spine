@@ -236,8 +236,17 @@ function Patients({ practice }: { practice: OwnPractice }) {
       <div>
         <h1 className="font-display text-3xl text-gray-900">{t('Patients')}</h1>
         <p className="mt-1 text-gray-600">{t('The people who connected with you, and what each lets you see now.')}</p>
-        {/* On a phone the sign is under the list: the code is one press away from the top. */}
-        {print && <button type="button" onClick={() => setShowing(true)} className={`mt-4 lg:hidden ${action()}`}>{t('Show the code')}</button>}
+        {/* On a phone the column beside the list would fall under it, below every patient: what it offers is a row above the list instead. */}
+        <div className="mt-4 space-y-3 lg:hidden">
+          <div className="flex flex-wrap gap-2">
+            {print && <button type="button" onClick={() => setShowing(true)} className={action()}>{t('Show the code')}</button>}
+            <Link to="/practice/sign" className={action({ kind: 'outlined' })}>{t('Print the sign')}</Link>
+          </div>
+          <div>
+            <p className="mb-2 text-sm text-gray-700">{t('Or send patients your profile’s address.')}</p>
+            <InviteLink url={practiceAddress(practice.slug)} />
+          </div>
+        </div>
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
         {list === null ? <Loading className="mt-6 text-sm text-gray-500" /> : list.patients.length === 0 ? (
           <p className="mt-6 rounded-lg border border-gray-200 bg-white p-5 text-gray-700">{t('Nobody has connected yet. Put your sign on the desk, or give patients your profile’s address.')}</p>
@@ -278,7 +287,7 @@ function Patients({ practice }: { practice: OwnPractice }) {
         )}
         <p className="mt-4 max-w-xl text-sm text-gray-500">{t('You cannot look a patient up. Someone appears here when they scan your sign, connect from your profile, or say yes after you ask.')}</p>
       </div>
-      <aside className="space-y-4">
+      <aside className="hidden space-y-4 lg:sticky lg:top-6 lg:block lg:self-start">
         <div className="leaf rotate-1 p-5">
           <p className="font-display text-lg">{doctorName(practice)}</p>
           <p className="font-mono text-xs opacity-70">{practice.practises}</p>
