@@ -7,7 +7,7 @@ import { action } from './buttons';
  * The link a person sends to invite someone: a Copy button and, on a phone, Share, and the address itself only on request. A long address printed as small wrapped text is
  * something to select by hand; the buttons do the work.
  */
-export default function InviteLink({ url }: { url: string }) {
+export default function InviteLink({ url, size = 'md' }: { url: string; /** Smaller where it sits under something that leads, as under a practice's sign on a phone. */ size?: 'md' | 'sm' }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState(false);
@@ -19,7 +19,7 @@ export default function InviteLink({ url }: { url: string }) {
   const copy = async () => {
     if (await copyLink(url)) setCopied(true); else setShown(true);
   };
-  const button = action({ kind: 'outlined' });
+  const button = action({ kind: 'outlined', size });
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">

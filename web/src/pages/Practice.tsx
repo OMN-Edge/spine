@@ -236,16 +236,29 @@ function Patients({ practice }: { practice: OwnPractice }) {
       <div>
         <h1 className="font-display text-3xl text-gray-900">{t('Patients')}</h1>
         <p className="mt-1 text-gray-600">{t('The people who connected with you, and what each lets you see now.')}</p>
-        {/* On a phone the column beside the list would fall under it, below every patient: what it offers is a row above the list instead. */}
-        <div className="mt-4 space-y-3 lg:hidden">
-          <div className="flex flex-wrap gap-2">
-            {print && <button type="button" onClick={() => setShowing(true)} className={action()}>{t('Show the code')}</button>}
-            <Link to="/practice/sign" className={action({ kind: 'outlined' })}>{t('Print the sign')}</Link>
+        {/* On a phone the column beside the list would fall under it, below every patient: the sign is a ticket above the list instead, the
+            code on it large enough to know and one press from the whole screen. Its buttons are in the sheet's own ink, the same in both themes. */}
+        <div className="mt-5 lg:hidden">
+          <div className="leaf -rotate-[0.6deg] p-4">
+            <div className="flex items-center gap-4">
+              {print && (
+                <button type="button" onClick={() => setShowing(true)} aria-label={t('Show the code')} className="shrink-0 rounded-sm">
+                  <CardQr text={address} label={t('Your practice’s code')} className="h-24 w-24" />
+                </button>
+              )}
+              <div className="min-w-0">
+                <p className="font-display text-xl leading-tight">{doctorName(practice)}</p>
+                <p className="mt-1 font-mono text-xs opacity-70">{practice.practises}</p>
+                <p className="mt-2 font-mono text-xs">{code}</p>
+              </div>
+            </div>
+            <div className="mt-4 flex gap-2 border-t border-sheet-ink/15 pt-3">
+              {print && <button type="button" onClick={() => setShowing(true)} className="flex-1 rounded bg-sheet-ink px-3 py-2 text-sm font-medium text-sheet">{t('Show the code')}</button>}
+              <Link to="/practice/sign" className="flex-1 rounded border border-sheet-ink/30 px-3 py-2 text-center text-sm font-medium">{t('Print the sign')}</Link>
+            </div>
           </div>
-          <div>
-            <p className="mb-2 text-sm text-gray-700">{t('Or send patients your profile’s address.')}</p>
-            <InviteLink url={practiceAddress(practice.slug)} />
-          </div>
+          <p className="mb-2 mt-5 text-sm text-gray-700">{t('Or send patients your profile’s address.')}</p>
+          <InviteLink url={practiceAddress(practice.slug)} size="sm" />
         </div>
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
         {list === null ? <Loading className="mt-6 text-sm text-gray-500" /> : list.patients.length === 0 ? (
@@ -262,8 +275,8 @@ function Patients({ practice }: { practice: OwnPractice }) {
                     <VertebraMark state={sharing ? 'done' : p.state === 'open' ? 'ahead' : 'ahead'} className="h-[14px] w-[24px]" />
                     <div className={`w-px flex-1 border-l-2 border-dotted border-brand-300 ${i === list.patients.length - 1 ? 'opacity-0' : ''}`} />
                   </div>
-                  <div className={`mb-3 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-center ${p.state === 'ended' ? 'opacity-70' : ''}`}>
-                    <div>
+                  <div className={`mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] ${p.state === 'ended' ? 'opacity-70' : ''}`}>
+                    <div className="w-full sm:w-auto">
                       <p className="font-medium text-gray-900">{p.name || t('A patient')}</p>
                       <p className="text-sm text-gray-500">{p.via === 'code' ? t('Connected at the desk, {date}', { date: format.date(p.created_at) }) : p.via === 'profile' ? t('Connected from your profile, {date}', { date: format.date(p.created_at) }) : t('Said yes to your ask, {date}', { date: format.date(p.created_at) })}</p>
                     </div>
