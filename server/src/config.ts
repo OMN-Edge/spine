@@ -6,11 +6,14 @@ import {
   readLlmConfig,
   readParserConfig,
   readStoreConfig,
+  resolveDataDir,
   type EmbeddingEnvConfig,
   type LlmEnvConfig,
   type ParserEnvConfig,
   type StoreEnvConfig,
 } from 'spine-core/config.js';
+import path from 'node:path';
+import { isLocalInstance } from './sandbox-host.js';
 
 /**
  * The settings only the server has: its port and secret, who may register, the mailer, how long a sign-in lasts, and what an account may
@@ -33,6 +36,8 @@ export interface MailEnvConfig {
   adapter: string;
   apiKey?: string;
   sender?: string;
+  /** `outbox` only: the file each message is written to. */
+  outbox?: string;
 }
 
 export interface Config {
@@ -90,6 +95,11 @@ function readMailConfig(
     if (!mail.apiKey) problems.push('SPINE_MAILER=brevo needs BREVO_API_KEY');
     if (!mail.sender) problems.push('SPINE_MAILER=brevo needs SPINE_MAIL_SENDER (pick a neutral name: it is visible in the recipient\'s inbox)');
     if (!env.SPINE_DOMAIN) problems.push('SPINE_MAILER=brevo needs SPINE_DOMAIN, which the links in mail point at');
+  }
+  // Mail written to a file is for a test copy on one's own machine: on a real address it would leave codes and links in a file nobody reads.
+  if (adapter === 'outbox') {
+    if (!isLocalInstance(env)) problems.push(`SPINE_MAILER=outbox writes mail to a file and is for a test copy only: SPINE_DOMAIN must be localhost or a name under .localhost or .test, not "${env.SPINE_DOMAIN}"`);
+    try { mail.outbox = env.SPINE_MAIL_OUTBOX || path.join(resolveDataDir(env), 'outbox.jsonl'); } catch { problems.push('SPINE_MAILER=outbox needs SPINE_MAIL_OUTBOX or DATA_DIR, where the file goes'); }
   }
   // A second step by mail needs mail: refuse to start rather than lock everyone out at the sign-in.
   const rawEmail2fa = (env.SPINE_EMAIL_2FA ?? 'off').trim().toLowerCase();

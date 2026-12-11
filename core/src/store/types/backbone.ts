@@ -3,7 +3,16 @@
  * with the clinic's key, which Spine never holds. The server keeps who is in which clinic, each member's public key, the clinic's key sealed to each
  * of them and to the recovery key's public half, the sealed records (sizes, times, ids) and a log of who did what.
  */
-export type BackboneRole = 'owner' | 'admin' | 'member';
+/**
+ * Who someone is in the clinic: the owner and admins run it (people, keys, the log); a doctor (or anyone who treats: a nurse, an assistant) can be on
+ * a patient's care team; the front desk works in the shared files and asks to open a patient's care file.
+ */
+export type BackboneRole = 'owner' | 'admin' | 'doctor' | 'desk';
+/**
+ * Who opens a patient's care file, chosen by the owner: `everyone` (no care files: every member opens every file, under the clinic's key),
+ * `care_team_and_admins` (its care team, the owner and admins), or `care_team` (its care team alone). Whoever else needs one asks, for some hours.
+ */
+export type BackboneAccess = 'everyone' | 'care_team_and_admins' | 'care_team';
 
 export interface BackboneClinic {
   id: string;
@@ -14,6 +23,7 @@ export interface BackboneClinic {
   key_version: number;
   /** The public half of the key pair the printed recovery key makes: each version of the clinic's key is sealed to it, once. */
   recovery_key: string;
+  access: BackboneAccess;
   bytes: number;
   created_at: string;
   updated_at: string;
@@ -30,6 +40,15 @@ export interface BackboneMember {
   removed_at: string | null;
 }
 
+/**
+ * A file of the clinic. A `shared` file is sealed with the clinic's key, which every member holds (the front desk's file of a patient, or every file
+ * when the clinic chose `everyone`). A `care` file has a key of its own, in versions, sealed to each person who opens it and to the recovery key; it is
+ * `stale` when someone who held its key left it, until a new version is made.
+ */
+export interface BackboneFile { clinic_id: string; file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; created_by: string; created_at: string }
+/** A member's ask to open a care file they are not on, and its answer: given for some hours, or declined. */
+export interface BackboneAsk { id: string; clinic_id: string; file_id: string; member_id: string; state: 'waiting' | 'given' | 'declined' | 'lapsed'; decided_by: string | null; until: string | null; created_at: string; decided_at: string | null }
+
 export interface BackboneRecord { id: string; clinic_id: string; file_id: string; key_version: number; size: number; created_by: string; created_at: string }
 export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string }
 
@@ -42,7 +61,7 @@ export interface BackboneRepository {
   endSessions(userId: string, grantId: string): Promise<void>;
 
   // Clinics and members.
-  createClinic(userId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key'> & { recovery_wrapped: string; member: { id: string; public_key: string; wrapped: string } }, now: string): Promise<void>;
+  createClinic(userId: string, c: Pick<BackboneClinic, 'id' | 'app_id' | 'name' | 'recovery_key' | 'access'> & { recovery_wrapped: string; member: { id: string; public_key: string; wrapped: string } }, now: string): Promise<void>;
   /** The clinics this account is an active member of, with its membership. */
   clinicsOf(userId: string): Promise<Array<{ clinic: BackboneClinic; member: BackboneMember }>>;
   /** This account's membership of a clinic, and the clinic, if it is an active member. */
@@ -72,14 +91,55 @@ export interface BackboneRepository {
    */
   rotate(clinicId: string, version: number, wrapped: Array<{ member_id: string; wrapped: string }>, recoveryWrapped: string, now: string): Promise<'ok' | 'stale' | 'members'>;
 
+  /** The owner's choice of who opens care files. Refused (`care_files`) towards `everyone` while the clinic has a care file; towards `care_team`, the
+   * keys of care files sealed to the owner and admins who are not on their care teams go, and those files are marked stale. */
+  setAccess(clinicId: string, access: BackboneAccess, now: string): Promise<'ok' | 'care_files'>;
+
+  // Files: shared ones are made by their first record (`putRecord`); a care file is made with its care team and its first key.
+  file(clinicId: string, fileId: string): Promise<BackboneFile | null>;
+  /** A new care file, with its care team and version 1 of its key sealed to each who opens it and to the recovery key; false when the id is taken. */
+  createCareFile(clinicId: string, f: { file_id: string; created_by: string; care_team: string[]; keys: Array<{ member_id: string; wrapped: string }>; recovery_wrapped: string; stale?: boolean }, now: string): Promise<boolean>;
+  careTeam(clinicId: string, fileId: string): Promise<string[]>;
+  /** The care file's key of each version, as sealed to one member (or to `recovery`). */
+  fileKeysOf(clinicId: string, fileId: string, holder: string): Promise<Array<{ version: number; wrapped: string }>>;
+  /** Who holds the care file's key of a version. */
+  holders(clinicId: string, fileId: string, version: number): Promise<string[]>;
+  /** Puts a member on the care team (a no-op when they are on it). */
+  addToCare(clinicId: string, fileId: string, memberId: string, addedBy: string, now: string): Promise<void>;
+  /** Keeps the care file's key of each version sealed to a member, never replacing one sealed already; how many were new. */
+  giveFileKeys(clinicId: string, fileId: string, memberId: string, keys: Array<{ version: number; wrapped: string }>): Promise<number>;
+  /** Takes a member off the care team, with the keys sealed to them, and marks the file stale. */
+  removeFromCare(clinicId: string, fileId: string, memberId: string): Promise<void>;
+  /** A new version of the care file's key, sealed to `keys` (the route checks they are everyone who opens it) and to the recovery key. */
+  rotateFile(clinicId: string, fileId: string, version: number, keys: Array<{ member_id: string; wrapped: string }>, recoveryWrapped: string): Promise<'ok' | 'stale'>;
+
+  // Asks to open a care file for some hours.
+  ask(a: Pick<BackboneAsk, 'id' | 'clinic_id' | 'file_id' | 'member_id' | 'created_at'>): Promise<BackboneAsk>;
+  askById(clinicId: string, askId: string): Promise<BackboneAsk | null>;
+  /** The asks waiting on files whose key this member holds, and the member's own asks of the last day. */
+  asksFor(clinicId: string, memberId: string, now: string): Promise<{ waiting: BackboneAsk[]; mine: BackboneAsk[] }>;
+  /** Answers a waiting ask once: given (with the file's keys sealed to the member, any left from an earlier one replaced) or declined. */
+  decide(clinicId: string, askId: string, d: { state: 'given' | 'declined'; by: string; until: string | null; keys: Array<{ version: number; wrapped: string }> }, now: string): Promise<boolean>;
+  /** Until when a member may read a care file they asked for, if that is still ahead. */
+  grantUntil(clinicId: string, fileId: string, memberId: string, now: string): Promise<string | null>;
+
   // Records.
   /** Whether the clinic can take `size` more bytes within `maxBytes` (checked before the bytes are stored; `putRecord` counts them for good). */
   hasRoom(clinicId: string, size: number, maxBytes: number): Promise<boolean>;
-  /** Keeps a record's row and counts its bytes, unless the clinic would pass `maxBytes`. */
-  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number): Promise<'ok' | 'full'>;
-  files(clinicId: string, limit: number, after: string | null): Promise<Array<{ file_id: string; records: number; updated_at: string }>>;
-  /** A file's records, newest first, 500 at a time before a time. */
+  /**
+   * Keeps a record's row and counts its bytes, unless the clinic would pass `maxBytes`; a file the clinic has not got yet is made shared. `kind` is
+   * what the caller checked the file was: `kind` comes back when it is not (a care file made at the same moment), and nothing is kept. With `state`,
+   * the record becomes the file's current state only if `replaces` is the current one's id (null: it has none); `changed` otherwise, and nothing is kept.
+   */
+  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }): Promise<'ok' | 'full' | 'kind' | 'changed'>;
+  /** The files this member may open (shared ones, care files they are on or were given for now, and every care file when `allCare`), in order. */
+  files(clinicId: string, who: { memberId: string; allCare: boolean; now: string }, limit: number, after: string | null): Promise<Array<{ file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; records: number; state_id: string | null; updated_at: string }>>;
+  /** A file's records (its states apart), newest first, 500 at a time before a time. */
   records(clinicId: string, fileId: string, before: string | null): Promise<BackboneRecord[]>;
+  /** The file's current state, if it has one. */
+  stateOf(clinicId: string, fileId: string): Promise<BackboneRecord | null>;
+  /** Every state the file has had, the current one first, 500 at a time before a time. */
+  states(clinicId: string, fileId: string, before: string | null): Promise<BackboneRecord[]>;
   record(clinicId: string, recordId: string): Promise<BackboneRecord | null>;
 
   // The log.

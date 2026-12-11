@@ -1,7 +1,8 @@
 import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
-import type { AppGrantRecord, AppRepository, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
+import { APP_METRICS } from './types.js';
+import type { AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
 
 /**
  * Doctors on Spine (SECURITY.md **M-60**), written once for both engines: every statement is one statement, atomic on its own in SQLite and
@@ -307,10 +308,10 @@ export function inboxRepository(q: Query): InboxRepository {
   };
 }
 
-const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
+const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
 const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at';
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
-const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris) });
+const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
 const asCode = (r: Record<string, unknown>): OAuthCodeRecord => ({ ...(r as unknown as OAuthCodeRecord), scopes: list(r.scopes) });
 
@@ -319,6 +320,15 @@ export function appRepository(q: Query): AppRepository {
   const grantOf = async (userId: string, appId: string) => {
     const r = await one(q, `SELECT ${GRANT_ROW_COLUMNS} FROM app_grants WHERE user_id = $1 AND app_id = $2`, [owner(userId), appId]);
     return r ? asGrant(r) : null;
+  };
+  const count = async (appId: string, month: string, amounts: Partial<Record<AppMetric, number>>) => {
+    for (const metric of APP_METRICS) {
+      const n = amounts[metric];
+      if (!n || !Number.isFinite(n) || n <= 0) continue;
+      // One statement for each: two counts at once add up, neither is lost.
+      await q(`INSERT INTO app_usage (app_id, month, metric, amount) VALUES ($1, $2, $3, $4)
+        ON CONFLICT (app_id, month, metric) DO UPDATE SET amount = app_usage.amount + excluded.amount`, [appId, month, metric, Math.round(n)]);
+    }
   };
   return {
     async register(userId, a, now) {
@@ -329,8 +339,19 @@ export function appRepository(q: Query): AppRepository {
       return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE user_id = $1 ORDER BY created_at`, [owner(userId)])).map(asApp);
     },
     async change(userId, appId, a, now) {
-      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, sign_key = $6, box_key = $7, state = 'review', updated_at = $8
-        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), a.sign_key, a.box_key, now])) === 1;
+      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, state = 'review', updated_at = $6
+        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), now])) === 1;
+    },
+    async replaceKeys(userId, appId, k, now) {
+      return (await changed(q, `UPDATE clinic_apps SET sign_key = $3, box_key = $4, keys_changed_at = $5, sealed_keys = NULL, state = 'review', updated_at = $5
+        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), k.sign_key, k.box_key, now])) === 1;
+    },
+    async keepSealedKeys(userId, appId, sealed, now) {
+      return (await changed(q, 'UPDATE clinic_apps SET sealed_keys = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), sealed, now])) === 1;
+    },
+    async sealedKeys(userId, appId) {
+      const r = await one(q, 'SELECT sealed_keys FROM clinic_apps WHERE id = $1 AND user_id = $2', [appId, owner(userId)]);
+      return typeof r?.sealed_keys === 'string' ? r.sealed_keys : null;
     },
     async setSecret(userId, appId, secretHash, now) {
       return (await changed(q, 'UPDATE clinic_apps SET secret_hash = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), secretHash, now])) === 1;
@@ -394,6 +415,29 @@ export function appRepository(q: Query): AppRepository {
       // Codes past their time go whenever one is taken.
       await q('DELETE FROM oauth_codes WHERE expires_at <= $1', [now]);
       return r && String(r.expires_at) > now ? asCode(r) : null;
+    },
+    count,
+    async countPerson(appId, month, grantId) {
+      // Every app's earlier months go, not only this one's: who counted is kept for the month at most, whichever app is signed in to next.
+      await q('DELETE FROM app_usage_people WHERE month < $1', [month]);
+      const first = (await changed(q, 'INSERT INTO app_usage_people (app_id, month, grant_id) VALUES ($1, $2, $3) ON CONFLICT (app_id, month, grant_id) DO NOTHING', [appId, month, grantId])) === 1;
+      if (first) await count(appId, month, { people: 1 });
+      return first;
+    },
+    async usage(appId, since) {
+      const rows = await many(q, 'SELECT month, metric, amount FROM app_usage WHERE app_id = $1 AND month >= $2 ORDER BY month DESC', [appId, since]);
+      const months = new Map<string, AppUsageMonth>();
+      for (const r of rows) {
+        const month = String(r.month);
+        if (!months.has(month)) months.set(month, { month, amounts: {} });
+        if ((APP_METRICS as readonly string[]).includes(String(r.metric))) months.get(month)!.amounts[r.metric as AppMetric] = Number(r.amount);
+      }
+      return [...months.values()];
+    },
+    async standing(appId) {
+      const connected = await countOf(q, "SELECT COUNT(*) AS n FROM app_grants WHERE app_id = $1 AND state = 'open'", [appId]);
+      const clinics = await one(q, 'SELECT COUNT(*) AS n, COALESCE(SUM(bytes), 0) AS bytes FROM backbone_clinics WHERE app_id = $1', [appId]);
+      return { connected, clinics: Number(clinics?.n ?? 0), stored_bytes: Number(clinics?.bytes ?? 0) };
     },
   };
 }

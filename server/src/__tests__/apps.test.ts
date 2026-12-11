@@ -127,6 +127,70 @@ describe('Sign in with Spine', () => {
     expect((await exchange(code)).json().error).toBe('invalid_grant');
   });
 
+  it('keeps the keys out of a change: they are replaced on their own, which sends the app back and tells the support job', async () => {
+    const before = (await call('GET', '/api/clinic-apps', dev)).json().apps[0];
+    const changed = (await call('PUT', `/api/clinic-apps/${appId}`, dev, { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32) })).json().app;
+    expect(changed).toMatchObject({ sign_key: before.sign_key, box_key: before.box_key, state: 'review', keys_changed_at: null });
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
+    expect((await call('PUT', `/api/clinic-apps/${appId}/keys`, sofia, { sign_key: b64(32), box_key: b64(32) })).statusCode).toBe(404);
+    const same = b64(32);
+    expect((await call('PUT', `/api/clinic-apps/${appId}/keys`, dev, { sign_key: same, box_key: same })).statusCode).toBe(400);
+    const replaced = (await call('PUT', `/api/clinic-apps/${appId}/keys`, dev, { sign_key: b64(32), box_key: b64(32) })).json().app;
+    expect(replaced.sign_key).not.toBe(before.sign_key);
+    expect(replaced).toMatchObject({ state: 'review', keys_changed_at: expect.any(String) });
+    expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps.find((a: { id: string }) => a.id === appId)).toMatchObject({ keys_changed_at: replaced.keys_changed_at });
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
+  });
+
+  it('keeps a sealed copy of the key file only for its owner, and only with a second step at sign-in', async () => {
+    const sealed = b64(400);
+    expect((await call('PUT', `/api/clinic-apps/${appId}/sealed-keys`, dev, { sealed })).json().code).toBe('second_step');
+    const devId = (await getAccountsStore().users.findByEmail('dev-ap@example.com'))!.id;
+    await getAccountsStore().users.setEmailSecondFactor(devId, true);
+    expect((await call('PUT', `/api/clinic-apps/${appId}/sealed-keys`, dev, { sealed: 'not sealed!' })).statusCode).toBe(400);
+    expect((await call('PUT', `/api/clinic-apps/${appId}/sealed-keys`, dev, { sealed })).statusCode).toBe(200);
+    expect((await call('GET', '/api/clinic-apps', dev)).json().apps[0].has_sealed_keys).toBe(true);
+    expect((await call('GET', `/api/clinic-apps/${appId}/sealed-keys`, dev)).json().sealed).toBe(sealed);
+    // Another account gets nothing of it (refused before the app is looked up: it has no second step).
+    const theirs = await call('GET', `/api/clinic-apps/${appId}/sealed-keys`, sofia);
+    expect(theirs.statusCode).not.toBe(200);
+    expect(theirs.body).not.toContain(sealed);
+    // The list the support job reads never carries the copy.
+    expect(JSON.stringify((await call('GET', '/api/admin/clinic-apps', desk)).json())).not.toContain(sealed);
+    // The second step turned off: the copy is kept but not handed out, until it is on again.
+    await getAccountsStore().users.setEmailSecondFactor(devId, false);
+    expect((await call('GET', `/api/clinic-apps/${appId}/sealed-keys`, dev)).json().code).toBe('second_step');
+    await getAccountsStore().users.setEmailSecondFactor(devId, true);
+    expect((await call('GET', `/api/clinic-apps/${appId}/sealed-keys`, dev)).json().sealed).toBe(sealed);
+    expect((await call('PUT', `/api/clinic-apps/${appId}/sealed-keys`, dev, { sealed: null })).statusCode).toBe(200);
+    expect((await call('GET', `/api/clinic-apps/${appId}/sealed-keys`, dev)).statusCode).toBe(404);
+    await getAccountsStore().users.setEmailSecondFactor(devId, false);
+  });
+
+  it('counts what the app used, month by month, for its builder and the support job, and never names a person', async () => {
+    // Signed in twice this month by the same person: two sign-ins, one person. And a visit sent to the inbox made for it.
+    const token = b64(32);
+    const box = { ...inbox(950), token_hash: createHash('sha256').update(token).digest('hex') };
+    for (const over of [{}, { inbox: box }]) {
+      const res = await consent(over);
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await exchange(new URL(res.json().redirect).searchParams.get('code')!)).statusCode).toBe(200);
+    }
+    const body = b64(300);
+    expect((await call('POST', `/api/inbox/${box.id}/deliveries`, null, { body }, { authorization: `Bearer ${token}` })).statusCode).toBe(200);
+    const used = (await call('GET', `/api/clinic-apps/${appId}/usage`, dev)).json();
+    const month = new Date().toISOString().slice(0, 7);
+    expect(used.months[0].month).toBe(month);
+    // Three sign-ins in all this month (one in the test before), by one person.
+    expect(used.months[0].amounts).toMatchObject({ sign_ins: 3, people: 1, deliveries: 1, delivery_bytes: body.length });
+    expect(used.now).toEqual({ connected: 1, clinics: 0, stored_bytes: 0 });
+    expect(JSON.stringify(used)).not.toContain('sofia');
+    // Another account's app is not theirs to see; the support job sees it, marketing does not.
+    expect((await call('GET', `/api/clinic-apps/${appId}/usage`, sofia)).statusCode).toBe(404);
+    expect((await call('GET', `/api/admin/clinic-apps/${appId}/usage`, desk)).json().months[0].amounts.sign_ins).toBe(3);
+    expect((await call('GET', `/api/admin/clinic-apps/${appId}/usage`, mkt)).statusCode).toBe(403);
+  });
+
   it('lets the support job close an open app: what people allowed it ends, its inboxes take nothing, and its tokens stop working', async () => {
     const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
     const code = new URL((await consent({ inbox: inbox(900) })).json().redirect).searchParams.get('code')!;

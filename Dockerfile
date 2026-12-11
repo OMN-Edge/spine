@@ -56,6 +56,8 @@ COPY --from=build /app/server/dist server/dist
 COPY --from=build /app/web/dist web/dist
 # The privacy notice, terms and intended purpose the app serves; mount your own over this or set SPINE_LEGAL_DIR
 COPY docs/legal docs/legal
+# The guides for whoever builds a clinic's app: the developer page and the documentation's MCP server read them (server/src/apps/guides.ts).
+COPY docs/integrations.md docs/clinic-backbone.md docs/
 USER node
 ENV NODE_ENV=production DATA_DIR=/data
 WORKDIR /app/server

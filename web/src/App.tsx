@@ -41,6 +41,7 @@ import { pendingSeatInvite } from './seat';
 import { personLabel, readingOnly, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
 import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
+import Developers, { DeveloperGuide } from './pages/Developers';
 import Practice from './pages/Practice';
 import DoctorProfile, { ConnectWithDoctor } from './pages/DoctorProfile';
 import ConnectApp from './pages/ConnectApp';
@@ -480,6 +481,8 @@ export default function App() {
         <Route path="/trust" element={<Trust />} />
         <Route path="/pricing" element={<Pricing />} />
         <Route path="/for-doctors" element={<ForDoctors />} />
+        <Route path="/developers" element={<Developers />} />
+        <Route path="/developers/:guide" element={<DeveloperGuide />} />
         <Route path="/dr/:slug" element={<DoctorProfile />} />
         <Route path="/connect-app" element={<PrivateRoute inDemo={false}><ConnectApp /></PrivateRoute>} />
         <Route path="/app-link" element={<PrivateRoute inDemo={false}><AppLink /></PrivateRoute>} />

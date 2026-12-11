@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import { api, type GuideName } from '../api';
+import LegalText from '../components/LegalText';
+import { P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { Loading } from '../components/ui';
+import { useI18n } from '../i18n';
+import { EnglishOnly } from './LegalPage';
+
+/**
+ * For whoever builds a clinic's app (docs/integrations.md, "For developers"): what an app can do with Spine, the steps to start, the two guides
+ * rendered from the repository's own text, and where the same is for machines (the route description, the documentation's MCP server). Public.
+ */
+export default function Developers() {
+  const { t } = useI18n();
+  const options = usePublicOptions();
+  const server = typeof window === 'undefined' ? 'https://<server>' : window.location.origin;
+  return (
+    <PublicPage options={options}>
+      <PageIntro title={t('Build a clinic app on Spine')}>
+        {t('A clinic’s app can sign its patients and doctors in with Spine, send them each visit’s documents, get a link to their records for an appointment, and keep the clinic’s own records on Spine, sealed with a key Spine never holds.')}
+      </PageIntro>
+      <Section title={t('How to start')}>
+        <ol className="list-decimal space-y-3 pl-5 leading-relaxed text-ink/80">
+          <li>{t('Sign in to Spine and register the app: its name and the addresses it sends people back to. The page makes the app’s keys and gives them to you as a file to keep.')} <TextLink to="/clinic-apps">{t('Register an app')}</TextLink></li>
+          <li>{t('A person at Spine checks it and opens it. You get the app’s id, and a secret for an app that runs on a server.')}</li>
+          <li>{t('Sign people in with Spine, then call the routes the guides describe. Each person decides what the app may have, and can end it.')}</li>
+        </ol>
+      </Section>
+      <Section title={t('Try it on your own machine')}>
+        <P>{t('Run a test copy of Spine with Docker: invented patients and a doctor in one command, your app opened with another, and mail written to a file instead of sent. It needs no AI service, and nothing on it is real.')} <TextLink to="/developers/integrations#testing-an-app">{t('How to set it up')}</TextLink></P>
+      </Section>
+      <Section title={t('The guides')}>
+        <ul className="space-y-4">
+          <li><TextLink to="/developers/integrations">{t('Apps that work with Spine')}</TextLink><span className="mt-1 block text-ink/70">{t('Sign in with Spine, what the person allows, visits, and links for appointments.')}</span></li>
+          <li><TextLink to="/developers/clinic-backbone">{t('The clinic backbone')}</TextLink><span className="mt-1 block text-ink/70">{t('The clinic’s own records, sealed on its staff’s devices: keys, members, the log, and recovery.')}</span></li>
+        </ul>
+      </Section>
+      <Section title={t('For your tools')}>
+        <P>{t('Every route an app calls, described for machines (OpenAPI 3.1):')} <a href="/api/openapi.json" className="font-mono text-sm text-accent underline">{`${server}/api/openapi.json`}</a></P>
+        <P>{t('The same documentation as an MCP server, for a coding assistant: it lists the routes, explains one, and reads or searches the guides. It only reads documentation and needs no key.')}</P>
+        <pre className="mt-3 overflow-x-auto rounded-md bg-ink/5 p-3 font-mono text-xs text-ink">{`claude mcp add --transport http spine-docs ${server}/api/mcp`}</pre>
+      </Section>
+    </PublicPage>
+  );
+}
+
+/** One guide, from the server's copy of the repository's text, at the section its address names. */
+export function DeveloperGuide() {
+  const { t } = useI18n();
+  const options = usePublicOptions();
+  const { guide } = useParams();
+  const { hash } = useLocation();
+  const name: GuideName | null = guide === 'integrations' || guide === 'clinic-backbone' ? guide : null;
+  const [text, setText] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setText(null); setFailed(false);
+    if (!name) { setFailed(true); return; }
+    api.apps.guide(name).then(g => setText(g.markdown)).catch(() => setFailed(true));
+  }, [name]);
+  // The section the address names, once the text is there.
+  useEffect(() => {
+    if (text === null || !hash) return;
+    let id = hash.slice(1);
+    // An address with a broken escape after the # names no section: the page stays at its top.
+    try { id = decodeURIComponent(id); } catch { /* as written */ }
+    document.getElementById(id)?.scrollIntoView();
+  }, [text, hash]);
+  return (
+    <PublicPage options={options} rail={false}>
+      <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+        <div className="max-w-3xl">
+          <p className="mb-6 text-sm"><Link to="/developers" className="text-brand-600 hover:underline">{t('Build a clinic app on Spine')}</Link></p>
+          {text === null && !failed && <Loading className="text-sm text-ink/60" />}
+          {failed && <p className="text-sm text-red-600">{t('This text could not be loaded.')}</p>}
+          {text !== null && <EnglishOnly />}
+          {text !== null && <LegalText markdown={text} />}
+        </div>
+      </div>
+    </PublicPage>
+  );
+}

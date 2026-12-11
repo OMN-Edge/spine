@@ -24,6 +24,8 @@ import {
   normaliseEmail,
 } from './identity/index.js';
 import { reasonOf } from './failure.js';
+import { isLocalInstance, onlyTestPeople } from './sandbox-host.js';
+import { makeSandboxPeople, openApp } from './sandbox.js';
 
 /**
  * Operator commands. Accounts are created here, not through the web app: there is
@@ -41,6 +43,8 @@ import { reasonOf } from './failure.js';
  *   npm run cli -- waitlist-remove <email>
  *   npm run cli -- metrics [--days=N]
  *   npm run cli -- list-users
+ *   npm run cli -- open-app <app-id>   opens a clinic app that waits for review, as the support job would (docs/integrations.md)
+ *   npm run cli -- sandbox-people   on a test copy only: invented people to try a clinic app with, their passwords printed once
  *   npm run cli -- invoices [retry|settle <reference>]   the invoices that stopped for the operator, the EU consumer sales so far, and what to do about one
  *   npm run cli -- usage [--month=YYYY-MM] [--top=N]   what each account really used, and how near the hidden ceilings (estimates, numbers only)
  *   npm run cli -- receipt-key   a new key for the relay's receipts of translations: the line for relay.env and the line for .env (SECURITY.md M-56)
@@ -72,6 +76,8 @@ const USAGE = `usage:
   metrics [--days=N]
   delete-user <email> [--yes]
   list-users
+  open-app <app-id>
+  sandbox-people
   invoices [retry|settle <reference>]
   usage [--month=YYYY-MM] [--top=N]
   receipt-key
@@ -359,6 +365,29 @@ export async function runCli(args: string[], io: CliIo): Promise<number> {
         const status = (user.approved === 0 ? '\tWAITING FOR APPROVAL' : '') + (user.email_verified_at ? '' : '\tUNVERIFIED');
         io.out(`${user.email}\tcreated ${user.created_at}${status}`);
       }
+      return 0;
+    }
+
+    // The support job's "Open the app", for whoever runs the instance: on a test copy that is the developer, who has no one else to ask.
+    case 'open-app': {
+      const id = positional[0] ?? '';
+      if (!/^[A-Za-z0-9_-]{22}$/.test(id)) { io.err('open-app needs the app\'s id (its client_id, on the Clinic apps page)'); return 2; }
+      const done = await openApp(store, id, new Date().toISOString());
+      if (done === 'none') { io.err(`no app ${id}`); return 1; }
+      if (done === 'declined') { io.err(`${id} was declined or closed: its owner changes it and it waits again`); return 1; }
+      io.out(done === 'opened' ? `opened ${id}: people can sign in to it now` : `${id} is open already`);
+      return 0;
+    }
+
+    // Invented people for trying a clinic app on a test copy (docs/integrations.md). Refused on a real address: it opens a practice without review.
+    case 'sandbox-people': {
+      if (!isLocalInstance()) { io.err(`sandbox-people is for a test copy: SPINE_DOMAIN must be localhost or a name under .localhost or .test, not "${process.env.SPINE_DOMAIN}"`); return 1; }
+      // The shell's address says nothing of the database it reaches (an operator's checkout, connected to the live one through a proxy): a database
+      // with any account not under .test or .localhost is not a test copy's.
+      if (!onlyTestPeople((await store.users.list()).map(u => u.email))) { io.err('sandbox-people is for a test copy, and this database has accounts that are not invented (not under .test or .localhost): nothing was made'); return 1; }
+      const people = await makeSandboxPeople(store, new Date().toISOString());
+      io.out('invented people for trying a clinic app; each chooses its own password at its first sign-in, and the vault is made then');
+      for (const p of people) io.out(`${p.role}\t${p.email}\t${p.password ?? '(already here; password not shown again)'}`);
       return 0;
     }
 

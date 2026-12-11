@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   name TEXT NOT NULL,
   key_version INTEGER NOT NULL DEFAULT 1,
   recovery_key TEXT NOT NULL,
+  access TEXT NOT NULL DEFAULT 'care_team_and_admins',
   bytes BIGINT NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -71,14 +72,67 @@ CREATE TABLE IF NOT EXISTS backbone_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_sessions_user ON backbone_sessions(user_id);
 
+-- A file of the clinic: shared (sealed with the clinic's key, which every member holds) or a patient's care file (sealed with a key of its own, in
+-- versions, sealed to whoever opens it). A care file is stale when someone who held its key left it, until a new version is made. state_id is the
+-- record that is the file's current state, if the app keeps one.
+CREATE TABLE IF NOT EXISTS backbone_files (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  key_version INTEGER NOT NULL DEFAULT 0,
+  stale INTEGER NOT NULL DEFAULT 0,
+  state_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, file_id)
+);
+
+-- Who is on a care file's care team: they open and write it.
+CREATE TABLE IF NOT EXISTS backbone_care (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  added_by TEXT NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, file_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_care_member ON backbone_care(member_id);
+
+-- A care file's key of each version, sealed to a member who opens it, or to the recovery key's public half (holder 'recovery'): never replaced.
+CREATE TABLE IF NOT EXISTS backbone_file_keys (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  holder TEXT NOT NULL,
+  wrapped TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, file_id, version, holder)
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_file_keys_holder ON backbone_file_keys(holder);
+
+-- A member's ask to open a care file they are not on, and its answer: given until a time, or declined.
+CREATE TABLE IF NOT EXISTS backbone_asks (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'waiting',
+  decided_by TEXT,
+  until TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_asks_file ON backbone_asks(clinic_id, file_id, member_id);
+
 -- A record of a clinic's file (the clinic's own id for a patient's file, which Spine does not read), sealed by the app; its bytes are in the object
--- store. Records are never changed: a new version is a new record.
+-- store. Records are never changed: a new version is a new record. A state (state 1) is a record the app replaces as a whole: the file's
+-- state_id names the current one, and the ones it replaced stay as its history.
 CREATE TABLE IF NOT EXISTS backbone_records (
   id TEXT PRIMARY KEY,
   clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
   file_id TEXT NOT NULL,
   key_version INTEGER NOT NULL,
   size BIGINT NOT NULL,
+  state INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );

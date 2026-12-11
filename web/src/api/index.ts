@@ -14,7 +14,7 @@ import { appsApi } from './apps';
 export * from './types';
 export type * from './practices';
 export type * from './apps';
-export { APP_SCOPES } from './apps';
+export { APP_SCOPES, APP_METRICS } from './apps';
 export { ApiError, path } from './http';
 export { demoLanguageOf } from './records';
 

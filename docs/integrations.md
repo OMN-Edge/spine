@@ -32,16 +32,18 @@ Everything is JSON over HTTPS to one Spine server, except the token request, whi
 
 The cryptography is libsodium's (any binding: `libsodium-wrappers` in JavaScript, `pynacl` in Python, `sodium-native`, `libsodium` itself). Every byte string on the wire is base64url without padding.
 
-### 1. The app's keys, and registering the app
+### 1. Registering the app, and its keys
 
-Once, when the app is set up, make and keep:
+Register the app in Spine at `/clinic-apps`, signed in to an account of whoever builds it: its name as patients and doctors know it, a contact, and one to five addresses it sends people back to (https; `http://localhost` while it is built). Tick "It runs on a server and can keep a secret" for an app with a server: it gets a client secret, shown once. An app in a page or on a phone proves itself by PKCE alone. The page gives the app its `client_id`.
+
+The page makes the app's two key pairs in the browser, on the developer's own device:
 
 - a signing key pair, Ed25519 (`crypto_sign_keypair`): what every visit the app sends is signed with;
 - a box key pair, X25519 (`crypto_box_keypair`): what a person's device seals to the app.
 
-Register the app in Spine at `/clinic-apps` (signed in to an account of whoever builds it): its name as patients and doctors know it, a contact, one to five addresses it sends people back to (https; `http://localhost` while it is built), and the two public keys. Tick "It runs on a server and can keep a secret" for an app with a server: it gets a client secret, shown once. An app in a page or on a phone proves itself by PKCE alone. The page gives the app its `client_id`. A person at Spine opens the app before anyone can sign in; a change to it waits for them again.
+Spine is sent only the public halves. The private halves are in a key file the page offers, `spine-app-keys-<name>.json` (`sign.private` is libsodium's 64-byte secret key, `box.private` 32 bytes, both base64url); the app cannot be registered until the developer says the file is saved. Put it with the app's other secrets on its server. For an account with a second step at sign-in, the page can also keep a copy of the file sealed under the account's key, which Spine cannot open: "Save the key file again" downloads it from any device signed in to that account.
 
-Keep the private keys as you keep the app's other secrets. A person's device pins the app's signing key when they allow it, and opens nothing signed with another; an app that must change its keys registers the change and asks each person to sign in again.
+A person at Spine opens the app before anyone can sign in; a change to its name, contact or addresses waits for them again. The keys are not edited with the rest: "Replace the keys" makes new ones the same way, for a file that was lost or may be in someone else's hands. The account's address is sent a mail saying so, and the app waits for a person at Spine, who is told its keys changed, and everyone who allowed it signs in to it again: a person's device pins the app's signing key when they allow it, and opens nothing signed with another. Losing the keys loses no records, only that: what people's devices sealed to the old box key and the app had not opened yet.
 
 ### 2. Signing a person in
 
@@ -136,10 +138,31 @@ An app can also ask through the inbox, for a person who is at the desk with Spin
 
 The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. Spine's support job can also close an app that misbehaves, which does the same for everyone who allowed it. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. There is nothing for the app to call to end it itself: it forgets the inbox.
 
+## For developers
+
+Everything an app calls is described for machines at `https://<server>/api/openapi.json` (OpenAPI 3.1): each route with its parameters, its body, its answers and errors, and a link to the section of this page or [clinic-backbone.md](clinic-backbone.md) that explains it. The two guides are on Spine's own site at `/developers`, and as Markdown at `/api/developer-guides/integrations` and `/api/developer-guides/clinic-backbone`. Nothing of these needs a key: they describe the routes, and are the same for everyone.
+
+A coding assistant can read the same through Spine's documentation MCP server, at `https://<server>/api/mcp` (Streamable HTTP, answers as JSON). Its tools: `list_routes`, `get_route` (a route in full, with its guide section), `read_guide` and `search_docs`; the guides and the description are also its resources. It calls no route and reads no account: it is documentation. For Claude Code: `claude mcp add --transport http spine-docs https://<server>/api/mcp`.
+
+## What an app uses
+
+Spine counts what each app does, month by month, for billing apps later: sign-ins (tokens given), the different people who signed in, deliveries to inboxes and their bytes, and records written to and read from the clinic backbone with their bytes; and what the app holds now: the people who allowed it and have not ended it, its clinics, and the bytes they keep. Deliveries count what reached the app's inboxes, and a person connected to the app can send to their own inbox too (the token comes from their device), so a bill should rest on sign-ins, people and the backbone, not on deliveries. Counts never name a person: someone who signed in counts once a month, by the random id of what they allowed the app, kept only for that month. Whoever registered the app sees them at `/clinic-apps`, and Spine's support job beside the app; there is no charge for any of it yet.
+
 ## Testing an app
 
-Run a Spine of your own (`docs/self-host.md`), make an account, register the app at `/clinic-apps`, open it as an administrator (Support, Clinic apps), and sign in to it. `server/src/__tests__/apps.test.ts` plays the app's side of signing in, and `web/src/crypto/inbox.test.ts` of opening what was sealed, sending a visit and opening a reply, in TypeScript, from this page alone: they are the reference when a byte does not match.
+Build against a Spine of your own first, a test copy: nothing on it is real, so a test can be careless, and it needs no AI service, since an app calls none. The copy is a separate Spine: its accounts, apps and keys do not exist on any other, and an app is registered again on the real service when it is ready, where it waits for a person at Spine as every app does.
+
+1. **Start it.** With Docker ([self-host.md](self-host.md)): `SPINE_DOMAIN=localhost ./install.sh -e` (press Enter when it asks for an Anthropic API key: none is needed), add `SPINE_MAILER=outbox` to `.env`, then `docker compose up -d`. Spine is at `https://localhost`, with a certificate the browser warns about once. From a clone instead, [developing.md](developing.md) says how to run it.
+2. **Make the test people.** `docker compose exec web node dist/cli.js sandbox-people` makes five invented accounts and prints each one's password once: `dev@example.test` (whoever builds the app), two patients (`ana@example.test`, `mihai@example.test`), a dentist whose practice is open (`dentist@example.test`, for the `practice` scope and `spine_doctor`), and someone at the clinic's front desk (`desk@example.test`, for the [clinic backbone](clinic-backbone.md)). Each chooses its own password at its first sign-in, and its vault is made then, in the browser. Run again, it leaves the ones already there as they are.
+3. **Register the app** as `dev@example.test` at `/clinic-apps`, with a return address such as `http://localhost:4000/after-spine`, and keep the key file it saves (step 1 of the protocol).
+4. **Open it** with `docker compose exec web node dist/cli.js open-app <client_id>`, which does what a person at Spine does on the real service. A change to the app's name, contact or addresses, or new keys, make it wait again: open it again the same way.
+5. **Sign a patient in** to the app from another browser profile or a private window, then follow steps 2 to 7 of the protocol.
+6. **Read the mail.** With `SPINE_MAILER=outbox` nothing is sent: each message is a line of JSON in `outbox.jsonl` in the data directory (`docker compose exec web tail -f /data/outbox.jsonl`), with its codes and links: a code for the second step at sign-in, a link to reset a password, the message that an app's keys were replaced.
+
+The outbox and `sandbox-people` work only on a test copy: Spine refuses to start with `SPINE_MAILER=outbox`, and the command refuses to run, unless `SPINE_DOMAIN` is unset or is `localhost`, `127.0.0.1`, `[::1]` or a name under `.localhost` or `.test`; the command also refuses a database that holds any account not under `.test` or `.localhost`, so it cannot reach a real one from a test copy's shell. The copy answers on ports 80 and 443 of every network the machine is on: on a shared network, anyone there can reach it, which matters little while everything on it is invented.
+
+`server/src/__tests__/apps.test.ts` plays the app's side of signing in, `web/src/crypto/inbox.test.ts` of opening what was sealed, sending a visit and opening a reply, and `web/browser-check/clinic-app.mjs` runs the steps above in a browser and plays the app's server in JavaScript with libsodium: they are the reference when a byte does not match.
 
 ## What Spine keeps
 
-For the app: its name, contact, return addresses, public keys, the hash of its secret, and the review. For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs; deleting the account that registered the app removes the app and ends every inbox made for it.
+For the app: its name, contact, return addresses, public keys, the hash of its secret, the review, and what it used each month (counts and bytes). For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs; deleting the account that registered the app removes the app and ends every inbox made for it.

@@ -180,6 +180,10 @@ CREATE TABLE IF NOT EXISTS clinic_apps (
   sign_key TEXT NOT NULL,
   box_key TEXT NOT NULL,
   secret_hash TEXT,
+  -- When its keys were last replaced (the support job asks why before opening it again), and the key file sealed under its owner's account key,
+  -- if they chose to keep a copy here: Spine cannot open it.
+  keys_changed_at TEXT,
+  sealed_keys TEXT,
   state TEXT NOT NULL DEFAULT 'review',
   review_note TEXT,
   reviewed_by TEXT,
@@ -221,6 +225,24 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_codes_user ON oauth_codes(user_id);
+
+-- What each app used, month by month (\`YYYY-MM\`), for billing it later (docs/integrations.md, "What an app uses"): counts and bytes, never a person.
+CREATE TABLE IF NOT EXISTS app_usage (
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  month TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  amount BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (app_id, month, metric)
+);
+
+-- The grants (a random id for one person and one app) that signed in to an app this month, only so each person counts once in \`people\`: a past
+-- month's rows go when the next is counted, and a person's go with their account.
+CREATE TABLE IF NOT EXISTS app_usage_people (
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  month TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  PRIMARY KEY (app_id, month, grant_id)
+);
 ${backboneSchema}`;
 
 /**
@@ -233,10 +255,17 @@ export const PRACTICE_ERASE = [
   // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
   'DELETE FROM backbone_sessions WHERE user_id = $1',
   'DELETE FROM backbone_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  // A care file whose key the account held is stale: its next record waits for a new version of the key, without them.
+  'UPDATE backbone_files SET stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = backbone_files.clinic_id AND k.file_id = backbone_files.file_id AND k.holder IN (SELECT id FROM backbone_members WHERE user_id = $1))',
+  'DELETE FROM backbone_file_keys WHERE holder IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  'DELETE FROM backbone_care WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  'DELETE FROM backbone_asks WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_members WHERE user_id = $1',
   // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
   "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",
   'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1) OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  'DELETE FROM app_usage WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM clinic_apps WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',

@@ -7,12 +7,13 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
  * way to use someone's cookie, so it is not asked. The payment provider's notification is its own, checked by its signature.
  */
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
-const NOT_BROWSER_CALLS = new Set(['/api/billing/webhook']);
+const NOT_BROWSER_CALLS = new Set(['/api/billing/webhook', '/api/mcp']);
 /**
  * A mail program's one-click unsubscribe (RFC 8058): it carries its own token, and all it can do is stop two mails. A clinic's software writing to
  * an inbox a patient connected (docs/integrations.md): it carries the inbox's token, sends no cookie, and may run in a page of another origin. A
  * clinic's app exchanging a sign-in code or asking who signed in ("Sign in with Spine", M-61): it carries the code with its PKCE verifier, or a token.
- * A clinic's app on the backbone (M-62): it carries a session token, never a cookie.
+ * A clinic's app on the backbone (M-62): it carries a session token, never a cookie. The documentation's MCP server (`routes/developers.ts`): it reads
+ * no cookie, changes nothing and answers the same to everyone.
  */
 const NOT_BROWSER_PREFIXES = ['/api/mail/unsubscribe/', '/api/inbox/', '/api/oauth/token', '/api/oauth/userinfo', '/api/backbone/'];
 

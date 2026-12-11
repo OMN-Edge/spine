@@ -1431,6 +1431,38 @@ The owner of a clinic signs in to its app with Spine (with the clinic scope), se
 
 Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys from the guide in `web/src/crypto/backbone.test.ts`).
 
+### 20.8 Whoever builds a clinic's app reads the documentation, and sees what the app used
+A developer opens `/developers`, reads the guides there, points their coding assistant at Spine's documentation MCP server, and later sees what their app used each month on `/clinic-apps`; Spine's support job sees the same beside the app.
+
+- Registering the app makes its keys in the browser, offers the key file and waits until it is saved; a sealed copy is kept only for an account with a second step, and opens only for it. A change never touches the keys; replacing them sends the app back and tells the support job.
+- Every route an app calls is in the description (`/api/openapi.json`), and none it does not serve; each names a section of a guide that exists.
+- The MCP server lists the routes, gives one with its guide section, reads and searches the guides, from any origin and with no key; it calls no route.
+- Sign-ins, people (once a month each), deliveries and backbone records with their bytes are counted for the app, and its clinics and stored bytes shown; nobody is named, and only the app's owner and the support job read them.
+
+Status: auto (`server/src/__tests__/developers.test.ts`, the keys in `apps.test.ts` and `web/src/crypto/app-keys.test.ts`, the counts in `server/src/__tests__/apps.test.ts` and `backbone.test.ts`, `core/src/__tests__/practice-store.test.ts` on SQLite and Postgres, the page in `web/src/pages/public-pages.test.tsx`, the guides' Markdown in `web/src/components/LegalText.test.tsx`).
+
+### 20.9 Whoever builds a clinic's app tries it on a test copy of Spine
+A developer runs Spine on their own machine with no AI service, makes invented people with one command, registers their app there, opens it with another, signs a patient in to it and sends a visit, and reads the mail the copy would have sent in a file.
+
+- `sandbox-people` makes a developer, two patients, a dentist with an open practice and a front-desk account, each password printed once; run again, it changes nothing; on a real address it refuses.
+- `open-app` opens a waiting app, logged as done from the command line; a declined app stays declined.
+- `SPINE_MAILER=outbox` writes each mail as a line in a file only its owner reads, and a server with a real address refuses to start with it.
+- The app registered on the copy signs a patient in, opens what the patient's device sealed to it with its key file, and delivers a visit the patient's device takes in.
+
+Status: auto (`server/src/__tests__/sandbox.test.ts`; the whole of it in a browser by `web/browser-check/clinic-app.mjs`, `npm run check:clinic-app`).
+
+### 20.10 A clinic chooses who opens each patient's file
+The owner chooses that a patient's care file opens to the doctors treating them and to the admins; the front desk makes a new patient's care file for a dentist, keeps the shared desk file (name, phone, appointments), and asks to open the care file when the patient is at the counter.
+
+- The roles are owner, admin, doctor and front desk; the owner chooses `everyone`, `care_team_and_admins` or `care_team`.
+- A care file has its own key, sealed to exactly those who open it and to the recovery key; anyone else (a doctor not on its care team, the desk) gets `403 ask` from its records, and does not see it in the list.
+- The desk is never on a care team; it asks, and someone who opens the file gives it 1 to 12 hours of reading, after which Spine refuses it again.
+- Someone taken off a care team, removed from the clinic, or deleted, and the admins when the owner closes care files to them, leave the file stale: no record is taken until a new version of its key names exactly those who open it.
+- The owner keeps the printed recovery key's way back to every care file; every step is in the log.
+- The dentist's app keeps what it knows of the patient now as the file's state: it reads it in one call and saves it whole; when the desk or another doctor saved a newer one in between, Spine refuses the save until the app has read that one, and every state replaced stays in the file's history.
+
+Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys in `web/src/crypto/backbone.test.ts`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.

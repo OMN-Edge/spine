@@ -1,5 +1,6 @@
 import { sodium, toB64, fromB64 } from './sodium.js';
 import type { UnlockedKeys } from './keys.js';
+import { open, seal } from './seal.js';
 import type { InboxCode } from './inbox.js';
 
 /**
@@ -45,3 +46,50 @@ export async function sealForApp(unlocked: UnlockedKeys, app: { id: string; box_
 
 /** A PKCE challenge as the app sent it: 43 characters of base64url (S256). */
 export const isChallenge = (v: string | null): v is string => !!v && /^[A-Za-z0-9_-]{43}$/.test(v);
+
+/**
+ * An app's own two key pairs, made on its owner's device when they register it (docs/integrations.md, step 1): Ed25519 to sign what it sends, X25519
+ * for what people's devices seal to it. Spine is sent only the public halves; the whole goes to a file the owner keeps with the app's other secrets,
+ * and, if they choose, a copy sealed under their account key, which Spine cannot open.
+ */
+export interface AppKeyFile {
+  v: 1;
+  kind: 'spine-app-keys';
+  /** The Spine server the app was registered with, and its name there, so the file says what it is for. */
+  server: string;
+  app: string;
+  made_at: string;
+  /** base64url: `public` is what Spine keeps; `private` is the app's alone (the signing one is libsodium's 64-byte secret key). */
+  sign: { public: string; private: string };
+  box: { public: string; private: string };
+}
+
+export async function newAppKeys(server: string, app: string): Promise<AppKeyFile> {
+  const s = await sodium();
+  const sign = s.crypto_sign_keypair();
+  const box = s.crypto_box_keypair();
+  return {
+    v: 1, kind: 'spine-app-keys', server, app, made_at: new Date().toISOString(),
+    sign: { public: toB64(s, sign.publicKey), private: toB64(s, sign.privateKey) },
+    box: { public: toB64(s, box.publicKey), private: toB64(s, box.privateKey) },
+  };
+}
+
+/** The file as it is saved: JSON, with a line saying what it is. */
+export const keyFileText = (file: AppKeyFile) => `${JSON.stringify({ ...file, note: 'The private keys of a clinic app registered with Spine. Keep this file as you keep the app’s other secrets: anyone who has it can sign as the app.' }, null, 2)}\n`;
+
+const keyFileContext = (appId: string) => `spine/v1/app-keys/${appId}`;
+
+/** The key file sealed under the account key for one app: only this account opens it, and only as that app's. */
+export async function sealKeyFile(unlocked: UnlockedKeys, appId: string, file: AppKeyFile): Promise<string> {
+  const s = await sodium();
+  return toB64(s, await seal(unlocked.accountKey, s.from_string(JSON.stringify(file)), keyFileContext(appId)));
+}
+
+export async function openKeyFile(unlocked: UnlockedKeys, appId: string, sealed: string): Promise<AppKeyFile | null> {
+  const s = await sodium();
+  try {
+    const file = JSON.parse(s.to_string(await open(unlocked.accountKey, fromB64(s, sealed), keyFileContext(appId)))) as AppKeyFile;
+    return file?.kind === 'spine-app-keys' ? file : null;
+  } catch { return null; }
+}

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import type { PracticeCertificateRecord, PracticeFields, PracticeLinkRecord, PracticeRecord, PracticeRegister, PracticeTrailRecord } from 'spine-core/store/types.js';
@@ -10,6 +10,7 @@ import { SHARE_ID } from '../shared-files.js';
 import { mailAfter } from '../identity/index.js';
 import { CMSR_NUMBER, REGISTER_BODIES, foldName, isCmrAddress, registerLink, sameName, type RegisterEntry } from '../practices/register.js';
 import { practiceAskMail, practiceDecisionMail, practiceMessageMail } from '../practices/mail.js';
+import { newSlug } from '../practices/slug.js';
 import { CERTIFICATE_BYTES, certificateType, keepCertificate, removeUnlessHeld } from '../practices/certificates.js';
 import { objects } from '../objects/index.js';
 import { recipientOf } from '../mail/i18n.js';
@@ -33,11 +34,6 @@ const PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const b64 = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && /^[A-Za-z0-9_-]+$/.test(v);
 const line = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v.trim() : null);
 
-/** A practice's address: ten lower-case letters and digits, random. */
-const newSlug = () => {
-  const alphabet = 'abcdefghijkmnopqrstuvwxyz23456789';
-  return Array.from(randomBytes(10), b => alphabet[b % alphabet.length]).join('');
-};
 
 /** What a doctor sends of their profile, checked field by field; null when any is not what it may be. */
 function fieldsOf(body: Record<string, unknown>): PracticeFields | null {

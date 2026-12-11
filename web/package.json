@@ -11,6 +11,7 @@
     "check:browser": "node browser-check/run.mjs",
     "check:webkit": "BROWSER=webkit node browser-check/run.mjs",
     "check:app": "node browser-check/app.mjs",
+    "check:clinic-app": "node browser-check/clinic-app.mjs",
     "check:admin-ai": "node browser-check/admin-ai.mjs",
     "check:buy-flow": "node browser-check/buy-flow.mjs",
     "screens": "node browser-check/screens.mjs",

@@ -208,6 +208,15 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.change('radu', 'app-1', { ...app, name: 'Clinica Exemplu Nord' }, T(3))).toBe(true);
       expect((await store.apps.byId('app-1'))?.state).toBe('review');
       await store.apps.decide('app-1', 'open', null, 'staff', T(4));
+      // A change never touches the keys; replacing them is its own step, which says when, sends it back, and drops the old key file's copy.
+      expect(await store.apps.keepSealedKeys('radu', 'app-1', 'sealed-file', T(4))).toBe(true);
+      expect(await store.apps.keepSealedKeys('sofia', 'app-1', 'theirs', T(4))).toBe(false);
+      expect(await store.apps.sealedKeys('sofia', 'app-1')).toBeNull();
+      expect(await store.apps.byId('app-1')).toMatchObject({ sign_key: 'sk', has_sealed_keys: true, keys_changed_at: null });
+      expect(await store.apps.replaceKeys('sofia', 'app-1', { sign_key: 'x', box_key: 'y' }, T(4))).toBe(false);
+      expect(await store.apps.replaceKeys('radu', 'app-1', { sign_key: 'sk2', box_key: 'bk2' }, T(4))).toBe(true);
+      expect(await store.apps.byId('app-1')).toMatchObject({ sign_key: 'sk2', box_key: 'bk2', state: 'review', keys_changed_at: T(4), has_sealed_keys: false });
+      await store.apps.decide('app-1', 'open', null, 'staff', T(4));
       // A person allows it; allowing again with a new inbox gives the old one back to be ended.
       expect(await store.apps.allow('sofia', { id: 'g1', app_id: 'app-1', scopes: ['openid', 'visits'], profile_id: 'p1', inbox_id: 'in-1' }, T(5))).toBeNull();
       expect(await store.apps.allow('sofia', { id: 'g2', app_id: 'app-1', scopes: ['openid'], profile_id: 'p1', inbox_id: 'in-2' }, T(6))).toBe('in-1');
@@ -229,6 +238,30 @@ for (const engine of ['sqlite', 'postgres'] as const) {
       expect(await store.apps.byId('app-1')).toBeNull();
       expect(await store.apps.grants('sofia')).toEqual([]);
       expect((await store.inboxes.list('sofia')).find(i => i.id === 'in-3')?.state).toBe('ended');
+    });
+
+    it('counts what an app used, month by month, each person once a month, and forgets it with the app', async () => {
+      const app = { name: 'Clinica Exemplu', contact: '', redirect_uris: ['https://app.example.com/back'], sign_key: 'sk', box_key: 'bk' };
+      await store.apps.register('radu', { ...app, id: 'app-1', secret_hash: null }, T(1));
+      await store.apps.decide('app-1', 'open', null, 'staff', T(2));
+      await store.apps.allow('sofia', { id: 'g1', app_id: 'app-1', scopes: ['openid'], profile_id: null, inbox_id: null }, T(3));
+      // Counts at once add up; nothing is lost to a race of two.
+      await Promise.all([store.apps.count('app-1', '2026-11', { sign_ins: 1 }), store.apps.count('app-1', '2026-11', { sign_ins: 1, delivery_bytes: 5_000_000_000 })]);
+      expect(await store.apps.countPerson('app-1', '2026-11', 'g1')).toBe(true);
+      expect(await store.apps.countPerson('app-1', '2026-11', 'g1')).toBe(false);
+      // A new month: the person counts again there, and last month's list of who counted goes (the count stays).
+      expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
+      expect(await store.apps.usage('app-1', '2026-01')).toEqual([
+        { month: '2026-12', amounts: { people: 1 } },
+        { month: '2026-11', amounts: { sign_ins: 2, delivery_bytes: 5_000_000_000, people: 1 } },
+      ]);
+      expect(await store.apps.usage('app-1', '2026-12')).toHaveLength(1);
+      expect(await store.apps.standing('app-1')).toEqual({ connected: 1, clinics: 0, stored_bytes: 0 });
+      // The person's account goes: what counted them this month goes with it, the counts stay. The app's account goes: the counts go with the app.
+      await store.users.delete('sofia');
+      expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
+      await store.users.delete('radu');
+      expect(await store.apps.usage('app-1', '2026-01')).toEqual([]);
     });
 
     it('takes both sides away when either account is deleted', async () => {

@@ -80,7 +80,7 @@ spine/
 │       ├── providers.ts    # registers the model providers the relay service runs; llm/adapters/ (anthropic, vertex) and embedding/adapters/ (vertex) hold them
 │       ├── driver-native.ts, driver-pg.ts # the native SQLite driver and the `pg` pool, both registered by useAccountsStore(); the store config says which is opened
 │       ├── dashboard.ts, operator-settings.ts, lifecycle.ts  # the numbers of the admin page (counts, never a person), the settings an administrator changes there (the targets, the AI budget and alert, the reminder interval; kept in `operator_settings`), and the mail about using Spine (welcome, reminder, trial summary; no medical content, with a link that stops them); routes/admin.ts serves the page's data
-│       ├── cli.ts          # operator commands: create-user, set-password, reset-link, disable-2fa, delete-user, list-users
+│       ├── cli.ts          # operator commands: create-user, set-password, reset-link, disable-2fa, delete-user, list-users, open-app; sandbox.ts and sandbox-host.ts: sandbox-people and what counts as a test copy (docs/integrations.md, "Testing an app")
 │       ├── trust-proxy.ts  # the only addresses whose X-Forwarded-For is believed (loopback, SPINE_TRUSTED_PROXIES), or the platform's hops (SPINE_TRUSTED_HOPS, Cloud Run) (one hop on Cloud Run itself, or two behind a load balancer whose SPINE_EDGE_SECRET the request carries); limiters key on req.ip
 │       ├── headers.ts, limits.ts, jobs.ts, local-files.ts  # for a host with no proxy of ours and no disk (docs/deploy-cloud-run.md): the security headers the server sets (SPINE_SERVER_HEADERS), limits counted in the database for every instance (SPINE_LIMITS), the hourly work as `node dist/jobs.js` (SPINE_JOBS), and whether the process keeps a file at all
 │       ├── staff/          # the jobs on the operator's side (support, billing, marketing): who holds one, at look or change, their notices and hours
@@ -91,7 +91,7 @@ spine/
 │       ├── trust-anchors.ts, vault-keys.ts, backup.ts  # the signature trust anchors, the vault's keys, the VACUUM INTO snapshot + vault mirror run by spine-backup.timer
 │       ├── relay/          # the relay service: token.ts (the pass), relay.ts (checks, runs the task through the configured provider adapter, stores nothing), serve.ts (reads the settings and listens), main.ts (`node dist/relay/main.js`: registers the store and the vendors, then serves)
 │       ├── practices/      # doctors on Spine (docs/doctors.md): register.ts (the register step, the one CMSR lookup), certificates.ts, mail.ts; routes/practices.ts serves them
-│       ├── apps/           # "Sign in with Spine" for clinic apps (docs/integrations.md): tokens.ts (the EdDSA signer, pairwise subjects, PKCE); routes/apps.ts serves it
+│       ├── apps/           # "Sign in with Spine" for clinic apps (docs/integrations.md): tokens.ts (the EdDSA signer, pairwise subjects, PKCE), usage.ts (what each app used, by month), openapi.ts (the routes an app calls, described), guides.ts (the guides read from docs/), mcp.ts (the documentation as an MCP server); routes/apps.ts and routes/developers.ts serve them
 │       ├── backbone/       # the clinic backbone (docs/clinic-backbone.md): erase.ts (a deleted owner's clinics passed on); routes/backbone.ts serves it
 │       ├── routes/         # auth.ts (login + second step), accounts.ts, totp.ts, passkeys.ts, enrolment.ts (a device let in by one that is signed in), sessions.ts, own-account.ts, vault.ts, shared.ts, family.ts (accounts that share one plan, each holding a seat), reminders.ts (the dates of follow-up reminders, and the mail on the day), relay.ts, trust-anchors.ts
 │       ├── testing/        # stand-in.ts (a model for tests) and stand-in-relay.ts (the relay's entry point with it, for check:app): in no build
@@ -137,6 +137,8 @@ cd server && npm run cli -- approve-user you@example.com      # an account waiti
 cd server && npm run cli -- disable-2fa you@example.com      # lost phone and recovery codes
 cd server && npm run cli -- delete-user you@example.com      # shows what it would remove; --yes to do it
 cd server && npm run cli -- list-users
+cd server && npm run cli -- open-app <client_id>             # opens a clinic app that waits for review, as the support job would
+cd server && npm run cli -- sandbox-people                   # a test copy only (SPINE_DOMAIN localhost or *.test): invented people to try a clinic app with
 cd server && npm run cli -- usage [--month=YYYY-MM] [--top=N]  # what each account used (AI cost estimate, questions, translation, links, storage) and how near the hidden ceilings
 
 # Install and build (npm workspaces: one install at the root; core is built first because server and web use it)
@@ -189,7 +191,7 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 | Sign-in, sessions, two-factor, passkeys | [docs/design-decisions.md](docs/design-decisions.md#accounts-and-sign-in) |
 | Profiles, family, the emergency card | [docs/design-decisions.md](docs/design-decisions.md#people-family-and-the-emergency-card) |
 | Doctors on Spine: practices, connections, conversations | [docs/doctors.md](docs/doctors.md) |
-| A clinic's app: "Sign in with Spine", visits, appointment links | [docs/integrations.md](docs/integrations.md) |
+| A clinic's app: "Sign in with Spine", visits, appointment links, the route description, the documentation MCP server, what an app uses | [docs/integrations.md](docs/integrations.md) |
 | A clinic's own records kept sealed for its app | [docs/clinic-backbone.md](docs/clinic-backbone.md) |
 | The device core, the vault, native tools | [docs/design-decisions.md](docs/design-decisions.md#the-device-and-the-vault) and [docs/crypto-design.md](docs/crypto-design.md) |
 | A setting | [docs/configuration.md](docs/configuration.md) |
