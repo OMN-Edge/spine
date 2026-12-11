@@ -2471,6 +2471,8 @@
  "The e-Factura authorisation ends in {n} day: authorise it again|The e-Factura authorisation ends in {n} days: authorise it again": "Autorizarea e-Factura expiră în {n} zi: autorizeaz-o din nou|Autorizarea e-Factura expiră în {n} zile: autorizeaz-o din nou|Autorizarea e-Factura expiră în {n} de zile: autorizeaz-o din nou",
  "{n} request to withdraw waits for your decision|{n} requests to withdraw wait for your decision": "{n} cerere de retragere așteaptă decizia ta|{n} cereri de retragere așteaptă decizia ta|{n} de cereri de retragere așteaptă decizia ta",
  "{n} account waits for approval|{n} accounts wait for approval": "{n} cont așteaptă aprobarea|{n} conturi așteaptă aprobarea|{n} de conturi așteaptă aprobarea",
+ "{n} clinic app waits for review|{n} clinic apps wait for review": "{n} aplicație de clinică așteaptă verificarea|{n} aplicații de clinică așteaptă verificarea|{n} de aplicații de clinică așteaptă verificarea",
+ "{n} practice waits for review|{n} practices wait for review": "{n} cabinet așteaptă verificarea|{n} cabinete așteaptă verificarea|{n} de cabinete așteaptă verificarea",
  "This year’s turnover is at {n}% of the ceiling for VAT registration": "Cifra de afaceri din acest an este la {n}% din plafonul de înregistrare în scopuri de TVA",
  "Sales to consumers in other EU countries are at {n}% of the yearly threshold": "Vânzările către consumatori din alte țări UE sunt la {n}% din pragul anual",
  "{n} account is above the AI cost alert this month|{n} accounts are above the AI cost alert this month": "{n} cont depășește luna aceasta pragul de alertă pentru costul IA|{n} conturi depășesc luna aceasta pragul de alertă pentru costul IA|{n} de conturi depășesc luna aceasta pragul de alertă pentru costul IA",

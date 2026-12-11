@@ -2471,6 +2471,8 @@
  "The e-Factura authorisation ends in {n} day: authorise it again|The e-Factura authorisation ends in {n} days: authorise it again": "L’autorisation e-Factura expire dans {n} jour : renouvelez-la|L’autorisation e-Factura expire dans {n} jours : renouvelez-la",
  "{n} request to withdraw waits for your decision|{n} requests to withdraw wait for your decision": "{n} demande de rétractation attend votre décision|{n} demandes de rétractation attendent votre décision",
  "{n} account waits for approval|{n} accounts wait for approval": "{n} compte attend une approbation|{n} comptes attendent une approbation",
+ "{n} clinic app waits for review|{n} clinic apps wait for review": "{n} application de clinique attend une vérification|{n} applications de clinique attendent une vérification",
+ "{n} practice waits for review|{n} practices wait for review": "{n} cabinet attend une vérification|{n} cabinets attendent une vérification",
  "This year’s turnover is at {n}% of the ceiling for VAT registration": "Le chiffre d’affaires de l’année atteint {n} % du seuil d’assujettissement à la TVA",
  "Sales to consumers in other EU countries are at {n}% of the yearly threshold": "Les ventes aux consommateurs d’autres pays de l’UE atteignent {n} % du seuil annuel",
  "{n} account is above the AI cost alert this month|{n} accounts are above the AI cost alert this month": "{n} compte dépasse ce mois-ci l’alerte de coût d’IA|{n} comptes dépassent ce mois-ci l’alerte de coût d’IA",
