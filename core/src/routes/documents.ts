@@ -417,6 +417,8 @@ export async function documentRoutes(app: HttpApp) {
     const episode = (await store.episodes.list(req.userId, ['proposed', 'confirmed'])).find(e => e.document_ids.includes(id));
     return reply.send({
       ...doc, fields, tags, pages, measurements, doctors, grouping_confirmed: upload?.grouping_confirmed ?? true,
+      // Who sent it, where a clinic's app did: the inbox's name.
+      sent_by: upload?.sent_by ?? null,
       // Its upload is being read now (after a confirm, or a one-page upload): the page waits for the details rather than showing none.
       reading: BUSY.editing(activityOf(doc.source_file_id, upload)),
       // Not read yet because the model could not be asked: it is read by itself at `retry_at`.

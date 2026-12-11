@@ -120,6 +120,11 @@ export async function sourceFileRoutes(app: HttpApp) {
     return reply.send(await acceptParts(req.userId, req.parts()));
   });
 
+  // The files of a visit a clinic sent, with who sent it, each after the visit's record for it where it has one: read from the record, not by a model (docs/integrations.md, step 4).
+  app.post('/api/source-files/upload-visit', async (req, reply) => {
+    return reply.send(await acceptParts(req.userId, req.parts(), { visit: true }));
+  });
+
   // Several photos of one document, in the order they are sent: one upload whose pages they are.
   app.post('/api/source-files/upload-photos', async (req, reply) => {
     return reply.send(await acceptPhotoParts(req.userId, req.parts()));

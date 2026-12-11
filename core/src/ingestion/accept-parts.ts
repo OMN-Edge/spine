@@ -8,6 +8,7 @@ import { MAX_PHOTOS_IN_SET } from './photo-set.js';
 import { keepUnprocessed } from './raw-originals.js';
 import { acceptFile, acceptPhotoSet, drain, newUploadPath, saveStream, type UploadOutcome } from './accept-upload.js';
 import { demoLimits } from '../demo/limits.js';
+import { cleanSender, parseClinicRecord } from '../clinic-record.js';
 
 /** A document or a photo. */
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
@@ -35,7 +36,14 @@ export class AttachRefused extends Error {
 export async function acceptParts(
   userId: string,
   parts: AsyncIterable<Part>,
-  options: { conversationFor?: (fields: Record<string, string>) => Promise<string | null> } = {},
+  options: {
+    conversationFor?: (fields: Record<string, string>) => Promise<string | null>;
+    /**
+     * A visit a clinic sent: `sent_by` names who sent it (the inbox's name), kept with each file; a file may come after a `record` field, the
+     * visit's record for it (`clinic-record.ts`), which is checked and kept with it.
+     */
+    visit?: boolean;
+  } = {},
 ): Promise<Array<UploadOutcome | Record<string, unknown>>> {
   const results: Array<UploadOutcome | Record<string, unknown>> = [];
   const fields: Record<string, string> = {};
@@ -47,6 +55,21 @@ export async function acceptParts(
       continue;
     }
     if (conversation === undefined) conversation = options.conversationFor ? await options.conversationFor(fields) : null;
+    // A visit's file is kept with who sent it, and with its record where it has one; a record that does not check refuses the file before it is saved.
+    let clinicRecord: string | null = null;
+    const sentBy = options.visit ? cleanSender(fields.sent_by) : null;
+    if (options.visit && fields.record !== undefined) {
+      const sent = fields.record;
+      delete fields.record;
+      let checked: ReturnType<typeof parseClinicRecord>;
+      try { checked = parseClinicRecord(JSON.parse(sent)); } catch { checked = { ok: false, why: 'record: not JSON' }; }
+      if (!checked.ok) {
+        await drain(part.file);
+        results.push({ skipped: true, reason: 'bad_record', why: checked.why, filename: part.filename ?? null });
+        continue;
+      }
+      clinicRecord = JSON.stringify(checked.record);
+    }
     // A plan with a limit on pages is held to before a file is kept: here, that one more page fits at all; how many the file has is known once it is
     // rasterized, and checked then, before anything is read (`plan-limits.ts`).
     await requirePageRoom(userId, 1);
@@ -58,7 +81,13 @@ export async function acceptParts(
 
     // A Word document is a zip too, but it is one document, not an archive of files.
     if (zip && !truncated && (await looksLikeDocx(filePath))) {
-      results.push(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation }));
+      results.push(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation, clinicRecord, sentBy }));
+      continue;
+    }
+    // A visit's file is one document: an archive is not opened for it.
+    if (zip && options.visit) {
+      fileSystem().rmSync(filePath);
+      results.push({ skipped: true, reason: 'not_pdf', filename: part.filename ?? null });
       continue;
     }
     if (zip) {
@@ -77,7 +106,7 @@ export async function acceptParts(
       results.push({ skipped: true, reason: 'too_large', filename: part.filename ?? null });
       continue;
     }
-    results.push(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation }));
+    results.push(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation, clinicRecord, sentBy }));
   }
   return results;
 }

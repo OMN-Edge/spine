@@ -49,6 +49,10 @@ describe('the details’ part', () => {
     expect(text(part)).toMatch(/Details a b c/);
   });
 
+  it('lists them on the owner’s page while nothing is being edited, where the page passes `false` for its form', () => {
+    expect(text(html(<FieldsSection fields={fields} title="Extracted fields" heading="h2" empty="No fields extracted" row={f => <i key={f.id}>{f.id}</i>}>{false}</FieldsSection>))).toMatch(/Extracted fields a b c/);
+  });
+
   it('says there are none where the page asks it to (the owner’s), and is left out where it does not (a link’s)', () => {
     expect(text(html(<FieldsSection fields={[]} title="Extracted fields" heading="h2" empty="No fields extracted" row={() => null} />))).toContain('No fields extracted');
     expect(html(<FieldsSection fields={[]} title="Details" heading="h3" row={() => null} />)).toBe('');
@@ -76,6 +80,15 @@ describe('the head of a document', () => {
     const head = text(html(<DocumentHead heading="h1" title="Blood count" byline="12 Mar 2026" tags={['Lab']} summary="Normal values." notes="Ask about iron." original={{ summary: 'Valori normale.', notes: 'De întrebat de fier.' }} />));
     expect(head).toContain('Original text Valori normale.');
     expect(head).toContain('Original text De întrebat de fier.');
+  });
+
+  it('says who sent it, and carries no AI label on a summary the clinic wrote, though its translation does', () => {
+    const own = html(<DocumentHead heading="h1" title="Control" byline="20 Nov 2026" sentBy="Exemplu Dent" tags={[]} summary="Carie simplă pe 36." summaryBy="clinic" notes={null} />);
+    expect(text(own)).toContain('Sent by Exemplu Dent');
+    expect(own).not.toContain('Written by an AI model');
+    const translated = html(<DocumentHead heading="h2" title="Control" byline="" tags={[]} summary="Simple caries on 36." summaryBy="clinic" notes={null} original={{ summary: 'Carie simplă pe 36.', notes: null }} />);
+    expect(translated).toContain('Written by an AI model');
+    expect(html(<DocumentHead heading="h1" title="Blood count" byline="" tags={[]} summary="Normal values." notes={null} />)).toContain('Written by an AI model');
   });
 
   it('is a first heading on the owner’s page and a second on a link’s, whose page has its own first', () => {

@@ -53,6 +53,9 @@ export async function seedSourceFile(
     photoSet?: boolean;
     fromExport?: boolean;
     sample?: boolean;
+    /** A visit a clinic's app sent: its record (JSON) and who sent it. */
+    clinicRecord?: string;
+    sentBy?: string;
   } = {},
 ) {
   const store = getStore();
@@ -69,6 +72,8 @@ export async function seedSourceFile(
     photoSet: overrides.photoSet,
     fromExport: overrides.fromExport,
     sample: overrides.sample,
+    clinicRecord: overrides.clinicRecord,
+    sentBy: overrides.sentBy,
   });
 
   if (overrides.status && overrides.status !== 'pending') {

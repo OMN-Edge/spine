@@ -100,7 +100,7 @@ export default function SharedDocumentView({ shareId, id, translating, original,
         read={<>
           <div id="section-summary" className={`${cardClass} p-4 transition-shadow`}>
             <DocumentHead
-              heading="h2" title={documentTitle({ ...doc, title }, t)} byline={documentByline(doc, t, format.date)} episode={episode}
+              heading="h2" title={documentTitle({ ...doc, title }, t)} byline={documentByline(doc, t, format.date)} sentBy={doc.sent_by} summaryBy={doc.summary_by} episode={episode}
               translation={translating && <TranslationLine tr={tr} said={t('Machine translation from {language}. The original document prevails: check it before relying on a detail.', { language: languageName(tr.translation?.source_language ?? doc.language, lang) || t('the original language') })} />}
               tags={tags.map(tag => words.tag(tagName(tag, t)))}
               summary={useIt?.ai_summary ?? doc.ai_summary} notes={useIt?.user_notes ?? doc.user_notes}

@@ -20,6 +20,10 @@ export interface SourceFile {
   raw_count: number;
   /** Made by restoring an export: no model reads it, and it is not started again after an interruption. */
   from_export: boolean;
+  /** A visit's record a clinic sent with the file (JSON, `clinic-record.ts`): its values are kept as sent, and the model reads only its free text. Null for any other upload. */
+  clinic_record?: string | null;
+  /** Who sent it, for a file a clinic's app sent: the name of the inbox it came to (an app's reviewed name). Null for the owner's own uploads. */
+  sent_by?: string | null;
 }
 
 export interface Page {
@@ -65,6 +69,8 @@ export interface Document {
   provider: string | null;
   doc_type: DocType | null;
   ai_summary: string | null;
+  /** `clinic`: the summary is the one a clinic's record gave, not a model's (`clinic-record.ts`); null otherwise. */
+  summary_by?: 'clinic' | null;
   user_notes: string | null;
   reviewed: boolean;
   /** What it is written in (a two-letter code), as extraction found it; null if unknown. */
@@ -171,6 +177,8 @@ export interface ExtractionResult {
   provider: string | null;
   doc_type: DocType;
   ai_summary: string;
+  /** `clinic` where the summary is a clinic's record's, not the model's. */
+  summary_by?: 'clinic' | null;
   suggested_tags: string[];
   /** Everyone named on the document in a clinical role, without titles. */
   doctors: Array<{ name: string; specialty: string | null; code?: string | null; role: DoctorRole }>;

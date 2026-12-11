@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
-import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, sealReply, type Envelope, type InboxCode, type Signed } from './inbox';
+import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, visitItems, type Envelope, type InboxCode, type Signed } from './inbox';
 import { sealForApp } from './apps';
 
 /**
@@ -97,6 +97,44 @@ describe('a clinic’s inbox', () => {
     // Signed by the clinic but not in the guide's shape (a visit with no files): not taken in.
     const visitWithout = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control' } as never });
     expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, visitWithout)).toEqual({ ok: false, why: 'malformed' });
+  });
+
+  it('takes a visit with records, a file\'s and one alone, and fills what a record leaves out from the visit; a record not in the guide\'s form keeps the whole visit out', async () => {
+    const sofia = await account();
+    const inbox = await newInbox(sofia, 'https://spine.test');
+    const key = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
+    const clinic = await clinicApp('Clinica Exemplu Dent');
+    const s = await sodium();
+    const pdf = toB64(s, s.from_string('%PDF-1.4 invented'));
+    const body = clinic.send(inbox.code, { kind: 'visit', visit: {
+      date: '2026-11-20', title: 'Control, dinte 36',
+      files: [
+        { name: 'plan.pdf', type: 'application/pdf', data: pdf, record: { fields: [{ label: 'Diagnostic', value: 'Carie\u0007 simplă 36' }] } },
+        { name: 'factura.pdf', type: 'application/pdf', data: pdf },
+      ],
+      records: [{ title: 'Radiografie 36', text: 'Fără leziuni periapicale.' }],
+    } });
+    const opened = await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, body);
+    expect(opened.ok).toBe(true);
+    const items = visitItems((opened as { envelope: Extract<Envelope, { kind: 'visit' }> }).envelope, 'Exemplu Dent (reviewed name)');
+    expect(items.map(i => [i.file?.name ?? null, i.record])).toEqual([
+      // The record's strings as checked, and the visit's title and date where it names none; its clinic is the inbox's (reviewed) name, not what the envelope calls itself.
+      ['plan.pdf', { fields: [{ label: 'Diagnostic', value: 'Carie simplă 36' }], title: 'Control, dinte 36', date: '2026-11-20', provider: 'Exemplu Dent (reviewed name)' }],
+      ['factura.pdf', null],
+      [null, { title: 'Radiografie 36', text: 'Fără leziuni periapicale.', date: '2026-11-20', provider: 'Exemplu Dent (reviewed name)' }],
+    ]);
+    const written = recordFile(items[2]!.record!);
+    expect(written.name).toBe('Radiografie 36.txt');
+    expect(await written.text()).toBe('Radiografie 36\nExemplu Dent (reviewed name), 2026-11-20\n\nFără leziuni periapicale.');
+
+    for (const bad of [
+      { files: [{ name: 'a.pdf', type: 'application/pdf', data: pdf, record: { diagnosis: 'not in the guide' } }] },
+      { files: [], records: [{ date: '2026-02-30' }] },
+      { files: [], records: 'not a list' },
+    ]) {
+      const sent = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-11-20', title: 'Control', ...bad } as never });
+      expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, sent)).toEqual({ ok: false, why: 'malformed' });
+    }
   });
 
   it('answers a request for a link in a box only the clinic opens, from the inbox made for it', async () => {

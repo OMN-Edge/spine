@@ -116,7 +116,37 @@ Then:
 3. `body` = `crypto_box_seal(<signed's UTF-8 bytes>, <the inbox's public key>)`.
 4. `POST /api/inbox/<inbox>/deliveries` with the token and `{ "body": "<body>" }`.
 
-Files are PDFs or images (JPEG, PNG, HEIC), at most twenty, and the sealed body at most eight megabytes; send a large visit in several deliveries. Answers: `200 { "ok": true, "id": …, "at": … }`, where `id` names the delivery in the feed (step 8) when the person's device takes it in; `400` for a body that is not one; `404` disconnected; `429 { "code": "full" }` when thirty deliveries (or eighty megabytes) wait for the patient's device, which takes them in when Spine is next open: try again later, and tell the staff the patient has not opened Spine.
+**What the visit holds, three ways.** A file alone is read by the patient's device like any upload: its pages, and a model for what they say. A file with a `record` is read from the record: its values are kept as you send them, the file is kept as the original and no model reads it. A record alone (in `records`, with no file) is the same, and the patient's device writes it out as pages so the visit has an original to look at, share and print. The record is that file's whole content as far as Spine is concerned: attach a record only to a file your own software made from the same data. Send anything else (a report from elsewhere, a referral, a scan) without a record, and it is read in full. A visit may mix them:
+
+```json
+"visit": {
+  "date": "2026-12-09",
+  "title": "Control, tooth 36",
+  "files": [
+    { "name": "plan.pdf", "type": "application/pdf", "data": "<the file's bytes>", "record": {
+      "doc_type": "consultation_note",
+      "title": "Control, tooth 36",
+      "date": "2026-12-09",
+      "provider": "Clinica Albastră",
+      "language": "ro",
+      "summary": "Simple caries on 36, filled.",
+      "doctors": [ { "name": "Ioana Exemplu", "specialty": "Stomatologie", "code": "X12345", "role": "author" } ],
+      "fields": [ { "label": "Diagnosis", "value": "Simple caries 36" }, { "label": "Treatment", "value": "Composite filling 36" } ],
+      "measurements": [ { "name": "Systolic pressure", "value": "120", "unit": "mmHg", "ref_low": "90", "ref_high": "140", "flag": "normal", "date": "2026-12-09" } ],
+      "follow_ups": [ { "text": "Check-up in six months", "after_months": 6 } ],
+      "tags": [ "dentist" ],
+      "text": "The patient reports sensitivity to cold. A desensitising toothpaste is recommended."
+    } }
+  ],
+  "records": [ { "title": "Periapical X-ray 36", "text": "No periapical lesions." } ]
+}
+```
+
+Every key of a record is optional, and nothing else is taken: a record with a key not listed here, or a value not in its form, keeps the whole visit out, as any part not in the guide's form does, and the patient is told it was not taken in. `doc_type` is one of `lab_result`, `discharge_note`, `vaccination`, `imaging`, `prescription`, `consultation_note` (the default) or `other`. Dates are `YYYY-MM-DD`; a follow-up has `after_months` (1 to 120) or `on_date`; a doctor's `role` is `author` (the default), `prescriber`, `referrer` or `other`; a result's `flag` is `low`, `high` or `normal`; `language` is the two letters of the language the record is written in (send it: a record that names none is translated for a reader of any language, as a document whose language could not be told is). Every value is text, kept and shown as text, never as markup: a title, a name, a label or a result on one line (line breaks become spaces), a summary, a field's value and `text` on several. The limits: a title or a provider 200 characters, a label 100, a field's value 2,000, a summary 4,000, `text` 20,000; ten doctors, a hundred fields, three hundred results, twenty follow-ups and twenty tags. Where a record names no `title`, `date` or `provider`, the visit's title and date and your app's name as Spine knows it (the one reviewed, not the envelope's `clinic.name`) are used. Every file and record of a visit shows the patient "Sent by" with that name. A record is the document holding the file's first page: if the patient splits the file, a part split off is read from its own pages. A file the patient already holds is left as it is; send a corrected record with a new file.
+
+`text` is the doctor's own words: the one part a model reads, on the patient's device, as it reads any document. What it finds (a summary, a diagnosis, a follow-up, a result) is added where the record says nothing; where the record gives a value, the record's stands. A record with no `text` costs no model call, and the visit has a summary only if you send one.
+
+Files are PDFs or images (JPEG, PNG, HEIC); files and records together at most twenty, and the sealed body at most eight megabytes; send a large visit in several deliveries. Answers: `200 { "ok": true, "id": …, "at": … }`, where `id` names the delivery in the feed (step 8) when the person's device takes it in; `400` for a body that is not one; `404` disconnected; `429 { "code": "full" }` when thirty deliveries (or eighty megabytes) wait for the patient's device, which takes them in when Spine is next open: try again later, and tell the staff the patient has not opened Spine.
 
 ### 5. A link for an appointment, when it is booked
 

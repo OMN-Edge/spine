@@ -2,6 +2,7 @@ import { sodium, toB64, fromB64 } from './sodium.js';
 import { open, seal } from './seal.js';
 import { openPin, sealPin } from './delegation.js';
 import type { UnlockedKeys } from './keys.js';
+import { clinicRecordText, parseClinicRecord, type ClinicRecord } from 'spine-core/clinic-record';
 
 /**
  * A clinic's app a patient allowed to send them visits (docs/integrations.md, SECURITY.md **M-60**, **M-61**), on the patient's device. When they
@@ -26,9 +27,13 @@ export interface NewInbox { id: string; publicKey: string; sealedPrivateKey: str
 
 /** A clinic, as its own envelope says: its name, the key it signs with and the key a reply is boxed to. */
 export interface ClinicSaid { name: string; sign_key: string; box_key: string }
-export interface DeliveredFile { name: string; type: string; data: string }
+/** A file of a visit; `record`, when the clinic sends one, is what it says the file holds, read in place of it (`clinic-record.ts`). */
+export interface DeliveredFile { name: string; type: string; data: string; record?: ClinicRecord }
+/** At most this many files and records in one visit: a larger one is sent in several deliveries. */
+export const VISIT_ITEMS = 20;
 export type Envelope = { v: 1; clinic: ClinicSaid; at: string } & (
-  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[] } }
+  /** `records`: visits the clinic sent as a record alone, with no file. */
+  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[] } }
   | { kind: 'link_request'; request: { hours: number; note?: string } }
 );
 export interface Signed { envelope: string; sig: string }
@@ -77,8 +82,18 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   const isFile = (f: unknown) => !!f && typeof (f as DeliveredFile).name === 'string' && typeof (f as DeliveredFile).type === 'string' && typeof (f as DeliveredFile).data === 'string';
   const shaped = envelope.kind === 'visit'
     ? typeof envelope.visit?.date === 'string' && typeof envelope.visit?.title === 'string' && Array.isArray(envelope.visit?.files) && envelope.visit.files.every(isFile)
+      && (envelope.visit.records === undefined || Array.isArray(envelope.visit.records))
     : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
   if (!shaped) return { ok: false, why: 'malformed' };
+  if (envelope.kind === 'visit') {
+    // A record is the clinic's word on what the file holds, kept as it says: one that does not check makes the whole visit not taken in, as any
+    // other part not in the guide's form does. What is kept is the record as checked, its strings made safe.
+    const checked = (r: unknown): ClinicRecord | null => { const p = parseClinicRecord(r); return p.ok ? p.record : null; };
+    const files = envelope.visit.files.map(f => (f.record === undefined ? f : { ...f, record: checked(f.record) }));
+    const records = (envelope.visit.records ?? []).map(checked);
+    if (files.some(f => f.record === null) || records.some(r => r === null)) return { ok: false, why: 'malformed' };
+    envelope = { ...envelope, visit: { ...envelope.visit, files: files as DeliveredFile[], records: records as ClinicRecord[] } };
+  }
   let signKey: Uint8Array;
   try {
     signKey = fromB64(s, envelope.clinic.sign_key);
@@ -114,9 +129,39 @@ export async function sealReply(privateKey: Uint8Array, clinicBoxKey: string, re
   return toB64(s, out);
 }
 
+/**
+ * One thing a visit brought: a file, its record, or both; the record with the visit's title and date where it names none, and as its clinic the
+ * sender's name (`sender`: the inbox's, which for an app is its reviewed name, not what the envelope calls itself). At most `VISIT_ITEMS`.
+ */
+export interface VisitItem { file: DeliveredFile | null; record: ClinicRecord | null }
+
+export function visitItems(envelope: Extract<Envelope, { kind: 'visit' }>, sender: string): VisitItem[] {
+  const { visit } = envelope;
+  // The visit's own title, date and clinic name fill what a record leaves out, checked as the record's would be; one that does not check is left out.
+  const filled = (r: ClinicRecord): ClinicRecord => {
+    const one = (key: 'title' | 'date' | 'provider', value: string): Partial<ClinicRecord> => {
+      if (r[key] !== undefined) return {};
+      const p = parseClinicRecord({ [key]: key === 'date' ? value : value.slice(0, 200) });
+      return p.ok ? { [key]: p.record[key] } : {};
+    };
+    return { ...r, ...one('title', visit.title), ...one('date', visit.date), ...one('provider', sender) };
+  };
+  return [
+    ...visit.files.map(f => ({ file: f, record: f.record ? filled(f.record) : null })),
+    ...(visit.records ?? []).map(r => ({ file: null, record: filled(r) })),
+  ].slice(0, VISIT_ITEMS);
+}
+
+/** A record sent with no file, written out as text: the device makes its pages from it, so the visit has an original to look at, share and print. */
+export function recordFile(record: ClinicRecord): File {
+  return new File([clinicRecordText(record)], `${safeName(record.title ?? 'visit')}.txt`, { type: 'text/plain' });
+}
+
+const safeName = (name: string) => name.replace(/[/\\\u0000-\u001f]/g, '_').slice(0, 120) || 'document';
+
 /** A delivered file as bytes, for the device to take in as an upload. */
 export async function fileOf(f: DeliveredFile): Promise<File> {
   const s = await sodium();
   const bytes = fromB64(s, f.data);
-  return new File([new Uint8Array(bytes)], f.name.replace(/[/\\\u0000-\u001f]/g, '_').slice(0, 120) || 'document', { type: f.type || 'application/octet-stream' });
+  return new File([new Uint8Array(bytes)], safeName(f.name), { type: f.type || 'application/octet-stream' });
 }

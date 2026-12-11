@@ -19,8 +19,8 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
   const find = db.prepare('SELECT * FROM source_files WHERE id = ? AND user_id = ?');
   const findByChecksum = db.prepare('SELECT * FROM source_files WHERE checksum = ? AND user_id = ?');
   const insert = db.prepare(`
-    INSERT INTO source_files (id, user_id, uploaded_at, original_filename, file_path, mime_type, checksum, status, chat_conversation_id, photo_set, sample, from_export)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
+    INSERT INTO source_files (id, user_id, uploaded_at, original_filename, file_path, mime_type, checksum, status, chat_conversation_id, photo_set, sample, from_export, clinic_record, sent_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
   `);
   const setStatus = db.prepare(
     'UPDATE source_files SET status = ?, error_message = ? WHERE id = ? AND user_id = ?',
@@ -79,6 +79,8 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
         input.photoSet ? 1 : 0,
         input.sample ? 1 : 0,
         input.fromExport ? 1 : 0,
+        input.clinicRecord ?? null,
+        input.sentBy ?? null,
       );
     },
 

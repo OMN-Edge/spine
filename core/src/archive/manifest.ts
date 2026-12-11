@@ -1,3 +1,4 @@
+import { clinicRecordSchema } from '../clinic-record.js';
 import { sha256Hex } from '../digest.js';
 import { z } from 'zod';
 import { DOC_TYPES } from '../llm/types.js';
@@ -102,6 +103,8 @@ const document = z.object({
   provider: text(500).nullable(),
   doc_type: z.enum(DOC_TYPES).nullable(),
   ai_summary: text(100_000).nullable(),
+  /** `clinic` where the summary is a clinic's record's own words. Absent from earlier exports. */
+  summary_by: z.enum(['clinic']).nullable().default(null),
   user_notes: text(100_000).nullable(),
   language: text(8).nullable(),
   reviewed: z.boolean(),
@@ -162,6 +165,9 @@ const file = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   /** Several photos bundled into a PDF, so a model reads it again as it would a photo. Absent from earlier exports. */
   photo_set: z.boolean().default(false),
+  /** Who sent it, where a clinic's app did, and the visit's record it sent (`clinic-record.ts`, checked as when it arrived). Absent from earlier exports. */
+  sent_by: text(200).nullable().default(null),
+  clinic_record: clinicRecordSchema.nullable().default(null),
   page_count: z.number().int().min(1).max(100_000),
   pages: z.array(page).min(1).max(100_000),
   documents: z.array(document).max(100_000),

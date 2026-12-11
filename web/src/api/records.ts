@@ -175,6 +175,14 @@ export const recordsApi = {
       for (const f of Array.from(files)) form.append('files', f);
       return appFetch('/api/source-files/upload', { method: 'POST', body: form }).then(r => r.json());
     },
+    /** A file of a visit a clinic sent, with who sent it, and its record where it has one: read from the record (`spine-core/clinic-record`), not by a model. */
+    uploadVisit: (file: File, record: unknown, sender: string) => {
+      const form = new FormData();
+      form.append('sent_by', sender);
+      if (record) form.append('record', JSON.stringify(record));
+      form.append('files', file);
+      return appFetch('/api/source-files/upload-visit', { method: 'POST', body: form }).then(r => r.json() as Promise<Array<{ id?: string; reason?: string; why?: string }>>);
+    },
     /** A scan session: the finished pages, in order, and the photos as they were taken, kept beside the document as its originals. */
     uploadScan: (pages: File[], originals: File[]) => {
       const form = new FormData();

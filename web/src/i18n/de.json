@@ -3729,5 +3729,9 @@
  "Signed you in": "Hat Sie angemeldet",
  "Sent you a visit or a request": "Hat Ihnen einen Besuch oder eine Anfrage geschickt",
  "You stopped its visits": "Sie haben ihre Besuche gestoppt",
- "You ended it": "Sie haben es beendet"
+ "You ended it": "Sie haben es beendet",
+ "{n} document {clinic} sent was already in your records, and was left as it was.|{n} documents {clinic} sent were already in your records, and were left as they were.": "{n} von {clinic} gesendetes Dokument war schon in Ihren Unterlagen und blieb, wie es war.|{n} von {clinic} gesendete Dokumente waren schon in Ihren Unterlagen und blieben, wie sie waren.",
+ "{n} file {clinic} sent could not be taken in.|{n} files {clinic} sent could not be taken in.": "{n} von {clinic} gesendete Datei konnte nicht aufgenommen werden.|{n} von {clinic} gesendete Dateien konnten nicht aufgenommen werden.",
+ "{n} more was not taken in: one visit holds at most {max} documents.|{n} more were not taken in: one visit holds at most {max} documents.": "{n} weiteres wurde nicht aufgenommen: Ein Besuch umfasst höchstens {max} Dokumente.|{n} weitere wurden nicht aufgenommen: Ein Besuch umfasst höchstens {max} Dokumente.",
+ "Sent by {name}": "Gesendet von {name}"
 }

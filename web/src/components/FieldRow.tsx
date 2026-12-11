@@ -79,10 +79,12 @@ export function FieldsSection<F extends { id: string; group_no: number | null }>
   row: (field: F) => ReactNode;
   children?: ReactNode;
 }) {
-  if (!children && fields.length === 0 && !empty) return null;
+  // A page passes its form only while editing (`{draft !== null && …}`), so `false` is no form: the list is drawn.
+  const form = children === false || children === null || children === undefined ? null : children;
+  if (!form && fields.length === 0 && !empty) return null;
   return (
     <Section id="section-fields" title={title} heading={heading}>
-      {children ?? (fields.length === 0 ? <p className="text-xs text-gray-500">{empty}</p> : (
+      {form ?? (fields.length === 0 ? <p className="text-xs text-gray-500">{empty}</p> : (
         <div className={`space-y-1 ${className}`}>
           {fields.filter(f => f.group_no === null).map(row)}
           {groupsOf(fields).map(([no, members]) => (

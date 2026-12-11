@@ -111,7 +111,7 @@ async function restore(
           title: d.title?.trim() || null, docDate: d.doc_date, provider: d.provider, docType: d.doc_type as DocType | null,
           aiSummary: d.ai_summary, language: cleanLanguageCode(d.language),
         });
-        await tx.documents.update(userId, docId, { user_notes: d.user_notes, reviewed: d.reviewed, needs_reading: d.needs_reading });
+        await tx.documents.update(userId, docId, { user_notes: d.user_notes, reviewed: d.reviewed, needs_reading: d.needs_reading, summary_by: d.summary_by });
         if (d.owner_edited.length > 0) await tx.documents.setEditedColumns(userId, docId, d.owner_edited);
         await tx.fields.rememberRemoved(userId, docId, d.removed_fields);
         await tx.measurements.rememberRemoved(userId, docId, d.removed_measurements);
