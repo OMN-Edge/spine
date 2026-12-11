@@ -12,7 +12,7 @@ import { useScreen } from '../components/ChatProvider';
 import DocumentFilters, { withFilter } from '../components/DocumentFilters';
 import { DemoLink, SampleBanner, useSampleRecords } from '../components/SampleRecords';
 import { useAuth } from '../auth';
-import GuideTip, { GetStarted, TryIt } from '../components/GuideTip';
+import GuideTip, { GetStarted, GROUPING_WAITS, TryIt } from '../components/GuideTip';
 import { useGuide } from '../guide';
 import { namesListed, useListTitles, useTerms } from '../useListTitles';
 import KindFilter from '../components/KindFilter';
@@ -139,12 +139,7 @@ export default function Timeline() {
         </div>
       )}
 
-      {waiting > 0 && (
-        <div role="status" className="mb-6 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
-          <span>{tn(waiting, '{n} upload is waiting for you to check how its pages were grouped. Its documents appear here once you confirm.', '{n} uploads are waiting for you to check how their pages were grouped. Their documents appear here once you confirm.')}</span>
-          <Link to="/upload" className="shrink-0 text-brand-600 hover:underline font-medium">{t('Check the grouping')}</Link>
-        </div>
-      )}
+      {waiting > 0 && <GroupingWaits count={waiting} />}
 
       {loading ? (
         <Loading />
@@ -191,6 +186,17 @@ export default function Timeline() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Uploads waiting for their grouping: the link leads to the first of them on the upload page, scrolled to, not to the top of a long list. */
+export function GroupingWaits({ count }: { count: number }) {
+  const { t, tn } = useI18n();
+  return (
+    <div role="status" className="mb-6 rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-wrap items-center justify-between gap-2">
+      <span>{tn(count, '{n} upload is waiting for you to check how its pages were grouped. Its documents appear here once you confirm.', '{n} uploads are waiting for you to check how their pages were grouped. Their documents appear here once you confirm.')}</span>
+      <Link to={GROUPING_WAITS} className="shrink-0 text-brand-600 hover:underline font-medium">{t('Check the grouping')}</Link>
     </div>
   );
 }
