@@ -1,0 +1,141 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
+import { getAccountsStore } from 'spine-core/store/index.js';
+import { buildTestApp, loginAs } from './helpers/app.js';
+import { createTestUser, giveJob } from './helpers/seed.js';
+
+/**
+ * "Sign in with Spine" through the composed app, played from a clinic app's side as docs/integrations.md tells it (SECURITY.md M-61): an app is
+ * registered and waits for the support job; a person allows it on the consent page with PKCE and an exact return address; the app exchanges the code
+ * once for an ID token it checks with the published key; a wrong verifier, another address, a used code or an ended grant gets nothing; the person
+ * ends it, and the inbox made for it ends too. Every key, address and name is invented.
+ */
+const ADMIN = 'admin-apps@example.com';
+const BACK = 'https://clinic-app.example/after-spine';
+const b64 = (n: number) => randomBytes(n).toString('base64url');
+const verifier = b64(48);
+const challenge = createHash('sha256').update(verifier).digest('base64url');
+
+describe('Sign in with Spine', () => {
+  let app: Awaited<ReturnType<typeof buildTestApp>>;
+  let dev: string, sofia: string, desk: string, mkt: string;
+  let appId = '';
+  let secret = '';
+  beforeAll(async () => {
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false } });
+    for (const e of [ADMIN, 'dev-ap@example.com', 'sofia-ap@example.com', 'desk-ap@example.com', 'mkt-ap@example.com']) await createTestUser(e);
+    await giveJob('desk-ap@example.com', { support: true }, false);
+    await giveJob('mkt-ap@example.com', { marketing: 'change' }, false);
+    [dev, sofia, desk, mkt] = await Promise.all(['dev-ap@example.com', 'sofia-ap@example.com', 'desk-ap@example.com', 'mkt-ap@example.com'].map(e => loginAs(app, e)));
+  });
+  afterAll(async () => { await app.close(); });
+  const call = (method: 'GET' | 'POST' | 'PUT', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...(cookie ? { cookie } : {}), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const inbox = (n: number) => ({ id: `inbox-for-app-${String(n).padStart(6, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(`t${n}`).digest('hex'), clinic_pin: b64(80) });
+  // The device makes a new inbox each time the person allows the app.
+  let made = 100;
+  const consent = (over: Record<string, unknown> = {}) => call('POST', '/api/oauth/consent', sofia, {
+    client_id: appId, redirect_uri: BACK, scope: ['openid', 'email', 'visits'], state: 'st-1', nonce: 'n-1', code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(made++), ...over,
+  });
+  const exchange = (code: string, over: Record<string, string> = {}) => app.inject({
+    method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://clinic-app.example' },
+    payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: appId, redirect_uri: BACK, code_verifier: verifier, client_secret: secret, ...over }).toString(),
+  });
+
+  it('registers an app that waits for the support job, and shows nothing of it until it is open', async () => {
+    const fields = { name: 'Clinica Exemplu', contact: 'dev@example.com', redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32) };
+    expect((await call('POST', '/api/clinic-apps', dev, { ...fields, redirect_uris: ['http://clinic-app.example/x'] })).statusCode).toBe(400);
+    expect((await call('POST', '/api/clinic-apps', dev, { ...fields, redirect_uris: ['https://clinic-app.example/x#frag'] })).statusCode).toBe(400);
+    const made = (await call('POST', '/api/clinic-apps', dev, { ...fields, confidential: true })).json();
+    appId = made.app.id;
+    secret = made.client_secret;
+    expect(made.app).toMatchObject({ state: 'review', confidential: true });
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, null)).statusCode).toBe(404);
+    expect((await call('GET', '/api/admin/clinic-apps', mkt)).statusCode).toBe(403);
+    expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps).toEqual([expect.objectContaining({ id: appId, owner_email: 'dev-ap@example.com' })]);
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
+    expect((await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, null)).json().app).toMatchObject({ name: 'Clinica Exemplu' });
+    // Only to an address it registered.
+    expect((await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent('https://evil.example/x')}`, null)).statusCode).toBe(404);
+  });
+
+  it('gives the app a code once, for its own address and PKCE, and an ID token signed with the published key', async () => {
+    expect((await consent({ redirect_uri: 'https://evil.example/x' })).json().code).toBe('redirect_uri');
+    expect((await consent({ scope: ['email'] })).json().code).toBe('scope');
+    expect((await consent({ code_challenge_method: 'plain' })).json().code).toBe('pkce');
+    expect((await consent({ inbox: undefined })).json().code).toBe('inbox');
+    const back = new URL((await consent()).json().redirect);
+    expect(back.origin + back.pathname).toBe(BACK);
+    expect(back.searchParams.get('state')).toBe('st-1');
+    const code = back.searchParams.get('code')!;
+    // A wrong verifier or a missing secret costs the code: it is good once.
+    expect((await exchange(code, { code_verifier: b64(48) })).json().error).toBe('invalid_grant');
+    expect((await exchange(code)).json().error).toBe('invalid_grant');
+    const code2 = new URL((await consent()).json().redirect).searchParams.get('code')!;
+    expect((await exchange(code2, { client_secret: 'wrong' })).statusCode).toBe(401);
+    const code3 = new URL((await consent()).json().redirect).searchParams.get('code')!;
+    const res = await exchange(code3);
+    expect(res.headers['access-control-allow-origin']).toBe('*');
+    const tokens = res.json();
+    expect(tokens).toMatchObject({ token_type: 'Bearer', scope: 'openid email visits', spine_sealed: expect.any(String) });
+    // The app checks the token with the key Spine publishes.
+    const discovery = (await call('GET', '/.well-known/openid-configuration', null)).json();
+    expect(discovery).toMatchObject({ code_challenge_methods_supported: ['S256'], id_token_signing_alg_values_supported: ['EdDSA'] });
+    const [jwk] = (await call('GET', '/api/oauth/jwks', null)).json().keys;
+    const [h, p, sig] = tokens.id_token.split('.');
+    expect(verify(null, Buffer.from(`${h}.${p}`), createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(sig, 'base64url'))).toBe(true);
+    const claims = JSON.parse(Buffer.from(p, 'base64url').toString());
+    expect(claims).toMatchObject({ aud: appId, nonce: 'n-1', email: 'sofia-ap@example.com', iss: discovery.issuer });
+    expect(claims.sub).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.access_token}` })).json()).toMatchObject({ sub: claims.sub, email: 'sofia-ap@example.com' });
+    expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.id_token}` })).statusCode).toBe(401);
+    // Neither token carries her account's id, so two apps cannot join her by it; the access token is typed as one.
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    for (const token of [tokens.id_token, tokens.access_token]) expect(Buffer.from(token.split('.')[1], 'base64url').toString()).not.toContain(sofiaId);
+    expect(JSON.parse(Buffer.from(tokens.access_token.split('.')[0], 'base64url').toString()).typ).toBe('at+jwt');
+  });
+
+  it('hands back state and nonce exactly as sent, and leaves no inbox behind a consent it refused', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    const back = new URL((await consent({ state: '  spaced state ', nonce: ' n ' })).json().redirect);
+    expect(back.searchParams.get('state')).toBe('  spaced state ');
+    const before = (await getAccountsStore().inboxes.list(sofiaId)).filter(i => i.state === 'open').length;
+    expect((await consent({ practice: '../nope' })).statusCode).toBe(400);
+    expect((await getAccountsStore().inboxes.list(sofiaId)).filter(i => i.state === 'open').length).toBe(before);
+  });
+
+  it('makes one inbox for the app, ends the one it replaces, and ends both what was allowed and the inbox when the person says', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    // Allowed again with a new inbox: the earlier one ends.
+    await consent({ inbox: inbox(2) });
+    const inboxes = await getAccountsStore().inboxes.list(sofiaId);
+    expect(inboxes.filter(i => i.state === 'open').map(i => i.id)).toEqual([inbox(2).id]);
+    // Ten open at most for an account, so one cannot fill the server with inboxes; the one an app replaces does not count.
+    for (let n = 0; n < 9; n++) await getAccountsStore().inboxes.create(sofiaId, { ...inbox(500 + n), label: 'x', created_at: new Date().toISOString() });
+    expect((await consent({ inbox: inbox(600) })).statusCode).toBe(200);
+    await getAccountsStore().inboxes.create(sofiaId, { ...inbox(700), label: 'x', created_at: new Date().toISOString() });
+    expect((await consent({ inbox: inbox(601) })).json().code).toBe('too_many');
+    for (let n = 0; n < 9; n++) await getAccountsStore().inboxes.end(sofiaId, inbox(500 + n).id, new Date().toISOString());
+    await getAccountsStore().inboxes.end(sofiaId, inbox(700).id, new Date().toISOString());
+    expect(inboxes.find(i => i.id === inbox(2).id)).toMatchObject({ app_id: appId, label: 'Clinica Exemplu' });
+    const grants = (await call('GET', '/api/app-grants', sofia)).json().grants;
+    expect(grants).toEqual([expect.objectContaining({ app: expect.objectContaining({ name: 'Clinica Exemplu' }), scopes: ['openid', 'email', 'visits'], state: 'open' })]);
+    const code = new URL((await consent({ inbox: inbox(3) })).json().redirect).searchParams.get('code')!;
+    expect((await call('POST', `/api/app-grants/${grants[0].id}/end`, sofia)).statusCode).toBe(200);
+    expect((await getAccountsStore().inboxes.list(sofiaId)).every(i => i.state === 'ended')).toBe(true);
+    expect((await exchange(code)).json().error).toBe('invalid_grant');
+  });
+
+  it('lets the support job close an open app: what people allowed it ends, its inboxes take nothing, and its tokens stop working', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-ap@example.com'))!.id;
+    const code = new URL((await consent({ inbox: inbox(900) })).json().redirect).searchParams.get('code')!;
+    const tokens = (await exchange(code)).json();
+    expect((await call('GET', '/api/admin/clinic-apps', desk)).json().apps.map((a: { id: string; state: string }) => [a.id, a.state])).toEqual([[appId, 'open']]);
+    expect((await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'declined', note: 'It asked patients for their passwords.' })).statusCode).toBe(200);
+    expect((await getAccountsStore().apps.grantOf(sofiaId, appId))?.state).toBe('ended');
+    expect((await getAccountsStore().inboxes.list(sofiaId)).find(i => i.id === inbox(900).id)?.state).toBe('ended');
+    expect((await call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.access_token}` })).statusCode).toBe(401);
+    expect((await call('GET', `/api/oauth/apps/${appId}?redirect_uri=${encodeURIComponent(BACK)}`, null)).statusCode).toBe(404);
+  });
+});

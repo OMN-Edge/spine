@@ -141,6 +141,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { delegationRoutes } = await import('../../routes/delegation.js');
   const { practiceRoutes } = await import('../../routes/practices.js');
   const { inboxRoutes } = await import('../../routes/inboxes.js');
+  const { appRoutes } = await import('../../routes/apps.js');
   const { relayRoutes } = await import('../../routes/relay.js');
   const { billingRoutes } = await import('../../routes/billing.js');
   const { familyRoutes } = await import('../../routes/family.js');
@@ -191,6 +192,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(vaultRoutes, options.vault ?? {});
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
   await app.register(inboxRoutes);
+  await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);
   await app.register(billingRoutes);

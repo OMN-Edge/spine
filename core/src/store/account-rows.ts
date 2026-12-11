@@ -38,7 +38,7 @@ export const MAX_PENDING_OPENS = 1000;
 /** Live emergency cards an account may have: one for each person it keeps records for. */
 export const MAX_CARDS = 10;
 
-export const BUNDLE_COLUMNS = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check, profile_id';
+export const BUNDLE_COLUMNS = 'id, user_id, created_at, expires_at, require_approval, size, blobs, blob_bytes, revoked_at, kind, pass_check, profile_id, opens_at';
 export const SHARE_REQUEST_COLUMNS = 'id, bundle_id, visitor_key, status, wrapped_key, note, country, requested_at, decided_at';
 export const OPEN_COLUMNS = 'id, bundle_id, at, country, document_id, count_view';
 
@@ -55,6 +55,7 @@ export const bundleOf = (r: Row): SharedBundle => ({
   passCheck: textOrNull(r.pass_check),
   kind: r.kind === 'card' ? 'card' : 'share',
   profileId: textOrNull(r.profile_id),
+  opensAt: textOrNull(r.opens_at),
 });
 
 export const requestOf = (r: Row): SharedRequest => ({

@@ -6,7 +6,7 @@ import type { TrendName, TrendSeries, SharedConnections, ChatSource, ChatStreamH
 export const shareApi = {
   share: {
     list: () => req<ShareLink[]>('/api/share-links'),
-    create: (body: { label?: string; scope: ShareScope; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null }) =>
+    create: (body: { label?: string; scope: ShareScope; scope_value?: unknown; expires_days?: number; expires_hours?: number; include_scans?: boolean; language?: string | null; require_approval?: boolean; allow_chat?: boolean; allow_download?: boolean; overview?: import('spine-core/share-overview').ShareOverview | null; opens_at?: string; expires_at?: string }) =>
       req<{ id: string; url: string; expires_at: string; approval_mail: boolean | null }>('/api/share-links', {
         method: 'POST',
         body: JSON.stringify(body),

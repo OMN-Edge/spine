@@ -115,7 +115,9 @@ Added after the launch, on the owner's word of 2026-12-09 (docs/doctors.md, SECU
 | FR-DOC-05 | Connecting asks what the doctor may see: nothing, today's visit (everything, for two hours), or the documents the patient picks, for up to thirty days; a link given to a doctor lets the doctor ask Spine's assistant about it unless the patient takes the tick off; the patient ends it or disconnects at any time | Must | Soon | Built |
 | FR-DOC-06 | Patient and doctor write to each other in conversations sealed between their two accounts, listed under the assistant in the chat panel; the assistant is not in them and they say they are not for emergencies | Must | Soon | Built |
 | FR-DOC-07 | A doctor can ask to see something in words; the patient's device offers the documents whose words match, and the patient chooses | Should | Soon | Built |
-| FR-DOC-08 | A clinic's own software can send each visit's documents to a patient's Spine once the patient connects it at the desk, and ask for a link for the length of the visit (docs/integrations.md) | Should | Soon | Built |
+| FR-DOC-08 | A clinic's own app can send each visit's documents to a patient's Spine once the patient allows it, and ask for a link for the visit (docs/integrations.md) | Should | Soon | Built |
+| FR-DOC-09 | "Sign in with Spine": a clinic's app registered with Spine and opened by a person signs patients and doctors in, with what each person ticks (email, name and date of birth, health summary, visits, appointment links, a doctor's practice), sealed to the app where only the device can read it; the person ends it under Account | Should | Soon | Built |
+| FR-DOC-10 | A link for an appointment, made when the patient books it in a clinic's app, opens two hours before the appointment and ends two hours after | Should | Soon | Built |
 
 ### Translation
 

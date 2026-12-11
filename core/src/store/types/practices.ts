@@ -46,8 +46,8 @@ export interface PracticeRecord extends PracticeFields {
   updated_at: string;
 }
 
-/** How a patient came to a practice: its code at the desk, its profile's address, a doctor's request after reading a link, or a clinic's software. */
-export type PracticeVia = 'code' | 'profile' | 'link';
+/** How a patient came to a practice: its code at the desk, its profile's address, a doctor's request after reading a link, or ticking it when they signed in to a clinic's app with Spine. */
+export type PracticeVia = 'code' | 'profile' | 'link' | 'clinic';
 
 /** A patient (`user_id`) connected with a practice (`practice_user_id`). Ended by either side; only the patient opens it again. */
 export interface PracticeLinkRecord {
@@ -233,6 +233,8 @@ export interface InboxRecord {
   token_hash: string;
   /** The clinic's signing key, pinned by the patient's device on the first delivery, sealed under the account key. */
   clinic_pin: string | null;
+  /** The registered app it was made for, when a person allowed one ("Sign in with Spine"); null for one connected by a code at the desk. */
+  app_id: string | null;
   state: 'open' | 'ended';
   created_at: string;
   ended_at: string | null;
@@ -243,7 +245,7 @@ export interface InboxDeliveryRecord { id: string; inbox_id: string; body: strin
 export interface InboxReplyRecord { id: string; inbox_id: string; body: string; created_at: string }
 
 export interface InboxRepository {
-  create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'>): Promise<void>;
+  create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'> & { app_id?: string | null; clinic_pin?: string | null }): Promise<void>;
   /** The account's inboxes, each with how many deliveries wait in it. */
   list(userId: string): Promise<Array<InboxRecord & { waiting: number }>>;
   end(userId: string, inboxId: string, now: string): Promise<boolean>;
@@ -261,4 +263,97 @@ export interface InboxRepository {
   deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number, maxAccountBytes: number): Promise<'ok' | 'full'>;
   /** The replies waiting for the clinic, removed as they are given. */
   takeReplies(inboxId: string): Promise<InboxReplyRecord[]>;
+}
+
+/**
+ * A clinic's app registered with Spine (docs/integrations.md, SECURITY.md **M-61**): what "Sign in with Spine" knows of it. Its id is the app's
+ * client_id; its keys are the app's own, public halves only.
+ */
+export interface ClinicAppRecord {
+  id: string;
+  /** The account that registered it. */
+  user_id: string;
+  name: string;
+  contact: string;
+  redirect_uris: string[];
+  /** Ed25519: what the app signs a delivery with. */
+  sign_key: string;
+  /** X25519: what a person's device seals to the app. */
+  box_key: string;
+  /** The hash of the app's secret, for an app on a server; null for one that proves itself by PKCE alone. */
+  secret_hash: string | null;
+  state: 'review' | 'open' | 'declined';
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What a person allowed an app: the scopes, whose records it sends to, and the inbox made for it. */
+export interface AppGrantRecord {
+  id: string;
+  user_id: string;
+  app_id: string;
+  scopes: string[];
+  profile_id: string | null;
+  inbox_id: string | null;
+  state: 'open' | 'ended';
+  created_at: string;
+  updated_at: string;
+  ended_at: string | null;
+}
+
+/** A sign-in's one-time code, by its hash. */
+export interface OAuthCodeRecord {
+  code_hash: string;
+  app_id: string;
+  user_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  nonce: string | null;
+  scopes: string[];
+  sealed: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export type ClinicAppFields = Pick<ClinicAppRecord, 'name' | 'contact' | 'redirect_uris' | 'sign_key' | 'box_key'>;
+
+export interface AppRepository {
+  // The account that registers apps.
+  register(userId: string, app: ClinicAppFields & { id: string; secret_hash: string | null }, now: string): Promise<void>;
+  /** The apps this account registered. */
+  mine(userId: string): Promise<ClinicAppRecord[]>;
+  /** Changes an app's fields; it then waits for a person again. */
+  change(userId: string, appId: string, app: ClinicAppFields, now: string): Promise<boolean>;
+  /** A new secret for the app (its hash), or none. */
+  setSecret(userId: string, appId: string, secretHash: string | null, now: string): Promise<boolean>;
+
+  // Anyone the app sends to Spine, and the token route: an app is public by its id (its name and its addresses are what a person is shown).
+  byId(appId: string): Promise<ClinicAppRecord | null>;
+
+  // The operator's side, after the support job is checked.
+  waiting(): Promise<ClinicAppRecord[]>;
+  /** The apps open now, for the support job to close one that misbehaves. */
+  opened(): Promise<ClinicAppRecord[]>;
+  /** Opens or declines an app waiting for review. */
+  decide(appId: string, state: 'open' | 'declined', note: string | null, reviewerId: string, now: string): Promise<boolean>;
+  /** Closes an open app: declined with the note, every grant of it ended, its codes gone, and every inbox made for it ended (what waits in them too). */
+  close(appId: string, note: string, reviewerId: string, now: string): Promise<boolean>;
+  /** A grant by its id, for the userinfo route: the access token names the grant, never the account. */
+  grantById(grantId: string): Promise<AppGrantRecord | null>;
+
+  // What a person allowed.
+  /** Keeps what the person allowed the app, replacing what they allowed it before; returns the inbox it had, if another, to end. */
+  allow(userId: string, grant: Pick<AppGrantRecord, 'id' | 'app_id' | 'scopes' | 'profile_id' | 'inbox_id'>, now: string): Promise<string | null>;
+  grants(userId: string): Promise<AppGrantRecord[]>;
+  grantOf(userId: string, appId: string): Promise<AppGrantRecord | null>;
+  /** Ends what the person allowed; returns the grant as it was, so its inbox is ended too. */
+  endGrant(userId: string, grantId: string, now: string): Promise<AppGrantRecord | null>;
+
+  // Codes.
+  putCode(userId: string, code: Omit<OAuthCodeRecord, 'user_id'>): Promise<void>;
+  /** Takes a code once: it is gone after this, whether or not it is used. Null when there is none or it has passed its time. */
+  takeCode(codeHash: string, now: string): Promise<OAuthCodeRecord | null>;
 }

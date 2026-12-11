@@ -1,7 +1,7 @@
 import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
-import type { InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
+import type { AppGrantRecord, AppRepository, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
 
 /**
  * Doctors on Spine (SECURITY.md **M-60**), written once for both engines: every statement is one statement, atomic on its own in SQLite and
@@ -247,15 +247,15 @@ export function practiceRepository(q: Query): PracticeRepository {
   };
 }
 
-const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, state, created_at, ended_at, last_at';
+const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, app_id, state, created_at, ended_at, last_at';
 
 /** A clinic's inbox (docs/integrations.md): every statement names the acting account, except the clinic's three, which name the inbox and its token's hash. */
 export function inboxRepository(q: Query): InboxRepository {
   const own = (userId: string, inboxId: string) => one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND user_id = $2`, [inboxId, owner(userId)]);
   return {
     async create(userId, i) {
-      await q('INSERT INTO clinic_inboxes (id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-        [i.id, owner(userId), i.label, i.profile_id, i.public_key, i.sealed_private_key, i.token_hash, i.created_at]);
+      await q('INSERT INTO clinic_inboxes (id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, created_at, app_id, clinic_pin) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+        [i.id, owner(userId), i.label, i.profile_id, i.public_key, i.sealed_private_key, i.token_hash, i.created_at, i.app_id ?? null, i.clinic_pin ?? null]);
     },
     async list(userId) {
       const rows = await many(q, `SELECT ${INBOX_COLUMNS.split(', ').map(c => `i.${c}`).join(', ')}, (SELECT COUNT(*) FROM clinic_deliveries d WHERE d.inbox_id = i.id) AS waiting
@@ -303,6 +303,97 @@ export function inboxRepository(q: Query): InboxRepository {
       const rows = await many<InboxReplyRecord>(q, 'SELECT id, inbox_id, body, created_at FROM clinic_replies WHERE inbox_id = $1 ORDER BY created_at, id', [inboxId]);
       for (const r of rows) await q('DELETE FROM clinic_replies WHERE id = $1 AND inbox_id = $2', [r.id, inboxId]);
       return rows;
+    },
+  };
+}
+
+const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
+const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at';
+const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
+const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris) });
+const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
+const asCode = (r: Record<string, unknown>): OAuthCodeRecord => ({ ...(r as unknown as OAuthCodeRecord), scopes: list(r.scopes) });
+
+/** Clinic apps and "Sign in with Spine" (docs/integrations.md): every statement names the acting account, except the exceptions in `types.ts`. */
+export function appRepository(q: Query): AppRepository {
+  const grantOf = async (userId: string, appId: string) => {
+    const r = await one(q, `SELECT ${GRANT_ROW_COLUMNS} FROM app_grants WHERE user_id = $1 AND app_id = $2`, [owner(userId), appId]);
+    return r ? asGrant(r) : null;
+  };
+  return {
+    async register(userId, a, now) {
+      await q(`INSERT INTO clinic_apps (id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`, [a.id, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), a.sign_key, a.box_key, a.secret_hash, now]);
+    },
+    async mine(userId) {
+      return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE user_id = $1 ORDER BY created_at`, [owner(userId)])).map(asApp);
+    },
+    async change(userId, appId, a, now) {
+      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, sign_key = $6, box_key = $7, state = 'review', updated_at = $8
+        WHERE id = $1 AND user_id = $2`, [appId, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), a.sign_key, a.box_key, now])) === 1;
+    },
+    async setSecret(userId, appId, secretHash, now) {
+      return (await changed(q, 'UPDATE clinic_apps SET secret_hash = $3, updated_at = $4 WHERE id = $1 AND user_id = $2', [appId, owner(userId), secretHash, now])) === 1;
+    },
+    async byId(appId) {
+      const r = await one(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE id = $1`, [appId]);
+      return r ? asApp(r) : null;
+    },
+    async waiting() {
+      return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE state = 'review' ORDER BY updated_at`)).map(asApp);
+    },
+    async opened() {
+      return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE state = 'open' ORDER BY name LIMIT 500`)).map(asApp);
+    },
+    async decide(appId, state, note, reviewerId, now) {
+      return (await changed(q, "UPDATE clinic_apps SET state = $2, review_note = $3, reviewed_by = $4, reviewed_at = $5, updated_at = $5 WHERE id = $1 AND state = 'review'",
+        [appId, state, note, owner(reviewerId), now])) === 1;
+    },
+    async close(appId, note, reviewerId, now) {
+      const n = await changed(q, "UPDATE clinic_apps SET state = 'declined', review_note = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $4 WHERE id = $1 AND state = 'open'", [appId, note, owner(reviewerId), now]);
+      if (n !== 1) return false;
+      await q("UPDATE app_grants SET state = 'ended', ended_at = $2, updated_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);
+      await q('DELETE FROM oauth_codes WHERE app_id = $1', [appId]);
+      await q('DELETE FROM clinic_deliveries WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
+      await q('DELETE FROM clinic_replies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
+      await q("UPDATE clinic_inboxes SET state = 'ended', ended_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);
+      return true;
+    },
+    async grantById(grantId) {
+      const r = await one(q, `SELECT ${GRANT_ROW_COLUMNS} FROM app_grants WHERE id = $1`, [grantId]);
+      return r ? asGrant(r) : null;
+    },
+    async allow(userId, g, now) {
+      const before = await grantOf(userId, g.app_id);
+      await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, profile_id, inbox_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+        ON CONFLICT (user_id, app_id) DO UPDATE SET scopes = excluded.scopes, profile_id = excluded.profile_id, inbox_id = excluded.inbox_id,
+          state = 'open', ended_at = NULL, updated_at = excluded.updated_at`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now]);
+      return before?.inbox_id && before.inbox_id !== g.inbox_id ? before.inbox_id : null;
+    },
+    async grants(userId) {
+      return (await many(q, `SELECT ${GRANT_ROW_COLUMNS} FROM app_grants WHERE user_id = $1 ORDER BY created_at DESC`, [owner(userId)])).map(asGrant);
+    },
+    grantOf,
+    async endGrant(userId, grantId, now) {
+      const id = owner(userId);
+      const r = await one(q, `SELECT ${GRANT_ROW_COLUMNS} FROM app_grants WHERE id = $1 AND user_id = $2 AND state = 'open'`, [grantId, id]);
+      if (!r) return null;
+      await q("UPDATE app_grants SET state = 'ended', ended_at = $3, updated_at = $3 WHERE id = $1 AND user_id = $2", [grantId, id, now]);
+      await q('DELETE FROM oauth_codes WHERE user_id = $1 AND app_id = $2', [id, r.app_id]);
+      return asGrant(r);
+    },
+    async putCode(userId, c) {
+      // Codes past their time go whenever one is made or taken, so an abandoned one is not kept beyond its two minutes for long.
+      await q('DELETE FROM oauth_codes WHERE expires_at <= $1', [c.created_at]);
+      await q(`INSERT INTO oauth_codes (code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [c.code_hash, c.app_id, owner(userId), c.redirect_uri, c.code_challenge, c.nonce, JSON.stringify(c.scopes), c.sealed, c.expires_at, c.created_at]);
+    },
+    async takeCode(codeHash, now) {
+      // One statement: two exchanges of the same code at once cannot both get it.
+      const [r] = await many(q, `DELETE FROM oauth_codes WHERE code_hash = $1 RETURNING ${CODE_COLUMNS}`, [codeHash]);
+      // Codes past their time go whenever one is taken.
+      await q('DELETE FROM oauth_codes WHERE expires_at <= $1', [now]);
+      return r && String(r.expires_at) > now ? asCode(r) : null;
     },
   };
 }

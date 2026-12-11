@@ -24,9 +24,19 @@ import {
  * How long a link lives, from `expires_hours` (1 to 720) or `expires_days` (1 to 30), not both; seven days when neither is given
  * (FR-SHR-02: from one hour to thirty days). Whole numbers only, so a typo cannot make a link that already ended.
  */
-function lifetimeMs(body: { expires_days?: unknown; expires_hours?: unknown }): { ms: number } | { error: string } {
-  const { expires_days: days, expires_hours: hours } = body;
-  if (days !== undefined && hours !== undefined) return { error: 'give expires_days or expires_hours, not both' };
+/** A full time with its zone, as a device sends it (`toISOString`). */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+function lifetimeMs(body: { expires_days?: unknown; expires_hours?: unknown; expires_at?: unknown }): { ms: number; at?: string } | { error: string } {
+  const { expires_days: days, expires_hours: hours, expires_at: at } = body;
+  if ([days, hours, at].filter(v => v !== undefined).length > 1) return { error: 'give one of expires_days, expires_hours or expires_at' };
+  // An exact end (a link for an appointment ends when the person was told it would), from a minute to thirty days on.
+  if (at !== undefined) {
+    const ms = typeof at === 'string' && ISO_TIME.test(at) ? Date.parse(at) - Date.now() : NaN;
+    if (!(ms >= 60_000 && ms <= 30 * 86_400_000)) return { error: 'expires_at must be a time from a minute to thirty days from now' };
+    // The time itself, not now plus a length measured a moment ago: the link ends exactly when the person was told.
+    return { ms, at: new Date(at as string).toISOString() };
+  }
   if (hours !== undefined) {
     if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > 720) return { error: 'expires_hours must be 1-720' };
     return { ms: hours * 3_600_000 };
@@ -358,9 +368,11 @@ export async function shareRoutes(app: HttpApp) {
       allow_chat?: unknown;
       allow_download?: unknown;
       overview?: unknown;
+      opens_at?: unknown;
+      expires_at?: unknown;
     };
   }>('/api/share-links', async (req, reply) => {
-    const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody } = req.body ?? {};
+    const { label, scope, scope_value, include_scans = false, language = null, require_approval = false, allow_chat = false, allow_download = false, overview: overviewBody, opens_at: opensAt = null } = req.body ?? {};
     const said = readOverview(overviewBody);
     if ('error' in said) return reply.status(400).send({ error: said.error });
     const named = readLabel(label);
@@ -389,7 +401,11 @@ export async function shareRoutes(app: HttpApp) {
 
     const id = uuidv4();
     const now = new Date();
-    const expires = new Date(now.getTime() + lifetime.ms);
+    const expires = lifetime.at ? new Date(lifetime.at) : new Date(now.getTime() + lifetime.ms);
+    // A link for an appointment, made when it is booked, opens only from a time before it: given, it is a time before the link's end.
+    if (opensAt !== null && (typeof opensAt !== 'string' || !ISO_TIME.test(opensAt) || Date.parse(opensAt) >= expires.getTime())) {
+      return reply.status(400).send({ error: 'opens_at must be a time before the link ends, or left out' });
+    }
 
     await getStore().shareLinks.create(req.userId, {
       id,
@@ -404,6 +420,7 @@ export async function shareRoutes(app: HttpApp) {
       allowChat: allow_chat,
       allowDownload: allow_download,
       overview: overviewText(said.overview),
+      opensAt: opensAt === null ? null : new Date(opensAt).toISOString(),
     });
 
     const host = hostOf();
@@ -546,7 +563,10 @@ export async function shareRoutes(app: HttpApp) {
     if (body.expires_days !== undefined || body.expires_hours !== undefined) {
       const lifetime = lifetimeMs(body);
       if ('error' in lifetime) return reply.status(400).send({ error: lifetime.error });
-      patch.expiresAt = new Date(Date.now() + lifetime.ms).toISOString();
+      patch.expiresAt = lifetime.at ?? new Date(Date.now() + lifetime.ms).toISOString();
+      // A link that opens later cannot be made to end before it opens: it would never open.
+      const opens = (await getStore().shareLinks.findFor(req.userId, req.params.id))?.opens_at;
+      if (opens && Date.parse(patch.expiresAt) <= Date.parse(opens)) return reply.status(400).send({ error: 'this link opens later; it must end after it opens', code: 'ends_before_it_opens' });
     }
     for (const [key, field] of [['include_scans', 'includeScans'], ['require_approval', 'requireApproval'], ['allow_chat', 'allowChat'], ['allow_download', 'allowDownload']] as const) {
       if (body[key] === undefined) continue;

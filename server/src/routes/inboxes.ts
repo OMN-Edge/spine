@@ -8,8 +8,9 @@ import { recipientOf } from '../mail/i18n.js';
 import { inboxMail } from '../practices/mail.js';
 
 /**
- * A clinic's software a patient connected at the desk (docs/integrations.md, SECURITY.md **M-60**). The patient's device makes an inbox: a key pair
- * (its private half sealed under the account key), and a token it shows in a code the clinic's software scans. The clinic then sends each visit's
+ * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
+ * visits ("Sign in with Spine", `routes/apps.ts`), their device makes an inbox: a key pair (its private half sealed under the account key), and a
+ * token it seals to the app with the rest of what the app may know. The clinic then sends each visit's
  * documents, or asks for a link for the visit, sealed to the inbox's key, with the token as its only proof: it has no account. The patient's device
  * takes what was sent in, and answers a request with a box only the clinic's key opens. The server keeps the token's hash, sealed bytes and times.
  */
@@ -18,7 +19,6 @@ const B64 = /^[A-Za-z0-9_-]+$/;
 const KEY_BYTES = 64;
 const SEALED_KEY_BYTES = 200;
 const PIN_BYTES = 400;
-const LABEL = 80;
 /** One delivery: eight megabytes sealed, in base64. */
 const DELIVERY_BYTES = 11_200_000;
 const WAITING = 30;
@@ -35,8 +35,23 @@ const tokenOf = (req: FastifyRequest): string | null => {
   return m ? m[1] : null;
 };
 const inboxOut = (i: InboxRecord & { waiting?: number }) => ({
-  id: i.id, label: i.label, profile_id: i.profile_id, public_key: i.public_key, sealed_private_key: i.sealed_private_key, clinic_pin: i.clinic_pin, state: i.state, created_at: i.created_at, ended_at: i.ended_at, last_at: i.last_at, waiting: i.waiting ?? 0,
+  id: i.id, label: i.label, profile_id: i.profile_id, public_key: i.public_key, sealed_private_key: i.sealed_private_key, clinic_pin: i.clinic_pin, app_id: i.app_id, state: i.state, created_at: i.created_at, ended_at: i.ended_at, last_at: i.last_at, waiting: i.waiting ?? 0,
 });
+
+/**
+ * An inbox as the patient's device sends it, when they allow a clinic's app to send them visits (`routes/apps.ts`): its id, whose records, its key
+ * twice (the private half sealed under the account key), its token's hash, and the app's signing key pinned under the account key. Null when any
+ * part is not what it may be.
+ */
+export function inboxFields(b: Record<string, unknown> | undefined): { id: string; profile_id: string; public_key: string; sealed_private_key: string; token_hash: string; clinic_pin: string } | null {
+  if (!b || typeof b.id !== 'string' || !ID.test(b.id) || typeof b.profile_id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.profile_id) || typeof b.public_key !== 'string' || !B64.test(b.public_key) || b.public_key.length > KEY_BYTES
+    || typeof b.sealed_private_key !== 'string' || !B64.test(b.sealed_private_key) || b.sealed_private_key.length > SEALED_KEY_BYTES || typeof b.token_hash !== 'string' || !/^[0-9a-f]{64}$/.test(b.token_hash)
+    || typeof b.clinic_pin !== 'string' || !B64.test(b.clinic_pin) || b.clinic_pin.length > PIN_BYTES) return null;
+  return { id: b.id, profile_id: b.profile_id, public_key: b.public_key, sealed_private_key: b.sealed_private_key, token_hash: b.token_hash, clinic_pin: b.clinic_pin };
+}
+
+/** How many inboxes an account may have open at once: one account cannot fill the server with them. */
+export const OPEN_INBOXES_LIMIT = OPEN_INBOXES;
 
 /** A clinic's software may run in a page of its own origin: its three routes answer any origin, carry no cookie, and say so. */
 function openToClinics(reply: FastifyReply): FastifyReply {
@@ -47,20 +62,6 @@ export async function inboxRoutes(app: FastifyInstance) {
   const store = () => getAccountsStore();
 
   // ---- The patient's side ----
-
-  app.post<{ Body: { id?: unknown; label?: unknown; profile_id?: unknown; public_key?: unknown; sealed_private_key?: unknown; token_hash?: unknown } }>('/api/inboxes', {
-    preHandler: [requireAuth], config: { rateLimit: { max: 20, timeWindow: '1 hour' } },
-  }, async (req, reply) => {
-    const b = req.body ?? {};
-    const label = typeof b.label === 'string' && b.label.length <= LABEL && !/[\u0000-\u001f]/.test(b.label) ? b.label.trim() : null;
-    if (typeof b.id !== 'string' || !ID.test(b.id) || label === null || typeof b.profile_id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.profile_id) || typeof b.public_key !== 'string' || !B64.test(b.public_key) || b.public_key.length > KEY_BYTES
-      || typeof b.sealed_private_key !== 'string' || !B64.test(b.sealed_private_key) || b.sealed_private_key.length > SEALED_KEY_BYTES || typeof b.token_hash !== 'string' || !/^[0-9a-f]{64}$/.test(b.token_hash)) {
-      return reply.status(400).send({ error: 'an inbox is its id, a name, whose records, its key twice and its token’s hash' });
-    }
-    if ((await store().inboxes.list(req.userId)).filter(i => i.state === 'open').length >= OPEN_INBOXES) return reply.status(409).send({ error: 'ten clinics at most: disconnect one first', code: 'too_many' });
-    await store().inboxes.create(req.userId, { id: b.id, label, profile_id: b.profile_id, public_key: b.public_key, sealed_private_key: b.sealed_private_key, token_hash: b.token_hash, created_at: new Date().toISOString() });
-    return reply.send({ ok: true });
-  });
 
   app.get('/api/inboxes', { preHandler: [requireAuth] }, async (req, reply) => {
     return reply.header('Cache-Control', 'no-store').send({ inboxes: (await store().inboxes.list(req.userId)).map(inboxOut) });
@@ -102,7 +103,10 @@ export async function inboxRoutes(app: FastifyInstance) {
     const token = tokenOf(req);
     if (!token || !ID.test(req.params.id)) return null;
     const inbox = await store().inboxes.byToken(req.params.id, sha256(token));
-    return inbox?.state === 'open' ? inbox : null;
+    if (inbox?.state !== 'open') return null;
+    // An inbox made for a registered app works only while the app is open: one the support job closed, or that waits after a change, sends nothing.
+    if (inbox.app_id && (await store().apps.byId(inbox.app_id))?.state !== 'open') return null;
+    return inbox;
   };
 
   app.options('/api/inbox/:id', async (_req, reply) => openToClinics(reply).status(204).send());

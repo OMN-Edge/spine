@@ -1,56 +1,92 @@
 # Apps that work with Spine
 
-How a clinic's own software (a dental practice's records, a clinic's front desk) works with Spine: what it may do, how it should look and read to the people who use it, and the exact protocol. It is written for whoever builds such software, and is the whole of what they need; nothing here depends on Spine's code. What Spine itself does with it is in [doctors.md](doctors.md), and the security entry is SECURITY.md **M-60**.
+How a clinic's own app (a dental practice's records, a clinic's front desk) works with Spine: "Sign in with Spine", what it may do, how it should look and read to the people who use it, and the exact protocol. It is written for whoever builds such software, and is the whole of what they need; nothing here depends on Spine's code. What Spine itself does with it is in [doctors.md](doctors.md), and the security entries are SECURITY.md **M-60** and **M-61**.
 
 ## What an app can do
 
-1. **Be connected by a patient, at the desk.** The patient opens Spine on their phone, chooses "Connect a clinic's software" in the chat panel, names the clinic and shows a code. The app scans it. From then on the app can write to that patient's Spine, and to nothing else.
-2. **Send each visit's documents.** After a visit, the app sends the documents (a PDF of the visit, a treatment plan, X-rays as images), sealed so that only the patient's devices open them. The patient's device takes them in the next time Spine is open, into the records of the person who was open when the code was shown, and reads them as it reads any upload.
-3. **Ask for a link for the visit.** At check-in, the app asks for a link of the patient's records for a few hours. The patient answers on their phone; if they say yes, the app gets the link's address, sealed to the app's own key, and opens it in a browser as any reader of a link does.
+1. **Sign people in with Spine.** A patient or a doctor presses "Sign in with Spine" in the app; Spine asks them what the app may have, each a tick they can take off; the app gets an ID token that says who they are (OpenID Connect, with PKCE). An app is registered with Spine first, and a person at Spine opens it before anyone can sign in to it.
+2. **Get what the person ticked, and nothing else.** Their email address, their name and date of birth, their allergies, medicines and conditions as their emergency card has them, a doctor's practice on Spine. What only the person's device can read (the name, the health summary) comes sealed to the app's own key; Spine's server carries it and cannot read it.
+3. **Send each visit's documents.** If the person ticks it, their device makes an inbox for the app and gives the app its address, sealed with the rest. After a visit, the app sends the documents (a PDF of the visit, a treatment plan, X-rays as images), sealed so that only the person's devices open them and signed with the app's key. The device takes them in the next time Spine is open, into the records that were open when the person allowed the app, and reads them as it reads any upload.
+4. **Get a link for an appointment, when it is booked.** If the person ticks it, the app sends them to Spine when they book; they give a link to their records that opens two hours before the appointment and ends two hours after it, and the app gets its address sealed to its own key. Spine's server gives nothing of the link outside that time.
+5. **Connect the patient with their doctor on Spine.** When the app knows which doctor the appointment is with (the doctor signed in to the app with Spine), it can name them; Spine offers the patient a tick to connect, and conversations then happen in Spine, not in the app.
 
-An app **cannot** read anything in a patient's Spine except a link the patient gives it, cannot find a patient, and cannot connect without the patient showing the code. A patient disconnects the app at any time, and from then on everything the app sends is refused.
+An app **cannot** read anything in a person's Spine except a link they give it, cannot find a person, cannot connect without the person signing in, and has no conversations of its own. A person ends what they allowed at any time, in Spine under Account; from then on the app cannot sign them in, and everything it sends to their inbox is refused.
 
 ## How the app should look and read
 
 The patient meets Spine's name in the app, and the doctor uses the app all day. These rules keep both of them clear about what happens where.
 
-- **Say what goes where, in the person's words.** "Send to the patient's Spine", not "sync" or "export". After sending: "Sent to Sofia's Spine. It appears there the next time she opens it."
-- **The patient connects, never the clinic.** The connect step is a camera view titled "Scan the code the patient shows in Spine", with one line under it: "The patient chooses this in Spine, under Clinic software." Never offer to look a patient up in Spine, invite a patient by e-mail to "join", or pre-fill anything from Spine.
-- **Show the connection on the patient's file**, as a state: "Spine: connected on 9 December", and "Spine: disconnected by the patient" when a send is refused with 404. A disconnected file offers nothing but scanning a new code.
-- **Ask for a link with the time it lasts**, and say what the patient will see: "Ask Sofia for a link to her records for 2 hours. She answers on her phone." While waiting: "Waiting for Sofia's answer." A no is shown as "Sofia did not give a link"; nothing more.
-- **Open a link the way a link is opened**: in the browser, in a tab of its own. Do not copy what it shows into the app's own records unless the doctor does it by hand, as they would from paper.
+- **The button says what it does.** "Sign in with Spine" where the app signs people in; "Connect your Spine" on a patient's file when they are already signed in another way. Never "sync", "import" or "export".
+- **Say what goes where, in the person's words.** "Send to the patient's Spine", not "sync". After sending: "Sent to Sofia's Spine. It appears there the next time she opens it."
+- **The person connects, never the clinic.** Never offer to look a patient up in Spine, invite a patient by e-mail to "join", or fill anything in from Spine that the person did not tick.
+- **Show the connection on the patient's file**, as a state: "Spine: connected on 9 December", and "Spine: disconnected by the patient" when a send is refused with 404, or a sign-in fails because the person ended it. A disconnected file offers nothing but signing in again.
+- **Ask for a link when the appointment is booked**, and say what the patient will see: "Spine will ask you for a link to your records for this appointment. It opens two hours before and ends two hours after." Never promise the link: the person may say no.
+- **Open a link the way a link is opened**: in the browser, in a tab of its own, from the time it opens. Do not copy what it shows into the app's own records unless the doctor does it by hand, as they would from paper.
 - **Use Spine's name as a word, not a logo.** Write "Spine" in the app's own type and colours. Do not use Spine's mark, its colours as the app's, or wording that makes the app look like part of Spine ("Spine Clinic"). The app is the clinic's; Spine is where the patient keeps their documents.
 - **Not for emergencies.** Nothing the app sends to Spine is read by anyone at Spine, and a patient may open it days later. Do not use it for anything urgent, and say so where staff could think otherwise.
-- **Keep the token like a password.** It is stored encrypted at rest, never shown, never logged, and never sent anywhere but the Spine server it came with.
+- **Keep secrets like passwords.** The app's private keys, its client secret, and each inbox's token are stored encrypted at rest, never shown, never logged, and never sent anywhere but the Spine server they came from.
 
 ## The protocol
 
-Everything is JSON over HTTPS to the Spine server the code names (`server` in the code), with no account and no cookie. The inbox's token is the app's only proof, sent as `Authorization: Bearer <token>`. These routes answer pages of any origin, so the app may be a web page.
+Everything is JSON over HTTPS to one Spine server, except the token request, which is a form (RFC 6749). The routes an app calls answer pages of any origin and take no cookie, so the app may be a web page. Spine publishes what it supports at `/.well-known/openid-configuration`.
 
 The cryptography is libsodium's (any binding: `libsodium-wrappers` in JavaScript, `pynacl` in Python, `sodium-native`, `libsodium` itself). Every byte string on the wire is base64url without padding.
 
-### 1. The app's keys
+### 1. The app's keys, and registering the app
 
-Once, when the app is installed for a clinic, make and keep:
+Once, when the app is set up, make and keep:
 
-- a signing key pair, Ed25519 (`crypto_sign_keypair`): the clinic's identity to every patient it connects with;
-- a box key pair, X25519 (`crypto_box_keypair`): what a patient's reply is sealed to.
+- a signing key pair, Ed25519 (`crypto_sign_keypair`): what every visit the app sends is signed with;
+- a box key pair, X25519 (`crypto_box_keypair`): what a person's device seals to the app.
 
-Keep the private halves as you keep the clinic's other secrets. A patient's device pins the signing key on the first delivery, and after that refuses anything signed with another; a clinic that loses its key asks each patient to connect again.
+Register the app in Spine at `/clinic-apps` (signed in to an account of whoever builds it): its name as patients and doctors know it, a contact, one to five addresses it sends people back to (https; `http://localhost` while it is built), and the two public keys. Tick "It runs on a server and can keep a secret" for an app with a server: it gets a client secret, shown once. An app in a page or on a phone proves itself by PKCE alone. The page gives the app its `client_id`. A person at Spine opens the app before anyone can sign in; a change to it waits for them again.
 
-### 2. The code
+Keep the private keys as you keep the app's other secrets. A person's device pins the app's signing key when they allow it, and opens nothing signed with another; an app that must change its keys registers the change and asks each person to sign in again.
 
-The code the patient shows is an address: `https://<server>/inbox#<data>`. `<data>` is base64url of this JSON:
+### 2. Signing a person in
+
+Send the person to `https://<server>/connect-app` with:
+
+| Parameter | Value |
+| --- | --- |
+| `response_type` | `code` |
+| `client_id` | the app's id |
+| `redirect_uri` | one of the addresses it registered, exactly |
+| `scope` | `openid` and any of `email`, `profile` (name and date of birth), `health` (allergies, medicines, conditions), `visits` (an inbox for visits), `links` (links for appointments), `practice` (a doctor's practice), separated by spaces |
+| `state` | a random value the app keeps, to match the answer to the request |
+| `nonce` | a random value, which comes back in the ID token |
+| `code_challenge`, `code_challenge_method` | PKCE: `S256` only |
+| `spine_doctor` | optional: the address of the doctor's practice (`slug` in their ID token), to offer the patient a tick to connect with them |
+
+The person signs in to Spine if they are not already, sees what the app asks for, and allows it or not. They come back to `redirect_uri` with `?code=…&state=…&iss=…`, or `?error=access_denied&state=…&iss=…`. Check `state` (it comes back exactly as sent) and `iss` (the server's address). The code is good once, for two minutes.
+
+Then `POST /api/oauth/token` with a form: `grant_type=authorization_code`, `code`, `client_id`, `redirect_uri`, `code_verifier`, and `client_secret` for an app that has one. A wrong value of any kind spends the code. The answer:
 
 ```json
-{ "v": 1, "server": "https://spinevault.eu", "inbox": "<id>", "key": "<the inbox's X25519 public key>", "token": "<token>" }
+{ "access_token": "…", "token_type": "Bearer", "expires_in": 600, "scope": "openid email visits", "id_token": "…", "spine_sealed": "…" }
 ```
 
-Keep all four with the patient's file. Check that `server` is the Spine server you expect before using it, and never follow it anywhere else. A phone's camera that opens the address shows a page saying it is for a clinic's software; the part after `#` never reaches the server.
+`scope` is what the person allowed, which may be less than was asked. The ID token is a JWT signed with EdDSA (Ed25519); check it with the key at `/api/oauth/jwks`: `iss`, `aud` (the app's id), `exp`, and `nonce`. `sub` is the person's identifier for this app: the same each time, different for every other app. With `email`: `email` and `email_verified`. With `practice`, for a doctor whose practice is open: `spine_practice` with its `slug`, the doctor's `name` and their profile's address. `GET /api/oauth/userinfo` with the access token (a JWT of type `at+jwt`, ten minutes) answers `sub` and the email. Neither token carries anything that names the person across apps.
+
+`spine_sealed` is what the person's device sealed to the app, or null. It is base64url of `{"v":1,"from":"<the person's X25519 public key for this app>","box":"<nonce || box>"}`; open the box with `crypto_box_open_easy(<box>, <nonce>, <from>, <the app's box private key>)` (the nonce is its first `crypto_box_NONCEBYTES`, 24 bytes). `from` is the person's key for this app alone (another app is given another), the same from every device: keep it with `sub` the first time, and refuse a later one that names another key. Check that `client_id` inside is the app's and `nonce` the one sent, as in the ID token. Inside:
+
+```json
+{
+  "v": 1,
+  "at": "2026-12-10T09:00:00.000Z",
+  "client_id": "<the app's id>",
+  "nonce": "<the nonce sent>",
+  "profile": { "name": "Sofia Exemplu", "born": "1990-01-01" },
+  "health": { "medications": ["…"], "allergies": ["…"], "conditions": ["…"], "blood_type": "", "notes": "", "written_on": "2026-11-30" },
+  "inbox": { "v": 1, "server": "https://spinevault.eu", "inbox": "<id>", "key": "<the inbox's X25519 public key>", "token": "<token>" }
+}
+```
+
+Each part is there only if the person ticked it. Keep `inbox` with the patient's file: it is where visits go.
 
 ### 3. Is the inbox open?
 
-`GET /api/inbox/<inbox>` with the token. `200 { "state": "open", "public_key": "…" }`, or `404` when the patient disconnected the app (or the token is wrong: the two are not told apart). Ask before sending, and treat a 404 as "disconnected by the patient".
+`GET /api/inbox/<inbox>` with the inbox's token as `Authorization: Bearer <token>`. `200 { "state": "open", "public_key": "…" }`, or `404` when the patient disconnected the app (or the token is wrong: the two are not told apart). Ask before sending, and treat a 404 as "disconnected by the patient".
 
 ### 4. Sending a visit
 
@@ -75,37 +111,35 @@ Then:
 
 1. `sig` = `crypto_sign_detached(<the envelope string's UTF-8 bytes>, <the signing private key>)`.
 2. `signed` = the JSON `{ "envelope": "<the envelope string, as signed>", "sig": "<sig>" }`. The envelope stays a string: what is verified is exactly the bytes that were signed.
-3. `body` = `crypto_box_seal(<signed's UTF-8 bytes>, <the inbox's public key from the code>)`.
+3. `body` = `crypto_box_seal(<signed's UTF-8 bytes>, <the inbox's public key>)`.
 4. `POST /api/inbox/<inbox>/deliveries` with the token and `{ "body": "<body>" }`.
 
 Files are PDFs or images (JPEG, PNG, HEIC), at most twenty, and the sealed body at most eight megabytes; send a large visit in several deliveries. Answers: `200 { "ok": true, "at": … }`; `400` for a body that is not one; `404` disconnected; `429 { "code": "full" }` when thirty deliveries (or eighty megabytes) wait for the patient's device, which takes them in when Spine is next open: try again later, and tell the staff the patient has not opened Spine.
 
-### 5. Asking for a link for the visit
+### 5. A link for an appointment, when it is booked
 
-The same envelope, with `"kind": "link_request"` and, in place of `visit`:
+With `links` allowed, when the person books, send them to `https://<server>/app-link` with `client_id`, `redirect_uri` (registered, exactly), `state`, `starts_at` and `ends_at`, both required (the appointment, ISO 8601 with its zone, `Z` or an offset, URL-encoded, starting within thirty days, at most twelve hours long), and an optional `note` (a line, 200 characters at most). Spine shows them the appointment and when the link will open and end; they give it or not. They come back to `redirect_uri` with the answer after the `#`, so it is in no server's log: `#spine_link=<reply>&state=…`, or `#error=access_denied&state=…`.
 
-```json
-"request": { "hours": 2, "note": "For today's visit at 14:00." }
-```
-
-`hours` is from 1 to 720. Sign, seal and send it as a visit. Then ask for replies:
-
-`GET /api/inbox/<inbox>/replies` with the token: `200 { "replies": [ { "body": "…", "at": "…" } ] }`. Each reply is given once and then removed; ask every few seconds while waiting at the desk, and stop after a few minutes. A reply's `body` is a nonce (`crypto_box_NONCEBYTES`, 24 bytes) followed by a box; open it with `crypto_box_open_easy(<box>, <nonce>, <the inbox's public key>, <the app's box private key>)`. It opens only if the patient's device made it, and holds:
+The reply is a nonce (`crypto_box_NONCEBYTES`, 24 bytes) followed by a box; open it with `crypto_box_open_easy(<box>, <nonce>, <the inbox's public key>, <the app's box private key>)`. It opens only if the person's device made it, with the inbox made for the app, and holds:
 
 ```json
-{ "v": 1, "kind": "link", "address": "https://spinevault.eu/share/<id>#<key>", "until": "2026-12-09T16:00:00.000Z" }
+{ "v": 1, "kind": "link", "address": "https://spinevault.eu/share/<id>#<key>", "until": "2026-12-17T13:00:00.000Z", "opens": "2026-12-17T08:00:00.000Z", "appointment": "2026-12-17T10:00:00.000Z" }
 ```
 
-or `{ "v": 1, "kind": "declined" }`. Open `address` in a browser; it ends at `until`, and the patient sees each time it is opened, from which country, and what was read.
+The link holds everything in those records and follows them while the person's Spine is open. Before `opens` it shows a page that says when it opens and nothing else; it ends at `until`. Keep `address` with the appointment, and open it in a browser from `opens` on. The person sees each time it is opened, from which country, and what was read.
 
-### 6. Disconnection
+### 6. Asking for a link through the inbox
 
-The patient disconnects in Spine. Every route then answers `404` for that inbox, whatever was waiting is removed, and the app shows the patient's file as disconnected. There is nothing for the app to call to disconnect itself: it forgets the code.
+An app can also ask through the inbox, for a person who is at the desk with Spine open: the same envelope as a visit, with `"kind": "link_request"` and, in place of `visit`, `"request": { "hours": 2, "note": "For today's visit at 14:00." }` (`hours` from 1 to 720). Sign, seal and send it as a visit. Then `GET /api/inbox/<inbox>/replies` with the inbox's token: `200 { "replies": [ { "body": "…", "at": "…" } ] }`. Each reply is given once and then removed; ask every few seconds while waiting, and stop after a few minutes. A reply opens as in step 5 and holds `{ "v": 1, "kind": "link", "address": "…", "until": "…" }` or `{ "v": 1, "kind": "declined" }`.
+
+### 7. When the person ends it
+
+The person ends what they allowed in Spine, under Account, or disconnects the app's inbox in the chat panel. Spine's support job can also close an app that misbehaves, which does the same for everyone who allowed it. A sign-in with that person then fails, every inbox route answers `404`, and whatever was waiting is removed; the app shows the person's file as disconnected. There is nothing for the app to call to end it itself: it forgets the inbox.
 
 ## Testing an app
 
-Run a Spine of your own (`docs/self-host.md`), make an account, connect the app with a code from that account, and send to it. `web/src/crypto/inbox.test.ts` plays the app's side of every step above in TypeScript, from this page alone, and is the reference when a byte does not match.
+Run a Spine of your own (`docs/self-host.md`), make an account, register the app at `/clinic-apps`, open it as an administrator (Support, Clinic apps), and sign in to it. `server/src/__tests__/apps.test.ts` plays the app's side of signing in, and `web/src/crypto/inbox.test.ts` of opening what was sealed, sending a visit and opening a reply, in TypeScript, from this page alone: they are the reference when a byte does not match.
 
 ## What Spine keeps
 
-The server keeps the hash of the token, whose records the inbox is for (a random id), the sealed deliveries until the patient's device takes them in, the sealed replies until the app takes them, and when the inbox was made, last written to and ended. It opens none of them. The name the patient gave the clinic is shown only to the patient. Deleting the patient's account removes all of it.
+For the app: its name, contact, return addresses, public keys, the hash of its secret, and the review. For each person who allowed it: what they allowed and when, whose records its visits go to, the inbox made for it, and a sign-in's code (by its hash) for its two minutes. For the inbox: the hash of its token, the sealed deliveries until the person's device takes them in, the sealed replies until the app takes them, and when it was made, last written to and ended. It opens none of what was sealed. Deleting the person's account removes all of theirs; deleting the account that registered the app removes the app and ends every inbox made for it.

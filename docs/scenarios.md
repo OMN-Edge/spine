@@ -1402,14 +1402,24 @@ Patient and doctor write in a conversation sealed between their accounts. The do
 
 Status: auto for the server's part and the sealing (`practices.test.ts`, `practice.test.ts`).
 
-### 20.5 A clinic's software sends a visit
-At the desk the patient shows a code from "Connect a clinic's software"; the clinic's software scans it, sends the visit's documents after the visit, and at check-in asks for a link for two hours, which the patient gives on their phone.
+### 20.5 A clinic's app, signed in to with Spine, sends a visit
+Someone registers a clinic's app at `/clinic-apps`; a person with the support job opens it under Support, Clinic apps. A patient presses "Sign in with Spine" in the app, ticks on the consent page what it may have, and goes back to it; after a visit the app sends the documents.
 
-- Only with the code's token, from any origin; a disconnected inbox, an unknown one and a wrong token are one 404.
-- The patient's device takes the files in as uploads into the records open when the code was shown, and refuses anything signed by another key than the clinic's first.
-- A link's address goes back boxed to the clinic's key.
+- An app waits for a person before anyone can sign in to it, and a change sends it back; the consent page shows it only for a return address it registered, and sends the person back only there.
+- PKCE is needed of every app, and the secret of one that has it; a code is good once, for two minutes, and not for a person who ended what they allowed. The ID token checks with the published key; each app has its own identifier for the person.
+- What the device seals (name and date of birth, the health summary, the inbox) opens only with the app's key; the app's signing key is pinned when the person allows it, so a delivery signed by any other is refused from the first.
+- Ending it under Account ends the app's inbox; deleting the account that registered the app ends every inbox made for it.
 
-Status: auto for the server's part (`server/src/__tests__/inboxes.test.ts` on SQLite, Postgres and the accounts-only store) and for both sides of the sealing, the clinic's played from docs/integrations.md (`web/src/crypto/inbox.test.ts`).
+Status: auto for the server's part, played from docs/integrations.md (`server/src/__tests__/apps.test.ts`, `inboxes.test.ts`; the store on SQLite and Postgres in `core/src/__tests__/practice-store.test.ts`), for both sides of the sealing (`web/src/crypto/inbox.test.ts`) and for reading the app's request (`web/src/app-requests.test.ts`).
+
+### 20.6 A link for an appointment, made when it is booked
+The patient books in the clinic's app; the app sends them to Spine with the appointment's time; they give the link and go back.
+
+- The link opens two hours before the appointment and ends two hours after; before then every reader route gives nothing and the reader's page says when it opens.
+- Its address goes back to the app sealed from the app's inbox, after the `#`; a no goes back the same way.
+- Only for an app the person allowed to ask for links, and only with the records its visits go to open.
+
+Status: auto for the server's part (`server/src/__tests__/shared.test.ts`, `share.test.ts`) and the window and the answer's address (`web/src/app-requests.test.ts`).
 
 ## Gaps found while writing this
 

@@ -74,9 +74,9 @@ export default function ForDoctors() {
         <P>{t('You give your college membership certificate and your number in your college’s register. A person at Spine looks at both before the practice opens. Your profile links to your entry in the register, so a patient can look for themselves; the certificate is never shown to patients. Spine does not vouch for anyone.')}</P>
         <P>{t('Then a profile: your name and photo, what you practise, the languages you speak, when you answer, and the places you see patients, if you want to list them.')}</P>
       </Section>
-      <Section title={t('Clinic software that works with Spine')}>
-        <P>{t('A clinic’s own software can send each visit’s documents to a patient’s Spine, once the patient shows it a code at the desk, and ask for a link for the length of the visit, which the patient gives or refuses on their phone. It can never read anything else, or find a patient.')}</P>
-        <p className="mt-4"><ExternalLink href="/integrations">{t('The guide for clinic software')}</ExternalLink></p>
+      <Section title={t('Clinic apps that work with Spine')}>
+        <P>{t('A clinic’s own app can let patients and doctors sign in with Spine. A patient ticks what it may have: their name, their allergies and medicines, the documents of each visit sent to their Spine, and a link to their records when they book an appointment, which opens two hours before it and ends two hours after. The app can also offer a patient a tick to connect with you on Spine.')}</P>
+        <p className="mt-4"><ExternalLink href="/integrations">{t('The guide for clinic apps')}</ExternalLink></p>
       </Section>
       <Section title={t('What Spine is')}>
         <P>{t('Spine keeps a person’s medical records in one place that only they can open, shows a report in the reader’s language, and lets them share exactly what a doctor needs.')}</P>

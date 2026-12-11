@@ -90,7 +90,8 @@ spine/
 │       ├── same-origin.ts, reset-proof.ts # a request that changes something must come from the app's own origin (S-50); the signature a reset must carry, checked against the vault's verifier (S-38)
 │       ├── trust-anchors.ts, vault-keys.ts, backup.ts  # the signature trust anchors, the vault's keys, the VACUUM INTO snapshot + vault mirror run by spine-backup.timer
 │       ├── relay/          # the relay service: token.ts (the pass), relay.ts (checks, runs the task through the configured provider adapter, stores nothing), serve.ts (reads the settings and listens), main.ts (`node dist/relay/main.js`: registers the store and the vendors, then serves)
-│       ├── practices/      # doctors on Spine (docs/doctors.md): register.ts (the register step, the one CMSR lookup), mail.ts; routes/practices.ts serves them
+│       ├── practices/      # doctors on Spine (docs/doctors.md): register.ts (the register step, the one CMSR lookup), certificates.ts, mail.ts; routes/practices.ts serves them
+│       ├── apps/           # "Sign in with Spine" for clinic apps (docs/integrations.md): tokens.ts (the EdDSA signer, pairwise subjects, PKCE); routes/apps.ts serves it
 │       ├── routes/         # auth.ts (login + second step), accounts.ts, totp.ts, passkeys.ts, enrolment.ts (a device let in by one that is signed in), sessions.ts, own-account.ts, vault.ts, shared.ts, family.ts (accounts that share one plan, each holding a seat), reminders.ts (the dates of follow-up reminders, and the mail on the day), relay.ts, trust-anchors.ts
 │       ├── testing/        # stand-in.ts (a model for tests) and stand-in-relay.ts (the relay's entry point with it, for check:app): in no build
 │       └── __tests__/      # Vitest tests that drive the composed app, plus helpers/app.ts (buildTestApp) and helpers/seed.ts
@@ -187,7 +188,7 @@ What it must do (the `FR-`, `TR-` and `CR-` IDs cited around the repo): [docs/re
 | Sign-in, sessions, two-factor, passkeys | [docs/design-decisions.md](docs/design-decisions.md#accounts-and-sign-in) |
 | Profiles, family, the emergency card | [docs/design-decisions.md](docs/design-decisions.md#people-family-and-the-emergency-card) |
 | Doctors on Spine: practices, connections, conversations | [docs/doctors.md](docs/doctors.md) |
-| A clinic's software sending visits to Spine | [docs/integrations.md](docs/integrations.md) |
+| A clinic's app: "Sign in with Spine", visits, appointment links | [docs/integrations.md](docs/integrations.md) |
 | The device core, the vault, native tools | [docs/design-decisions.md](docs/design-decisions.md#the-device-and-the-vault) and [docs/crypto-design.md](docs/crypto-design.md) |
 | A setting | [docs/configuration.md](docs/configuration.md) |
 | Opening sign-up to anyone: limits, floods, what is missing | [docs/open-registration.md](docs/open-registration.md) |

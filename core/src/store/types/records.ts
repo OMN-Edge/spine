@@ -695,6 +695,8 @@ export interface NewShareLink {
   /** The reader may download a document's pages as a PDF (only with scans; T-68). */
   allowDownload?: boolean;
   overview?: string | null;
+  /** When the link starts to open; null or left out: at once. */
+  opensAt?: string | null;
 }
 
 /** A live link with its owner resolved, which is what scopes a share read. */

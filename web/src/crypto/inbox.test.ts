@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
-import { fileOf, inboxAddress, newInbox, openDelivery, openInboxKey, sealReply, type Envelope, type InboxCode, type Signed } from './inbox';
+import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, sealReply, type Envelope, type InboxCode, type Signed } from './inbox';
+import { sealForApp } from './apps';
 
 /**
- * SECURITY.md M-60 and docs/integrations.md: a clinic's software, played here from the guide alone, scans the code, seals a signed visit to the inbox,
- * and opens the reply; the patient's device opens only a delivery signed by the clinic it pinned on the first one, and only with the account's keys.
+ * SECURITY.md M-60, M-61 and docs/integrations.md: a clinic's app, played here from the guide alone, opens what the person's device sealed to it when
+ * they signed in with Spine, seals a signed visit to the inbox it names, and opens the reply; the patient's device opens only a delivery signed by the
+ * app's registered key (pinned when the person allowed it, or on the first delivery for an inbox with no pin), and only with the account's keys.
  */
 const FAST = { alg: 'argon2id13' as const, ops: 2, memKiB: 19456 };
 const account = async () => (await createAccountKeys('a long enough master password', FAST)).unlocked;
@@ -23,6 +25,13 @@ async function clinicApp(name: string) {
       const signed: Signed = { envelope, sig: toB64(s, s.crypto_sign_detached(s.from_string(envelope), sign.privateKey)) };
       return toB64(s, s.crypto_box_seal(s.from_string(JSON.stringify(signed)), fromB64(s, code.key)));
     },
+    /** What the token response's `spine_sealed` holds, opened with the app's box key: the account's key it came from, and what was ticked. */
+    signedIn: (sealed: string) => {
+      const outer = JSON.parse(s.to_string(fromB64(s, sealed))) as { v: 1; from: string; box: string };
+      const bytes = fromB64(s, outer.box);
+      const nonce = bytes.slice(0, s.crypto_box_NONCEBYTES);
+      return { from: outer.from, payload: JSON.parse(s.to_string(s.crypto_box_open_easy(bytes.slice(s.crypto_box_NONCEBYTES), nonce, fromB64(s, outer.from), box.privateKey))) };
+    },
     read: (code: InboxCode, reply: string) => {
       const bytes = fromB64(s, reply);
       const nonce = bytes.slice(0, s.crypto_box_NONCEBYTES);
@@ -32,16 +41,32 @@ async function clinicApp(name: string) {
 }
 
 describe('a clinic’s inbox', () => {
-  it('carries a signed visit from the clinic that scanned the code, and pins that clinic', async () => {
+  it('gives the app its inbox sealed when the person signs in, and takes only the app’s signed visits from the first', async () => {
     const sofia = await account();
     const inbox = await newInbox(sofia, 'https://spine.test');
-    const address = await inboxAddress(inbox.code);
     const s = await sodium();
-    const scanned = JSON.parse(s.to_string(fromB64(s, address.split('#')[1]))) as InboxCode;
+    const albastra = await clinicApp('Clinica Albastră');
+    const payload = { v: 1 as const, at: '2026-12-09T09:00:00.000Z', client_id: 'app-1', nonce: 'n-1', profile: { name: 'Sofia Exemplu', born: '1990-01-01' }, inbox: inbox.code };
+    const sealed = await sealForApp(sofia, { id: 'app-1', box_key: albastra.clinic.box_key }, payload);
+    const opened = albastra.signedIn(sealed);
+    // Her key for this app: the same each time, not the account's, and another for every other app, so two apps cannot join her by it.
+    expect(opened.from).not.toBe(toB64(s, sofia.publicKey));
+    expect(albastra.signedIn(await sealForApp(sofia, { id: 'app-1', box_key: albastra.clinic.box_key }, payload)).from).toBe(opened.from);
+    expect(albastra.signedIn(await sealForApp(sofia, { id: 'app-2', box_key: albastra.clinic.box_key }, payload)).from).not.toBe(opened.from);
+    expect(opened.payload).toMatchObject({ client_id: 'app-1', nonce: 'n-1' });
+    expect(opened.payload.profile).toEqual({ name: 'Sofia Exemplu', born: '1990-01-01' });
+    const scanned = opened.payload.inbox as InboxCode;
     expect(scanned).toEqual({ v: 1, server: 'https://spine.test', inbox: inbox.id, key: inbox.publicKey, token: inbox.token });
     expect(inbox.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+    // Another app cannot open it.
+    const other = await clinicApp('Other');
+    expect(() => other.signedIn(sealed)).toThrow();
+    // Pinned when she allowed it: another key is refused from the very first delivery.
+    const pinned = await pinAppKey(sofia, inbox.id, albastra.clinic.sign_key);
+    const keyNow = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
+    const stranger = await clinicApp('Clinica Albastră');
+    expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: pinned }, keyNow!, stranger.send(scanned, { kind: 'link_request', request: { hours: 2 } }))).toEqual({ ok: false, why: 'other_clinic' });
 
-    const albastra = await clinicApp('Clinica Albastră');
     const body = albastra.send(scanned, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control', files: [{ name: 'plan.pdf', type: 'application/pdf', data: toB64(s, s.from_string('%PDF-1.4 invented')) }] } });
     const key = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
     const first = await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, body);
@@ -74,7 +99,7 @@ describe('a clinic’s inbox', () => {
     expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, visitWithout)).toEqual({ ok: false, why: 'malformed' });
   });
 
-  it('answers a request for a link in a box only the clinic opens, from the inbox it scanned', async () => {
+  it('answers a request for a link in a box only the clinic opens, from the inbox made for it', async () => {
     const sofia = await account();
     const inbox = await newInbox(sofia, 'https://spine.test');
     const clinic = await clinicApp('Clinica Albastră');

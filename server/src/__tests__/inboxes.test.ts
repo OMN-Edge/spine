@@ -6,7 +6,7 @@ import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser } from './helpers/seed.js';
 
 /**
- * A clinic's software writing to an inbox a patient connected (docs/integrations.md, SECURITY.md M-60): only with the inbox's token, from any origin,
+ * A clinic's software writing to an inbox a patient allowed (docs/integrations.md, SECURITY.md M-60, M-61): only with the inbox's token, from any origin,
  * with no cookie; sealed bytes within bounds; the patient mailed once with nothing of who; the patient's device takes them and answers; an ended
  * inbox, an unknown one and a wrong token are one 404. The keys and the token are invented.
  */
@@ -32,9 +32,10 @@ describe('a clinic’s inbox', () => {
   const ID = 'inbox-of-sofia-0001';
   const clinic = (token = TOKEN) => ({ authorization: `Bearer ${token}`, origin: 'https://clinic-app.example' });
 
-  it('is made by the patient’s device, and opens to a clinic only with its token', async () => {
-    expect((await call('POST', '/api/inboxes', { cookie: sofia }, { id: ID, label: 'Clinica Albastră', profile_id: 'profile-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: 'nothex' })).statusCode).toBe(400);
-    expect((await call('POST', '/api/inboxes', { cookie: sofia }, { id: ID, label: 'Clinica Albastră', profile_id: 'profile-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: HASH })).statusCode).toBe(200);
+  it('opens to a clinic only with its token', async () => {
+    // Made by the patient's device when they allow a clinic's app (apps.test.ts); here, straight in the store.
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-in@example.com'))!.id;
+    await getAccountsStore().inboxes.create(sofiaId, { id: ID, label: 'Clinica Albastră', profile_id: 'profile-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: HASH, created_at: new Date().toISOString() });
     expect((await call('GET', `/api/inbox/${ID}`, clinic())).json()).toEqual({ state: 'open', public_key: 'pk' });
     expect((await call('GET', `/api/inbox/${ID}`, clinic('x'.repeat(36)))).statusCode).toBe(404);
     expect((await call('GET', `/api/inbox/${ID}`, { origin: 'https://clinic-app.example' })).statusCode).toBe(404);
@@ -43,12 +44,6 @@ describe('a clinic’s inbox', () => {
     expect(pre.statusCode).toBe(204);
     expect(pre.headers['access-control-allow-origin']).toBe('*');
     expect((await call('GET', '/api/inboxes', { cookie: radu })).json().inboxes).toEqual([]);
-    // Ten open at most for an account, so one cannot fill the server with inboxes.
-    for (let i = 0; i < 10; i++) {
-      const res = await call('POST', '/api/inboxes', { cookie: radu }, { id: `inbox-of-radu-${String(i).padStart(6, '0')}`, label: 'x', profile_id: 'p', public_key: 'pk', sealed_private_key: 'sk', token_hash: String(i).padStart(64, 'a') });
-      expect(res.statusCode).toBe(200);
-    }
-    expect((await call('POST', '/api/inboxes', { cookie: radu }, { id: 'inbox-of-radu-eleventh', label: 'x', profile_id: 'p', public_key: 'pk', sealed_private_key: 'sk', token_hash: 'b'.repeat(64) })).json().code).toBe('too_many');
   });
 
   it('keeps sealed deliveries from another origin, mails the patient once with nothing of who, and lets only the patient take them', async () => {

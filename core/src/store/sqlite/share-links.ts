@@ -18,7 +18,7 @@ import type {
  * hand a client a capability digest (S-8).
  */
 const SUMMARY_COLUMNS = `id, label, scope, scope_value, created_at, expires_at, revoked,
-  view_count, last_accessed_at, include_scans, language, require_approval, allow_chat, allow_download, overview,
+  view_count, last_accessed_at, include_scans, language, require_approval, allow_chat, allow_download, overview, opens_at,
   (SELECT COUNT(*) FROM share_access_requests r
     WHERE r.share_link_id = share_links.id AND r.user_id = share_links.user_id AND r.status = 'pending') AS pending_requests`;
 
@@ -28,7 +28,7 @@ const asSummary = (r: Record<string, unknown>): ShareLinkSummary => ({
   created_at: r.created_at as string, expires_at: r.expires_at as string, revoked: !!r.revoked, view_count: Number(r.view_count),
   last_accessed_at: (r.last_accessed_at as string | null) ?? null, include_scans: !!r.include_scans, language: (r.language as string | null) ?? null,
   require_approval: !!r.require_approval, allow_chat: !!r.allow_chat, allow_download: !!r.allow_download, overview: (r.overview as string | null) ?? null,
-  pending_requests: Number(r.pending_requests),
+  opens_at: (r.opens_at as string | null) ?? null, pending_requests: Number(r.pending_requests),
 });
 
 const asRequest = (r: Record<string, unknown>): ShareRequest => ({
@@ -42,14 +42,14 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
   const list = db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM share_links WHERE user_id = ? ORDER BY created_at DESC`);
 
   const insert = db.prepare(`
-    INSERT INTO share_links (id, user_id, label, scope, scope_value, created_at, expires_at, include_scans, language, require_approval, allow_chat, allow_download, overview)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO share_links (id, user_id, label, scope, scope_value, created_at, expires_at, include_scans, language, require_approval, allow_chat, allow_download, overview, opens_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const revoke = db.prepare('UPDATE share_links SET revoked = 1 WHERE id = ? AND user_id = ?');
 
   const findLive = db.prepare(`
-    SELECT id, user_id, label, scope, scope_value, created_at, expires_at, include_scans, language, require_approval, allow_chat, allow_download, overview
+    SELECT id, user_id, label, scope, scope_value, created_at, expires_at, include_scans, language, require_approval, allow_chat, allow_download, overview, opens_at
     FROM share_links
     WHERE id = ? AND revoked = 0
   `);
@@ -177,6 +177,7 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
         link.allowChat ? 1 : 0,
         link.allowDownload && link.includeScans ? 1 : 0,
         link.overview ?? null,
+        link.opensAt ?? null,
       );
       event.run(owner(userId), link.id, link.createdAt, 'created', null);
       })();
@@ -192,10 +193,11 @@ export function shareLinkRepository(db: Database): ShareLinkRepository {
 
     async findLive(id, now) {
       const row = findLive.get(id) as
-        | { id: string; user_id: string; label: string | null; scope: string; scope_value: string | null; created_at: string; expires_at: string; include_scans: number; language: string | null; require_approval: number; allow_chat: number; allow_download: number; overview: string | null }
+        | { id: string; user_id: string; label: string | null; scope: string; scope_value: string | null; created_at: string; expires_at: string; include_scans: number; language: string | null; require_approval: number; allow_chat: number; allow_download: number; overview: string | null; opens_at: string | null }
         | undefined;
       if (!row) return null;
       if (Date.parse(row.expires_at) < Date.parse(now)) return null;
+      if (row.opens_at && Date.parse(row.opens_at) > Date.parse(now)) return null;
 
       const resolved: ResolvedShareLink = {
         id: row.id,

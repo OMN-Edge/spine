@@ -235,7 +235,8 @@ CREATE TABLE IF NOT EXISTS share_links (
   require_approval INTEGER NOT NULL DEFAULT 0, -- 1: a visitor's browser must be approved by the owner before it reads anything
   allow_chat INTEGER NOT NULL DEFAULT 0, -- 1: the recipient may ask questions about what the link shares
   allow_download INTEGER NOT NULL DEFAULT 0, -- 1: the recipient may download a document's pages as a PDF (only with scans; T-68)
-  overview TEXT -- JSON: whose records, a note for the doctor and, if the owner ticked it, what they take now (share-overview.ts); in the copy the recipient reads
+  overview TEXT, -- JSON: whose records, a note for the doctor and, if the owner ticked it, what they take now (share-overview.ts); in the copy the recipient reads
+  opens_at TEXT -- when the link starts to open (a link for an appointment); null: at once. The server refuses a reader before then
 );
 
 -- A visitor's browser asking to open a link that needs approval. \`visitor_hash\` is sha256 of a random value held in
