@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type AppGrant, type AppScope } from '../api';
+import { api, type AppGrant, type AppLogEntry, type AppScope } from '../api';
 import { useI18n } from '../i18n';
 import { useFormat } from '../format';
 
 /**
  * The clinic apps this person signed in to with Spine, and what each may do (docs/integrations.md, SECURITY.md **M-61**). Ending one stops its
- * sign-in and its visits (the inbox made for it ends); what it already received, it keeps. A link for whoever builds such an app is at the end.
+ * sign-in and its visits (the inbox made for it ends); what it already received, it keeps. Under each, what the app did and when (never what it
+ * sent), opened on request. A link for whoever builds such an app is at the end.
  */
 export default function AppsCard() {
   const { t } = useI18n();
@@ -14,11 +15,22 @@ export default function AppsCard() {
   const [grants, setGrants] = useState<AppGrant[] | null>(null);
   const [ending, setEnding] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [shown, setShown] = useState<string | null>(null);
+  const [log, setLog] = useState<AppLogEntry[] | 'failed' | null>(null);
+  const showLog = (id: string) => {
+    if (shown === id) { setShown(null); return; }
+    setShown(id);
+    setLog(null);
+    void api.apps.grantLog(id).then(r => setLog(r.entries)).catch(() => setLog('failed'));
+  };
   const load = useCallback(() => { void api.apps.grants().then(r => setGrants(r.grants.filter(g => g.state === 'open'))).catch(() => setGrants([])); }, []);
   useEffect(load, [load]);
   const WHAT: Record<AppScope, string> = {
     openid: t('signs you in'), email: t('your email address'), profile: t('your name and date of birth'), health: t('your allergies, medicines and conditions'),
     visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'),
+  };
+  const DID: Record<AppLogEntry['kind'], string> = {
+    allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
   };
   const end = async (id: string) => {
     setError('');
@@ -34,6 +46,17 @@ export default function AppsCard() {
             <li key={g.id} className="py-3">
               <p className="text-gray-900">{g.app?.name ?? t('An app no longer on Spine')} <span className="text-sm text-gray-500">{t('since {date}', { date: format.date(g.created_at) })}</span></p>
               <p className="text-sm text-gray-600">{g.scopes.map(s => WHAT[s]).join(', ')}</p>
+              <button type="button" onClick={() => showLog(g.id)} aria-expanded={shown === g.id} className="mt-1 text-sm text-brand-700 hover:underline">{shown === g.id ? t('Hide what it did') : t('What it did')}</button>
+              {shown === g.id && (
+                log === null ? <p className="mt-1 text-sm text-gray-500">{t('Loading…')}</p>
+                  : log === 'failed' ? <p role="alert" className="mt-1 text-sm text-red-600">{t('Could not load')}</p>
+                    : log.length === 0 ? <p className="mt-1 text-sm text-gray-500">{t('Nothing in the last year.')}</p>
+                      : (
+                        <ol className="mt-2 space-y-1 border-l-2 border-gray-200 pl-3 text-sm">
+                          {log.map((e, i) => <li key={i} className="text-gray-700">{DID[e.kind]} <span className="text-gray-500">{format.dateTime(e.at)}</span></li>)}
+                        </ol>
+                      )
+              )}
               <p className="mt-1 text-sm">{ending === g.id
                 ? <><button type="button" onClick={() => void end(g.id)} className="font-medium text-red-600 hover:underline">{t('End it')}</button> <button type="button" onClick={() => setEnding(null)} className="ml-3 text-gray-500 hover:underline">{t('Cancel')}</button></>
                 : <button type="button" onClick={() => setEnding(g.id)} className="text-gray-600 hover:underline">{t('End what you allowed')}</button>}</p>

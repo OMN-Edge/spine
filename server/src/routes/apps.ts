@@ -3,12 +3,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
-import type { AppGrantRecord, ClinicAppDetails, ClinicAppFields, ClinicAppRecord } from 'spine-core/store/types.js';
+import { APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
 import { adminEmails } from '../config.js';
-import { hashOf, pkceMatches, sameHash, signerFrom, subjectFor, type Signer } from '../apps/tokens.js';
+import { hashOf, issuerOf, pkceMatches, sameHash, signerFrom, subjectFor, verifyAssertion, ASSERTION_MAX_S, type Signer } from '../apps/tokens.js';
+import { noteApp } from '../apps/events.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { countUse, usageSince } from '../apps/usage.js';
 
@@ -31,6 +32,22 @@ const CODE_MS = 2 * 60_000;
 const TOKEN_S = 10 * 60;
 const NAME = 80;
 const ADDRESSES = 5;
+/** The feed: what an app reads of the last thirty days, a hundred at a time, of events at least two seconds old (so none written in the same instant is passed over). */
+const FEED_DAYS = 30;
+const FEED_PAGE = 100;
+const FEED_SETTLE_MS = 2_000;
+/** The person's log: a year, the newest fifty for each app. */
+const LOG_DAYS = 365;
+const LOG_ENTRIES = 50;
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+/** A feed's place, given back to the app as it was given: the time and id of the last event it read. */
+const cursorOut = (at: string, id: string) => Buffer.from(`${at}|${id}`).toString('base64url');
+function cursorIn(v: unknown): { at: string; id: string } | null | undefined {
+  if (v === undefined || v === '') return null;
+  if (typeof v !== 'string' || v.length > 200) return undefined;
+  const [at, id, more] = Buffer.from(v, 'base64url').toString('utf8').split('|');
+  return more === undefined && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(at ?? '') && /^[0-9a-f-]{36}$/.test(id ?? '') ? { at, id } : undefined;
+}
 
 const line = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v.trim() : null);
 /** A value the app gets back exactly as it sent it (`state`, `nonce`): checked, never changed. */
@@ -160,6 +177,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
         const p = await s.practices.bySlug(b.practice);
         if (p && p.state === 'open' && p.user_id !== req.userId) await s.practices.connect(req.userId, p.user_id, 'clinic', randomUUID(), now);
       }
+      await noteApp(req.log, req.userId, a.id, 'allowed');
       await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
     } catch (err) {
       // An inbox made for a consent that did not finish takes nothing in.
@@ -186,7 +204,16 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (g.inbox_id) await store().inboxes.end(req.userId, g.inbox_id, now);
     // And every session of the clinic backbone made from it (M-62).
     await store().backbone.endSessions(req.userId, g.id);
+    await noteApp(req.log, req.userId, g.app_id, 'ended');
     return reply.send({ ok: true });
+  });
+
+  // What the app did, and what the person did about it: kinds and times, never what was sent.
+  app.get<{ Params: { id: string } }>('/api/app-grants/:id/log', { preHandler: [requireAuth] }, async (req, reply) => {
+    const g = (await store().apps.grants(req.userId)).find(x => x.id === req.params.id);
+    if (!g) return reply.status(404).send({ error: 'no such connection' });
+    const entries = await store().apps.log(req.userId, g.id, APP_LOG_KINDS, daysAgo(LOG_DAYS), LOG_ENTRIES);
+    return reply.header('Cache-Control', 'no-store').send({ entries: entries.map(e => ({ kind: e.kind, at: e.at })) });
   });
 
   // ---- The app's side: the code for tokens, and who signed in ----
@@ -224,6 +251,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       // The access token names the grant (a random id for this person and this app), never the account: two apps cannot join people by it.
       const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
       await countUse(req.log, a.id, { sign_ins: 1 }, grant.id);
+      await noteApp(req.log, user.id, a.id, 'signed_in');
       return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: code.scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
     });
   });
@@ -241,6 +269,36 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (!grant || grant.state !== 'open' || grant.app_id !== claims.client_id || a?.state !== 'open' || !user) return refuse();
     const scope = String(claims.scope ?? '').split(' ');
     return reply.send({ sub: claims.sub, ...(scope.includes('email') ? { email: user.email, email_verified: !!user.email_verified_at } : {}) });
+  });
+
+  // ---- The app's feed: what happened that it cannot learn otherwise ----
+
+  // A visit taken in by the person's device, an inbox disconnected, all of it ended. The app proves itself with an assertion signed by its own key,
+  // good once: no secret travels, and a page or a phone proves itself the same way as a server.
+  app.options('/api/apps/events', async (_req, reply) => openToApps(reply).status(204).send());
+  app.get<{ Querystring: { after?: string } }>('/api/apps/events', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    openToApps(reply);
+    const refuse = () => reply.status(401).header('WWW-Authenticate', 'Bearer error="invalid_client"').send({ error: 'invalid_client' });
+    const m = typeof req.headers.authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/.exec(req.headers.authorization) : null;
+    if (!m || m[1].length > 4_000) return refuse();
+    const iss = issuerOf(m[1]);
+    const a = iss && APP_ID.test(iss) ? await store().apps.byId(iss) : null;
+    if (!a || a.state !== 'open') return refuse();
+    const now = Date.now();
+    const claims = verifyAssertion(m[1], a.id, a.sign_key, `${issuer()}/api/apps/events`, now);
+    if (!claims) return refuse();
+    // Each assertion once: one copied from a log or a proxy reads nothing.
+    if (await store().maintenance.hitWindow('app-assertion', `${a.id}:${claims.jti}`, (ASSERTION_MAX_S + 60) * 1000, now) > 1) return refuse();
+    const after = cursorIn(req.query.after);
+    if (after === undefined) return reply.status(400).send({ error: 'invalid_request', error_description: 'after: the next value of an earlier answer' });
+    const rows = await store().apps.feed(a.id, APP_FEED_KINDS, after, daysAgo(FEED_DAYS), new Date(now - FEED_SETTLE_MS).toISOString(), FEED_PAGE + 1);
+    const page = rows.slice(0, FEED_PAGE);
+    const last = page.at(-1);
+    return reply.send({
+      events: page.map(e => ({ id: e.id, kind: e.kind, sub: e.sub, inbox: e.inbox_id, ...(e.ref ? { delivery: e.ref } : {}), at: e.at })),
+      next: last ? cursorOut(last.at, last.id) : (typeof req.query.after === 'string' && req.query.after) || null,
+      more: rows.length > FEED_PAGE,
+    });
   });
 
   // ---- The account that registers apps ----

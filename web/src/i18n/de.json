@@ -3721,5 +3721,13 @@
  "Carries it sealed, and counts it. It cannot open a visit.": "Befördert versiegelt und zählt. Es kann keinen Besuch öffnen.",
  "The person’s device": "Das Gerät der Person",
  "Opens the visit with their key and puts it with their records. They ticked what the app may have, and can end it.": "Öffnet den Besuch mit ihrem Schlüssel und legt ihn zu ihren Unterlagen. Die Person hat angehakt, was die App haben darf, und kann es beenden.",
- "The clinic’s own records go the same way: sealed on its staff’s devices with a key Spine never holds, and kept at Spine as pieces it cannot open.": "Die eigenen Unterlagen der Klinik gehen denselben Weg: auf den Geräten ihres Personals mit einem Schlüssel versiegelt, den Spine nie besitzt, und bei Spine als Teile aufbewahrt, die es nicht öffnen kann."
+ "The clinic’s own records go the same way: sealed on its staff’s devices with a key Spine never holds, and kept at Spine as pieces it cannot open.": "Die eigenen Unterlagen der Klinik gehen denselben Weg: auf den Geräten ihres Personals mit einem Schlüssel versiegelt, den Spine nie besitzt, und bei Spine als Teile aufbewahrt, die es nicht öffnen kann.",
+ "What it did": "Was sie getan hat",
+ "Hide what it did": "Ausblenden, was sie getan hat",
+ "Nothing in the last year.": "Nichts im letzten Jahr.",
+ "You allowed it": "Sie haben sie zugelassen",
+ "Signed you in": "Hat Sie angemeldet",
+ "Sent you a visit or a request": "Hat Ihnen einen Besuch oder eine Anfrage geschickt",
+ "You stopped its visits": "Sie haben ihre Besuche gestoppt",
+ "You ended it": "Sie haben es beendet"
 }

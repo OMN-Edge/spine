@@ -3721,5 +3721,13 @@
  "Carries it sealed, and counts it. It cannot open a visit.": "Transportă sigilat și numără. Nu poate deschide o vizită.",
  "The person’s device": "Dispozitivul persoanei",
  "Opens the visit with their key and puts it with their records. They ticked what the app may have, and can end it.": "Deschide vizita cu cheia ei și o pune lângă celelalte documente. Persoana a bifat ce poate avea aplicația și poate opri.",
- "The clinic’s own records go the same way: sealed on its staff’s devices with a key Spine never holds, and kept at Spine as pieces it cannot open.": "Documentele proprii ale clinicii merg la fel: sigilate pe dispozitivele personalului cu o cheie pe care Spine nu o deține niciodată și păstrate la Spine ca bucăți pe care nu le poate deschide."
+ "The clinic’s own records go the same way: sealed on its staff’s devices with a key Spine never holds, and kept at Spine as pieces it cannot open.": "Documentele proprii ale clinicii merg la fel: sigilate pe dispozitivele personalului cu o cheie pe care Spine nu o deține niciodată și păstrate la Spine ca bucăți pe care nu le poate deschide.",
+ "What it did": "Ce a făcut",
+ "Hide what it did": "Ascunde ce a făcut",
+ "Nothing in the last year.": "Nimic în ultimul an.",
+ "You allowed it": "I-ai dat acces",
+ "Signed you in": "Te-a autentificat",
+ "Sent you a visit or a request": "Ți-a trimis o vizită sau o cerere",
+ "You stopped its visits": "I-ai oprit vizitele",
+ "You ended it": "Ai încheiat accesul"
 }

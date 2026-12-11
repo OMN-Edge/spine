@@ -155,7 +155,8 @@ try {
   const open = await fetch(`${base}/api/inbox/${sealed?.inbox?.inbox}`, { headers: { authorization: `Bearer ${sealed?.inbox?.token}` } });
   check(open.ok && (await open.json()).state === 'open', 'the inbox answers that it is open');
   const sent = await fetch(`${base}/api/inbox/${sealed?.inbox?.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed?.inbox?.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body }) });
-  check(sent.ok, `the visit is delivered (${sent.status})`);
+  const delivery = sent.ok ? (await sent.json()).id : null;
+  check(sent.ok && !!delivery, `the visit is delivered, and named (${sent.status})`);
   // The patient opens Spine again (the app's address has nothing behind it here): their device takes the visit in while the records are open.
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   await pat.unlock();
@@ -165,6 +166,17 @@ try {
     if (!taken) { await wait(1000); if (t % 10000 === 0) await pat.go(t % 20000 === 0 ? '/upload' : '/'); }
   }
   check(taken, 'the patient’s device takes the visit in');
+
+  // The app's feed (the guide's step 8): it proves itself with an assertion signed by its own key, and reads that the visit was taken in.
+  await wait(2500);
+  const issuer = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()).issuer;
+  const part = o => to64(s.from_string(JSON.stringify(o)));
+  const now = Math.floor(Date.now() / 1000);
+  const head = `${part({ alg: 'EdDSA', typ: 'JWT' })}.${part({ iss: app.id, sub: app.id, aud: `${issuer}/api/apps/events`, iat: now, exp: now + 120, jti: randomBytes(18).toString('base64url') })}`;
+  const assertion = `${head}.${to64(s.crypto_sign_detached(s.from_string(head), b64(keyFile.sign.private)))}`;
+  const feed = await fetch(`${base}/api/apps/events`, { headers: { authorization: `Bearer ${assertion}` } });
+  const events = feed.ok ? (await feed.json()).events : [];
+  check(events.some(e => e.kind === 'taken' && e.delivery === delivery && e.sub === JSON.parse(s.to_string(b64(tokens.id_token.split('.')[1]))).sub), `the app reads in its feed that the visit was taken in (${feed.status} ${events.map(e => e.kind).join(', ')})`);
 
   // What the outbox holds: the mail a test copy would have sent, readable by its owner alone.
   // A mail, sent as the server would send it: on a test copy it is a line in the outbox file, which only its owner reads.

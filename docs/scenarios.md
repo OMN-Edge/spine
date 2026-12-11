@@ -1424,6 +1424,16 @@ The patient books in the clinic's app; the app sends them to Spine with the appo
 
 Status: auto for the server's part (`server/src/__tests__/shared.test.ts`, `share.test.ts`) and the window and the answer's address (`web/src/app-requests.test.ts`).
 
+### 20.6b The app learns what happened, and the patient sees what it did
+The patient's device takes in a visit the app sent; later the patient stops its visits, then ends what they allowed; another patient deletes their account. The app asks Spine every few minutes what happened; the patient opens "What it did" under the app on Account.
+
+- The app reads, by the patient's `sub`, that the visit was taken in (by the id it was given when it sent it), that the inbox was disconnected, that it was ended, and that the other account is gone; nothing it did not need, and never what was sent.
+- Spine answers and never calls the app. The app proves itself with an assertion signed by its own key, each good once; another key, another route, a long one or one used before gets nothing, and so does a closed app.
+- The patient reads when the app was allowed, signed them in and sent them something, and when they stopped or ended it; nobody else reads it.
+- A deleted account leaves only an "ended" for each app, without the account, for thirty days; everything goes after a year.
+
+Status: auto (`server/src/__tests__/app-events.test.ts`).
+
 ### 20.7 A clinic keeps its records on the backbone
 The owner of a clinic signs in to its app with Spine (with the clinic scope), sets the clinic up and prints the recovery key; staff join by invitation; the app keeps each patient's file as sealed records; the owner reads the log.
 

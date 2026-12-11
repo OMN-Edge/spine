@@ -308,6 +308,20 @@ export interface AppGrantRecord {
   ended_at: string | null;
 }
 
+/**
+ * What happened between a person and an app (docs/integrations.md, "What happened"): `allowed` (the person allowed it, or allowed it again),
+ * `signed_in` (the app exchanged a sign-in's code), `sent` (it sent something to the person's inbox; `ref` the delivery's id), `taken` (the person's
+ * device took that in), `inbox_ended` (the person disconnected the inbox, sign-in still works) and `ended` (the person ended all of it, or deleted
+ * their account).
+ */
+export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'inbox_ended', 'ended'] as const;
+export type AppEventKind = typeof APP_EVENT_KINDS[number];
+/** The kinds an app reads in its feed: what it cannot learn otherwise. */
+export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'inbox_ended', 'ended'];
+/** The kinds the person reads in their log: what the app did, and what they did about it. */
+export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'inbox_ended', 'ended'];
+export interface AppEventRecord { id: string; app_id: string; grant_id: string; sub: string; inbox_id: string | null; kind: AppEventKind; ref: string | null; at: string }
+
 /** A sign-in's one-time code, by its hash. */
 export interface OAuthCodeRecord {
   code_hash: string;
@@ -388,4 +402,16 @@ export interface AppRepository {
   /** The counts of the months from `since` (`YYYY-MM`), newest first. */
   usage(appId: string, since: string): Promise<AppUsageMonth[]>;
   standing(appId: string): Promise<AppStanding>;
+
+  // What happened (the kinds and times, never what was sent).
+  /** Keeps one event of the person's. */
+  record(userId: string, event: AppEventRecord): Promise<void>;
+  /** Keeps an "ended" event for each app the account allowed and has not ended, without the account: called just before it is deleted. An id kept already is left as it is. */
+  recordGone(userId: string, events: AppEventRecord[]): Promise<void>;
+  /** The person's log for one grant of theirs, of `kinds`, from `since`, newest first. */
+  log(userId: string, grantId: string, kinds: readonly AppEventKind[], since: string, limit: number): Promise<AppEventRecord[]>;
+  /** An app's feed (no acting user: the app proved itself): its events of `kinds` after the cursor and up to `until`, from `since`, oldest first. */
+  feed(appId: string, kinds: readonly AppEventKind[], after: { at: string; id: string } | null, since: string, until: string, limit: number): Promise<AppEventRecord[]>;
+  /** Removes, for every account, the events older than `before`, and those kept without an account older than `goneBefore`; returns how many. */
+  pruneEvents(before: string, goneBefore: string): Promise<number>;
 }

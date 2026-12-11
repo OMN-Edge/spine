@@ -243,6 +243,24 @@ CREATE TABLE IF NOT EXISTS app_usage_people (
   grant_id TEXT NOT NULL,
   PRIMARY KEY (app_id, month, grant_id)
 );
+
+-- What an app did with a person and what the person did about it (docs/integrations.md, "What happened"): the kind and the time, never what was sent.
+-- The person reads theirs under Account; the app reads the kinds that are its business (a visit taken in, an inbox or the whole of it ended) by the
+-- person's identifier for that app (\`sub\`, the same as in its ID token). An account's deletion removes its rows and keeps an "ended" one for each
+-- app it allowed, without the account, for thirty days, so the app learns of it; every row goes after a year.
+CREATE TABLE IF NOT EXISTS app_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id),
+  app_id TEXT NOT NULL REFERENCES clinic_apps(id),
+  grant_id TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  inbox_id TEXT,
+  kind TEXT NOT NULL,
+  ref TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_events_app ON app_events(app_id, at);
+CREATE INDEX IF NOT EXISTS idx_app_events_grant ON app_events(grant_id, at);
 ${backboneSchema}`;
 
 /**
@@ -266,6 +284,8 @@ export const PRACTICE_ERASE = [
   'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_usage_people WHERE grant_id IN (SELECT id FROM app_grants WHERE user_id = $1) OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_usage WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
+  // The account's own log of what apps did, and every row of the apps it registered (the "ended" rows kept without an account for others' apps stay).
+  'DELETE FROM app_events WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM clinic_apps WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',

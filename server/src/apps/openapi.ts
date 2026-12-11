@@ -4,7 +4,7 @@
  * `openapi.test.ts` fails when a route an app calls is missing here, or one here is not served.
  */
 type Schema = Record<string, unknown>;
-interface Op { method: 'get' | 'post' | 'put' | 'delete'; path: string; tag: Tag; summary: string; guide: string; params?: Param[]; body?: { type: string; schema: Schema; description?: string }; auth?: 'session' | 'access_token' | 'inbox_token'; ok: string; errors?: Record<string, string> }
+interface Op { method: 'get' | 'post' | 'put' | 'delete'; path: string; tag: Tag; summary: string; guide: string; params?: Param[]; body?: { type: string; schema: Schema; description?: string }; auth?: 'session' | 'access_token' | 'inbox_token' | 'app_assertion'; ok: string; errors?: Record<string, string> }
 interface Param { name: string; in: 'path' | 'query' | 'header'; required?: boolean; description: string; schema?: Schema }
 type Tag = 'Sign in with Spine' | 'Visits and links' | 'Clinic backbone' | 'For developers';
 
@@ -49,8 +49,11 @@ export const OPERATIONS: Op[] = [
   // ---- Visits and link requests, through the inbox the person's device made (docs/integrations.md, steps 3, 4 and 6) ----
   { method: 'get', path: '/api/inbox/{id}', tag: 'Visits and links', auth: 'inbox_token', summary: 'Whether the inbox is open, and its key.', guide: `${INTEGRATIONS}#3-is-the-inbox-open`, params: [id('id', 'The inbox’s id.')], ok: '`{ state: "open", public_key }`.', errors: { 404: 'Disconnected by the person, or the wrong token: the two are not told apart.' } },
   { method: 'post', path: '/api/inbox/{id}/deliveries', tag: 'Visits and links', auth: 'inbox_token', summary: 'Sends a visit’s documents, or a request for a link, signed by the app and sealed to the inbox.', guide: `${INTEGRATIONS}#4-sending-a-visit`, params: [id('id', 'The inbox’s id.')],
-    body: { type: 'application/json', schema: obj({ body: b64('The signed envelope sealed to the inbox’s key, eight megabytes at most') }) }, ok: '`{ ok: true, at }`.', errors: { 400: 'Not a sealed body.', 404: 'Disconnected.', 429: '`full`: thirty deliveries or eighty megabytes wait for the person’s device.' } },
+    body: { type: 'application/json', schema: obj({ body: b64('The signed envelope sealed to the inbox’s key, eight megabytes at most') }) }, ok: '`{ ok: true, id, at }`: `id` names the delivery in the feed when the person’s device takes it in.', errors: { 400: 'Not a sealed body.', 404: 'Disconnected.', 429: '`full`: thirty deliveries or eighty megabytes wait for the person’s device.' } },
   { method: 'get', path: '/api/inbox/{id}/replies', tag: 'Visits and links', auth: 'inbox_token', summary: 'The person’s device’s answers to link requests, each given once.', guide: `${INTEGRATIONS}#6-asking-for-a-link-through-the-inbox`, params: [id('id', 'The inbox’s id.')], ok: '`{ replies: [{ body, at }] }`.', errors: { 404: 'Disconnected.' } },
+  { method: 'get', path: '/api/apps/events', tag: 'Visits and links', auth: 'app_assertion', summary: 'What happened that the app cannot learn otherwise: a delivery taken in by the person’s device, an inbox disconnected, all of it ended (or the account deleted), by the person’s `sub`. Oldest first, a hundred at a time, of the last thirty days.', guide: `${INTEGRATIONS}#8-what-happened`,
+    params: [{ name: 'after', in: 'query', description: 'The `next` of the previous answer; none for the last thirty days.' }],
+    ok: '`{ events: [{ id, kind: "taken" | "inbox_ended" | "ended", sub, inbox, delivery?, at }], next, more }`.', errors: { 400: '`after` is not a `next` Spine gave.', 401: '`invalid_client`: no such open app, or the assertion is not good (its key, `aud`, `exp`, or a `jti` already used).' } },
 
   // ---- The clinic backbone (docs/clinic-backbone.md) ----
   { method: 'post', path: '/api/backbone/sessions', tag: 'Clinic backbone', summary: 'A session of twelve hours, from an access token with the `clinic` scope.', guide: `${BACKBONE}#1-a-session`, body: { type: 'application/json', schema: obj({ access_token: str() }) }, ok: '`{ session, expires_at }`.', errors: { 401: '`token`: not an access token of an open app with the clinic scope.' } },
@@ -99,7 +102,7 @@ export const OPERATIONS: Op[] = [
   { method: 'post', path: '/api/mcp', tag: 'For developers', summary: 'The documentation as an MCP server (Streamable HTTP, JSON answers): tools to list routes, read one, read and search the guides.', guide: `${INTEGRATIONS}#for-developers`, body: { type: 'application/json', schema: { type: 'object', description: 'A JSON-RPC 2.0 message.' } }, ok: 'A JSON-RPC answer; 202 for a notification.' },
 ];
 
-const SECURITY: Record<NonNullable<Op['auth']>, string> = { session: 'backboneSession', access_token: 'accessToken', inbox_token: 'inboxToken' };
+const SECURITY: Record<NonNullable<Op['auth']>, string> = { session: 'backboneSession', access_token: 'accessToken', inbox_token: 'inboxToken', app_assertion: 'appAssertion' };
 
 /** The description, with the server's own address. */
 export function openApi(server: string, version: string): Record<string, unknown> {
@@ -125,6 +128,7 @@ export function openApi(server: string, version: string): Record<string, unknown
       accessToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT (at+jwt), ten minutes', description: 'From the token endpoint.' },
       inboxToken: { type: 'http', scheme: 'bearer', description: 'The inbox’s token, from what the person’s device sealed to the app.' },
       backboneSession: { type: 'http', scheme: 'bearer', description: 'A backbone session, from `POST /api/backbone/sessions`.' },
+      appAssertion: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT (EdDSA), five minutes, good once', description: 'Made by the app: `iss` and `sub` its `client_id`, `aud` the route’s address, a `jti` of its own, signed with its signing key.' },
     } },
     paths,
   };
