@@ -15,11 +15,23 @@ import { buttonClass, secondaryButtonClass } from './buttons';
  * Shown when someone is signed in but the records are not open: after a reload, the page has forgotten the key, and the
  * records can only be opened with it. Nothing is sent: the password is turned into the key here.
  */
+/** Signs out, or says it could not: a failure that went nowhere left a link that seemed to do nothing (Safari, Dec 11). */
+export const signOutOrSay = (logout: () => Promise<unknown>, done: () => void, failed: () => void): Promise<void> => logout().then(done, failed);
+
 export default function UnlockScreen({ opened, signOut, notice }: { opened: () => void; signOut: () => void; /** A word about what brought the person here, said above the password: they came back from the payment page without paying. */ notice?: string }) {
   const { t } = useI18n();
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // A sign-out that failed says so here, rather than leave a link that seems to do nothing.
+  const [outFailed, setOutFailed] = useState(false);
+  const signOutHere = () => { setOutFailed(false); void signOutOrSay(() => api.auth.logout(), signOut, () => setOutFailed(true)); };
+  const outFooter = (
+    <>
+      <button type="button" onClick={signOutHere} className="text-brand-600">{t('Sign out')}</button>
+      {outFailed && <p role="alert" className="mt-2 text-sm text-red-700">{t('Could not sign out. Check your connection and try again.')}</p>}
+    </>
+  );
   // Why the records did not open when the password was not the reason: the sign-in's attempt, or the one made here.
   const [failure, setFailure] = useState<OpenFailure | null>(() => vaultState.openFailure());
   // While the password is typed: the core loads, and the server is asked for what opening the records will need.
@@ -77,7 +89,7 @@ export default function UnlockScreen({ opened, signOut, notice }: { opened: () =
     return (
       <AuthCard
         title={t('Your records did not open')}
-        footer={<button type="button" onClick={() => { void api.auth.logout().then(signOut); }} className="text-brand-600">{t('Sign out')}</button>}
+        footer={outFooter}
       >
         <p className="text-sm text-gray-900 mb-2">{failure.kind === 'vault' ? t('We can’t reach your vault right now.') : t('We couldn’t load your records on this device.')}</p>
         <p className="text-sm text-gray-600 mb-4">{t('Your password was accepted, so there is no need to change it. Try again, and if it keeps happening, copy the details and send them to support.')}</p>
@@ -90,7 +102,7 @@ export default function UnlockScreen({ opened, signOut, notice }: { opened: () =
   return (
     <AuthCard
       title={t('Open your records')}
-      footer={<button type="button" onClick={() => { void api.auth.logout().then(signOut); }} className="text-brand-600">{t('Sign out')}</button>}
+      footer={outFooter}
     >
       <form onSubmit={submit}>
         {notice && <Notice kind="notice">{notice}</Notice>}
