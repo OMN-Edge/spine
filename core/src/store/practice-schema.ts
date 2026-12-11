@@ -1,3 +1,5 @@
+import { backboneSchema } from './backbone-schema.js';
+
 /**
  * The tables of doctors on Spine (docs/doctors.md, SECURITY.md **M-60**), one text for both engines: every column is text or an integer, so
  * SQLite and Postgres read the same rows. Each schema file puts it at its end.
@@ -219,7 +221,7 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_oauth_codes_user ON oauth_codes(user_id);
-`;
+${backboneSchema}`;
 
 /**
  * What an account's deletion removes of these, both sides: a connection, its messages, an ask and a grant name the account as the patient
@@ -227,6 +229,11 @@ CREATE INDEX IF NOT EXISTS idx_oauth_codes_user ON oauth_codes(user_id);
  * what flags the same number or certificate on another account later (docs/doctors.md, "What is kept").
  */
 export const PRACTICE_ERASE = [
+  // The clinic backbone (docs/clinic-backbone.md): the server first passes each clinic the account owns to its next member, or deletes one with nobody
+  // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
+  'DELETE FROM backbone_sessions WHERE user_id = $1',
+  'DELETE FROM backbone_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  'DELETE FROM backbone_members WHERE user_id = $1',
   // The apps the account registered go, with every code and grant of theirs, and every inbox made for them stops taking anything.
   "UPDATE clinic_inboxes SET state = 'ended' WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)",
   'DELETE FROM oauth_codes WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',

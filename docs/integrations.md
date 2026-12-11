@@ -52,7 +52,7 @@ Send the person to `https://<server>/connect-app` with:
 | `response_type` | `code` |
 | `client_id` | the app's id |
 | `redirect_uri` | one of the addresses it registered, exactly |
-| `scope` | `openid` and any of `email`, `profile` (name and date of birth), `health` (allergies, medicines, conditions), `visits` (an inbox for visits), `links` (links for appointments), `practice` (a doctor's practice), separated by spaces |
+| `scope` | `openid` and any of `email`, `profile` (name and date of birth), `health` (allergies, medicines, conditions), `visits` (an inbox for visits), `links` (links for appointments), `practice` (a doctor's practice), `clinic` (a person of the clinic, working in its own records on the backbone: [clinic-backbone.md](clinic-backbone.md)), separated by spaces |
 | `state` | a random value the app keeps, to match the answer to the request |
 | `nonce` | a random value, which comes back in the ID token |
 | `code_challenge`, `code_challenge_method` | PKCE: `S256` only |

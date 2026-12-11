@@ -1421,6 +1421,16 @@ The patient books in the clinic's app; the app sends them to Spine with the appo
 
 Status: auto for the server's part (`server/src/__tests__/shared.test.ts`, `share.test.ts`) and the window and the answer's address (`web/src/app-requests.test.ts`).
 
+### 20.7 A clinic keeps its records on the backbone
+The owner of a clinic signs in to its app with Spine (with the clinic scope), sets the clinic up and prints the recovery key; staff join by invitation; the app keeps each patient's file as sealed records; the owner reads the log.
+
+- A session only from an open app's token with the clinic scope; a clinic is reached only through the app it was set up with, by its active members, with the role each step needs.
+- Records come back exactly as sealed, each read and write logged; the clinic's bytes are bounded.
+- A member reads once the key is sealed to them; removed, they reach nothing, and the key moves on for exactly those left; the recovery key opens every version on the owner's new device.
+- The owner's account deleted passes the clinic to the next member; a clinic with nobody else goes, with its records.
+
+Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys from the guide in `web/src/crypto/backbone.test.ts`).
+
 ## Gaps found while writing this
 
 Found by checking each scenario against the code.

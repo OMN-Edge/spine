@@ -3637,5 +3637,7 @@
  "Check that the name is a clinic’s own, not one pretending to be another’s or Spine’s, and that the addresses belong to it. Open it, or say why not. An open app that misbehaves can be closed: everyone it signed in is signed out of it, and it can send nothing more.": "Prüfen Sie, ob der Name der einer Klinik ist und nicht einer App, die sich als eine andere oder als Spine ausgibt, und ob die Adressen ihr gehören. Öffnen Sie sie oder sagen Sie, warum nicht. Eine offene App, die sich falsch verhält, kann geschlossen werden: Alle, die sie angemeldet hat, werden abgemeldet, und sie kann nichts mehr senden.",
  "Close it, with a reason": "Schließen, mit einem Grund",
  "There is nothing in these records to share yet. Add your documents first, then give the link from the app again.": "In diesen Unterlagen gibt es noch nichts zu teilen. Fügen Sie zuerst Ihre Dokumente hinzu und geben Sie den Link dann erneut aus der App.",
- "You go back to {host} afterwards.": "Danach kehren Sie zu {host} zurück."
+ "You go back to {host} afterwards.": "Danach kehren Sie zu {host} zurück.",
+ "Work in the clinic’s own records with this app, as one of its staff": "Mit dieser App in den eigenen Unterlagen der Klinik arbeiten, als Teil ihres Teams",
+ "you work in the clinic’s records with it": "Sie arbeiten mit ihr in den Unterlagen der Klinik"
 }

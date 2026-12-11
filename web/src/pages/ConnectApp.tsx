@@ -51,6 +51,7 @@ export default function ConnectApp() {
     visits: t('Send each visit’s documents to these records'),
     links: t('Ask you for a link to these records when you book an appointment. You give each one.'),
     practice: t('Know your practice on Spine'),
+    clinic: t('Work in the clinic’s own records with this app, as one of its staff'),
   };
   const toggle = (s: AppScope) => setTicked(prev => { const n = new Set(prev); if (n.has(s)) n.delete(s); else n.add(s); return n; });
 

@@ -18,7 +18,7 @@ import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
  * Spine answers the app a one-time code, which the app exchanges for an ID token (EdDSA) with that sealed part beside it. The server never reads the
  * sealed part. A person ends what they allowed at any time, and the inbox made for it ends with it.
  */
-export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice'] as const;
+export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
@@ -171,6 +171,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const g = await store().apps.endGrant(req.userId, req.params.id, now);
     if (!g) return reply.status(404).send({ error: 'no such connection' });
     if (g.inbox_id) await store().inboxes.end(req.userId, g.inbox_id, now);
+    // And every session of the clinic backbone made from it (M-62).
+    await store().backbone.endSessions(req.userId, g.id);
     return reply.send({ ok: true });
   });
 

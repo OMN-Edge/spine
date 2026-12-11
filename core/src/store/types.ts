@@ -4,6 +4,7 @@ import type { FamilyRepository, ReminderDateRepository, DelegationRepository } f
 import type { StaffRepository, SupportRepository } from './types/operator.js';
 import type { PlanStateRepository } from './types/plans.js';
 import type { AppRepository, InboxRepository, PracticeRepository } from './types/practices.js';
+import type { BackboneRepository } from './types/backbone.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
 import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
@@ -13,6 +14,7 @@ export * from './types/people.js';
 export * from './types/operator.js';
 export * from './types/plans.js';
 export * from './types/practices.js';
+export * from './types/backbone.js';
 export * from './types/sealed.js';
 export * from './types/records.js';
 
@@ -39,7 +41,7 @@ export * from './types/records.js';
  * interface would weld it to `better-sqlite3`. The SQLite adapter returns
  * already-resolved values, which costs a microtask per call.
  *
- * Twelve exceptions to the user-scoping rule, each named here so that a thirteenth
+ * Thirteen exceptions to the user-scoping rule, each named here so that a fourteenth
  * has to be argued for:
  *
  *  1. `shareLinks.findLive`, `shareLinks.createRequest` and `documents.listForShare` — scoped by the *link's* owner, resolved from
@@ -75,6 +77,9 @@ export * from './types/records.js';
  * 12. `apps.byId`, `apps.takeCode` and `apps.grantById` — an app sends a person to Spine by its public id, exchanges a one-time code it holds, and asks
  *     who signed in with a token that names the grant, before there is an acting user; `apps.waiting`, `opened`, `decide` and `close` are the operator's
  *     side (support), as in 10.
+ * 13. `backbone.session` (a session's token, before there is an acting user) and the backbone's methods that name only a clinic (`keysOf`, `members`,
+ *     `invite`, `giveKey`, `remove`, `rotate`, `putRecord`, `files`, `records`, `record`, `log`, `logOf`, `deleteClinic`): the routes reach them only after
+ *     `memberOf(acting account, clinic)` found an active member with the role the step needs (`server/src/routes/backbone.ts`).
  */
 /**
  * What the server keeps: accounts, sessions, the vault's sealed objects and the sealed copies of shares (SECURITY.md **M-37**). It is a
@@ -109,6 +114,8 @@ export interface AccountsStore {
   inboxes: InboxRepository;
   /** Clinic apps registered with Spine, what people allowed them, and the codes of "Sign in with Spine" (`types/practices.ts`). */
   apps: AppRepository;
+  /** The clinic backbone: clinics, members and their sealed keys, sealed records and the access log (`types/backbone.ts`). */
+  backbone: BackboneRepository;
 
   /**
    * Ingestion writes a document, its tags and its fields together; a partial

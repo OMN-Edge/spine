@@ -117,6 +117,7 @@ Added after the launch, on the owner's word of 2026-12-09 (docs/doctors.md, SECU
 | FR-DOC-07 | A doctor can ask to see something in words; the patient's device offers the documents whose words match, and the patient chooses | Should | Soon | Built |
 | FR-DOC-08 | A clinic's own app can send each visit's documents to a patient's Spine once the patient allows it, and ask for a link for the visit (docs/integrations.md) | Should | Soon | Built |
 | FR-DOC-09 | "Sign in with Spine": a clinic's app registered with Spine and opened by a person signs patients and doctors in, with what each person ticks (email, name and date of birth, health summary, visits, appointment links, a doctor's practice), sealed to the app where only the device can read it; the person ends it under Account | Should | Soon | Built |
+| FR-DOC-11 | The clinic backbone: a clinic's app keeps the clinic's own records on Spine, sealed on the staff's devices with a key Spine never holds, with members and roles, invitations, a recovery key, a new key after someone leaves, and a log of who opened what (docs/clinic-backbone.md) | Should | Later | Built |
 | FR-DOC-10 | A link for an appointment, made when the patient books it in a clinic's app, opens two hours before the appointment and ends two hours after | Should | Soon | Built |
 
 ### Translation
