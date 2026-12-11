@@ -20,7 +20,7 @@ export const SANDBOX_PEOPLE = [
 /** The dentist's practice, open from the start: on a test copy the person who runs the command is the one who would review it. */
 const PRACTICE = {
   title: 'Dr.', name: 'Elena Probă', practises: 'Dentist', about: 'An invented practice on a test copy of Spine.',
-  languages: ['Română', 'English'], hours: 'Mon-Fri 9-17', places: ['Clinica Exemplu, Strada Inventată 1'], photo: null,
+  languages: ['ro', 'en'], hours: 'working-days', places: ['Clinica Exemplu, Strada Inventată 1'], photo: null,
 };
 
 export interface SandboxPerson { role: string; email: string; password: string | null }

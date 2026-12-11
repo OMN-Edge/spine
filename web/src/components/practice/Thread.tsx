@@ -7,7 +7,7 @@ import { keyForConnection } from '../../practice';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
-import VertebraMark from '../VertebraMark';
+import { Icon, iconButton, ICONS, OtherMessage, UserBubble, WriteBox } from '../chat-frame';
 
 /**
  * A conversation between a patient and a doctor (SECURITY.md M-60), the same for both sides: each message is sealed on the device that wrote it to
@@ -94,6 +94,8 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
     }
   };
 
+  const write = () => { const v = text.trim(); if (v && !busy) void send({ by: side, kind: asking ? 'ask' : 'text', text: v.slice(0, 4000) }); };
+
   if (changed) {
     return (
       <p role="alert" className="m-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
@@ -105,7 +107,7 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
   const answered = new Set((messages ?? []).flatMap(m => (m.message?.kind === 'shared' && m.message.ask !== null ? [m.message.ask] : [])));
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ol className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
+      <ol data-chat-scroll className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3" aria-live="polite">
         <li className="text-center text-xs leading-relaxed text-gray-500">
           {t('Between you and {name} only, sealed on your device. Not for emergencies: call 112.', { name: connection.otherName })}
         </li>
@@ -123,20 +125,21 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
                 )}
               </div>
             ) : m.mine ? (
-              <p className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-50 px-3 py-2 text-[15px] text-gray-900">
+              <UserBubble>
                 {m.message.kind === 'ask' && <span className="mb-1 block text-xs text-gray-500">{t('You asked to see')}</span>}
                 {m.message.text}
-              </p>
+              </UserBubble>
             ) : (
-              <div className={`w-full rounded-lg border px-3 py-2 ${m.message.kind === 'ask' ? 'border-dashed border-brand-200' : 'border-gray-200'}`}>
-                <p className="mb-1 flex items-center gap-2 text-sm font-medium text-gray-900"><VertebraMark />{connection.otherName}</p>
-                {m.message.kind === 'ask' && <p className="mb-1 text-xs text-gray-600">{t('Asks to see something you have')}</p>}
-                <p className="whitespace-pre-wrap text-[15px] text-gray-900">{m.message.text}</p>
-                {m.message.kind === 'ask' && side === 'patient' && onShare && connection.state === 'open' && !answered.has(m.seq) && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => onShare({ seq: m.seq, text: m.message!.text })} className={action({ size: 'sm' })}>{t('Choose what to share')}</button>
-                  </div>
-                )}
+              <div className="w-full">
+                <OtherMessage name={connection.otherName} dashed={m.message.kind === 'ask'}>
+                  {m.message.kind === 'ask' && <p className="mb-1 text-xs text-gray-600">{t('Asks to see something you have')}</p>}
+                  <p className="whitespace-pre-wrap break-words text-gray-900">{m.message.text}</p>
+                  {m.message.kind === 'ask' && side === 'patient' && onShare && connection.state === 'open' && !answered.has(m.seq) && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => onShare({ seq: m.seq, text: m.message!.text })} className={action({ size: 'sm' })}>{t('Choose what to share')}</button>
+                    </div>
+                  )}
+                </OtherMessage>
               </div>
             )}
             <span className="mt-1 text-xs text-gray-500">{format.relative(m.at)}</span>
@@ -147,29 +150,22 @@ export default function Thread({ connection, side, onShare, onOpenRecords }: {
       {connection.state === 'ended' ? (
         <p className="border-t border-gray-100 px-4 py-3 text-sm text-gray-600">{t('This connection has ended. What was written stays here for you to read.')}</p>
       ) : (
-        <form className="border-t border-gray-100 px-3 pt-3" onSubmit={e => { e.preventDefault(); const v = text.trim(); if (v) void send({ by: side, kind: asking ? 'ask' : 'text', text: v.slice(0, 4000) }); }}>
+        <form className="border-t border-gray-100 px-3 pt-3" onSubmit={e => { e.preventDefault(); write(); }}>
           {side === 'doctor' && (
             <label className="mb-2 flex items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" checked={asking} onChange={e => setAsking(e.target.checked)} />
               {t('Ask to see something: the patient chooses what to share')}
             </label>
           )}
-          <div className="flex items-end gap-2 rounded-2xl border border-gray-300 bg-white p-1.5">
-            {side === 'patient' && onShare && (
-              <button type="button" onClick={() => onShare(null)} aria-label={t('Share documents with {name}', { name: connection.otherName })} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100">
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          <WriteBox
+            id={`write-${connection.id}`} value={text} onChange={setText} disabled={busy || !text.trim()} onSend={write} label={t('Message')}
+            placeholder={asking ? t('What would you like to see?') : t('Write to {name}…', { name: connection.otherName })}
+            before={side === 'patient' && onShare ? (
+              <button type="button" onClick={() => onShare(null)} aria-label={t('Share documents with {name}', { name: connection.otherName })} className={iconButton}>
+                <Icon d={ICONS.add} />
               </button>
-            )}
-            <label className="sr-only" htmlFor={`write-${connection.id}`}>{t('Message')}</label>
-            <textarea
-              id={`write-${connection.id}`} rows={1} value={text} maxLength={4000} onChange={e => setText(e.target.value)}
-              placeholder={asking ? t('What would you like to see?') : t('Write to {name}…', { name: connection.otherName })}
-              className="max-h-40 min-h-[2.25rem] flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-base focus:outline-none focus:ring-0"
-            />
-            <button type="submit" disabled={busy || !text.trim()} aria-label={t('Send')} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white disabled:opacity-50">
-              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-            </button>
-          </div>
+            ) : undefined}
+          />
           <p className="py-2 text-xs text-gray-500">{code ? t('Sealed. Your key code: {code}', { code }) : t('Sealed.')}</p>
         </form>
       )}

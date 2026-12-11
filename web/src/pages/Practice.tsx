@@ -11,6 +11,10 @@ import { Loading } from '../components/ui';
 import VertebraMark from '../components/VertebraMark';
 import CardQr from '../components/CardQr';
 import Thread from '../components/practice/Thread';
+import CodeScreen from '../components/practice/CodeScreen';
+import InviteLink from '../components/InviteLink';
+import PickList from '../components/PickList';
+import { ANSWERS, answersText, languageChoices, spokenText } from '../practice-words';
 
 /**
  * A doctor's practice, beside their own records in the same account (docs/doctors.md, SECURITY.md M-60): opening one (who you are, your entry
@@ -225,11 +229,15 @@ function Patients({ practice }: { practice: OwnPractice }) {
     if (done === 'broken') setError(t('This link could not be opened. Ask the patient to share it again.'));
   };
   const address = practiceAddress(practice.slug, print);
+  const [showing, setShowing] = useState(false);
   return (
     <div className={`${PAGE} grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]`}>
+      {showing && print && <CodeScreen name={doctorName(practice)} practises={practice.practises} address={address} code={code} onClose={() => setShowing(false)} />}
       <div>
         <h1 className="font-display text-3xl text-gray-900">{t('Patients')}</h1>
         <p className="mt-1 text-gray-600">{t('The people who connected with you, and what each lets you see now.')}</p>
+        {/* On a phone the sign is under the list: the code is one press away from the top. */}
+        {print && <button type="button" onClick={() => setShowing(true)} className={`mt-4 lg:hidden ${action()}`}>{t('Show the code')}</button>}
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
         {list === null ? <Loading className="mt-6 text-sm text-gray-500" /> : list.patients.length === 0 ? (
           <p className="mt-6 rounded-lg border border-gray-200 bg-white p-5 text-gray-700">{t('Nobody has connected yet. Put your sign on the desk, or give patients your profile’s address.')}</p>
@@ -278,8 +286,12 @@ function Patients({ practice }: { practice: OwnPractice }) {
           <p className="mt-2 text-center font-mono text-xs">{code}</p>
         </div>
         <p className="text-sm text-gray-700">{t('Your sign for the desk. A patient scans it, sees your profile, and chooses what you see.')}</p>
-        <Link to="/practice/sign" className={`flex justify-center ${action({ full: true })}`}>{t('Print the sign')}</Link>
-        <button type="button" onClick={() => void navigator.clipboard?.writeText(practiceAddress(practice.slug))} className={action({ kind: 'outlined', full: true })}>{t('Copy your profile’s address')}</button>
+        {print && <button type="button" onClick={() => setShowing(true)} className={action({ full: true })}>{t('Show the code')}</button>}
+        <Link to="/practice/sign" className={`flex justify-center ${action({ kind: 'outlined', full: true })}`}>{t('Print the sign')}</Link>
+        <div>
+          <p className="mb-2 text-sm text-gray-700">{t('Or send patients your profile’s address.')}</p>
+          <InviteLink url={practiceAddress(practice.slug)} />
+        </div>
       </aside>
     </div>
   );
@@ -291,10 +303,12 @@ function Sign() {
   const { practice } = usePractice();
   const [code, setCode] = useState('');
   const [print, setPrint] = useState('');
+  const [showing, setShowing] = useState(false);
   useEffect(() => { if (practice?.public_key) { void practiceKeyCode(practice.public_key).then(setCode); void practiceKeyPrint(practice.public_key).then(setPrint); } }, [practice?.public_key]);
   if (!practice) return <div className={PAGE}><Loading /></div>;
   return (
     <div className={`${PAGE} max-w-xl text-center`}>
+      {showing && print && <CodeScreen name={doctorName(practice)} practises={practice.practises} address={practiceAddress(practice.slug, print)} code={code} onClose={() => setShowing(false)} />}
       {practice.state !== 'open' && <p role="note" className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-left text-sm text-sky-900 print:hidden">{t('The code works once your practice is open: until then it opens a page saying there is no practice there. You can print it now and put it out when we mail you.')}</p>}
       <div className="leaf mx-auto p-8">
         <p className="font-display text-3xl">{doctorName(practice)}</p>
@@ -304,7 +318,10 @@ function Sign() {
         <p className="mt-1 font-mono text-xs opacity-70">{t('Key code {code}', { code })}</p>
         {practice.register?.body && practice.register?.number && <p className="mt-1 font-mono text-xs opacity-70">{practice.register?.body.toUpperCase()} {practice.register?.number}</p>}
       </div>
-      <button type="button" onClick={() => window.print()} className={`mt-6 print:hidden ${action()}`}>{t('Print')}</button>
+      <div className="mt-6 flex flex-wrap justify-center gap-2 print:hidden">
+        <button type="button" onClick={() => window.print()} className={action()}>{t('Print')}</button>
+        {print && practice.state === 'open' && <button type="button" onClick={() => setShowing(true)} className={action({ kind: 'outlined' })}>{t('Show the code')}</button>}
+      </div>
     </div>
   );
 }
@@ -312,11 +329,14 @@ function Sign() {
 // ---- The profile ----
 
 function ProfilePage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { practice } = usePractice();
   const navigate = useNavigate();
   const [f, setF] = useState<PracticeProfileFields | null>(null);
-  const [languages, setLanguages] = useState('');
+  const [languages, setLanguages] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
+  // Whether "when you answer" is in the doctor's own words: chosen, or what the profile already holds is not one of the ready sentences.
+  const [ownWords, setOwnWords] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
   const [error, setError] = useState('');
@@ -324,7 +344,8 @@ function ProfilePage() {
   useEffect(() => {
     if (!practice || f) return;
     setF({ title: practice.title, name: practice.name, practises: practice.practises, about: practice.about, languages: practice.languages, hours: practice.hours, places: practice.places.length ? practice.places : [''], photo: practice.photo });
-    setLanguages(practice.languages.join(', '));
+    setLanguages(practice.languages);
+    setOwnWords(!!practice.hours && !ANSWERS.some(a => a.code === practice.hours));
   }, [practice, f]);
   if (practice === undefined) return <div className={PAGE}><Loading /></div>;
   if (!practice || !f) return <OpenPractice practice={null} />;
@@ -346,12 +367,12 @@ function ProfilePage() {
   const save = async () => {
     setBusy(true); setError(''); setDone('');
     try {
-      await api.practice.save({ ...f, languages: languages.split(',').map(s => s.trim()).filter(Boolean), places: f.places.map(p => p.trim()).filter(Boolean) });
+      await api.practice.save({ ...f, languages, places: f.places.map(p => p.trim()).filter(Boolean) });
       practiceChanged();
       if (first) navigate('/practice/sign'); else setDone(t('Saved.'));
     } catch { setError(t('It was not saved. Check your connection and try again.')); } finally { setBusy(false); }
   };
-  const preview = { ...practice, ...f, languages: languages.split(',').map(s => s.trim()).filter(Boolean), places: f.places.filter(p => p.trim()) };
+  const preview = { ...practice, ...f, languages, places: f.places.filter(p => p.trim()) };
   return (
     <div className={`${PAGE} grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem]`}>
       <form onSubmit={e => { e.preventDefault(); void save(); }}>
@@ -390,10 +411,37 @@ function ProfilePage() {
             <p className="mt-1 text-xs text-gray-500">{t('List the places you want patients to find you at, or none.')}</p>
           </ProfileSection>
           <ProfileSection title={t('For patients who write')}>
-            <div className="grid gap-x-4 sm:grid-cols-2">
-              <Field label={t('Languages you speak with patients')} value={languages} onChange={e => setLanguages(e.target.value)} hint={t('Separated by commas.')} />
-              <Field label={t('When you answer messages')} value={f.hours} maxLength={120} onChange={e => set('hours', e.target.value)} placeholder={t('Weekdays, usually within a day')} />
-            </div>
+            <fieldset>
+              <legend className="text-sm text-gray-700">{t('Languages you speak with patients')}</legend>
+              <div className="relative mt-2 flex flex-wrap items-center gap-2">
+                {languages.map(l => (
+                  <span key={l} className="inline-flex items-center gap-1 rounded-full border border-brand-500 bg-brand-50 py-1 pl-3 pr-1.5 text-sm text-brand-800">
+                    {spokenText([l], lang)}
+                    <button type="button" onClick={() => setLanguages(languages.filter(x => x !== l))} aria-label={t('Remove {name}', { name: spokenText([l], lang) })} className="rounded-full px-1.5 text-brand-700 hover:bg-brand-100">×</button>
+                  </span>
+                ))}
+                {languages.length < 12 && <button type="button" onClick={() => setPicking(true)} aria-expanded={picking} className={action({ kind: 'outlined', size: 'sm' })}>{languages.length ? t('Add a language') : t('Choose languages')}</button>}
+                {picking && (
+                  <PickList title={t('Languages you speak with patients')} several done={t('Done')} options={languageChoices(lang)} values={languages} onClose={() => setPicking(false)}
+                    onChange={code => setLanguages(languages.includes(code) ? languages.filter(x => x !== code) : languages.length < 12 ? [...languages, code] : languages)} />
+                )}
+              </div>
+            </fieldset>
+            <fieldset className="mt-5">
+              <legend className="text-sm text-gray-700">{t('When you answer messages')}</legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {[...ANSWERS.map(a => ({ code: a.code as string, label: t(a.label) })), { code: '', label: t('In your own words') }].map(a => {
+                  const on = a.code ? !ownWords && f.hours === a.code : ownWords;
+                  return (
+                    <label key={a.code} className={`cursor-pointer rounded-full border px-3 py-1 text-sm ${on ? 'border-brand-500 bg-brand-50 text-brand-800' : 'border-gray-300 text-gray-700'}`}>
+                      <input type="radio" name="answers" className="sr-only" checked={on} onChange={() => { setOwnWords(!a.code); set('hours', a.code); }} />{a.label}
+                    </label>
+                  );
+                })}
+              </div>
+              {ownWords && <div className="mt-3"><Field label={t('In your own words')} value={f.hours} maxLength={120} onChange={e => set('hours', e.target.value)} placeholder={t('Weekdays, usually within a day')} hint={t('Patients read this as you write it, in your language.')} /></div>}
+            </fieldset>
+            <div className="mt-5" />
             <label className="block text-sm text-gray-700" htmlFor="about">{t('A few words about you (optional)')}</label>
             <textarea id="about" rows={3} maxLength={600} value={f.about} onChange={e => set('about', e.target.value)} className="mt-1 w-full rounded border border-gray-300 px-3 py-2" />
           </ProfileSection>
@@ -436,7 +484,7 @@ export function Face({ practice, size }: { practice: { photo: string | null; nam
 
 /** A practice's profile as a patient reads it; shared by the doctor's preview and the profile's own page. */
 export function ProfileCard({ practice, children }: { practice: Pick<OwnPractice, 'title' | 'name' | 'practises' | 'about' | 'languages' | 'hours' | 'places' | 'photo' | 'register'>; children?: ReactNode }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-6">
       <div className="flex items-center gap-4">
@@ -446,8 +494,8 @@ export function ProfileCard({ practice, children }: { practice: Pick<OwnPractice
       {practice.about && <p className="mt-4 whitespace-pre-wrap text-gray-700">{practice.about}</p>}
       <dl className="mt-4 grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
         {practice.places.length > 0 && <><dt className="text-gray-500">{t('Where')}</dt><dd className="text-gray-900">{practice.places.map(p => <span key={p} className="block">{p}</span>)}</dd></>}
-        {practice.languages.length > 0 && <><dt className="text-gray-500">{t('Speaks')}</dt><dd className="text-gray-900">{practice.languages.join(', ')}</dd></>}
-        {practice.hours && <><dt className="text-gray-500">{t('Answers')}</dt><dd className="text-gray-900">{practice.hours}</dd></>}
+        {practice.languages.length > 0 && <><dt className="text-gray-500">{t('Speaks')}</dt><dd className="text-gray-900">{spokenText(practice.languages, lang)}</dd></>}
+        {practice.hours && <><dt className="text-gray-500">{t('Answers')}</dt><dd className="text-gray-900">{answersText(practice.hours, t)}</dd></>}
         {practice.register?.number && (
           <><dt className="text-gray-500">{t('Register')}</dt><dd className="text-gray-900">
             {t('{body} {number}, as stated by the doctor.', { body: practice.register.body.toUpperCase(), number: practice.register.number })}{' '}
@@ -491,7 +539,8 @@ function Conversations() {
           </ul>
         )}
       </nav>
-      <section className="flex min-h-[32rem] flex-col rounded-lg border border-gray-200 bg-white">
+      {/* As tall as the screen leaves, so the field is at the bottom and a long conversation scrolls inside it, not the page; on a phone it ends above the assistant’s button, which would sit on the arrow that sends. */}
+      <section className="flex h-[calc(100dvh-13.5rem)] min-h-[20rem] flex-col rounded-lg border border-gray-200 bg-white md:h-[min(44rem,calc(100dvh-9rem))]">
         {current ? (
           <>
             <header className="flex items-center gap-3 border-b border-gray-100 px-4 py-3">

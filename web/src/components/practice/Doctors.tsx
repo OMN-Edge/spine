@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ConnectionAsk, type PatientConnection } from '../../api';
 import { doctorName } from '../../practice';
+import { answersText } from '../../practice-words';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
@@ -86,7 +87,11 @@ export function DoctorView({ connection, startSharing, onChanged }: { connection
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-2 text-xs">
-        <span className="min-w-0 flex-1 truncate text-gray-600">{connection.doctor.practises}{connection.doctor.hours ? ` · ${connection.doctor.hours}` : ''}</span>
+        {/* Two facts, two lines: joined in one they were cut mid-sentence on a phone. */}
+        <span className="min-w-0 flex-1 text-gray-600">
+          <span className="block truncate">{connection.doctor.practises}</span>
+          {connection.doctor.hours && <span className="block truncate">{t('Answers: {when}', { when: answersText(connection.doctor.hours, t) })}</span>}
+        </span>
         {connection.state === 'open' && (ending ? (
           <span className="flex items-center gap-2">
             <button type="button" onClick={async () => { await api.connections.end(connection.id); for (const g of connection.grants) await api.share.revoke(g.share_id).catch(() => undefined); setEnding(false); onChanged(); }} className="font-medium text-red-600 hover:underline">{t('End the connection')}</button>

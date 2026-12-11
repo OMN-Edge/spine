@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, type GuideName } from '../api';
 import LegalText from '../components/LegalText';
-import { P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { BUTTON, BUTTON_LINK, P, PageIntro, PublicPage, Section, TextLink, usePublicOptions } from '../components/PublicPage';
+import { ConsentCard, WhereItGoes } from '../components/PracticeDrawings';
 import { Loading } from '../components/ui';
 import { useI18n } from '../i18n';
 import { EnglishOnly } from './LegalPage';
@@ -20,17 +21,49 @@ export default function Developers() {
       <PageIntro title={t('Build a clinic app on Spine')}>
         {t('A clinic’s app can sign its patients and doctors in with Spine, send them each visit’s documents, get a link to their records for an appointment, and keep the clinic’s own records on Spine, sealed with a key Spine never holds.')}
       </PageIntro>
+      <div className="mx-auto grid max-w-6xl items-start gap-12 px-4 pb-16 pt-4 sm:px-6 lg:grid-cols-[minmax(0,26rem)_1fr] lg:gap-16">
+        <figure>
+          <ConsentCard />
+          <figcaption className="mt-4 text-center text-sm text-ink/60">{t('What a patient meets when your app sends them to Spine. The clinic is invented.')}</figcaption>
+        </figure>
+        <div className="max-w-xl">
+          <dl className="space-y-7">
+            {[
+              [t('Each person decides'), t('They tick what your app may have, one thing at a time, and can end it from their account.')],
+              [t('Spine carries, and cannot read'), t('Your app seals a visit’s documents to the person’s key. Spine keeps the sealed bytes until their device opens them.')],
+              [t('Nothing real while you build'), t('A test copy runs on your machine with invented patients and a doctor, and mail written to a file.')],
+            ].map(([title, text]) => (
+              <div key={title}>
+                <dt className="font-display text-xl">{title}</dt>
+                <dd className="mt-1.5 leading-relaxed text-ink/80">{text}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2"><Link to="/clinic-apps" className={`inline-block ${BUTTON}`}>{t('Register an app')}</Link><a href="#guides" className={BUTTON_LINK}>{t('Read the guides')}</a></p>
+        </div>
+      </div>
+      <Section title={t('What goes where')} wide>
+        <WhereItGoes />
+      </Section>
       <Section title={t('How to start')}>
-        <ol className="list-decimal space-y-3 pl-5 leading-relaxed text-ink/80">
-          <li>{t('Sign in to Spine and register the app: its name and the addresses it sends people back to. The page makes the app’s keys and gives them to you as a file to keep.')} <TextLink to="/clinic-apps">{t('Register an app')}</TextLink></li>
-          <li>{t('A person at Spine checks it and opens it. You get the app’s id, and a secret for an app that runs on a server.')}</li>
-          <li>{t('Sign people in with Spine, then call the routes the guides describe. Each person decides what the app may have, and can end it.')}</li>
+        <ol className="grid gap-8 sm:grid-cols-3">
+          {[
+            [t('Register the app'), t('Its name and the addresses it sends people back to. The page makes the app’s keys and gives them to you as a file to keep.')],
+            [t('A person at Spine opens it'), t('You get the app’s id, and a secret for an app that runs on a server.')],
+            [t('Sign people in'), t('Then call the routes the guides describe. Each person decides what the app may have, and can end it.')],
+          ].map(([title, text], i) => (
+            <li key={title}>
+              <p className="font-mono text-sm text-ink/50">{i + 1}</p>
+              <h3 className="mt-2 font-display text-xl">{title}</h3>
+              <p className="mt-1 leading-relaxed text-ink/80">{text}</p>
+            </li>
+          ))}
         </ol>
       </Section>
       <Section title={t('Try it on your own machine')}>
         <P>{t('Run a test copy of Spine with Docker: invented patients and a doctor in one command, your app opened with another, and mail written to a file instead of sent. It needs no AI service, and nothing on it is real.')} <TextLink to="/developers/integrations#testing-an-app">{t('How to set it up')}</TextLink></P>
       </Section>
-      <Section title={t('The guides')}>
+      <Section id="guides" title={t('The guides')}>
         <ul className="space-y-4">
           <li><TextLink to="/developers/integrations">{t('Apps that work with Spine')}</TextLink><span className="mt-1 block text-ink/70">{t('Sign in with Spine, what the person allows, visits, and links for appointments.')}</span></li>
           <li><TextLink to="/developers/clinic-backbone">{t('The clinic backbone')}</TextLink><span className="mt-1 block text-ink/70">{t('The clinic’s own records, sealed on its staff’s devices: keys, members, the log, and recovery.')}</span></li>

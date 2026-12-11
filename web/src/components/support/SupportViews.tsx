@@ -7,7 +7,7 @@ import ReceiptSpine from '../ReceiptSpine';
 import VertebraMark from '../VertebraMark';
 import { SupportKeyChanged, type OpenedSupportRequest, type SupportContext } from './useSupport';
 import { readingOnly, useProfiles } from '../../profiles';
-import { UserBubble } from '../chat-frame';
+import { OtherMessage, UserBubble, WriteBox } from '../chat-frame';
 import { action } from '../buttons';
 
 /**
@@ -89,12 +89,12 @@ export function SupportThread({ r, code, hours, onReply, children }: { r: Opened
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [originals, setOriginals] = useState<Set<number>>(new Set());
-  const send = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!text.trim()) return;
+  const write = async () => {
+    if (!text.trim() || busy) return;
     setBusy(true); setError('');
     try { await onReply(text.trim()); setText(''); } catch { setError(t('Could not send. Check your connection and try again.')); } finally { setBusy(false); }
   };
+  const send = (e: FormEvent) => { e.preventDefault(); void write(); };
   const waiting = r.row.state === 'waiting';
   const lastPerson = [...r.messages].reverse().find(m => m.author === 'person' && m.kind === 'text');
   return (
@@ -105,11 +105,10 @@ export function SupportThread({ r, code, hours, onReply, children }: { r: Opened
           <div key={m.seq} className="flex justify-end"><UserBubble>{m.text ?? '…'}</UserBubble></div>
         ) : (
           <div key={m.seq}>
-            <div className="rounded-lg border border-gray-200 bg-white px-3.5 py-3">
-              <p className="mb-1.5 flex items-center gap-2 font-medium text-gray-900"><VertebraMark />{m.name ? t('{name}, Spine', { name: m.name }) : 'Spine'}</p>
+            <OtherMessage name={m.name ? t('{name}, Spine', { name: m.name }) : 'Spine'}>
               {/* In the person's language; the answerer's own words one press away (the reply was translated when it was sent). */}
               <p className="whitespace-pre-wrap break-words text-gray-900">{(originals.has(m.seq) && typeof m.payload?.original === 'string' ? m.payload.original : m.text) ?? t('This message does not open.')}</p>
-            </div>
+            </OtherMessage>
             <p className="mt-1 text-xs text-gray-500">{format.relative(m.at)}
               {typeof m.payload?.original === 'string' && <> <button type="button" onClick={() => setOriginals(s => { const n = new Set(s); if (n.has(m.seq)) n.delete(m.seq); else n.add(m.seq); return n; })} className="ml-2 text-brand-700 hover:underline">{originals.has(m.seq) ? t('Show translation') : t('Show original')}</button></>}
             </p>
@@ -128,12 +127,7 @@ export function SupportThread({ r, code, hours, onReply, children }: { r: Opened
         {r.row.state === 'closed' && r.row.closed_at && <p className="flex items-center justify-center gap-2 text-xs text-gray-600"><VertebraMark />{t('Closed by support on {date}', { date: format.date(r.row.closed_at) })}</p>}
       </div>
       <form onSubmit={e => void send(e)} className="px-3 pb-3 pt-1">
-        <div className="flex items-end gap-2 rounded-xl border border-gray-200 bg-gray-50/60 py-1.5 pl-3.5 pr-1.5 focus-within:border-brand-300 focus-within:bg-white">
-          <textarea value={text} onChange={e => setText(e.target.value)} rows={1} maxLength={4000} aria-label={t('Your message')} placeholder={waiting ? t('Add something…') : t('Reply…')} className="max-h-40 min-h-[2rem] flex-1 resize-none bg-transparent py-1.5 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none" />
-          <button type="submit" disabled={busy || !text.trim()} aria-label={t('Send')} title={t('Send')} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-white hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-500">
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
-          </button>
-        </div>
+        <WriteBox value={text} onChange={setText} disabled={busy || !text.trim()} onSend={() => void write()} label={t('Your message')} placeholder={waiting ? t('Add something…') : t('Reply…')} />
         {error && <p role="alert" className="px-1 pt-1 text-xs text-red-600">{error}</p>}
         {code && <p className="px-1 pt-2 text-[11px] text-gray-500">{t('Sealed. Key code {code}', { code })}</p>}
       </form>
@@ -225,8 +219,7 @@ export function RecordsCards({ r, onAllow, onNo, onStop }: {
   return (
     <>
       {lastAsk && !answered && r.row.state !== 'closed' && (
-        <div className="rounded-lg border border-gray-200 bg-white px-3.5 py-3">
-          <p className="mb-1.5 flex items-center gap-2 font-medium text-gray-900"><VertebraMark />{name ? t('{name}, Spine', { name }) : 'Spine'}</p>
+        <OtherMessage name={name ? t('{name}, Spine', { name }) : 'Spine'}>
           <p className="text-gray-900">{t('{name} would like to see your documents, to help with this question.', { name: name ?? 'Spine' })}</p>
           {viewer ? <p className="mt-2 text-gray-700">{t('Only the person these records belong to can let someone read them.')}</p> : (
             <>
@@ -240,7 +233,7 @@ export function RecordsCards({ r, onAllow, onNo, onStop }: {
               </div>
             </>
           )}
-        </div>
+        </OtherMessage>
       )}
       {lastAsk && answered && (
         <p className="text-xs text-gray-600">{t('{name} asked to see your documents {time}.', { name: name ?? 'Spine', time: format.relative(lastAsk.at) })}{' '}

@@ -9,6 +9,7 @@ import AppUsage from '../components/AppUsage';
 import { keyFileText, newAppKeys, openKeyFile, sealKeyFile, type AppKeyFile } from '../crypto/apps';
 import { vaultState } from '../crypto/vault-state';
 import { saveBlob } from '../save-blob';
+import { APP_STATE } from '../components/ClinicAppsCard';
 
 /**
  * Registering a clinic's app with Spine (docs/integrations.md, SECURITY.md **M-61**): its name, the addresses it sends people back to, and its keys,
@@ -24,6 +25,8 @@ export default function ClinicApps() {
   const [secondStep, setSecondStep] = useState(false);
   // A new form after each registration, so what was just sent is not left in it.
   const [round, setRound] = useState(0);
+  // Someone who has an app came to change it: the empty form waits behind a button (the review of 2026-12-11).
+  const [adding, setAdding] = useState(false);
   const load = useCallback(() => { void api.apps.mine().then(r => setApps(r.apps)).catch(() => setApps([])); }, []);
   useEffect(load, [load]);
   useEffect(() => { api.auth.me().then(me => setSecondStep(!!me.second_factor)).catch(() => setSecondStep(false)); }, []);
@@ -42,10 +45,15 @@ export default function ClinicApps() {
       {apps === null ? <Loading className="mt-6" /> : (
         <ul className="mt-6 space-y-4">{apps.map(a => <AppCard key={a.id} app={a} secondStep={secondStep} onChanged={load} onSecret={value => setSecret({ id: a.id, value })} />)}</ul>
       )}
-      {apps !== null && apps.length < 5 && <AppForm key={round} secondStep={secondStep} onDone={(made, s, w) => { if (s) setSecret({ id: made.id, value: s }); setWarning(w ?? ''); setRound(r => r + 1); load(); }} />}
+      {apps !== null && apps.length < 5 && (formOpen(apps.length, adding)
+        ? <AppForm key={round} secondStep={secondStep} onDone={(made, s, w) => { if (s) setSecret({ id: made.id, value: s }); setWarning(w ?? ''); setRound(r => r + 1); setAdding(false); load(); }} />
+        : <button type="button" onClick={() => setAdding(true)} className={`mt-6 ${action({ kind: 'outlined' })}`}>{t('Register another app')}</button>)}
     </div>
   );
 }
+
+/** Whether the registration form is open: always for someone with no app yet, and once asked for otherwise. */
+export const formOpen = (apps: number, asked: boolean): boolean => apps === 0 || asked;
 
 /** The key file saved, and the copy kept here or not: what registering or replacing the keys waits for. */
 interface KeysReady { file: AppKeyFile; keepCopy: boolean }
@@ -94,7 +102,7 @@ function AppCard({ app, secondStep, onChanged, onSecret }: { app: ClinicApp; sec
   const format = useFormat();
   const [open, setOpen] = useState<'change' | 'keys' | null>(null);
   const [error, setError] = useState('');
-  const state = { review: t('Waiting for a person at Spine'), open: t('Open: people can sign in to it'), declined: t('Not open') }[app.state];
+  const state = t(APP_STATE[app.state]);
   const downloadCopy = async () => {
     setError('');
     const unlocked = vaultState.session()?.unlocked;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isField } from './chat-frame';
+import { isField, saysThePage } from './chat-frame';
 
 /** On a phone the assistant's button steps aside while a field of the page is written in (T-57): which focus counts. */
 const el = (tagName: string, type?: string, inPanel = false) => ({ tagName, type, closest: (s: string) => (s === 'aside' && inPanel ? {} : null) });
@@ -13,5 +13,12 @@ describe('a field being written in', () => {
     expect(isField(el('BUTTON') as never)).toBe(false);
     expect(isField(el('TEXTAREA', undefined, true) as never)).toBe(false);
     expect(isField(null)).toBe(false);
+  });
+});
+
+describe('the page named in the panel’s head', () => {
+  it('is named where the assistant is, and not under a doctor’s name, support or the list, where it read as that person looking at the records', () => {
+    expect(saysThePage('chat')).toBe(true);
+    for (const view of ['doctor', 'support', 'write', 'history', 'ask', 'clinic']) expect(saysThePage(view), view).toBe(false);
   });
 });
