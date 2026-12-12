@@ -15,6 +15,8 @@ describe('what a clinic’s app asks', () => {
     expect(requestOf(q({ response_type: 'token' }))).toBeNull();
     expect(requestOf(q({ spine_doctor: 'abc123def4' }))?.doctor).toBe('abc123def4');
     expect(requestOf(q({ spine_doctor: '../x' }))?.doctor).toBeNull();
+    expect(requestOf(q({}))?.prompt).toBeUndefined();
+    expect(requestOf(q({ prompt: 'consent' }))?.prompt).toBe('consent');
     expect(refusalTo(requestOf(q({}))!, 'https://spine.test')).toBe(`${BACK}?error=access_denied&state=s&iss=https%3A%2F%2Fspine.test`);
   });
 

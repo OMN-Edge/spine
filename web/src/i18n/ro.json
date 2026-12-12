@@ -3589,6 +3589,7 @@
  "This request is not complete": "Cererea nu e completă",
  "Go back to the app and try again. If it happens again, tell the clinic.": "Întoarce-te în aplicație și încearcă din nou. Dacă se repetă, spune clinicii.",
  "Going back to the app…": "Mă întorc în aplicație…",
+ "Not everything {app} had waiting for you was taken in:": "Nu tot ce avea {app} în așteptare pentru tine a fost preluat:",
  "Continuing to {app}…": "Continui spre {app}…",
  "You allowed it before. You can end this at any time from Account.": "Ai permis-o deja. Poți opri asta oricând din Cont.",
  "Taking in the visits {app} had waiting for you…": "Preiau vizitele pe care {app} le avea în așteptare pentru tine…",

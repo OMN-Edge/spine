@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api } from '../api';
-import { silentBody } from '../app-requests';
+import { answerSilent } from '../silent-answer';
 import { useI18n } from '../i18n';
 
 /**
  * "Sign in with Spine" asked to answer with no window (`prompt=none`, docs/integrations.md, SECURITY.md **M-61**): a person who allowed the app before goes
  * straight back to it. It is outside the gate that opens the records, since the answer needs only the session, and it shows nothing but that it is going back.
- * What the app sent is given to the server as it is; the server says where to go (the app's registered address, with a code or an error) or that it knows no
- * such app, and then there is nowhere to go back to.
+ * What the app sent is given to the server as it is; the server says where to go (the app's registered address, with a code or an error), and when it could not
+ * be asked the person gets the normal window rather than a dead end. Only when Spine knows no such app or address is there nowhere to go back to (`silent-answer.ts`).
  */
 export default function SilentSignIn() {
   const { t } = useI18n();
@@ -18,7 +18,11 @@ export default function SilentSignIn() {
   useEffect(() => {
     if (asked.current) return;
     asked.current = true;
-    api.apps.silent(silentBody(location.search)).then(r => window.location.replace(r.redirect), () => setFailed(true));
+    void answerSilent(location.search, body => api.apps.silent(body)).then(outcome => {
+      if ('go' in outcome) window.location.replace(outcome.go);
+      else if ('normal' in outcome) window.location.replace(outcome.normal);
+      else setFailed(true);
+    });
   }, [location.search]);
   return (
     <div className="mx-auto max-w-lg px-4 py-8">

@@ -3589,6 +3589,7 @@
  "This request is not complete": "Diese Anfrage ist nicht vollständig",
  "Go back to the app and try again. If it happens again, tell the clinic.": "Gehen Sie zurück in die App und versuchen Sie es noch einmal. Wenn es wieder passiert, sagen Sie es der Klinik.",
  "Going back to the app…": "Zurück in die App…",
+ "Not everything {app} had waiting for you was taken in:": "Nicht alles, was {app} für Sie bereithielt, wurde übernommen:",
  "Continuing to {app}…": "Weiter zu {app}…",
  "You allowed it before. You can end this at any time from Account.": "Sie haben es schon erlaubt. Sie können das jederzeit unter Konto beenden.",
  "Taking in the visits {app} had waiting for you…": "Die Besuche, die {app} für Sie bereithielt, werden übernommen…",

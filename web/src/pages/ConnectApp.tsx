@@ -10,7 +10,7 @@ import { rememberable, rememberedRedirect } from '../remembered';
 import { summaryOf } from 'spine-core/share-overview';
 import { normaliseCard } from 'spine-core/emergency';
 import { doctorName } from '../practice';
-import { drainBeforeConsent, type Drained } from '../inbox-intake';
+import { afterDrain, drainBeforeConsent, needsTelling, trouble, type Drained } from '../inbox-intake';
 import { Notice } from '../components/AuthCard';
 import { useI18n } from '../i18n';
 import { action } from '../components/buttons';
@@ -37,12 +37,17 @@ export default function ConnectApp() {
   // What waited in this app's inbox, which a new approval ends: taken in first, the device still holding its key. Null until it is known whether there was any.
   const [drained, setDrained] = useState<Drained | 'running' | null>(null);
   const drain = useRef(false);
+  // The drain that runs when the page opens, awaited at the click; and what the person has been shown of it.
+  const drainRun = useRef<Promise<Drained> | null>(null);
+  const told = useRef('');
+  const askedRemembered = useRef(false);
   // A returning patient, and an app that asks only who they are: answered with no window when the server says they allowed it before (`remembered.ts`).
   const [going, setGoing] = useState<'trying' | 'no'>(() => (request && rememberable(request) ? 'trying' : 'no'));
   const cancelled = useRef(false);
 
   useEffect(() => {
-    if (!request || going !== 'trying') return;
+    if (!request || going !== 'trying' || askedRemembered.current) return;
+    askedRemembered.current = true;
     void rememberedRedirect(request, body => api.apps.silent(body)).then(to => {
       if (cancelled.current) return;
       if (to) window.location.replace(to); else setGoing('no');
@@ -54,7 +59,7 @@ export default function ConnectApp() {
     if (!app || !unlocked || drain.current || going !== 'no') return;
     drain.current = true;
     setDrained('running');
-    void drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn }).then(setDrained);
+    drainRun.current = drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn }).then(d => { if (needsTelling(d)) told.current = trouble(d); setDrained(d); return d; });
   }, [app, going, t, tn]);
 
   useEffect(() => {
@@ -99,8 +104,12 @@ export default function ConnectApp() {
     setBusy(true);
     setError('');
     try {
-      // Whatever came since the page opened is taken in too. It never keeps the approval back: what is left was said above.
-      await drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn });
+      // The drain that ran when the page opened is waited for, and whatever came since is taken in too. It does not keep the approval back for good: when it brings
+      // trouble the person has not been shown, it is shown first, and the next press goes on.
+      if (drainRun.current) await drainRun.current;
+      const now = await drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn });
+      const next = afterDrain(told.current, now);
+      if (!next.proceed) { told.current = next.told; setDrained(now); setBusy(false); return; }
       const scope = request.scope.filter(s => s === 'openid' || ticked.has(s));
       const payload: AppPayload = { v: 1, at: new Date().toISOString(), client_id: app.id, nonce: request.nonce ?? null };
       if (scope.includes('profile') || scope.includes('health')) {
@@ -144,16 +153,10 @@ export default function ConnectApp() {
       </ul>
       {(ticked.has('visits') || ticked.has('links')) && who && <p className="mt-3 text-sm text-gray-700">{t('Visits go into the records open now: {name}. To choose another person, open their records first.', { name: who })}</p>}
       <p className="mt-3 text-sm text-gray-600">{t('You can end this at any time from Account. What {app} has already received, it keeps.', { app: app.name })}</p>
-      {drained === 'running' && <p className="mt-3 text-sm text-gray-700" role="status">{t('Taking in the visits {app} had waiting for you…', { app: app.name })}</p>}
-      {drained && drained !== 'running' && drained.had > 0 && (drained.left === 0
-        ? <p className="mt-3 text-sm text-gray-700" role="status">{t('The visits {app} had waiting for you were taken in.', { app: app.name })}</p>
-        : <div className="mt-3"><Notice kind="notice">{t('Some visits {app} had waiting for you could not be taken in first. If you allow it again, what is still waiting is lost.', { app: app.name })}</Notice></div>)}
-      {drained && drained !== 'running' && drained.had === 0 && drained.left === null && (
-        <div className="mt-3"><Notice kind="notice">{t('Some visits {app} had waiting for you could not be taken in first. If you allow it again, what is still waiting is lost.', { app: app.name })}</Notice></div>
-      )}
+      <DrainNote drained={drained} app={app.name} />
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <div className="mt-5 flex flex-wrap gap-3">
-        <button type="button" disabled={busy} onClick={() => void allow()} className={action({ size: 'lg' })}>{t('Allow')}</button>
+        <button type="button" disabled={busy || drained === 'running'} onClick={() => void allow()} className={action({ size: 'lg' })}>{t('Allow')}</button>
         <button type="button" disabled={busy} onClick={() => window.location.assign(refusalTo(request, window.location.origin))} className={action({ kind: 'outlined', size: 'lg' })}>{t('Not now')}</button>
       </div>
     </Page>
@@ -162,4 +165,28 @@ export default function ConnectApp() {
 
 function Page({ children }: { children: React.ReactNode }) {
   return <div className="mx-auto max-w-lg px-4 py-8">{children}</div>;
+}
+
+/**
+ * What became of what waited in the app's inbox, said from what was counted: that everything was taken in only when every delivery was; otherwise what was not,
+ * in the words each delivery was told in, and whether something is still waiting (which a new approval loses).
+ */
+export function DrainNote({ drained, app }: { drained: Drained | 'running' | null; app: string }) {
+  const { t } = useI18n();
+  if (!drained) return null;
+  if (drained === 'running') return <p className="mt-3 text-sm text-gray-700" role="status">{t('Taking in the visits {app} had waiting for you…', { app })}</p>;
+  // Nothing waited, and that was found out.
+  if (drained.had === 0 && drained.left === 0) return null;
+  if (drained.left === 0 && drained.problems === 0) return <p className="mt-3 text-sm text-gray-700" role="status">{t('The visits {app} had waiting for you were taken in.', { app })}</p>;
+  const notes = drained.notes.length > 0 ? <ul className="mt-2 list-disc space-y-1 pl-5">{drained.notes.map(n => <li key={n}>{n}</li>)}</ul> : null;
+  return (
+    <div className="mt-3">
+      <Notice kind="notice">
+        {drained.left === 0
+          ? t('Not everything {app} had waiting for you was taken in:', { app })
+          : t('Some visits {app} had waiting for you could not be taken in first. If you allow it again, what is still waiting is lost.', { app })}
+        {notes}
+      </Notice>
+    </div>
+  );
 }

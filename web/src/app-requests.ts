@@ -6,7 +6,7 @@ import { isChallenge } from './crypto/apps';
  * PKCE) and a link for an appointment (`/app-link`). Read here, checked, and nothing else taken from it; where the person goes back to is always an
  * address the server says the app registered.
  */
-export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null }
+export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null; /** What the app asked for in `prompt` (`login`, `consent`: show the window), if anything. */ prompt?: string }
 
 /** The app's request, from the address: null when it is not one this page can answer. */
 export function requestOf(search: string): Request | null {
@@ -16,7 +16,7 @@ export function requestOf(search: string): Request | null {
   if (q.get('response_type') !== 'code' || !client || !back || !isChallenge(challenge) || q.get('code_challenge_method') !== 'S256') return null;
   if (!scope.includes('openid') || scope.some(s => !(APP_SCOPES as readonly string[]).includes(s))) return null;
   const doctor = q.get('spine_doctor');
-  return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
+  return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, prompt: q.get('prompt') || undefined, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
 }
 
 /** Whether the app asked to be answered with no window: `prompt` holds `none` (OpenID Connect Core 3.1.2.1). What else is wrong with the request is the server's to say. */

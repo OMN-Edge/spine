@@ -3,10 +3,11 @@ import type { Request } from './app-requests';
 /**
  * A returning patient, signed in: an app that asks for nothing but to know who they are (`openid`, `email`), and that they already allowed, is answered with
  * no window (docs/integrations.md, "Signing in again without the window"; SECURITY.md **M-61**). Only the window is skipped, never the sealing: anything the
- * device must seal (a name, visits, a doctor to connect with) keeps it, and so does a first approval, a changed request and an ended one. The server decides
+ * device must seal (a name, visits, a doctor to connect with) keeps it, and so does a first approval, a changed request and an ended one, and an app that asked
+ * for it in so many words (`prompt=login`, `prompt=consent`: OpenID Connect Core 3.1.2.1). The server decides
  * whether the grant covers the request, by the same logic as for `prompt=none`; this asks it and goes on with a code, or shows the window.
  */
-export const rememberable = (r: Request): boolean => r.doctor === null && r.scope.every(s => s === 'openid' || s === 'email');
+export const rememberable = (r: Request): boolean => r.prompt === undefined && r.doctor === null && r.scope.every(s => s === 'openid' || s === 'email');
 
 /** The request as the silent route reads it: the same one, asked to be answered with no window. */
 export function silentRequest(r: Request): Record<string, string> {

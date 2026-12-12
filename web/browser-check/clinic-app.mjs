@@ -361,6 +361,23 @@ try {
   await pat.p.goto(`${base}/connect-app?${ask({ prompt: '', scope: 'openid email visits' })}`, { waitUntil: 'networkidle0' });
   await pat.unlock();
   check(await pat.waitFor('Allow', 15000) && await pat.waitFor('Tick what it may have'), 'a request for visits shows the window');
+  // An app that asks for the window in so many words gets it, though the patient allowed it before.
+  await pat.p.goto(`${base}/connect-app?${ask({ prompt: 'consent' })}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  check(await pat.waitFor('Tick what it may have', 15000), 'prompt=consent shows the window, though the patient allowed the app before');
+  // The route's limit, or the network: the person gets the window, not a dead end.
+  const limited = r => {
+    if (r.url().includes('/api/oauth/silent')) { r.respond({ status: 429, contentType: 'application/json', body: '{"error":"too many requests"}' }).catch(() => undefined); return; }
+    if (r.url().startsWith(BACK)) { r.abort().catch(() => undefined); return; }
+    r.continue().catch(() => undefined);
+  };
+  await pat.p.setRequestInterception(true);
+  pat.p.on('request', limited);
+  await pat.p.goto(`${base}/connect-app?${ask({ scope: 'openid email visits' })}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  check(await pat.waitFor('Tick what it may have', 15000) && !(await pat.text()).includes('This request is not complete'), 'prompt=none that the route limits falls back to the window, not to a dead end');
+  pat.p.off('request', limited);
+  await pat.p.setRequestInterception(false);
   // She ends the app under Account: the next silent request is answered as for a stranger.
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   const ended = await pat.p.evaluate(async id => (await fetch(`/api/app-grants/${id}/end`, { method: 'POST' })).ok, grantsBefore[0]?.id);

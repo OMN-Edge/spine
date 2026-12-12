@@ -17,6 +17,12 @@ describe('the window skipped for a returning patient', () => {
     expect(rememberable(ask({ spine_doctor: 'abc123def4' }))).toBe(false);
   });
 
+  it('is not for an app that asked for the window in so many words: prompt=login and prompt=consent show it', () => {
+    for (const prompt of ['login', 'consent', 'select_account', 'login consent']) expect(rememberable(ask({ prompt })), prompt).toBe(false);
+    // An empty prompt is none at all.
+    expect(rememberable(ask({ prompt: '' }))).toBe(true);
+  });
+
   it('asks the server the same request it would answer with no window, and goes on with the code', async () => {
     sent.length = 0;
     const to = `${BACK}?code=${'c'.repeat(43)}&state=s&iss=https%3A%2F%2Fspine.test`;
