@@ -43,7 +43,13 @@ function offerOf(raw: unknown, size: number): string | null {
   const delivery = typeof o.delivery === 'string' && OFFER.inbox.test(o.delivery) ? o.delivery : undefined;
   return JSON.stringify({ inbox: o.inbox, study: o.study, key: o.key, hash: o.hash, chunks: o.chunks, sealed: o.sealed, ...(delivery ? { delivery } : {}) });
 }
-const viewOf = (f: KeptFile) => ({ ...f, offer: f.offer ? (JSON.parse(f.offer) as object) : null });
+const viewOf = (f: KeptFile) => ({ ...f, offer: f.offer ? (JSON.parse(f.offer) as object) : null, untold: f.untold ? (JSON.parse(f.untold) as object) : null });
+/** What Spine is to be told of a file taken in, from its offer: where its sealed copy is and which visit named it. */
+const untoldOf = (offer: string | null): string | null => {
+  if (!offer) return null;
+  const o = JSON.parse(offer) as { inbox: string; study: string; delivery?: string };
+  return JSON.stringify({ inbox: o.inbox, study: o.study, ...(o.delivery ? { delivery: o.delivery } : {}) });
+};
 
 const heldOf = (userId: string, f: KeptFile) => (f.state === 'ready' ? Array.from({ length: f.pieces }, (_, n) => n) : f.state === 'offered' ? [] : held(userId, f));
 const safeName = (name: string) => name.replace(/[\p{Cc}\p{Cf}/\\]/gu, '_').trim().slice(0, 200);
@@ -138,9 +144,19 @@ export async function keptFileRoutes(app: HttpApp) {
     if (f.state === 'offered') return reply.status(409).send({ error: 'the person has not taken this file in', code: 'offered' });
     const have = held(req.userId, f);
     if (have.length !== f.pieces) return reply.status(409).send({ error: 'not every piece is in', code: 'incomplete', held: have });
-    await store.keptFiles.ready(req.userId, f.id);
+    // Whole: what Spine is to be told (the file was taken in) is kept until the device has told it, so a call that fails is made again at the next look.
+    await store.keptFiles.ready(req.userId, f.id, untoldOf(f.offer));
     await saveNow();
     return reply.send({ file: viewOf((await store.keptFiles.get(req.userId, f.id))!) });
+  });
+
+  // Spine has been told the file was taken in: nothing is left to tell.
+  app.post<{ Params: { id: string } }>('/api/kept-files/:id/told', async (req, reply) => {
+    const store = getStore();
+    if (!(await store.keptFiles.get(req.userId, req.params.id))) return reply.status(404).send({ error: 'not found' });
+    await store.keptFiles.told(req.userId, req.params.id);
+    await saveNow();
+    return reply.send({ ok: true });
   });
 
   app.get<{ Params: { id: string; n: string } }>('/api/kept-files/:id/pieces/:n', async (req, reply) => {

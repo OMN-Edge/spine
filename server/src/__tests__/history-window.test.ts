@@ -47,7 +47,7 @@ describe('the window a patient opens for sending their history', () => {
     await app.close();
   });
 
-  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
+  const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...(cookie ? { cookie } : {}), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   const token = 'inbox-token-window-' + 'x'.repeat(24);
   const inbox = { id: 'inbox-window-00001', profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(token).digest('hex'), clinic_pin: b64(80) };
@@ -107,7 +107,31 @@ describe('the window a patient opens for sending their history', () => {
     expect(JSON.stringify(log)).not.toContain('until');
   });
 
+  it('answers the press that lost, when two come at once, with the window the other opened', async () => {
+    at(60);
+    sofia = await loginAs(app, 'sofia-window@example.com');
+    expect((await grantOf()).history.may_open).toBe(true);
+    const both = await Promise.all([press(sofia, grantId), press(sofia, grantId)]);
+    const [won] = both.filter(r => r.statusCode === 200), [lost] = both.filter(r => r.statusCode === 409);
+    expect(won && lost).toBeTruthy();
+    // The winner's window and when another may be opened, as the winner's press set them: read again, not what the loser would have made.
+    expect(lost!.json()).toMatchObject({ code: 'open', open_until: won!.json().open_until, next_at: new Date(t0 + 84 * HOUR).toISOString() });
+  });
+
+  it('opens none for an app waiting for review after its builder changed it', async () => {
+    at(100);
+    sofia = await loginAs(app, 'sofia-window@example.com');
+    expect((await grantOf()).history.may_open).toBe(true);
+    // Changed by its builder, the app waits for a person to look at it again (its sign-ins go on, but nothing is sent to its inbox).
+    dev = await loginAs(app, 'dev-window@example.com');
+    expect((await call('PUT', `/api/clinic-apps/${appId}`, dev, { name: 'Clinica Exemplu', contact: 'changed@example.com', redirect_uris: [BACK] })).statusCode).toBe(200);
+    const waiting = await press(sofia, grantId);
+    expect([waiting.statusCode, waiting.json().code]).toEqual([409, 'app_closed']);
+    expect((await grantOf()).history.open_until).toBeNull();
+  });
+
   it('is refused for a connection with no open inbox', async () => {
+    sofia = await loginAs(app, 'sofia-window@example.com');
     expect((await call('POST', `/api/app-grants/${grantId}/end`, sofia)).statusCode).toBe(200);
     const ended = await press(sofia, grantId);
     expect([ended.statusCode, ended.json().code]).toEqual([409, 'no_inbox']);

@@ -18,6 +18,9 @@ describe('the columns of "Correcting a visit", of what an event adds and of the 
     fresh.prepare("INSERT INTO users (id, email, password_hash, created_at) VALUES ('u', 'a@b.c', 'x', 'now')").run();
     fresh.prepare("INSERT INTO source_files (id, user_id, original_filename, file_path, checksum, status, uploaded_at, sent_by) VALUES ('f', 'u', 'a.pdf', '/x', 'c', 'done', 'now', 'Exemplu Dent')").run();
     fresh.prepare("INSERT INTO documents (id, user_id, source_file_id, page_start, page_end, title) VALUES ('d', 'u', 'f', 1, 1, 'Control')").run();
+    // The indexes on the new columns go first (a column an index names cannot be dropped); the schema makes them again.
+    fresh.exec('DROP INDEX idx_source_files_delivery');
+    fresh.exec('DROP INDEX idx_source_files_replaced_by');
     fresh.exec('ALTER TABLE source_files DROP COLUMN delivery_id');
     fresh.exec('ALTER TABLE source_files DROP COLUMN replaced_by');
     fresh.exec('ALTER TABLE app_events DROP COLUMN detail');
@@ -32,6 +35,8 @@ describe('the columns of "Correcting a visit", of what an event adds and of the 
     const reopened = openDatabase(location, openNative, undefined, 'full');
     expect(names(reopened, 'source_files')).toEqual(expect.arrayContaining(['delivery_id', 'replaced_by']));
     expect(names(reopened, 'app_events')).toContain('detail');
+    const indexes = (reopened.prepare("SELECT name FROM pragma_index_list('source_files')").all() as Array<{ name: string }>).map(i => i.name);
+    expect(indexes).toEqual(expect.arrayContaining(['idx_source_files_delivery', 'idx_source_files_replaced_by']));
     expect(names(reopened, 'clinic_inboxes')).toContain('history_until');
     // The inbox from before has opened no window of its own: its first hours are what it had.
     expect(reopened.prepare("SELECT history_until FROM clinic_inboxes WHERE id = 'i'").get()).toEqual({ history_until: null });

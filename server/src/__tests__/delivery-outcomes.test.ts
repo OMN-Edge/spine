@@ -101,6 +101,7 @@ describe('what became of what an app sent', () => {
     expect(events[1]).not.toHaveProperty('skipped');
   });
 
+  // A regression guard for a device from before outcomes existed, not a test of the change: it passes with or without it.
   it('keeps the old meaning for a device that says nothing: it took it', async () => {
     const old = await send(1);
     expect((await takeOut(1, old)).statusCode).toBe(200);
@@ -109,12 +110,21 @@ describe('what became of what an app sent', () => {
 
   it('refuses an outcome it does not know, and the delivery stays', async () => {
     const odd = await send(1);
-    for (const query of ['?outcome=lost', '?outcome=refused&reason=because', '?outcome=partly', '?outcome=partly&skipped=0', '?outcome=refused&reason=other&skipped=-1', '?skipped=1.5']) {
+    for (const query of ['?outcome=lost', '?outcome=refused&reason=because', '?outcome=partly', '?outcome=partly&skipped=0', '?outcome=partly&skipped=x', '?outcome=partly&skipped=1.5']) {
       expect((await takeOut(1, odd, query)).statusCode).toBe(400);
     }
     const waiting = (await call('GET', `/api/inboxes/${inbox(1).id}/deliveries`, sofia)).json().deliveries;
     expect(waiting.map((d: { id: string }) => d.id)).toContain(odd);
     expect((await takeOut(1, odd)).statusCode).toBe(200);
+    // A reason or a count that the outcome does not use is ignored, not refused: the delivery goes, as what it says it was.
+    for (const query of ['?outcome=taken&reason=bogus&skipped=-3', '?reason=bogus', '?skipped=1.5']) {
+      const stray = await send(1);
+      expect((await takeOut(1, stray, query)).statusCode).toBe(200);
+      expect((await settled()).find(e => e.delivery === stray)).toMatchObject({ kind: 'taken' });
+    }
+    const refusedStray = await send(1);
+    expect((await takeOut(1, refusedStray, '?outcome=refused&skipped=-1')).statusCode).toBe(200);
+    expect((await settled()).find(e => e.delivery === refusedStray)).toMatchObject({ kind: 'refused', reason: 'other' });
   });
 
   /** A study sent whole by the app (one piece), ready for the person's device. */
@@ -153,6 +163,15 @@ describe('what became of what an app sent', () => {
     const events = (await settled()).filter(e => e.kind === 'study_expired');
     expect(events.length).toBeGreaterThan(before);
     expect(events).toContainEqual(expect.objectContaining({ kind: 'study_expired', study: late, sub, inbox: inbox(1).id }));
+  });
+
+  it('tells a take the device could not report at its next try, and so says no study ran out; one never reported is told as past its time (study_expired for a study the device took)', async () => {
+    const retried = await study(1), neverTold = await study(1);
+    // The device took both in and its first call failed. The retry for the first reaches Spine within the thirty days; none comes for the second.
+    expect((await call('DELETE', `/api/inboxes/${inbox(1).id}/studies/${retried}?outcome=taken`, sofia)).statusCode).toBe(200);
+    await sweepStudies(new Date(Date.now() + 31 * 24 * 3_600_000));
+    const events = (await settled()).filter(e => e.study === retried || e.study === neverTold);
+    expect(events.map(e => [e.kind, e.study])).toEqual([['study_taken', retried], ['study_expired', neverTold]]);
   });
 
   it('shows the person the kinds that are theirs, and never what the app sent or its ids', async () => {

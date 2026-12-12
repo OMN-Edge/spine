@@ -167,16 +167,21 @@ describe('a visit a clinic corrected', () => {
 
   it('shows the latest version its earlier ones, each a link to open it', () => {
     const shown = html(<DocumentVersions earlier={[older]} later={null} />);
-    expect(text(shown)).toContain('Earlier versions');
+    expect(text(shown)).toContain('Earlier versions of this visit');
     expect(text(shown)).toContain('Control, dinte 36 (prima versiune)');
     expect(shown).toContain('href="/documents/doc-v1"');
-    expect(text(shown)).not.toContain('A later version');
+    expect(text(shown)).not.toContain('Replaced by a later version');
   });
 
   it('says on a replaced version that a later one replaced it, and where it is', () => {
     const shown = html(<DocumentVersions earlier={[]} later={latest} />);
-    expect(text(shown)).toContain('A later version of this document replaced this one.');
+    expect(text(shown)).toContain('Replaced by a later version of this visit.');
     expect(shown).toContain('href="/documents/doc-v2"');
+    // A link made before it was replaced no longer shows it: said, since the owner may have one.
+    expect(text(shown)).toContain('A link made before it was replaced no longer shows it');
+    // Spine's own notice (a sky panel), not an amber callout.
+    expect(shown).toContain('bg-sky-50');
+    expect(shown).not.toContain('amber');
     expect(text(shown)).not.toContain('Earlier versions');
   });
 

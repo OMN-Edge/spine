@@ -18,6 +18,22 @@ const failures = new Map<string, KeptFailure>();
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach(l => l());
 
+/** Tells Spine a file was taken in, then lets the row forget it. A study Spine no longer has (404) has nothing to be told. Any other failure leaves it to be told again. */
+export async function tellTaken(id: string, what: { inbox: string; study: string; delivery?: string }): Promise<boolean> {
+  try {
+    await api.inboxes.dropStudy(what.inbox, what.study, 'taken', what.delivery);
+  } catch (err) {
+    if ((err as { status?: number })?.status !== 404) return false;
+  }
+  await api.keptFiles.told(id).catch(() => undefined);
+  return true;
+}
+
+/** The files taken in whose taking Spine was not told: told now. Called whenever the list is read. */
+export async function tellUntold(files: KeptFileView[]): Promise<void> {
+  for (const f of files) if (f.state === 'ready' && f.untold) await tellTaken(f.id, f.untold);
+}
+
 /** The real thing under the device: Spine's sealed study by range, and the core's kept file. */
 export const studyDeps = (f: KeptOffered): StudyDeps => ({
   sealedSize: () => api.inboxes.studySize(f.offer.inbox, f.offer.study),
@@ -27,7 +43,9 @@ export const studyDeps = (f: KeptOffered): StudyDeps => ({
   finish: async () => { await api.keptFiles.finish(f.id); },
   discard: async () => { await api.keptFiles.remove(f.id).catch(() => undefined); },
   // Saved and checked: Spine may let go of the sealed bytes. If it cannot be told now, they go by themselves at their time.
-  taken: async () => { await api.inboxes.dropStudy(f.offer.inbox, f.offer.study, 'taken', f.offer.delivery).catch(() => undefined); },
+  // Saved and checked: Spine may let go of the sealed bytes, and the app is told. The file row keeps what is to be told (`untold`) until this has gone through, so a call
+  // that fails here is made again at the next look (`tellUntold`), before the day Spine would say the study ran out.
+  taken: async () => { await tellTaken(f.id, { inbox: f.offer.inbox, study: f.offer.study, delivery: f.offer.delivery }); },
   progress: (done, total) => { inFlight.set(f.id, { done, total }); changed(); },
 });
 type KeptOffered = Parameters<typeof takeInStudy>[0];
@@ -87,7 +105,7 @@ export function useKeptFiles() {
   const [, tick] = useState(0);
   // A list that could not be read leaves the files unknown (null), and is asked for again: what was being saved goes on once it is read, not before.
   const load = useCallback(async (): Promise<boolean> => {
-    try { setFiles((await api.keptFiles.list()).files); return true; } catch { return false; }
+    try { const { files: list } = await api.keptFiles.list(); setFiles(list); void tellUntold(list); return true; } catch { return false; }
   }, []);
   useEffect(() => {
     const stop = keepAsking(load, 10_000, (fn, ms) => setTimeout(fn, ms), clearTimeout);

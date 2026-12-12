@@ -154,6 +154,8 @@ const IN_PLACE: InPlace[] = [
   // Who sent a clinic's file, and whose words a summary is. Every earlier upload is the owner's, every earlier summary a model's.
   ['source_files', 'sent_by', 'TEXT'],
   // The visit a clinic's app sent a file in, and the visit that replaced it ("Correcting a visit"): files from before are in none.
+  // A file taken in whose taking Spine has not been told yet (the call failed), so the device tells it again at its next look: none before.
+  ['kept_files', 'untold', 'TEXT'],
   ['source_files', 'delivery_id', 'TEXT'],
   ['source_files', 'replaced_by', 'TEXT'],
   ['documents', 'summary_by', 'TEXT'],

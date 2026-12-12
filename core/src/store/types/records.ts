@@ -34,8 +34,10 @@ export interface SourceFileRepository {
    * replaced by `by`. Nothing else is touched, and a visit never replaces itself. Returns how many files were marked.
    */
   retireVisit(userId: string, replaced: string, by: string): Promise<number>;
-  /** The files around one: those it replaced (all earlier versions, nearest first) and the one that replaced it, at the head of the chain. */
-  versionsAround(userId: string, id: string): Promise<{ earlier: string[]; later: string | null }>;
+  /** The files around one, by visit: those of the visits it replaced (all earlier versions, nearest first), and those of the latest visit of its chain the owner still holds, in the order they came. */
+  versionsAround(userId: string, id: string): Promise<{ earlier: string[]; later: string[] }>;
+  /** Whether the owner holds a file that came in the visit with this key. */
+  holdsVisit(userId: string, key: string): Promise<boolean>;
   setPageCount(userId: string, id: string, pageCount: number): Promise<void>;
   /** The owner confirming (or an upload being read, which unconfirms) how an upload's pages are grouped. */
   setGroupingConfirmed(userId: string, id: string, confirmed: boolean): Promise<void>;
@@ -862,6 +864,8 @@ export interface KeptFile {
   /** What taking it in needs from the visit, as JSON, while it is offered or being saved; null once it is ready. */
   offer: string | null;
   created_at: string;
+  /** Once it is ready: the inbox, study and delivery of the visit, as JSON, while Spine has not been told it was taken in; null once told (or for a file that was never offered). */
+  untold?: string | null;
 }
 
 export interface KeptFileRepository {
@@ -871,8 +875,10 @@ export interface KeptFileRepository {
   add(userId: string, file: KeptFile): Promise<boolean>;
   /** The person took it in: it is being saved. False when there is none, or it was not offered. */
   accept(userId: string, id: string): Promise<boolean>;
-  /** Marks it whole and drops what taking it in needed; false when there is none, or it was ready already. */
-  ready(userId: string, id: string): Promise<boolean>;
+  /** Marks it whole and drops what taking it in needed, keeping `untold` (what Spine is to be told) until it has been; false when there is none, or it was ready already. */
+  ready(userId: string, id: string, untold?: string | null): Promise<boolean>;
+  /** Spine has been told: forgets what was to be told. */
+  told(userId: string, id: string): Promise<boolean>;
   remove(userId: string, id: string): Promise<boolean>;
 }
 

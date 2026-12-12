@@ -96,6 +96,16 @@ describe('what the device tells Spine of a visit it removes', () => {
     expect(visitOutcome({ taken: 0, already: 0, refused: 2, dropped: 0 }, 1)).toEqual({ outcome: 'partly', skipped: 2 });
   });
 
+  it('says a correction none of whose files was kept did not land, as partly with every file left out, so the app sends it changed (a file already held is left as it is)', () => {
+    expect(visitOutcome({ taken: 0, already: 2, refused: 0, dropped: 0 }, 0, true)).toEqual({ outcome: 'partly', skipped: 2 });
+    expect(visitOutcome({ taken: 0, already: 1, refused: 1, dropped: 1 }, 0, true)).toEqual({ outcome: 'partly', skipped: 3 });
+    // The same files in a visit that corrects nothing are taken: held already is held.
+    expect(visitOutcome({ taken: 0, already: 2, refused: 0, dropped: 0 }, 0, false)).toEqual({ outcome: 'taken' });
+    // A correction with something new kept, or a study to take in, landed.
+    expect(visitOutcome({ taken: 1, already: 1, refused: 0, dropped: 0 }, 0, true)).toEqual({ outcome: 'taken' });
+    expect(visitOutcome({ taken: 0, already: 1, refused: 0, dropped: 0 }, 1, true)).toEqual({ outcome: 'taken' });
+  });
+
   it('says refused when everything in it was left out, so the cabinet does not believe the patient has it', () => {
     expect(visitOutcome({ taken: 0, already: 0, refused: 2, dropped: 0 }, 0)).toEqual({ outcome: 'refused', reason: 'other' });
   });

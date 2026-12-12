@@ -24,7 +24,11 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
   `);
   // The files of a visit, by the key '<inbox>/<delivery>' it came in; and which visit replaced them.
   const ofVisit = db.prepare('SELECT id, delivery_id, replaced_by FROM source_files WHERE user_id = ? AND delivery_id = ?');
-  const retire = db.prepare('UPDATE source_files SET replaced_by = ? WHERE user_id = ? AND delivery_id = ? AND replaced_by IS NULL');
+  // A file is retired if it was replaced by nothing, or by a visit the owner no longer holds (deleted, or never imported): that mark is overwritten.
+  const retire = db.prepare(`UPDATE source_files SET replaced_by = ? WHERE user_id = ? AND delivery_id = ?
+    AND (replaced_by IS NULL OR NOT EXISTS (SELECT 1 FROM source_files s2 WHERE s2.user_id = source_files.user_id AND s2.delivery_id = source_files.replaced_by))`);
+  const ofVisitOrdered = db.prepare('SELECT id, delivery_id, replaced_by FROM source_files WHERE user_id = ? AND delivery_id = ? ORDER BY uploaded_at, rowid');
+  const holds = db.prepare('SELECT 1 AS yes FROM source_files WHERE user_id = ? AND delivery_id = ? LIMIT 1');
   const replacedBy = db.prepare('SELECT id, delivery_id FROM source_files WHERE user_id = ? AND replaced_by = ?');
   const keyOf = db.prepare('SELECT delivery_id, replaced_by FROM source_files WHERE id = ? AND user_id = ?');
   const CHAIN = 24;
@@ -99,11 +103,16 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
       let head = replaced;
       for (let n = 0; n < CHAIN; n++) {
         const next = (ofVisit.all(id, head) as Array<{ replaced_by: string | null }>).find(r => r.replaced_by)?.replaced_by;
-        if (!next || next === by) break;
+        // The chain ends at the latest visit the owner still holds: a later one that was deleted is not followed.
+        if (!next || next === by || !holds.get(id, next)) break;
         head = next;
       }
       if (head === by) return 0;
       return Number(retire.run(by, id, head).changes);
+    },
+
+    async holdsVisit(userId, key) {
+      return !!holds.get(owner(userId), key);
     },
 
     async versionsAround(userId, id) {
@@ -120,12 +129,13 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
         }
         frontier = next;
       }
-      let later: string | null = null;
+      // The files of the latest visit of the chain the owner still holds, in the order they came.
+      let later: string[] = [];
       let key = me?.replaced_by ?? null;
       for (let n = 0; n < CHAIN && key; n++) {
-        const rows = ofVisit.all(owner(userId), key) as Array<{ id: string; replaced_by: string | null }>;
+        const rows = ofVisitOrdered.all(owner(userId), key) as Array<{ id: string; replaced_by: string | null }>;
         if (rows.length === 0) break;
-        later = rows[0].id;
+        later = rows.map(r => r.id);
         key = rows.find(r => r.replaced_by)?.replaced_by ?? null;
       }
       return { earlier, later };

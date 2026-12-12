@@ -1,3 +1,4 @@
+import { cleanVisitKey } from '../clinic-record.js';
 import { fileSystem } from '../files.js';
 import path from 'path';
 import { getStore } from '../store/index.js';
@@ -93,6 +94,8 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   const known = await knownFingerprints(userId);
   const results: Entry[] = [];
   const summary = { kind: 'spine', filename, exported_at: manifest.exported_at, files: manifest.files.length, documents: 0, restored: 0, duplicates: 0, failed: 0 };
+  // The visits this archive holds, by the key their files came in: a replaced_by naming one of them is kept, one naming none is not.
+  const inArchive = new Set(manifest.files.map(f => cleanVisitKey(f.delivery_id)).filter((k): k is string => !!k));
   let total = 0;
   const links = new LinkRestore(userId, manifest.links, manifest.episodes);
   // The directory goes back first, so a document names the same person whichever file it is in.
@@ -146,9 +149,12 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
 
     // Each file of one import is a millisecond after the last: files made in one instant would tie, and their order (which an export names its documents' places by) would not come out the same after a round trip.
     lastStamp = Math.max(Date.now(), lastStamp + 1);
+    // Which visit replaced this one: a key in the form, naming a visit this archive holds or the owner already does; anything else (one document exported on its own) is dropped.
+    const mark = cleanVisitKey(file.replaced_by);
+    const replacedBy = mark && (inArchive.has(mark) || (await store.sourceFiles.holdsVisit(userId, mark))) ? mark : null;
     await store.sourceFiles.create(userId, {
       id: fileId, uploadedAt: new Date(lastStamp).toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
-      sentBy: file.sent_by, deliveryId: file.delivery_id, replacedBy: file.replaced_by, clinicRecord: file.clinic_record ? JSON.stringify(file.clinic_record) : null,
+      sentBy: file.sent_by, deliveryId: cleanVisitKey(file.delivery_id), replacedBy, clinicRecord: file.clinic_record ? JSON.stringify(file.clinic_record) : null,
     });
     links.expect();
     startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => links.finished(fileIndex, ids));

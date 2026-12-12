@@ -219,12 +219,19 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (!g) return reply.status(404).send({ error: 'no such connection' });
     const inbox = g.state === 'open' && g.inbox_id ? (await store().inboxes.list(req.userId)).find(i => i.id === g.inbox_id) : undefined;
     if (!inbox || inbox.state !== 'open') return reply.status(409).send({ error: 'this connection has no open inbox', code: 'no_inbox' });
+    // A window is for an app that is open: one closed, or waiting for a person to look at it again after its builder changed it, is sent nothing to.
+    const owner = await store().apps.byId(g.app_id);
+    if (!owner || owner.state !== 'open') return reply.status(409).send({ error: 'the app is not open on Spine', code: 'app_closed' });
     const standing = historyOf(inbox);
     if (inboxLimits().historyMs <= 0) return reply.status(409).send({ error: 'the window for a history is off on this server', code: 'off' });
     if (!standing.may_open) return reply.status(409).send({ error: 'a window is open, or was opened a short while ago', code: standing.open_until ? 'open' : 'soon', open_until: standing.open_until, next_at: standing.next_at });
     const until = new Date(Date.now() + inboxLimits().historyMs).toISOString();
     // Two presses at once: the second finds the first's window and changes nothing.
-    if (!(await store().inboxes.openHistory(req.userId, inbox.id, until, inbox.history_until))) return reply.status(409).send({ error: 'a window is open, or was opened a short while ago', code: 'open', open_until: until });
+    if (!(await store().inboxes.openHistory(req.userId, inbox.id, until, inbox.history_until))) {
+      // The other press won: what it opened is said, not ours.
+      const won = historyOf((await store().inboxes.list(req.userId)).find(i => i.id === inbox.id));
+      return reply.status(409).send({ error: 'a window is open, or was opened a short while ago', code: 'open', open_until: won.open_until, next_at: won.next_at });
+    }
     await noteApp(req.log, req.userId, g.app_id, 'history_window', null, inbox.id, { until });
     return reply.send({ ok: true, open_until: until });
   });

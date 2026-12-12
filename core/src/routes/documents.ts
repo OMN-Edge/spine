@@ -417,11 +417,16 @@ export async function documentRoutes(app: HttpApp) {
     const episode = (await store.episodes.list(req.userId, ['proposed', 'confirmed'])).find(e => e.document_ids.includes(id));
     // A visit a clinic's app corrected: the earlier versions this one replaced, and the one that replaced this (a hidden document opened by its address says so).
     const around = await store.sourceFiles.versionsAround(req.userId, doc.source_file_id);
-    const versionsOf = async (fileIds: string[]) => (await Promise.all(fileIds.map(f => store.documents.listFor(req.userId, { sourceFileId: f, includeUnconfirmed: true, limit: 20, offset: 0 }))))
-      .flat().slice(0, 20).map(d => ({ id: d.id, title: d.title, doc_date: d.doc_date, provider: d.provider }));
+    // By visit: every document of an earlier visit (the earlier versions of this visit), and the first shown document of the visit that replaced this one, which is none while that
+    // visit shows nothing (the document is then not replaced). A visit's documents are in the order its files came, and each file's by its first page.
+    const docsOf = async (fileIds: string[], shownOnly: boolean) => {
+      const out: Document[] = [];
+      for (const f of fileIds) out.push(...(await store.documents.listFor(req.userId, { sourceFileId: f, ...(shownOnly ? {} : { includeUnconfirmed: true }), limit: 20, offset: 0 })).sort((a, b) => a.page_start - b.page_start));
+      return out.slice(0, 20).map(d => ({ id: d.id, title: d.title, doc_date: d.doc_date, provider: d.provider, doc_type: d.doc_type }));
+    };
     return reply.send({
       ...doc, fields, tags, pages, measurements, doctors, grouping_confirmed: upload?.grouping_confirmed ?? true,
-      earlier_versions: await versionsOf(around.earlier), later_version: (await versionsOf(around.later ? [around.later] : []))[0] ?? null,
+      earlier_versions: await docsOf(around.earlier, false), later_version: (await docsOf(around.later, true))[0] ?? null,
       // Who sent it, where a clinic's app did: the inbox's name.
       sent_by: upload?.sent_by ?? null,
       // Its upload is being read now (after a confirm, or a one-page upload): the page waits for the details rather than showing none.

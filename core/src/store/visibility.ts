@@ -8,7 +8,8 @@
  *  - The documents of an upload are held back until the owner has confirmed how its pages were grouped.
  *  - A document is *blank* while nothing has been read from it and nobody has given it a title: it still `needs_reading` and has none. A blank document is not shown (what is shown of it
  *    would be nothing); it appears when it is read, or when its details are filled in by hand. One that was read before and is read again after an edit keeps its title, so it stays.
- *  - A document of a visit a clinic's app has since *replaced* is not shown: the later visit's document stands for it. It is still listed on its own upload's screen.
+ *  - A document of a visit a clinic's app has since *replaced* is not shown while the replacing visit has a document that is shown (`replaced`: one is): the later visit's
+ *    document stands for it. One still being read, unreadable, blank or set aside shows nothing, so the earlier version stays. It is still listed on its own upload's screen.
  *  - A document is shown when it is none of these.
  */
 export function isSetAside(pages: ReadonlyArray<{ hidden: boolean }>): boolean {

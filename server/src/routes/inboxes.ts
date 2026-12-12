@@ -131,9 +131,10 @@ export async function inboxRoutes(app: FastifyInstance) {
   // out): the app's feed then says what the patient has, not only that the inbox no longer holds it. A device that says nothing (an older one) took it.
   app.delete<{ Params: { id: string; delivery: string }; Querystring: { outcome?: string; reason?: string; skipped?: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
     const outcome = req.query.outcome ?? 'taken';
-    const reason = req.query.reason ?? 'other';
-    const skipped = req.query.skipped === undefined ? 0 : Number(req.query.skipped);
-    if (!OUTCOMES.has(outcome) || !REFUSALS.has(reason) || !Number.isInteger(skipped) || skipped < 0 || skipped > 1000 || (outcome === 'partly' && skipped < 1)) return reply.status(400).send({ error: 'outcome: taken, partly (with skipped) or refused (with a reason)', code: 'invalid' });
+    // `reason` is read for a refusal and `skipped` for a visit taken in part, and ignored otherwise: a stray one must not keep a delivery in the inbox.
+    const reason = outcome === 'refused' ? (req.query.reason ?? 'other') : 'other';
+    const skipped = outcome === 'partly' ? Number(req.query.skipped) : 0;
+    if (!OUTCOMES.has(outcome) || !REFUSALS.has(reason) || (outcome === 'partly' && (!Number.isInteger(skipped) || skipped < 1 || skipped > 1000))) return reply.status(400).send({ error: 'outcome: taken, partly (with skipped) or refused (with a reason)', code: 'invalid' });
     const taken = await store().inboxes.take(req.userId, req.params.id, req.params.delivery);
     if (taken) {
       // The app is told its visit arrived, or that it was refused (its feed), by the id it was given when it sent it.

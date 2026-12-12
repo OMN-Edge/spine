@@ -17,6 +17,8 @@ export interface KeptFileView {
   state: 'offered' | 'saving' | 'ready';
   /** What taking it in needs from the visit that offered it (`study-take.ts`); null once it is ready. */
   offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string } | null;
+  /** A file taken in whose taking Spine has not been told (the call failed): told again at the next look. */
+  untold?: { inbox: string; study: string; delivery?: string } | null;
   created_at: string;
 }
 
@@ -24,6 +26,8 @@ export const recordsApi = {
   keptFiles: {
     list: () => req<{ files: KeptFileView[] }>('/api/kept-files'),
     /** Records a study a visit offered: kept with what taking it in needs, waiting for the person to take it in or decline it. */
+    /** Spine has been told a file was taken in: the row forgets it. */
+    told: (id: string) => post<{ ok: boolean }>(path`/api/kept-files/${id}/told`, {}),
     offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: NonNullable<KeptFileView['offer']> }) => post<{ file: KeptFileView; held: number[] }>('/api/kept-files', body),
     /** The person took it in: it is saved from now on; says which pieces are in the vault already. */
     accept: (id: string) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/accept`, undefined).then(async r => ({ file: r.file, held: await recordsApi.keptFiles.held(id) })),

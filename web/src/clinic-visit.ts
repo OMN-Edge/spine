@@ -65,8 +65,10 @@ export async function forEachWaiting<D extends { id: string }>(read: () => Promi
 }
 
 /** What the device tells Spine of a visit it removes: all of it taken in (or already held), some of it (how many files were left out), or none of it. The app's feed says it. */
-export function visitOutcome(got: { taken: number; already: number; refused: number; dropped: number }, studies: number): DeliveryOutcome {
+export function visitOutcome(got: { taken: number; already: number; refused: number; dropped: number }, studies: number, corrects = false): DeliveryOutcome {
   const skipped = got.refused + got.dropped;
+  // A correction none of whose files was kept (each already in the records, byte for byte, which is left as it is) did not land: the app is told, so it sends it changed.
+  if (corrects && got.taken === 0 && studies === 0 && got.already + skipped > 0) return { outcome: 'partly', skipped: got.already + skipped };
   if (skipped === 0) return { outcome: 'taken' };
   return got.taken + got.already + studies === 0 ? { outcome: 'refused', reason: 'other' } : { outcome: 'partly', skipped };
 }

@@ -60,7 +60,7 @@ export function useClinicInboxes(active: boolean) {
             // Large files it offers are kept with what taking them in needs (sealed in the vault with the rest), for the person to take in or decline; the delivery can then go.
             const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body), d.id);
             if (largeFiles.length > 0) keptFilesChanged();
-            await api.inboxes.take(inbox.id, d.id, visitOutcome(got, largeFiles.length));
+            await api.inboxes.take(inbox.id, d.id, visitOutcome(got, largeFiles.length, !!e.visit.replaces));
             const clinic = from;
             const said = [
               got.taken > 0 ? t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, n: got.taken, date: e.visit.date }) : null,
