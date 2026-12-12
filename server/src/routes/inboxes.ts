@@ -8,7 +8,8 @@ import { recipientOf } from '../mail/i18n.js';
 import { inboxMail } from '../practices/mail.js';
 import { countUse } from '../apps/usage.js';
 import { noteApp } from '../apps/events.js';
-import { FixedWindows, type WindowLimit } from '../rate-limit.js';
+import { windowCounter, type WindowLimit } from '../rate-limit.js';
+import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
 
 /**
  * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
@@ -36,15 +37,10 @@ const MINUTE = 60_000;
  * counted for the address it came from: sixty an hour, then 429, so no one sends heavy bodies, or tries tokens, without end. A call with a good
  * token is counted for its inbox (sixty deliveries an hour, 120 looks a minute), never for the address, so a clinic's server sending every patient's
  * visits from one address is limited for each patient, not for all of them together, and nobody who knows an inbox's id can use up its count. Each
- * route also has a limit for the address, twenty times the inbox's, against floods. In the process: each instance keeps its own.
+ * route also has a limit for the address, twenty times the inbox's, against floods. Counted where the server's limits are (`SPINE_LIMITS`, `limits.ts`): in the
+ * process, or in the database for every instance.
  */
 const REFUSED: WindowLimit = { max: 60, windowMs: 60 * MINUTE };
-const over = (windows: FixedWindows<{ count: number }>, key: string, limit: WindowLimit): boolean => {
-  const w = windows.current(key, Date.now(), limit.windowMs);
-  w.count += 1;
-  windows.keep(key, w);
-  return w.count > limit.max;
-};
 declare module 'fastify' {
   interface FastifyRequest { clinicInbox?: InboxRecord }
 }
@@ -76,11 +72,13 @@ export const OPEN_INBOXES_LIMIT = OPEN_INBOXES;
 
 /** A clinic's software may run in a page of its own origin: its three routes answer any origin, carry no cookie, and say so. */
 function openToClinics(reply: FastifyReply): FastifyReply {
-  return reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type').header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Cache-Control', 'no-store');
+  return reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key').header('Access-Control-Expose-Headers', 'Idempotent-Replayed').header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Cache-Control', 'no-store');
 }
 
 export async function inboxRoutes(app: FastifyInstance) {
   const store = () => getAccountsStore();
+  // A delivery sent again with its Idempotency-Key answers the first's id, and is not delivered twice (`idempotency.ts`).
+  keepAnswers(app);
 
   // ---- The patient's side ----
 
@@ -137,16 +135,16 @@ export async function inboxRoutes(app: FastifyInstance) {
     return inbox;
   };
 
-  const refused = new FixedWindows(() => ({ count: 0 }));
-  const perInbox = new FixedWindows(() => ({ count: 0 }));
+  const refused = windowCounter('inbox refused calls');
+  const perInbox = windowCounter('inbox calls');
   /** Before the body is read: the inbox the token opens, then that inbox's own count for the route (`limit`). */
   const gate = (limit: WindowLimit) => async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
     const inbox = await clinic(req);
     if (!inbox) {
-      if (over(refused, `ip:${req.ip}`, REFUSED)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+      if (await refused.over(`ip:${req.ip}`, REFUSED)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       return openToClinics(reply).status(404).send({ error: 'no such open inbox', code: 'not_found' });
     }
-    if (over(perInbox, `${req.routeOptions.url}:${inbox.id}`, limit)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+    if (await perInbox.over(`${req.routeOptions.url}:${inbox.id}`, limit)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
     req.clinicInbox = inbox;
   };
 
@@ -165,6 +163,8 @@ export async function inboxRoutes(app: FastifyInstance) {
     const inbox = req.clinicInbox!;
     const body = req.body?.body;
     if (typeof body !== 'string' || !B64.test(body) || body.length > DELIVERY_BYTES) return openToClinics(reply).status(400).send({ error: 'a sealed delivery, at most eight megabytes' });
+    const again = await onlyOnce(req, openToClinics(reply), `inbox:${inbox.id}`, bodyHash(req, body));
+    if (again) return reply;
     const at = new Date().toISOString();
     const id = randomUUID();
     const before = (await store().inboxes.list(inbox.user_id)).find(i => i.id === inbox.id)?.waiting ?? 0;

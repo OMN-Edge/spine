@@ -6,12 +6,15 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
 import { objects } from '../objects/index.js';
+import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
+import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { abandonUpload, discardUpload, recordKey } from '../backbone/erase.js';
-import { FixedWindows, type WindowLimit } from '../rate-limit.js';
+import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
+import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
 
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**): a clinic's app keeps the clinic's own records here, sealed on the staff's
@@ -39,7 +42,7 @@ const ASK_HOURS = 12;
 const MAX_FILE_VERSIONS = 200;
 
 const wrappedOk = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= WRAPPED && B64.test(v);
-const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, Range').header('Cache-Control', 'no-store');
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, Range, If-Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, Range, Content-Range, Accept-Ranges, ETag, Idempotent-Replayed').header('Cache-Control', 'no-store');
 const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version: c.key_version, access: c.access, bytes: c.bytes, created_at: c.created_at });
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
@@ -61,14 +64,6 @@ const MINUTE = 60_000;
 const HOUR = 3_600_000;
 /** Requests refused for want of a session or a token, from one address: counted before any body is read, so none sends heavy bodies without one. */
 const REFUSALS: WindowLimit = { max: 60, windowMs: MINUTE };
-/** Counts one more in the key's window; true when that passes the limit. In the process: each instance keeps its own (SECURITY.md M-62). */
-const over = (windows: FixedWindows<{ count: number }>, key: string, limit: WindowLimit): boolean => {
-  const w = windows.current(key, Date.now(), limit.windowMs);
-  w.count += 1;
-  windows.keep(key, w);
-  return w.count > limit.max;
-};
-
 declare module 'fastify' {
   interface FastifyRequest { backbone?: { userId: string; appId: string; tokenHash: string } }
   interface FastifyContextConfig {
@@ -89,10 +84,13 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   const maxBytes = opts.maxClinicBytes ?? clinicBytes();
 
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
+  // A write sent again with its Idempotency-Key answers what the first made (`idempotency.ts`).
+  keepAnswers(app);
   app.options('/api/backbone/*', async (_req, reply) => reply.status(204).send());
 
-  const refusals = new FixedWindows(() => ({ count: 0 }));
-  const perSession = new FixedWindows(() => ({ count: 0 }));
+  // Counted where the server's limits are (`SPINE_LIMITS`, `limits.ts`): in the process, or in the database for every instance (SECURITY.md M-62).
+  const refusals = windowCounter('backbone refused calls');
+  const perSession = windowCounter('backbone session calls');
   /** The session the request carries, for an app that is still open; 401 otherwise. */
   const session = async (req: FastifyRequest, reply: FastifyReply) => {
     const m = typeof req.headers.authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization) : null;
@@ -103,13 +101,13 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
     if (!s || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
       // Checked before the body is read (`onRequest`), and counted for the address: made-up sessions cannot send bodies, nor be tried without end.
-      if (over(refusals, `ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+      if (await refusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       return reply.status(401).send({ error: 'sign in again', code: 'session' });
     }
     req.backbone = { userId: s.user_id, appId: s.app_id, tokenHash: hashOf(m![1]) };
     // Each person's calls are counted for their session: a clinic's whole staff behind one address do not share one count.
     const limit = req.routeOptions.config?.perSession;
-    if (limit && over(perSession, `${req.backbone.tokenHash}:${req.routeOptions.url}`, limit)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+    if (limit && (await perSession.over(`${req.backbone.tokenHash}:${req.routeOptions.url}`, limit))) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
   };
   /** The person's membership of the clinic named in the address, with one of the roles a step needs; 404 for a clinic they are not in. */
   const member = async (req: FastifyRequest<{ Params: { id: string } }>, roles: BackboneRole[] = ['owner', 'admin', 'doctor', 'desk']) => {
@@ -456,18 +454,32 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
    * than one account may have, S-58) and a budget of bytes an hour for the session (S-57), each said as a 429 an app can wait out.
    */
   const sendRecord = async (req: FastifyRequest, reply: FastifyReply, found: { clinic: BackboneClinic; member: BackboneMember }, r: BackboneRecord, more: Record<string, string>) => {
-    if (!readBudget.take(`backbone:${req.backbone!.tokenHash}`, r.size, backboneReadBytesPerHour())) return reply.status(429).send({ error: 'this session has read all it may this hour; try again later', code: 'read_budget' });
+    // A `Range` reads part of it (a download cut off goes on from where it stopped). A record is never changed, so its id is its version (`If-Range`).
+    const etag = `"${r.id}"`;
+    const asked = rangeAsked(req.headers, etag);
+    const span = asked ? spanOf(asked, r.size) : undefined;
+    if (span === null) return rangeRefused(reply, r.size);
     const release = readSlots.take(`backbone:${req.backbone!.userId}`);
     if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
     let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
-    try { opened = await objects().stream(recordKey(found.clinic.id, r.id)); } catch (err) { release(); throw err; }
+    try { opened = await objects().stream(recordKey(found.clinic.id, r.id), span ?? undefined); } catch (err) {
+      release();
+      if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
+      throw err;
+    }
     if (!opened) { release(); return reply.status(404).send({ error: 'no such record', code: 'not_found' }); }
+    // The hour's budget is taken for the bytes this read sends, as the store says them (a bucket may answer a whole object to a range it ignored).
+    if (!(await readBudget.take(`backbone:${req.backbone!.tokenHash}`, bytesSent(opened), backboneReadBytesPerHour()))) {
+      opened.body.destroy();
+      release();
+      return reply.status(429).send({ error: 'this session has read all it may this hour; try again later', code: 'read_budget' });
+    }
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a backbone record could not be read to the end'));
     await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
-    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: opened.size });
+    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
     for (const [k, v] of Object.entries(more)) reply.header(k, v);
-    return reply.type('application/octet-stream').header('Content-Length', String(opened.size)).header('X-Key-Version', String(r.key_version)).send(opened.body);
+    return streamedHeaders(reply.type('application/octet-stream'), opened, etag).header('X-Key-Version', String(r.key_version)).send(opened.body);
   };
 
   await app.register(async scope => {
@@ -480,6 +492,9 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       if (!FILE.test(req.params.file) || !Buffer.isBuffer(req.body) || req.body.length === 0 || !Number.isInteger(version) || version < 1) {
         return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with', code: 'invalid' });
       }
+      // Sent again (its answer was lost): the record the first made, not a second one.
+      const again = await onlyOnce(req, reply, `backbone:${found.clinic.id}:${found.member.id}`, bodyHash(req, String(version), state ? `state:${state.replaces ?? 'none'}` : 'record', req.body));
+      if (again) return reply;
       // A file the clinic has not got yet is shared (under the clinic's key); a care file takes records from those who open it for good, under the
       // latest version of its own key, and none while it is stale.
       const existing = await store().backbone.file(found.clinic.id, req.params.file);
@@ -612,6 +627,21 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!FILE.test(req.params.file) || !Number.isSafeInteger(size) || size < 1 || !Number.isInteger(version) || version < 1) {
       return reply.status(400).send({ error: 'a file id, and in the body the record’s size in bytes and the key version it is sealed with', code: 'invalid' });
     }
+    // Sent again (its answer was lost): the same upload, with a new token for a disk's pieces, since a token is kept only as its hash.
+    const again = await onlyOnce(req, reply, `backbone:${found.clinic.id}:${found.member.id}`, bodyHash(req, String(size), String(version)), async kept => {
+      const earlier = await store().backbone.upload(String((JSON.parse(kept) as { upload_id?: unknown }).upload_id ?? ''));
+      const received = earlier && earlier.member_id === found.member.id && earlier.expires_at > new Date().toISOString() ? await receivedOf(earlier) : null;
+      if (!earlier || received === null) { reply.status(404).send({ error: 'the upload this request started has ended: start another', code: 'not_found' }); return; }
+      let more: { url: string; headers: Record<string, string> };
+      if (earlier.session) more = { url: earlier.session, headers: {} };
+      else {
+        const token = randomBytes(32).toString('base64url');
+        await store().backbone.setUploadToken(earlier.id, hashOf(token));
+        more = { url: publicUrl(`/api/backbone/uploads/${earlier.id}`), headers: { 'X-Upload-Token': token } };
+      }
+      reply.send({ upload: { ...uploadOut(earlier, received), ...more, piece_multiple: PIECE_UNIT } });
+    });
+    if (again) return reply;
     const refused = await mayWrite(found.clinic, found.member, req.params.file, version);
     if (refused) return reply.status(refused.status).send(refused.body);
     const resumable = objects().resumable;
@@ -645,6 +675,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       url = publicUrl(`/api/backbone/uploads/${u.id}`);
     }
     await log(found.clinic.id, found.member.id, 'upload_started', { file: u.file_id, record: u.record_id });
+    // What a retry gets back is made again from the upload's row: its token is not kept, nor its bucket's address twice.
+    if (req.idempotency) req.idempotency.keep = JSON.stringify({ upload_id: u.id });
     return reply.send({ upload: { ...uploadOut(u, 0), url, headers, piece_multiple: PIECE_UNIT } });
   });
 
@@ -724,8 +756,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   // for the address they come from, so no one sends heavy bodies without one; with it, the upload's own count. One piece at a time for an upload:
   // two copies of a piece sent at once (a retry) would otherwise both be written.
   const writing = new Map<string, Promise<unknown>>();
-  const pieceRefusals = new FixedWindows(() => ({ count: 0 }));
-  const piecesOf = new FixedWindows(() => ({ count: 0 }));
+  const pieceRefusals = windowCounter('backbone piece refused calls');
+  const piecesOf = windowCounter('backbone upload pieces');
   await app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
@@ -736,14 +768,14 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       const kept = u?.token_hash ? Buffer.from(u.token_hash) : null;
       const valid = objects().resumable.kind === 'pieces' && u && given && kept && given.length === kept.length && timingSafeEqual(given, kept) && u.expires_at > new Date().toISOString();
       if (!valid || !u) {
-        if (over(pieceRefusals, `ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+        if (await pieceRefusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
         return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
       }
       if (!(await stillSending(u))) {
         await discardUpload(u, 'ended');
         return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
       }
-      if (over(piecesOf, `upload:${u.id}`, { max: 1200, windowMs: MINUTE })) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+      if (await piecesOf.over(`upload:${u.id}`, { max: 1200, windowMs: MINUTE })) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       (req as FastifyRequest & { upload?: BackboneUpload }).upload = u;
     };
     scope.put<{ Params: { uid: string }; Body: Readable }>('/api/backbone/uploads/:uid', { onRequest: pieceUpload, config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {

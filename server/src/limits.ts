@@ -17,8 +17,8 @@ export function limitsWhere(env: NodeJS.ProcessEnv = process.env): LimitsWhere {
 }
 
 /** One more request in the window of this limiter's key: its count in the window, shared by every instance. A failure is the caller's to decide. */
-export const countInStore = (limiter: string, subject: string, windowMs: number, now = Date.now()): Promise<number> =>
-  getAccountsStore().maintenance.hitWindow(limiter, keyOf(subject), windowMs, now);
+export const countInStore = (limiter: string, subject: string, windowMs: number, now = Date.now(), by = 1): Promise<number> =>
+  getAccountsStore().maintenance.hitWindow(limiter, keyOf(subject), windowMs, now, by);
 
 /**
  * What is counted is bounded: a key a client chooses (an address in a request's body can be a megabyte) is more than an index row can hold, and a count

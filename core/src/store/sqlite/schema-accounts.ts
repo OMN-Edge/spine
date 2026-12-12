@@ -568,6 +568,20 @@ CREATE TABLE IF NOT EXISTS rate_windows (
   PRIMARY KEY (limiter, subject)
 );
 
+-- The first answer to a request an app may send again (its Idempotency-Key, docs/integrations.md): who sent it (a clinic's member, an inbox), the key,
+-- the hash of what was sent, and the answer once there is one (a 2xx only), for a day. A row with no answer is a request still being made. Not an
+-- account's data: an answer is an id, a size and a time.
+CREATE TABLE IF NOT EXISTS request_keys (
+  scope TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  status INTEGER,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, request_key)
+);
+CREATE INDEX IF NOT EXISTS idx_request_keys_created ON request_keys(created_at);
+
 -- People who asked to be told when Spine opens: an address and a time, not accounts.
 CREATE TABLE IF NOT EXISTS waitlist (
   email TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,

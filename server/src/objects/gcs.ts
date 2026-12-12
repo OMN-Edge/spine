@@ -1,8 +1,8 @@
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { GoogleAuth } from 'google-auth-library';
-import { checkKey, checkPrefix, ObjectsConfigError, type ObjectStore } from './types.js';
-import { reasonOf } from '../failure.js';
+import { checkKey, checkPrefix, ObjectsConfigError, RangeNotSatisfiable, type ByteRange, type ObjectStore } from './types.js';
+import { logFailure, reasonOf } from '../failure.js';
 
 /** Where requests get their credentials: the server's identity on Google Cloud (Application Default Credentials), or a test's stand-in. */
 export interface Credentials { headers(): Promise<Record<string, string>> }
@@ -129,16 +129,31 @@ export function createGcsObjects(options: GcsOptions): ObjectStore {
       return Buffer.from(await res.arrayBuffer());
     },
 
-    async stream(key) {
-      const res = await call('GET', `${base}/storage/v1/b/${bucket}/o/${encodeURIComponent(named(checkKey(key)))}?alt=media`);
+    async stream(key, range?: ByteRange) {
+      // A range is asked of the bucket as asked of Spine; the bucket says in Content-Range which bytes it sent, or sends the whole (it may ignore one).
+      const asked = range ? { Range: 'suffix' in range ? `bytes=-${range.suffix}` : `bytes=${range.start}-${range.end ?? ''}` } : undefined;
+      const res = await call('GET', `${base}/storage/v1/b/${bucket}/o/${encodeURIComponent(named(checkKey(key)))}?alt=media`, undefined, asked);
       if (res.status === 404) return null;
+      if (res.status === 416) {
+        await res.body?.cancel().catch(logFailure('letting go of the bucket’s answer to a read'));
+        const total = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '');
+        throw new RangeNotSatisfiable(total ? Number(total[1]) : NaN);
+      }
       if (!res.ok) throw failed('a read', res);
+      let span: { start: number; end: number } | undefined;
+      let whole: number | undefined;
+      if (res.status === 206) {
+        const sent = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers.get('content-range') ?? '');
+        if (!sent) { await res.body?.cancel().catch(logFailure('letting go of the bucket’s answer to a read')); throw new Error('the object store sent part of an object without saying which'); }
+        span = { start: Number(sent[1]), end: Number(sent[2]) };
+        whole = Number(sent[3]);
+      }
       const length = res.headers.get('content-length');
       const size = length === null ? NaN : Number(length);
       // A bucket that does not say how long the object is is read whole, as `get` does.
       if (!res.body || !Number.isFinite(size) || size < 0) {
-        const whole = Buffer.from(await res.arrayBuffer());
-        return { body: Readable.from([whole]), size: whole.length };
+        const all = Buffer.from(await res.arrayBuffer());
+        return span && whole !== undefined ? { body: Readable.from([all]), size: whole, span } : { body: Readable.from([all]), size: all.length };
       }
       // Read for as long as it keeps coming; one that sends nothing for `idleMs` ends with an error, and the bucket's answer is let go.
       const source = Readable.fromWeb(res.body as never);
@@ -148,7 +163,7 @@ export function createGcsObjects(options: GcsOptions): ObjectStore {
       body.once('close', () => { if (timer) clearTimeout(timer); });
       // One pipeline: the reader gone, or the bucket's body failed, ends both; its error is said where the reader reads.
       pipeline(source, body).catch(() => body.destroyed || body.destroy());
-      return { body, size };
+      return span && whole !== undefined ? { body, size: whole, span } : { body, size };
     },
 
     async size(key) {

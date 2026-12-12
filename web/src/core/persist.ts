@@ -1,6 +1,7 @@
 import { sodium, sodiumNow } from '../crypto/sodium';
 import { memory } from './shims/fs';
 import { limiter } from 'spine-core/concurrency';
+import { currentClockOffset } from 'spine-core/store/sync';
 import type { Change, ChangeLog, FileRegistryRepository } from 'spine-core/store/types';
 
 /**
@@ -22,7 +23,11 @@ import type { Change, ChangeLog, FileRegistryRepository } from 'spine-core/store
  * Nothing here knows which engine holds the records: it moves `Change`s. `ObjectStore` is the vault as this layer needs it (VaultSession
  * fits), so the layer is tested without a server.
  */
-export interface ObjectMeta { id: string; profile_id: string; kind: string; seq: number; deleted: boolean }
+export interface ObjectMeta {
+  id: string; profile_id: string; kind: string; seq: number; deleted: boolean;
+  /** When the vault was given it, and last changed it (a new key renumbers it): what the sweep of files nothing names goes by. */
+  created_at?: string; updated_at?: string;
+}
 
 export interface ObjectStore {
   put(kind: 'bundle' | 'blob' | 'library' | 'log', id: string, plaintext: Uint8Array, baseSeq: number): Promise<number>;
@@ -72,6 +77,15 @@ const PIECE_SEQ = /^\d{1,15}$/;
 /** The most pieces one list names: a file of 2.5 GiB, above the largest the device takes (an archive of 2 GiB). */
 const MAX_PIECES = Math.ceil((2.5 * 1024 * 1024 * 1024) / (16 * 1024 * 1024));
 interface Piece { id: string; seq: number }
+
+/**
+ * Files of these records the vault holds and no entry names (a save cut off after its pieces were put, a tab of an older version that could not
+ * remove a split file) are removed once they are this old: a week, so a save another device is making (its pieces are put before the change that
+ * names them) is never taken.
+ */
+export const SWEEP_AFTER_MS = 7 * 86_400_000;
+/** At most so many removals are tried in one pass (taken by the vault or not), so a sweep never holds a save up for long; the rest go at the next start. */
+export const SWEEP_MAX = 200;
 
 /** The objects a registry entry names: the one object of a file saved whole (every file saved before pieces existed), or its pieces in order. */
 export function piecesOf(objectId: string, seq: number): Piece[] {
@@ -297,6 +311,8 @@ export class Persistence {
     memory.settle();
     memory.useLoader(path => this.fill(path));
     this.tidy = this.open.size >= TIDY_AFTER;
+    // Once the whole vault has been listed and every entry is known: what nothing names, after the save queue, never in its way.
+    void this.sweep().catch(err => console.warn('the vault was not swept:', (err as Error)?.message));
     return { empty: !got && collected.length === 0 };
   }
 
@@ -463,6 +479,56 @@ export class Persistence {
 
     // Only now is nothing pointing at the old objects. A failure here leaves garbage, not a broken vault.
     for (const old of obsolete) await this.removeFile(old);
+  }
+
+  /**
+   * Removes the files of these records the vault holds and no registry entry names, a week old or more (`SWEEP_AFTER_MS`), in the save queue. Only
+   * `blob` objects of this person, each with the sequence the vault listed, and only from a device that may write them (never a reader's), and not
+   * while the vault shows less than this device remembers (S-107). The week is counted on the server's clock (this device's `now` and its offset from
+   * the server, which no wrong clock here moves), and never past a day after the newest object the vault listed. An entry this version cannot read, or
+   * one of a form it does not know (a later `q:` list), could name anything, so then nothing is removed; neither is an object whose time the vault did
+   * not give. At most `SWEEP_MAX` removals are tried in a pass, whether or not the vault takes them. Answers how many went.
+   */
+  sweep(now = Date.now()): Promise<number> {
+    const run = this.busy.then(() => this.sweepNow(now));
+    this.busy = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async sweepNow(deviceNow: number): Promise<number> {
+    if (this.readOnly || this.older || this.store.oldKey?.()) return 0;
+    // Every entry as the records hold it now, read apart from the registry the file layer reads (which is never emptied while a file is read).
+    const named = new Set<string>();
+    for (const { path, ...had } of await this.records.files.list(this.records.userId)) {
+      if (!had.objectId) continue;
+      try {
+        // A list this version reads, or one object's id as every file saved before pieces was named; any other form is one it does not know.
+        if (!had.objectId.startsWith(PIECES) && !PIECE_ID.test(had.objectId)) throw new Error('a form of entry this version does not know');
+        for (const piece of piecesOf(had.objectId, had.seq)) named.add(piece.id);
+      } catch (err) {
+        console.warn(`the vault is not swept: the entry of ${path} is not one this version reads (${(err as Error)?.message})`);
+        return 0;
+      }
+    }
+    // The server's time, not this device's: a clock set days ahead must not make another device's pieces old before the change naming them is sent.
+    const timed = [...this.objects.values()].flatMap(m => [m.created_at, m.updated_at]).map(t => Date.parse(t ?? '')).filter(Number.isFinite);
+    const newest = timed.length > 0 ? Math.max(...timed) : null;
+    const serverNow = Math.min(deviceNow + currentClockOffset(), newest === null ? Infinity : newest + 86_400_000);
+    let removed = 0;
+    let tried = 0;
+    for (const meta of [...this.objects.values()]) {
+      if (tried >= SWEEP_MAX) break;
+      if (meta.kind !== 'blob' || meta.profile_id !== this.profileId || meta.deleted || named.has(meta.id)) continue;
+      // The later of the times the vault gave; none at all, and it is left.
+      const times = [meta.created_at, meta.updated_at].map(t => Date.parse(t ?? '')).filter(Number.isFinite);
+      if (times.length === 0 || serverNow - Math.max(...times) < SWEEP_AFTER_MS) continue;
+      tried++;
+      await this.removeFile({ id: meta.id, seq: meta.seq });
+      if (!this.objects.has(meta.id)) removed++;
+    }
+    // A count, never what the files were.
+    if (removed > 0) console.debug('[core] vault swept', { removed });
+    return removed;
   }
 
   /** Remembers what a listing of the vault showed. */

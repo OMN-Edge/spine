@@ -4,9 +4,9 @@ import { JOBS, jobsAreExternal, runJobs } from '../jobs.js';
 import { healthRoutes } from '../routes/health.js';
 
 describe('the work done on a clock', () => {
-  it('is twenty-six passes, each named', () => {
+  it('is twenty-seven passes, each named', () => {
     expect(JOBS.map(j => j.name)).toEqual([
-      'removing ended shares', 'reminding about cards', 'mailing due reminders', 'removing ended sign-ins', 'removing unconfirmed accounts', 'removing ended limit windows', 'removing used and lapsed invitations', 'forgetting the ids counted once',
+      'removing ended shares', 'reminding about cards', 'mailing due reminders', 'removing ended sign-ins', 'removing unconfirmed accounts', 'removing ended limit windows', 'forgetting the answers kept for retries', 'removing used and lapsed invitations', 'forgetting the ids counted once',
       'mailing the reminders and the trial summaries', 'mailing a plan’s last day and a trial’s end', 'asking the payment provider what it did not tell', 'ending the plans withdrawn from', 'issuing the invoices that are owed', 'watching the EU sales threshold', 'watching the ceiling for VAT registration', 'reading the model prices', 'rewarding invitations whose purchase stands', 'mailing what the relay noticed', 'watching the AI budget', 'ending support-key holdings without the job', 'ending access to records without the job', 'telling the people who answer what waits', 'removing old requests and log lines', 'removing old app events', 'removing unfinished clinic uploads', 'refreshing the country file',
     ]);
   });
