@@ -7,7 +7,9 @@ import type { ClinicRecord } from 'spine-core/clinic-record';
 export interface VisitTaken { taken: number; already: number; refused: number; dropped: number }
 
 /** Sends one file of a visit to the device's core, with its record if it has one and who sent it; answers what the core said. */
-export type SendVisitFile = (file: File, record: ClinicRecord | null, sender: string) => Promise<unknown>;
+export type SendVisitFile = (file: File, record: ClinicRecord | null, sender: string, version?: VisitVersion) => Promise<unknown>;
+/** Which visit a file came in, and the earlier visit of the same inbox it corrects ("Correcting a visit"), each '<inbox id>/<delivery id>'. */
+export interface VisitVersion { delivery: string; replaces?: string }
 
 /**
  * A visit a clinic sent, taken in on the patient's device: each file, or each record written out as pages, goes to the device's core with who sent
@@ -15,13 +17,13 @@ export type SendVisitFile = (file: File, record: ClinicRecord | null, sender: st
  * (its reading is the patient's, not overwritten), and one refused is counted. An answer that is not a list of outcomes (the core refused the
  * request: no room on the plan, a fault) throws, so the delivery is not taken and is tried again on the next round.
  */
-export async function takeInVisit(envelope: Extract<Envelope, { kind: 'visit' }>, sender: string, send: SendVisitFile): Promise<VisitTaken> {
+export async function takeInVisit(envelope: Extract<Envelope, { kind: 'visit' }>, sender: string, send: SendVisitFile, version?: VisitVersion): Promise<VisitTaken> {
   const all = visitItems(envelope, sender);
   const total = envelope.visit.files.length + (envelope.visit.records?.length ?? 0);
   const out: VisitTaken = { taken: 0, already: 0, refused: 0, dropped: Math.max(0, total - VISIT_ITEMS) };
   for (const item of all) {
     const file = item.file ? await fileOf(item.file) : recordFile(item.record!);
-    const answer = await send(file, item.record, sender);
+    const answer = await send(file, item.record, sender, version);
     if (!Array.isArray(answer)) throw new Error('the visit could not be taken in now');
     for (const outcome of answer as Array<{ id?: unknown; reason?: unknown }>) {
       if (typeof outcome?.id === 'string') out.taken += 1;

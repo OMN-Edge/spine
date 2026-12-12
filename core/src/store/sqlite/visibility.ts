@@ -28,8 +28,14 @@ export const UPLOAD_CONFIRMED = `EXISTS (SELECT 1 FROM source_files sf WHERE sf.
  */
 export const NOT_BLANK = `(d.needs_reading = 0 OR (d.title IS NOT NULL AND TRIM(d.title) <> ''))`;
 
-/** What every listing of the owner's documents means by "shown": not set aside, its upload's grouping confirmed, and not blank. */
-export const VISIBLE = `(${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED} AND ${NOT_BLANK})`;
+/**
+ * The documents of a visit a clinic's app has since replaced (a corrected note, a new version) are not shown: the later visit's document stands for them, and lists them as its
+ * earlier versions. They stay on their own upload's screen (`includeUnconfirmed`), and open by their address.
+ */
+export const NOT_REPLACED = `NOT EXISTS (SELECT 1 FROM source_files sf WHERE sf.id = d.source_file_id AND sf.user_id = d.user_id AND sf.replaced_by IS NOT NULL)`;
+
+/** What every listing of the owner's documents means by "shown": not set aside, its upload's grouping confirmed, not blank, and not replaced by a later visit. */
+export const VISIBLE = `(${NOT_SET_ASIDE} AND ${UPLOAD_CONFIRMED} AND ${NOT_BLANK} AND ${NOT_REPLACED})`;
 
 /** A field or a result (`alias`) read from a page that is shown, not one set aside: what trends count and a model may be given (SECURITY.md S-142). */
 export const onShownPage = (alias: string): string =>

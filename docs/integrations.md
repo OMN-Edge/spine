@@ -104,6 +104,7 @@ Make the envelope, as a JSON string:
     "date": "2026-12-09",
     "title": "Control, tooth 36",
     "note": "Optional: one line for the patient.",
+    "replaces": "<optional: the id of an earlier visit of this inbox that this one corrects>",
     "files": [ { "name": "plan.pdf", "type": "application/pdf", "data": "<the file's bytes>" } ]
   }
 }
@@ -194,6 +195,16 @@ What the patient's device checks, in this order, and refuses the visit (with the
 The patient sees the sender as "<cabinet name> via <app>": the cabinet's name is the app's word, as the app's own details are (a person at Spine looked at the app, not at its cabinets), and the app's name beside it is the one reviewed. The cabinet's name also stands for the clinic of a record that names none.
 
 **Replacing or withdrawing a cabinet's key.** A certificate cannot be recalled: it ends at `not_after`. To replace a key, make a new pair and a new certificate, and stop using the old key: a visit signed with it is still taken until the old certificate ends, so keep certificates short. A patient can end what they allowed at any time (Account), which ends the inbox. A visit signed by the app itself, as before, is still taken.
+
+### Correcting a visit
+
+A note fixed or a plan changed after the visit was sent is a new visit that names the one it corrects: `visit.replaces` is the `id` Spine answered when the earlier visit was sent (step 4's `200 { "ok": true, "id": … }`). The patient's device then keeps the new visit in their lists and the earlier one as **Earlier versions** on its page, each openable, and the earlier one's page says a later version replaced it. Nothing is deleted, and what the patient did to the earlier one (tags, reviewed) stays with it.
+
+- **Only your own earlier visits.** The id must be one of this inbox's. An id of another inbox, one the device does not hold, one of the patient's own uploads, or one not in the form names nothing, and the visit is then taken in as a new one: an app can retire its own earlier visits and nothing else.
+- **A correction must differ.** A file the patient already holds is left as it is (step 4), and a visit none of whose files was taken in replaces nothing. A correction that changes the record changes the pages it is written out as, so it differs; a corrected PDF differs in its bytes.
+- **A chain works.** Name the latest version or any earlier one of the visit: the latest is the one replaced, so a correction made from a stale copy does not leave two versions standing.
+- **When.** The earlier visit leaves the lists once a file of the corrected one has been taken in; until then the patient sees the earlier one. The feed says when it arrived (step 8, `taken`, or `taken` with `skipped`, or `refused`).
+- **Not for a large file.** A study (below) is not replaced: send the new file as a new study.
 
 ### A large file in a visit
 

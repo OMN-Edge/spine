@@ -51,7 +51,7 @@ export interface ViaCabinet { name: string; cabinet: string }
 
 export type Envelope = { v: 1; clinic: ClinicSaid; at: string; /** Present when the visit is signed with a cabinet's key, which `clinic`'s app vouches for. */ via?: Vouched } & (
   /** `records`: visits the clinic sent as a record alone, with no file. */
-  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[]; /** Large files the visit offers, kept as they are and not read (`study.ts`). */ studies?: StudyOffered[] } }
+  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[]; /** Large files the visit offers, kept as they are and not read (`study.ts`). */ studies?: StudyOffered[]; /** The delivery of an earlier visit of this inbox this one corrects: its documents are replaced by this visit's. */ replaces?: string } }
   | { kind: 'link_request'; request: { hours: number; note?: string } }
 );
 export interface Signed { envelope: string; sig: string }
@@ -108,6 +108,7 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   const shaped = envelope.kind === 'visit'
     ? typeof envelope.visit?.date === 'string' && typeof envelope.visit?.title === 'string' && Array.isArray(envelope.visit?.files) && envelope.visit.files.every(isFile)
       && (envelope.visit.records === undefined || Array.isArray(envelope.visit.records))
+      && (envelope.visit.replaces === undefined || (typeof envelope.visit.replaces === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(envelope.visit.replaces)))
       && (envelope.visit.studies === undefined || (Array.isArray(envelope.visit.studies) && envelope.visit.studies.length <= MAX_STUDIES && envelope.visit.studies.every(isStudy)))
     : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
   if (!shaped) return { ok: false, why: 'malformed' };

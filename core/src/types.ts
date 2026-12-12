@@ -24,6 +24,10 @@ export interface SourceFile {
   clinic_record?: string | null;
   /** Who sent it, for a file a clinic's app sent: the name of the inbox it came to (an app's reviewed name). Null for the owner's own uploads. */
   sent_by?: string | null;
+  /** The visit a clinic's app sent it in, as '<inbox id>/<delivery id>'. Null for any other upload. */
+  delivery_id?: string | null;
+  /** The visit that replaced this one, in the same form: its documents are not shown, and stand as an earlier version of the replacing document's. */
+  replaced_by?: string | null;
 }
 
 export interface Page {

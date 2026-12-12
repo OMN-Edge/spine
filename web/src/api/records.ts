@@ -214,9 +214,11 @@ export const recordsApi = {
       return appFetch('/api/source-files/upload', { method: 'POST', body: form }).then(r => r.json());
     },
     /** A file of a visit a clinic sent, with who sent it, and its record where it has one: read from the record (`spine-core/clinic-record`), not by a model. */
-    uploadVisit: (file: File, record: unknown, sender: string) => {
+    uploadVisit: (file: File, record: unknown, sender: string, version?: { delivery: string; replaces?: string }) => {
       const form = new FormData();
       form.append('sent_by', sender);
+      // The visit it came in and the visit it corrects, each '<inbox id>/<delivery id>': the core keeps the first with the file and marks the second as replaced.
+      if (version) { form.append('delivery', version.delivery); if (version.replaces) form.append('replaces', version.replaces); }
       if (record) form.append('record', JSON.stringify(record));
       form.append('files', file);
       return appFetch('/api/source-files/upload-visit', { method: 'POST', body: form }).then(r => r.json() as Promise<Array<{ id?: string; reason?: string; why?: string }>>);

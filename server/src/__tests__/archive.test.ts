@@ -81,7 +81,7 @@ const upload = (who: string, filename: string, content: Buffer) => {
 };
 
 /** An upload of three pages, read as two documents: pages 1-2, then page 3. The first has everything a document can hold. */
-async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord: string; sentBy: string }) {
+async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord?: string; sentBy?: string; deliveryId?: string; replacedBy?: string }) {
   const store = getStore();
   const file = path.join(dir, `${uuidv4()}.pdf`);
   const pdf = makePdf(['First page of the lab report from the clinic', 'Second page continues the lab report results', 'Third page is a different prescription document'].map(t => `${t}${tag}`));
@@ -245,6 +245,15 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect(JSON.parse(row!.clinic_record!)).toEqual(record);
     const [doc] = await getStore().documents.listFor(otherId, { sourceFileId: restored.id, limit: 10, offset: 0 });
     expect(doc).toMatchObject({ summary_by: 'clinic' });
+  });
+
+  it('carries which visit a file came in and which visit replaced it, so a restored archive shows the same latest versions', async () => {
+    const d = await archive(OWNER_ID, ' corrected', { deliveryId: 'inbox-aaaaaa/delivery-001', replacedBy: 'inbox-aaaaaa/delivery-002' });
+    const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;
+    const results = (await upload(otherCookie, 'corrected.zip', exported)).json() as Array<Record<string, any>>;
+    const restored = results.find(r => r.restored)!;
+    await untilDone(otherId, restored.id);
+    expect(await getStore().sourceFiles.findFor(otherId, restored.id)).toMatchObject({ delivery_id: 'inbox-aaaaaa/delivery-001', replaced_by: 'inbox-aaaaaa/delivery-002' });
   });
 
   it('puts a page that was turned back as it was turned, so its highlights are where its text is', async () => {

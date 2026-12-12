@@ -24,10 +24,10 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
     afterEach(async () => { await store.close(); });
 
     /** An upload with pages, and one document over them, made as the pipeline makes them. */
-    async function document(user: string, o: { title?: string; summary?: string; date?: string | null; pages?: number; hidden?: boolean[]; confirmed?: boolean; tags?: string[]; upload?: string; needsReading?: boolean } = {}) {
+    async function document(user: string, o: {deliveryId?: string;  title?: string; summary?: string; date?: string | null; pages?: number; hidden?: boolean[]; confirmed?: boolean; tags?: string[]; upload?: string; needsReading?: boolean } = {}) {
       const sourceFileId = o.upload ?? uuid();
       if (!o.upload) {
-        await store.sourceFiles.create(user, { id: sourceFileId, uploadedAt: new Date().toISOString(), originalFilename: 'scan.pdf', filePath: '/tmp/x.pdf', mimeType: 'application/pdf', checksum: uuid() });
+        await store.sourceFiles.create(user, { ...(o.deliveryId ? { deliveryId: o.deliveryId } : {}), id: sourceFileId, uploadedAt: new Date().toISOString(), originalFilename: 'scan.pdf', filePath: '/tmp/x.pdf', mimeType: 'application/pdf', checksum: uuid() });
         await store.sourceFiles.setStatus(user, sourceFileId, 'done');
         if (o.confirmed === false) await store.sourceFiles.setGroupingConfirmed(user, sourceFileId, false);
       }
@@ -127,6 +127,43 @@ export function describeStoreContract(name: string, make: () => Store | Promise<
         await store.documents.update(A, doc.id, { ai_summary: 'omega' });
         expect(await list(A, { q: 'alpha' })).toEqual([]);
         expect(await list(A, { q: 'omega' })).toEqual([doc.id]);
+      });
+    });
+
+    describe('a visit a clinic corrected', () => {
+      // The rule is store/visibility.ts (`replaced`); a later visit of the same inbox that names an earlier one replaces it, and the earlier one's documents are not shown.
+      it('does not show the documents of a replaced visit, as the rule says, and still lists them on their own upload', async () => {
+        const old = await document(A, { deliveryId: 'inbox-aaaaaa/delivery-1' });
+        const now = await document(A, { deliveryId: 'inbox-aaaaaa/delivery-2' });
+        expect(await store.sourceFiles.retireVisit(A, 'inbox-aaaaaa/delivery-1', 'inbox-aaaaaa/delivery-2')).toBe(1);
+        for (const options of [{}, { includeUnconfirmed: true }, { includeHidden: true }]) {
+          for (const [made, replaced] of [[old, true], [now, false]] as const) {
+            expect((await list(A, options)).includes(made.id)).toBe(isListed({ pages: [{ hidden: false }], groupingConfirmed: true, replaced }, options));
+          }
+        }
+      });
+
+      it('follows a chain to its latest version, names the earlier ones around a document, and changes nothing for another person, another inbox or itself', async () => {
+        const v1 = await document(A, { deliveryId: 'inbox-aaaaaa/delivery-1' });
+        const v2 = await document(A, { deliveryId: 'inbox-aaaaaa/delivery-2' });
+        const v3 = await document(A, { deliveryId: 'inbox-aaaaaa/delivery-3' });
+        const other = await document(A, { deliveryId: 'inbox-bbbbbb/delivery-1' });
+        expect(await store.sourceFiles.retireVisit(A, 'inbox-aaaaaa/delivery-1', 'inbox-aaaaaa/delivery-2')).toBe(1);
+        // A correction that names the first version it saw, after that was replaced: the latest version is what it replaces.
+        expect(await store.sourceFiles.retireVisit(A, 'inbox-aaaaaa/delivery-1', 'inbox-aaaaaa/delivery-3')).toBe(1);
+        const shown = await list(A);
+        expect(shown).toContain(v3.id);
+        expect(shown).toContain(other.id);
+        expect(shown).not.toContain(v1.id);
+        expect(shown).not.toContain(v2.id);
+        expect(new Set((await store.sourceFiles.versionsAround(A, v3.sourceFileId)).earlier)).toEqual(new Set([v1.sourceFileId, v2.sourceFileId]));
+        expect((await store.sourceFiles.versionsAround(A, v1.sourceFileId)).later).toBe(v3.sourceFileId);
+        expect(await store.sourceFiles.versionsAround(A, other.sourceFileId)).toEqual({ earlier: [], later: null });
+        // Not another person's, not another inbox's, not its own.
+        expect(await store.sourceFiles.retireVisit(B, 'inbox-aaaaaa/delivery-3', 'inbox-aaaaaa/delivery-9')).toBe(0);
+        expect(await store.sourceFiles.retireVisit(A, 'inbox-zzzzzz/delivery-3', 'inbox-aaaaaa/delivery-9')).toBe(0);
+        expect(await store.sourceFiles.retireVisit(A, 'inbox-aaaaaa/delivery-3', 'inbox-aaaaaa/delivery-3')).toBe(0);
+        expect(await list(A)).toContain(v3.id);
       });
     });
 

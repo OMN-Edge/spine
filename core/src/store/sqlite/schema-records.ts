@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS source_files (
   -- What a clinic's app sent with the file, its values as sent (JSON, clinic-record.ts): read in place of the file. Null for any other upload.
   clinic_record TEXT,
   -- Who sent it, for a file a clinic's app sent: the name of the inbox it came to. Null for the owner's own uploads.
-  sent_by TEXT
+  sent_by TEXT,
+  -- The visit a clinic's app sent it in, as '<inbox id>/<delivery id>': a later visit of that inbox may name it to replace it (docs/integrations.md, "Correcting a visit").
+  delivery_id TEXT,
+  -- The visit that replaced this one, in the same form: its documents leave the lists and stay on the document that replaced them as an earlier version.
+  replaced_by TEXT
 );
 
 -- What the analysis of a mixed upload found: which pages belong together (JSON, see regroup/analyze.ts). One per upload, replaced

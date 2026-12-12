@@ -30,7 +30,7 @@ export const SLICE = {
     // Who sent it, where a clinic's app did: a reader is shown who the record is from.
     copy: ['id', 'user_id', 'uploaded_at', 'mime_type', 'page_count', 'sent_by'],
     set: { original_filename: 'shared', file_path: '', status: 'done', grouping_confirmed: 1 },
-    left: ['checksum', 'error_message', 'chat_conversation_id', 'photo_set', 'sample', 'raw_count', 'from_export', 'clinic_record'],
+    left: ['checksum', 'error_message', 'chat_conversation_id', 'photo_set', 'sample', 'raw_count', 'from_export', 'clinic_record', 'delivery_id', 'replaced_by'],
   },
   pages: {
     // `image_path` is set by the caller: the file in the share's own file system, only when scans are included.

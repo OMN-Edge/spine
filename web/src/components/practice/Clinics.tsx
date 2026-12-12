@@ -54,7 +54,9 @@ export function useClinicInboxes(active: boolean) {
             // one with its record, or a record alone, is read from the record (`clinic-record.ts`). A refusal of the whole request throws: not taken, tried again.
             // A visit signed with a cabinet's key says which cabinet, and through which app: the cabinet's name is the app's word, the app's name is the reviewed one.
             const from = opened.via ? `${opened.via.name} via ${inbox.label}` : inbox.label;
-            const got = await takeInVisit(e, from, (file, record, sender) => api.sourceFiles.uploadVisit(file, record, sender));
+            // Its key, and the earlier visit of this inbox it corrects, if it says so: a correction can only name a delivery of the inbox it came to.
+            const version = { delivery: `${inbox.id}/${d.id}`, ...(e.visit.replaces ? { replaces: `${inbox.id}/${e.visit.replaces}` } : {}) };
+            const got = await takeInVisit(e, from, (file, record, sender, v) => api.sourceFiles.uploadVisit(file, record, sender, v), version);
             // Large files it offers are kept with what taking them in needs (sealed in the vault with the rest), for the person to take in or decline; the delivery can then go.
             const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body), d.id);
             if (largeFiles.length > 0) keptFilesChanged();

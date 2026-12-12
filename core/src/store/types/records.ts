@@ -29,6 +29,13 @@ export interface SourceFileRepository {
   findByChecksumFor(userId: string, checksum: string): Promise<SourceFile | null>;
   create(userId: string, input: NewSourceFile): Promise<void>;
   setStatus(userId: string, id: string, status: SourceFile['status'], errorMessage?: string | null): Promise<void>;
+  /**
+   * A visit replaces an earlier one of the same inbox: the files that came in `replaced` (its latest version, if that was replaced already) are marked as
+   * replaced by `by`. Nothing else is touched, and a visit never replaces itself. Returns how many files were marked.
+   */
+  retireVisit(userId: string, replaced: string, by: string): Promise<number>;
+  /** The files around one: those it replaced (all earlier versions, nearest first) and the one that replaced it, at the head of the chain. */
+  versionsAround(userId: string, id: string): Promise<{ earlier: string[]; later: string | null }>;
   setPageCount(userId: string, id: string, pageCount: number): Promise<void>;
   /** The owner confirming (or an upload being read, which unconfirms) how an upload's pages are grouped. */
   setGroupingConfirmed(userId: string, id: string, confirmed: boolean): Promise<void>;
@@ -67,6 +74,9 @@ export interface NewSourceFile {
   clinicRecord?: string | null;
   /** Who sent it: the name of the clinic's inbox it came to. */
   sentBy?: string | null;
+  /** The visit it came in, as '<inbox id>/<delivery id>', and (from an export) the visit that replaced it. */
+  deliveryId?: string | null;
+  replacedBy?: string | null;
 }
 
 export interface PageRepository {

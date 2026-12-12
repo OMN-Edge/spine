@@ -1,3 +1,4 @@
+import { getStore } from '../store/index.js';
 import { requirePageRoom } from '../plan-limits.js';
 import { fileSystem } from '../files.js';
 import type { UploadPart } from '../http.js';
@@ -8,7 +9,7 @@ import { MAX_PHOTOS_IN_SET } from './photo-set.js';
 import { keepUnprocessed } from './raw-originals.js';
 import { acceptFile, acceptPhotoSet, drain, newUploadPath, saveStream, type UploadOutcome } from './accept-upload.js';
 import { demoLimits } from '../demo/limits.js';
-import { cleanSender, parseClinicRecord } from '../clinic-record.js';
+import { cleanSender, cleanVisitKey, parseClinicRecord } from '../clinic-record.js';
 
 /** A document or a photo. */
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;
@@ -58,6 +59,16 @@ export async function acceptParts(
     // A visit's file is kept with who sent it, and with its record where it has one; a record that does not check refuses the file before it is saved.
     let clinicRecord: string | null = null;
     const sentBy = options.visit ? cleanSender(fields.sent_by) : null;
+    // The visit it came in and the visit it replaces, each '<inbox id>/<delivery id>': the device builds both from the inbox the delivery came to, so a visit can only name an earlier
+    // visit of its own inbox, never one of another app's or the person's own.
+    const deliveryId = options.visit ? cleanVisitKey(fields.delivery) : null;
+    const replaces = options.visit ? cleanVisitKey(fields.replaces) : null;
+    const replacing = async (outcome: UploadOutcome): Promise<UploadOutcome> => {
+      // Only a file this visit made: one already held (answered as it was, or tried again) carries another visit's key, or none, and replaces nothing.
+      const made = deliveryId && replaces && 'id' in outcome && typeof outcome.id === 'string' ? await getStore().sourceFiles.findFor(userId, outcome.id) : null;
+      if (made && deliveryId && replaces && made.delivery_id === deliveryId) await getStore().sourceFiles.retireVisit(userId, replaces, deliveryId);
+      return outcome;
+    };
     if (options.visit && fields.record !== undefined) {
       const sent = fields.record;
       delete fields.record;
@@ -81,7 +92,7 @@ export async function acceptParts(
 
     // A Word document is a zip too, but it is one document, not an archive of files.
     if (zip && !truncated && (await looksLikeDocx(filePath))) {
-      results.push(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation, clinicRecord, sentBy }));
+      results.push(await replacing(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation, clinicRecord, sentBy, deliveryId })));
       continue;
     }
     // A visit's file is one document: an archive is not opened for it.
@@ -106,7 +117,7 @@ export async function acceptParts(
       results.push({ skipped: true, reason: 'too_large', filename: part.filename ?? null });
       continue;
     }
-    results.push(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation, clinicRecord, sentBy }));
+    results.push(await replacing(await acceptFile(userId, { id: fileId, path: filePath, filename: part.filename ?? null, checksum, chatConversationId: conversation, clinicRecord, sentBy, deliveryId })));
   }
   return results;
 }

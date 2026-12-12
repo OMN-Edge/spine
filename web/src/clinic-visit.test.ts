@@ -70,6 +70,20 @@ describe('a visit taken in', () => {
   });
 });
 
+describe('a visit that corrects an earlier one', () => {
+  it('sends every file with the key of the visit it came in and the key of the visit it corrects, both of its own inbox', async () => {
+    const seen: unknown[] = [];
+    const send: SendVisitFile = async (_f, _r, _s, version) => { seen.push(version); return [{ id: 'u' }]; };
+    const version = { delivery: 'inbox-aaaaaa/delivery-002', replaces: 'inbox-aaaaaa/delivery-001' };
+    await takeInVisit(visit(2), 'Exemplu Dent', send, version);
+    expect(seen).toEqual([version, version]);
+    // A visit that corrects nothing sends no key to replace.
+    seen.length = 0;
+    await takeInVisit(visit(1), 'Exemplu Dent', send, { delivery: 'inbox-aaaaaa/delivery-003' });
+    expect(seen).toEqual([{ delivery: 'inbox-aaaaaa/delivery-003' }]);
+  });
+});
+
 describe('what the device tells Spine of a visit it removes', () => {
   it('says taken when nothing was left out, whether the files were new or already held', () => {
     expect(visitOutcome({ taken: 2, already: 1, refused: 0, dropped: 0 }, 0)).toEqual({ outcome: 'taken' });

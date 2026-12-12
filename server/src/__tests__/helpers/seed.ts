@@ -56,6 +56,9 @@ export async function seedSourceFile(
     /** A visit a clinic's app sent: its record (JSON) and who sent it. */
     clinicRecord?: string;
     sentBy?: string;
+    /** The visit it came in ('<inbox id>/<delivery id>'), and the visit that replaced it. */
+    deliveryId?: string;
+    replacedBy?: string;
   } = {},
 ) {
   const store = getStore();
@@ -74,6 +77,8 @@ export async function seedSourceFile(
     sample: overrides.sample,
     clinicRecord: overrides.clinicRecord,
     sentBy: overrides.sentBy,
+    deliveryId: overrides.deliveryId,
+    replacedBy: overrides.replacedBy,
   });
 
   if (overrides.status && overrides.status !== 'pending') {

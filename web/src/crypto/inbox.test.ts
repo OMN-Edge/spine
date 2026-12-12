@@ -133,10 +133,18 @@ describe('a clinic’s inbox', () => {
       { files: [{ name: 'a.pdf', type: 'application/pdf', data: pdf, record: { diagnosis: 'not in the guide' } }] },
       { files: [], records: [{ date: '2026-02-30' }] },
       { files: [], records: 'not a list' },
+      // A visit that corrects an earlier one names its delivery id: a string of the form step 4 gave, nothing else.
+      { files: [], records: [{ title: 'Nota' }], replaces: 42 },
+      { files: [], records: [{ title: 'Nota' }], replaces: 'a/b' },
+      { files: [], records: [{ title: 'Nota' }], replaces: '' },
     ]) {
       const sent = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-11-20', title: 'Control', ...bad } as never });
       expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, sent)).toEqual({ ok: false, why: 'malformed' });
     }
+    // A correction naming a delivery id as the guide gives it is taken in as it is, and says which visit it corrects.
+    const corrects = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-11-21', title: 'Control, corectat', files: [], records: [{ title: 'Control, corectat' }], replaces: '0f6a1c2e-9d3b-4c8a-8e51-3b7f2a9d4c10' } });
+    const corrected = await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, corrects);
+    expect(corrected.ok && corrected.envelope.kind === 'visit' && corrected.envelope.visit.replaces).toBe('0f6a1c2e-9d3b-4c8a-8e51-3b7f2a9d4c10');
   });
 
   it('answers a request for a link in a box only the clinic opens, from the inbox made for it', async () => {
