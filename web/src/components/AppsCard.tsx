@@ -30,7 +30,8 @@ export default function AppsCard() {
     visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'),
   };
   const DID: Record<AppLogEntry['kind'], string> = {
-    allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
+    allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), refused: t('Something it sent was not accepted'), study_taken: t('You took in a large file it sent'), study_declined: t('You declined a large file it sent'),
+    study_expired: t('A large file it sent was not taken in time'), history_window: t('You let it send your history'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
   };
   const end = async (id: string) => {
     setError('');

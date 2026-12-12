@@ -7,7 +7,7 @@ export type AppScope = typeof APP_SCOPES[number];
 /** An app as the consent page shows it: open, and only for a return address it registered. */
 export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string }
 /** What an app did, and what the person did about it: the kind and the time, never what was sent (docs/integrations.md, "What happened"). */
-export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'inbox_ended' | 'ended'; at: string }
+export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended'; at: string }
 
 export interface AppGrant {
   id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;

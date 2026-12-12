@@ -1,4 +1,5 @@
 import { sealedSizeOf } from './crypto/study';
+import type { DeliveryOutcome } from './api/practices';
 import { fileOf, recordFile, visitItems, VISIT_ITEMS, type Envelope } from './crypto/inbox';
 import type { ClinicRecord } from 'spine-core/clinic-record';
 
@@ -34,11 +35,13 @@ export async function takeInVisit(envelope: Extract<Envelope, { kind: 'visit' }>
 /** Records the large files a visit offers, each kept with what taking it in needs and waiting for the person; none is downloaded here. The offer is made once: one seen again is left as it is. */
 export async function offerStudies(
   envelope: Extract<Envelope, { kind: 'visit' }>, inboxId: string, sender: string,
-  offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number } }) => Promise<unknown>,
+  offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string } }) => Promise<unknown>,
+  /** The delivery the visit came in, kept with each offer so the app is told what became of the file. */
+  delivery?: string,
 ): Promise<string[]> {
   const names: string[] = [];
   for (const st of envelope.visit.studies ?? []) {
-    await offer({ id: st.id, name: st.name, type: st.type, size: st.size, sent_by: sender, sent_at: envelope.at, offer: { inbox: inboxId, study: st.id, key: st.key, hash: st.hash, chunks: st.chunks, sealed: sealedSizeOf(st.size) } });
+    await offer({ id: st.id, name: st.name, type: st.type, size: st.size, sent_by: sender, sent_at: envelope.at, offer: { inbox: inboxId, study: st.id, key: st.key, hash: st.hash, chunks: st.chunks, sealed: sealedSizeOf(st.size), ...(delivery ? { delivery } : {}) } });
     names.push(st.name);
   }
   return names;
@@ -57,4 +60,11 @@ export async function forEachWaiting<D extends { id: string }>(read: () => Promi
     more = page.more === true;
     for (const d of fresh) { seen.add(d.id); await handle(d); }
   }
+}
+
+/** What the device tells Spine of a visit it removes: all of it taken in (or already held), some of it (how many files were left out), or none of it. The app's feed says it. */
+export function visitOutcome(got: { taken: number; already: number; refused: number; dropped: number }, studies: number): DeliveryOutcome {
+  const skipped = got.refused + got.dropped;
+  if (skipped === 0) return { outcome: 'taken' };
+  return got.taken + got.already + studies === 0 ? { outcome: 'refused', reason: 'other' } : { outcome: 'partly', skipped };
 }

@@ -360,7 +360,14 @@ const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, st
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
 const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
-const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at';
+const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at, detail';
+/** An event as read: its detail is kept as JSON text and given back as what it was. */
+const asEvent = (r: Record<string, unknown>): AppEventRecord => {
+  let detail: AppEventRecord['detail'] = null;
+  if (typeof r.detail === 'string') { try { detail = JSON.parse(r.detail) as AppEventRecord['detail']; } catch { detail = null; } }
+  return { ...(r as unknown as AppEventRecord), detail };
+};
+const detailText = (e: AppEventRecord): string | null => (e.detail && Object.keys(e.detail).length > 0 ? JSON.stringify(e.detail) : null);
 const inList = (kinds: readonly AppEventKind[], from: number) => kinds.map((_, i) => `$${from + i}`).join(', ');
 const asCode = (r: Record<string, unknown>): OAuthCodeRecord => ({ ...(r as unknown as OAuthCodeRecord), scopes: list(r.scopes) });
 
@@ -490,21 +497,21 @@ export function appRepository(q: Query): AppRepository {
       return { connected, clinics: Number(clinics?.n ?? 0), stored_bytes: Number(clinics?.bytes ?? 0) };
     },
     async record(userId, e) {
-      await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, owner(userId)]);
+      await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, detailText(e), owner(userId)]);
     },
     async recordGone(userId, events) {
       owner(userId);
-      for (const e of events) await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL) ON CONFLICT (id) DO NOTHING`, [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at]);
+      for (const e of events) await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL) ON CONFLICT (id) DO NOTHING`, [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, detailText(e)]);
     },
     async log(userId, grantId, kinds, since, limit) {
-      return many<AppEventRecord>(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE user_id = $1 AND grant_id = $2 AND at >= $3 AND kind IN (${inList(kinds, 5)})
-        ORDER BY at DESC, id DESC LIMIT $4`, [owner(userId), grantId, since, limit, ...kinds]);
+      return (await many(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE user_id = $1 AND grant_id = $2 AND at >= $3 AND kind IN (${inList(kinds, 5)})
+        ORDER BY at DESC, id DESC LIMIT $4`, [owner(userId), grantId, since, limit, ...kinds])).map(asEvent);
     },
     async feed(appId, kinds, after, since, until, limit) {
-      return many<AppEventRecord>(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE app_id = $1 AND at >= $2 AND at <= $3
+      return (await many(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE app_id = $1 AND at >= $2 AND at <= $3
         AND (at > $4 OR (at = $4 AND id > $5)) AND kind IN (${inList(kinds, 7)}) ORDER BY at, id LIMIT $6`,
-      [appId, since, until, after?.at ?? '', after?.id ?? '', limit, ...kinds]);
+      [appId, since, until, after?.at ?? '', after?.id ?? '', limit, ...kinds])).map(asEvent);
     },
     async pruneEvents(before, goneBefore) {
       return (await changed(q, 'DELETE FROM app_events WHERE at < $1', [before])) + (await changed(q, 'DELETE FROM app_events WHERE user_id IS NULL AND at < $1', [goneBefore]));

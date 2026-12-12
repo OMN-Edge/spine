@@ -1,8 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { logger } from 'spine-core/logger.js';
-import type { FastifyBaseLogger } from 'fastify';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { AppEventKind, AppEventRecord } from 'spine-core/store/types.js';
+import type { AppEventDetail, AppEventKind, AppEventRecord } from 'spine-core/store/types.js';
 import { subjectFor } from './tokens.js';
 
 /**
@@ -31,8 +30,8 @@ export function eventId(now = Date.now()): string {
   return `${ms.slice(0, 8)}-${ms.slice(8, 12)}-${seq}-${r.slice(0, 4)}-${r.slice(4, 16)}`;
 }
 
-const eventOf = (userId: string, appId: string, grantId: string, inboxId: string | null, kind: AppEventKind, ref: string | null, at: string, id: string = eventId(Date.parse(at))): AppEventRecord =>
-  ({ id, app_id: appId, grant_id: grantId, sub: subjectFor(appSecret(), appId, userId), inbox_id: inboxId, kind, ref, at });
+const eventOf = (userId: string, appId: string, grantId: string, inboxId: string | null, kind: AppEventKind, ref: string | null, at: string, id: string = eventId(Date.parse(at)), detail: AppEventDetail | null = null): AppEventRecord =>
+  ({ id, app_id: appId, grant_id: grantId, sub: subjectFor(appSecret(), appId, userId), inbox_id: inboxId, kind, ref, detail, at });
 
 /** The same id each time for one grant's "account gone": a deletion run again after a failure writes it once, not twice. Shaped as a UUID, as the feed's cursor expects. */
 const goneId = (grantId: string): string => {
@@ -44,16 +43,20 @@ const goneId = (grantId: string): string => {
  * Keeps one event. Best effort: what the person or the app did has happened whatever this does, so a failure here is said in the log and the request
  * goes on.
  */
-export async function noteApp(log: FastifyBaseLogger, userId: string, appId: string, kind: AppEventKind, ref: string | null = null, inboxId?: string): Promise<void> {
+export async function noteApp(log: { warn: (obj: { err: string; kind: string }, msg: string) => void }, userId: string, appId: string, kind: AppEventKind, ref: string | null = null, inboxId?: string, detail: AppEventDetail | null = null): Promise<void> {
   try {
     const grant = await getAccountsStore().apps.grantOf(userId, appId);
     if (!grant) return;
     // An event about one inbox names that inbox: after the person allowed the app again, an old one can still be taken from or ended.
-    await getAccountsStore().apps.record(userId, eventOf(userId, appId, grant.id, inboxId ?? grant.inbox_id, kind, ref, new Date().toISOString()));
+    await getAccountsStore().apps.record(userId, eventOf(userId, appId, grant.id, inboxId ?? grant.inbox_id, kind, ref, new Date().toISOString(), undefined, detail));
   } catch (err) {
     log.warn({ err: (err as Error).message, kind }, 'an app event was not kept');
   }
 }
+
+/** The same for work with no request to log to (the hourly sweep): the failure goes to the structured log. */
+export const noteAppQuietly = (userId: string, appId: string, kind: AppEventKind, ref: string | null, inboxId: string, detail: AppEventDetail | null): Promise<void> =>
+  noteApp({ warn: (obj, msg) => logger.warn(msg, obj) }, userId, appId, kind, ref, inboxId, detail);
 
 /**
  * Before an account is deleted: an "ended" row, without the account, for each app it allowed and had not ended, so the app learns of it from its

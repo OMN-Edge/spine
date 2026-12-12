@@ -296,7 +296,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const page = rows.slice(0, FEED_PAGE);
     const last = page.at(-1);
     return reply.send({
-      events: page.map(e => ({ id: e.id, kind: e.kind, sub: e.sub, inbox: e.inbox_id, ...(e.ref ? { delivery: e.ref } : {}), at: e.at })),
+      events: page.map(e => ({ id: e.id, kind: e.kind, sub: e.sub, inbox: e.inbox_id, ...(e.ref ? { delivery: e.ref } : {}), ...(e.detail?.study ? { study: e.detail.study } : {}), ...(e.detail?.reason ? { reason: e.detail.reason } : {}),
+        ...(e.detail?.skipped ? { skipped: e.detail.skipped } : {}), ...(e.detail?.until ? { until: e.detail.until } : {}), at: e.at })),
       next: last ? cursorOut(last.at, last.id) : (typeof req.query.after === 'string' && req.query.after) || null,
       more: rows.length > FEED_PAGE,
     });

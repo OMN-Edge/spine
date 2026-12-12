@@ -196,8 +196,16 @@ try {
   };
   const post = async b => (await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body: b }) })).status;
   const at = Date.now();
-  const viaStatuses = [await post(viaVisit('Cabinet-signed X-ray 37', vouch(at - DAY, at + 30 * DAY), at)), await post(viaVisit('Expired-certificate X-ray 38', vouch(at - 40 * DAY, at - 10 * DAY), at))];
-  check(viaStatuses.every(c => c === 200), `two visits signed with a cabinet's key are delivered: the server only carries them (${viaStatuses.join(', ')})`);
+  // A visit that names the app but is signed by a key that is not the one the patient pinned: the device refuses it, and the feed must say so (not that it was taken).
+  const impostor = () => {
+    const other = s.crypto_sign_keypair();
+    const env = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu (as its envelope says)', sign_key: to64(other.publicKey), box_key: keyFile.box.public }, at: new Date(at).toISOString(), kind: 'visit',
+      visit: { date: '2026-12-09', title: 'Signed by another key 39', files: [], records: [{ title: 'Signed by another key 39' }] } });
+    const sg = JSON.stringify({ envelope: env, sig: to64(s.crypto_sign_detached(s.from_string(env), other.privateKey)) });
+    return to64(s.crypto_box_seal(s.from_string(sg), b64(sealed.inbox.key)));
+  };
+  const viaStatuses = [await post(viaVisit('Cabinet-signed X-ray 37', vouch(at - DAY, at + 30 * DAY), at)), await post(viaVisit('Expired-certificate X-ray 38', vouch(at - 40 * DAY, at - 10 * DAY), at)), await post(impostor())];
+  check(viaStatuses.every(c => c === 200), `three visits are delivered, two signed with a cabinet's key and one by a key that is not the app's: the server only carries them (${viaStatuses.join(', ')})`);
   // The device looks for what waits when the page opens: open it again, as for the first visit.
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   await pat.unlock();
@@ -215,6 +223,7 @@ try {
   await pat.go('/');
   await pat.waitFor('Timeline', 5000);
   check(!(await pat.text()).includes('Expired-certificate X-ray 38'), 'a visit whose certificate had ended before it reached Spine is not taken in');
+  check(!(await pat.text()).includes('Signed by another key 39'), 'a visit signed by a key that is not the pinned one is not taken in');
 
   // A large file in a visit (the guide's "A large file in a visit"): the app seals a 40 MB study in chunks, sends it in pieces to Spine, and names it in a
   // visit; the patient's device records the offer, the person takes it in, and it is saved to the vault a piece at a time, then downloaded and compared.
@@ -282,6 +291,13 @@ try {
   const feed = await fetch(`${base}/api/apps/events`, { headers: { authorization: `Bearer ${assertion}` } });
   const events = feed.ok ? (await feed.json()).events : [];
   check(events.some(e => e.kind === 'taken' && e.delivery === delivery && e.sub === JSON.parse(s.to_string(b64(tokens.id_token.split('.')[1]))).sub), `the app reads in its feed that the visit was taken in (${feed.status} ${events.map(e => e.kind).join(', ')})`);
+
+  // What became of each delivery (the guide's step 8): refused ones are said to be refused, with a coarse reason, and are not also said to be taken; a study taken in says so.
+  const refused = events.filter(e => e.kind === 'refused');
+  check(refused.some(e => e.reason === 'certificate') && refused.some(e => e.reason === 'signature'), `the feed says the visit with the ended certificate was refused for its certificate and the one signed by another key for its signature (${refused.map(e => e.reason).join(', ')})`);
+  check(!events.some(e => e.kind === 'taken' && refused.some(r => r.delivery === e.delivery)), 'and a refused visit is not also told as taken');
+  const studyVisit = (await studySent.json()).id;
+  check(events.some(e => e.kind === 'study_taken' && e.study === study.id && e.delivery === studyVisit), `the feed says the study was taken in, by its id and the visit's delivery id (${events.map(e => e.kind).join(', ')})`);
 
   // What the outbox holds: the mail a test copy would have sent, readable by its owner alone.
   // A mail, sent as the server would send it: on a test copy it is a line in the outbox file, which only its owner reads.

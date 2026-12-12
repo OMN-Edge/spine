@@ -16,7 +16,7 @@ export interface KeptFileView {
   sent_at: string;
   state: 'offered' | 'saving' | 'ready';
   /** What taking it in needs from the visit that offered it (`study-take.ts`); null once it is ready. */
-  offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number } | null;
+  offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string } | null;
   created_at: string;
 }
 

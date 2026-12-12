@@ -36,10 +36,12 @@ function held(userId: string, f: KeptFile): number[] {
 /** What taking a study in needs from the visit that offered it: where it is kept at Spine, the key that opens it, and what to check it against. */
 const OFFER = { inbox: /^[A-Za-z0-9_-]{16,64}$/, study: /^[A-Za-z0-9_-]{16,64}$/, key: /^[A-Za-z0-9_-]{43}$/, hash: /^[A-Za-z0-9_-]{43}$/ };
 function offerOf(raw: unknown, size: number): string | null {
-  const o = raw as { inbox?: unknown; study?: unknown; key?: unknown; hash?: unknown; chunks?: unknown; sealed?: unknown } | null;
+  const o = raw as { inbox?: unknown; study?: unknown; key?: unknown; hash?: unknown; chunks?: unknown; sealed?: unknown; delivery?: unknown } | null;
   if (!o || typeof o !== 'object' || typeof o.inbox !== 'string' || !OFFER.inbox.test(o.inbox) || typeof o.study !== 'string' || !OFFER.study.test(o.study) || typeof o.key !== 'string' || !OFFER.key.test(o.key)
     || typeof o.hash !== 'string' || !OFFER.hash.test(o.hash) || !Number.isInteger(o.chunks) || (o.chunks as number) < 1 || !Number.isSafeInteger(o.sealed) || (o.sealed as number) <= size) return null;
-  return JSON.stringify({ inbox: o.inbox, study: o.study, key: o.key, hash: o.hash, chunks: o.chunks, sealed: o.sealed });
+  // The visit's delivery id, when the device knows it: said to the app with what became of the file (the feed's `study_taken` and `study_declined`).
+  const delivery = typeof o.delivery === 'string' && OFFER.inbox.test(o.delivery) ? o.delivery : undefined;
+  return JSON.stringify({ inbox: o.inbox, study: o.study, key: o.key, hash: o.hash, chunks: o.chunks, sealed: o.sealed, ...(delivery ? { delivery } : {}) });
 }
 const viewOf = (f: KeptFile) => ({ ...f, offer: f.offer ? (JSON.parse(f.offer) as object) : null });
 

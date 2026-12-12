@@ -12,7 +12,7 @@ export interface KeptOffered {
   id: string;
   size: number;
   pieces: number;
-  offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number };
+  offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number; delivery?: string };
 }
 
 export interface StudyDeps {

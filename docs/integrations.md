@@ -238,13 +238,21 @@ Spine never calls an app: it fetches no address an app or anyone else supplies. 
 ```json
 { "events": [
     { "id": "…", "kind": "taken", "sub": "<the person's sub>", "inbox": "<inbox id>", "delivery": "<the id step 4 gave>", "at": "2026-12-11T10:00:02.000Z" },
+    { "id": "…", "kind": "refused", "sub": "…", "inbox": "…", "delivery": "<the id step 4 gave>", "reason": "signature", "at": "…" },
+    { "id": "…", "kind": "study_taken", "sub": "…", "inbox": "…", "study": "<the study's id>", "delivery": "<the visit that named it>", "at": "…" },
     { "id": "…", "kind": "ended", "sub": "…", "inbox": "…", "at": "…" }
   ], "next": "…", "more": false }
 ```
 
-- `taken`: the person's device took in a delivery (a visit, or a request for a link).
+What the patient's device did with what the app sent, told by the device:
+
+- `taken`: the person's device took in a delivery (a visit, or a request for a link): everything in it was kept, or was already in their records. **It means the patient has it.** With `skipped: n` the visit was taken in part: `n` of its files were not (one the device could not use, or past the twenty a visit holds); send those again if they matter. An event without `skipped` is a visit taken whole.
+- `refused`: the device did not take the delivery in and removed it. `reason` is coarse: `form` (not a delivery in the form of step 4, or a record that is not in the form), `signature` (not signed by the key the patient pinned for the app), `certificate` (a visit signed with a cabinet's key whose certificate does not hold: ended, not yet valid, another app's, or a key it does not name) or `other` (a visit none of whose files could be taken in). The patient is told too; the app is told so that it does not believe the patient has the visit. Fix the cause and send it again: a refused delivery is not kept.
+- `study_taken`, `study_declined`, `study_expired`: what became of a large file (a study, below): the person took it in, declined it, or its time passed (a day for one not finished, thirty days for one not taken in). `study` is the id step 4's "A large file in a visit" gave; `delivery` is the visit that named it, when the patient's device knew it (match on `study` when it is not there). After `study_expired` the sealed bytes are gone from Spine: send the file again as a new study.
 - `inbox_ended`: the person disconnected the inbox; they can still sign in to the app.
 - `ended`: the person ended all they allowed, or deleted their account. Sign-ins with them fail and the inbox is gone.
+
+An event holds no content: a reason is one of the words above, and what it says is the patient's device's word. A device from before these existed tells only that it removed a delivery, which is told as `taken`.
 
 `sub` is the person's identifier in the app's ID tokens. Keep `next` and send it the next time; with `more`, ask again at once. An event appears two seconds after it happens.
 

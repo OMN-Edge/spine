@@ -27,7 +27,7 @@ export const studyDeps = (f: KeptOffered): StudyDeps => ({
   finish: async () => { await api.keptFiles.finish(f.id); },
   discard: async () => { await api.keptFiles.remove(f.id).catch(() => undefined); },
   // Saved and checked: Spine may let go of the sealed bytes. If it cannot be told now, they go by themselves at their time.
-  taken: async () => { await api.inboxes.dropStudy(f.offer.inbox, f.offer.study).catch(() => undefined); },
+  taken: async () => { await api.inboxes.dropStudy(f.offer.inbox, f.offer.study, 'taken', f.offer.delivery).catch(() => undefined); },
   progress: (done, total) => { inFlight.set(f.id, { done, total }); changed(); },
 });
 type KeptOffered = Parameters<typeof takeInStudy>[0];
@@ -47,7 +47,7 @@ export async function takeIn(f: KeptFileView): Promise<void> {
     const gone = (err as { status?: number })?.status === 404;
     failures.set(f.id, gone ? 'gone' : err instanceof StudyError && err.code !== 'size' ? 'not_as_said' : 'failed');
     // One that is not what the clinic said is not kept either: what was saved is removed, the offer with it, and Spine's copy.
-    if (gone || err instanceof StudyError) await api.keptFiles.remove(f.id).then(() => api.inboxes.dropStudy(file.offer.inbox, file.offer.study)).catch(() => undefined);
+    if (gone || err instanceof StudyError) await api.keptFiles.remove(f.id).then(() => api.inboxes.dropStudy(file.offer.inbox, file.offer.study, 'declined', file.offer.delivery)).catch(() => undefined);
   } finally {
     inFlight.delete(f.id);
     changed();
@@ -56,7 +56,7 @@ export async function takeIn(f: KeptFileView): Promise<void> {
 
 /** The person declined it: Spine's copy goes, and the offer. */
 export async function decline(f: KeptFileView): Promise<void> {
-  if (f.offer) await api.inboxes.dropStudy(f.offer.inbox, f.offer.study).catch(() => undefined);
+  if (f.offer) await api.inboxes.dropStudy(f.offer.inbox, f.offer.study, 'declined', f.offer.delivery).catch(() => undefined);
   await api.keptFiles.remove(f.id);
   changed();
 }

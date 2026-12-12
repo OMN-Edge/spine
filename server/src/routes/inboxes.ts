@@ -31,6 +31,9 @@ import type { InboxStudyRecord } from 'spine-core/store/types.js';
  * takes what was sent in, and answers a request with a box only the clinic's key opens. The server keeps the token's hash, sealed bytes and times.
  */
 const ID = /^[A-Za-z0-9_-]{16,64}$/;
+/** What the patient's device says of a delivery it removes (docs/integrations.md, "What happened"): coarse, and the patient's device's word. */
+const OUTCOMES = new Set(['taken', 'partly', 'refused']);
+const REFUSALS = new Set(['form', 'signature', 'certificate', 'other']);
 const B64 = /^[A-Za-z0-9_-]+$/;
 const KEY_BYTES = 64;
 const SEALED_KEY_BYTES = 200;
@@ -124,12 +127,21 @@ export async function inboxRoutes(app: FastifyInstance) {
     return reply.header('Cache-Control', 'no-store').send({ deliveries: deliveries.map(d => ({ id: d.id, body: d.body, created_at: d.created_at })), more });
   });
 
-  app.delete<{ Params: { id: string; delivery: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
+  // The device removes a delivery it has taken in, taken in part, or refused, and says which (`outcome`, with `reason` for a refusal and `skipped` for what was left
+  // out): the app's feed then says what the patient has, not only that the inbox no longer holds it. A device that says nothing (an older one) took it.
+  app.delete<{ Params: { id: string; delivery: string }; Querystring: { outcome?: string; reason?: string; skipped?: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
+    const outcome = req.query.outcome ?? 'taken';
+    const reason = req.query.reason ?? 'other';
+    const skipped = req.query.skipped === undefined ? 0 : Number(req.query.skipped);
+    if (!OUTCOMES.has(outcome) || !REFUSALS.has(reason) || !Number.isInteger(skipped) || skipped < 0 || skipped > 1000 || (outcome === 'partly' && skipped < 1)) return reply.status(400).send({ error: 'outcome: taken, partly (with skipped) or refused (with a reason)', code: 'invalid' });
     const taken = await store().inboxes.take(req.userId, req.params.id, req.params.delivery);
     if (taken) {
-      // The app is told its visit arrived (its feed), by the id it was given when it sent it.
+      // The app is told its visit arrived, or that it was refused (its feed), by the id it was given when it sent it.
       const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === req.params.id);
-      if (inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, 'taken', req.params.delivery, inbox.id);
+      if (inbox?.app_id) {
+        if (outcome === 'refused') await noteApp(req.log, req.userId, inbox.app_id, 'refused', req.params.delivery, inbox.id, { reason });
+        else await noteApp(req.log, req.userId, inbox.app_id, 'taken', req.params.delivery, inbox.id, outcome === 'partly' ? { skipped } : null);
+      }
     }
     return reply.send({ ok: true });
   });
@@ -385,9 +397,16 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   // The patient's device has taken the study in, or the person declined it: its bytes and row go. Taken once: a second call finds nothing.
-  app.delete<{ Params: { id: string; sid: string } }>('/api/inboxes/:id/studies/:sid', { preHandler: [requireAuth] }, async (req, reply) => {
+  // The device says which (`outcome`: taken or declined) and, if it knows, the visit's delivery id: the app's feed then says what became of the file.
+  app.delete<{ Params: { id: string; sid: string }; Querystring: { outcome?: string; delivery?: string } }>('/api/inboxes/:id/studies/:sid', { preHandler: [requireAuth] }, async (req, reply) => {
+    const { outcome, delivery } = req.query;
+    if ((outcome !== undefined && outcome !== 'taken' && outcome !== 'declined') || (delivery !== undefined && !ID.test(delivery))) return reply.status(400).send({ error: 'outcome: taken or declined; delivery: the visit’s delivery id', code: 'invalid' });
     const st = await mine(req.userId, req.params.id, req.params.sid);
     if (!st || !(await discardStudy(st))) return reply.status(404).send({ error: 'no such study, or its time has passed', code: 'not_found' });
+    if (outcome) {
+      const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === st.inbox_id);
+      if (inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, outcome === 'taken' ? 'study_taken' : 'study_declined', delivery ?? null, inbox.id, { study: st.id });
+    }
     return reply.send({ ok: true });
   });
 

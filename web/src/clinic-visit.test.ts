@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forEachWaiting, offerStudies, takeInVisit, type SendVisitFile } from './clinic-visit';
+import { forEachWaiting, offerStudies, takeInVisit, visitOutcome, type SendVisitFile } from './clinic-visit';
 import { sealedSizeOf } from './crypto/study';
 import type { Envelope } from './crypto/inbox';
 
@@ -67,5 +67,22 @@ describe('a visit taken in', () => {
     let none = 0;
     await forEachWaiting(async () => { none++; return { deliveries: [] }; }, async () => undefined);
     expect(none).toBe(1);
+  });
+});
+
+describe('what the device tells Spine of a visit it removes', () => {
+  it('says taken when nothing was left out, whether the files were new or already held', () => {
+    expect(visitOutcome({ taken: 2, already: 1, refused: 0, dropped: 0 }, 0)).toEqual({ outcome: 'taken' });
+    expect(visitOutcome({ taken: 0, already: 0, refused: 0, dropped: 0 }, 1)).toEqual({ outcome: 'taken' });
+  });
+
+  it('says partly, with how many files were left out (refused, or past the most a visit holds), when something was taken', () => {
+    expect(visitOutcome({ taken: 1, already: 0, refused: 1, dropped: 0 }, 0)).toEqual({ outcome: 'partly', skipped: 1 });
+    expect(visitOutcome({ taken: 0, already: 2, refused: 0, dropped: 3 }, 0)).toEqual({ outcome: 'partly', skipped: 3 });
+    expect(visitOutcome({ taken: 0, already: 0, refused: 2, dropped: 0 }, 1)).toEqual({ outcome: 'partly', skipped: 2 });
+  });
+
+  it('says refused when everything in it was left out, so the cabinet does not believe the patient has it', () => {
+    expect(visitOutcome({ taken: 0, already: 0, refused: 2, dropped: 0 }, 0)).toEqual({ outcome: 'refused', reason: 'other' });
   });
 });

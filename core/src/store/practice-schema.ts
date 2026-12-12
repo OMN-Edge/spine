@@ -276,7 +276,8 @@ CREATE TABLE IF NOT EXISTS app_events (
   inbox_id TEXT,
   kind TEXT NOT NULL,
   ref TEXT,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  detail TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_app_events_app ON app_events(app_id, at);
 CREATE INDEX IF NOT EXISTS idx_app_events_grant ON app_events(grant_id, at);
