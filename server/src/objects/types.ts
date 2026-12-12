@@ -9,8 +9,40 @@ import type { Readable } from 'node:stream';
  * A key is slash-separated segments of `A-Za-z0-9_-` and a dot, never empty and never `..`; a store refuses any other, so a key that was not
  * checked cannot reach outside its root.
  */
+/**
+ * How a store takes one large object in pieces, resumably (docs/clinic-backbone.md, "Large records"): the client sends `Content-Range` pieces and
+ * resumes from what the store says it holds. A bucket takes them itself at an address it makes for that one object (`direct`); a disk has Spine
+ * take them (`pieces`), into a file beside the object's place that is moved into it when whole, so a reader never sees half an object.
+ */
+export type Resumable =
+  | {
+    kind: 'direct';
+    /** Starts the store's own session for the object at `key`, `size` bytes, for a browser of `origin` (null for a server): its address, which is the capability. */
+    start(key: string, size: number, origin: string | null): Promise<string>;
+    /** How many bytes the session holds (`size` once it is whole), or null when the store no longer has it. */
+    received(session: string, size: number): Promise<number | null>;
+    /** Ends a session that will not be finished; one already gone is not an error. */
+    cancel(session: string): Promise<void>;
+  }
+  | {
+    kind: 'pieces';
+    /** How many bytes of the object at `key` have come so far. */
+    received(key: string): Promise<number>;
+    /**
+     * Adds `body` after what has come, leaving out its first `skip` bytes (held already): exactly `length` bytes are added, or none. Refused unless
+     * what has come is `offset`. A body that errors, is cut off or sends nothing for a while settles it as refused. Answers how many bytes there are now.
+     */
+    append(key: string, offset: number, body: Readable, length: number, skip?: number): Promise<number>;
+    /** Puts the pieces in the object's place: from now on it reads as any object. */
+    complete(key: string): Promise<void>;
+    /** Removes pieces that will not be finished; none is not an error. */
+    cancel(key: string): Promise<void>;
+  };
+
 export interface ObjectStore {
   readonly kind: string;
+  /** Large objects in pieces (above); every store has it. */
+  readonly resumable: Resumable;
   /** Stores the bytes under the key, replacing any; a reader sees the old bytes or the new, never half. */
   put(key: string, bytes: Buffer): Promise<void>;
   /** The bytes, or null when there are none. A failure to reach the store throws: it is not "no such object". */

@@ -24,6 +24,32 @@ for (const engine of ['sqlite', 'postgres'] as const) {
     const clinic = () => store.backbone.createClinic('ana', { id: 'c1', app_id: 'app-1', name: 'Clinica Exemplu', recovery_key: 'rk', access: 'care_team_and_admins', recovery_wrapped: 'rw1', member: { id: 'm-ana', public_key: 'pk-ana', wrapped: 'k1-ana' } }, T(1));
     const rec = (id: string, size: number, file = 'file-7') => ({ id, clinic_id: 'c1', file_id: file, key_version: 1, size, created_by: 'm-ana', created_at: T(5) });
 
+    it('keeps room for a large record from its start, gives it to one finish only, and gives it back when it ends', async () => {
+      await clinic();
+      const up = (id: string, size: number, expires = T(90)) => ({ id, clinic_id: 'c1', file_id: 'scan', member_id: 'm-ana', record_id: `r-${id}`, key_version: 1, size, session: null, token_hash: 'th', created_at: T(5), expires_at: expires });
+      expect(await store.backbone.startUpload(up('u1', 600), 1000)).toBe(true);
+      // The room is on the clinic's row: a second start past it is refused, and so is a record sent whole.
+      expect(await store.backbone.startUpload(up('u2', 600), 1000)).toBe(false);
+      expect(await store.backbone.upload('u2')).toBeNull();
+      expect(await store.backbone.putRecord('c1', rec('whole', 500), 1000, 'shared')).toBe('full');
+      expect(await store.backbone.pendingBytes('c1')).toBe(600);
+      // Taken once: the second finish finds nothing; a finished one turns its room into stored bytes.
+      expect(await store.backbone.claimUpload('c1', 'u1', 'm-ana', T(10))).toMatchObject({ id: 'u1', size: 600 });
+      expect(await store.backbone.claimUpload('c1', 'u1', 'm-ana', T(10))).toBeNull();
+      expect(await store.backbone.putRecord('c1', rec('r-u1', 600), 1000, 'shared', undefined, true)).toBe('ok');
+      expect([await store.backbone.pendingBytes('c1'), (await store.backbone.memberOf('ana', 'c1'))!.clinic.bytes]).toEqual([0, 600]);
+      // One that ends gives its room back; one past its time is not another's to take, and is swept.
+      expect(await store.backbone.startUpload(up('u3', 300, T(20)), 1000)).toBe(true);
+      expect(await store.backbone.claimUpload('c1', 'u3', 'm-bog', T(10))).toBeNull();
+      expect(await store.backbone.claimUpload('c1', 'u3', 'm-ana', T(30))).toBeNull();
+      expect((await store.backbone.expiredUploads(T(30))).map(u => u.id)).toEqual(['u3']);
+      expect(await store.backbone.endUpload('u3')).toBe(true);
+      expect(await store.backbone.endUpload('u3')).toBe(false);
+      expect(await store.backbone.pendingBytes('c1')).toBe(0);
+      await store.backbone.dropRecord('c1', 'r-u1');
+      expect((await store.backbone.memberOf('ana', 'c1'))!.clinic.bytes).toBe(0);
+    });
+
     it('keeps a clinic for its owner, takes an invitation once, and gives the key only to an active member', async () => {
       await clinic();
       expect((await store.backbone.clinicsOf('ana')).map(x => [x.clinic.name, x.member.role])).toEqual([['Clinica Exemplu', 'owner']]);

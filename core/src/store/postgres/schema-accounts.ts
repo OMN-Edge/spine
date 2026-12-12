@@ -615,4 +615,5 @@ CREATE TABLE IF NOT EXISTS family_left (
   organizer_id TEXT NOT NULL,
   left_at TEXT NOT NULL
 );
-${practiceSchema}`;
+${practiceSchema}
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS pending BIGINT NOT NULL DEFAULT 0;`;

@@ -174,6 +174,8 @@ describe('P1 — deny by default', () => {
     // app's secret) and who signed in (the token): none takes a session.
     // The clinic backbone's preflight (M-62): every other backbone route answers 401 without a session.
     'OPTIONS /api/backbone/*',
+    // A large record's pieces on a disk (M-62, clinic-backbone.md "Large records"): the upload's token in X-Upload-Token is the proof, as a bucket's session address is; without it, one 404 (large-records.test.ts).
+    'PUT /api/backbone/uploads/:uid',
     // Public on purpose: what whoever builds an app reads; they describe routes and call none (developers.test.ts).
     'GET /api/openapi.json', 'GET /api/developer-guides/:name', 'GET /api/mcp', 'POST /api/mcp', 'OPTIONS /api/mcp',
     'GET /.well-known/openid-configuration', 'GET /api/oauth/jwks', 'GET /api/oauth/apps/:id', 'POST /api/oauth/token', 'OPTIONS /api/oauth/token', 'GET /api/oauth/userinfo', 'OPTIONS /api/oauth/userinfo',

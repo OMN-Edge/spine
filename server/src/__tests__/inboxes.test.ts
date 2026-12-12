@@ -74,4 +74,28 @@ describe('a clinic’s inbox', () => {
     expect((await call('POST', `/api/inbox/${ID}/deliveries`, clinic(), { body: sealed(6) })).statusCode).toBe(404);
     expect(await getAccountsStore().inboxes.byToken(ID, HASH)).toMatchObject({ state: 'ended' });
   });
+
+  // Last: it spends this address's count of refused calls, which the tests above do not expect spent.
+  it('counts calls without a good token for the address, before the body is read, and calls with one for the inbox, never for the address', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-in@example.com'))!.id;
+    const open = async (id: string, token: string) => getAccountsStore().inboxes.create(sofiaId, { id, label: 'Clinica Albastră', profile_id: 'profile-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: createHash('sha256').update(token).digest('hex'), created_at: new Date().toISOString() });
+    const [A, B, VICTIM] = ['inbox-of-sofia-000a', 'inbox-of-sofia-000b', 'inbox-of-sofia-000v'];
+    const [tA, tB, tV] = ['tka'.repeat(12), 'tkb'.repeat(12), 'tkv'.repeat(12)];
+    await open(A, tA); await open(B, tB); await open(VICTIM, tV);
+
+    // With good tokens, each inbox has its own count: 120 looks a minute at A, and B, from the same address, is still answered.
+    for (let i = 0; i < 120; i++) expect((await call('GET', `/api/inbox/${A}`, clinic(tA))).statusCode).toBe(200);
+    expect((await call('GET', `/api/inbox/${A}`, clinic(tA))).json()).toMatchObject({ code: 'rate_limited' });
+    expect((await call('GET', `/api/inbox/${B}`, clinic(tB))).statusCode).toBe(200);
+
+    // Made-up inboxes and tokens from one address: refused, then 429 past sixty, and no body is read for them.
+    const codes: number[] = [];
+    for (let i = 0; i < 61; i++) codes.push((await call('POST', `/api/inbox/inbox-made-up-${String(i).padStart(4, '0')}/deliveries`, clinic('bad'.repeat(12)), { body: sealed(i) })).statusCode);
+    // (The tests above spent a few of this address's refusals already.)
+    expect(codes.every(c => c === 404 || c === 429)).toBe(true);
+    expect(codes[60]).toBe(429);
+    // Someone who knows the victim's inbox id, with bad tokens, does not use up its count: the clinic's delivery with the good token goes.
+    for (let i = 0; i < 61; i++) await call('POST', `/api/inbox/${VICTIM}/deliveries`, clinic('bad'.repeat(12)), { body: sealed(i) });
+    expect((await call('POST', `/api/inbox/${VICTIM}/deliveries`, clinic(tV), { body: sealed(1) })).statusCode).toBe(200);
+  });
 });

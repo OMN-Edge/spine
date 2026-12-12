@@ -8,6 +8,7 @@ import { recipientOf } from '../mail/i18n.js';
 import { inboxMail } from '../practices/mail.js';
 import { countUse } from '../apps/usage.js';
 import { noteApp } from '../apps/events.js';
+import { FixedWindows, type WindowLimit } from '../rate-limit.js';
 
 /**
  * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
@@ -29,6 +30,24 @@ const WAITING_BYTES = 80_000_000;
 const ACCOUNT_BYTES = 120_000_000;
 const OPEN_INBOXES = 10;
 const REPLY_BYTES = 4_000;
+const MINUTE = 60_000;
+/**
+ * A clinic's calls to a patient's inbox, counted three ways. The token is checked before any of the body is read, and a call without a good one is
+ * counted for the address it came from: sixty an hour, then 429, so no one sends heavy bodies, or tries tokens, without end. A call with a good
+ * token is counted for its inbox (sixty deliveries an hour, 120 looks a minute), never for the address, so a clinic's server sending every patient's
+ * visits from one address is limited for each patient, not for all of them together, and nobody who knows an inbox's id can use up its count. Each
+ * route also has a limit for the address, twenty times the inbox's, against floods. In the process: each instance keeps its own.
+ */
+const REFUSED: WindowLimit = { max: 60, windowMs: 60 * MINUTE };
+const over = (windows: FixedWindows<{ count: number }>, key: string, limit: WindowLimit): boolean => {
+  const w = windows.current(key, Date.now(), limit.windowMs);
+  w.count += 1;
+  windows.keep(key, w);
+  return w.count > limit.max;
+};
+declare module 'fastify' {
+  interface FastifyRequest { clinicInbox?: InboxRecord }
+}
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const tokenOf = (req: FastifyRequest): string | null => {
@@ -118,21 +137,32 @@ export async function inboxRoutes(app: FastifyInstance) {
     return inbox;
   };
 
+  const refused = new FixedWindows(() => ({ count: 0 }));
+  const perInbox = new FixedWindows(() => ({ count: 0 }));
+  /** Before the body is read: the inbox the token opens, then that inbox's own count for the route (`limit`). */
+  const gate = (limit: WindowLimit) => async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+    const inbox = await clinic(req);
+    if (!inbox) {
+      if (over(refused, `ip:${req.ip}`, REFUSED)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+      return openToClinics(reply).status(404).send({ error: 'no such open inbox', code: 'not_found' });
+    }
+    if (over(perInbox, `${req.routeOptions.url}:${inbox.id}`, limit)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+    req.clinicInbox = inbox;
+  };
+
   app.options('/api/inbox/:id', async (_req, reply) => openToClinics(reply).status(204).send());
   app.options('/api/inbox/:id/deliveries', async (_req, reply) => openToClinics(reply).status(204).send());
   app.options('/api/inbox/:id/replies', async (_req, reply) => openToClinics(reply).status(204).send());
 
   // Whether the inbox is open: a clinic's software asks before it sends, and stops when the patient ended it. A closed or unknown one is one 404.
-  app.get<{ Params: { id: string } }>('/api/inbox/:id', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const inbox = await clinic(req);
-    return inbox ? openToClinics(reply).send({ state: 'open', public_key: inbox.public_key }) : openToClinics(reply).status(404).send({ error: 'no such open inbox' });
+  app.get<{ Params: { id: string } }>('/api/inbox/:id', { onRequest: gate({ max: 120, windowMs: MINUTE }), config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {
+    return openToClinics(reply).send({ state: 'open', public_key: req.clinicInbox!.public_key });
   });
 
   app.post<{ Params: { id: string }; Body: { body?: unknown } }>('/api/inbox/:id/deliveries', {
-    bodyLimit: DELIVERY_BYTES + 1_000, config: { rateLimit: { max: 60, timeWindow: '1 hour' } },
+    bodyLimit: DELIVERY_BYTES + 1_000, onRequest: gate({ max: 60, windowMs: 60 * MINUTE }), config: { rateLimit: { max: 1200, timeWindow: '1 hour' } },
   }, async (req, reply) => {
-    const inbox = await clinic(req);
-    if (!inbox) return openToClinics(reply).status(404).send({ error: 'no such open inbox' });
+    const inbox = req.clinicInbox!;
     const body = req.body?.body;
     if (typeof body !== 'string' || !B64.test(body) || body.length > DELIVERY_BYTES) return openToClinics(reply).status(400).send({ error: 'a sealed delivery, at most eight megabytes' });
     const at = new Date().toISOString();
@@ -152,10 +182,8 @@ export async function inboxRoutes(app: FastifyInstance) {
     return openToClinics(reply).send({ ok: true, id, at });
   });
 
-  app.get<{ Params: { id: string } }>('/api/inbox/:id/replies', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const inbox = await clinic(req);
-    if (!inbox) return openToClinics(reply).status(404).send({ error: 'no such open inbox' });
-    const replies = await store().inboxes.takeReplies(inbox.id);
+  app.get<{ Params: { id: string } }>('/api/inbox/:id/replies', { onRequest: gate({ max: 120, windowMs: MINUTE }), config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const replies = await store().inboxes.takeReplies(req.clinicInbox!.id);
     return openToClinics(reply).send({ replies: replies.map(r => ({ body: r.body, at: r.created_at })) });
   });
 }

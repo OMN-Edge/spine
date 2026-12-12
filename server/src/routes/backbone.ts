@@ -1,10 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Transform, type Readable } from 'node:stream';
+import { publicUrl } from 'spine-core/config.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
-import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRole } from 'spine-core/store/types.js';
+import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
 import { objects } from '../objects/index.js';
-import { recordKey } from '../backbone/erase.js';
+import { abandonUpload, discardUpload, recordKey } from '../backbone/erase.js';
+import { FixedWindows, type WindowLimit } from '../rate-limit.js';
+import { readSlots } from '../read-slots.js';
+import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
 
@@ -34,18 +39,42 @@ const ASK_HOURS = 12;
 const MAX_FILE_VERSIONS = 200;
 
 const wrappedOk = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= WRAPPED && B64.test(v);
-const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Key-Version, X-Replaces').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id').header('Cache-Control', 'no-store');
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, Range').header('Cache-Control', 'no-store');
 const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version: c.key_version, access: c.access, bytes: c.bytes, created_at: c.created_at });
+const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
 
-/** The clinic's bytes: `SPINE_BACKBONE_CLINIC_MB` megabytes (1 GB unless set). */
+/** How much one clinic may keep, until clinics have plans: `SPINE_BACKBONE_CLINIC_MB` megabytes, 50 GB unless set. */
+const CLINIC_MB = 50 * 1024;
 export const clinicBytes = (env: NodeJS.ProcessEnv = process.env): number => {
-  const mb = Number(env.SPINE_BACKBONE_CLINIC_MB ?? 1024);
-  return (Number.isFinite(mb) && mb > 0 ? Math.floor(mb) : 1024) * 1024 * 1024;
+  const mb = Number(env.SPINE_BACKBONE_CLINIC_MB ?? CLINIC_MB);
+  return (Number.isFinite(mb) && mb > 0 ? Math.floor(mb) : CLINIC_MB) * 1024 * 1024;
+};
+/** How long a large record may take to arrive: a slow connection has a day; a bucket's own session would last a week, so Spine ends it sooner. */
+export const UPLOAD_MS = 24 * 3_600_000;
+/** Google's rule for a piece of a resumable upload, kept on a disk too so an app tried on one works on the other: all but the last a multiple of 256 KiB. */
+const PIECE_UNIT = 256 * 1024;
+/** One piece on a disk: the proxy in front takes 200 MB (nginx/spine.conf); 8 to 64 MiB is what the guide advises. */
+const PIECE_BYTES = 128 * 1024 * 1024;
+
+const MINUTE = 60_000;
+const HOUR = 3_600_000;
+/** Requests refused for want of a session or a token, from one address: counted before any body is read, so none sends heavy bodies without one. */
+const REFUSALS: WindowLimit = { max: 60, windowMs: MINUTE };
+/** Counts one more in the key's window; true when that passes the limit. In the process: each instance keeps its own (SECURITY.md M-62). */
+const over = (windows: FixedWindows<{ count: number }>, key: string, limit: WindowLimit): boolean => {
+  const w = windows.current(key, Date.now(), limit.windowMs);
+  w.count += 1;
+  windows.keep(key, w);
+  return w.count > limit.max;
 };
 
 declare module 'fastify' {
-  interface FastifyRequest { backbone?: { userId: string; appId: string } }
+  interface FastifyRequest { backbone?: { userId: string; appId: string; tokenHash: string } }
+  interface FastifyContextConfig {
+    /** A backbone route's limit for one session, counted once the session is known (each route's `rateLimit` is then the address's, ten times it). */
+    perSession?: WindowLimit;
+  }
 }
 
 export interface BackboneRouteOptions {
@@ -62,6 +91,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
   app.options('/api/backbone/*', async (_req, reply) => reply.status(204).send());
 
+  const refusals = new FixedWindows(() => ({ count: 0 }));
+  const perSession = new FixedWindows(() => ({ count: 0 }));
   /** The session the request carries, for an app that is still open; 401 otherwise. */
   const session = async (req: FastifyRequest, reply: FastifyReply) => {
     const m = typeof req.headers.authorization === 'string' ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization) : null;
@@ -70,8 +101,15 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     // person after a change keeps its clinics, so they are not cut off by an edit; one closed or deleted is not.
     const grant = s ? await store().apps.grantOf(s.user_id, s.app_id) : null;
     const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
-    if (!s || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) return reply.status(401).send({ error: 'sign in again', code: 'session' });
-    req.backbone = { userId: s.user_id, appId: s.app_id };
+    if (!s || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
+      // Checked before the body is read (`onRequest`), and counted for the address: made-up sessions cannot send bodies, nor be tried without end.
+      if (over(refusals, `ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+      return reply.status(401).send({ error: 'sign in again', code: 'session' });
+    }
+    req.backbone = { userId: s.user_id, appId: s.app_id, tokenHash: hashOf(m![1]) };
+    // Each person's calls are counted for their session: a clinic's whole staff behind one address do not share one count.
+    const limit = req.routeOptions.config?.perSession;
+    if (limit && over(perSession, `${req.backbone.tokenHash}:${req.routeOptions.url}`, limit)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
   };
   /** The person's membership of the clinic named in the address, with one of the roles a step needs; 404 for a clinic they are not in. */
   const member = async (req: FastifyRequest<{ Params: { id: string } }>, roles: BackboneRole[] = ['owner', 'admin', 'doctor', 'desk']) => {
@@ -82,7 +120,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   };
   const log = (clinicId: string, memberId: string, action: string, more: { target?: string; file?: string; record?: string } = {}) =>
     store().backbone.log({ id: randomUUID(), clinic_id: clinicId, member_id: memberId, action, target_id: more.target ?? null, file_id: more.file ?? null, record_id: more.record ?? null, at: new Date().toISOString() });
-  const refuse = (reply: FastifyReply, status: 403 | 404) => reply.status(status).send({ error: status === 404 ? 'no such clinic' : 'your role does not allow this' });
+  const refuse = (reply: FastifyReply, status: 403 | 404) => reply.status(status).send(status === 404 ? { error: 'no such clinic', code: 'not_found' } : { error: 'your role does not allow this', code: 'role' });
   /** Whether a care file's key is sealed, by the clinic's choice, to the owner and admins as well as its care team. */
   const managersOpen = (c: BackboneClinic) => c.access === 'care_team_and_admins';
   /**
@@ -111,7 +149,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // ---- A session, from a "Sign in with Spine" access token with the clinic scope ----
 
-  app.post<{ Body: { access_token?: unknown } }>('/api/backbone/sessions', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post<{ Body: { access_token?: unknown } }>('/api/backbone/sessions', { config: { rateLimit: { max: 600, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
     const token = req.body?.access_token;
     const claims = typeof token === 'string' ? signer.verify(token, 'at+jwt') : null;
     const grant = claims && typeof claims.gid === 'string' ? await store().apps.grantById(claims.gid) : null;
@@ -125,19 +163,19 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // ---- Clinics ----
 
-  app.get('/api/backbone/clinics', { preHandler: session }, async (req, reply) => {
+  app.get('/api/backbone/clinics', { onRequest: session }, async (req, reply) => {
     const mine = (await store().backbone.clinicsOf(req.backbone!.userId)).filter(x => x.clinic.app_id === req.backbone!.appId);
     return reply.send({ clinics: mine.map(x => ({ ...clinicOut(x.clinic), me: memberOut(x.member) })) });
   });
 
   // A new clinic: the person's device made the clinic's key, sealed it to its own new key pair and to the public half of the key pair a recovery key
   // it showed once makes.
-  app.post<{ Body: { name?: unknown; public_key?: unknown; wrapped?: unknown; recovery_key?: unknown; recovery_wrapped?: unknown; access?: unknown } }>('/api/backbone/clinics', { preHandler: session, config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Body: { name?: unknown; public_key?: unknown; wrapped?: unknown; recovery_key?: unknown; recovery_wrapped?: unknown; access?: unknown } }>('/api/backbone/clinics', { onRequest: session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 10, windowMs: HOUR } } }, async (req, reply) => {
     const { name, public_key: pk, wrapped, recovery_key: recoveryKey, recovery_wrapped: recovery, access: chosen } = req.body ?? {};
     const access = chosen === undefined ? 'care_team_and_admins' : ACCESS.find(a => a === chosen);
     if (!access) return reply.status(400).send({ error: `access: one of ${ACCESS.join(', ')}` });
     const n = typeof name === 'string' && name.trim().length > 0 && name.length <= 120 && !/[\u0000-\u001f]/.test(name) ? name.trim() : null;
-    if (!n || typeof pk !== 'string' || !KEY.test(pk) || !wrappedOk(wrapped) || typeof recoveryKey !== 'string' || !KEY.test(recoveryKey) || !wrappedOk(recovery)) return reply.status(400).send({ error: 'a name, your public key, the clinic’s key sealed to it, the recovery key’s public half and the clinic’s key sealed to it' });
+    if (!n || typeof pk !== 'string' || !KEY.test(pk) || !wrappedOk(wrapped) || typeof recoveryKey !== 'string' || !KEY.test(recoveryKey) || !wrappedOk(recovery)) return reply.status(400).send({ error: 'a name, your public key, the clinic’s key sealed to it, the recovery key’s public half and the clinic’s key sealed to it', code: 'invalid' });
     if ((await store().backbone.clinicsOf(req.backbone!.userId)).filter(x => x.member.role === 'owner').length >= 5) return reply.status(409).send({ error: 'five clinics at most', code: 'too_many' });
     const id = randomBytes(16).toString('base64url');
     const memberId = randomBytes(16).toString('base64url');
@@ -146,7 +184,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ clinic: { id, name: n, key_version: 1, access }, member: { id: memberId, role: 'owner' } });
   });
 
-  app.get<{ Params: { id: string } }>('/api/backbone/clinics/:id', { preHandler: session }, async (req, reply) => {
+  app.get<{ Params: { id: string } }>('/api/backbone/clinics/:id', { onRequest: session }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const s = store();
@@ -162,11 +200,11 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // ---- People ----
 
-  app.post<{ Params: { id: string }; Body: { role?: unknown } }>('/api/backbone/clinics/:id/invites', { preHandler: session, config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { role?: unknown } }>('/api/backbone/clinics/:id/invites', { onRequest: session, config: { rateLimit: { max: 300, timeWindow: '1 hour' }, perSession: { max: 30, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
     const role = req.body?.role as BackboneRole;
-    if (!ROLES.includes(role) || (role === 'admin' && found.member.role !== 'owner')) return reply.status(400).send({ error: 'doctor or desk, or admin (by the owner)' });
+    if (!ROLES.includes(role) || (role === 'admin' && found.member.role !== 'owner')) return reply.status(400).send({ error: 'doctor or desk, or admin (by the owner)', code: 'invalid' });
     const code = randomBytes(18).toString('base64url');
     const now = new Date();
     await store().backbone.invite(found.clinic.id, { code_hash: hashOf(code), role, created_by: found.member.id, expires_at: new Date(now.getTime() + INVITE_MS).toISOString(), created_at: now.toISOString() });
@@ -174,52 +212,54 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ code, expires_at: new Date(now.getTime() + INVITE_MS).toISOString() });
   });
 
-  app.post<{ Body: { code?: unknown; public_key?: unknown } }>('/api/backbone/invites/accept', { preHandler: session, config: { rateLimit: { max: 20, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Body: { code?: unknown; public_key?: unknown } }>('/api/backbone/invites/accept', { onRequest: session, config: { rateLimit: { max: 200, timeWindow: '1 hour' }, perSession: { max: 20, windowMs: HOUR } } }, async (req, reply) => {
     const { code, public_key: pk } = req.body ?? {};
-    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code) || typeof pk !== 'string' || !KEY.test(pk)) return reply.status(400).send({ error: 'the invitation’s code and your public key' });
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code) || typeof pk !== 'string' || !KEY.test(pk)) return reply.status(400).send({ error: 'the invitation’s code and your public key', code: 'invalid' });
     const now = new Date().toISOString();
     // An invitation of a clinic set up through another app is not this app's to accept: refused before it is spent.
     const invited = await store().backbone.invitedTo(hashOf(code), now);
-    if (!invited || invited.app_id !== req.backbone!.appId) return reply.status(404).send({ error: 'no such invitation, or it ended' });
+    if (!invited || invited.app_id !== req.backbone!.appId) return reply.status(404).send({ error: 'no such invitation, or it ended', code: 'not_found' });
     const m = await store().backbone.accept(req.backbone!.userId, hashOf(code), { id: randomBytes(16).toString('base64url'), public_key: pk }, now);
     const found = m ? await store().backbone.memberOf(req.backbone!.userId, m.clinic_id) : null;
-    if (!m || !found) return reply.status(404).send({ error: 'no such invitation, or it ended, or you are in this clinic already' });
+    if (!m || !found) return reply.status(404).send({ error: 'no such invitation, or it ended, or you are in this clinic already', code: 'not_found' });
     await log(m.clinic_id, m.id, 'joined');
     return reply.send({ clinic: clinicOut(found.clinic), me: memberOut(m) });
   });
 
   // An owner's or admin's device seals the clinic's key to a member who joined.
-  app.put<{ Params: { id: string; mid: string }; Body: { version?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/members/:mid/keys', { preHandler: session }, async (req, reply) => {
+  app.put<{ Params: { id: string; mid: string }; Body: { version?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/members/:mid/keys', { onRequest: session }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
     const { version, wrapped } = req.body ?? {};
-    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || !wrappedOk(wrapped)) return reply.status(400).send({ error: 'a version and the key sealed to the member' });
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || !wrappedOk(wrapped)) return reply.status(400).send({ error: 'a version and the key sealed to the member', code: 'invalid' });
     // An admin seals keys to doctors and the desk; the owner to anyone. Nothing already sealed is replaced (the store keeps the first).
     const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state === 'active');
-    if (!target || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member you may give a key to' });
+    if (!target || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member you may give a key to', code: 'not_found' });
     if (!(await store().backbone.giveKey(found.clinic.id, target.id, version, wrapped))) return reply.status(409).send({ error: 'that member has this version already, or there is no such version', code: 'has_key' });
     await log(found.clinic.id, found.member.id, 'key_given', { target: target.id });
     return reply.send({ ok: true });
   });
 
-  app.delete<{ Params: { id: string; mid: string } }>('/api/backbone/clinics/:id/members/:mid', { preHandler: session }, async (req, reply) => {
+  app.delete<{ Params: { id: string; mid: string } }>('/api/backbone/clinics/:id/members/:mid', { onRequest: session }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
     const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state === 'active');
     // An admin removes doctors and the desk; the owner removes anyone but themselves.
-    if (!target || target.role === 'owner' || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member you may remove' });
-    if (!(await store().backbone.remove(found.clinic.id, target.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such member you may remove' });
+    if (!target || target.role === 'owner' || (found.member.role === 'admin' && MANAGERS.includes(target.role))) return reply.status(404).send({ error: 'no such member you may remove', code: 'not_found' });
+    if (!(await store().backbone.remove(found.clinic.id, target.id, new Date().toISOString()))) return reply.status(404).send({ error: 'no such member you may remove', code: 'not_found' });
     await log(found.clinic.id, found.member.id, 'removed', { target: target.id });
+    // What they were sending goes with them: a removed member's upload neither finishes nor keeps the clinic's room.
+    for (const u of (await store().backbone.uploadsOf(found.clinic.id)).filter(x => x.member_id === target.id)) await discardUpload(u, 'ended');
     return reply.send({ ok: true, rotate: true });
   });
 
   // A new version of the clinic's key, after someone was removed: sealed to every active member and to the recovery key.
-  app.post<{ Params: { id: string }; Body: { version?: unknown; wrapped?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/keys', { preHandler: session }, async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { version?: unknown; wrapped?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/keys', { onRequest: session }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
     const { version, wrapped, recovery_wrapped: recovery } = req.body ?? {};
     const list = Array.isArray(wrapped) && wrapped.length <= 500 && wrapped.every(w => w && typeof w.member_id === 'string' && wrappedOk(w.wrapped)) ? wrapped as Array<{ member_id: string; wrapped: string }> : null;
-    if (typeof version !== 'number' || !Number.isInteger(version) || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'the next version, the key sealed to every active member, and to the recovery key’s public half' });
+    if (typeof version !== 'number' || !Number.isInteger(version) || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'the next version, the key sealed to every active member, and to the recovery key’s public half', code: 'invalid' });
     const done = await store().backbone.rotate(found.clinic.id, version, list, recovery, new Date().toISOString());
     if (done !== 'ok') return reply.status(409).send({ error: done === 'stale' ? 'not the next version' : 'not every active member, or someone else', code: done });
     await log(found.clinic.id, found.member.id, 'rotated');
@@ -227,12 +267,12 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // The owner on a new device, after every other was lost: the recovery key opened the clinic's keys there, sealed now to a new key pair.
-  app.put<{ Params: { id: string }; Body: { public_key?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/me/key', { preHandler: session, config: { rateLimit: { max: 5, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.put<{ Params: { id: string }; Body: { public_key?: unknown; wrapped?: unknown } }>('/api/backbone/clinics/:id/me/key', { onRequest: session, config: { rateLimit: { max: 50, timeWindow: '1 hour' }, perSession: { max: 5, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req, ['owner']);
     if ('error' in found) return refuse(reply, found.error);
     const { public_key: pk, wrapped } = req.body ?? {};
     const list = Array.isArray(wrapped) && wrapped.length >= 1 && wrapped.length <= found.clinic.key_version && wrapped.every(w => w && Number.isInteger(w.version) && w.version >= 1 && w.version <= found.clinic.key_version && wrappedOk(w.wrapped)) ? wrapped as Array<{ version: number; wrapped: string }> : null;
-    if (typeof pk !== 'string' || !KEY.test(pk) || !list) return reply.status(400).send({ error: 'your new public key and the clinic’s keys sealed to it' });
+    if (typeof pk !== 'string' || !KEY.test(pk) || !list) return reply.status(400).send({ error: 'your new public key and the clinic’s keys sealed to it', code: 'invalid' });
     await store().backbone.replaceOwnKey(req.backbone!.userId, found.clinic.id, pk, list);
     await log(found.clinic.id, found.member.id, 'recovered');
     return reply.send({ ok: true });
@@ -240,7 +280,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // ---- Who opens a patient's care file: the owner's choice ----
 
-  app.put<{ Params: { id: string }; Body: { access?: unknown } }>('/api/backbone/clinics/:id/access', { preHandler: session, config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.put<{ Params: { id: string }; Body: { access?: unknown } }>('/api/backbone/clinics/:id/access', { onRequest: session, config: { rateLimit: { max: 100, timeWindow: '1 hour' }, perSession: { max: 10, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req, ['owner']);
     if ('error' in found) return refuse(reply, found.error);
     const access = ACCESS.find(a => a === req.body?.access);
@@ -254,14 +294,14 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // Any member makes one (the front desk too, for a new patient): the device made its key and sealed it to everyone who opens it and to the recovery
   // key, and need not be one of them.
-  app.post<{ Params: { id: string }; Body: { care_team?: unknown; keys?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/files', { preHandler: session, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { care_team?: unknown; keys?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/files', { onRequest: session, config: { rateLimit: { max: 600, timeWindow: '1 minute' }, perSession: { max: 60, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     if (found.clinic.access === 'everyone') return reply.status(409).send({ error: 'this clinic opens every file to everyone: write to a shared file', code: 'everyone' });
     const { care_team: team, keys, recovery_wrapped: recovery } = req.body ?? {};
     const list = keyList(keys);
     const care = Array.isArray(team) && team.length <= 50 && team.every(t => typeof t === 'string') && new Set(team).size === team.length ? team as string[] : null;
-    if (!care || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'its care team, its key sealed to each who opens it, and to the recovery key' });
+    if (!care || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'its care team, its key sealed to each who opens it, and to the recovery key', code: 'invalid' });
     const active = (await store().backbone.members(found.clinic.id)).filter(m => m.state === 'active');
     if (!care.every(id => active.some(m => m.id === id && CARERS.includes(m.role)))) return reply.status(400).send({ error: 'a care team of the clinic’s doctors, admins or owner (the front desk asks instead)', code: 'care_team' });
     const opening = active.filter(m => care.includes(m.id) || (managersOpen(found.clinic) && MANAGERS.includes(m.role))).map(m => m.id).sort();
@@ -276,11 +316,11 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ file: { file_id: fileId, kind: 'care', key_version: 1, stale } });
   });
 
-  app.get<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file', { preHandler: session, config: { rateLimit: { max: 300, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file', { onRequest: session, config: { rateLimit: { max: 3000, timeWindow: '1 minute' }, perSession: { max: 300, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
-    if (!f) return reply.status(404).send({ error: 'no such file' });
+    if (!f) return reply.status(404).send({ error: 'no such file', code: 'not_found' });
     const out = { file_id: f.file_id, kind: f.kind, key_version: f.key_version, stale: f.stale, created_at: f.created_at };
     await log(found.clinic.id, found.member.id, 'list', { file: f.file_id });
     if (f.kind === 'shared') return reply.send({ file: out, access: 'write' });
@@ -302,16 +342,16 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // Someone who opens the file seals each version of its key to a person: one added to its care team, or one who opens it and has no key yet. The
   // owner may too, whoever opens it: with the printed recovery key they hold every version (logged as any other).
-  app.put<{ Params: { id: string; file: string; mid: string }; Body: { keys?: unknown } }>('/api/backbone/clinics/:id/files/:file/members/:mid', { preHandler: session, config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.put<{ Params: { id: string; file: string; mid: string }; Body: { keys?: unknown } }>('/api/backbone/clinics/:id/files/:file/members/:mid', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 hour' }, perSession: { max: 120, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
-    if (!f || f.kind !== 'care' || !(await keyHolder(found.clinic, found.member, f))) return reply.status(404).send({ error: 'no care file you open' });
+    if (!f || f.kind !== 'care' || !(await keyHolder(found.clinic, found.member, f))) return reply.status(404).send({ error: 'no care file you open', code: 'not_found' });
     if (f.stale) return reply.status(409).send({ error: 'make a new version of its key first', code: 'rotate' });
     const target = (await store().backbone.members(found.clinic.id)).find(m => m.id === req.params.mid && m.state === 'active');
-    if (!target) return reply.status(404).send({ error: 'no such member' });
+    if (!target) return reply.status(404).send({ error: 'no such member', code: 'not_found' });
     const keys = versionList(req.body?.keys, f.key_version);
-    if (!keys) return reply.status(400).send({ error: 'every version of the file’s key, once each, sealed to the member' });
+    if (!keys) return reply.status(400).send({ error: 'every version of the file’s key, once each, sealed to the member', code: 'invalid' });
     const already = (await openers(found.clinic, f.file_id)).includes(target.id);
     if (!already && !CARERS.includes(target.role)) return reply.status(403).send({ error: 'the front desk asks to open a care file, for some hours', code: 'desk' });
     if (!already) await store().backbone.addToCare(found.clinic.id, f.file_id, target.id, found.member.id, new Date().toISOString());
@@ -322,13 +362,13 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // Off the care team: by anyone on it, or the owner or an admin. The file is stale until someone who opens it makes a new version of its key.
-  app.delete<{ Params: { id: string; file: string; mid: string } }>('/api/backbone/clinics/:id/files/:file/members/:mid', { preHandler: session, config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.delete<{ Params: { id: string; file: string; mid: string } }>('/api/backbone/clinics/:id/files/:file/members/:mid', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 hour' }, perSession: { max: 120, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
     const team = f?.kind === 'care' ? await store().backbone.careTeam(found.clinic.id, f.file_id) : [];
-    if (!f || f.kind !== 'care' || !(team.includes(found.member.id) || MANAGERS.includes(found.member.role))) return reply.status(404).send({ error: 'no care file you may change' });
-    if (!team.includes(req.params.mid)) return reply.status(404).send({ error: 'not on its care team' });
+    if (!f || f.kind !== 'care' || !(team.includes(found.member.id) || MANAGERS.includes(found.member.role))) return reply.status(404).send({ error: 'no care file you may change', code: 'not_found' });
+    if (!team.includes(req.params.mid)) return reply.status(404).send({ error: 'not on its care team', code: 'not_found' });
     if ((await openers(found.clinic, f.file_id)).filter(id => id !== req.params.mid).length === 0) return reply.status(409).send({ error: 'nobody would open it: add someone first', code: 'last' });
     await store().backbone.removeFromCare(found.clinic.id, f.file_id, req.params.mid);
     await log(found.clinic.id, found.member.id, 'care_removed', { target: req.params.mid, file: f.file_id });
@@ -336,14 +376,14 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // A new version of a care file's key, sealed to exactly those who open it for good and to the recovery key (by one of them, or the owner).
-  app.post<{ Params: { id: string; file: string }; Body: { version?: unknown; keys?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/files/:file/keys', { preHandler: session, config: { rateLimit: { max: 60, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Params: { id: string; file: string }; Body: { version?: unknown; keys?: unknown; recovery_wrapped?: unknown } }>('/api/backbone/clinics/:id/files/:file/keys', { onRequest: session, config: { rateLimit: { max: 600, timeWindow: '1 hour' }, perSession: { max: 60, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
-    if (!f || f.kind !== 'care' || !(await keyHolder(found.clinic, found.member, f))) return reply.status(404).send({ error: 'no care file you open' });
+    if (!f || f.kind !== 'care' || !(await keyHolder(found.clinic, found.member, f))) return reply.status(404).send({ error: 'no care file you open', code: 'not_found' });
     const { version, keys, recovery_wrapped: recovery } = req.body ?? {};
     const list = keyList(keys);
-    if (typeof version !== 'number' || !Number.isInteger(version) || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'the next version, sealed to each who opens the file and to the recovery key' });
+    if (typeof version !== 'number' || !Number.isInteger(version) || !list || !wrappedOk(recovery)) return reply.status(400).send({ error: 'the next version, sealed to each who opens the file and to the recovery key', code: 'invalid' });
     // Each version is sealed again to whoever joins the file, in one body: a bound keeps that body small.
     if (version > MAX_FILE_VERSIONS) return reply.status(409).send({ error: `${MAX_FILE_VERSIONS} versions at most: copy the records into a new care file`, code: 'versions' });
     const opening = await openers(found.clinic, f.file_id);
@@ -355,11 +395,11 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
 
   // ---- Asking to open a care file, for some hours ----
 
-  app.post<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file/asks', { preHandler: session, config: { rateLimit: { max: 60, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file/asks', { onRequest: session, config: { rateLimit: { max: 600, timeWindow: '1 hour' }, perSession: { max: 60, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const f = FILE.test(req.params.file) ? await store().backbone.file(found.clinic.id, req.params.file) : null;
-    if (!f || f.kind !== 'care') return reply.status(404).send({ error: 'no such care file' });
+    if (!f || f.kind !== 'care') return reply.status(404).send({ error: 'no such care file', code: 'not_found' });
     if (await accessTo(found.clinic, found.member, f)) return reply.status(409).send({ error: 'you open it already', code: 'open' });
     const a = await store().backbone.ask({ id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: f.file_id, member_id: found.member.id, created_at: new Date().toISOString() });
     await log(found.clinic.id, found.member.id, 'asked', { file: f.file_id });
@@ -367,7 +407,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // The asks waiting on files whose key this member holds, and their own asks of the last day.
-  app.get<{ Params: { id: string } }>('/api/backbone/clinics/:id/asks', { preHandler: session, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string } }>('/api/backbone/clinics/:id/asks', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const out = (a: { id: string; file_id: string; member_id: string; state: string; until: string | null; created_at: string }) => ({ id: a.id, file_id: a.file_id, member_id: a.member_id, state: a.state, until: a.until, created_at: a.created_at });
@@ -382,34 +422,53 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   });
 
   // Given by someone who opens the file for good: every version of its key sealed to the one who asked, readable for some hours (twelve at most).
-  app.post<{ Params: { id: string; aid: string }; Body: { hours?: unknown; keys?: unknown } }>('/api/backbone/clinics/:id/asks/:aid/give', { preHandler: session, config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Params: { id: string; aid: string }; Body: { hours?: unknown; keys?: unknown } }>('/api/backbone/clinics/:id/asks/:aid/give', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 hour' }, perSession: { max: 120, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const a = ID.test(req.params.aid) ? await store().backbone.askById(found.clinic.id, req.params.aid) : null;
     const f = a ? await store().backbone.file(found.clinic.id, a.file_id) : null;
-    if (!a || !f || a.state !== 'waiting' || (await accessTo(found.clinic, found.member, f)) !== 'write') return reply.status(404).send({ error: 'no waiting ask on a file you open' });
+    if (!a || !f || a.state !== 'waiting' || (await accessTo(found.clinic, found.member, f)) !== 'write') return reply.status(404).send({ error: 'no waiting ask on a file you open', code: 'not_found' });
     const hours = req.body?.hours;
     const keys = versionList(req.body?.keys, f.key_version);
     if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > ASK_HOURS || !keys) return reply.status(400).send({ error: `hours (1 to ${ASK_HOURS}) and every version of the file’s key sealed to the one who asked` });
     const now = new Date();
     const until = new Date(now.getTime() + hours * 3_600_000).toISOString();
-    if (!(await store().backbone.decide(found.clinic.id, a.id, { state: 'given', by: found.member.id, until, keys }, now.toISOString()))) return reply.status(404).send({ error: 'no waiting ask on a file you open' });
+    if (!(await store().backbone.decide(found.clinic.id, a.id, { state: 'given', by: found.member.id, until, keys }, now.toISOString()))) return reply.status(404).send({ error: 'no waiting ask on a file you open', code: 'not_found' });
     await log(found.clinic.id, found.member.id, 'ask_given', { target: a.member_id, file: a.file_id });
     return reply.send({ ok: true, until });
   });
 
-  app.post<{ Params: { id: string; aid: string } }>('/api/backbone/clinics/:id/asks/:aid/decline', { preHandler: session, config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req, reply) => {
+  app.post<{ Params: { id: string; aid: string } }>('/api/backbone/clinics/:id/asks/:aid/decline', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 hour' }, perSession: { max: 120, windowMs: HOUR } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const a = ID.test(req.params.aid) ? await store().backbone.askById(found.clinic.id, req.params.aid) : null;
     const f = a ? await store().backbone.file(found.clinic.id, a.file_id) : null;
-    if (!a || !f || a.state !== 'waiting' || (await accessTo(found.clinic, found.member, f)) !== 'write') return reply.status(404).send({ error: 'no waiting ask on a file you open' });
+    if (!a || !f || a.state !== 'waiting' || (await accessTo(found.clinic, found.member, f)) !== 'write') return reply.status(404).send({ error: 'no waiting ask on a file you open', code: 'not_found' });
     await store().backbone.decide(found.clinic.id, a.id, { state: 'declined', by: found.member.id, until: null, keys: [] }, new Date().toISOString());
     await log(found.clinic.id, found.member.id, 'ask_declined', { target: a.member_id, file: a.file_id });
     return reply.send({ ok: true });
   });
 
   // ---- Records ----
+
+  /**
+   * A record's sealed bytes, streamed and never held whole (a large record is gigabytes), within a slot for the person (no more reads open at once
+   * than one account may have, S-58) and a budget of bytes an hour for the session (S-57), each said as a 429 an app can wait out.
+   */
+  const sendRecord = async (req: FastifyRequest, reply: FastifyReply, found: { clinic: BackboneClinic; member: BackboneMember }, r: BackboneRecord, more: Record<string, string>) => {
+    if (!readBudget.take(`backbone:${req.backbone!.tokenHash}`, r.size, backboneReadBytesPerHour())) return reply.status(429).send({ error: 'this session has read all it may this hour; try again later', code: 'read_budget' });
+    const release = readSlots.take(`backbone:${req.backbone!.userId}`);
+    if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
+    let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
+    try { opened = await objects().stream(recordKey(found.clinic.id, r.id)); } catch (err) { release(); throw err; }
+    if (!opened) { release(); return reply.status(404).send({ error: 'no such record', code: 'not_found' }); }
+    opened.body.once('close', release);
+    opened.body.on('error', err => req.log.error({ err }, 'a backbone record could not be read to the end'));
+    await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
+    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: opened.size });
+    for (const [k, v] of Object.entries(more)) reply.header(k, v);
+    return reply.type('application/octet-stream').header('Content-Length', String(opened.size)).header('X-Key-Version', String(r.key_version)).send(opened.body);
+  };
 
   await app.register(async scope => {
     scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: RECORD_BYTES }, (_req, body, done) => done(null, body));
@@ -419,7 +478,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       if ('error' in found) return refuse(reply, found.error);
       const version = Number(req.headers['x-key-version']);
       if (!FILE.test(req.params.file) || !Buffer.isBuffer(req.body) || req.body.length === 0 || !Number.isInteger(version) || version < 1) {
-        return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with' });
+        return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with', code: 'invalid' });
       }
       // A file the clinic has not got yet is shared (under the clinic's key); a care file takes records from those who open it for good, under the
       // latest version of its own key, and none while it is stale.
@@ -429,7 +488,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
         if (existing.stale) return reply.status(409).send({ error: 'make a new version of its key first', code: 'rotate' });
         if (version !== existing.key_version) return reply.status(400).send({ error: 'the latest version of the file’s key', code: 'version' });
       } else if (version > found.clinic.key_version) {
-        return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with' });
+        return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with', code: 'invalid' });
       }
       const record = { id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: req.params.file, key_version: version, size: req.body.length, created_by: found.member.id, created_at: new Date().toISOString() };
       // Room is looked at before anything is stored: in the clinic, and on the server's disk (S-56).
@@ -447,9 +506,9 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       const out = { id: record.id, file_id: record.file_id, key_version: version, size: record.size, created_at: record.created_at };
       return reply.send(state ? { state: out } : { record: out });
     };
-    scope.post<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/records', { preHandler: session, bodyLimit: RECORD_BYTES, config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, (req, reply) => keep(req, reply));
+    scope.post<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/records', { onRequest: session, bodyLimit: RECORD_BYTES, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, (req, reply) => keep(req, reply));
     // The file's current state, replaced whole: `X-Replaces` names the state it replaces (`none` for the first), so a write made from an older one is refused.
-    scope.put<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/state', { preHandler: session, bodyLimit: STATE_BYTES, config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
+    scope.put<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/state', { onRequest: session, bodyLimit: STATE_BYTES, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
       const replaces = req.headers['x-replaces'];
       if (typeof replaces !== 'string' || !(replaces === 'none' || ID.test(replaces))) return reply.status(400).send({ error: 'X-Replaces: the id of the state you read, or none', code: 'replaces' });
       if (Buffer.isBuffer(req.body) && req.body.length > STATE_BYTES) return reply.status(413).send({ error: 'a state is 256 KB at most: keep larger things as records', code: 'too_big' });
@@ -457,24 +516,21 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     });
   });
 
-  app.get<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file/state', { preHandler: session, config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string; file: string } }>('/api/backbone/clinics/:id/files/:file/state', { onRequest: session, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
-    if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id' });
+    if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id', code: 'invalid' });
     const f = await store().backbone.file(found.clinic.id, req.params.file);
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
     const r = f ? await store().backbone.stateOf(found.clinic.id, f.file_id) : null;
-    const bytes = r ? await objects().get(recordKey(found.clinic.id, r.id)) : null;
-    if (!r || !bytes) return reply.status(404).send({ error: 'the file has no state yet: save one with X-Replaces: none', code: 'none' });
-    await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
-    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytes.length });
-    return reply.type('application/octet-stream').header('X-Key-Version', String(r.key_version)).header('X-State-Id', r.id).send(bytes);
+    if (!r) return reply.status(404).send({ error: 'the file has no state yet: save one with X-Replaces: none', code: 'none' });
+    return sendRecord(req, reply, found, r, { 'X-State-Id': r.id });
   });
 
-  app.get<{ Params: { id: string; file: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/files/:file/states', { preHandler: session, config: { rateLimit: { max: 300, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string; file: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/files/:file/states', { onRequest: session, config: { rateLimit: { max: 3000, timeWindow: '1 minute' }, perSession: { max: 300, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
-    if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id' });
+    if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id', code: 'invalid' });
     const f = await store().backbone.file(found.clinic.id, req.params.file);
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
     const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
@@ -482,7 +538,7 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ states: (await store().backbone.states(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_at: r.created_at })) });
   });
 
-  app.get<{ Params: { id: string }; Querystring: { after?: string } }>('/api/backbone/clinics/:id/files', { preHandler: session, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { after?: string } }>('/api/backbone/clinics/:id/files', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const after = typeof req.query.after === 'string' && FILE.test(req.query.after) ? req.query.after : null;
@@ -491,10 +547,10 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ files: await store().backbone.files(found.clinic.id, { memberId: found.member.id, allCare, now: new Date().toISOString() }, 200, after) });
   });
 
-  app.get<{ Params: { id: string; file: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/files/:file/records', { preHandler: session, config: { rateLimit: { max: 300, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string; file: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/files/:file/records', { onRequest: session, config: { rateLimit: { max: 3000, timeWindow: '1 minute' }, perSession: { max: 300, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
-    if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id' });
+    if (!FILE.test(req.params.file)) return reply.status(400).send({ error: 'a file id', code: 'invalid' });
     const f = await store().backbone.file(found.clinic.id, req.params.file);
     if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
     const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;
@@ -502,22 +558,242 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ records: (await store().backbone.records(found.clinic.id, req.params.file, before)).map(r => ({ id: r.id, key_version: r.key_version, size: r.size, created_by: r.created_by, created_at: r.created_at })) });
   });
 
-  app.get<{ Params: { id: string; rid: string } }>('/api/backbone/clinics/:id/records/:rid', { preHandler: session, config: { rateLimit: { max: 600, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get<{ Params: { id: string; rid: string } }>('/api/backbone/clinics/:id/records/:rid', { onRequest: session, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
     const found = await member(req);
     if ('error' in found) return refuse(reply, found.error);
     const r = ID.test(req.params.rid) ? await store().backbone.record(found.clinic.id, req.params.rid) : null;
-    const bytes = r ? await objects().get(recordKey(found.clinic.id, r.id)) : null;
-    if (!r || !bytes) return reply.status(404).send({ error: 'no such record' });
-    const f = await store().backbone.file(found.clinic.id, r.file_id);
-    if (f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
-    await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
-    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytes.length });
-    return reply.type('application/octet-stream').header('X-Key-Version', String(r.key_version)).send(bytes);
+    const f = r ? await store().backbone.file(found.clinic.id, r.file_id) : null;
+    if (r && f && !(await accessTo(found.clinic, found.member, f))) return reply.status(403).send({ error: 'ask to open this care file', code: 'ask' });
+    if (!r) return reply.status(404).send({ error: 'no such record', code: 'not_found' });
+    return sendRecord(req, reply, found, r, {});
+  });
+
+  // ---- Large records: sent in pieces, resumably, straight to a bucket or to Spine on a disk (docs/clinic-backbone.md, "Large records") ----
+
+  /** Whether this member may write the file a record goes to now: the same rules as a record's (`keep`), said the same way. */
+  const mayWrite = async (clinic: BackboneClinic, me: BackboneMember, fileId: string, version: number): Promise<{ status: 400 | 403 | 409; body: { error: string; code: string } } | null> => {
+    const existing = await store().backbone.file(clinic.id, fileId);
+    if (existing?.kind === 'care') {
+      if ((await accessTo(clinic, me, existing)) !== 'write') return { status: 403, body: { error: 'you do not write this care file', code: 'ask' } };
+      if (existing.stale) return { status: 409, body: { error: 'make a new version of its key first', code: 'rotate' } };
+      if (version !== existing.key_version) return { status: 400, body: { error: 'the latest version of the file’s key', code: 'version' } };
+    } else if (version > clinic.key_version) {
+      return { status: 400, body: { error: 'the key version the record is sealed with', code: 'version' } };
+    }
+    return null;
+  };
+  /** How many bytes of an upload the store holds; null when the store no longer has it (a bucket's session that ended). */
+  const receivedOf = async (u: BackboneUpload): Promise<number | null> => {
+    const r = objects().resumable;
+    return r.kind === 'direct' ? (u.session ? r.received(u.session, u.size) : null) : r.received(recordKey(u.clinic_id, u.record_id));
+  };
+  /** The member's own upload in this clinic, still in its time. */
+  const ownUpload = async (req: FastifyRequest<{ Params: { id: string; uid: string } }>, found: { clinic: BackboneClinic; member: BackboneMember }) => {
+    const u = ID.test(req.params.uid) ? await store().backbone.upload(req.params.uid) : null;
+    return u && u.clinic_id === found.clinic.id && u.member_id === found.member.id && u.expires_at > new Date().toISOString() ? u : null;
+  };
+  /**
+   * Whoever started the upload may still send it: still a member of the clinic, still allowing the app with the clinic scope, the app still open.
+   * The token proves the upload, not the person: a member removed, or who ended what they allowed, sends nothing more.
+   */
+  const stillSending = async (u: BackboneUpload): Promise<boolean> => {
+    const m = (await store().backbone.members(u.clinic_id)).find(x => x.id === u.member_id && x.state === 'active');
+    const found = m ? await store().backbone.memberOf(m.user_id, u.clinic_id) : null;
+    if (!m || !found) return false;
+    const grant = await store().apps.grantOf(m.user_id, found.clinic.app_id);
+    const state = (await store().apps.byId(found.clinic.app_id))?.state;
+    return !!grant && grant.state === 'open' && grant.scopes.includes('clinic') && (state === 'open' || state === 'review');
+  };
+
+  app.post<{ Params: { id: string; file: string }; Body: { size?: unknown; key_version?: unknown } }>('/api/backbone/clinics/:id/files/:file/uploads', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
+    const found = await member(req);
+    if ('error' in found) return refuse(reply, found.error);
+    const size = Number(req.body?.size), version = Number(req.body?.key_version);
+    if (!FILE.test(req.params.file) || !Number.isSafeInteger(size) || size < 1 || !Number.isInteger(version) || version < 1) {
+      return reply.status(400).send({ error: 'a file id, and in the body the record’s size in bytes and the key version it is sealed with', code: 'invalid' });
+    }
+    const refused = await mayWrite(found.clinic, found.member, req.params.file, version);
+    if (refused) return reply.status(refused.status).send(refused.body);
+    const resumable = objects().resumable;
+    if (resumable.kind === 'pieces' && !(await spaceFor(size))) return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
+    const now = new Date();
+    const u: BackboneUpload = {
+      id: randomBytes(16).toString('base64url'), clinic_id: found.clinic.id, file_id: req.params.file, member_id: found.member.id, record_id: randomBytes(16).toString('base64url'),
+      key_version: version, size, session: null, token_hash: null, created_at: now.toISOString(), expires_at: new Date(now.getTime() + UPLOAD_MS).toISOString(),
+    };
+    let headers: Record<string, string> = {};
+    if (resumable.kind === 'pieces') {
+      // Spine takes the pieces itself: the token goes in a header, never in the address, so no log line holds it.
+      const token = randomBytes(32).toString('base64url');
+      u.token_hash = hashOf(token);
+      headers = { 'X-Upload-Token': token };
+    }
+    // Room for it beside what is kept and on its way, taken in one statement, before a bucket's session exists to be left behind.
+    if (!(await store().backbone.startUpload(u, maxBytes))) return reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' });
+    let url: string;
+    if (resumable.kind === 'direct') {
+      const origin = typeof req.headers.origin === 'string' && /^https?:\/\/[^/\s]+$/.test(req.headers.origin) ? req.headers.origin : null;
+      try {
+        url = await resumable.start(recordKey(u.clinic_id, u.record_id), size, origin);
+      } catch (err) {
+        await store().backbone.endUpload(u.id);
+        throw err;
+      }
+      // The bucket's session address is its capability, kept to ask how far it got and to end it (SECURITY.md M-62).
+      await store().backbone.setUploadSession(u.id, url);
+    } else {
+      url = publicUrl(`/api/backbone/uploads/${u.id}`);
+    }
+    await log(found.clinic.id, found.member.id, 'upload_started', { file: u.file_id, record: u.record_id });
+    return reply.send({ upload: { ...uploadOut(u, 0), url, headers, piece_multiple: PIECE_UNIT } });
+  });
+
+  app.get<{ Params: { id: string; uid: string } }>('/api/backbone/clinics/:id/uploads/:uid', { onRequest: session, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
+    const found = await member(req);
+    if ('error' in found) return refuse(reply, found.error);
+    const u = await ownUpload(req, found);
+    const received = u ? await receivedOf(u) : null;
+    if (!u || received === null) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    return reply.send({ upload: uploadOut(u, received) });
+  });
+
+  app.post<{ Params: { id: string; uid: string } }>('/api/backbone/clinics/:id/uploads/:uid/finish', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
+    const found = await member(req);
+    if ('error' in found) return refuse(reply, found.error);
+    const seen = await ownUpload(req, found);
+    const received = seen ? await receivedOf(seen) : null;
+    if (!seen || received === null) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    if (received < seen.size) return reply.status(409).send({ error: 'not every byte has come: send the rest, then finish', code: 'incomplete', received, size: seen.size });
+    // Who may write the file is asked again: it may have changed while the pieces came. A key moved on makes the upload useless: it is ended.
+    const refused = await mayWrite(found.clinic, found.member, seen.file_id, seen.key_version);
+    if (refused) {
+      if (refused.body.code === 'version' || refused.body.code === 'rotate') await discardUpload(seen, 'ended');
+      return reply.status(refused.status).send(refused.body);
+    }
+    // Taken once: of two finishes at the same moment, only one has it.
+    const u = await store().backbone.claimUpload(found.clinic.id, seen.id, found.member.id, new Date().toISOString());
+    if (!u) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    const key = recordKey(u.clinic_id, u.record_id);
+    const resumable = objects().resumable;
+    // What the store holds is what was declared, or nothing is filed: the size the clinic is charged for is the size kept. A bucket may take more
+    // bytes than its session was told; this is where that is refused.
+    const holds = resumable.kind === 'pieces' ? await resumable.received(key) : await objects().size(key);
+    if (holds !== u.size) {
+      await abandonUpload(u);
+      await log(found.clinic.id, found.member.id, 'upload_ended', { file: u.file_id, record: u.record_id });
+      return reply.status(409).send({ error: 'the store does not hold the size that was declared; start again', code: 'size' });
+    }
+    const existing = await store().backbone.file(found.clinic.id, u.file_id);
+    const record = { id: u.record_id, clinic_id: u.clinic_id, file_id: u.file_id, key_version: u.key_version, size: u.size, created_by: found.member.id, created_at: new Date().toISOString() };
+    // The row first, then the bytes in its place: no object without a row. Whatever stops it gives the room back and removes what came.
+    let kept: Awaited<ReturnType<ReturnType<typeof store>['backbone']['putRecord']>>;
+    try {
+      kept = await store().backbone.putRecord(found.clinic.id, record, maxBytes, existing?.kind ?? 'shared', undefined, true);
+    } catch (err) {
+      await abandonUpload(u);
+      throw err;
+    }
+    if (kept !== 'ok') {
+      await abandonUpload(u);
+      return kept === 'full' ? reply.status(413).send({ error: 'the clinic holds all it may', code: 'full' }) : reply.status(409).send({ error: 'the file was made a care file just now: send it again', code: 'kind' });
+    }
+    if (resumable.kind === 'pieces') {
+      try {
+        await resumable.complete(key);
+      } catch (err) {
+        await store().backbone.dropRecord(found.clinic.id, record.id);
+        await resumable.cancel(key);
+        throw err;
+      }
+    }
+    await log(found.clinic.id, found.member.id, 'write', { file: record.file_id, record: record.id });
+    await countUse(req.log, req.backbone!.appId, { records_written: 1, bytes_written: record.size });
+    return reply.send({ record: { id: record.id, file_id: record.file_id, key_version: record.key_version, size: record.size, created_at: record.created_at } });
+  });
+
+  app.delete<{ Params: { id: string; uid: string } }>('/api/backbone/clinics/:id/uploads/:uid', { onRequest: session, config: { rateLimit: { max: 1200, timeWindow: '1 minute' }, perSession: { max: 120, windowMs: MINUTE } } }, async (req, reply) => {
+    const found = await member(req);
+    if ('error' in found) return refuse(reply, found.error);
+    const u = await ownUpload(req, found);
+    if (!u || !(await discardUpload(u, 'cancelled'))) return reply.status(404).send({ error: 'no such upload of yours, or its time has passed', code: 'not_found' });
+    return reply.send({ ok: true });
+  });
+
+  // The pieces, on a store that is a disk: the same requests a bucket's session takes (`Content-Range`, 308 with `Range` until the last), with the
+  // upload's token in `X-Upload-Token` in place of the bucket's address. The token is checked before any of the body is read, and refusals are counted
+  // for the address they come from, so no one sends heavy bodies without one; with it, the upload's own count. One piece at a time for an upload:
+  // two copies of a piece sent at once (a retry) would otherwise both be written.
+  const writing = new Map<string, Promise<unknown>>();
+  const pieceRefusals = new FixedWindows(() => ({ count: 0 }));
+  const piecesOf = new FixedWindows(() => ({ count: 0 }));
+  await app.register(async scope => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+    const pieceUpload = async (req: FastifyRequest<{ Params: { uid: string } }>, reply: FastifyReply) => {
+      const token = req.headers['x-upload-token'];
+      const u = ID.test(req.params.uid) ? await store().backbone.upload(req.params.uid) : null;
+      const given = typeof token === 'string' ? Buffer.from(hashOf(token)) : null;
+      const kept = u?.token_hash ? Buffer.from(u.token_hash) : null;
+      const valid = objects().resumable.kind === 'pieces' && u && given && kept && given.length === kept.length && timingSafeEqual(given, kept) && u.expires_at > new Date().toISOString();
+      if (!valid || !u) {
+        if (over(pieceRefusals, `ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+        return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
+      }
+      if (!(await stillSending(u))) {
+        await discardUpload(u, 'ended');
+        return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
+      }
+      if (over(piecesOf, `upload:${u.id}`, { max: 1200, windowMs: MINUTE })) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+      (req as FastifyRequest & { upload?: BackboneUpload }).upload = u;
+    };
+    scope.put<{ Params: { uid: string }; Body: Readable }>('/api/backbone/uploads/:uid', { onRequest: pieceUpload, config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {
+      const drain = () => { const b = req.body as Readable | undefined; if (b && typeof b.resume === 'function') b.resume(); };
+      const resumable = objects().resumable;
+      const u = (req as FastifyRequest & { upload?: BackboneUpload }).upload!;
+      if (resumable.kind !== 'pieces') { drain(); return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' }); }
+      const range = /^bytes (?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(String(req.headers['content-range'] ?? ''));
+      const length = Number(req.headers['content-length'] ?? 0);
+      const key = recordKey(u.clinic_id, u.record_id);
+      const answer = (have: number) => have >= u.size
+        ? reply.status(200).send({ received: have, size: u.size })
+        : (have > 0 ? reply.header('Range', `bytes=0-${have - 1}`) : reply).status(308).send({ received: have, size: u.size });
+      if (!range || Number(range[3]) !== u.size) { drain(); return reply.status(400).send({ error: 'Content-Range: bytes <first>-<last>/<size>, or bytes */<size> to ask how far it got', code: 'range' }); }
+      // `bytes */<size>`: how far it got.
+      if (range[1] === undefined) { drain(); return answer(await resumable.received(key)); }
+      const first = Number(range[1]), last = Number(range[2]);
+      if (last < first || last >= u.size || length !== last - first + 1 || length > PIECE_BYTES || (last + 1 < u.size && length % PIECE_UNIT !== 0)) {
+        drain();
+        return reply.status(400).send({ error: `a piece's Content-Length is its range's; at most ${PIECE_BYTES / 1024 / 1024} MiB, and all but the last a multiple of 256 KiB`, code: 'piece' });
+      }
+      const write = async () => {
+        const have = await resumable.received(key);
+        // A gap is not taken (send from what is held); a piece held already is not written twice; one that overlaps adds only what is new.
+        if (first > have || last < have) { drain(); return have; }
+        if (!(await spaceFor(last + 1 - have))) { drain(); return 'storage_low' as const; }
+        // One pipeline from the request to the file (`append`): a request cut off, or quiet too long, settles it, so the next piece is not kept waiting.
+        return resumable.append(key, have, req.body as Readable, last + 1 - have, have - first);
+      };
+      // After the one before, whether it was written or not: its failure was its own request's answer.
+      const before = writing.get(u.id) ?? Promise.resolve();
+      const turn = before.then(write, write);
+      writing.set(u.id, turn);
+      try {
+        const have = await turn;
+        if (have === 'storage_low') return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
+        return answer(have);
+      } catch {
+        // A piece that broke off is not kept: the next asks from where the last whole piece ended.
+        drain();
+        return reply.status(400).send({ error: 'the piece did not arrive whole; send it again from what is held', code: 'piece', received: await resumable.received(key) });
+      } finally {
+        if (writing.get(u.id) === turn) writing.delete(u.id);
+      }
+    });
   });
 
   // ---- The log: who opened or wrote what, for the clinic's owner and admins ----
 
-  app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/log', { preHandler: session }, async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/backbone/clinics/:id/log', { onRequest: session }, async (req, reply) => {
     const found = await member(req, ['owner', 'admin']);
     if ('error' in found) return refuse(reply, found.error);
     const before = typeof req.query.before === 'string' && !Number.isNaN(Date.parse(req.query.before)) ? req.query.before : null;

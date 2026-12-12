@@ -272,6 +272,9 @@ export const PRACTICE_ERASE = [
   // The clinic backbone (docs/clinic-backbone.md): the server first passes each clinic the account owns to its next member, or deletes one with nobody
   // else with its records' files (`server/src/backbone/erase.ts`); what is left is the account's own memberships and sessions.
   'DELETE FROM backbone_sessions WHERE user_id = $1',
+  // Large records the account was sending (the server discards them first, with their bytes: `server/src/backbone/erase.ts`); any row left, and its room.
+  'UPDATE backbone_clinics SET pending = CASE WHEN pending >= (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) THEN pending - (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) ELSE 0 END',
+  'DELETE FROM backbone_uploads WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   // A care file whose key the account held is stale: its next record waits for a new version of the key, without them.
   'UPDATE backbone_files SET stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = backbone_files.clinic_id AND k.file_id = backbone_files.file_id AND k.holder IN (SELECT id FROM backbone_members WHERE user_id = $1))',
