@@ -12,6 +12,7 @@ import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
 import { spaceFor } from '../disk-space.js';
 import { countUse } from '../apps/usage.js';
+import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
 
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**): a clinic's app keeps the clinic's own records here, sealed on the staff's
@@ -39,7 +40,7 @@ const ASK_HOURS = 12;
 const MAX_FILE_VERSIONS = 200;
 
 const wrappedOk = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= WRAPPED && B64.test(v);
-const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, Range').header('Cache-Control', 'no-store');
+const openToApps = (reply: FastifyReply) => reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, Range, Idempotency-Key, X-Key-Version, X-Replaces, X-Upload-Token').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Access-Control-Expose-Headers', 'X-Key-Version, X-State-Id, Range, Content-Range, Accept-Ranges, Idempotent-Replayed').header('Cache-Control', 'no-store');
 const clinicOut = (c: BackboneClinic) => ({ id: c.id, name: c.name, key_version: c.key_version, access: c.access, bytes: c.bytes, created_at: c.created_at });
 const uploadOut = (u: BackboneUpload, received: number) => ({ id: u.id, file_id: u.file_id, record_id: u.record_id, key_version: u.key_version, size: u.size, received, expires_at: u.expires_at });
 const memberOut = (m: BackboneMember) => ({ id: m.id, role: m.role, public_key: m.public_key, state: m.state, created_at: m.created_at, removed_at: m.removed_at });
@@ -89,6 +90,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
   const maxBytes = opts.maxClinicBytes ?? clinicBytes();
 
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
+  // A write sent again with its Idempotency-Key answers what the first made (`idempotency.ts`).
+  keepAnswers(app);
   app.options('/api/backbone/*', async (_req, reply) => reply.status(204).send());
 
   const refusals = new FixedWindows(() => ({ count: 0 }));
@@ -480,6 +483,9 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       if (!FILE.test(req.params.file) || !Buffer.isBuffer(req.body) || req.body.length === 0 || !Number.isInteger(version) || version < 1) {
         return reply.status(400).send({ error: 'a file id, the sealed record, and the key version it is sealed with', code: 'invalid' });
       }
+      // Sent again (its answer was lost): the record the first made, not a second one.
+      const again = await onlyOnce(req, reply, `backbone:${found.clinic.id}:${found.member.id}`, bodyHash(req, String(version), state ? `state:${state.replaces ?? 'none'}` : 'record', req.body));
+      if (again) return reply;
       // A file the clinic has not got yet is shared (under the clinic's key); a care file takes records from those who open it for good, under the
       // latest version of its own key, and none while it is stale.
       const existing = await store().backbone.file(found.clinic.id, req.params.file);
@@ -612,6 +618,21 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     if (!FILE.test(req.params.file) || !Number.isSafeInteger(size) || size < 1 || !Number.isInteger(version) || version < 1) {
       return reply.status(400).send({ error: 'a file id, and in the body the record’s size in bytes and the key version it is sealed with', code: 'invalid' });
     }
+    // Sent again (its answer was lost): the same upload, with a new token for a disk's pieces, since a token is kept only as its hash.
+    const again = await onlyOnce(req, reply, `backbone:${found.clinic.id}:${found.member.id}`, bodyHash(req, String(size), String(version)), async kept => {
+      const earlier = await store().backbone.upload(String((JSON.parse(kept) as { upload_id?: unknown }).upload_id ?? ''));
+      const received = earlier && earlier.member_id === found.member.id && earlier.expires_at > new Date().toISOString() ? await receivedOf(earlier) : null;
+      if (!earlier || received === null) { reply.status(404).send({ error: 'the upload this request started has ended: start another', code: 'not_found' }); return; }
+      let more: { url: string; headers: Record<string, string> };
+      if (earlier.session) more = { url: earlier.session, headers: {} };
+      else {
+        const token = randomBytes(32).toString('base64url');
+        await store().backbone.setUploadToken(earlier.id, hashOf(token));
+        more = { url: publicUrl(`/api/backbone/uploads/${earlier.id}`), headers: { 'X-Upload-Token': token } };
+      }
+      reply.send({ upload: { ...uploadOut(earlier, received), ...more, piece_multiple: PIECE_UNIT } });
+    });
+    if (again) return reply;
     const refused = await mayWrite(found.clinic, found.member, req.params.file, version);
     if (refused) return reply.status(refused.status).send(refused.body);
     const resumable = objects().resumable;
@@ -645,6 +666,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       url = publicUrl(`/api/backbone/uploads/${u.id}`);
     }
     await log(found.clinic.id, found.member.id, 'upload_started', { file: u.file_id, record: u.record_id });
+    // What a retry gets back is made again from the upload's row: its token is not kept, nor its bucket's address twice.
+    if (req.idempotency) req.idempotency.keep = JSON.stringify({ upload_id: u.id });
     return reply.send({ upload: { ...uploadOut(u, 0), url, headers, piece_multiple: PIECE_UNIT } });
   });
 

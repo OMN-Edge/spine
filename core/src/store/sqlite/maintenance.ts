@@ -57,6 +57,31 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
       return db.prepare('DELETE FROM rate_windows WHERE started + window_ms <= ?').run(now).changes;
     },
 
+    async claimRequest(scope, key, bodyHash, now, abandonedBefore, expiredBefore) {
+      const taken = db.prepare(`
+        INSERT INTO request_keys (scope, request_key, body_hash, status, answer, created_at) VALUES (?, ?, ?, NULL, NULL, ?)
+        ON CONFLICT (scope, request_key) DO UPDATE SET body_hash = excluded.body_hash, status = NULL, answer = NULL, created_at = excluded.created_at
+          WHERE (request_keys.status IS NULL AND request_keys.created_at < ?) OR request_keys.created_at < ?
+        RETURNING scope`).get(scope, key, bodyHash, now, abandonedBefore, expiredBefore);
+      if (taken) return { state: 'new' };
+      const row = db.prepare('SELECT body_hash, status, answer FROM request_keys WHERE scope = ? AND request_key = ?').get(scope, key) as { body_hash: string; status: number | null; answer: string | null } | undefined;
+      if (!row) return { state: 'busy' };
+      if (row.body_hash !== bodyHash) return { state: 'mismatch' };
+      return row.status === null || row.answer === null ? { state: 'busy' } : { state: 'done', status: Number(row.status), answer: row.answer };
+    },
+
+    async answerRequest(scope, key, status, answer) {
+      db.prepare('UPDATE request_keys SET status = ?, answer = ? WHERE scope = ? AND request_key = ?').run(status, answer, scope, key);
+    },
+
+    async releaseRequest(scope, key) {
+      db.prepare('DELETE FROM request_keys WHERE scope = ? AND request_key = ? AND status IS NULL').run(scope, key);
+    },
+
+    async pruneRequests(before) {
+      return db.prepare('DELETE FROM request_keys WHERE created_at < ?').run(before).changes;
+    },
+
     async pruneInvites(now) {
       return db.prepare("DELETE FROM profile_invites WHERE state = 'used' OR expires_at < ?").run(now).changes;
     },

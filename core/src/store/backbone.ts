@@ -297,6 +297,9 @@ export function backboneRepository(q: Query): BackboneRepository {
     async setUploadSession(uploadId, session) {
       await q('UPDATE backbone_uploads SET session = $2 WHERE id = $1', [uploadId, session]);
     },
+    async setUploadToken(uploadId, tokenHash) {
+      await q('UPDATE backbone_uploads SET token_hash = $2 WHERE id = $1', [uploadId, tokenHash]);
+    },
     async upload(uploadId) {
       const r = await one(q, `SELECT ${UPLOAD_COLUMNS} FROM backbone_uploads WHERE id = $1`, [uploadId]);
       return r ? asUpload(r) : null;

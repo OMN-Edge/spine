@@ -42,6 +42,31 @@ export function maintenanceRepository(q: Query): MaintenanceRepository {
       return changed(q, 'DELETE FROM rate_windows WHERE started + window_ms <= $1', [now]);
     },
 
+    async claimRequest(scope, key, bodyHash, now, abandonedBefore, expiredBefore) {
+      const taken = await many<{ scope: string }>(q, `
+        INSERT INTO request_keys (scope, request_key, body_hash, status, answer, created_at) VALUES ($1, $2, $3, NULL, NULL, $4)
+        ON CONFLICT (scope, request_key) DO UPDATE SET body_hash = EXCLUDED.body_hash, status = NULL, answer = NULL, created_at = EXCLUDED.created_at
+          WHERE (request_keys.status IS NULL AND request_keys.created_at < $5) OR request_keys.created_at < $6
+        RETURNING scope`, [scope, key, bodyHash, now, abandonedBefore, expiredBefore]);
+      if (taken.length > 0) return { state: 'new' };
+      const [row] = await many<{ body_hash: string; status: number | null; answer: string | null }>(q, 'SELECT body_hash, status, answer FROM request_keys WHERE scope = $1 AND request_key = $2', [scope, key]);
+      if (!row) return { state: 'busy' };
+      if (row.body_hash !== bodyHash) return { state: 'mismatch' };
+      return row.status === null || row.answer === null ? { state: 'busy' } : { state: 'done', status: Number(row.status), answer: row.answer };
+    },
+
+    async answerRequest(scope, key, status, answer) {
+      await q('UPDATE request_keys SET status = $1, answer = $2 WHERE scope = $3 AND request_key = $4', [status, answer, scope, key]);
+    },
+
+    async releaseRequest(scope, key) {
+      await q('DELETE FROM request_keys WHERE scope = $1 AND request_key = $2 AND status IS NULL', [scope, key]);
+    },
+
+    async pruneRequests(before) {
+      return changed(q, 'DELETE FROM request_keys WHERE created_at < $1', [before]);
+    },
+
     async pruneInvites(now) {
       return changed(q, "DELETE FROM profile_invites WHERE state = 'used' OR expires_at < $1", [now]);
     },

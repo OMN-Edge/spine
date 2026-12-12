@@ -142,6 +142,8 @@ export interface BackboneRepository {
   upload(uploadId: string): Promise<BackboneUpload | null>;
   /** The bucket's session address, kept once the bucket made it (after the room was kept, so a session is never left without a row). */
   setUploadSession(uploadId: string, session: string): Promise<void>;
+  /** A new token for a disk upload's pieces (the request that started it was sent again): the one given before stops working. */
+  setUploadToken(uploadId: string, tokenHash: string): Promise<void>;
   /** The bytes of a clinic's uploads not finished yet: room is kept for them, though they are not counted as stored. */
   pendingBytes(clinicId: string): Promise<number>;
   /**

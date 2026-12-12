@@ -544,6 +544,18 @@ CREATE TABLE IF NOT EXISTS rate_windows (
   PRIMARY KEY (limiter, subject)
 );
 
+-- The first answer to a request an app may send again (its Idempotency-Key): see sqlite/schema-accounts.ts.
+CREATE TABLE IF NOT EXISTS request_keys (
+  scope TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  status INTEGER,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (scope, request_key)
+);
+CREATE INDEX IF NOT EXISTS idx_request_keys_created ON request_keys(created_at);
+
 -- People who asked to be told when Spine opens: an address and a time, not accounts.
 CREATE TABLE IF NOT EXISTS waitlist (
   email TEXT NOT NULL ,

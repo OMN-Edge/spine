@@ -197,6 +197,9 @@ export interface Store extends AccountsStore, RecordsStore {
   transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T>;
 }
 
+/** What `claimRequest` found of a key: new (go on), its first answer, still being made, or made with something else. */
+export type RequestClaim = { state: 'new' } | { state: 'done'; status: number; answer: string } | { state: 'busy' } | { state: 'mismatch' };
+
 export interface MaintenanceRepository {
   /**
    * A consistent copy of the whole store at `destination` (P11). Adapter
@@ -227,6 +230,19 @@ export interface MaintenanceRepository {
   hitWindow(name: string, subject: string, windowMs: number, now: number): Promise<number>;
   /** Removes the windows that have ended, so a limiter's rows do not outlast the hour they count; returns how many. */
   pruneWindows(now: number): Promise<number>;
+  /**
+   * A request an app may send again with the same key (`Idempotency-Key`): taken for this caller (`scope`) when the key is new, or when its earlier
+   * request ended without an answer before `abandonedBefore`, or was made before `expiredBefore` (a day); otherwise what the first made of it: its
+   * answer, `busy` while it is still being made, or `mismatch` when it was made with something else (another body). One statement takes it, so two
+   * instances never both make it.
+   */
+  claimRequest(scope: string, key: string, bodyHash: string, now: string, abandonedBefore: string, expiredBefore: string): Promise<RequestClaim>;
+  /** Keeps the answer to a request taken with `claimRequest`, for the same key sent again. */
+  answerRequest(scope: string, key: string, status: number, answer: string): Promise<void>;
+  /** Lets go of a request taken with `claimRequest` that gave no answer to keep (it failed), so the same key can be sent again. */
+  releaseRequest(scope: string, key: string): Promise<void>;
+  /** Removes the requests made before `before` (a day ago), answered or not; returns how many. */
+  pruneRequests(before: string): Promise<number>;
   /** Removes, for every account, the ids kept so a question, a translation or a page is counted once (`usage.see`) that were written before `before`: the two days the privacy notice gives them, also for an account that never asks again. Returns how many. */
   pruneSeen(before: string): Promise<number>;
   /** Removes, for every account, the invitations to a person's records that were used (the grant made from one holds what it carried) or whose week ended before `now`. Returns how many. */
