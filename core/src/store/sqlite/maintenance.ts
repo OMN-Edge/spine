@@ -42,14 +42,14 @@ export function maintenanceRepository(db: Database): MaintenanceRepository {
       return db.prepare('UPDATE reminder_dues SET mailed_on = NULL WHERE mailed_on = ?').run(at).changes;
     },
 
-    async hitWindow(name, subject, windowMs, now) {
+    async hitWindow(name, subject, windowMs, now, by = 1) {
       const row = db.prepare(`
-        INSERT INTO rate_windows (limiter, subject, started, window_ms, hits) VALUES (?, ?, ?, ?, 1)
+        INSERT INTO rate_windows (limiter, subject, started, window_ms, hits) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (limiter, subject) DO UPDATE SET
           started = CASE WHEN started + window_ms <= excluded.started THEN excluded.started ELSE started END,
-          hits = CASE WHEN started + window_ms <= excluded.started THEN 1 ELSE hits + 1 END,
+          hits = CASE WHEN started + window_ms <= excluded.started THEN excluded.hits ELSE hits + excluded.hits END,
           window_ms = excluded.window_ms
-        RETURNING hits`).get(name, subject, now, windowMs) as { hits: number };
+        RETURNING hits`).get(name, subject, now, windowMs, by) as { hits: number };
       return row.hits;
     },
 

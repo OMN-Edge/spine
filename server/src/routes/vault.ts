@@ -9,7 +9,7 @@ import { hashPassword, normaliseEmail } from '../identity/index.js';
 import { AUTH_VALUE, DEFAULT_KDF, parseKdfParams, parseVaultKeys, pretendSalt, sealed } from '../vault-keys.js';
 import { OBJECT_ID, readObject, removeObject, streamObject, writeObject } from '../vault-files.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
-import { bytesSent, rangeOf, rangeRefused, streamedHeaders } from '../ranges.js';
+import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { readSlots } from '../read-slots.js';
 import { spaceFor } from '../disk-space.js';
 import { endOtherSessions } from '../identity/index.js';
@@ -185,7 +185,7 @@ export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: s
   if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
   let opened: Awaited<ReturnType<typeof streamObject>>;
   // A `Range` reads part of it, so a large object's download cut off goes on from where it stopped.
-  try { opened = await streamObject(ownerId, req.params.id, rangeOf(req.headers.range)); } catch (err) {
+  try { opened = await streamObject(ownerId, req.params.id, rangeAsked(req.headers, `"${meta.seq}"`)); } catch (err) {
     release();
     if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
     throw err;
@@ -195,7 +195,7 @@ export async function getObject(req: ObjectRead, reply: FastifyReply, ownerId: s
   if (!only) void chargeOwnRead(ownerId, bytesSent(opened)).catch(logFailure('counting an owner\'s read of the vault', { account: ownerId }));
   opened.body.once('close', release);
   opened.body.on('error', err => req.log.error({ err }, 'a sealed object could not be read to the end'));
-  return streamedHeaders(reply, opened)
+  return streamedHeaders(reply, opened, `"${meta.seq}"`)
     .header('content-type', 'application/octet-stream')
     .header('cache-control', 'no-store')
     .header('x-spine-seq', String(meta.seq))

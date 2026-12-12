@@ -27,14 +27,14 @@ export function maintenanceRepository(q: Query): MaintenanceRepository {
       return changed(q, 'UPDATE reminder_dues SET mailed_on = NULL WHERE mailed_on = $1', [at]);
     },
 
-    async hitWindow(name, subject, windowMs, now) {
+    async hitWindow(name, subject, windowMs, now, by = 1) {
       const rows = await many<{ hits: number }>(q, `
-        INSERT INTO rate_windows (limiter, subject, started, window_ms, hits) VALUES ($1, $2, $3, $4, 1)
+        INSERT INTO rate_windows (limiter, subject, started, window_ms, hits) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (limiter, subject) DO UPDATE SET
           started = CASE WHEN rate_windows.started + rate_windows.window_ms <= EXCLUDED.started THEN EXCLUDED.started ELSE rate_windows.started END,
-          hits = CASE WHEN rate_windows.started + rate_windows.window_ms <= EXCLUDED.started THEN 1 ELSE rate_windows.hits + 1 END,
+          hits = CASE WHEN rate_windows.started + rate_windows.window_ms <= EXCLUDED.started THEN EXCLUDED.hits ELSE rate_windows.hits + EXCLUDED.hits END,
           window_ms = EXCLUDED.window_ms
-        RETURNING hits`, [name, subject, now, windowMs]);
+        RETURNING hits`, [name, subject, now, windowMs, by]);
       return Number(rows[0].hits);
     },
 

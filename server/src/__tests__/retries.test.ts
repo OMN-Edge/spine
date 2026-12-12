@@ -4,6 +4,8 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob } from './helpers/seed.js';
 import { JOBS } from '../jobs.js';
+import { objects, useObjects, createObjects } from '../objects/index.js';
+import { recordKey } from '../backbone/erase.js';
 
 /**
  * A clinic's app sending a write again after its answer was lost (docs/integrations.md, docs/clinic-backbone.md, "Sending again"): with the same
@@ -149,6 +151,49 @@ describe('a write sent again', () => {
       expect(past.json().code).toBe('range');
       expect(past.headers['content-range']).toBe('bytes */600000');
     } finally { delete process.env.SPINE_BACKBONE_READ_MB_PER_HOUR; }
+  });
+
+  it('takes the session’s hour from the bytes a read sends, also when the bucket answers a whole object to a range it ignored', async () => {
+    const sealed = randomBytes(600_000);
+    const rec = (await record('ana', 'scan-ignored', sealed)).json().record;
+    const real = objects();
+    // A store that ignores the range, as a bucket may: the whole object, with no span.
+    useObjects(() => ({ ...real, stream: (key: string) => real.stream(key) }) as typeof real);
+    process.env.SPINE_BACKBONE_READ_MB_PER_HOUR = '1';
+    try {
+      // 600 kB sent for a range of 100 bytes: the second read passes the megabyte, though the bytes asked for are few.
+      const first = await bb('ana', 'GET', `${c}/records/${rec.id}`, undefined, { range: 'bytes=0-99' });
+      expect(first.statusCode).toBe(200);
+      expect(first.rawPayload).toHaveLength(600_000);
+      expect((await bb('ana', 'GET', `${c}/records/${rec.id}`, undefined, { range: 'bytes=0-99' })).json().code).toBe('read_budget');
+    } finally { delete process.env.SPINE_BACKBONE_READ_MB_PER_HOUR; useObjects(() => createObjects()); }
+  });
+
+  it('sends the whole record to a range that is conditional on a version that is not the record’s', async () => {
+    const sealed = randomBytes(2000);
+    const rec = (await record('ana', 'scan-if-range', sealed)).json().record;
+    const read = (headers: Record<string, string>) => bb('ana', 'GET', `${c}/records/${rec.id}`, undefined, headers);
+    const first = await read({ range: 'bytes=0-9' });
+    const etag = first.headers.etag as string;
+    expect(etag).toBe(`"${rec.id}"`);
+    expect(first.statusCode).toBe(206);
+    expect((await read({ range: 'bytes=10-', 'if-range': etag })).statusCode).toBe(206);
+    const other = await read({ range: 'bytes=10-', 'if-range': '"another-version"' });
+    expect(other.statusCode).toBe(200);
+    expect(other.rawPayload.equals(sealed)).toBe(true);
+  });
+
+  it('counts a clinic’s calls in the database for every instance when the limits are shared', async () => {
+    process.env.SPINE_LIMITS = 'store';
+    try {
+      const sent = await app.inject({ method: 'POST', url: '/api/inbox/inbox-of-sofia-rt02/deliveries', headers: { authorization: `Bearer ${OTHER}` }, payload: { body: 'c2VhbGVkAAAA7' } });
+      expect(sent.statusCode).toBe(200);
+      const counted = await getAccountsStore().maintenance.hitWindow('inbox calls', '/api/inbox/:id/deliveries:inbox-of-sofia-rt02', 3_600_000, Date.now(), 0);
+      expect(counted).toBe(1);
+      expect((await record('ana', 'chart-limits', randomBytes(20))).statusCode).toBe(200);
+      const session = await getAccountsStore().maintenance.hitWindow('backbone session calls', `${createHash('sha256').update(sessions.ana).digest('base64url')}:/api/backbone/clinics/:id/files/:file/records`, 60_000, Date.now(), 0);
+      expect(session).toBe(1);
+    } finally { delete process.env.SPINE_LIMITS; }
   });
 
   it('delivers a visit once when it is sent again with the same key, keeps another inbox’s same key apart, and forgets keys after a day', async () => {

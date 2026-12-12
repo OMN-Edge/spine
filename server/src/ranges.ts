@@ -20,12 +20,26 @@ export function rangeOf(header: unknown): ByteRange | undefined {
   return end >= start ? { start, end } : undefined;
 }
 
+/**
+ * The range a request asks for, unless it is conditional on a version (`If-Range`) that is not the object's now: then the whole object is sent, so a
+ * download resumed after the object was replaced (a vault object saved again, a share's copy made again) never joins old bytes to new. `etag` is the
+ * object's version as a quoted string; an object with none (a share's copy) is not read in part when `If-Range` is sent.
+ */
+export function rangeAsked(headers: { range?: unknown; 'if-range'?: unknown }, etag?: string): ByteRange | undefined {
+  const asked = rangeOf(headers.range);
+  if (!asked) return undefined;
+  const version = headers['if-range'];
+  if (version !== undefined && (typeof version !== 'string' || etag === undefined || version.trim() !== etag)) return undefined;
+  return asked;
+}
+
 /** How many bytes a read sends: the span asked for, or the whole object. */
 export const bytesSent = (opened: Streamed): number => (opened.span ? opened.span.end - opened.span.start + 1 : opened.size);
 
-/** The headers of a read: `206` with `Content-Range` for a span, `200` otherwise; both say ranges are taken and how long the body is. */
-export function streamedHeaders(reply: FastifyReply, opened: Streamed): FastifyReply {
+/** The headers of a read: `206` with `Content-Range` for a span, `200` otherwise; both say ranges are taken and how long the body is, and the version (`ETag`) to send back as `If-Range`. */
+export function streamedHeaders(reply: FastifyReply, opened: Streamed, etag?: string): FastifyReply {
   reply.header('Accept-Ranges', 'bytes').header('Content-Length', String(bytesSent(opened)));
+  if (etag) reply.header('ETag', etag);
   if (opened.span) reply.status(206).header('Content-Range', `bytes ${opened.span.start}-${opened.span.end}/${opened.size}`);
   return reply;
 }

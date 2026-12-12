@@ -225,9 +225,10 @@ export interface MaintenanceRepository {
   /**
    * One more request in a limiter's fixed window, as the count in that window, which starts at the first and ends `windowMs` later (a request after the end
    * starts the next at 1). One statement, so any number of instances count into the same window and none lose a request to another: the limits of the
-   * server hold across instances, not per instance (`SPINE_LIMITS=store`). `name` is the limiter's, `subject` what it counts (an address, an account).
+   * server hold across instances, not per instance (`SPINE_LIMITS=store`). `name` is the limiter's, `subject` what it counts (an address, an account). `by` is how
+   * much one call adds (one request; for a budget, so many kilobytes).
    */
-  hitWindow(name: string, subject: string, windowMs: number, now: number): Promise<number>;
+  hitWindow(name: string, subject: string, windowMs: number, now: number, by?: number): Promise<number>;
   /** Removes the windows that have ended, so a limiter's rows do not outlast the hour they count; returns how many. */
   pruneWindows(now: number): Promise<number>;
   /**

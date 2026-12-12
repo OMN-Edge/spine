@@ -271,6 +271,13 @@ describe('reading part of a vault object', () => {
       const past = await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=5000-' } });
       expect(past.statusCode).toBe(416);
       expect(past.headers['content-range']).toBe('bytes */5000');
+      // Conditional on a version: the object's sequence, which a resumed read sends back; another one (the object was saved again) reads it whole.
+      const seq = whole.headers['x-spine-seq'] as string;
+      expect(whole.headers.etag).toBe(`"${seq}"`);
+      expect((await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=4000-', 'if-range': `"${seq}"` } })).statusCode).toBe(206);
+      const replaced = await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=4000-', 'if-range': '"0"' } });
+      expect(replaced.statusCode).toBe(200);
+      expect(replaced.rawPayload.equals(sealed)).toBe(true);
       // A range this does not read (several of them) is ignored: the whole object.
       expect((await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=0-1,5-9' } })).statusCode).toBe(200);
     } finally {
