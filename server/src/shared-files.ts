@@ -1,4 +1,5 @@
 import { objects } from './objects/index.js';
+import type { ByteRange } from './objects/types.js';
 
 /**
  * The sealed copies a share is made of, under `shares/<id>/` in the object store: `db` and `blob-<name>` objects, a page image each (a
@@ -27,8 +28,8 @@ export const writeBlob = (id: string, name: string, bytes: Buffer): Promise<void
 /** How many bytes a page image holds, without reading it; null when there is none. */
 export const blobSize = (id: string, name: string): Promise<number | null> => objects().size(blobKey(id, name));
 /** The sealed copy and a page image as streams with their sizes, for reads that do not hold them whole (S-58). */
-export const streamBundle = (id: string) => objects().stream(keyOf(id, 'db'));
-export const streamBlob = (id: string, name: string) => objects().stream(blobKey(id, name));
+export const streamBundle = (id: string, range?: ByteRange) => objects().stream(keyOf(id, 'db'), range);
+export const streamBlob = (id: string, name: string, range?: ByteRange) => objects().stream(blobKey(id, name), range);
 export const removeBlob = (id: string, name: string): Promise<void> => objects().remove(blobKey(id, name));
 
 /** The names of the page images a share holds now. */

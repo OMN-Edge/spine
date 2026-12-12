@@ -8,7 +8,8 @@ import { JOBS } from '../jobs.js';
 /**
  * A clinic's app sending a write again after its answer was lost (docs/integrations.md, docs/clinic-backbone.md, "Sending again"): with the same
  * Idempotency-Key it gets the first answer back, and nothing is stored twice; the same key with something else is refused; another caller's same key
- * is its own; a refusal is not kept, so the key can be sent again; and a key is forgotten after a day. Names, keys and bytes are invented.
+ * is its own; a refusal is not kept, so the key can be sent again; and a key is forgotten after a day. And a read cut off goes on with a Range,
+ * counting only what it sends. Names, keys and bytes are invented.
  */
 const BACK = 'https://clinic-app.example/after-spine';
 const b64 = (n: number) => randomBytes(n).toString('base64url');
@@ -126,6 +127,28 @@ describe('a write sent again', () => {
     expect((await bb('ana', 'POST', `${c}/files/scan-1/uploads`, { size: 2000, key_version: 1 }, { 'idempotency-key': 'start-scan-1' })).json().code).toBe('idempotency_mismatch');
     // Sent again after the upload finished: it has ended, and the answer says so.
     expect((await bb('ana', 'POST', `${c}/files/scan-1/uploads`, { size: 1000, key_version: 1 }, { 'idempotency-key': 'start-scan-1' })).json().code).toBe('not_found');
+  });
+
+  it('reads part of a record for a range, so a download cut off goes on, counts only those bytes against the session’s hour, and answers 416 past the end', async () => {
+    const sealed = randomBytes(600_000);
+    const rec = (await record('ana', 'scan-range', sealed)).json().record;
+    const read = (range?: string) => bb('bogdan', 'GET', `${c}/records/${rec.id}`, undefined, range ? { range } : {});
+    // A megabyte an hour for the session: the whole record twice would pass it, a part of it twice does not.
+    process.env.SPINE_BACKBONE_READ_MB_PER_HOUR = '1';
+    try {
+      const first = await read('bytes=0-399999');
+      expect(first.statusCode).toBe(206);
+      expect(first.headers['content-range']).toBe('bytes 0-399999/600000');
+      expect(first.headers['access-control-expose-headers']).toContain('Content-Range');
+      const rest = await read('bytes=400000-');
+      expect(rest.statusCode).toBe(206);
+      expect(Buffer.concat([first.rawPayload, rest.rawPayload]).equals(sealed)).toBe(true);
+      expect((await read('bytes=-100')).rawPayload.equals(sealed.subarray(599_900))).toBe(true);
+      const past = await read('bytes=600000-');
+      expect(past.statusCode).toBe(416);
+      expect(past.json().code).toBe('range');
+      expect(past.headers['content-range']).toBe('bytes */600000');
+    } finally { delete process.env.SPINE_BACKBONE_READ_MB_PER_HOUR; }
   });
 
   it('delivers a visit once when it is sent again with the same key, keeps another inbox’s same key apart, and forgets keys after a day', async () => {

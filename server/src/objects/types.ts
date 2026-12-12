@@ -49,9 +49,10 @@ export interface ObjectStore {
   get(key: string): Promise<Buffer | null>;
   /**
    * The object as a stream with its size, so that a read does not hold it whole in memory (SECURITY.md S-58); null when there is none. The caller
-   * reads it to the end or destroys it.
+   * reads it to the end or destroys it. With `range`, only those bytes, and `span` says which (inclusive); without `span` the store sent the whole
+   * object (a bucket may ignore a range). `size` is always the whole object's. A range that starts past the end throws `RangeNotSatisfiable`.
    */
-  stream(key: string): Promise<{ body: Readable; size: number } | null>;
+  stream(key: string, range?: ByteRange): Promise<Streamed | null>;
   /** How many bytes the object holds, without reading it (a file's size, a bucket object's metadata); null when there is none. */
   size(key: string): Promise<number | null>;
   /** Removes one object; none to remove is not an error. */
@@ -60,6 +61,22 @@ export interface ObjectStore {
   list(prefix: string): Promise<string[]>;
   /** Removes everything under a prefix that ends in `/`. */
   removeAll(prefix: string): Promise<void>;
+}
+
+/** One span of bytes asked for (an HTTP `Range`): `start` to `end` inclusive, or to the last byte without `end`; or the last `suffix` bytes. */
+export type ByteRange = { start: number; end?: number } | { suffix: number };
+/** An object read: its bytes, the whole object's size, and which bytes these are when only some were asked for. */
+export interface Streamed { body: Readable; size: number; span?: { start: number; end: number } }
+/** A range no byte of the object is in: answered `416` with the object's size. */
+export class RangeNotSatisfiable extends Error {
+  constructor(readonly size: number) { super('the range asked for is past the end of the object'); this.name = 'RangeNotSatisfiable'; }
+}
+/** Which bytes of an object of `size` a range names, inclusive; null when none (a start past the end, or an empty object). */
+export function spanOf(range: ByteRange, size: number): { start: number; end: number } | null {
+  if (size <= 0) return null;
+  if ('suffix' in range) return range.suffix <= 0 ? null : { start: Math.max(0, size - range.suffix), end: size - 1 };
+  if (range.start >= size) return null;
+  return { start: range.start, end: Math.min(range.end ?? size - 1, size - 1) };
 }
 
 export const KEY = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*(\/[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*)*$/;

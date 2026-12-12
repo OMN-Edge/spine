@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createObjects, useObjects, objects, OBJECT_ADAPTERS } from '../objects/index.js';
 import { createFilesystemObjects } from '../objects/filesystem.js';
 import { createGcsObjects } from '../objects/gcs.js';
-import { ObjectsConfigError, type ObjectStore } from '../objects/types.js';
+import { ObjectsConfigError, RangeNotSatisfiable, type ObjectStore } from '../objects/types.js';
 import { buildTestApp, loginSession } from './helpers/app.js';
 import { fakeAuthValue, fakeVaultKeys } from 'spine-core/testing/vault.js';
 
@@ -31,6 +31,17 @@ function fakeBucket(bucketName: string) {
       const name = decodeURIComponent(one[1]);
       if (method === 'GET' && !objectsHeld.has(name)) return json({ error: 'not found' }, 404);
       // The bytes with `alt=media`, the object's metadata without (its size a decimal string, as the API gives it).
+      // A media read with a Range answers 206 with Content-Range, or 416 past the end, as the JSON API does.
+      const range = (init?.headers as Record<string, string> | undefined)?.Range;
+      if (method === 'GET' && url.searchParams.get('alt') === 'media' && range) {
+        const all = objectsHeld.get(name)!;
+        const m = /^bytes=(\d*)-(\d*)$/.exec(range)!;
+        const start = m[1] === '' ? Math.max(0, all.length - Number(m[2])) : Number(m[1]);
+        const end = m[1] === '' || m[2] === '' ? all.length - 1 : Math.min(Number(m[2]), all.length - 1);
+        if (start >= all.length) return new Response('', { status: 416, headers: { 'content-range': `bytes */${all.length}` } });
+        const part = all.subarray(start, end + 1);
+        return new Response(new Uint8Array(part), { status: 206, headers: { 'content-range': `bytes ${start}-${end}/${all.length}`, 'content-length': String(part.length) } });
+      }
       if (method === 'GET') return url.searchParams.get('alt') === 'media' ? new Response(new Uint8Array(objectsHeld.get(name)!)) : json({ name, size: String(objectsHeld.get(name)!.length) });
       if (method === 'DELETE') return objectsHeld.delete(name) ? new Response(null, { status: 204 }) : json({ error: 'not found' }, 404);
     }
@@ -72,6 +83,24 @@ function describeObjectStore(name: string, make: () => { store: ObjectStore; cle
       for await (const chunk of opened.body) chunks.push(Buffer.from(chunk));
       expect(Buffer.concat(chunks).equals(body)).toBe(true);
       await expect(store.stream('../x')).rejects.toThrow(/invalid/);
+    });
+
+    it('streams part of an object for a range, says which bytes, and refuses a range past the end', async () => {
+      const body = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+      await store.put('vault/u1/object-0003', body);
+      const read = async (range: Parameters<ObjectStore['stream']>[1]) => {
+        const opened = (await store.stream('vault/u1/object-0003', range))!;
+        const chunks: Buffer[] = [];
+        for await (const chunk of opened.body) chunks.push(Buffer.from(chunk));
+        return { size: opened.size, span: opened.span, bytes: Buffer.concat(chunks) };
+      };
+      expect(await read({ start: 100, end: 199 })).toEqual({ size: 1000, span: { start: 100, end: 199 }, bytes: body.subarray(100, 200) });
+      expect(await read({ start: 990 })).toEqual({ size: 1000, span: { start: 990, end: 999 }, bytes: body.subarray(990) });
+      expect(await read({ suffix: 5 })).toEqual({ size: 1000, span: { start: 995, end: 999 }, bytes: body.subarray(995) });
+      // An end past the last byte stops at it.
+      expect((await read({ start: 998, end: 5000 })).bytes).toEqual(body.subarray(998));
+      await expect(store.stream('vault/u1/object-0003', { start: 1000 })).rejects.toBeInstanceOf(RangeNotSatisfiable);
+      expect(await store.stream('vault/u1/object-0404', { start: 0 })).toBeNull();
     });
 
     it('says how large an object is without reading it, and null for what it has not', async () => {
@@ -214,6 +243,38 @@ describe('when the bucket cannot be written', () => {
       await app.close();
     } finally {
       useObjects(() => createObjects());
+    }
+  });
+});
+
+describe('reading part of a vault object', () => {
+  it('answers 206 with the bytes asked for, so a download cut off goes on from where it stopped, and 416 past the end', async () => {
+    const app = await buildTestApp();
+    try {
+      const cookie = await loginSession(app);
+      await app.inject({ method: 'PUT', url: '/api/vault/keys', headers: { cookie }, payload: { auth_value: fakeAuthValue(), keys: fakeVaultKeys() } });
+      const sealed = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 253));
+      const put = await app.inject({
+        method: 'PUT', url: '/api/vault/objects/object-0009', headers: { cookie, 'content-type': 'application/octet-stream', 'x-spine-profile': 'profile-0001', 'x-spine-kind': 'blob', 'x-spine-wrapped-key': 'k'.repeat(100), 'x-spine-base-seq': '0' },
+        payload: sealed,
+      });
+      expect(put.statusCode).toBe(200);
+      const whole = await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie } });
+      expect(whole.statusCode).toBe(200);
+      expect(whole.headers['accept-ranges']).toBe('bytes');
+      const part = await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=4000-' } });
+      expect(part.statusCode).toBe(206);
+      expect(part.headers['content-range']).toBe('bytes 4000-4999/5000');
+      expect(part.headers['content-length']).toBe('1000');
+      expect(part.rawPayload.equals(sealed.subarray(4000))).toBe(true);
+      expect(part.headers['x-spine-kind']).toBe('blob');
+      const past = await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=5000-' } });
+      expect(past.statusCode).toBe(416);
+      expect(past.headers['content-range']).toBe('bytes */5000');
+      // A range this does not read (several of them) is ignored: the whole object.
+      expect((await app.inject({ method: 'GET', url: '/api/vault/objects/object-0009', headers: { cookie, range: 'bytes=0-1,5-9' } })).statusCode).toBe(200);
+    } finally {
+      await app.close();
     }
   });
 });

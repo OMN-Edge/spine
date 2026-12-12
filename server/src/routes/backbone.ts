@@ -6,6 +6,8 @@ import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
 import { objects } from '../objects/index.js';
+import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
+import { bytesSent, rangeOf, rangeRefused, streamedHeaders } from '../ranges.js';
 import { abandonUpload, discardUpload, recordKey } from '../backbone/erase.js';
 import { FixedWindows, type WindowLimit } from '../rate-limit.js';
 import { readSlots } from '../read-slots.js';
@@ -459,18 +461,27 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
    * than one account may have, S-58) and a budget of bytes an hour for the session (S-57), each said as a 429 an app can wait out.
    */
   const sendRecord = async (req: FastifyRequest, reply: FastifyReply, found: { clinic: BackboneClinic; member: BackboneMember }, r: BackboneRecord, more: Record<string, string>) => {
-    if (!readBudget.take(`backbone:${req.backbone!.tokenHash}`, r.size, backboneReadBytesPerHour())) return reply.status(429).send({ error: 'this session has read all it may this hour; try again later', code: 'read_budget' });
+    // A `Range` reads part of it (a download cut off goes on from where it stopped), and only the bytes sent count against the hour's budget.
+    const asked = rangeOf(req.headers.range);
+    const span = asked ? spanOf(asked, r.size) : undefined;
+    if (span === null) return rangeRefused(reply, r.size);
+    const sending = span ? span.end - span.start + 1 : r.size;
+    if (!readBudget.take(`backbone:${req.backbone!.tokenHash}`, sending, backboneReadBytesPerHour())) return reply.status(429).send({ error: 'this session has read all it may this hour; try again later', code: 'read_budget' });
     const release = readSlots.take(`backbone:${req.backbone!.userId}`);
     if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
     let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
-    try { opened = await objects().stream(recordKey(found.clinic.id, r.id)); } catch (err) { release(); throw err; }
+    try { opened = await objects().stream(recordKey(found.clinic.id, r.id), span ?? undefined); } catch (err) {
+      release();
+      if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
+      throw err;
+    }
     if (!opened) { release(); return reply.status(404).send({ error: 'no such record', code: 'not_found' }); }
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a backbone record could not be read to the end'));
     await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
-    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: opened.size });
+    await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
     for (const [k, v] of Object.entries(more)) reply.header(k, v);
-    return reply.type('application/octet-stream').header('Content-Length', String(opened.size)).header('X-Key-Version', String(r.key_version)).send(opened.body);
+    return streamedHeaders(reply.type('application/octet-stream'), opened).header('X-Key-Version', String(r.key_version)).send(opened.body);
   };
 
   await app.register(async scope => {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { checkKey, checkPrefix, type ObjectStore } from './types.js';
+import { checkKey, checkPrefix, RangeNotSatisfiable, spanOf, type ObjectStore } from './types.js';
 
 /** Where the pieces of a large object wait, beside its place: never listed, never read as the object. */
 const PIECES = '.upload';
@@ -113,7 +113,7 @@ export function createFilesystemObjects(root: () => string, options: { pieceIdle
       }
     },
 
-    async stream(key) {
+    async stream(key, range) {
       const file = inside(checkKey(key));
       let size: number;
       try {
@@ -124,7 +124,10 @@ export function createFilesystemObjects(root: () => string, options: { pieceIdle
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
         throw err;
       }
-      return { body: fs.createReadStream(file), size };
+      if (!range) return { body: fs.createReadStream(file), size };
+      const span = spanOf(range, size);
+      if (!span) throw new RangeNotSatisfiable(size);
+      return { body: fs.createReadStream(file, { start: span.start, end: span.end }), size, span };
     },
 
     async size(key) {
