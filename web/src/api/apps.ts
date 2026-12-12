@@ -36,6 +36,8 @@ export const appsApi = {
     forConsent: (id: string, redirectUri: string) => req<{ app: AppForConsent }>(`${path`/api/oauth/apps/${id}`}?${new URLSearchParams({ redirect_uri: redirectUri })}`),
     consent: (body: { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string }) =>
       post<{ redirect: string }>('/api/oauth/consent', body),
+    /** The same request the app sent, asked to be answered with no window (`prompt=none`): where to go back to, with a code or an error. 404 when the app or the address is not one Spine knows. */
+    silent: (body: Record<string, string>) => post<{ redirect: string }>('/api/oauth/silent', body),
     grants: () => req<{ grants: AppGrant[] }>('/api/app-grants'),
     endGrant: (id: string) => post<{ ok: boolean }>(path`/api/app-grants/${id}/end`, {}),
     /** The patient lets the app send their history now: a window of the larger limits for a few hours, once a day at most. */

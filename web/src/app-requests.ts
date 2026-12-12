@@ -19,6 +19,20 @@ export function requestOf(search: string): Request | null {
   return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
 }
 
+/** Whether the app asked to be answered with no window: `prompt` holds `none` (OpenID Connect Core 3.1.2.1). What else is wrong with the request is the server's to say. */
+export const isSilent = (search: string): boolean => (new URLSearchParams(search).get('prompt') ?? '').split(' ').includes('none');
+
+/** The request as the app sent it, for the server to answer: every value as text, nothing read or checked here, since what it says is the server's to judge (and to say to the app). */
+export function silentBody(search: string): Record<string, string> {
+  const q = new URLSearchParams(search);
+  const body: Record<string, string> = {};
+  for (const k of ['client_id', 'redirect_uri', 'response_type', 'scope', 'prompt', 'code_challenge', 'code_challenge_method', 'state', 'nonce']) {
+    const v = q.get(k);
+    if (v !== null) body[k] = v;
+  }
+  return body;
+}
+
 /** The address to send the person back to when they say no (RFC 6749 §4.1.2.1), with the issuer, as a yes has (RFC 9207). */
 export function refusalTo(r: Request, issuer: string): string {
   const back = new URL(r.redirect_uri);

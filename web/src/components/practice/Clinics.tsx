@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
-import { keptFilesChanged } from '../../kept-files';
-import { openDelivery, openInboxKey, refusalReason, sealReply, VISIT_ITEMS, type ClinicSaid } from '../../crypto/inbox';
-import { forEachWaiting, offerStudies, takeInVisit, visitOutcome } from '../../clinic-visit';
+import { openInboxKey, sealReply } from '../../crypto/inbox';
+import { takeInWaiting, type LinkRequest } from '../../inbox-intake';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
@@ -15,7 +14,7 @@ import VertebraMark from '../VertebraMark';
  * in what a clinic sent to the person whose records were open when it was connected (each file as an upload, read as one), keeps a request for a link
  * until the person answers it, and drops what is not signed by the clinic it pinned, saying so.
  */
-export interface LinkRequest { inbox: ClinicInbox; delivery: string; clinic: ClinicSaid; hours: number; note: string; at: string }
+export type { LinkRequest };
 
 export function useClinicInboxes(active: boolean) {
   const [inboxes, setInboxes] = useState<ClinicInbox[] | null>(null);
@@ -34,49 +33,8 @@ export function useClinicInboxes(active: boolean) {
       const current = (await device.profiles()).current;
       const waiting: LinkRequest[] = [];
       for (const inbox of list.filter(i => i.state === 'open' && i.waiting > 0 && i.profile_id === current)) {
-        const key = await openInboxKey(unlocked, inbox.id, inbox.sealed_private_key);
-        if (!key) continue;
-        let pin = inbox.clinic_pin;
-        await forEachWaiting(() => api.inboxes.deliveries(inbox.id), async d => { try {
-          const opened = await openDelivery(unlocked, { id: inbox.id, public_key: inbox.public_key, clinic_pin: pin, app_id: inbox.app_id }, key, d.body, Date.parse(d.created_at));
-          if (!opened.ok) {
-            // Not from the clinic this inbox was connected to, or not a delivery at all: taken out, and said.
-            await api.inboxes.take(inbox.id, d.id, { outcome: 'refused', reason: refusalReason(opened.why) });
-            setNotices(n => [...n, opened.why === 'malformed'
-              ? t('Something sent to “{name}” was not in a form Spine takes, and was not taken in.', { name: inbox.label })
-              : t('Something sent to “{name}” was not signed by the clinic you connected, and was not taken in.', { name: inbox.label })]);
-            return;
-          }
-          if (opened.pinNow) { await api.inboxes.pin(inbox.id, opened.pinNow).catch(() => undefined); pin = opened.pinNow; }
-          const e = opened.envelope;
-          if (e.kind === 'visit') {
-            // Each file goes to the device's core with who sent it, the inbox's name (an app's reviewed one), never what the envelope calls itself;
-            // one with its record, or a record alone, is read from the record (`clinic-record.ts`). A refusal of the whole request throws: not taken, tried again.
-            // A visit signed with a cabinet's key says which cabinet, and through which app: the cabinet's name is the app's word, the app's name is the reviewed one.
-            const from = opened.via ? `${opened.via.name} via ${inbox.label}` : inbox.label;
-            // Its key, and the earlier visit of this inbox it corrects, if it says so: a correction can only name a delivery of the inbox it came to.
-            const version = { delivery: `${inbox.id}/${d.id}`, ...(e.visit.replaces ? { replaces: `${inbox.id}/${e.visit.replaces}` } : {}) };
-            const got = await takeInVisit(e, from, (file, record, sender, v) => api.sourceFiles.uploadVisit(file, record, sender, v), version);
-            // Large files it offers are kept with what taking them in needs (sealed in the vault with the rest), for the person to take in or decline; the delivery can then go.
-            const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body), d.id);
-            if (largeFiles.length > 0) keptFilesChanged();
-            await api.inboxes.take(inbox.id, d.id, visitOutcome(got, largeFiles.length, !!e.visit.replaces));
-            const clinic = from;
-            const said = [
-              got.taken > 0 ? t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, n: got.taken, date: e.visit.date }) : null,
-              got.already > 0 ? tn(got.already, '{n} document {clinic} sent was already in your records, and was left as it was.', '{n} documents {clinic} sent were already in your records, and were left as they were.', { clinic }) : null,
-              got.refused > 0 ? tn(got.refused, '{n} file {clinic} sent could not be taken in.', '{n} files {clinic} sent could not be taken in.', { clinic }) : null,
-              largeFiles.length > 0 ? tn(largeFiles.length, '{clinic} sent {n} large file to keep. Open Upload to take it in or decline it.', '{clinic} sent {n} large files to keep. Open Upload to take them in or decline them.', { clinic }) : null,
-              got.dropped > 0 ? tn(got.dropped, '{n} more was not taken in: one visit holds at most {max} documents.', '{n} more were not taken in: one visit holds at most {max} documents.', { max: VISIT_ITEMS }) : null,
-            ].filter(Boolean).join(' ');
-            if (said) setNotices(n => [...n, said]);
-          } else {
-            waiting.push({ inbox, delivery: d.id, clinic: e.clinic, hours: Math.min(720, Math.max(1, Math.round(e.request.hours || 2))), note: (e.request.note ?? '').slice(0, 300), at: e.at });
-          }
-          } catch {
-            // One delivery that fails here (its files did not upload, the connection dropped) is tried again next round; the others go on.
-          }
-        });
+        const done = await takeInWaiting(unlocked, inbox, text => setNotices(n => [...n, text]), { t, tn });
+        waiting.push(...done.requests);
       }
       setRequests(waiting);
     } catch {

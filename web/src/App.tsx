@@ -45,6 +45,8 @@ import Developers, { DeveloperGuide } from './pages/Developers';
 import Practice from './pages/Practice';
 import DoctorProfile, { ConnectWithDoctor } from './pages/DoctorProfile';
 import ConnectApp from './pages/ConnectApp';
+import SilentSignIn from './pages/SilentSignIn';
+import { isSilent } from './app-requests';
 import AppLink from './pages/AppLink';
 import ClinicApps from './pages/ClinicApps';
 import { usePractice } from './practice';
@@ -309,6 +311,12 @@ function PrivateRoute({ children, inDemo = true }: { children: React.ReactNode; 
   return authenticated ? <Layout><SaveStatus /><SyncNotice /><DemoCarryOver />{children}</Layout> : <Navigate to="/login" replace state={{ from: signedOutOnPurpose ? '/' : wherePersonWas(location) }} />;
 }
 
+/** The page an app sends a person to: the window, behind the gate that opens the records, or, when the app asked for no window (`prompt=none`), the silent answer, which needs none of it. */
+function ConnectEntry() {
+  const location = useLocation();
+  return isSilent(location.search) ? <SilentSignIn /> : <PrivateRoute inDemo={false}><ConnectApp /></PrivateRoute>;
+}
+
 /** Signing in from the demo ends it first: the device's core is the demo's until then. */
 function NotInDemo({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
@@ -484,7 +492,7 @@ export default function App() {
         <Route path="/developers" element={<Developers />} />
         <Route path="/developers/:guide" element={<DeveloperGuide />} />
         <Route path="/dr/:slug" element={<DoctorProfile />} />
-        <Route path="/connect-app" element={<PrivateRoute inDemo={false}><ConnectApp /></PrivateRoute>} />
+        <Route path="/connect-app" element={<ConnectEntry />} />
         <Route path="/app-link" element={<PrivateRoute inDemo={false}><AppLink /></PrivateRoute>} />
         <Route path="/clinic-apps" element={<PrivateRoute inDemo={false}><ClinicApps /></PrivateRoute>} />
         <Route path="/dr/:slug/connect" element={<PrivateRoute inDemo={false}><ConnectWithDoctor /></PrivateRoute>} />

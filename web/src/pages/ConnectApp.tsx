@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api, type AppForConsent, type AppScope, type PublicPractice } from '../api';
 import { device } from '../core/client';
@@ -6,9 +6,12 @@ import { vaultState } from '../crypto/vault-state';
 import { newInbox, pinAppKey } from '../crypto/inbox';
 import { sealForApp, type AppPayload } from '../crypto/apps';
 import { refusalTo, requestOf } from '../app-requests';
+import { rememberable, rememberedRedirect } from '../remembered';
 import { summaryOf } from 'spine-core/share-overview';
 import { normaliseCard } from 'spine-core/emergency';
 import { doctorName } from '../practice';
+import { drainBeforeConsent, type Drained } from '../inbox-intake';
+import { Notice } from '../components/AuthCard';
 import { useI18n } from '../i18n';
 import { action } from '../components/buttons';
 import { Loading } from '../components/ui';
@@ -20,7 +23,7 @@ import { Loading } from '../components/ui';
  * one-time code. "Not now" sends them back with nothing. A doctor the app names is connected only if the person ticks it (the patient's move).
  */
 export default function ConnectApp() {
-  const { t } = useI18n();
+  const { t, tn } = useI18n();
   const location = useLocation();
   const request = useMemo(() => requestOf(location.search), [location.search]);
   const [app, setApp] = useState<AppForConsent | null | undefined>(undefined);
@@ -31,6 +34,28 @@ export default function ConnectApp() {
   const [withDoctor, setWithDoctor] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // What waited in this app's inbox, which a new approval ends: taken in first, the device still holding its key. Null until it is known whether there was any.
+  const [drained, setDrained] = useState<Drained | 'running' | null>(null);
+  const drain = useRef(false);
+  // A returning patient, and an app that asks only who they are: answered with no window when the server says they allowed it before (`remembered.ts`).
+  const [going, setGoing] = useState<'trying' | 'no'>(() => (request && rememberable(request) ? 'trying' : 'no'));
+  const cancelled = useRef(false);
+
+  useEffect(() => {
+    if (!request || going !== 'trying') return;
+    void rememberedRedirect(request, body => api.apps.silent(body)).then(to => {
+      if (cancelled.current) return;
+      if (to) window.location.replace(to); else setGoing('no');
+    });
+  }, [request, going]);
+
+  useEffect(() => {
+    const unlocked = vaultState.session()?.unlocked;
+    if (!app || !unlocked || drain.current || going !== 'no') return;
+    drain.current = true;
+    setDrained('running');
+    void drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn }).then(setDrained);
+  }, [app, going, t, tn]);
 
   useEffect(() => {
     if (!request) return;
@@ -42,6 +67,19 @@ export default function ConnectApp() {
   if (!request) return <Page><h1 className="font-display text-3xl text-gray-900">{t('This request is not complete')}</h1><p className="mt-3 text-gray-700">{t('Go back to the app and try again. If it happens again, tell the clinic.')}</p></Page>;
   if (app === undefined) return <Page><Loading /></Page>;
   if (app === null) return <Page><h1 className="font-display text-3xl text-gray-900">{t('This app is not open on Spine')}</h1><p className="mt-3 text-gray-700">{t('It is not registered with Spine, or it sent you from an address it did not register. Nothing was shared.')}</p></Page>;
+
+  // Not the window: the person is on their way back, and can say no.
+  if (going === 'trying') {
+    return (
+      <Page>
+        <h1 className="font-display text-3xl leading-tight text-gray-900" role="status">{t('Continuing to {app}…', { app: app.name })}</h1>
+        <p className="mt-2 text-sm text-gray-600">{t('You allowed it before. You can end this at any time from Account.')}</p>
+        <div className="mt-5">
+          <button type="button" onClick={() => { cancelled.current = true; window.location.assign(refusalTo(request, window.location.origin)); }} className={action({ kind: 'outlined', size: 'lg' })}>{t('Cancel')}</button>
+        </div>
+      </Page>
+    );
+  }
 
   const LABELS: Record<AppScope, string> = {
     openid: t('Sign you in'),
@@ -61,6 +99,8 @@ export default function ConnectApp() {
     setBusy(true);
     setError('');
     try {
+      // Whatever came since the page opened is taken in too. It never keeps the approval back: what is left was said above.
+      await drainBeforeConsent(unlocked, app.id, () => undefined, { t, tn });
       const scope = request.scope.filter(s => s === 'openid' || ticked.has(s));
       const payload: AppPayload = { v: 1, at: new Date().toISOString(), client_id: app.id, nonce: request.nonce ?? null };
       if (scope.includes('profile') || scope.includes('health')) {
@@ -104,6 +144,13 @@ export default function ConnectApp() {
       </ul>
       {(ticked.has('visits') || ticked.has('links')) && who && <p className="mt-3 text-sm text-gray-700">{t('Visits go into the records open now: {name}. To choose another person, open their records first.', { name: who })}</p>}
       <p className="mt-3 text-sm text-gray-600">{t('You can end this at any time from Account. What {app} has already received, it keeps.', { app: app.name })}</p>
+      {drained === 'running' && <p className="mt-3 text-sm text-gray-700" role="status">{t('Taking in the visits {app} had waiting for you…', { app: app.name })}</p>}
+      {drained && drained !== 'running' && drained.had > 0 && (drained.left === 0
+        ? <p className="mt-3 text-sm text-gray-700" role="status">{t('The visits {app} had waiting for you were taken in.', { app: app.name })}</p>
+        : <div className="mt-3"><Notice kind="notice">{t('Some visits {app} had waiting for you could not be taken in first. If you allow it again, what is still waiting is lost.', { app: app.name })}</Notice></div>)}
+      {drained && drained !== 'running' && drained.had === 0 && drained.left === null && (
+        <div className="mt-3"><Notice kind="notice">{t('Some visits {app} had waiting for you could not be taken in first. If you allow it again, what is still waiting is lost.', { app: app.name })}</Notice></div>
+      )}
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       <div className="mt-5 flex flex-wrap gap-3">
         <button type="button" disabled={busy} onClick={() => void allow()} className={action({ size: 'lg' })}>{t('Allow')}</button>
