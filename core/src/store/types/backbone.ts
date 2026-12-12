@@ -50,6 +50,8 @@ export interface BackboneFile { clinic_id: string; file_id: string; kind: 'share
 export interface BackboneAsk { id: string; clinic_id: string; file_id: string; member_id: string; state: 'waiting' | 'given' | 'declined' | 'lapsed'; decided_by: string | null; until: string | null; created_at: string; decided_at: string | null }
 
 export interface BackboneRecord { id: string; clinic_id: string; file_id: string; key_version: number; size: number; created_by: string; created_at: string }
+/** A large record on its way: its record's id and size fixed at the start; `session` a bucket's address, `token_hash` a disk's pieces' token. */
+export interface BackboneUpload { id: string; clinic_id: string; file_id: string; member_id: string; record_id: string; key_version: number; size: number; session: string | null; token_hash: string | null; created_at: string; expires_at: string }
 export interface BackboneLogEntry { id: string; clinic_id: string; member_id: string; action: string; target_id: string | null; file_id: string | null; record_id: string | null; at: string }
 
 export interface BackboneRepository {
@@ -130,8 +132,34 @@ export interface BackboneRepository {
    * Keeps a record's row and counts its bytes, unless the clinic would pass `maxBytes`; a file the clinic has not got yet is made shared. `kind` is
    * what the caller checked the file was: `kind` comes back when it is not (a care file made at the same moment), and nothing is kept. With `state`,
    * the record becomes the file's current state only if `replaces` is the current one's id (null: it has none); `changed` otherwise, and nothing is kept.
+   * Room counts what is kept and what is on its way; with `reserved`, the record is a large record whose room was kept when it started, and that room
+   * becomes its stored bytes.
    */
-  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }): Promise<'ok' | 'full' | 'kind' | 'changed'>;
+  putRecord(clinicId: string, r: BackboneRecord, maxBytes: number, kind: 'shared' | 'care', state?: { replaces: string | null }, reserved?: boolean): Promise<'ok' | 'full' | 'kind' | 'changed'>;
+  // Large records on their way (docs/clinic-backbone.md, "Large records").
+  /** Keeps room for the upload (in one statement: `bytes + pending + size` within `maxBytes`) and its row; false, with nothing kept, when there is none. */
+  startUpload(u: BackboneUpload, maxBytes: number): Promise<boolean>;
+  upload(uploadId: string): Promise<BackboneUpload | null>;
+  /** The bucket's session address, kept once the bucket made it (after the room was kept, so a session is never left without a row). */
+  setUploadSession(uploadId: string, session: string): Promise<void>;
+  /** The bytes of a clinic's uploads not finished yet: room is kept for them, though they are not counted as stored. */
+  pendingBytes(clinicId: string): Promise<number>;
+  /**
+   * Takes a member's upload, still in its time, once: the row goes in this statement, so of two finishes only one has it. Its room stays kept until
+   * `putRecord(…, reserved)` turns it into stored bytes or `release` gives it back.
+   */
+  claimUpload(clinicId: string, uploadId: string, memberId: string, now: string): Promise<BackboneUpload | null>;
+  /** Gives back room kept for an upload that was taken and not kept. */
+  release(clinicId: string, size: number): Promise<void>;
+  /** Removes an upload's row and gives its room back; false when it had gone already. */
+  endUpload(uploadId: string): Promise<boolean>;
+  /** Uploads whose time has passed (500 at a time). */
+  expiredUploads(now: string): Promise<BackboneUpload[]>;
+  uploadsOf(clinicId: string): Promise<BackboneUpload[]>;
+  /** Every upload this account started, in any clinic: what goes with the account or its membership. */
+  uploadsBy(userId: string): Promise<BackboneUpload[]>;
+  /** Removes a record's row and its bytes from the clinic's count: a large record whose bytes could not be put in place after its row was kept. */
+  dropRecord(clinicId: string, recordId: string): Promise<void>;
   /** The files this member may open (shared ones, care files they are on or were given for now, and every care file when `allCare`), in order. */
   files(clinicId: string, who: { memberId: string; allCare: boolean; now: string }, limit: number, after: string | null): Promise<Array<{ file_id: string; kind: 'shared' | 'care'; key_version: number; stale: boolean; records: number; state_id: string | null; updated_at: string }>>;
   /** A file's records (its states apart), newest first, 500 at a time before a time. */

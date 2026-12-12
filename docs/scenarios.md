@@ -1459,6 +1459,16 @@ The owner of a clinic signs in to its app with Spine (with the clinic scope), se
 
 Status: auto (`server/src/__tests__/backbone.test.ts`, `core/src/__tests__/backbone-store.test.ts` on SQLite and Postgres, the keys from the guide in `web/src/crypto/backbone.test.ts`).
 
+### 20.7b A clinic keeps a scan of any size
+A doctor's app keeps a CBCT scan of several hundred megabytes in a patient's care file: it seals it as a stream, sends it in pieces, picks up after a dropped connection, and reads it back.
+
+- The upload is started with its size, for one file and one key version, by someone who writes the file, with room in the clinic for it beside what is kept and what is on its way.
+- On a disk, Spine takes the pieces with a token in a header; on a bucket, the app sends them to the bucket's own session. A gap is not taken, a piece held already is not written twice, and how far it got can be asked of either.
+- It becomes a record only when every byte is there and the store holds exactly the size declared; it is read back streamed. One not finished in a day is removed and counts no more.
+- Each person's calls are limited for their session, not for the address the clinic's staff share.
+
+Status: auto (`server/src/__tests__/large-records.test.ts`: on a disk end to end, and on a stand-in bucket; the bucket's session requests against a stand-in of Google's API).
+
 ### 20.8 Whoever builds a clinic's app reads the documentation, and sees what the app used
 A developer opens `/developers`, reads the guides there, points their coding assistant at Spine's documentation MCP server, and later sees what their app used each month on `/clinic-apps`; Spine's support job sees the same beside the app.
 

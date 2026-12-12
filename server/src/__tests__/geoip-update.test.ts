@@ -80,6 +80,7 @@ function memoryStore(): ObjectStore & { keys(): string[] } {
   const held = new Map<string, Buffer>();
   return {
     kind: 'memory',
+    resumable: { kind: 'pieces', received: async () => 0, append: async () => { throw new Error('not in this test'); }, complete: async () => undefined, cancel: async () => undefined },
     keys: () => [...held.keys()].sort(),
     async put(key, bytes) { held.set(key, bytes); },
     async get(key) { return held.get(key) ?? null; },

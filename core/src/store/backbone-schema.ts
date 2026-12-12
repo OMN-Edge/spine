@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   recovery_key TEXT NOT NULL,
   access TEXT NOT NULL DEFAULT 'care_team_and_admins',
   bytes BIGINT NOT NULL DEFAULT 0,
+  -- Bytes of large records on their way: room kept for them, in this row so that a reservation is one statement on both engines.
+  pending BIGINT NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -137,6 +139,25 @@ CREATE TABLE IF NOT EXISTS backbone_records (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_records_file ON backbone_records(clinic_id, file_id, created_at);
+
+-- A large record on its way (docs/clinic-backbone.md, "Large records"): the record's id and size were fixed when it started, and it becomes a record only
+-- when every byte is there. A bucket's session address is kept to ask how far it got and to end it; on a disk, the hash of the token its pieces carry.
+-- One not finished by expires_at goes (the hourly jobs), and nothing of it counts as stored.
+CREATE TABLE IF NOT EXISTS backbone_uploads (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  file_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  key_version INTEGER NOT NULL,
+  size BIGINT NOT NULL,
+  session TEXT,
+  token_hash TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_uploads_clinic ON backbone_uploads(clinic_id);
+CREATE INDEX IF NOT EXISTS idx_backbone_uploads_expires ON backbone_uploads(expires_at);
 
 -- Who opened or wrote what, and when, written by the server from the requests: the clinic reads it, Spine keeps it with the clinic.
 CREATE TABLE IF NOT EXISTS backbone_log (

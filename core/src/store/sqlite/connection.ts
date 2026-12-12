@@ -60,6 +60,8 @@ type InPlace = [table: string, column: string, definition: string];
 const textColumns = (table: string, columns: string[]): InPlace[] => columns.map(column => [table, column, 'TEXT']);
 
 const IN_PLACE: InPlace[] = [
+  // The room a clinic keeps for its large records on their way (docs/clinic-backbone.md, "Large records").
+  ['backbone_clinics', 'pending', 'BIGINT NOT NULL DEFAULT 0'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
   // The sign-up a confirmation link is for (S-98): links from before are for the account's own.
