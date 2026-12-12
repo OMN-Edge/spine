@@ -10,6 +10,10 @@ import { toB64, fromB64, sodium } from '../crypto/sodium.js';
 import { openObject, sealProfileRecord } from '../crypto/keys.js';
 import { OpenError, seal } from '../crypto/seal.js';
 import type { SealedCache, SealedObject } from '../crypto/sealed-cache.js';
+import { PIECE_BYTES, Persistence, indexIdFor } from '../core/persist.js';
+import { memory } from '../core/shims/fs.js';
+import deviceFs from '../core/shims/fs.js';
+import { openDeviceStore } from '../core/device-store.js';
 
 /**
  * The device's code against the real server code, over HTTP, in one process: nothing is faked on the server's side. It is what proves
@@ -73,6 +77,8 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     // The server's entry points say where the sealed bytes go (S3); this test is one, over files in the directory above.
     const objects = await import('../../../server/src/objects/index.js');
     objects.useObjects(() => objects.createObjects());
+    // A sealed object may be as large as Cloud Run takes in one request (deploy/cloud-run/app.service.yaml): a larger file goes in pieces.
+    process.env.SPINE_VAULT_MAX_OBJECT_MB = '30';
     const app = await server.buildTestApp({ accounts: { registration: 'open' } });
     await app.listen({ port: 0, host: '127.0.0.1' });
     base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
@@ -84,6 +90,7 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     await close?.();
     mail?.resetMailer(null);
     fs.rmSync(dataDir, { recursive: true, force: true });
+    delete process.env.SPINE_VAULT_MAX_OBJECT_MB;
   });
 
   let recoveryKit = '';
@@ -248,6 +255,41 @@ describe.skipIf(!haveServer)('the device and the server together', () => {
     expect(requests.filter(u => u === 'GET /api/vault/objects/bundle-00000099')).toHaveLength(1); // the read took what was started
     await session.get('bundle-00000099', 'bundle');
     expect(requests.filter(u => u === 'GET /api/vault/objects/bundle-00000099')).toHaveLength(2); // and only once: the next read is a read
+    await session.close();
+  });
+
+  it('saves a file larger than the vault takes in one object as pieces, and another device reads it back the same', async () => {
+    const f = browser();
+    const { masterKey } = await signIn(f);
+    const session = await VaultSession.open(masterKey!, f);
+    const [profile] = await session.loadProfiles();
+    // One sealed object over the server's limit is refused: what a file of this size met before.
+    const file = new Uint8Array(40 * 1024 * 1024);
+    for (let i = 0; i < file.length; i += 65_521) file[i] = (i / 65_521) % 253;
+    await expect(session.put(profile.id, 'blob', 'blob-whole-00000001', file)).rejects.toThrow();
+
+    const device = async () => {
+      const db = openDeviceStore();
+      await db.users.create({ id: 'device', email: 'device@local', passwordHash: 'x', createdAt: 'now', verifiedAt: 'now', consent: undefined, starterTags: false });
+      const objects = { put: (kind: never, id: string, data: Uint8Array, seq: number) => session.put(profile.id, kind, id, data, seq), get: (id: string, kind: never) => session.get(id, kind), getSync: () => { throw new Error('no synchronous read here'); }, remove: (id: string, seq: number) => session.remove(id, seq), list: (since: number) => session.list(since) };
+      let n = 0;
+      const p = new Persistence(objects, profile.id, indexIdFor(profile.id), async () => `piece-${Date.now()}-${++n}`, { changes: db.changes, files: db.files, userId: 'device' });
+      await p.load();
+      return p;
+    };
+    memory.clear();
+    const first = await device();
+    deviceFs.mkdirSync('/data/originals', { recursive: true });
+    deviceFs.writeFileSync('/data/originals/scan.pdf', file);
+    await first.save();
+
+    memory.clear();
+    const other = await device();
+    await other.ensure('/data/originals/scan.pdf');
+    expect(Buffer.compare(deviceFs.readFileSync('/data/originals/scan.pdf'), Buffer.from(file))).toBe(0);
+    const blobs = (await session.list(0)).objects.filter(o => o.kind === 'blob' && !o.deleted);
+    expect(blobs).toHaveLength(Math.ceil(file.length / PIECE_BYTES));
+    memory.clear();
     await session.close();
   });
 
