@@ -37,6 +37,8 @@ export type Resumable =
     complete(key: string): Promise<void>;
     /** Removes pieces that will not be finished; none is not an error. */
     cancel(key: string): Promise<void>;
+    /** The keys, under `prefix`, that have pieces on their way and are not complete: `list` leaves them out, so nothing else finds them. */
+    staged(prefix: string): Promise<string[]>;
   };
 
 export interface ObjectStore {

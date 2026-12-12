@@ -3735,5 +3735,18 @@
  "{n} document {clinic} sent was already in your records, and was left as it was.|{n} documents {clinic} sent were already in your records, and were left as they were.": "{n} document envoyé par {clinic} figurait déjà dans vos documents et a été laissé tel quel.|{n} documents envoyés par {clinic} figuraient déjà dans vos documents et ont été laissés tels quels.",
  "{n} file {clinic} sent could not be taken in.|{n} files {clinic} sent could not be taken in.": "{n} fichier envoyé par {clinic} n’a pas pu être récupéré.|{n} fichiers envoyés par {clinic} n’ont pas pu être récupérés.",
  "{n} more was not taken in: one visit holds at most {max} documents.|{n} more were not taken in: one visit holds at most {max} documents.": "{n} autre n’a pas été récupéré : une visite contient au plus {max} documents.|{n} autres n’ont pas été récupérés : une visite contient au plus {max} documents.",
- "Sent by {name}": "Envoyé par {name}"
+ "Sent by {name}": "Envoyé par {name}",
+ "Large files kept as they are": "Gros fichiers conservés tels quels",
+ "A clinic sent these with a visit. Nothing reads them: they are kept as they came, and you can download them.": "Une clinique les a envoyés avec une visite. Rien ne les lit : ils sont conservés tels quels et vous pouvez les télécharger.",
+ "Taking it in uses {size} of your storage, like any file you keep.": "Le prendre en charge utilise {size} de votre espace de stockage, comme tout fichier conservé.",
+ "Take it in": "Le prendre",
+ "Saving… {done} of {total} parts": "Enregistrement… {done} sur {total} parties",
+ "Continue saving": "Continuer l’enregistrement",
+ "Preparing…": "Préparation…",
+ "Remove it for good": "Le supprimer définitivement",
+ "This file is not what the clinic said it was, so it was not kept.": "Ce fichier n’est pas ce que la clinique avait annoncé, il n’a donc pas été conservé.",
+ "It could not be taken in now. Try again.": "Il n’a pas pu être pris en charge maintenant. Réessayez.",
+ "Your browser cannot save a file this large straight to disk. Open Spine in Chrome or Edge on a computer to download it.": "Votre navigateur ne peut pas enregistrer directement un fichier aussi volumineux. Ouvrez Spine dans Chrome ou Edge sur un ordinateur pour le télécharger.",
+ "{clinic} sent {n} large file to keep. Open Upload to take it in or decline it.|{clinic} sent {n} large files to keep. Open Upload to take them in or decline them.": "{clinic} a envoyé {n} gros fichier à conserver. Ouvrez « Envoyer un fichier » pour le prendre en charge ou le refuser.|{clinic} a envoyé {n} gros fichiers à conserver. Ouvrez « Envoyer un fichier » pour les prendre en charge ou les refuser.",
+ "The clinic’s copy of this file is no longer there, so it was not kept.": "La copie de la clinique de ce fichier n’existe plus, il n’a donc pas été conservé."
 }

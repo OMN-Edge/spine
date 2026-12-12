@@ -157,6 +157,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(`PORT is "${rawPort}"; needs an integer 1-65535`);
   }
 
+  const stateKb = env.SPINE_BACKBONE_STATE_KB;
+  if (stateKb !== undefined && stateKb.trim() !== '' && !(Number.isInteger(Number(stateKb)) && Number(stateKb) >= 1 && Number(stateKb) <= BACKBONE_STATE_KB_MAX)) {
+    problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
+  }
+
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),
   // and leaves the provider's own (which one, its endpoint, region, project and key) to the relay, which checks them when it starts.
@@ -199,6 +204,52 @@ export function envNumber(raw: string | undefined, fallback: number, opts: { min
   if (!Number.isFinite(n) || n < min) return fallback;
   if (!Number.isInteger(n) && fraction === 'refuse') return fallback;
   return Math.min(fraction === 'floor' ? Math.floor(n) : n, max);
+}
+
+/** The most one file's current state may be, in kilobytes: a record's own limit. `SPINE_BACKBONE_STATE_KB` sets it below that, 2048 unless set. */
+export const BACKBONE_STATE_KB_MAX = 20 * 1024;
+const BACKBONE_STATE_KB = 2048;
+export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_STATE_KB, BACKBONE_STATE_KB, { max: BACKBONE_STATE_KB_MAX }) * 1024;
+
+/**
+ * What a clinic's app may send to one patient's inbox: how many deliveries and bytes may wait for the patient's device to take them in, in one inbox
+ * and in all of the account's, and how many an hour. For the first hours of an inbox (`SPINE_INBOX_HISTORY_HOURS`, 24; 0 turns it off), when a cabinet
+ * sends a patient who has just connected the whole of their history, the limits are the larger ones; then the usual. The window is the inbox's own
+ * age, which the patient's consent made (allowing the app again makes a new inbox), so no app can ask for it. The bytes wait in the database
+ * (`clinic_deliveries`), so the larger limits are a size the database must bear: `SPINE_INBOX_HISTORY_MB` and `SPINE_INBOX_HISTORY_ACCOUNT_MB`.
+ */
+export interface InboxLimits { waiting: number; bytes: number; accountBytes: number; perHour: number }
+export function inboxLimits(env: NodeJS.ProcessEnv = process.env): { normal: InboxLimits; history: InboxLimits; historyMs: number; totalBytes: number; appBytes: number } {
+  const mb = (raw: string | undefined, fallback: number) => envNumber(raw, fallback) * 1_000_000;
+  return {
+    normal: { waiting: 30, bytes: 80_000_000, accountBytes: 120_000_000, perHour: 60 },
+    history: {
+      waiting: envNumber(env.SPINE_INBOX_HISTORY_WAITING, 500),
+      bytes: mb(env.SPINE_INBOX_HISTORY_MB, 400),
+      accountBytes: mb(env.SPINE_INBOX_HISTORY_ACCOUNT_MB, 800),
+      perHour: envNumber(env.SPINE_INBOX_HISTORY_PER_HOUR, 2000),
+    },
+    historyMs: envNumber(env.SPINE_INBOX_HISTORY_HOURS, 24, { min: 0 }) * 3_600_000,
+    // What may wait in every inbox of every account at once, and in the inboxes of one app: the bodies are kept in the database, which is small and is backed up daily.
+    totalBytes: mb(env.SPINE_INBOX_WAITING_TOTAL_MB, 2048),
+    appBytes: mb(env.SPINE_INBOX_APP_WAITING_MB, 1024),
+  };
+}
+
+/**
+ * A large file in a visit (docs/integrations.md, "A large file in a visit"): the most one study may be (its sealed bytes: 2 GiB of content and the
+ * sealing's few megabytes), how many may wait in one inbox, how many bytes in all of an account's inboxes, and how many days the patient's device has to
+ * take one in after the clinic finished it. The bytes are kept in the object store, not the database.
+ */
+export function studyLimits(env: NodeJS.ProcessEnv = process.env): { sealedBytes: number; perInbox: number; accountBytes: number; appBytes: number; readyMs: number } {
+  return {
+    sealedBytes: envNumber(env.SPINE_INBOX_STUDY_MB, 2056) * 1024 * 1024,
+    perInbox: envNumber(env.SPINE_INBOX_STUDIES, 5),
+    accountBytes: envNumber(env.SPINE_INBOX_STUDY_ACCOUNT_MB, 8192) * 1024 * 1024,
+    // All the studies of one app waiting for patients at once: one app cannot fill the object store, whatever the number of its patients.
+    appBytes: envNumber(env.SPINE_INBOX_STUDY_APP_MB, 20480) * 1024 * 1024,
+    readyMs: envNumber(env.SPINE_INBOX_STUDY_DAYS, 30) * 86_400_000,
+  };
 }
 
 /** Any number above nothing: the `min` of a setting that may be a fraction but must be more than zero. */

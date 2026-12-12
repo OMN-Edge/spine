@@ -36,7 +36,7 @@ describe('large records', () => {
   let firstClinic = '';
   let signIn: (who: string, client: string) => Promise<string>;
   beforeAll(async () => {
-    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false }, backboneBytes: 2_000_000 });
+    app = await buildTestApp({ admin: { admins: () => new Set([ADMIN]), secondStep: false }, backboneBytes: 2_000_000, stateBytes: 4096 });
     for (const who of ['admin', 'dev', 'ana', 'bogdan', 'desk', 'carol', 'erin']) await createTestUser(`${who}-lr@example.com`);
     await giveJob('desk-lr@example.com', { support: true }, false);
     for (const who of ['dev', 'ana', 'bogdan', 'desk', 'carol', 'erin']) cookies[who] = await loginAs(app, `${who}-lr@example.com`);
@@ -74,6 +74,18 @@ describe('large records', () => {
   /** A piece sent as the app sends it to the address it was given, with the headers it was given. */
   const piece = (upload: { url: string; headers: Record<string, string> }, range: string, body: Buffer = Buffer.alloc(0), headers: Record<string, string> = {}) =>
     app.inject({ method: 'PUT', url: new URL(upload.url).pathname, headers: { ...upload.headers, 'content-range': range, 'content-type': 'application/octet-stream', ...headers }, payload: body });
+
+  it('takes a state up to the operator’s limit and refuses one past it, naming the limit', async () => {
+    const { c } = await clinic('erin');
+    const cf = 'desk-state';
+    const put = (n: number, replaces: string) => bb('erin', 'PUT', `${c}/files/${cf}/state`, randomBytes(n), { 'content-type': 'application/octet-stream', 'x-key-version': '1', 'x-replaces': replaces });
+    const under = await put(4096, 'none');
+    expect(under.json()).toHaveProperty('state');
+    const over = await put(4097, under.json().state.id);
+    expect(over.statusCode).toBe(413);
+    expect(over.json()).toMatchObject({ code: 'too_big' });
+    expect(over.json().error).toContain('4 KB');
+  });
 
   it('takes a record of any size in pieces on a disk, resumes from what it holds, and reads it back streamed', async () => {
     const { c, id } = await clinic();

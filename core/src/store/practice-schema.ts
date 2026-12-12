@@ -153,11 +153,30 @@ CREATE TABLE IF NOT EXISTS clinic_deliveries (
   id TEXT PRIMARY KEY,
   inbox_id TEXT NOT NULL REFERENCES clinic_inboxes(id),
   user_id TEXT NOT NULL REFERENCES users(id),
-  body TEXT NOT NULL,
   size INTEGER NOT NULL,
+  body TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_clinic_deliveries_inbox ON clinic_deliveries(inbox_id);
+
+-- A large file a clinic sent with a visit, sealed in chunks the server cannot open, kept in the object store (inbox-studies/<inbox>/<id>) until the
+-- patient's device has taken it in or the patient declined it: only its size is known here. A disk's pieces carry the token whose hash is kept, a bucket's
+-- upload its session address. state is 'sending' until every byte is in and 'ready' once the clinic finished it; one not finished by expires_at, or one the
+-- patient has not taken by then, goes (the hourly jobs).
+CREATE TABLE IF NOT EXISTS inbox_studies (
+  id TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL REFERENCES clinic_inboxes(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  size BIGINT NOT NULL,
+  session TEXT,
+  token_hash TEXT,
+  state TEXT NOT NULL DEFAULT 'sending',
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_studies_inbox ON inbox_studies(inbox_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_studies_user ON inbox_studies(user_id);
+CREATE INDEX IF NOT EXISTS idx_inbox_studies_expires ON inbox_studies(expires_at);
 
 -- What the patient's device answered a clinic (a link for the visit, or no), boxed to the clinic's key, until the clinic takes it.
 CREATE TABLE IF NOT EXISTS clinic_replies (
@@ -291,6 +310,7 @@ export const PRACTICE_ERASE = [
   'DELETE FROM app_events WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM app_grants WHERE user_id = $1 OR app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1)',
   'DELETE FROM clinic_apps WHERE user_id = $1',
+  'DELETE FROM inbox_studies WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',
   'DELETE FROM clinic_deliveries WHERE user_id = $1',
   'DELETE FROM clinic_inboxes WHERE user_id = $1',
@@ -310,6 +330,7 @@ export const PRACTICE_ERASE = [
  */
 export const PRACTICE_WIPE = [
   'DELETE FROM practice_grants WHERE user_id = $1',
+  'DELETE FROM inbox_studies WHERE user_id = $1',
   'DELETE FROM clinic_replies WHERE user_id = $1',
   'DELETE FROM clinic_deliveries WHERE user_id = $1',
   "UPDATE clinic_inboxes SET state = 'ended' WHERE user_id = $1",

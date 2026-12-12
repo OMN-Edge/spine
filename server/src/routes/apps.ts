@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
+import { discardStudiesOfApp, endInbox } from '../inbox-studies.js';
 import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
 import { APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
@@ -171,7 +172,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       // Visits and appointment links go to an inbox, made on the device for this app.
       if (inbox) await s.inboxes.create(req.userId, { ...inbox, label: a.name, app_id: a.id, created_at: now });
       const replaced = await s.apps.allow(req.userId, { id: randomUUID(), app_id: a.id, scopes, profile_id: inbox?.profile_id ?? null, inbox_id: inbox?.id ?? null }, now);
-      if (replaced) await s.inboxes.end(req.userId, replaced, now);
+      if (replaced) await endInbox(req.userId, replaced, now);
       // A doctor the app names, connected only because the person ticked it: the patient's move, as every connection (M-60).
       if (typeof b.practice === 'string') {
         const p = await s.practices.bySlug(b.practice);
@@ -181,7 +182,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       await s.apps.putCode(req.userId, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
     } catch (err) {
       // An inbox made for a consent that did not finish takes nothing in.
-      if (inbox) await s.inboxes.end(req.userId, inbox.id, now).catch(e => req.log.warn({ err: (e as Error).message }, 'the inbox of a consent that did not finish was not ended'));
+      if (inbox) await endInbox(req.userId, inbox.id, now).catch(e => req.log.warn({ err: (e as Error).message }, 'the inbox of a consent that did not finish was not ended'));
       throw err;
     }
     const back = new URL(b.redirect_uri);
@@ -201,7 +202,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const now = new Date().toISOString();
     const g = await store().apps.endGrant(req.userId, req.params.id, now);
     if (!g) return reply.status(404).send({ error: 'no such connection' });
-    if (g.inbox_id) await store().inboxes.end(req.userId, g.inbox_id, now);
+    if (g.inbox_id) await endInbox(req.userId, g.inbox_id, now);
     // And every session of the clinic backbone made from it (M-62).
     await store().backbone.endSessions(req.userId, g.id);
     await noteApp(req.log, req.userId, g.app_id, 'ended');
@@ -391,6 +392,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const text = line(note ?? '', 500);
     if ((decision !== 'open' && decision !== 'declined') || text === null || (decision === 'declined' && !text)) return reply.status(400).send({ error: 'open, or declined with a reason' });
     const at = new Date().toISOString();
+    // An app closed ends every inbox made for it, with the large files that wait in them: their bytes go before their rows.
+    if (decision === 'declined') await discardStudiesOfApp(req.params.id);
     // An app waiting is opened or declined; one open is closed (declined), which ends what everyone allowed it and every inbox made for it.
     const done = await store().apps.decide(req.params.id, decision, decision === 'declined' ? text : null, req.userId, at)
       || (decision === 'declined' && await store().apps.close(req.params.id, text, req.userId, at));

@@ -98,4 +98,42 @@ describe('a clinic’s inbox', () => {
     for (let i = 0; i < 61; i++) await call('POST', `/api/inbox/${VICTIM}/deliveries`, clinic('bad'.repeat(12)), { body: sealed(i) });
     expect((await call('POST', `/api/inbox/${VICTIM}/deliveries`, clinic(tV), { body: sealed(1) })).statusCode).toBe(200);
   });
+  it('takes a patient’s whole history in the first day of an inbox, then the usual limits, and each new inbox has a window of its own', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-in@example.com'))!.id;
+    const open = (id: string, token: string, createdAt: string) => getAccountsStore().inboxes.create(sofiaId, { id, label: 'Clinica Albastră', profile_id: 'profile-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: createHash('sha256').update(token).digest('hex'), created_at: createdAt });
+    const [NEW, OLD, NEWER] = ['inbox-of-sofia-h001', 'inbox-of-sofia-h002', 'inbox-of-sofia-h003'];
+    const [tN, tO, tE] = ['tkn'.repeat(12), 'tko'.repeat(12), 'tke'.repeat(12)];
+    await open(NEW, tN, new Date().toISOString());
+    await open(OLD, tO, new Date(Date.now() - 25 * 3_600_000).toISOString());
+    const send = (id: string, token: string, n: number) => call('POST', `/api/inbox/${id}/deliveries`, clinic(token), { body: sealed(n) });
+
+    // An inbox of the usual age takes thirty to wait and says it is full at the thirty-first.
+    for (let i = 0; i < 30; i++) expect((await send(OLD, tO, i)).statusCode).toBe(200);
+    expect((await send(OLD, tO, 31)).json()).toMatchObject({ code: 'full' });
+
+    // One made a moment ago takes a history: far more than thirty waiting, and more than sixty in the hour.
+    for (let i = 0; i < 70; i++) expect((await send(NEW, tN, i)).statusCode).toBe(200);
+    const waiting = (await getAccountsStore().inboxes.list(sofiaId)).find(i => i.id === NEW)!.waiting;
+    expect(waiting).toBe(70);
+
+    // The window is the inbox's own: another made now, for the same patient (they allowed the app again), has one too.
+    await open(NEWER, tE, new Date().toISOString());
+    expect((await send(NEWER, tE, 1)).statusCode).toBe(200);
+  });
+
+  it('keeps a history inside its bounds: the waiting count and the bytes of one inbox and of the account', async () => {
+    const sofiaId = (await getAccountsStore().users.findByEmail('sofia-in@example.com'))!.id;
+    const id = 'inbox-of-sofia-h004', token = 'tkh'.repeat(12);
+    await getAccountsStore().inboxes.create(sofiaId, { id, label: 'Clinica Albastră', profile_id: 'profile-1', public_key: 'pk', sealed_private_key: 'sk', token_hash: createHash('sha256').update(token).digest('hex'), created_at: new Date().toISOString() });
+    // Seven and a half megabytes a time: 400 MB for the inbox is reached after fifty-three, and the fifty-fourth is refused as full.
+    const big = `c2VhbGVk${'A'.repeat(7_500_000)}`;
+    let taken = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = await call('POST', `/api/inbox/${id}/deliveries`, clinic(token), { body: big });
+      if (r.statusCode === 200) taken++; else { expect(r.json()).toMatchObject({ code: 'full' }); break; }
+    }
+    expect(taken).toBeGreaterThan(0);
+    expect(taken).toBeLessThanOrEqual(Math.floor(400_000_000 / big.length));
+    expect(taken).toBeGreaterThanOrEqual(Math.floor(400_000_000 / big.length) - 1);
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ConfigError } from 'spine-core/config.js';
-import { loadConfig } from '../config.js';
+import { backboneStateBytes, loadConfig } from '../config.js';
 
 /**
  * P3 / S-3: `index.ts` read
@@ -103,6 +103,21 @@ describe('trustedProxies', () => {
     const { trustedProxies } = await import('../trust-proxy.js');
     for (const bad of ['true', '*', '0.0.0.0/0', '::/0', '10.0.0.0/7', '1.2.3.4/33', 'proxy.local', '1.2.3.4/x']) {
       expect(() => trustedProxies({ SPINE_TRUSTED_PROXIES: bad })).toThrow(/SPINE_TRUSTED_PROXIES/);
+    }
+  });
+});
+
+describe('SPINE_BACKBONE_STATE_KB', () => {
+  it('is 2 MB unless set, and any whole number of kilobytes up to a record’s 20 MB', () => {
+    expect(backboneStateBytes({})).toBe(2048 * 1024);
+    expect(backboneStateBytes({ SPINE_BACKBONE_STATE_KB: '512' })).toBe(512 * 1024);
+    expect(backboneStateBytes({ SPINE_BACKBONE_STATE_KB: '20480' })).toBe(20 * 1024 * 1024);
+    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_STATE_KB: '20480' })).not.toThrow();
+  });
+
+  it('stops the start on a value that is not a whole number in range, naming the setting', () => {
+    for (const bad of ['0', '-5', '20481', '1.5', 'lots']) {
+      expect(() => loadConfig({ ...valid, SPINE_BACKBONE_STATE_KB: bad })).toThrow(/SPINE_BACKBONE_STATE_KB/);
     }
   });
 });

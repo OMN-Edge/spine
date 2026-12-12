@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api';
+import type { KeptFileView } from './api/records';
+import { downloadKept } from './kept-download';
+import { takeInStudy, StudyError, type StudyDeps } from './study-take';
+
+/**
+ * The files a clinic sent with a visit that are kept and not read (docs/integrations.md, "A large file in a visit"): the person takes one in or declines
+ * it, it is saved a piece at a time (and goes on from where it stopped after a reload), and it can be downloaded or removed. One at a time is taken in; the
+ * state of each is told to the screens that show them (`useKeptFiles`).
+ */
+export type KeptProgress = { done: number; total: number };
+/** What went wrong with one, for its screen to say: the file was not what the clinic said, or it could not be taken in now. */
+export type KeptFailure = 'not_as_said' | 'gone' | 'failed';
+
+const inFlight = new Map<string, KeptProgress>();
+const failures = new Map<string, KeptFailure>();
+const listeners = new Set<() => void>();
+const changed = () => listeners.forEach(l => l());
+
+/** The real thing under the device: Spine's sealed study by range, and the core's kept file. */
+export const studyDeps = (f: KeptOffered): StudyDeps => ({
+  sealedSize: () => api.inboxes.studySize(f.offer.inbox, f.offer.study),
+  range: (start, end) => api.inboxes.studyRange(f.offer.inbox, f.offer.study, start, end),
+  accept: async () => ({ held: (await api.keptFiles.accept(f.id)).held }),
+  piece: (n, bytes) => api.keptFiles.piece(f.id, n, bytes),
+  finish: async () => { await api.keptFiles.finish(f.id); },
+  discard: async () => { await api.keptFiles.remove(f.id).catch(() => undefined); },
+  // Saved and checked: Spine may let go of the sealed bytes. If it cannot be told now, they go by themselves at their time.
+  taken: async () => { await api.inboxes.dropStudy(f.offer.inbox, f.offer.study).catch(() => undefined); },
+  progress: (done, total) => { inFlight.set(f.id, { done, total }); changed(); },
+});
+type KeptOffered = Parameters<typeof takeInStudy>[0];
+const offered = (f: KeptFileView): KeptOffered | null => (f.offer ? { id: f.id, size: f.size, pieces: f.pieces, offer: f.offer } : null);
+
+/** Takes a file in (or goes on with one being saved). One that is already being taken in is left to that. */
+export async function takeIn(f: KeptFileView): Promise<void> {
+  const file = offered(f);
+  if (!file || inFlight.has(f.id)) return;
+  inFlight.set(f.id, { done: 0, total: f.pieces });
+  failures.delete(f.id);
+  changed();
+  try {
+    await takeInStudy(file, studyDeps(file));
+  } catch (err) {
+    // The clinic's copy is gone from Spine (its time passed, the clinic gave it up, the inbox ended): nothing more can be read, so what was saved is removed.
+    const gone = (err as { status?: number })?.status === 404;
+    failures.set(f.id, gone ? 'gone' : err instanceof StudyError && err.code !== 'size' ? 'not_as_said' : 'failed');
+    // One that is not what the clinic said is not kept either: what was saved is removed, the offer with it, and Spine's copy.
+    if (gone || err instanceof StudyError) await api.keptFiles.remove(f.id).then(() => api.inboxes.dropStudy(file.offer.inbox, file.offer.study)).catch(() => undefined);
+  } finally {
+    inFlight.delete(f.id);
+    changed();
+  }
+}
+
+/** The person declined it: Spine's copy goes, and the offer. */
+export async function decline(f: KeptFileView): Promise<void> {
+  if (f.offer) await api.inboxes.dropStudy(f.offer.inbox, f.offer.study).catch(() => undefined);
+  await api.keptFiles.remove(f.id);
+  changed();
+}
+
+export async function removeKept(f: KeptFileView): Promise<void> {
+  await api.keptFiles.remove(f.id);
+  changed();
+}
+
+export const downloadFile = (f: KeptFileView) => downloadKept(f, n => api.keptFiles.readPiece(f.id, n));
+
+/** Those still being saved after a reload go on, one after another. */
+export async function continueSaving(files: KeptFileView[]): Promise<void> {
+  for (const f of files) if (f.state === 'saving' && f.offer) await takeIn(f);
+}
+
+/** Asks until `read` answers true, `every` ms apart; the returned function stops it. */
+export function keepAsking(read: () => Promise<boolean>, every: number, later: (fn: () => void, ms: number) => unknown, cancel: (handle: never) => void): () => void {
+  let live = true;
+  let handle: unknown;
+  const ask = () => { void read().then(ok => { if (!ok && live) handle = later(ask, every); }); };
+  ask();
+  return () => { live = false; if (handle !== undefined) cancel(handle as never); };
+}
+
+export function useKeptFiles() {
+  const [files, setFiles] = useState<KeptFileView[] | null>(null);
+  const [, tick] = useState(0);
+  // A list that could not be read leaves the files unknown (null), and is asked for again: what was being saved goes on once it is read, not before.
+  const load = useCallback(async (): Promise<boolean> => {
+    try { setFiles((await api.keptFiles.list()).files); return true; } catch { return false; }
+  }, []);
+  useEffect(() => {
+    const stop = keepAsking(load, 10_000, (fn, ms) => setTimeout(fn, ms), clearTimeout);
+    const listener = () => { tick(n => n + 1); void load(); };
+    listeners.add(listener);
+    return () => { stop(); listeners.delete(listener); };
+  }, [load]);
+  return { files, reload: load, progress: (id: string) => inFlight.get(id) ?? null, failure: (id: string) => failures.get(id) ?? null };
+}
+
+/** For the visit that offers files: the screens that show them are told to look again. */
+export const keptFilesChanged = changed;

@@ -2,7 +2,7 @@ import type { Query } from './postgres/query.js';
 import { changed, countOf, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
 import { APP_METRICS } from './types.js';
-import type { AppEventKind, AppEventRecord, AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
+import type { AppEventKind, AppEventRecord, AppGrantRecord, AppMetric, AppRepository, AppUsageMonth, ClinicAppRecord, OAuthCodeRecord, InboxDeliveryRecord, InboxRecord, InboxReplyRecord, InboxRepository, InboxStudyRecord, PracticeAskRecord, PracticeCertificateRecord, PracticeFields, PracticeGrantRecord, PracticeLinkRecord, PracticeMessageRecord, PracticeRecord, PracticeRepository, PracticeTrailRecord } from './types.js';
 
 /**
  * Doctors on Spine (SECURITY.md **M-60**), written once for both engines: every statement is one statement, atomic on its own in SQLite and
@@ -266,6 +266,7 @@ export function inboxRepository(q: Query): InboxRepository {
     async end(userId, inboxId, now) {
       const id = owner(userId);
       // What waits goes with it: an ended inbox takes nothing more in, and the clinic is told nothing more.
+      await q('DELETE FROM inbox_studies WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
       await q('DELETE FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
       await q('DELETE FROM clinic_replies WHERE inbox_id = $1 AND user_id = $2', [inboxId, id]);
       return (await changed(q, "UPDATE clinic_inboxes SET state = 'ended', ended_at = $3 WHERE id = $1 AND user_id = $2 AND state = 'open'", [inboxId, id, now])) === 1;
@@ -289,16 +290,60 @@ export function inboxRepository(q: Query): InboxRepository {
     async byToken(inboxId, tokenHash) {
       return one<InboxRecord>(q, `SELECT ${INBOX_COLUMNS} FROM clinic_inboxes WHERE id = $1 AND token_hash = $2`, [inboxId, tokenHash]);
     },
-    async deliver(inboxId, d, maxWaiting, maxBytes, maxAccountBytes) {
-      // One statement: the count and the bytes waiting are read where the row is written, so many sent at once cannot all pass.
+    async deliver(inboxId, d, maxWaiting, maxBytes, maxAccountBytes, caps) {
+      // One statement: the count and the bytes waiting are read where the row is written, so many sent at once cannot all pass. Beside the inbox and the
+      // account, what waits in every inbox at once, and in the inboxes of one app, is bounded: the bodies are in this database.
       const n = await changed(q, `INSERT INTO clinic_deliveries (id, inbox_id, user_id, body, size, created_at)
         SELECT $1, i.id, i.user_id, $3, CAST($4 AS INTEGER), $5 FROM clinic_inboxes i WHERE i.id = $2 AND i.state = 'open'
           AND (SELECT COUNT(*) FROM clinic_deliveries WHERE inbox_id = $2) < $6
           AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE inbox_id = $2) + CAST($4 AS INTEGER) <= $7
-          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE user_id = i.user_id) + CAST($4 AS INTEGER) <= $8`,
-      [d.id, inboxId, d.body, d.size, d.created_at, maxWaiting, maxBytes, maxAccountBytes]);
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries WHERE user_id = i.user_id) + CAST($4 AS INTEGER) <= $8
+          AND (SELECT COALESCE(SUM(size), 0) FROM clinic_deliveries) + CAST($4 AS INTEGER) <= CAST($9 AS BIGINT)
+          AND (i.app_id IS NULL OR (SELECT COALESCE(SUM(x.size), 0) FROM clinic_deliveries x WHERE x.inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = i.app_id)) + CAST($4 AS INTEGER) <= CAST($10 AS BIGINT))`,
+      [d.id, inboxId, d.body, d.size, d.created_at, maxWaiting, maxBytes, maxAccountBytes, caps?.totalBytes ?? 1e15, caps?.appBytes ?? 1e15]);
       if (n === 1) await q('UPDATE clinic_inboxes SET last_at = $2 WHERE id = $1', [inboxId, d.created_at]);
       return n === 1 ? 'ok' : 'full';
+    },
+    async startStudy(s, maxStudies, maxAccountBytes, maxAppBytes) {
+      // One statement: the count and the bytes waiting are read where the row is written, so many started at once cannot all pass. A study past its time that the
+      // hourly sweep has not removed yet is not counted ($6 is now).
+      return (await changed(q, `INSERT INTO inbox_studies (id, inbox_id, user_id, size, session, token_hash, state, created_at, expires_at)
+        SELECT $1, i.id, i.user_id, CAST($3 AS BIGINT), $4, $5, 'sending', $6, $7 FROM clinic_inboxes i WHERE i.id = $2 AND i.state = 'open'
+          AND (SELECT COUNT(*) FROM inbox_studies WHERE inbox_id = $2 AND expires_at > $6) < $8
+          AND (SELECT COALESCE(SUM(size), 0) FROM inbox_studies WHERE user_id = i.user_id AND expires_at > $6) + CAST($3 AS BIGINT) <= CAST($9 AS BIGINT)
+          AND (i.app_id IS NULL OR (SELECT COALESCE(SUM(x.size), 0) FROM inbox_studies x WHERE x.expires_at > $6 AND x.inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = i.app_id)) + CAST($3 AS BIGINT) <= CAST($10 AS BIGINT))`,
+      [s.id, s.inbox_id, s.size, s.session, s.token_hash, s.created_at, s.expires_at, maxStudies, maxAccountBytes, maxAppBytes ?? 1e15])) === 1;
+    },
+    async study(studyId) {
+      return asStudy(await one(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE id = $1`, [studyId]));
+    },
+    async setStudySession(studyId, session) { await q('UPDATE inbox_studies SET session = $2 WHERE id = $1', [studyId, session]); },
+    async setStudyToken(studyId, tokenHash) { await q('UPDATE inbox_studies SET token_hash = $2 WHERE id = $1', [studyId, tokenHash]); },
+    async finishStudy(studyId, inboxId, expiresAt) {
+      return (await changed(q, "UPDATE inbox_studies SET state = 'ready', expires_at = $3 WHERE id = $1 AND inbox_id = $2 AND state = 'sending'", [studyId, inboxId, expiresAt])) === 1;
+    },
+    async endStudy(studyId) { return (await changed(q, 'DELETE FROM inbox_studies WHERE id = $1', [studyId])) === 1; },
+    async studiesOfInbox(inboxId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id = $1 ORDER BY created_at, id`, [inboxId])).map(r => asStudy(r)!); },
+    async studiesOfUser(userId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 ORDER BY created_at, id`, [userId])).map(r => asStudy(r)!); },
+    async studiesOfApp(appId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)`, [appId])).map(r => asStudy(r)!); },
+    async studiesOfAppsOf(ownerId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1))`, [ownerId])).map(r => asStudy(r)!); },
+    async expiredStudies(now, limit) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE expires_at < $1 ORDER BY expires_at LIMIT ${Math.max(1, Math.floor(limit))}`, [now])).map(r => asStudy(r)!); },
+    async studyIds() { return (await many(q, 'SELECT id FROM inbox_studies', [])).map(r => String(r.id)); },
+    async deliveriesPage(userId, inboxId, maxBytes) {
+      const id = owner(userId);
+      // Their sizes first, then only the bodies that fit are read: a reply never holds more than it may.
+      const heads = await many<{ id: string; size: number }>(q, 'SELECT id, size FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2 ORDER BY created_at, id', [inboxId, id]);
+      const chosen: string[] = [];
+      let bytes = 0;
+      for (const h of heads) {
+        if (chosen.length > 0 && bytes + Number(h.size) > maxBytes) break;
+        chosen.push(h.id);
+        bytes += Number(h.size);
+      }
+      if (chosen.length === 0) return { deliveries: [], more: false };
+      const holders = chosen.map((_, i) => `$${i + 3}`).join(', ');
+      const rows = await many<InboxDeliveryRecord>(q, `SELECT id, inbox_id, body, size, created_at FROM clinic_deliveries WHERE inbox_id = $1 AND user_id = $2 AND id IN (${holders}) ORDER BY created_at, id`, [inboxId, id, ...chosen]);
+      return { deliveries: rows, more: chosen.length < heads.length };
     },
     async takeReplies(inboxId) {
       const rows = await many<InboxReplyRecord>(q, 'SELECT id, inbox_id, body, created_at FROM clinic_replies WHERE inbox_id = $1 ORDER BY created_at, id', [inboxId]);
@@ -308,6 +353,8 @@ export function inboxRepository(q: Query): InboxRepository {
   };
 }
 
+const STUDY_COLUMNS = 'id, inbox_id, user_id, size, session, token_hash, state, created_at, expires_at';
+const asStudy = (r: Record<string, unknown> | null | undefined): InboxStudyRecord | null => (r ? { ...(r as unknown as InboxStudyRecord), size: Number(r.size) } : null);
 const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
 const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at';
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
@@ -377,6 +424,7 @@ export function appRepository(q: Query): AppRepository {
       if (n !== 1) return false;
       await q("UPDATE app_grants SET state = 'ended', ended_at = $2, updated_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);
       await q('DELETE FROM oauth_codes WHERE app_id = $1', [appId]);
+      await q('DELETE FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
       await q('DELETE FROM clinic_deliveries WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
       await q('DELETE FROM clinic_replies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)', [appId]);
       await q("UPDATE clinic_inboxes SET state = 'ended', ended_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);

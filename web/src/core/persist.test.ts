@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PIECE_BYTES, Persistence, SWEEP_MAX, piecesOf, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
 import { observeServerClock, resetServerClock } from 'spine-core/store/sync';
-import { memory } from './shims/fs';
+import { memory, browserFiles as fsPort } from './shims/fs';
 import fs from './shims/fs';
+import { takeInStudy, type StudyDeps } from '../study-take';
+import { INBOX, STUDY, sealStudy } from '../testing/study-seal';
 import { openDeviceStore } from './device-store';
 import type { Store } from 'spine-core/store/types';
 
@@ -434,6 +436,74 @@ describe('what the device keeps in the vault', () => {
   describe('a file larger than a piece', () => {
     const big = () => { const b = new Uint8Array(PIECE_BYTES * 2 + 5); for (let i = 0; i < b.length; i += 4093) b[i] = (i / 4093) % 251; b[b.length - 1] = 7; return b; };
     const blobs = (objects: Map<string, { kind: string; data: Uint8Array }>) => [...objects.values()].filter(o => o.kind === 'blob');
+
+    it('does not keep a kept file’s pieces in memory once they are saved, and gives each back from the vault, while an ordinary file stays', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/kept/device/study-0123456789abcdef', { recursive: true });
+      fs.mkdirSync('/data/originals', { recursive: true });
+      const paths = [0, 1, 2].map(n => `/data/kept/device/study-0123456789abcdef/000${n}`);
+      for (const [n, path] of paths.entries()) fs.writeFileSync(path, new Uint8Array(PIECE_BYTES).fill(n + 1));
+      fs.writeFileSync('/data/originals/small.pdf', new Uint8Array([1, 2, 3]));
+      expect(paths.every(p => memory.isResident(p))).toBe(true);
+      await first.p.save();
+      // Three pieces of sixteen megabytes are in the vault, and none is held in memory; the small original is.
+      expect(blobs(objects).map(o => o.data.length)).toEqual([PIECE_BYTES, PIECE_BYTES, PIECE_BYTES, 3]);
+      expect(paths.map(p => memory.isResident(p))).toEqual([false, false, false]);
+      expect(memory.isResident('/data/originals/small.pdf')).toBe(true);
+      // Read back, one piece is fetched from the vault, and let go again when the reader is done.
+      for (const [n, path] of paths.entries()) {
+        const chunks: Uint8Array[] = [];
+        for await (const c of fsPort.readStream(path)) { chunks.push(c); expect(c.length).toBe(PIECE_BYTES); expect(c[0]).toBe(n + 1); }
+        expect(memory.isResident(path)).toBe(false);
+      }
+    });
+
+    it('takes a whole study in over the real file layer and a real save, and no more than one piece is ever in memory', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      const content = new Uint8Array(2 * PIECE_BYTES + 4 * 1024 * 1024 + 99).map((_, i) => (i * 7 + (i >> 9)) & 0xff);
+      const made = await sealStudy(content);
+      const id = 'study-0123456789abcdef';
+      fs.mkdirSync(`/data/kept/device/${id}`, { recursive: true });
+      const residentPieces = () => [0, 1, 2].filter(n => memory.isResident(`/data/kept/device/${id}/000${n}`)).length;
+      let most = 0;
+      const deps: StudyDeps = {
+        sealedSize: async () => made.sealed.length,
+        range: async (start, end) => made.sealed.slice(start, end + 1),
+        accept: async () => ({ held: [] }),
+        // The core's route: the piece is written as a file of the vault and saved before the next is made.
+        piece: async (n, bytes) => {
+          fs.writeFileSync(`/data/kept/device/${id}/000${n}`, bytes);
+          most = Math.max(most, residentPieces());
+          await first.p.save();
+          expect(residentPieces()).toBe(0);
+        },
+        finish: async () => undefined, discard: async () => undefined, taken: async () => undefined,
+      };
+      await takeInStudy({ id, size: content.length, pieces: 3, offer: { inbox: INBOX, study: STUDY, key: made.key, hash: made.hash, chunks: made.chunks, sealed: made.sealed.length } }, deps);
+      expect(most).toBe(1);
+      expect(blobs(objects).map(o => o.data.length)).toEqual([PIECE_BYTES, PIECE_BYTES, 4 * 1024 * 1024 + 99]);
+    });
+
+    it('holds at most one piece in memory while a whole study is taken in, a piece saved to the vault before the next is made', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/kept/device/study-fedcba9876543210', { recursive: true });
+      const residentKept = () => [0, 1, 2].filter(n => memory.isResident(`/data/kept/device/study-fedcba9876543210/000${n}`)).length;
+      let most = 0;
+      for (let n = 0; n < 3; n++) {
+        fs.writeFileSync(`/data/kept/device/study-fedcba9876543210/000${n}`, new Uint8Array(PIECE_BYTES).fill(n + 1));
+        most = Math.max(most, residentKept());
+        await first.p.save();
+      }
+      expect(most).toBe(1);
+      expect(residentKept()).toBe(0);
+      expect(blobs(objects)).toHaveLength(3);
+    });
 
     it('is saved as several objects, none larger than a piece, and another device reads it back the same', async () => {
       const { store, objects } = fakeVault();

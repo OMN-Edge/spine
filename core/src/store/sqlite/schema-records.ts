@@ -436,6 +436,23 @@ CREATE TABLE IF NOT EXISTS reminders (
   UNIQUE (user_id, document_id, text)
 );
 CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders(user_id, status, due_on);
+-- A file kept and not read, such as a scan a clinic sent with a visit (docs/integrations.md, "A large file in a visit"): its name, kind and size, who
+-- sent it, and how many pieces it is in. The pieces are vault files, kept/<user>/<id>/<n>, each at most 16 MiB; state is 'saving' until every piece is
+-- in, then 'ready'. It stays on this account's own device and vault: it is never part of a share's copy.
+CREATE TABLE IF NOT EXISTS kept_files (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  pieces INTEGER NOT NULL,
+  sent_by TEXT,
+  sent_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'offered', -- 'offered' (waits for the person to take it in or decline) | 'saving' | 'ready'
+  offer TEXT, -- what taking it in needs from the visit (JSON: the inbox and study, the key that opens it, its hash and chunks); dropped once it is ready
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kept_files_user ON kept_files(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_conversations_user ON chat_conversations(user_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, seq);
 

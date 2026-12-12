@@ -31,6 +31,10 @@ describe('for developers', () => {
         if (APP_PREFIXES.some(p => m[2].startsWith(p))) served.add(`${m[1].toUpperCase()} ${m[2].replace(/:([a-z]+)/g, '{$1}')}`);
       }
     }
+    // The pieces of a large upload on a disk are registered through `registerPieceRoute` (uploads/pieces.ts), the path given by each caller.
+    for (const file of APP_FILES) {
+      for (const m of read(file).matchAll(/registerPieceRoute<[^>]*>\(app, \{\s*path: '(\/[^']*)'/g)) served.add(`PUT ${m[1].replace(/:([a-z]+)/g, '{$1}')}`);
+    }
     // The MCP route's GET only says to POST.
     served.delete('GET /api/mcp');
     expect(served.size).toBeGreaterThan(20);

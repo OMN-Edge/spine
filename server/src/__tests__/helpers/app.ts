@@ -73,6 +73,10 @@ export interface TestAppOptions {
   lookUp?: import('../../routes/practices.js').PracticeRouteOptions['lookUp'];
   /** The clinic backbone's bytes for each clinic (5 GB unless set). */
   backboneBytes?: number;
+  /** What one backbone file's current state may be, in bytes (`SPINE_BACKBONE_STATE_KB` in a real server). */
+  stateBytes?: number;
+  /** The most one file part of a multipart request may hold (the records routes' own limit is the device's): 10 MiB unless a test sends more. */
+  pieceLimit?: number;
 }
 
 export async function buildTestApp(options: TestAppOptions = {}) {
@@ -115,7 +119,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
     ...sessionPersistence,
     cookie: { secure: false },
   });
-  await app.register(fastifyMultipart, { limits: { fileSize: 10 * 1024 * 1024 } });
+  await app.register(fastifyMultipart, { limits: { fileSize: options.pieceLimit ?? 10 * 1024 * 1024 } });
   // Matches production: registered globally off, applied per route.
   await app.register(fastifyRateLimit, { global: false, errorResponseBuilder: rateLimitAnswer });
 
@@ -130,6 +134,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { sessionRoutes } = await import('../../routes/sessions.js');
   const { documentRoutes } = await import('spine-core/routes/documents.js');
   const { sourceFileRoutes } = await import('spine-core/routes/source-files.js');
+  const { keptFileRoutes } = await import('spine-core/routes/kept-files.js');
   const { exportRoutes } = await import('spine-core/routes/export.js');
   const { similarityRoutes } = await import('spine-core/routes/similarity.js');
   const { linkRoutes } = await import('spine-core/routes/links.js');
@@ -184,6 +189,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   });
   if (records) await app.register(asPlugin(documentRoutes));
   if (records) await app.register(asPlugin(sourceFileRoutes));
+  if (records) await app.register(asPlugin(keptFileRoutes));
   if (records) await app.register(asPlugin(exportRoutes));
   if (records) await app.register(asPlugin(similarityRoutes));
   if (records) await app.register(asPlugin(linkRoutes));
@@ -197,7 +203,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
   await app.register(inboxRoutes);
   await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
-  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes });
+  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes });
   await app.register(developerRoutes);
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);

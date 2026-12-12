@@ -837,6 +837,35 @@ export interface EmergencyRepository {
   scans(userId: string, limit: number): Promise<EmergencyScan[]>;
 }
 
+/** A file kept and not read (a scan a clinic sent): who sent it, what it is, and how many vault files (`kept/<user>/<id>/<n>`) hold it. */
+export interface KeptFile {
+  id: string;
+  name: string;
+  type: string;
+  /** The file's bytes, whole. */
+  size: number;
+  /** How many pieces of at most 16 MiB it is in. */
+  pieces: number;
+  sent_by: string | null;
+  sent_at: string;
+  state: 'offered' | 'saving' | 'ready';
+  /** What taking it in needs from the visit, as JSON, while it is offered or being saved; null once it is ready. */
+  offer: string | null;
+  created_at: string;
+}
+
+export interface KeptFileRepository {
+  list(userId: string): Promise<KeptFile[]>;
+  get(userId: string, id: string): Promise<KeptFile | null>;
+  /** Adds it, or leaves the one that is there: false when there was one already. */
+  add(userId: string, file: KeptFile): Promise<boolean>;
+  /** The person took it in: it is being saved. False when there is none, or it was not offered. */
+  accept(userId: string, id: string): Promise<boolean>;
+  /** Marks it whole and drops what taking it in needed; false when there is none, or it was ready already. */
+  ready(userId: string, id: string): Promise<boolean>;
+  remove(userId: string, id: string): Promise<boolean>;
+}
+
 export interface GuideRepository {
   list(userId: string): Promise<GuideMark[]>;
   /** Counts one more showing. */
