@@ -629,4 +629,5 @@ CREATE TABLE IF NOT EXISTS family_left (
 );
 ${practiceSchema}
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS pending BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;`;
+ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;
+ALTER TABLE clinic_inboxes ADD COLUMN IF NOT EXISTS history_until TEXT;`;

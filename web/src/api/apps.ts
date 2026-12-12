@@ -12,6 +12,8 @@ export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused
 export interface AppGrant {
   id: string; app: AppForConsent | null; scopes: AppScope[]; profile_id: string | null; inbox_id: string | null;
   state: 'open' | 'ended'; created_at: string; updated_at: string; ended_at: string | null;
+  /** Where the window for the app to send the patient's whole history stands (an inbox's first hours, or one the patient opened): when it ends, whether one may be opened now, and when it may be. */
+  history?: { open_until: string | null; may_open: boolean; next_at: string | null; hours: number } | null;
 }
 export interface ClinicApp {
   id: string; name: string; contact: string; redirect_uris: string[]; sign_key: string; box_key: string; confidential: boolean;
@@ -36,6 +38,8 @@ export const appsApi = {
       post<{ redirect: string }>('/api/oauth/consent', body),
     grants: () => req<{ grants: AppGrant[] }>('/api/app-grants'),
     endGrant: (id: string) => post<{ ok: boolean }>(path`/api/app-grants/${id}/end`, {}),
+    /** The patient lets the app send their history now: a window of the larger limits for a few hours, once a day at most. */
+    openHistory: (id: string) => post<{ ok: boolean; open_until: string }>(path`/api/app-grants/${id}/history`, {}),
     grantLog: (id: string) => req<{ entries: AppLogEntry[] }>(path`/api/app-grants/${id}/log`),
     mine: () => req<{ apps: ClinicApp[] }>('/api/clinic-apps'),
     register: (fields: ClinicAppFields & { confidential: boolean }) => post<{ app: ClinicApp; client_secret: string | null }>('/api/clinic-apps', fields),

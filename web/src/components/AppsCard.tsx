@@ -1,3 +1,4 @@
+import { ApiError } from '../api/http';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type AppGrant, type AppLogEntry, type AppScope } from '../api';
@@ -9,6 +10,26 @@ import { useFormat } from '../format';
  * sign-in and its visits (the inbox made for it ends); what it already received, it keeps. Under each, what the app did and when (never what it
  * sent), opened on request. A link for whoever builds such an app is at the end.
  */
+/**
+ * Where an app's window for sending the patient's whole history stands, with the one button that opens it (docs/integrations.md, "Sending a history"): open until a time, or
+ * "Allow it to send my history now" where one may be opened, or when one may be. The patient opens it; no request of an app can.
+ */
+export function HistoryLine({ history, onOpen }: { history?: AppGrant['history']; onOpen: () => void }) {
+  const { t, tn } = useI18n();
+  const format = useFormat();
+  if (!history) return null;
+  if (history.open_until) return <p className="mt-1 text-sm text-gray-600">{t('It may send your history until {time}.', { time: format.dateTime(history.open_until) })}</p>;
+  if (history.may_open) {
+    return (
+      <p className="mt-1 text-sm">
+        <button type="button" onClick={onOpen} className="text-brand-700 hover:underline">{t('Allow it to send my history now')}</button>
+        <span className="block text-gray-500">{tn(history.hours, 'It can then send the visits it keeps about you much faster, for {n} hour.', 'It can then send the visits it keeps about you much faster, for {n} hours.')}</span>
+      </p>
+    );
+  }
+  return history.next_at ? <p className="mt-1 text-sm text-gray-500">{t('You can allow it to send your history again after {time}.', { time: format.dateTime(history.next_at) })}</p> : null;
+}
+
 export default function AppsCard() {
   const { t } = useI18n();
   const format = useFormat();
@@ -33,6 +54,12 @@ export default function AppsCard() {
     allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), refused: t('Something it sent was not accepted'), study_taken: t('You took in a large file it sent'), study_declined: t('You declined a large file it sent'),
     study_expired: t('A large file it sent was not taken in time'), history_window: t('You let it send your history'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
   };
+  // Allow the app to send the history now: whatever the answer (a window is open already, or was a short while ago), the card is read again and says where it stands.
+  const openHistory = async (id: string) => {
+    setError('');
+    try { await api.apps.openHistory(id); } catch (err) { if (!(err instanceof ApiError) || err.status !== 409) setError(t('It was not saved. Check your connection and try again.')); }
+    load();
+  };
   const end = async (id: string) => {
     setError('');
     try { await api.apps.endGrant(id); setEnding(null); load(); } catch { setError(t('It was not saved. Check your connection and try again.')); }
@@ -47,6 +74,7 @@ export default function AppsCard() {
             <li key={g.id} className="py-3">
               <p className="text-gray-900">{g.app?.name ?? t('An app no longer on Spine')} <span className="text-sm text-gray-500">{t('since {date}', { date: format.date(g.created_at) })}</span></p>
               <p className="text-sm text-gray-600">{g.scopes.map(s => WHAT[s]).join(', ')}</p>
+              <HistoryLine history={g.history} onOpen={() => void openHistory(g.id)} />
               <button type="button" onClick={() => showLog(g.id)} aria-expanded={shown === g.id} className="mt-1 text-sm text-brand-700 hover:underline">{shown === g.id ? t('Hide what it did') : t('What it did')}</button>
               {shown === g.id && (
                 log === null ? <p className="mt-1 text-sm text-gray-500">{t('Loading…')}</p>

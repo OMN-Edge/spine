@@ -8,7 +8,7 @@ import { APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetai
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
 import { publicUrl } from 'spine-core/config.js';
 import { needs, type Doors } from '../staff/jobs.js';
-import { adminEmails } from '../config.js';
+import { adminEmails, historyEnds, inboxLimits } from '../config.js';
 import { hashOf, issuerOf, pkceMatches, sameHash, signerFrom, subjectFor, verifyAssertion, ASSERTION_MAX_S, type Signer } from '../apps/tokens.js';
 import { noteApp } from '../apps/events.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
@@ -86,9 +86,22 @@ const appOut = (a: ClinicAppRecord) => ({
   keys_changed_at: a.keys_changed_at, has_sealed_keys: a.has_sealed_keys, reviewed_at: a.reviewed_at,
   state: a.state, review_note: a.review_note, created_at: a.created_at, updated_at: a.updated_at,
 });
-const grantOut = (g: AppGrantRecord, app: ClinicAppRecord | null) => ({
+/** Where the window for sending the patient's history stands for the inbox of a grant: when it ends if it is open, and whether the patient may open one now. */
+const HISTORY_GAP_MS = 24 * 3_600_000;
+const historyOf = (inbox: { created_at: string; history_until: string | null; state: string } | undefined, now = Date.now()) => {
+  const historyMs = inboxLimits().historyMs;
+  if (!inbox || inbox.state !== 'open' || historyMs <= 0) return { open_until: null as string | null, may_open: false, next_at: null as string | null, hours: 0 };
+  const ends = historyEnds(inbox, historyMs);
+  // A window opened under Account counts from its start (its end less its length), the first hours of the inbox from the day it was made: one more may be opened a day after one began.
+  const began = inbox.history_until ? Date.parse(inbox.history_until) - historyMs : Date.parse(inbox.created_at);
+  const next = Math.max(ends, began + HISTORY_GAP_MS);
+  return { open_until: now < ends ? new Date(ends).toISOString() : null, may_open: now >= next, next_at: now >= next ? null : new Date(next).toISOString(), hours: Math.round(historyMs / 3_600_000) };
+};
+
+const grantOut = (g: AppGrantRecord, app: ClinicAppRecord | null, inbox?: { created_at: string; history_until: string | null; state: string }) => ({
   id: g.id, app: app ? { id: app.id, name: app.name, box_key: app.box_key, sign_key: app.sign_key } : null, scopes: g.scopes, profile_id: g.profile_id, inbox_id: g.inbox_id,
   state: g.state, created_at: g.created_at, updated_at: g.updated_at, ended_at: g.ended_at,
+  history: g.state === 'open' && g.inbox_id ? historyOf(inbox) : null,
 });
 
 /** Token routes are called by an app's own server or page: any origin, no cookie. */
@@ -195,7 +208,25 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   app.get('/api/app-grants', { preHandler: [requireAuth] }, async (req, reply) => {
     const grants = await store().apps.grants(req.userId);
     const apps = new Map(await Promise.all([...new Set(grants.map(g => g.app_id))].map(async id => [id, await store().apps.byId(id)] as const)));
-    return reply.header('Cache-Control', 'no-store').send({ grants: grants.map(g => grantOut(g, apps.get(g.app_id) ?? null)) });
+    const inboxes = new Map((await store().inboxes.list(req.userId)).map(i => [i.id, i] as const));
+    return reply.header('Cache-Control', 'no-store').send({ grants: grants.map(g => grantOut(g, apps.get(g.app_id) ?? null, g.inbox_id ? inboxes.get(g.inbox_id) : undefined)) });
+  });
+
+  // The patient lets the app send their history now (docs/integrations.md, "Sending a history"): a window of the larger limits on the inbox of this connection, for the hours
+  // the first day has. Only the patient opens it (no request of an app can), never while one is open or within a day of one beginning, and the app's feed says when.
+  app.post<{ Params: { id: string } }>('/api/app-grants/:id/history', { preHandler: [requireAuth], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const g = (await store().apps.grants(req.userId)).find(x => x.id === req.params.id);
+    if (!g) return reply.status(404).send({ error: 'no such connection' });
+    const inbox = g.state === 'open' && g.inbox_id ? (await store().inboxes.list(req.userId)).find(i => i.id === g.inbox_id) : undefined;
+    if (!inbox || inbox.state !== 'open') return reply.status(409).send({ error: 'this connection has no open inbox', code: 'no_inbox' });
+    const standing = historyOf(inbox);
+    if (inboxLimits().historyMs <= 0) return reply.status(409).send({ error: 'the window for a history is off on this server', code: 'off' });
+    if (!standing.may_open) return reply.status(409).send({ error: 'a window is open, or was opened a short while ago', code: standing.open_until ? 'open' : 'soon', open_until: standing.open_until, next_at: standing.next_at });
+    const until = new Date(Date.now() + inboxLimits().historyMs).toISOString();
+    // Two presses at once: the second finds the first's window and changes nothing.
+    if (!(await store().inboxes.openHistory(req.userId, inbox.id, until, inbox.history_until))) return reply.status(409).send({ error: 'a window is open, or was opened a short while ago', code: 'open', open_until: until });
+    await noteApp(req.log, req.userId, g.app_id, 'history_window', null, inbox.id, { until });
+    return reply.send({ ok: true, open_until: until });
   });
 
   app.post<{ Params: { id: string } }>('/api/app-grants/:id/end', { preHandler: [requireAuth], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {

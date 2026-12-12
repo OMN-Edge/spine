@@ -7,9 +7,9 @@ import { openNative } from '../testing/driver-native.js';
 
 /**
  * The visit a clinic's file came in (`source_files.delivery_id`), the visit that replaced it (`replaced_by`) and what an app's event adds to its kind
- * (`app_events.detail`) are new columns with no default needed, so a database made without them is brought forward on open with everything already in it kept, and nothing in it is replaced.
+ * (`app_events.detail`), and when a window for sending a patient's history that the patient opened ends (`clinic_inboxes.history_until`) are new columns with no default needed, so a database made without them is brought forward on open with everything already in it kept, and nothing in it is replaced.
  */
-describe('the columns of "Correcting a visit" and of what an event adds', () => {
+describe('the columns of "Correcting a visit", of what an event adds and of the history window', () => {
   const names = (db: ReturnType<typeof openDatabase>, table: string) => (db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as Array<{ name: string }>).map(c => c.name);
 
   it('are added to a database made without them, with the uploads, events and inboxes already in it as they were', () => {
@@ -21,6 +21,9 @@ describe('the columns of "Correcting a visit" and of what an event adds', () => 
     fresh.exec('ALTER TABLE source_files DROP COLUMN delivery_id');
     fresh.exec('ALTER TABLE source_files DROP COLUMN replaced_by');
     fresh.exec('ALTER TABLE app_events DROP COLUMN detail');
+    fresh.prepare("INSERT INTO clinic_inboxes (id, user_id, profile_id, public_key, sealed_private_key, token_hash, state, created_at) VALUES ('i', 'u', 'p', 'k', 's', 'h', 'open', 'now')").run();
+    fresh.exec('ALTER TABLE clinic_inboxes DROP COLUMN history_until');
+    expect(names(fresh, 'clinic_inboxes')).not.toContain('history_until');
     expect(names(fresh, 'app_events')).not.toContain('detail');
     expect(names(fresh, 'source_files')).not.toContain('delivery_id');
     expect(names(fresh, 'source_files')).not.toContain('replaced_by');
@@ -29,6 +32,9 @@ describe('the columns of "Correcting a visit" and of what an event adds', () => 
     const reopened = openDatabase(location, openNative, undefined, 'full');
     expect(names(reopened, 'source_files')).toEqual(expect.arrayContaining(['delivery_id', 'replaced_by']));
     expect(names(reopened, 'app_events')).toContain('detail');
+    expect(names(reopened, 'clinic_inboxes')).toContain('history_until');
+    // The inbox from before has opened no window of its own: its first hours are what it had.
+    expect(reopened.prepare("SELECT history_until FROM clinic_inboxes WHERE id = 'i'").get()).toEqual({ history_until: null });
     // The upload from before is in no visit and replaced by none: it is shown as it was.
     expect(reopened.prepare("SELECT sent_by, delivery_id, replaced_by FROM source_files WHERE id = 'f'").get()).toEqual({ sent_by: 'Exemplu Dent', delivery_id: null, replaced_by: null });
     reopened.close();

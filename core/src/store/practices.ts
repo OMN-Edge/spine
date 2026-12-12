@@ -248,7 +248,7 @@ export function practiceRepository(q: Query): PracticeRepository {
   };
 }
 
-const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, app_id, state, created_at, ended_at, last_at';
+const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, app_id, state, created_at, ended_at, last_at, history_until';
 
 /** A clinic's inbox (docs/integrations.md): every statement names the acting account, except the clinic's three, which name the inbox and its token's hash. */
 export function inboxRepository(q: Query): InboxRepository {
@@ -257,6 +257,9 @@ export function inboxRepository(q: Query): InboxRepository {
     async create(userId, i) {
       await q('INSERT INTO clinic_inboxes (id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, created_at, app_id, clinic_pin) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
         [i.id, owner(userId), i.label, i.profile_id, i.public_key, i.sealed_private_key, i.token_hash, i.created_at, i.app_id ?? null, i.clinic_pin ?? null]);
+    },
+    async openHistory(userId, inboxId, until, from) {
+      return (await changed(q, "UPDATE clinic_inboxes SET history_until = $3 WHERE id = $1 AND user_id = $2 AND state = 'open' AND COALESCE(history_until, '') = $4", [inboxId, owner(userId), until, from ?? ''])) > 0;
     },
     async list(userId) {
       const rows = await many(q, `SELECT ${INBOX_COLUMNS.split(', ').map(c => `i.${c}`).join(', ')}, (SELECT COUNT(*) FROM clinic_deliveries d WHERE d.inbox_id = i.id) AS waiting

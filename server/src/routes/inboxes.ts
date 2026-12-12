@@ -10,7 +10,7 @@ import { countUse } from '../apps/usage.js';
 import { noteApp } from '../apps/events.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
-import { inboxLimits, studyLimits, type InboxLimits } from '../config.js';
+import { historyEnds, inboxLimits, studyLimits, type InboxLimits } from '../config.js';
 import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
 import { rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
@@ -91,8 +91,8 @@ function openToClinics(reply: FastifyReply): FastifyReply {
 
 export async function inboxRoutes(app: FastifyInstance) {
   const limits = inboxLimits();
-  /** What this inbox may take: the larger limits for the first hours of its life (a patient who has just connected is sent their whole history), then the usual. */
-  const limitsOf = (inbox: InboxRecord): InboxLimits => (Date.now() - Date.parse(inbox.created_at) < limits.historyMs ? limits.history : limits.normal);
+  /** What this inbox may take: the larger limits for the first hours of its life and for a window its patient opened (a patient is sent their whole history), then the usual. */
+  const limitsOf = (inbox: InboxRecord): InboxLimits => (Date.now() < historyEnds(inbox, limits.historyMs) ? limits.history : limits.normal);
   const store = () => getAccountsStore();
   const study = studyLimits();
   // A delivery sent again with its Idempotency-Key answers the first's id, and is not delivered twice (`idempotency.ts`).

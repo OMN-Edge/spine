@@ -239,6 +239,8 @@ export interface InboxRecord {
   created_at: string;
   ended_at: string | null;
   last_at: string | null;
+  /** When the window for sending the patient's whole history that the patient opened under Account ends; null if they never opened one (the first hours of the inbox have their own). */
+  history_until: string | null;
 }
 
 export interface InboxDeliveryRecord { id: string; inbox_id: string; body: string; size: number; created_at: string }
@@ -264,6 +266,11 @@ export interface InboxRepository {
   create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'> & { app_id?: string | null; clinic_pin?: string | null }): Promise<void>;
   /** The account's inboxes, each with how many deliveries wait in it. */
   list(userId: string): Promise<Array<InboxRecord & { waiting: number }>>;
+  /**
+   * The patient opens a window for sending their history: `history_until` becomes `until` if it is still `from` (what the caller read; none is null), so two presses open one.
+   * Only an open inbox of this account. False when it was not changed.
+   */
+  openHistory(userId: string, inboxId: string, until: string, from: string | null): Promise<boolean>;
   end(userId: string, inboxId: string, now: string): Promise<boolean>;
   pin(userId: string, inboxId: string, pin: string): Promise<boolean>;
   deliveries(userId: string, inboxId: string): Promise<InboxDeliveryRecord[]>;

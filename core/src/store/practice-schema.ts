@@ -144,7 +144,8 @@ CREATE TABLE IF NOT EXISTS clinic_inboxes (
   state TEXT NOT NULL DEFAULT 'open',
   created_at TEXT NOT NULL,
   ended_at TEXT,
-  last_at TEXT
+  last_at TEXT,
+  history_until TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_clinic_inboxes_user ON clinic_inboxes(user_id);
 

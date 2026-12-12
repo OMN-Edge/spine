@@ -1460,6 +1460,15 @@ The patient's device takes in a visit the app sent; later the patient stops its 
 
 Status: auto (`server/src/__tests__/app-events.test.ts`).
 
+### 20.5d The patient lets an app send their history after the first day
+A cabinet the patient starts visiting later wants to send their file. Under Account, at the app, the patient presses "Allow it to send my history now".
+
+- It opens the larger limits for the same hours as an inbox's first day, once: not while one is open, and not within a day of one beginning (the card says when it may be allowed again); only the patient's own session on their own connection opens it, and an ended connection has none.
+- The app's feed says when it was opened and until when (`history_window`); the patient's list under "What it did" says they allowed it.
+- While it is open the inbox takes the operator's history limits and after it the usual ones; an inbox from before the column has only its first hours.
+
+Status: auto (`server/src/__tests__/history-window.test.ts`, `web/src/components/history-line.test.tsx`, `core/src/__tests__/delivery-columns.test.ts`).
+
 ### 20.6c The app learns what became of what it sent
 The patient's device takes a visit in, takes part of one in, or refuses one (not in the form, not signed by the key pinned for the app, or a certificate that does not hold); it takes a large file in, or the patient declines it, or its time passes. The app reads each in its feed.
 
