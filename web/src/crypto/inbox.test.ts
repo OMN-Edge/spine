@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createAccountKeys } from './keys';
 import { sodium, toB64, fromB64 } from './sodium';
-import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, visitItems, type Envelope, type InboxCode, type Signed } from './inbox';
+import { fileOf, newInbox, openDelivery, openInboxKey, pinAppKey, recordFile, sealReply, visitItems, CERTIFICATE_SKEW_MS, type Envelope, type InboxCode, type Signed } from './inbox';
 import { sealForApp } from './apps';
 
 /**
@@ -20,6 +20,8 @@ async function clinicApp(name: string) {
   const clinic = { name, sign_key: toB64(s, sign.publicKey), box_key: toB64(s, box.publicKey) };
   return {
     clinic,
+    /** What the app says of a cabinet's key: the certificate as JSON, and the app's signature over those bytes. */
+    vouch: (cert: Record<string, unknown>) => { const json = JSON.stringify(cert); return { cert: json, sig: toB64(s, s.crypto_sign_detached(s.from_string(json), sign.privateKey)) }; },
     send: (code: InboxCode, body: { kind: 'visit'; visit: Extract<Envelope, { kind: 'visit' }>['visit'] } | { kind: 'link_request'; request: Extract<Envelope, { kind: 'link_request' }>['request'] }) => {
       const envelope = JSON.stringify({ v: 1, clinic, at: '2026-12-09T10:00:00.000Z', ...body });
       const signed: Signed = { envelope, sig: toB64(s, s.crypto_sign_detached(s.from_string(envelope), sign.privateKey)) };
@@ -144,5 +146,107 @@ describe('a clinic’s inbox', () => {
     const key = await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey);
     const reply = await sealReply(key!, clinic.clinic.box_key, { v: 1, kind: 'link', address: 'https://spine.test/share/abc#key', until: '2026-12-09T12:00:00.000Z' });
     expect(clinic.read(inbox.code, reply)).toEqual({ v: 1, kind: 'link', address: 'https://spine.test/share/abc#key', until: '2026-12-09T12:00:00.000Z' });
+  });
+  /** A visit signed with a cabinet's own key (the app's server never holds it) and the certificate the app made for that key: the guide's step 4, played whole. */
+  describe('signed with a cabinet’s key', () => {
+    const DAY = 24 * 3_600_000;
+    const T0 = Date.parse('2026-12-09T10:00:00.000Z');
+    const iso = (ms: number) => new Date(ms).toISOString();
+    async function setup() {
+      const sofia = await account();
+      const s = await sodium();
+      const inbox = await newInbox(sofia, 'https://spine.test');
+      const key = (await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey))!;
+      const app = await clinicApp('Clinica Albastră');
+      const pin = await pinAppKey(sofia, inbox.id, app.clinic.sign_key);
+      const cabinet = s.crypto_sign_keypair();
+      const cert = (over: Record<string, unknown> = {}) => app.vouch({ v: 1, app: 'app-1', cabinet: 'cabinet-7', name: 'Cabinet Dr. Exemplu', key: toB64(s, cabinet.publicKey), not_before: iso(T0 - DAY), not_after: iso(T0 + 30 * DAY), ...over });
+      /** The envelope the staff browser makes, signed with `by` (the cabinet's key), sealed to the inbox. */
+      const deliver = (via: unknown, over: Record<string, unknown> = {}, by: Uint8Array = cabinet.privateKey) => {
+        const envelope = JSON.stringify({ v: 1, clinic: app.clinic, at: iso(T0), via, kind: 'visit', visit: { date: '2026-12-09', title: 'Control, tooth 36', files: [], records: [{ title: 'Control, tooth 36' }] }, ...over });
+        const signed: Signed = { envelope, sig: toB64(s, s.crypto_sign_detached(s.from_string(envelope), by)) };
+        return toB64(s, s.crypto_box_seal(s.from_string(JSON.stringify(signed)), fromB64(s, inbox.code.key)));
+      };
+      const open = (body: string, arrivedAt = T0, appId: string | null = 'app-1', clinic_pin: string | null = pin) => openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin, app_id: appId }, key, body, arrivedAt);
+      return { s, sofia, inbox, key, app, cabinet, cert, deliver, open };
+    }
+
+    it('takes a visit signed with the cabinet’s key through the app’s certificate, and says which cabinet', async () => {
+      const t = await setup();
+      const opened = await t.open(t.deliver(t.cert()));
+      expect(opened).toMatchObject({ ok: true, pinNow: null, via: { name: 'Cabinet Dr. Exemplu', cabinet: 'cabinet-7' } });
+    });
+
+    it('still takes a visit signed by the app itself, with no cabinet', async () => {
+      const t = await setup();
+      const body = t.app.send(t.inbox.code, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control', files: [] } });
+      expect(await t.open(body)).toMatchObject({ ok: true, via: null });
+    });
+
+    it('goes by the time the visit reached Spine, so one that waited for the device is good after the certificate ends, and one that arrived after it is not', async () => {
+      const t = await setup();
+      const body = t.deliver(t.cert());
+      expect((await t.open(body, T0 + 2 * DAY)).ok).toBe(true);
+      // Arrived after the certificate ended (a key that has been replaced): refused, though the envelope says it was signed in time.
+      expect(await t.open(body, T0 + 31 * DAY)).toEqual({ ok: false, why: 'not_signed' });
+      // Signed before it began, or arrived before it began.
+      expect(await t.open(t.deliver(t.cert(), { at: iso(T0 - 2 * DAY) }))).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(body, T0 - 2 * DAY)).toEqual({ ok: false, why: 'not_signed' });
+      // The ten minutes of skew at the end are allowed, and no more.
+      const inside = T0 + 30 * DAY + CERTIFICATE_SKEW_MS - 1000;
+      const outside = T0 + 30 * DAY + CERTIFICATE_SKEW_MS + 1000;
+      expect((await t.open(t.deliver(t.cert(), { at: iso(inside) }), inside)).ok).toBe(true);
+      expect((await t.open(t.deliver(t.cert(), { at: iso(outside) }), outside)).ok).toBe(false);
+    });
+
+    it('refuses a certificate for another app, a cabinet key that is not the certified one, and a certificate the pinned app did not sign', async () => {
+      const t = await setup();
+      const s = t.s;
+      expect(await t.open(t.deliver(t.cert({ app: 'app-2' })))).toEqual({ ok: false, why: 'not_signed' });
+      // Signed with another key than the one the certificate names.
+      expect(await t.open(t.deliver(t.cert(), {}, s.crypto_sign_keypair().privateKey))).toEqual({ ok: false, why: 'not_signed' });
+      // A certificate another app made (its own key) for this cabinet, under the pinned app's name.
+      const stranger = await clinicApp('Alta');
+      const otherCert = stranger.vouch({ v: 1, app: 'app-1', cabinet: 'cabinet-7', name: 'Cabinet Dr. Exemplu', key: toB64(s, t.cabinet.publicKey), not_before: iso(T0 - DAY), not_after: iso(T0 + DAY) });
+      expect(await t.open(t.deliver(otherCert))).toEqual({ ok: false, why: 'not_signed' });
+      // An envelope that names another app's key as its clinic is not this inbox's app.
+      const envelope = JSON.stringify({ v: 1, clinic: stranger.clinic, at: iso(T0), via: otherCert, kind: 'visit', visit: { date: '2026-12-09', title: 'x', files: [] } });
+      const body = toB64(s, s.crypto_box_seal(s.from_string(JSON.stringify({ envelope, sig: toB64(s, s.crypto_sign_detached(s.from_string(envelope), t.cabinet.privateKey)) })), fromB64(s, t.inbox.code.key)));
+      expect(await t.open(body)).toEqual({ ok: false, why: 'other_clinic' });
+    });
+
+    it('refuses a tampered envelope and a tampered certificate', async () => {
+      const t = await setup();
+      const envelope = JSON.stringify({ v: 1, clinic: t.app.clinic, at: iso(T0), via: t.cert(), kind: 'visit', visit: { date: '2026-12-09', title: 'Control', files: [] } });
+      const signed: Signed = { envelope, sig: toB64(t.s, t.s.crypto_sign_detached(t.s.from_string(envelope), t.cabinet.privateKey)) };
+      expect((await t.open(toB64(t.s, t.s.crypto_box_seal(t.s.from_string(JSON.stringify(signed)), fromB64(t.s, t.inbox.code.key))))).ok).toBe(true);
+      const altered: Signed = { ...signed, envelope: envelope.replace('Control', 'Extraction') };
+      expect(await t.open(toB64(t.s, t.s.crypto_box_seal(t.s.from_string(JSON.stringify(altered)), fromB64(t.s, t.inbox.code.key))))).toEqual({ ok: false, why: 'not_signed' });
+      // A certificate edited after the app signed it (a longer life) is no longer the app's.
+      const good = t.cert();
+      const longer = { cert: good.cert.replace(/"not_after":"[^"]+"/, `"not_after":"${iso(T0 + 300 * DAY)}"`), sig: good.sig };
+      expect(await t.open(t.deliver(longer))).toEqual({ ok: false, why: 'malformed' });
+      const shifted = { cert: good.cert.replace('Cabinet Dr. Exemplu', 'Cabinet Dr. Altul'), sig: good.sig };
+      expect(await t.open(t.deliver(shifted))).toEqual({ ok: false, why: 'not_signed' });
+      // A certificate the app signed with a life of more than ninety days.
+      expect(await t.open(t.deliver(t.cert({ not_after: iso(T0 + 91 * DAY) })))).toEqual({ ok: false, why: 'malformed' });
+    });
+
+    it('takes a certificate only from an inbox pinned to its app, in the guide’s form', async () => {
+      const t = await setup();
+      expect(await t.open(t.deliver(t.cert()), T0, 'app-1', null)).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(t.deliver(t.cert()), T0, null)).toEqual({ ok: false, why: 'not_signed' });
+      for (const bad of [{ key: 'AAAA' }, { cabinet: 'not a valid id!' }, { name: '' }, { v: 2 }, { not_before: 'yesterday' }]) {
+        expect(await t.open(t.deliver(t.cert(bad)))).toEqual({ ok: false, why: 'malformed' });
+      }
+      expect(await t.open(t.deliver({ cert: 'not json', sig: 'x' }))).toEqual({ ok: false, why: 'malformed' });
+      expect(await t.open(t.deliver('not an object'))).toEqual({ ok: false, why: 'malformed' });
+    });
+
+    it('shows a cabinet’s name without control or invisible characters', async () => {
+      const t = await setup();
+      const opened = await t.open(t.deliver(t.cert({ name: 'Cabinet‮ Dr.\u0007 Exemplu' })));
+      expect(opened).toMatchObject({ ok: true, via: { name: 'Cabinet Dr. Exemplu' } });
+    });
   });
 });

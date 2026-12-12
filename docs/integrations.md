@@ -158,6 +158,43 @@ The window is the inbox's own age, which the patient's consent made: no request 
 
 Large scans do not belong in this: a deliveries' bytes wait in Spine's database, which is why the window's byte limit is modest. Send a large file as a study (a large file in a visit, below) instead.
 
+#### A visit signed with a cabinet's own key
+
+When the app's server must never read a visit (the clinic's staff write it in their browsers, and only their devices hold the cabinet's keys), the visit is not signed with the app's key, which the server holds, but with a key of the cabinet's. The patient's device still trusts only the app it connected, so the app vouches for the cabinet's key with a short certificate.
+
+1. **The cabinet's key.** A staff device makes an Ed25519 key pair for the cabinet (`crypto_sign_keypair`). The private half is kept sealed on the [backbone](clinic-backbone.md) like the cabinet's other secrets: the app's server never holds it.
+2. **The certificate.** The app's server makes this JSON string and signs it, as sent, with the app's registered signing key: `{"v":1,"app":"<your client_id>","cabinet":"<the cabinet's id: 1 to 64 of A-Za-z0-9_->","name":"<the cabinet's name>","key":"<the cabinet's public signing key, base64url>","not_before":"<ISO 8601>","not_after":"<ISO 8601>"}`. It may be good for ninety days at most; seven to thirty is wise, since it cannot be called back (below). `cert_sig` = `crypto_sign_detached(<the string's UTF-8 bytes>, <the app's signing private key>)`. The string stays a string: what is verified is exactly the bytes that were signed. The server sees a key and a name, never a visit.
+3. **The visit.** The staff browser makes the envelope as above, with `clinic` the app's own (its name, its registered signing key and box key, which is what the patient pinned) and `via`: `{ "cert": "<the certificate string>", "sig": "<cert_sig>" }`. It signs the envelope string with the **cabinet's** private key, and seals to the inbox key. Nothing else changes: `signed` and `body` are made as in the three numbered steps under "Sending a visit" above, with the cabinet's key in place of the app's.
+4. **The app's server** receives the sealed `body` from the browser, adds the inbox token, and POSTs it to `/api/inbox/<inbox>/deliveries`, as for any visit. It cannot open it.
+
+A full example, with invented values (keys shortened):
+
+```json
+{
+  "v": 1,
+  "clinic": { "name": "Mesiodens", "sign_key": "k3Qp0m2tL8w1Zr9vYx4n7bPd5sHc6JfA2eUiTgVoWyM", "box_key": "Zt9w2Lq7YxkP4n1bVd5sHc6JfA0m3eUiTgVoWyMQk3o" },
+  "at": "2026-12-09T10:00:00.000Z",
+  "via": {
+    "cert": "{\"v\":1,\"app\":\"app-9f3c1a\",\"cabinet\":\"cab-ana-7\",\"name\":\"Cabinet Dr. Exemplu\",\"key\":\"Wq2n7bPd5sHc6JfA2eUiTgVoWyMk3Qp0m2tL8w1Zr9v\",\"not_before\":\"2026-12-01T00:00:00.000Z\",\"not_after\":\"2027-01-15T00:00:00.000Z\"}",
+    "sig": "<64 bytes, base64url: the app's signature over the string above>"
+  },
+  "kind": "visit",
+  "visit": { "date": "2026-12-09", "title": "Control, tooth 36", "files": [], "records": [ { "doc_type": "consultation_note", "title": "Control, tooth 36" } ] }
+}
+```
+
+What the patient's device checks, in this order, and refuses the visit (with the notice it gives for any other visit that is not signed by the clinic they connected) when any fails:
+
+- the inbox is pinned to its app (it is, for an app that was registered when the patient allowed it), and `clinic.sign_key` is the pinned key;
+- the certificate is in the form above (an id of 1 to 64 characters, a name of 1 to 100, a 32-byte key, a life of at most ninety days) and the app's pinned key signed its exact string;
+- `app` is this inbox's app, so another app's certificate for a cabinet of the same id vouches for nothing;
+- both the time the envelope says it was signed (`at`) and the time the visit reached Spine (which Spine's own clock wrote, so neither the clinic's nor the patient's clock decides it) lie within `not_before` and `not_after`, give or take ten minutes: a visit that waited weeks for the patient's device is still good after the certificate has ended;
+- the envelope's signature checks with the cabinet's key in the certificate.
+
+The patient sees the sender as "<cabinet name> via <app>": the cabinet's name is the app's word, as the app's own details are (a person at Spine looked at the app, not at its cabinets), and the app's name beside it is the one reviewed. The cabinet's name also stands for the clinic of a record that names none.
+
+**Replacing or withdrawing a cabinet's key.** A certificate cannot be recalled: it ends at `not_after`. To replace a key, make a new pair and a new certificate, and stop using the old key: a visit signed with it is still taken until the old certificate ends, so keep certificates short. A patient can end what they allowed at any time (Account), which ends the inbox. A visit signed by the app itself, as before, is still taken.
+
 ### 5. A link for an appointment, when it is booked
 
 With `links` allowed, when the person books, send them to `https://<server>/app-link` with `client_id`, `redirect_uri` (registered, exactly), `state`, `starts_at` and `ends_at`, both required (the appointment, ISO 8601 with its zone, `Z` or an offset, URL-encoded, starting within thirty days, at most twelve hours long), and an optional `note` (a line, 200 characters at most). Spine shows them the appointment and when the link will open and end; they give it or not. They come back to `redirect_uri` with the answer after the `#`, so it is in no server's log: `#spine_link=<reply>&state=…`, or `#error=access_denied&state=…`.

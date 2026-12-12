@@ -12,7 +12,9 @@ import { clinicRecordText, parseClinicRecord, type ClinicRecord } from 'spine-co
  * A delivery is a sealed box to the inbox's key (`crypto_box_seal`) holding an envelope signed with the clinic's Ed25519 key
  * (`crypto_sign_detached` over the envelope's JSON as sent). Anyone could make a sealed box, so the signature is what says who sent it: the
  * device pins the app's registered signing key when the person allows it (or, for an inbox with no pin, the first delivery's), under the account key,
- * and opens nothing signed with another one after. A reply
+ * and opens nothing signed with another one after. A visit may instead be signed by a cabinet's own key, which the app vouches for with a
+ * short certificate it signs with its own registered key (`via`, below): the app's server then never holds the key that signs, and cannot read a
+ * visit its cabinet's staff browser sealed. A reply
  * (a link for the visit, or no) is a box from the inbox's private key to the clinic's box key (`crypto_box_easy`), so the clinic knows it came from
  * the inbox it scanned. The wire format is the guide's; `inbox.test.ts` plays the clinic from it.
  */
@@ -31,7 +33,20 @@ export interface ClinicSaid { name: string; sign_key: string; box_key: string }
 export interface DeliveredFile { name: string; type: string; data: string; record?: ClinicRecord }
 /** At most this many files and records in one visit: a larger one is sent in several deliveries. */
 export const VISIT_ITEMS = 20;
-export type Envelope = { v: 1; clinic: ClinicSaid; at: string } & (
+/**
+ * What an app says of a cabinet's key: the cabinet (its id and its name for itself), the Ed25519 public key its staff devices sign with, and the days it is
+ * good for (ninety at most). The app signs this JSON, as sent, with its registered signing key: `via` holds the string and the signature.
+ */
+export interface CabinetCertificate { v: 1; app: string; cabinet: string; name: string; key: string; not_before: string; not_after: string }
+export interface Vouched { cert: string; sig: string }
+/** The longest a certificate may be good for. */
+export const CERTIFICATE_DAYS = 90;
+/** How far a clock may be off the certificate's days, for the clinic's and for Spine's own. */
+export const CERTIFICATE_SKEW_MS = 10 * 60_000;
+/** Who sent a visit signed with a cabinet's key: the cabinet's name (the app's word, as the app's own name is not checked either) and its id. */
+export interface ViaCabinet { name: string; cabinet: string }
+
+export type Envelope = { v: 1; clinic: ClinicSaid; at: string; /** Present when the visit is signed with a cabinet's key, which `clinic`'s app vouches for. */ via?: Vouched } & (
   /** `records`: visits the clinic sent as a record alone, with no file. */
   | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[] } }
   | { kind: 'link_request'; request: { hours: number; note?: string } }
@@ -61,14 +76,14 @@ export async function openInboxKey(unlocked: UnlockedKeys, inboxId: string, seal
 }
 
 export type Opened =
-  | { ok: true; envelope: Envelope; pinNow: string | null }
+  | { ok: true; envelope: Envelope; pinNow: string | null; via: ViaCabinet | null }
   | { ok: false; why: 'does_not_open' | 'not_signed' | 'other_clinic' | 'malformed' };
 
 /**
  * A delivery, opened and checked: the box opens with the inbox's key, the envelope is signed by the key it names, and that key is the pinned one
  * (or, on the first delivery, becomes it: `pinNow` is the pin to keep).
  */
-export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; public_key: string; clinic_pin: string | null }, privateKey: Uint8Array, body: string): Promise<Opened> {
+export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; public_key: string; clinic_pin: string | null; app_id?: string | null }, privateKey: Uint8Array, body: string, arrivedAt: number = Date.now()): Promise<Opened> {
   const s = await sodium();
   let signed: Signed;
   try {
@@ -85,6 +100,7 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
       && (envelope.visit.records === undefined || Array.isArray(envelope.visit.records))
     : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
   if (!shaped) return { ok: false, why: 'malformed' };
+  if (envelope.via !== undefined && (typeof envelope.via !== 'object' || envelope.via === null || typeof envelope.via.cert !== 'string' || typeof envelope.via.sig !== 'string')) return { ok: false, why: 'malformed' };
   if (envelope.kind === 'visit') {
     // A record is the clinic's word on what the file holds, kept as it says: one that does not check makes the whole visit not taken in, as any
     // other part not in the guide's form does. What is kept is the record as checked, its strings made safe.
@@ -94,7 +110,22 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
     if (files.some(f => f.record === null) || records.some(r => r === null)) return { ok: false, why: 'malformed' };
     envelope = { ...envelope, visit: { ...envelope.visit, files: files as DeliveredFile[], records: records as ClinicRecord[] } };
   }
+  // Signed with a cabinet's key: only for an inbox pinned to its app, and only once the app's certificate for that key checks.
+  let via: ViaCabinet | null = null;
   let signKey: Uint8Array;
+  if (envelope.via !== undefined) {
+    if (!inbox.clinic_pin || typeof inbox.app_id !== 'string' || !inbox.app_id) return { ok: false, why: 'not_signed' };
+    const pinned = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
+    if (!pinned || toB64(s, pinned) !== envelope.clinic.sign_key) return { ok: false, why: 'other_clinic' };
+    const checked = vouchedKey(s, envelope.via, pinned, inbox.app_id, Date.parse(envelope.at), arrivedAt);
+    if (!checked.ok) return { ok: false, why: checked.why };
+    signKey = checked.key;
+    via = checked.via;
+    try {
+      if (!s.crypto_sign_verify_detached(fromB64(s, signed.sig), s.from_string(signed.envelope), signKey)) return { ok: false, why: 'not_signed' };
+    } catch { return { ok: false, why: 'not_signed' }; }
+    return { ok: true, envelope, pinNow: null, via };
+  }
   try {
     signKey = fromB64(s, envelope.clinic.sign_key);
     if (!s.crypto_sign_verify_detached(fromB64(s, signed.sig), s.from_string(signed.envelope), signKey)) return { ok: false, why: 'not_signed' };
@@ -102,9 +133,38 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   if (inbox.clinic_pin) {
     const pinned = await openPin(unlocked.accountKey, pinContext(inbox.id), inbox.clinic_pin);
     if (!pinned || toB64(s, pinned) !== envelope.clinic.sign_key) return { ok: false, why: 'other_clinic' };
-    return { ok: true, envelope, pinNow: null };
+    return { ok: true, envelope, pinNow: null, via };
   }
-  return { ok: true, envelope, pinNow: await sealPin(unlocked.accountKey, pinContext(inbox.id), signKey) };
+  return { ok: true, envelope, pinNow: await sealPin(unlocked.accountKey, pinContext(inbox.id), signKey), via };
+}
+
+const CERT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const DAY_MS = 24 * 3_600_000;
+
+/**
+ * The cabinet's key an app vouches for, or why not. The certificate is the app's: its signature checks with the app's pinned key; it names this inbox's
+ * app (so another app's certificate for the same cabinet id vouches for nothing here); its form is the guide's (a certificate with another key, a longer
+ * life or any other shape is not taken); and both the time the clinic says it signed (`at`) and the time the visit reached Spine (`arrivedAt`, which
+ * Spine's clock wrote, so the clinic's and the patient's clocks decide nothing) lie within its days, give or take ten minutes. A visit that waited for
+ * the patient's device is therefore still good once the certificate has ended.
+ */
+function vouchedKey(s: Awaited<ReturnType<typeof sodium>>, via: Vouched, appKey: Uint8Array, appId: string, at: number, arrivedAt: number): { ok: true; key: Uint8Array; via: ViaCabinet } | { ok: false; why: 'malformed' | 'not_signed' } {
+  let cert: CabinetCertificate;
+  try { cert = JSON.parse(via.cert) as CabinetCertificate; } catch { return { ok: false, why: 'malformed' }; }
+  const from = Date.parse(cert?.not_before), to = Date.parse(cert?.not_after);
+  const name = typeof cert?.name === 'string' ? cert.name.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim() : '';
+  if (cert?.v !== 1 || typeof cert.app !== 'string' || typeof cert.cabinet !== 'string' || !CERT_ID.test(cert.cabinet) || typeof cert.key !== 'string' || !name || name.length > 100
+    || !Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > CERTIFICATE_DAYS * DAY_MS || !Number.isFinite(at)) return { ok: false, why: 'malformed' };
+  let key: Uint8Array;
+  try {
+    key = fromB64(s, cert.key);
+    if (key.length !== s.crypto_sign_PUBLICKEYBYTES) return { ok: false, why: 'malformed' };
+    if (!s.crypto_sign_verify_detached(fromB64(s, via.sig), s.from_string(via.cert), appKey)) return { ok: false, why: 'not_signed' };
+  } catch { return { ok: false, why: 'not_signed' }; }
+  if (cert.app !== appId) return { ok: false, why: 'not_signed' };
+  const within = (t: number) => t >= from - CERTIFICATE_SKEW_MS && t <= to + CERTIFICATE_SKEW_MS;
+  if (!within(at) || !within(arrivedAt)) return { ok: false, why: 'not_signed' };
+  return { ok: true, key, via: { name, cabinet: cert.cabinet } };
 }
 
 /**

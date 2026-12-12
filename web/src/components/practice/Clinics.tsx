@@ -37,7 +37,7 @@ export function useClinicInboxes(active: boolean) {
         if (!key) continue;
         let pin = inbox.clinic_pin;
         for (const d of (await api.inboxes.deliveries(inbox.id)).deliveries) try {
-          const opened = await openDelivery(unlocked, { id: inbox.id, public_key: inbox.public_key, clinic_pin: pin }, key, d.body);
+          const opened = await openDelivery(unlocked, { id: inbox.id, public_key: inbox.public_key, clinic_pin: pin, app_id: inbox.app_id }, key, d.body, Date.parse(d.created_at));
           if (!opened.ok) {
             // Not from the clinic this inbox was connected to, or not a delivery at all: taken out, and said.
             await api.inboxes.take(inbox.id, d.id);
@@ -51,9 +51,11 @@ export function useClinicInboxes(active: boolean) {
           if (e.kind === 'visit') {
             // Each file goes to the device's core with who sent it, the inbox's name (an app's reviewed one), never what the envelope calls itself;
             // one with its record, or a record alone, is read from the record (`clinic-record.ts`). A refusal of the whole request throws: not taken, tried again.
-            const got = await takeInVisit(e, inbox.label, (file, record, sender) => api.sourceFiles.uploadVisit(file, record, sender));
+            // A visit signed with a cabinet's key says which cabinet, and through which app: the cabinet's name is the app's word, the app's name is the reviewed one.
+            const from = opened.via ? `${opened.via.name} via ${inbox.label}` : inbox.label;
+            const got = await takeInVisit(e, from, (file, record, sender) => api.sourceFiles.uploadVisit(file, record, sender));
             await api.inboxes.take(inbox.id, d.id);
-            const clinic = inbox.label;
+            const clinic = from;
             const said = [
               got.taken > 0 ? t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, n: got.taken, date: e.visit.date }) : null,
               got.already > 0 ? tn(got.already, '{n} document {clinic} sent was already in your records, and was left as it was.', '{n} documents {clinic} sent were already in your records, and were left as they were.', { clinic }) : null,

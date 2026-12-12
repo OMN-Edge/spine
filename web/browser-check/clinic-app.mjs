@@ -180,6 +180,42 @@ try {
   }
   check(seen.length === 2, `the file with its record and the record alone are each a document with the clinic's values, sent by the app's reviewed name (${seen.join(', ') || 'none'})`);
 
+  // A visit signed with a cabinet's own key, which the app vouches for with a certificate (the guide's "A visit signed with a cabinet's own key"): the
+  // app's server only carries it. And one whose certificate had ended before it reached Spine, which the device does not take in.
+  const cabinetKeys = s.crypto_sign_keypair();
+  const DAY = 86_400_000;
+  const vouch = (notBefore, notAfter) => {
+    const cert = JSON.stringify({ v: 1, app: app.id, cabinet: 'cab-ana-7', name: 'Cabinet Dr. Exemplu', key: to64(cabinetKeys.publicKey), not_before: new Date(notBefore).toISOString(), not_after: new Date(notAfter).toISOString() });
+    return { cert, sig: to64(s.crypto_sign_detached(s.from_string(cert), b64(keyFile.sign.private))) };
+  };
+  const viaVisit = (title, via, at) => {
+    const env = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu (as its envelope says)', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date(at).toISOString(), via, kind: 'visit',
+      visit: { date: '2026-12-09', title, files: [], records: [{ title, doc_type: 'imaging', language: 'en', fields: [{ label: 'Finding', value: `${title} finding` }] }] } });
+    const sg = JSON.stringify({ envelope: env, sig: to64(s.crypto_sign_detached(s.from_string(env), cabinetKeys.privateKey)) });
+    return to64(s.crypto_box_seal(s.from_string(sg), b64(sealed.inbox.key)));
+  };
+  const post = async b => (await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body: b }) })).status;
+  const at = Date.now();
+  const viaStatuses = [await post(viaVisit('Cabinet-signed X-ray 37', vouch(at - DAY, at + 30 * DAY), at)), await post(viaVisit('Expired-certificate X-ray 38', vouch(at - 40 * DAY, at - 10 * DAY), at))];
+  check(viaStatuses.every(c => c === 200), `two visits signed with a cabinet's key are delivered: the server only carries them (${viaStatuses.join(', ')})`);
+  // The device looks for what waits when the page opens: open it again, as for the first visit.
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  let drained = false;
+  for (let t = 0; t < 60000 && !drained; t += 1000) {
+    drained = await pat.p.evaluate(async () => { const r = await fetch('/api/inboxes'); return r.ok && (await r.json()).inboxes.every(i => i.waiting === 0); }).catch(() => false);
+    if (!drained) { await wait(1000); if (t % 10000 === 0) await pat.go(t % 20000 === 0 ? '/upload' : '/'); }
+  }
+  check(drained, 'the patient’s device takes both out of the inbox');
+  let cabinetListed = false;
+  for (let t = 0; t < 60000 && !cabinetListed; t += 5000) { await pat.go('/upload'); await pat.go('/'); cabinetListed = await pat.waitFor('Cabinet-signed X-ray 37', 5000); }
+  const cabinetOpened = cabinetListed && await pat.p.evaluate(l => { const e = [...document.querySelectorAll('a')].find(x => x.offsetParent && x.innerText.includes(l)); e?.click(); return !!e; }, 'Cabinet-signed X-ray 37');
+  check(cabinetOpened && await pat.waitFor('Cabinet-signed X-ray 37 finding', 15000) && (await pat.text()).includes('Sent by Cabinet Dr. Exemplu via Clinica Exemplu'),
+    'the visit signed with the cabinet’s key is a document with its values, sent by the cabinet via the app’s reviewed name');
+  await pat.go('/');
+  await pat.waitFor('Timeline', 5000);
+  check(!(await pat.text()).includes('Expired-certificate X-ray 38'), 'a visit whose certificate had ended before it reached Spine is not taken in');
+
   // The app's feed (the guide's step 8): it proves itself with an assertion signed by its own key, and reads that the visit was taken in.
   await wait(2500);
   const issuer = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()).issuer;
