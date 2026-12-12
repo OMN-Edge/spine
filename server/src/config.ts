@@ -211,6 +211,28 @@ export const BACKBONE_STATE_KB_MAX = 20 * 1024;
 const BACKBONE_STATE_KB = 2048;
 export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_STATE_KB, BACKBONE_STATE_KB, { max: BACKBONE_STATE_KB_MAX }) * 1024;
 
+/**
+ * What a clinic's app may send to one patient's inbox: how many deliveries and bytes may wait for the patient's device to take them in, in one inbox
+ * and in all of the account's, and how many an hour. For the first hours of an inbox (`SPINE_INBOX_HISTORY_HOURS`, 24; 0 turns it off), when a cabinet
+ * sends a patient who has just connected the whole of their history, the limits are the larger ones; then the usual. The window is the inbox's own
+ * age, which the patient's consent made (allowing the app again makes a new inbox), so no app can ask for it. The bytes wait in the database
+ * (`clinic_deliveries`), so the larger limits are a size the database must bear: `SPINE_INBOX_HISTORY_MB` and `SPINE_INBOX_HISTORY_ACCOUNT_MB`.
+ */
+export interface InboxLimits { waiting: number; bytes: number; accountBytes: number; perHour: number }
+export function inboxLimits(env: NodeJS.ProcessEnv = process.env): { normal: InboxLimits; history: InboxLimits; historyMs: number } {
+  const mb = (raw: string | undefined, fallback: number) => envNumber(raw, fallback) * 1_000_000;
+  return {
+    normal: { waiting: 30, bytes: 80_000_000, accountBytes: 120_000_000, perHour: 60 },
+    history: {
+      waiting: envNumber(env.SPINE_INBOX_HISTORY_WAITING, 500),
+      bytes: mb(env.SPINE_INBOX_HISTORY_MB, 400),
+      accountBytes: mb(env.SPINE_INBOX_HISTORY_ACCOUNT_MB, 800),
+      perHour: envNumber(env.SPINE_INBOX_HISTORY_PER_HOUR, 2000),
+    },
+    historyMs: envNumber(env.SPINE_INBOX_HISTORY_HOURS, 24, { min: 0 }) * 3_600_000,
+  };
+}
+
 /** Any number above nothing: the `min` of a setting that may be a fraction but must be more than zero. */
 const ABOVE_ZERO = Number.MIN_VALUE;
 

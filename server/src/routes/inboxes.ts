@@ -10,6 +10,7 @@ import { countUse } from '../apps/usage.js';
 import { noteApp } from '../apps/events.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
+import { inboxLimits, type InboxLimits } from '../config.js';
 
 /**
  * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
@@ -25,10 +26,7 @@ const SEALED_KEY_BYTES = 200;
 const PIN_BYTES = 400;
 /** One delivery: eight megabytes sealed, in base64. */
 const DELIVERY_BYTES = 11_200_000;
-const WAITING = 30;
-const WAITING_BYTES = 80_000_000;
-/** What may wait in all of one account's inboxes, and how many it may have open: one account cannot fill the server with inboxes. */
-const ACCOUNT_BYTES = 120_000_000;
+/** How many inboxes an account may have open: one account cannot fill the server with them. What may wait in them, and in all of one account's, is `inboxLimits` (`config.ts`). */
 const OPEN_INBOXES = 10;
 const REPLY_BYTES = 4_000;
 const MINUTE = 60_000;
@@ -76,6 +74,9 @@ function openToClinics(reply: FastifyReply): FastifyReply {
 }
 
 export async function inboxRoutes(app: FastifyInstance) {
+  const limits = inboxLimits();
+  /** What this inbox may take: the larger limits for the first hours of its life (a patient who has just connected is sent their whole history), then the usual. */
+  const limitsOf = (inbox: InboxRecord): InboxLimits => (Date.now() - Date.parse(inbox.created_at) < limits.historyMs ? limits.history : limits.normal);
   const store = () => getAccountsStore();
   // A delivery sent again with its Idempotency-Key answers the first's id, and is not delivered twice (`idempotency.ts`).
   keepAnswers(app);
@@ -138,13 +139,13 @@ export async function inboxRoutes(app: FastifyInstance) {
   const refused = windowCounter('inbox refused calls');
   const perInbox = windowCounter('inbox calls');
   /** Before the body is read: the inbox the token opens, then that inbox's own count for the route (`limit`). */
-  const gate = (limit: WindowLimit) => async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+  const gate = (limit: WindowLimit | ((inbox: InboxRecord) => WindowLimit)) => async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
     const inbox = await clinic(req);
     if (!inbox) {
       if (await refused.over(`ip:${req.ip}`, REFUSED)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       return openToClinics(reply).status(404).send({ error: 'no such open inbox', code: 'not_found' });
     }
-    if (await perInbox.over(`${req.routeOptions.url}:${inbox.id}`, limit)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
+    if (await perInbox.over(`${req.routeOptions.url}:${inbox.id}`, typeof limit === 'function' ? limit(inbox) : limit)) return openToClinics(reply).status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
     req.clinicInbox = inbox;
   };
 
@@ -158,7 +159,9 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { id: string }; Body: { body?: unknown } }>('/api/inbox/:id/deliveries', {
-    bodyLimit: DELIVERY_BYTES + 1_000, onRequest: gate({ max: 60, windowMs: 60 * MINUTE }), config: { rateLimit: { max: 1200, timeWindow: '1 hour' } },
+    bodyLimit: DELIVERY_BYTES + 1_000, onRequest: gate(inbox => ({ max: limitsOf(inbox).perHour, windowMs: 60 * MINUTE })),
+    // The address's own limit stays at twenty times the usual inbox's, or four times a history's hour, whichever is more: one clinic's server sends every patient's history from one address.
+    config: { rateLimit: { max: Math.max(1200, 4 * limits.history.perHour), timeWindow: '1 hour' } },
   }, async (req, reply) => {
     const inbox = req.clinicInbox!;
     const body = req.body?.body;
@@ -168,7 +171,8 @@ export async function inboxRoutes(app: FastifyInstance) {
     const at = new Date().toISOString();
     const id = randomUUID();
     const before = (await store().inboxes.list(inbox.user_id)).find(i => i.id === inbox.id)?.waiting ?? 0;
-    const done = await store().inboxes.deliver(inbox.id, { id, inbox_id: inbox.id, body, size: body.length, created_at: at }, WAITING, WAITING_BYTES, ACCOUNT_BYTES);
+    const may = limitsOf(inbox);
+    const done = await store().inboxes.deliver(inbox.id, { id, inbox_id: inbox.id, body, size: body.length, created_at: at }, may.waiting, may.bytes, may.accountBytes);
     if (done === 'full') return openToClinics(reply).status(429).send({ error: 'the inbox is full until the patient’s device takes in what waits', code: 'full' });
     if (inbox.app_id) {
       await countUse(req.log, inbox.app_id, { deliveries: 1, delivery_bytes: body.length });
