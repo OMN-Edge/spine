@@ -157,6 +157,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(`PORT is "${rawPort}"; needs an integer 1-65535`);
   }
 
+  const stateKb = env.SPINE_BACKBONE_STATE_KB;
+  if (stateKb !== undefined && stateKb.trim() !== '' && !(Number.isInteger(Number(stateKb)) && Number(stateKb) >= 1 && Number(stateKb) <= BACKBONE_STATE_KB_MAX)) {
+    problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
+  }
+
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),
   // and leaves the provider's own (which one, its endpoint, region, project and key) to the relay, which checks them when it starts.
@@ -200,6 +205,11 @@ export function envNumber(raw: string | undefined, fallback: number, opts: { min
   if (!Number.isInteger(n) && fraction === 'refuse') return fallback;
   return Math.min(fraction === 'floor' ? Math.floor(n) : n, max);
 }
+
+/** The most one file's current state may be, in kilobytes: a record's own limit. `SPINE_BACKBONE_STATE_KB` sets it below that, 2048 unless set. */
+export const BACKBONE_STATE_KB_MAX = 20 * 1024;
+const BACKBONE_STATE_KB = 2048;
+export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_STATE_KB, BACKBONE_STATE_KB, { max: BACKBONE_STATE_KB_MAX }) * 1024;
 
 /** Any number above nothing: the `min` of a setting that may be a fraction but must be more than zero. */
 const ABOVE_ZERO = Number.MIN_VALUE;

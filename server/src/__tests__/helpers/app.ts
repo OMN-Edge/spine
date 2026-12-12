@@ -73,6 +73,8 @@ export interface TestAppOptions {
   lookUp?: import('../../routes/practices.js').PracticeRouteOptions['lookUp'];
   /** The clinic backbone's bytes for each clinic (5 GB unless set). */
   backboneBytes?: number;
+  /** What one backbone file's current state may be, in bytes (`SPINE_BACKBONE_STATE_KB` in a real server). */
+  stateBytes?: number;
 }
 
 export async function buildTestApp(options: TestAppOptions = {}) {
@@ -197,7 +199,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
   await app.register(inboxRoutes);
   await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
-  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes });
+  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes });
   await app.register(developerRoutes);
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Transform, type Readable } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
+import { backboneStateBytes } from '../config.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
@@ -32,7 +33,6 @@ const WRAPPED = 200;
 const SESSION_MS = 12 * 3_600_000;
 const INVITE_MS = 7 * 86_400_000;
 const RECORD_BYTES = 20 * 1024 * 1024;
-const STATE_BYTES = 256 * 1024;
 const ROLES: BackboneRole[] = ['admin', 'doctor', 'desk'];
 const MANAGERS: BackboneRole[] = ['owner', 'admin'];
 /** Who can be on a care team: anyone but the front desk, which asks to open a care file for some hours. */
@@ -76,12 +76,15 @@ export interface BackboneRouteOptions {
   /** The secret "Sign in with Spine" signs with (`routes/apps.ts`): the access tokens a session is made from are checked with it. */
   secret: string;
   maxClinicBytes?: number;
+  /** What one file's current state may be, in bytes: `SPINE_BACKBONE_STATE_KB` unless a test sets it. */
+  maxStateBytes?: number;
 }
 
 export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions) {
   const store = () => getAccountsStore();
   const signer = signerFrom(opts.secret);
   const maxBytes = opts.maxClinicBytes ?? clinicBytes();
+  const stateBytes = opts.maxStateBytes ?? backboneStateBytes();
 
   app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/backbone/')) openToApps(reply); });
   // A write sent again with its Idempotency-Key answers what the first made (`idempotency.ts`).
@@ -522,11 +525,11 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
       return reply.send(state ? { state: out } : { record: out });
     };
     scope.post<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/records', { onRequest: session, bodyLimit: RECORD_BYTES, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, (req, reply) => keep(req, reply));
-    // The file's current state, replaced whole: `X-Replaces` names the state it replaces (`none` for the first), so a write made from an older one is refused.
-    scope.put<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/state', { onRequest: session, bodyLimit: STATE_BYTES, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
+    // The file's current state, replaced whole (the body is taken up to a record's size and the state's own limit answers `too_big`, since the framework's refusal has no code of ours): `X-Replaces` names the state it replaces (`none` for the first), so a write made from an older one is refused.
+    scope.put<{ Params: { id: string; file: string }; Body: Buffer }>('/api/backbone/clinics/:id/files/:file/state', { onRequest: session, bodyLimit: RECORD_BYTES, config: { rateLimit: { max: 6000, timeWindow: '1 minute' }, perSession: { max: 600, windowMs: MINUTE } } }, async (req, reply) => {
       const replaces = req.headers['x-replaces'];
       if (typeof replaces !== 'string' || !(replaces === 'none' || ID.test(replaces))) return reply.status(400).send({ error: 'X-Replaces: the id of the state you read, or none', code: 'replaces' });
-      if (Buffer.isBuffer(req.body) && req.body.length > STATE_BYTES) return reply.status(413).send({ error: 'a state is 256 KB at most: keep larger things as records', code: 'too_big' });
+      if (Buffer.isBuffer(req.body) && req.body.length > stateBytes) return reply.status(413).send({ error: `a state is ${stateBytes / 1024} KB at most: keep larger things as records`, code: 'too_big' });
       return keep(req, reply, { replaces: replaces === 'none' ? null : replaces });
     });
   });
