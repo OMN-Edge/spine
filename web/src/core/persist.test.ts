@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { PIECE_BYTES, Persistence, piecesOf, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
+import { PIECE_BYTES, Persistence, SWEEP_MAX, piecesOf, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
 import { observeServerClock, resetServerClock } from 'spine-core/store/sync';
 import { memory } from './shims/fs';
 import fs from './shims/fs';
@@ -12,6 +12,8 @@ const PROFILE = 'profile-aaaaaaaa';
 /** The vault as a Map, with the sequence numbers and the conflict rule of the real one. */
 function fakeVault() {
   const objects = new Map<string, { kind: string; profile: string; data: Uint8Array; seq: number; deleted: boolean }>();
+  /** When the vault was given an object, where a test sets it: listed as `created_at`, as the server lists it. */
+  const times = new Map<string, string>();
   let counter = 0;
   const log = { puts: [] as string[], removes: [] as string[], gets: [] as string[], syncs: 0 };
   const store: ObjectStore = {
@@ -41,13 +43,13 @@ function fakeVault() {
       log.removes.push(id);
     },
     async list(since) {
-      const metas: ObjectMeta[] = [...objects.entries()].filter(([, o]) => o.seq > since).map(([id, o]) => ({ id, profile_id: o.profile, kind: o.kind, seq: o.seq, deleted: o.deleted }));
+      const metas: ObjectMeta[] = [...objects.entries()].filter(([, o]) => o.seq > since).map(([id, o]) => ({ id, profile_id: o.profile, kind: o.kind, seq: o.seq, deleted: o.deleted, ...(times.has(id) ? { created_at: times.get(id) } : {}) }));
       return { objects: metas };
     },
   };
   /** What a new key does on the server (rotateTx): every live object is written again, under a new sequence number. */
   const renumber = () => { for (const o of objects.values()) if (!o.deleted) o.seq = ++counter; };
-  return { objects, log, store, renumber };
+  return { objects, log, store, renumber, times };
 }
 
 let n = 0;
@@ -667,6 +669,186 @@ describe('what the device keeps in the vault', () => {
 });
 
 /** SECURITY.md S-43: a device remembers how far the vault had got, so an earlier state is said, not shown as if it were the latest. */
+// Files the vault holds that nothing names (a save cut off after its pieces went, a tab of an older version that could not remove a split file):
+// removed after a week, only files of these records, only by a device that may write them.
+describe('sweeping the vault of files nothing names', () => {
+  beforeEach(() => memory.clear());
+  const DAY = 86_400_000;
+  const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+  /** An object put straight into the vault, as a save cut off would leave it. */
+  let extra = 10_000;
+  const leave = (v: ReturnType<typeof fakeVault>, kind: string, days: number, profile = PROFILE) => {
+    const id = `orphan-${++extra}-xxxxxxxx`;
+    v.objects.set(id, { kind, profile, data: new Uint8Array([1, 2, 3]), seq: extra, deleted: false });
+    v.times.set(id, ago(days));
+    return id;
+  };
+
+  it('removes a file nothing names once it is a week old, and keeps a younger one, every named file whole or in pieces, and anything not a file', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    fs.mkdirSync('/data/originals', { recursive: true });
+    fs.writeFileSync('/data/originals/small.pdf', new Uint8Array([4, 5, 6]));
+    const big = new Uint8Array(PIECE_BYTES + 10);
+    big[PIECE_BYTES + 3] = 9;
+    fs.writeFileSync('/data/originals/big.pdf', big);
+    await first.p.save();
+    // Everything the vault holds is old now, the named files too.
+    for (const id of v.objects.keys()) v.times.set(id, ago(30));
+    const old = leave(v, 'blob', 9);
+    const young = leave(v, 'blob', 2);
+    leave(v, 'embedding', 0); // the vault's newest object is as new as the server's clock
+    const notAFile = leave(v, 'embedding', 30);
+    const someoneElse = leave(v, 'blob', 30, 'profile-bbbbbbbb');
+
+    memory.clear();
+    const later = await device(v.store);
+    await later.p.load();
+    await later.p.sweep();
+    expect(v.objects.has(old)).toBe(false);
+    expect(v.objects.has(young)).toBe(true);
+    expect(v.objects.has(notAFile)).toBe(true);
+    expect(v.objects.has(someoneElse)).toBe(true);
+    expect([...(fs.readFileSync('/data/originals/small.pdf') as Buffer)]).toEqual([4, 5, 6]);
+    expect((fs.readFileSync('/data/originals/big.pdf') as Buffer)[PIECE_BYTES + 3]).toBe(9);
+  });
+
+  it('removes nothing from a device let in to read only, nor where an entry is not one this version reads, nor what the vault gave no time for', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    const old = leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    const untimed = `orphan-untimed-xxxxxxxx`;
+    v.objects.set(untimed, { kind: 'blob', profile: PROFILE, data: new Uint8Array([1]), seq: 99_999, deleted: false });
+
+    memory.clear();
+    const reader = await device(v.store, null, true);
+    await reader.p.load();
+    expect(await reader.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+
+    // An entry of a newer form could name the old object: nothing is removed.
+    memory.clear();
+    const writer = await device(v.store);
+    await writer.db.files.put(USER, { path: '/data/originals/newer.pdf', objectId: 'p:abc~1~2', hash: 'h', size: 1, seq: 1 });
+    await writer.p.load();
+    expect(await writer.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+
+    memory.clear();
+    const plain = await device(v.store);
+    await plain.p.load();
+    await plain.p.sweep();
+    expect(v.objects.has(old)).toBe(false);
+    expect(v.objects.has(untimed)).toBe(true);
+  });
+
+  it('counts the week on the server’s clock: a device whose clock is days ahead removes nothing another device put an hour ago', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    // Another device put these pieces an hour ago (its save names them only when it sends its change).
+    const recent = leave(v, 'blob', 1 / 24);
+    const old = leave(v, 'blob', 30);
+    memory.clear();
+    const fast = await device(v.store);
+    await fast.p.load();
+    await fast.p.sweep(Date.now() + 8 * 86_400_000);
+    expect(v.objects.has(recent)).toBe(true);
+    // What the server held for a month is old by any clock.
+    expect(v.objects.has(old)).toBe(false);
+  });
+
+  it('uses the offset this device has read from the server’s clock, which the newest object alone would not bound to the day', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    const fast = 8 * 86_400_000;
+    const aWeekLess = leave(v, 'blob', 6.5);
+    leave(v, 'embedding', 0);
+    memory.clear();
+    const later = await device(v.store);
+    await later.p.load();
+    // The device's clock is eight days ahead and has read the server's, which says so.
+    try {
+      const at = Date.now() + fast;
+      observeServerClock(new Date(Date.now()).toUTCString(), at, at);
+      expect(await later.p.sweep(at)).toBe(0);
+      expect(v.objects.has(aWeekLess)).toBe(true);
+    } finally { resetServerClock(); }
+  });
+
+  it('removes nothing where an entry is of a form this version does not know (a later list would name objects it cannot see)', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    const old = leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    memory.clear();
+    const later = await device(v.store);
+    await later.db.files.put(USER, { path: '/data/originals/future.pdf', objectId: `q:${old}~1`, hash: 'h', size: 1, seq: 1 });
+    await later.p.load();
+    expect(await later.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+  });
+
+  it('removes nothing while the vault shows less than this device remembers (S-107)', async () => {
+    const v = fakeVault();
+    let seq = 0, at = '';
+    const freshness: Freshness = { get: async () => seq, set: async x => { seq = x; }, newest: async () => at, setNewest: async x => { at = x; } };
+    const a = await device(v.store, freshness);
+    await a.p.load();
+    await addDoc(a.db, 'd1', 'allergy to penicillin');
+    await a.p.save();
+    await addDoc(a.db, 'd2', 'a new medicine');
+    await a.p.save();
+    const old = leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    // The newest of the saves is gone, as after a restore from an earlier backup.
+    const newest = [...v.objects.entries()].filter(([id]) => !id.startsWith('orphan-')).sort((x, y) => y[1].seq - x[1].seq)[0]!;
+    v.objects.delete(newest[0]);
+    memory.clear();
+    const b = await device(v.store, freshness);
+    await b.p.load();
+    expect(b.p.older).not.toBeNull();
+    expect(await b.p.sweep()).toBe(0);
+    expect(v.objects.has(old)).toBe(true);
+  });
+
+  it('tries at most so many removals in a pass even when the vault takes none of them', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    for (let i = 0; i < SWEEP_MAX + 100; i++) leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    let calls = 0;
+    const refusing: ObjectStore = { ...v.store, remove: async () => { calls++; throw new Error('the vault refused'); } };
+    memory.clear();
+    const later = await device(refusing);
+    await later.p.load();
+    await later.p.sweep(); // the load's own pass, behind it in the queue
+    calls = 0;
+    expect(await later.p.sweep()).toBe(0);
+    expect(calls).toBe(SWEEP_MAX);
+  });
+
+  it('removes at most so many in one pass, and the rest at the next', async () => {
+    const v = fakeVault();
+    const first = await device(v.store);
+    await first.p.load();
+    for (let i = 0; i < SWEEP_MAX + 5; i++) leave(v, 'blob', 30);
+    leave(v, 'embedding', 0);
+    memory.clear();
+    const later = await device(v.store);
+    // The load sweeps once on its own, after which the pass asked for here takes the five left.
+    await later.p.load();
+    expect(await later.p.sweep()).toBe(5);
+    expect([...v.objects.values()].filter(o => o.kind === 'blob')).toHaveLength(0);
+  });
+});
+
 describe('noticing an earlier state of the vault', () => {
   beforeEach(() => { memory.clear(); n = 0; });
   const mark = () => { let seq = 0; let at = ''; const port: Freshness & { value(): number } = { get: async () => seq, set: async v => { seq = v; }, newest: async () => at, setNewest: async v => { at = v; }, value: () => seq }; return port; };
