@@ -1,0 +1,188 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash, randomBytes } from 'node:crypto';
+import { getAccountsStore } from 'spine-core/store/index.js';
+import { buildTestApp, loginAs } from './helpers/app.js';
+import { createTestUser, giveJob } from './helpers/seed.js';
+
+/**
+ * Signing in again without the window (`prompt=none`, docs/integrations.md, SECURITY.md M-61), played from a clinic app's side: a person who allowed the app
+ * is answered with a code for openid and email and nothing else changes; a visitor with no session and a person who never allowed the app get the same
+ * answer; what needs the device (a name, visits) goes back to the window; what is wrong with the request is said the same to everyone; an address the app
+ * did not register is never gone back to. Every key, address and name is invented.
+ */
+const BACK = 'https://clinic-app.example/after-spine';
+const b64 = (n: number) => randomBytes(n).toString('base64url');
+const verifier = b64(48);
+const challenge = createHash('sha256').update(verifier).digest('base64url');
+const SINCE = '1970-01-01T00:00:00.000Z';
+
+async function world(tag: string) {
+  const app = await buildTestApp({ admin: { admins: () => new Set([`admin-${tag}@example.com`]), secondStep: false } });
+  const emails = [`admin-${tag}@example.com`, `dev-${tag}@example.com`, `sofia-${tag}@example.com`, `ana-${tag}@example.com`, `desk-${tag}@example.com`];
+  for (const e of emails) await createTestUser(e);
+  await giveJob(`desk-${tag}@example.com`, { support: true }, false);
+  const [dev, sofia, ana, desk] = await Promise.all([`dev-${tag}@example.com`, `sofia-${tag}@example.com`, `ana-${tag}@example.com`, `desk-${tag}@example.com`].map(e => loginAs(app, e)));
+  const call = (method: 'GET' | 'POST', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method, url, headers: { ...(cookie ? { cookie } : {}), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
+  const made = (await call('POST', '/api/clinic-apps', dev, { name: 'Clinica Exemplu', contact: `dev-${tag}@example.com`, redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32), confidential: true })).json();
+  const appId: string = made.app.id;
+  const secret: string = made.client_secret;
+  await call('POST', `/api/admin/clinic-apps/${appId}/decision`, desk, { decision: 'open' });
+  let n = 0;
+  const inbox = () => { n++; return { id: `inbox-silent-${tag}-${String(n).padStart(4, '0')}`, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(60), token_hash: createHash('sha256').update(`t${tag}${n}`).digest('hex'), clinic_pin: b64(80) }; };
+  const consent = (scope: string[] = ['openid', 'email', 'visits']) => call('POST', '/api/oauth/consent', sofia, {
+    client_id: appId, redirect_uri: BACK, scope, state: 'st-0', nonce: 'n-0', code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox: inbox(),
+  });
+  const silentBody = (over: Record<string, unknown> = {}) => ({ client_id: appId, redirect_uri: BACK, response_type: 'code', scope: 'openid email', prompt: 'none', state: 's-1', nonce: 'n-1', code_challenge: challenge, code_challenge_method: 'S256', ...over });
+  const silent = (cookie: string | null, over: Record<string, unknown> = {}, headers: Record<string, string> = {}) => call('POST', '/api/oauth/silent', cookie, silentBody(over), headers);
+  const exchange = (code: string) => app.inject({
+    method: 'POST', url: '/api/oauth/token', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://clinic-app.example' },
+    payload: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: appId, redirect_uri: BACK, code_verifier: verifier, client_secret: secret }).toString(),
+  });
+  const claimsOf = (idToken: string) => JSON.parse(Buffer.from(idToken.split('.')[1]!, 'base64url').toString());
+  /** What the redirect says, as the app reads it. */
+  const answer = (res: { json: () => { redirect: string } }) => new URL(res.json().redirect);
+  const sofiaId = (await getAccountsStore().users.findByEmail(`sofia-${tag}@example.com`))!.id;
+  return { app, call, dev, sofia, ana, desk, appId, consent, silent, exchange, claimsOf, answer, sofiaId };
+}
+
+describe('Signing in again without the window', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('si'); expect((await w.consent()).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('answers a person who allowed the app with a code for openid and email, and leaves the grant, its inbox and the person\'s log as they were', async () => {
+    const s = getAccountsStore();
+    const grant = (await s.apps.grantOf(w.sofiaId, w.appId))!;
+    const open = (await s.inboxes.list(w.sofiaId)).filter(i => i.state === 'open').map(i => i.id);
+    const allowed = (await s.apps.log(w.sofiaId, grant.id, ['allowed'], SINCE, 50)).length;
+    const res = await w.silent(w.sofia);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const back = w.answer(res);
+    expect(back.origin + back.pathname).toBe(BACK);
+    expect(back.searchParams.get('error')).toBeNull();
+    expect(back.searchParams.get('state')).toBe('s-1');
+    expect(back.searchParams.get('iss')).toMatch(/^https?:\/\//);
+    const code = back.searchParams.get('code')!;
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // Nothing was made, ended or recorded as allowed again.
+    expect((await s.apps.grantOf(w.sofiaId, w.appId))).toMatchObject({ id: grant.id, state: 'open', inbox_id: grant.inbox_id });
+    expect((await s.inboxes.list(w.sofiaId)).filter(i => i.state === 'open').map(i => i.id)).toEqual(open);
+    expect((await s.apps.log(w.sofiaId, grant.id, ['allowed'], SINCE, 50)).length).toBe(allowed);
+    // The code is good once at the token route: an ID token with the same pairwise sub, the email, no sealed part.
+    const tokens = (await w.exchange(code)).json();
+    expect(tokens).toMatchObject({ token_type: 'Bearer', scope: 'openid email', spine_sealed: null });
+    const claims = w.claimsOf(tokens.id_token);
+    expect(claims).toMatchObject({ aud: w.appId, nonce: 'n-1', email: 'sofia-si@example.com' });
+    const again = w.claimsOf((await w.exchange(new URL((await w.silent(w.sofia)).json().redirect).searchParams.get('code')!)).json().id_token);
+    expect(again.sub).toBe(claims.sub);
+    expect((await w.call('GET', '/api/oauth/userinfo', null, undefined, { authorization: `Bearer ${tokens.access_token}` })).json()).toMatchObject({ sub: claims.sub, email: 'sofia-si@example.com' });
+    expect((await w.exchange(code)).json().error).toBe('invalid_grant');
+  });
+
+  it('says in the discovery document that prompt=none is supported', async () => {
+    expect((await w.call('GET', '/.well-known/openid-configuration', null)).json().prompt_values_supported).toEqual(['none']);
+  });
+
+  it('leaves the email out when it was not asked for', async () => {
+    const tokens = (await w.exchange(new URL((await w.silent(w.sofia, { scope: 'openid' })).json().redirect).searchParams.get('code')!)).json();
+    expect(tokens.scope).toBe('openid');
+    expect(w.claimsOf(tokens.id_token).email).toBeUndefined();
+  });
+
+  it('gives a visitor with no session and a person who never allowed the app the same answer: login_required', async () => {
+    const nobody = await w.silent(null);
+    const stranger = await w.silent(w.ana);
+    expect(nobody.statusCode).toBe(200);
+    expect(w.answer(nobody).searchParams.get('error')).toBe('login_required');
+    expect(w.answer(stranger).toString()).toBe(w.answer(nobody).toString());
+    // Not one word of it says whether a session exists.
+    expect(nobody.json()).toEqual(stranger.json());
+  });
+
+  it('sends a request for more than was allowed, or for what the device must seal, back to the window: consent_required', async () => {
+    // Her grant holds openid, email and visits: a name was never allowed, and visits need an inbox the device makes.
+    for (const scope of ['openid email profile', 'openid health', 'openid email visits', 'openid links', 'openid practice', 'openid clinic']) {
+      expect(w.answer(await w.silent(w.sofia, { scope })).searchParams.get('error'), scope).toBe('consent_required');
+    }
+    expect(w.answer(await w.silent(w.sofia, { scope: 'openid email profile' })).searchParams.get('code')).toBeNull();
+  });
+
+  it('says what is wrong with a request the same to everyone: invalid_request', async () => {
+    const wrong: Array<Record<string, unknown>> = [
+      { prompt: 'none consent' }, { prompt: 'consent' }, { prompt: undefined }, { response_type: 'token' }, { code_challenge: 'short' }, { code_challenge: undefined },
+      { code_challenge_method: 'plain' }, { scope: 'email' }, { scope: 'openid nonsense' }, { scope: 7 }, { state: 5 }, { nonce: 'x'.repeat(201) },
+    ];
+    for (const over of wrong) {
+      const signedIn = await w.silent(w.sofia, over);
+      const signedOut = await w.silent(null, over);
+      expect(w.answer(signedIn).searchParams.get('error'), JSON.stringify(over)).toBe('invalid_request');
+      expect(signedOut.json()).toEqual(signedIn.json());
+    }
+  });
+
+  it('never goes back to an address the app did not register, and says nothing of who is signed in', async () => {
+    const other = await w.silent(w.sofia, { redirect_uri: 'https://evil.example/x' });
+    expect(other.statusCode).toBe(404);
+    expect(other.json().redirect).toBeUndefined();
+    expect((await w.silent(null, { redirect_uri: 'https://evil.example/x' })).statusCode).toBe(404);
+    expect((await w.silent(w.sofia, { client_id: 'x'.repeat(22) })).statusCode).toBe(404);
+    expect((await w.silent(w.sofia, { client_id: 5 })).statusCode).toBe(404);
+  });
+
+  it('is refused when the request comes from another site: only Spine\'s own page asks', async () => {
+    const res = await w.silent(w.sofia, {}, { 'sec-fetch-site': 'cross-site' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ code: 'cross_site' });
+    expect((await w.silent(w.sofia, {}, { 'sec-fetch-site': 'same-origin' })).statusCode).toBe(200);
+  });
+
+  it('answers login_required after the person ended what they allowed, as for a stranger, and a code made before is refused at the token route', async () => {
+    const early = new URL((await w.silent(w.sofia)).json().redirect).searchParams.get('code')!;
+    const grant = (await w.call('GET', '/api/app-grants', w.sofia)).json().grants[0];
+    expect((await w.call('POST', `/api/app-grants/${grant.id}/end`, w.sofia)).statusCode).toBe(200);
+    expect(w.answer(await w.silent(w.sofia)).searchParams.get('error')).toBe('login_required');
+    expect((await w.exchange(early)).json().error).toBe('invalid_grant');
+  });
+});
+
+describe('Signing in again without the window, an app that was closed', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sc'); await w.consent(); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('answers login_required for an app the support job closed, which also ended what everyone allowed it', async () => {
+    expect(w.answer(await w.silent(w.sofia)).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await w.call('POST', `/api/admin/clinic-apps/${w.appId}/decision`, w.desk, { decision: 'declined', note: 'closed for the test' })).statusCode).toBe(200);
+    const closed = await w.silent(w.sofia);
+    expect(closed.statusCode).toBe(200);
+    expect(w.answer(closed).searchParams.get('error')).toBe('login_required');
+  });
+});
+
+describe('Signing in again without the window, a grant that holds less than is asked', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sg'); expect((await w.consent(['openid'])).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('answers consent_required for a request with a scope the patient did not allow, even one that needs nothing sealed, and a code for what they did', async () => {
+    // She ticked no email: asking for it again is a request outside what she allowed, and the window is where she ticks it.
+    expect(w.answer(await w.silent(w.sofia, { scope: 'openid email' })).searchParams.get('error')).toBe('consent_required');
+    expect(w.answer(await w.silent(w.sofia, { scope: 'openid' })).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe('Signing in again without the window, limits', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sl'); await w.consent(); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('answers a person past thirty a minute as nobody, and an address past sixty with 429', async () => {
+    for (let i = 0; i < 30; i++) expect(w.answer(await w.silent(w.sofia)).searchParams.get('code'), `call ${i + 1}`).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // The thirty-first is answered as if nobody were signed in: the limit tells an app nothing, and the page falls back to the window.
+    expect(w.answer(await w.silent(w.sofia)).searchParams.get('error')).toBe('login_required');
+    for (let i = 0; i < 29; i++) expect((await w.silent(null)).statusCode).toBe(200);
+    expect((await w.silent(null)).statusCode).toBe(429);
+  });
+});

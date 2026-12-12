@@ -42,6 +42,15 @@ export async function requireAuth(req: HookRequest, reply: HookReply) {
   req.userId = user.id;
 }
 
+/**
+ * Who the request is from, or null: for a route whose answer to "nobody" is an answer and not a 401 (the silent sign-in, `prompt=none`, M-61). A person who
+ * has not agreed to the current texts counts as nobody there, as every route that touches records would refuse them.
+ */
+export async function sessionUser(req: HookRequest) {
+  const user = current ? await current.user(req) : null;
+  return user && consentCurrent(user) ? user : null;
+}
+
 /** The reply that makes the page ask for the password again (SECURITY.md S-33). */
 export const REAUTH_REQUIRED = { error: 'type your password again to continue', code: 'reauth_required' } as const;
 

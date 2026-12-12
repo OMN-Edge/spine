@@ -179,6 +179,8 @@ describe('P1 — deny by default', () => {
     'OPTIONS /api/backbone/*',
     // A large record's pieces on a disk (M-62, clinic-backbone.md "Large records"): the upload's token in X-Upload-Token is the proof, as a bucket's session address is; without it, one 404 (large-records.test.ts).
     'PUT /api/backbone/uploads/:uid',
+    // Answers nobody signed in as an answer, not a 401: `login_required`, the same as for a person who never allowed the app, so an app cannot tell whether a visitor has a Spine session (M-61, "Signing in again without the window"; silent-signin.test.ts).
+    'POST /api/oauth/silent',
     // Public on purpose: what whoever builds an app reads; they describe routes and call none (developers.test.ts).
     'GET /api/openapi.json', 'GET /api/developer-guides/:name', 'GET /api/mcp', 'POST /api/mcp', 'OPTIONS /api/mcp',
     'GET /.well-known/openid-configuration', 'GET /api/oauth/jwks', 'GET /api/oauth/apps/:id', 'POST /api/oauth/token', 'OPTIONS /api/oauth/token', 'GET /api/oauth/userinfo', 'OPTIONS /api/oauth/userinfo',
