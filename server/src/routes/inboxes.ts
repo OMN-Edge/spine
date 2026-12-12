@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { requireAuth } from 'spine-core/routes/middleware.js';
 import type { InboxRecord } from 'spine-core/store/types.js';
@@ -10,7 +10,18 @@ import { countUse } from '../apps/usage.js';
 import { noteApp } from '../apps/events.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
-import { inboxLimits, type InboxLimits } from '../config.js';
+import { inboxLimits, studyLimits, type InboxLimits } from '../config.js';
+import { objects } from '../objects/index.js';
+import { RangeNotSatisfiable } from '../objects/types.js';
+import { rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
+import { UPLOAD_MS, PIECE_UNIT, registerPieceRoute } from '../uploads/pieces.js';
+import { discardStudy, endInbox, studyKey } from '../inbox-studies.js';
+import { spaceFor } from '../disk-space.js';
+import { logFailure } from '../failure.js';
+import { publicUrl } from 'spine-core/config.js';
+import { hashOf } from '../apps/tokens.js';
+import { readSlots } from '../read-slots.js';
+import type { InboxStudyRecord } from 'spine-core/store/types.js';
 
 /**
  * A clinic's software a patient allowed (docs/integrations.md, SECURITY.md **M-60**, **M-61**). When the patient allows a registered app to send them
@@ -28,6 +39,8 @@ const PIN_BYTES = 400;
 const DELIVERY_BYTES = 11_200_000;
 /** How many inboxes an account may have open: one account cannot fill the server with them. What may wait in them, and in all of one account's, is `inboxLimits` (`config.ts`). */
 const OPEN_INBOXES = 10;
+/** The most sealed bytes the device is given in one reply when it asks what waits: more is asked for once these are taken in. */
+export const REPLY_BODIES = 20_000_000;
 const REPLY_BYTES = 4_000;
 const MINUTE = 60_000;
 /**
@@ -70,7 +83,7 @@ export const OPEN_INBOXES_LIMIT = OPEN_INBOXES;
 
 /** A clinic's software may run in a page of its own origin: its three routes answer any origin, carry no cookie, and say so. */
 function openToClinics(reply: FastifyReply): FastifyReply {
-  return reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key').header('Access-Control-Expose-Headers', 'Idempotent-Replayed').header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS').header('Cache-Control', 'no-store');
+  return reply.header('Access-Control-Allow-Origin', '*').header('Access-Control-Allow-Headers', 'Authorization, Content-Type, Content-Range, Idempotency-Key, X-Upload-Token').header('Access-Control-Expose-Headers', 'Idempotent-Replayed, Range').header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS').header('Cache-Control', 'no-store');
 }
 
 export async function inboxRoutes(app: FastifyInstance) {
@@ -78,6 +91,7 @@ export async function inboxRoutes(app: FastifyInstance) {
   /** What this inbox may take: the larger limits for the first hours of its life (a patient who has just connected is sent their whole history), then the usual. */
   const limitsOf = (inbox: InboxRecord): InboxLimits => (Date.now() - Date.parse(inbox.created_at) < limits.historyMs ? limits.history : limits.normal);
   const store = () => getAccountsStore();
+  const study = studyLimits();
   // A delivery sent again with its Idempotency-Key answers the first's id, and is not delivered twice (`idempotency.ts`).
   keepAnswers(app);
 
@@ -89,7 +103,8 @@ export async function inboxRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/api/inboxes/:id/end', { preHandler: [requireAuth] }, async (req, reply) => {
     const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === req.params.id);
-    const done = await store().inboxes.end(req.userId, req.params.id, new Date().toISOString());
+    // What the clinic was sending, and what waits to be taken, goes with it, bytes and rows (`endInbox`).
+    const done = await endInbox(req.userId, req.params.id, new Date().toISOString());
     if (done && inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, 'inbox_ended', null, inbox.id);
     return done ? reply.send({ ok: true }) : reply.status(404).send({ error: 'no such inbox' });
   });
@@ -103,8 +118,10 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: { id: string } }>('/api/inboxes/:id/deliveries', { preHandler: [requireAuth] }, async (req, reply) => {
-    const deliveries = await store().inboxes.deliveries(req.userId, req.params.id);
-    return reply.header('Cache-Control', 'no-store').send({ deliveries: deliveries.map(d => ({ id: d.id, body: d.body, created_at: d.created_at })) });
+    // A reply holds at most `REPLY_BODIES` of sealed bodies (the first that fit, in the order sent) and says `more`: the device takes them out and asks again, so
+    // a history of hundreds of megabytes never travels, or is held in memory, in one.
+    const { deliveries, more } = await store().inboxes.deliveriesPage(req.userId, req.params.id, REPLY_BODIES);
+    return reply.header('Cache-Control', 'no-store').send({ deliveries: deliveries.map(d => ({ id: d.id, body: d.body, created_at: d.created_at })), more });
   });
 
   app.delete<{ Params: { id: string; delivery: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
@@ -160,8 +177,8 @@ export async function inboxRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string }; Body: { body?: unknown } }>('/api/inbox/:id/deliveries', {
     bodyLimit: DELIVERY_BYTES + 1_000, onRequest: gate(inbox => ({ max: limitsOf(inbox).perHour, windowMs: 60 * MINUTE })),
-    // The address's own limit stays at twenty times the usual inbox's, or four times a history's hour, whichever is more: one clinic's server sends every patient's history from one address.
-    config: { rateLimit: { max: Math.max(1200, 4 * limits.history.perHour), timeWindow: '1 hour' } },
+    // The address's own limit is twenty times the usual inbox's, or, while the first day of an inbox is on (`SPINE_INBOX_HISTORY_HOURS`), four times a history's hour if that is more: one clinic's server sends every patient's history from one address.
+    config: { rateLimit: { max: limits.historyMs > 0 ? Math.max(1200, 4 * limits.history.perHour) : 1200, timeWindow: '1 hour' } },
   }, async (req, reply) => {
     const inbox = req.clinicInbox!;
     const body = req.body?.body;
@@ -172,7 +189,7 @@ export async function inboxRoutes(app: FastifyInstance) {
     const id = randomUUID();
     const before = (await store().inboxes.list(inbox.user_id)).find(i => i.id === inbox.id)?.waiting ?? 0;
     const may = limitsOf(inbox);
-    const done = await store().inboxes.deliver(inbox.id, { id, inbox_id: inbox.id, body, size: body.length, created_at: at }, may.waiting, may.bytes, may.accountBytes);
+    const done = await store().inboxes.deliver(inbox.id, { id, inbox_id: inbox.id, body, size: body.length, created_at: at }, may.waiting, may.bytes, may.accountBytes, { totalBytes: limits.totalBytes, appBytes: limits.appBytes });
     if (done === 'full') return openToClinics(reply).status(429).send({ error: 'the inbox is full until the patient’s device takes in what waits', code: 'full' });
     if (inbox.app_id) {
       await countUse(req.log, inbox.app_id, { deliveries: 1, delivery_bytes: body.length });
@@ -184,6 +201,194 @@ export async function inboxRoutes(app: FastifyInstance) {
       if (owner) mailAfter(owner.id, inboxMail(recipientOf(owner)), 'inbox_delivery');
     }
     return openToClinics(reply).send({ ok: true, id, at });
+  });
+
+  // ---- A large file in a visit: the clinic's side. Started with the inbox's token, sent in pieces (to Spine on a disk, to the bucket's own session
+  // on a bucket), finished, and then named in a visit's envelope; the patient's device takes it in from its own side, below. ----
+
+  app.options('/api/inbox/:id/studies', async (_req, reply) => openToClinics(reply).status(204).send());
+  app.options('/api/inbox/:id/studies/:sid', async (_req, reply) => openToClinics(reply).status(204).send());
+  app.options('/api/inbox/:id/studies/:sid/finish', async (_req, reply) => openToClinics(reply).status(204).send());
+  app.options('/api/inbox/studies/:uid', async (_req, reply) => openToClinics(reply).status(204).send());
+  // The pieces come from a staff browser straight to Spine: their answers say any origin may read them.
+  app.addHook('onRequest', async (req, reply) => { if (req.url.startsWith('/api/inbox/studies/')) openToClinics(reply); });
+
+  const studyOut = (st: InboxStudyRecord, received: number) => ({ id: st.id, size: st.size, received, state: st.state, expires_at: st.expires_at });
+  /** How many bytes of a study the store holds; null when it no longer has it (a bucket's session that ended). */
+  const studyReceived = async (st: InboxStudyRecord): Promise<number | null> => {
+    const r = objects().resumable;
+    if (r.kind === 'direct') return st.session ? r.received(st.session, st.size) : null;
+    // On a disk, what is staged, or, for a study whose bytes were put in their place and not yet marked ready, the object.
+    const staged = await r.received(studyKey(st.inbox_id, st.id));
+    return staged > 0 ? staged : ((await objects().size(studyKey(st.inbox_id, st.id))) ?? 0);
+  };
+  /** This inbox's study, still in its time. */
+  const ownStudy = async (inbox: InboxRecord, id: string) => {
+    const st = ID.test(id) ? await store().inboxes.study(id) : null;
+    return st && st.inbox_id === inbox.id && st.expires_at > new Date().toISOString() ? st : null;
+  };
+  const gone = (reply: FastifyReply) => openToClinics(reply).status(404).send({ error: 'no such study of this inbox, or its time has passed', code: 'not_found' });
+
+  app.post<{ Params: { id: string }; Body: { size?: unknown } }>('/api/inbox/:id/studies', {
+    onRequest: gate({ max: 30, windowMs: 60 * MINUTE }), config: { rateLimit: { max: 600, timeWindow: '1 hour' } },
+  }, async (req, reply) => {
+    const inbox = req.clinicInbox!;
+    const size = Number(req.body?.size);
+    if (!Number.isSafeInteger(size) || size < 1) return openToClinics(reply).status(400).send({ error: 'in the body, the size in bytes of the sealed study', code: 'invalid' });
+    if (size > study.sealedBytes) return openToClinics(reply).status(413).send({ error: `a study is ${Math.floor(study.sealedBytes / 1024 / 1024)} MB at most, sealed`, code: 'too_big' });
+    // Sent again (its answer was lost): the same study, with a new token for a disk's pieces, since a token is kept only as its hash.
+    const again = await onlyOnce(req, openToClinics(reply), `inbox:${inbox.id}`, bodyHash(req, 'study', String(size)), async kept => {
+      const earlier = await ownStudy(inbox, String((JSON.parse(kept) as { study_id?: unknown }).study_id ?? ''));
+      const received = earlier?.state === 'sending' ? await studyReceived(earlier) : null;
+      if (!earlier || received === null) { openToClinics(reply).status(404).send({ error: 'the study this request started has ended: start another', code: 'not_found' }); return; }
+      let more: { url: string; headers: Record<string, string> };
+      if (earlier.session) more = { url: earlier.session, headers: {} };
+      else {
+        const token = randomBytes(32).toString('base64url');
+        await store().inboxes.setStudyToken(earlier.id, hashOf(token));
+        more = { url: publicUrl(`/api/inbox/studies/${earlier.id}`), headers: { 'X-Upload-Token': token } };
+      }
+      openToClinics(reply).send({ study: { ...studyOut(earlier, received), ...more, piece_multiple: PIECE_UNIT } });
+    });
+    if (again) return reply;
+    const resumable = objects().resumable;
+    if (resumable.kind === 'pieces' && !(await spaceFor(size))) return openToClinics(reply).status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
+    const now = new Date();
+    const st: InboxStudyRecord = {
+      id: randomBytes(16).toString('base64url'), inbox_id: inbox.id, user_id: inbox.user_id, size, session: null, token_hash: null, state: 'sending',
+      created_at: now.toISOString(), expires_at: new Date(now.getTime() + UPLOAD_MS).toISOString(),
+    };
+    let headers: Record<string, string> = {};
+    if (resumable.kind === 'pieces') {
+      // Spine takes the pieces itself: the token goes in a header, never in the address, so no log line holds it.
+      const token = randomBytes(32).toString('base64url');
+      st.token_hash = hashOf(token);
+      headers = { 'X-Upload-Token': token };
+    }
+    // Room beside what waits in this inbox and the account's, taken in one statement, before a bucket's session exists to be left behind.
+    if (!(await store().inboxes.startStudy(st, study.perInbox, study.accountBytes, study.appBytes))) {
+      return openToClinics(reply).status(429).send({ error: 'the inbox, the patient’s inboxes together or the app’s studies together hold all they may until what waits is taken in or its time passes', code: 'full' });
+    }
+    let url: string;
+    if (resumable.kind === 'direct') {
+      const origin = typeof req.headers.origin === 'string' && /^https?:\/\/[^/\s]+$/.test(req.headers.origin) ? req.headers.origin : null;
+      let session: string | null = null;
+      try {
+        session = await resumable.start(studyKey(st.inbox_id, st.id), size, origin);
+        await store().inboxes.setStudySession(st.id, session);
+      } catch (err) {
+        // A session whose address could not be kept would be left without a row: it is ended, and the room given back.
+        if (session) await resumable.cancel(session).catch(logFailure('ending a bucket upload session whose address could not be kept', { study: st.id }));
+        await store().inboxes.endStudy(st.id);
+        throw err;
+      }
+      url = session;
+    } else {
+      url = publicUrl(`/api/inbox/studies/${st.id}`);
+    }
+    if (req.idempotency) req.idempotency.keep = JSON.stringify({ study_id: st.id });
+    return openToClinics(reply).send({ study: { ...studyOut(st, 0), url, headers, piece_multiple: PIECE_UNIT } });
+  });
+
+  app.get<{ Params: { id: string; sid: string } }>('/api/inbox/:id/studies/:sid', { onRequest: gate({ max: 600, windowMs: MINUTE }), config: { rateLimit: { max: 12_000, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const st = await ownStudy(req.clinicInbox!, req.params.sid);
+    const received = st ? (st.state === 'ready' ? st.size : await studyReceived(st)) : null;
+    if (!st || received === null) return gone(reply);
+    return openToClinics(reply).send({ study: studyOut(st, received) });
+  });
+
+  app.post<{ Params: { id: string; sid: string } }>('/api/inbox/:id/studies/:sid/finish', { onRequest: gate({ max: 120, windowMs: MINUTE }), config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const inbox = req.clinicInbox!;
+    const done = (st: InboxStudyRecord) => openToClinics(reply).send({ study: studyOut(st, st.size) });
+    const seen = await ownStudy(inbox, req.params.sid);
+    if (seen?.state === 'ready') return done(seen);
+    const received = seen ? await studyReceived(seen) : null;
+    if (!seen || received === null) return gone(reply);
+    if (received < seen.size) return openToClinics(reply).status(409).send({ error: 'not every byte has come: send the rest, then finish', code: 'incomplete', received, size: seen.size });
+    const key = studyKey(seen.inbox_id, seen.id);
+    const resumable = objects().resumable;
+    // What the store holds is what was declared, or nothing is kept: a bucket may take more bytes than its session was told; this is where that is refused.
+    const holds = resumable.kind === 'pieces' ? received : await objects().size(key);
+    if (holds !== seen.size) {
+      await discardStudy(seen);
+      return openToClinics(reply).status(409).send({ error: 'the store does not hold the size that was declared; start again', code: 'size' });
+    }
+    // The bytes are put in their place first and the row marked after: a finish cut off between them is repaired by the next (the object is there whole and
+    // nothing is staged), where the other order left a ready study with no object. Two finishes at the same moment: one renames, the other finds it done.
+    if (resumable.kind === 'pieces' && (await resumable.received(key)) > 0) {
+      try {
+        await resumable.complete(key);
+      } catch (err) {
+        if ((await objects().size(key)) !== seen.size) throw err;
+      }
+    }
+    // Marked once; the loser of two finishes at the same moment gets the winner's answer.
+    if (!(await store().inboxes.finishStudy(seen.id, inbox.id, new Date(Date.now() + study.readyMs).toISOString()))) {
+      const again = await ownStudy(inbox, seen.id);
+      return again?.state === 'ready' ? done(again) : gone(reply);
+    }
+    return done((await store().inboxes.study(seen.id))!);
+  });
+
+  app.delete<{ Params: { id: string; sid: string } }>('/api/inbox/:id/studies/:sid', { onRequest: gate({ max: 120, windowMs: MINUTE }), config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const st = await ownStudy(req.clinicInbox!, req.params.sid);
+    if (!st || !(await discardStudy(st))) return gone(reply);
+    return openToClinics(reply).send({ ok: true });
+  });
+
+  // The pieces on a disk: the same requests a bucket's session takes, with the study's token in `X-Upload-Token` (`uploads/pieces.ts`).
+  await registerPieceRoute<InboxStudyRecord>(app, {
+    path: '/api/inbox/studies/:uid', name: 'inbox study',
+    find: async uid => { const st = await store().inboxes.study(uid); return st?.state === 'sending' ? st : null; },
+    stillSending: async st => {
+      const inbox = (await store().inboxes.list(st.user_id)).find(i => i.id === st.inbox_id);
+      return !!inbox && inbox.state === 'open' && (!inbox.app_id || (await store().apps.byId(inbox.app_id))?.state === 'open');
+    },
+    discard: st => discardStudy(st),
+    keyOf: st => studyKey(st.inbox_id, st.id),
+  });
+
+  // ---- The patient's device: what it may take in. A session, the account's own inbox; read in ranges, so a cut-off read goes on from where it stopped. ----
+
+  /** The ready study of one of the account's own open inboxes. */
+  const mine = async (userId: string, inboxId: string, studyId: string) => {
+    const st = ID.test(studyId) ? await store().inboxes.study(studyId) : null;
+    if (!st || st.user_id !== userId || st.inbox_id !== inboxId || st.state !== 'ready' || st.expires_at <= new Date().toISOString()) return null;
+    return st;
+  };
+  app.get<{ Params: { id: string; sid: string } }>('/api/inboxes/:id/studies/:sid', { preHandler: [requireAuth] }, async (req, reply) => {
+    const st = await mine(req.userId, req.params.id, req.params.sid);
+    if (!st) return reply.status(404).send({ error: 'no such study, or its time has passed', code: 'not_found' });
+    return reply.header('Cache-Control', 'no-store').send({ study: { id: st.id, size: st.size, expires_at: st.expires_at } });
+  });
+
+  // The sealed bytes, whole or a range (`Range`, `If-Range`): the same read as a vault object, with the account's read slots.
+  app.get<{ Params: { id: string; sid: string } }>('/api/inboxes/:id/studies/:sid/object', { preHandler: [requireAuth], config: { rateLimit: { max: 6000, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const st = await mine(req.userId, req.params.id, req.params.sid);
+    if (!st) return reply.status(404).send({ error: 'no such study, or its time has passed', code: 'not_found' });
+    const etag = `"${st.id}"`;
+    // Streamed, and no more reads open at once than one account may have (S-58): the study is never held whole in memory.
+    const release = readSlots.take(`study:${req.userId}`);
+    if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
+    let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
+    try {
+      opened = await objects().stream(studyKey(st.inbox_id, st.id), rangeAsked(req.headers, etag));
+    } catch (err) {
+      release();
+      if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
+      throw err;
+    }
+    if (!opened) { release(); return reply.status(404).send({ error: 'no such study, or its time has passed', code: 'not_found' }); }
+    opened.body.once('close', release);
+    opened.body.on('error', err => req.log.error({ err }, 'a study could not be read to the end'));
+    return streamedHeaders(reply, opened, etag).header('content-type', 'application/octet-stream').header('cache-control', 'no-store').send(opened.body);
+  });
+
+  // The patient's device has taken the study in, or the person declined it: its bytes and row go. Taken once: a second call finds nothing.
+  app.delete<{ Params: { id: string; sid: string } }>('/api/inboxes/:id/studies/:sid', { preHandler: [requireAuth] }, async (req, reply) => {
+    const st = await mine(req.userId, req.params.id, req.params.sid);
+    if (!st || !(await discardStudy(st))) return reply.status(404).send({ error: 'no such study, or its time has passed', code: 'not_found' });
+    return reply.send({ ok: true });
   });
 
   app.get<{ Params: { id: string } }>('/api/inbox/:id/replies', { onRequest: gate({ max: 120, windowMs: MINUTE }), config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {

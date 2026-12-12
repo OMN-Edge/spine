@@ -244,6 +244,22 @@ export interface InboxRecord {
 export interface InboxDeliveryRecord { id: string; inbox_id: string; body: string; size: number; created_at: string }
 export interface InboxReplyRecord { id: string; inbox_id: string; body: string; created_at: string }
 
+/** A large file a clinic is sending to a patient's inbox, or has sent and the patient's device has not yet taken (docs/integrations.md, "A large file in a visit"). */
+export interface InboxStudyRecord {
+  id: string;
+  inbox_id: string;
+  user_id: string;
+  /** The sealed object's bytes. */
+  size: number;
+  /** A bucket's upload session address; null on a disk. */
+  session: string | null;
+  /** The hash of the token a disk's pieces carry; null for a bucket. */
+  token_hash: string | null;
+  state: 'sending' | 'ready';
+  created_at: string;
+  expires_at: string;
+}
+
 export interface InboxRepository {
   create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'> & { app_id?: string | null; clinic_pin?: string | null }): Promise<void>;
   /** The account's inboxes, each with how many deliveries wait in it. */
@@ -260,9 +276,38 @@ export interface InboxRepository {
    * Keeps a delivery in an open inbox, unless `maxWaiting` wait already, or they would pass `maxBytes`, or what waits in all the account's inboxes
    * would pass `maxAccountBytes` (one account cannot fill the server with inboxes).
    */
-  deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number, maxAccountBytes: number): Promise<'ok' | 'full'>;
+  deliver(inboxId: string, delivery: InboxDeliveryRecord, maxWaiting: number, maxBytes: number, maxAccountBytes: number, caps?: { totalBytes?: number; appBytes?: number }): Promise<'ok' | 'full'>;
+  /** The deliveries waiting, oldest first, as many as fit in `maxBytes` of bodies (at least one), and whether more wait. */
+  deliveriesPage(userId: string, inboxId: string, maxBytes: number): Promise<{ deliveries: InboxDeliveryRecord[]; more: boolean }>;
   /** The replies waiting for the clinic, removed as they are given. */
   takeReplies(inboxId: string): Promise<InboxReplyRecord[]>;
+
+  // Large files in a visit.
+  /**
+   * Keeps the study's row in an open inbox, in one statement, unless the inbox already holds `maxStudies`, or the bytes of what waits in all the account's inboxes
+   * with this one's would pass `maxAccountBytes`, or those of all the app's studies would pass `maxAppBytes`. A study past its time, not yet swept, is not counted. False,
+   * with nothing kept, then.
+   */
+  startStudy(study: InboxStudyRecord, maxStudies: number, maxAccountBytes: number, maxAppBytes?: number): Promise<boolean>;
+  study(studyId: string): Promise<InboxStudyRecord | null>;
+  /** A bucket's session address, kept once the bucket made it (after the room was kept, so a session is never left without a row). */
+  setStudySession(studyId: string, session: string): Promise<void>;
+  /** A new token for a disk study's pieces (the request that started it was sent again): the one given before stops working. */
+  setStudyToken(studyId: string, tokenHash: string): Promise<void>;
+  /** Marks it finished, once: false when it was not sending (finished already, or gone). `expiresAt` is how long the patient's device has to take it. */
+  finishStudy(studyId: string, inboxId: string, expiresAt: string): Promise<boolean>;
+  /** Removes the row; false when there was none. */
+  endStudy(studyId: string): Promise<boolean>;
+  studiesOfInbox(inboxId: string): Promise<InboxStudyRecord[]>;
+  studiesOfUser(userId: string): Promise<InboxStudyRecord[]>;
+  /** Those in inboxes made for an app (`appId`), whoever the patient: the app was closed or deleted. */
+  studiesOfApp(appId: string): Promise<InboxStudyRecord[]>;
+  /** Those in inboxes made for the apps an account registered, for that account's deletion. */
+  studiesOfAppsOf(ownerId: string): Promise<InboxStudyRecord[]>;
+  /** Those past their time, sending or ready, at most `limit`. */
+  expiredStudies(now: string, limit: number): Promise<InboxStudyRecord[]>;
+  /** Every id with a row, for finding objects nothing names. */
+  studyIds(): Promise<string[]>;
 }
 
 /**

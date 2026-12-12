@@ -1,5 +1,23 @@
 /** Doctors on Spine (the server's `routes/practices.ts`, SECURITY.md M-60): a practice, the connections with it, asks, shares addressed to a doctor, sealed messages. */
-import { path, req, post, put, del } from './http';
+import { appFetch } from '../core/client';
+import { ApiError, apiError, path, req, post, put, del } from './http';
+
+/** The first `n` bytes of a body, and no more read: the rest is cancelled. */
+export async function readHead(body: ReadableStream<Uint8Array>, n: number): Promise<Uint8Array> {
+  const reader = body.getReader();
+  const out = new Uint8Array(n);
+  let have = 0;
+  try {
+    while (have < n) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const take = Math.min(value.length, n - have);
+      out.set(value.subarray(0, take), have);
+      have += take;
+    }
+  } finally { await reader.cancel().catch(() => undefined); }
+  return have === n ? out : out.slice(0, have);
+}
 
 export type PracticeState = 'draft' | 'review' | 'open' | 'declined';
 export type PracticeRegisterBody = 'cmsr' | 'cmr' | 'other';
@@ -97,8 +115,21 @@ export const practiceApi = {
     list: () => req<{ inboxes: ClinicInbox[] }>('/api/inboxes'),
     end: (id: string) => post<{ ok: boolean }>(path`/api/inboxes/${id}/end`, {}),
     pin: (id: string, pin: string) => put<{ ok: boolean }>(path`/api/inboxes/${id}/pin`, { pin }),
-    deliveries: (id: string) => req<{ deliveries: Array<{ id: string; body: string; created_at: string }> }>(path`/api/inboxes/${id}/deliveries`),
+    /** What waits, oldest first, as many as fit in about twenty megabytes; `more` says there are more, to be asked for once these are taken. */
+    deliveries: (id: string) => req<{ deliveries: Array<{ id: string; body: string; created_at: string }>; more?: boolean }>(path`/api/inboxes/${id}/deliveries`),
     take: (id: string, delivery: string) => del<{ ok: boolean }>(path`/api/inboxes/${id}/deliveries/${delivery}`),
     reply: (id: string, body: string) => post<{ ok: boolean }>(path`/api/inboxes/${id}/replies`, { body }),
+    /** A large file a clinic sent with a visit (the server's `routes/inboxes.ts`): its sealed size, a range of its sealed bytes, and telling Spine it was taken or declined. */
+    studySize: (id: string, study: string) => req<{ study: { size: number } }>(path`/api/inboxes/${id}/studies/${study}`).then(r => r.study.size),
+    studyRange: async (id: string, study: string, start: number, end: number): Promise<Uint8Array> => {
+      const res = await appFetch(path`/api/inboxes/${id}/studies/${study}/object`, { headers: { Range: `bytes=${start}-${end}` } });
+      if (res.status === 206) return new Uint8Array(await res.arrayBuffer());
+      if (!res.ok) throw await apiError(res);
+      // A proxy that dropped the Range sends the whole study: it is never read whole. From the start, what was asked for is taken and the rest left; from
+      // anywhere else it is refused, since reading on to it would be reading all that comes before.
+      if (start !== 0 || !res.body) { await res.body?.cancel(); throw new ApiError('the server did not answer the range asked for', 502, 'range'); }
+      return readHead(res.body, end + 1);
+    },
+    dropStudy: (id: string, study: string) => del<{ ok: boolean }>(path`/api/inboxes/${id}/studies/${study}`),
   },
 };

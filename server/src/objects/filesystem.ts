@@ -91,6 +91,21 @@ export function createFilesystemObjects(root: () => string, options: { pieceIdle
         durableEntry(path.dirname(target));
       },
       async cancel(key) { fs.rmSync(staged(key), { force: true }); },
+      async staged(prefix) {
+        checkPrefix(prefix);
+        const found: string[] = [];
+        const walk = (relative: string) => {
+          let entries: fs.Dirent[];
+          try { entries = fs.readdirSync(inside(relative), { withFileTypes: true }); } catch { return; }
+          for (const entry of entries) {
+            const child = relative ? `${relative}/${entry.name}` : entry.name;
+            if (entry.isDirectory()) walk(child);
+            else if (entry.name.endsWith(PIECES) && child.startsWith(prefix)) found.push(child.slice(0, -PIECES.length));
+          }
+        };
+        walk(prefix.slice(0, prefix.lastIndexOf('/') + 1).replace(/\/$/, ''));
+        return found;
+      },
     },
 
     async put(key, bytes) {

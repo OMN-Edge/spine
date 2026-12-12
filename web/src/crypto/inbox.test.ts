@@ -147,6 +147,22 @@ describe('a clinic’s inbox', () => {
     const reply = await sealReply(key!, clinic.clinic.box_key, { v: 1, kind: 'link', address: 'https://spine.test/share/abc#key', until: '2026-12-09T12:00:00.000Z' });
     expect(clinic.read(inbox.code, reply)).toEqual({ v: 1, kind: 'link', address: 'https://spine.test/share/abc#key', until: '2026-12-09T12:00:00.000Z' });
   });
+  it('takes a visit that offers large files, in the form the guide gives, and refuses one with a study that is not', async () => {
+    const sofia = await account();
+    const inbox = await newInbox(sofia, 'https://spine.test');
+    const key = (await openInboxKey(sofia, inbox.id, inbox.sealedPrivateKey))!;
+    const clinic = await clinicApp('Clinica Albastră');
+    const study = { id: 'study-0123456789abcdef', inbox: inbox.id, name: 'cbct-exemplu.zip', type: 'application/zip', size: 9_000_000, chunks: 3, key: 'k'.repeat(43), hash: 'h'.repeat(43) };
+    const send = (studies: unknown) => clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-12-09', title: 'Control', files: [], studies } as never });
+    const open = (body: string) => openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key, body);
+    expect(await open(send([study]))).toMatchObject({ ok: true, envelope: { visit: { studies: [study] } } });
+    for (const bad of [{ ...study, inbox: 'inbox-of-another-0001' }, { ...study, inbox: undefined }, { ...study, chunks: 2 }, { ...study, key: 'short' }, { ...study, size: 0 }, { ...study, size: 3 * 1024 ** 3 }, { ...study, id: 'x' }, { ...study, name: '' }, 'not an object']) {
+      expect(await open(send([bad]))).toEqual({ ok: false, why: 'malformed' });
+    }
+    expect(await open(send(Array.from({ length: 6 }, () => study)))).toEqual({ ok: false, why: 'malformed' });
+    expect(await open(send('not a list'))).toEqual({ ok: false, why: 'malformed' });
+  });
+
   /** A visit signed with a cabinet's own key (the app's server never holds it) and the certificate the app made for that key: the guide's step 4, played whole. */
   describe('signed with a cabinet’s key', () => {
     const DAY = 24 * 3_600_000;

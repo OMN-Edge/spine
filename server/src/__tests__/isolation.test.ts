@@ -170,6 +170,9 @@ describe('P1 — deny by default', () => {
     'GET /api/dr/:slug',
     // A clinic's software writing to an inbox a patient connected: no session, the inbox's token is the proof, and without it every route is one 404 (inboxes.test.ts, docs/integrations.md).
     'GET /api/inbox/:id', 'POST /api/inbox/:id/deliveries', 'GET /api/inbox/:id/replies', 'OPTIONS /api/inbox/:id', 'OPTIONS /api/inbox/:id/deliveries', 'OPTIONS /api/inbox/:id/replies',
+    // A large file in a visit (docs/integrations.md, "A large file in a visit"): the same, with the study's token for the pieces on a disk (inbox-studies.test.ts).
+    'POST /api/inbox/:id/studies', 'GET /api/inbox/:id/studies/:sid', 'POST /api/inbox/:id/studies/:sid/finish', 'DELETE /api/inbox/:id/studies/:sid', 'PUT /api/inbox/studies/:uid',
+    'OPTIONS /api/inbox/:id/studies', 'OPTIONS /api/inbox/:id/studies/:sid', 'OPTIONS /api/inbox/:id/studies/:sid/finish', 'OPTIONS /api/inbox/studies/:uid',
     // "Sign in with Spine" (M-61): what an app reads to sign people in, an app's public name for the consent page, the code's exchange (PKCE, the
     // app's secret) and who signed in (the token): none takes a session.
     // The clinic backbone's preflight (M-62): every other backbone route answers 401 without a session.

@@ -6,7 +6,7 @@ import type { PlanStateRepository } from './types/plans.js';
 import type { AppRepository, InboxRepository, PracticeRepository } from './types/practices.js';
 import type { BackboneRepository } from './types/backbone.js';
 import type { VaultRepository, SharedRepository } from './types/sealed.js';
-import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
+import type { SourceFileRepository, PageRepository, DocumentRepository, ExtractedFieldRepository, MeasurementRepository, DoctorRepository, MatchDecisionRepository, Change, ChangeLog, FileRegistryRepository, TagRepository, ShareLinkRepository, TermTranslationRepository, TranslationRepository, EmbeddingRepository, RegroupPlanRepository, ReminderRepository, EmergencyRepository, GuideRepository, KeptFileRepository, ConversationRepository, EpisodeRepository, LinkRepository } from './types/records.js';
 
 export * from './types/identity.js';
 export * from './types/billing.js';
@@ -180,6 +180,7 @@ export interface RecordsStore {
   conversations: ConversationRepository;
   regroupPlans: RegroupPlanRepository;
   guide: GuideRepository;
+  keptFiles: KeptFileRepository;
   emergency: EmergencyRepository;
   reminders: ReminderRepository;
   matchDecisions: MatchDecisionRepository;

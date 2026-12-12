@@ -18,6 +18,7 @@ import { rewardDue } from './plans/invitations.js';
 import { mailWaitingAlerts } from './plans/watch.js';
 import { reasonOf } from './failure.js';
 import { sweepUploads } from './backbone/erase.js';
+import { sweepStudies } from './inbox-studies.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -72,6 +73,8 @@ export const JOBS: Job[] = [
   { name: 'removing old app events', run: () => getAccountsStore().apps.pruneEvents(new Date(Date.now() - 365 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString()) },
   // A clinic's large records not finished within their day (docs/clinic-backbone.md, "Large records").
   { name: 'removing unfinished clinic uploads', run: () => sweepUploads() },
+  // Large files in a visit that were not finished, or that the patient's device did not take in by their time (docs/integrations.md, "A large file in a visit").
+  { name: 'removing large files nobody took in', run: () => sweepStudies() },
   // Where the country file is kept in the bucket, once a day; nothing anywhere else.
   { name: 'refreshing the country file', run: () => refreshCountryFile() },
 ];

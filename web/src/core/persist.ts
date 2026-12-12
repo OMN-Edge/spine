@@ -1,5 +1,5 @@
 import { sodium, sodiumNow } from '../crypto/sodium';
-import { memory } from './shims/fs';
+import { KEPT, memory } from './shims/fs';
 import { limiter } from 'spine-core/concurrency';
 import { currentClockOffset } from 'spine-core/store/sync';
 import type { Change, ChangeLog, FileRegistryRepository } from 'spine-core/store/types';
@@ -463,6 +463,8 @@ export class Persistence {
     // What was sent is settled, unless it was written again meanwhile; scratch is never sent and is simply let go.
     const unchanged = saved.filter(([path, file]) => memory.take(path) === file).map(([path]) => path);
     memory.settle({ written: [...unchanged, ...written.filter(path => SCRATCH.test(path))], removed });
+    // A kept file's pieces (a scan the person took in) are large and the vault has them now: they are not held in memory, whatever their number (`KEPT`).
+    for (const path of unchanged) if (KEPT.test(path)) memory.evict(path);
 
     const threshold = this.tidy ? TIDY_AFTER : COMPACT_AFTER;
     // A new snapshot costs as much as the records are large, so it waits for a save that brings no deletion of its own: several in a row cost one.

@@ -216,6 +216,62 @@ try {
   await pat.waitFor('Timeline', 5000);
   check(!(await pat.text()).includes('Expired-certificate X-ray 38'), 'a visit whose certificate had ended before it reached Spine is not taken in');
 
+  // A large file in a visit (the guide's "A large file in a visit"): the app seals a 40 MB study in chunks, sends it in pieces to Spine, and names it in a
+  // visit; the patient's device records the offer, the person takes it in, and it is saved to the vault a piece at a time, then downloaded and compared.
+  const STUDY_CHUNK = 4 * 1024 * 1024;
+  const content = randomBytes(40 * 1024 * 1024);
+  const nChunks = Math.ceil(content.length / STUDY_CHUNK);
+  const sealedSize = 4 + 16 + 1040 + content.length + 16 * nChunks;
+  const studyStart = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ size: sealedSize }) });
+  const study = studyStart.ok ? (await studyStart.json()).study : null;
+  check(!!study?.id && study.piece_multiple === 262144, `the app starts a study with the inbox's token (${studyStart.status})`);
+  const studyKey = s.randombytes_buf(32);
+  const subkey = s.crypto_kdf_derive_from_key(32, 1, 'SPINEbig', studyKey);
+  const prefix = s.randombytes_buf(16);
+  const nonceOf = last => { const n = new Uint8Array(24); n.set(prefix, 0); n.set(last, 16); return n; };
+  const sealedStudy = new Uint8Array(sealedSize);
+  sealedStudy.set([0x53, 0x50, 0x53, 0x32], 0);
+  sealedStudy.set(prefix, 4);
+  const header = JSON.stringify({ v: 2, inbox: sealed.inbox.inbox, study: study.id, name: 'cbct-exemplu.zip', type: 'application/zip', chunk: STUDY_CHUNK, chunks: nChunks, size: content.length }).padEnd(1024, ' ');
+  sealedStudy.set(s.crypto_secretbox_easy(s.from_string(header), nonceOf(new Uint8Array(8).fill(0xff)), subkey), 20);
+  for (let i = 0; i < nChunks; i++) {
+    const index = new Uint8Array(8); new DataView(index.buffer).setBigUint64(0, BigInt(i), false);
+    sealedStudy.set(s.crypto_secretbox_easy(content.subarray(i * STUDY_CHUNK, (i + 1) * STUDY_CHUNK), nonceOf(index), subkey), 1060 + i * (STUDY_CHUNK + 16));
+  }
+  let sentAll = true;
+  const PIECE = 8 * 1024 * 1024;
+  for (let at = 0; at < sealedSize; at += PIECE) {
+    const end = Math.min(at + PIECE, sealedSize);
+    const r = await fetch(`${base}${new URL(study.url).pathname}`, { method: 'PUT', headers: { ...study.headers, 'content-range': `bytes ${at}-${end - 1}/${sealedSize}`, 'content-type': 'application/octet-stream' }, body: sealedStudy.subarray(at, end) });
+    if (r.status !== (end === sealedSize ? 200 : 308)) sentAll = false;
+  }
+  const studyDone = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies/${study.id}/finish`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}` } });
+  check(sentAll && studyDone.ok && (await studyDone.json()).study?.state === 'ready', 'the sealed study goes to Spine in pieces and is finished');
+  const studyEnvelope = JSON.stringify({ v: 1, clinic: { name: 'Clinica Exemplu (as its envelope says)', sign_key: keyFile.sign.public, box_key: keyFile.box.public }, at: new Date().toISOString(), kind: 'visit',
+    visit: { date: '2026-12-09', title: 'CBCT, tooth 36', files: [], studies: [{ id: study.id, inbox: sealed.inbox.inbox, name: 'cbct-exemplu.zip', type: 'application/zip', size: content.length, chunks: nChunks, key: to64(studyKey), hash: to64(s.crypto_generichash(32, sealedStudy, null)) }] } });
+  const studySigned = JSON.stringify({ envelope: studyEnvelope, sig: to64(s.crypto_sign_detached(s.from_string(studyEnvelope), b64(keyFile.sign.private))) });
+  const studySent = await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/deliveries`, { method: 'POST', headers: { authorization: `Bearer ${sealed.inbox.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ body: to64(s.crypto_box_seal(s.from_string(studySigned), b64(sealed.inbox.key))) }) });
+  check(studySent.ok, `the visit that names the study is delivered (${studySent.status})`);
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  let offered = false;
+  for (let t = 0; t < 60000 && !offered; t += 3000) { await pat.go('/upload'); offered = await pat.waitFor('cbct-exemplu.zip', 3000); }
+  check(offered && await pat.waitFor('Large files kept as they are', 2000) && await pat.waitFor('Sent by Clinica Exemplu', 2000), 'the device offers the study on the Upload page, with its name and who sent it, and has taken the visit out of the inbox');
+  const atSpine = async () => (await fetch(`${base}/api/inbox/${sealed.inbox.inbox}/studies/${study.id}`, { headers: { authorization: `Bearer ${sealed.inbox.token}` } })).status;
+  check(await atSpine() === 200, 'Spine still holds the sealed study until the person decides');
+  await pat.press('Take it in');
+  check(await pat.waitFor('Download', 240000), 'the person takes it in, and it is saved to the vault a piece at a time');
+  check(await atSpine() === 404, 'Spine let go of the sealed study once it was saved and checked');
+  // Downloaded as the browser would without a save dialog (this headless Chrome has none): gathered from the pieces the core reads back.
+  const studyDownloads = fs.mkdtempSync(path.join(os.tmpdir(), 'spine-clinic-app-study-'));
+  await (await pat.p.createCDPSession()).send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: studyDownloads });
+  await pat.p.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); });
+  await pat.press('Download');
+  let got = null;
+  for (let t = 0; t < 60000 && !got; t += 500) { const f = fs.readdirSync(studyDownloads).find(x => x === 'cbct-exemplu.zip'); if (f) got = fs.readFileSync(path.join(studyDownloads, f)); else await wait(500); }
+  check(!!got && got.length === content.length && createHash('sha256').update(got).digest('hex') === createHash('sha256').update(content).digest('hex'), `the download is the file the clinic sent, byte for byte (${got?.length ?? 'none'} of ${content.length})`);
+  fs.rmSync(studyDownloads, { recursive: true, force: true });
+
   // The app's feed (the guide's step 8): it proves itself with an assertion signed by its own key, and reads that the visit was taken in.
   await wait(2500);
   const issuer = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()).issuer;

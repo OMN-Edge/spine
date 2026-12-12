@@ -3,6 +3,7 @@ import { open, seal } from './seal.js';
 import { openPin, sealPin } from './delegation.js';
 import type { UnlockedKeys } from './keys.js';
 import { clinicRecordText, parseClinicRecord, type ClinicRecord } from 'spine-core/clinic-record';
+import { MAX_STUDY_BYTES, chunksOf, type StudyOffered } from './study.js';
 
 /**
  * A clinic's app a patient allowed to send them visits (docs/integrations.md, SECURITY.md **M-60**, **M-61**), on the patient's device. When they
@@ -33,6 +34,8 @@ export interface ClinicSaid { name: string; sign_key: string; box_key: string }
 export interface DeliveredFile { name: string; type: string; data: string; record?: ClinicRecord }
 /** At most this many files and records in one visit: a larger one is sent in several deliveries. */
 export const VISIT_ITEMS = 20;
+/** At most this many large files in one visit. */
+export const MAX_STUDIES = 5;
 /**
  * What an app says of a cabinet's key: the cabinet (its id and its name for itself), the Ed25519 public key its staff devices sign with, and the days it is
  * good for (ninety at most). The app signs this JSON, as sent, with its registered signing key: `via` holds the string and the signature.
@@ -48,7 +51,7 @@ export interface ViaCabinet { name: string; cabinet: string }
 
 export type Envelope = { v: 1; clinic: ClinicSaid; at: string; /** Present when the visit is signed with a cabinet's key, which `clinic`'s app vouches for. */ via?: Vouched } & (
   /** `records`: visits the clinic sent as a record alone, with no file. */
-  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[] } }
+  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[]; /** Large files the visit offers, kept as they are and not read (`study.ts`). */ studies?: StudyOffered[] } }
   | { kind: 'link_request'; request: { hours: number; note?: string } }
 );
 export interface Signed { envelope: string; sig: string }
@@ -95,9 +98,13 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   if (envelope?.v !== 1 || typeof envelope.clinic?.sign_key !== 'string' || typeof envelope.clinic?.box_key !== 'string' || typeof envelope.clinic?.name !== 'string') return { ok: false, why: 'malformed' };
   // Each kind carries what it needs, in the form the guide gives: anything else is not taken in, whoever signed it.
   const isFile = (f: unknown) => !!f && typeof (f as DeliveredFile).name === 'string' && typeof (f as DeliveredFile).type === 'string' && typeof (f as DeliveredFile).data === 'string';
+  const b64id = /^[A-Za-z0-9_-]{16,64}$/, b64key = /^[A-Za-z0-9_-]{43}$/;
+  const isStudy = (x: unknown) => { const o = x as StudyOffered; return !!o && typeof o.id === 'string' && b64id.test(o.id) && o.inbox === inbox.id && typeof o.name === 'string' && o.name.length >= 1 && o.name.length <= 200 && typeof o.type === 'string' && o.type.length <= 100
+    && Number.isSafeInteger(o.size) && o.size >= 1 && o.size <= MAX_STUDY_BYTES && o.chunks === chunksOf(o.size) && typeof o.key === 'string' && b64key.test(o.key) && typeof o.hash === 'string' && b64key.test(o.hash); };
   const shaped = envelope.kind === 'visit'
     ? typeof envelope.visit?.date === 'string' && typeof envelope.visit?.title === 'string' && Array.isArray(envelope.visit?.files) && envelope.visit.files.every(isFile)
       && (envelope.visit.records === undefined || Array.isArray(envelope.visit.records))
+      && (envelope.visit.studies === undefined || (Array.isArray(envelope.visit.studies) && envelope.visit.studies.length <= MAX_STUDIES && envelope.visit.studies.every(isStudy)))
     : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
   if (!shaped) return { ok: false, why: 'malformed' };
   if (envelope.via !== undefined && (typeof envelope.via !== 'object' || envelope.via === null || typeof envelope.via.cert !== 'string' || typeof envelope.via.sig !== 'string')) return { ok: false, why: 'malformed' };

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Transform, type Readable } from 'node:stream';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Transform } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
 import { backboneStateBytes } from '../config.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
@@ -10,6 +10,7 @@ import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable, spanOf } from '../objects/types.js';
 import { bytesSent, rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
 import { abandonUpload, discardUpload, recordKey } from '../backbone/erase.js';
+import { PIECE_UNIT, UPLOAD_MS, registerPieceRoute } from '../uploads/pieces.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { readSlots } from '../read-slots.js';
 import { backboneReadBytesPerHour, readBudget } from '../read-budget.js';
@@ -53,13 +54,6 @@ export const clinicBytes = (env: NodeJS.ProcessEnv = process.env): number => {
   const mb = Number(env.SPINE_BACKBONE_CLINIC_MB ?? CLINIC_MB);
   return (Number.isFinite(mb) && mb > 0 ? Math.floor(mb) : CLINIC_MB) * 1024 * 1024;
 };
-/** How long a large record may take to arrive: a slow connection has a day; a bucket's own session would last a week, so Spine ends it sooner. */
-export const UPLOAD_MS = 24 * 3_600_000;
-/** Google's rule for a piece of a resumable upload, kept on a disk too so an app tried on one works on the other: all but the last a multiple of 256 KiB. */
-const PIECE_UNIT = 256 * 1024;
-/** One piece on a disk: the proxy in front takes 200 MB (nginx/spine.conf); 8 to 64 MiB is what the guide advises. */
-const PIECE_BYTES = 128 * 1024 * 1024;
-
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 /** Requests refused for want of a session or a token, from one address: counted before any body is read, so none sends heavy bodies without one. */
@@ -754,76 +748,13 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     return reply.send({ ok: true });
   });
 
-  // The pieces, on a store that is a disk: the same requests a bucket's session takes (`Content-Range`, 308 with `Range` until the last), with the
-  // upload's token in `X-Upload-Token` in place of the bucket's address. The token is checked before any of the body is read, and refusals are counted
-  // for the address they come from, so no one sends heavy bodies without one; with it, the upload's own count. One piece at a time for an upload:
-  // two copies of a piece sent at once (a retry) would otherwise both be written.
-  const writing = new Map<string, Promise<unknown>>();
-  const pieceRefusals = windowCounter('backbone piece refused calls');
-  const piecesOf = windowCounter('backbone upload pieces');
-  await app.register(async scope => {
-    scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
-    const pieceUpload = async (req: FastifyRequest<{ Params: { uid: string } }>, reply: FastifyReply) => {
-      const token = req.headers['x-upload-token'];
-      const u = ID.test(req.params.uid) ? await store().backbone.upload(req.params.uid) : null;
-      const given = typeof token === 'string' ? Buffer.from(hashOf(token)) : null;
-      const kept = u?.token_hash ? Buffer.from(u.token_hash) : null;
-      const valid = objects().resumable.kind === 'pieces' && u && given && kept && given.length === kept.length && timingSafeEqual(given, kept) && u.expires_at > new Date().toISOString();
-      if (!valid || !u) {
-        if (await pieceRefusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
-        return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
-      }
-      if (!(await stillSending(u))) {
-        await discardUpload(u, 'ended');
-        return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' });
-      }
-      if (await piecesOf.over(`upload:${u.id}`, { max: 1200, windowMs: MINUTE })) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
-      (req as FastifyRequest & { upload?: BackboneUpload }).upload = u;
-    };
-    scope.put<{ Params: { uid: string }; Body: Readable }>('/api/backbone/uploads/:uid', { onRequest: pieceUpload, config: { rateLimit: { max: 2400, timeWindow: '1 minute' } } }, async (req, reply) => {
-      const drain = () => { const b = req.body as Readable | undefined; if (b && typeof b.resume === 'function') b.resume(); };
-      const resumable = objects().resumable;
-      const u = (req as FastifyRequest & { upload?: BackboneUpload }).upload!;
-      if (resumable.kind !== 'pieces') { drain(); return reply.status(404).send({ error: 'no such upload, or its time has passed', code: 'not_found' }); }
-      const range = /^bytes (?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(String(req.headers['content-range'] ?? ''));
-      const length = Number(req.headers['content-length'] ?? 0);
-      const key = recordKey(u.clinic_id, u.record_id);
-      const answer = (have: number) => have >= u.size
-        ? reply.status(200).send({ received: have, size: u.size })
-        : (have > 0 ? reply.header('Range', `bytes=0-${have - 1}`) : reply).status(308).send({ received: have, size: u.size });
-      if (!range || Number(range[3]) !== u.size) { drain(); return reply.status(400).send({ error: 'Content-Range: bytes <first>-<last>/<size>, or bytes */<size> to ask how far it got', code: 'range' }); }
-      // `bytes */<size>`: how far it got.
-      if (range[1] === undefined) { drain(); return answer(await resumable.received(key)); }
-      const first = Number(range[1]), last = Number(range[2]);
-      if (last < first || last >= u.size || length !== last - first + 1 || length > PIECE_BYTES || (last + 1 < u.size && length % PIECE_UNIT !== 0)) {
-        drain();
-        return reply.status(400).send({ error: `a piece's Content-Length is its range's; at most ${PIECE_BYTES / 1024 / 1024} MiB, and all but the last a multiple of 256 KiB`, code: 'piece' });
-      }
-      const write = async () => {
-        const have = await resumable.received(key);
-        // A gap is not taken (send from what is held); a piece held already is not written twice; one that overlaps adds only what is new.
-        if (first > have || last < have) { drain(); return have; }
-        if (!(await spaceFor(last + 1 - have))) { drain(); return 'storage_low' as const; }
-        // One pipeline from the request to the file (`append`): a request cut off, or quiet too long, settles it, so the next piece is not kept waiting.
-        return resumable.append(key, have, req.body as Readable, last + 1 - have, have - first);
-      };
-      // After the one before, whether it was written or not: its failure was its own request's answer.
-      const before = writing.get(u.id) ?? Promise.resolve();
-      const turn = before.then(write, write);
-      writing.set(u.id, turn);
-      try {
-        const have = await turn;
-        if (have === 'storage_low') return reply.status(507).send({ error: 'the server is short of room just now; try again later', code: 'storage_low' });
-        return answer(have);
-      } catch {
-        // A piece that broke off is not kept: the next asks from where the last whole piece ended.
-        drain();
-        return reply.status(400).send({ error: 'the piece did not arrive whole; send it again from what is held', code: 'piece', received: await resumable.received(key) });
-      } finally {
-        if (writing.get(u.id) === turn) writing.delete(u.id);
-      }
-    });
+  // The pieces, on a store that is a disk: the same requests a bucket's session takes, with the upload's token in `X-Upload-Token` (`uploads/pieces.ts`).
+  await registerPieceRoute<BackboneUpload>(app, {
+    path: '/api/backbone/uploads/:uid', name: 'backbone',
+    find: uid => store().backbone.upload(uid),
+    stillSending,
+    discard: u => discardUpload(u, 'ended'),
+    keyOf: u => recordKey(u.clinic_id, u.record_id),
   });
 
   // ---- The log: who opened or wrote what, for the clinic's owner and admins ----

@@ -5,7 +5,45 @@ import type { TranslationStop, Document, ModelWaiting, Episode, TrendName, Trend
 
 export const demoLanguageOf = (lang: string): DemoLanguage => (lang === 'ro' || lang === 'fr' || lang === 'de' ? lang : 'en');
 
+/** A file kept and not read, such as a scan a clinic sent with a visit (the core's `routes/kept-files.ts`). */
+export interface KeptFileView {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  pieces: number;
+  sent_by: string | null;
+  sent_at: string;
+  state: 'offered' | 'saving' | 'ready';
+  /** What taking it in needs from the visit that offered it (`study-take.ts`); null once it is ready. */
+  offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number } | null;
+  created_at: string;
+}
+
 export const recordsApi = {
+  keptFiles: {
+    list: () => req<{ files: KeptFileView[] }>('/api/kept-files'),
+    /** Records a study a visit offered: kept with what taking it in needs, waiting for the person to take it in or decline it. */
+    offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: NonNullable<KeptFileView['offer']> }) => post<{ file: KeptFileView; held: number[] }>('/api/kept-files', body),
+    /** The person took it in: it is saved from now on; says which pieces are in the vault already. */
+    accept: (id: string) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/accept`, undefined).then(async r => ({ file: r.file, held: await recordsApi.keptFiles.held(id) })),
+    held: (id: string) => req<{ held: number[] }>(path`/api/kept-files/${id}`).then(r => r.held),
+    /** One piece, as a file part: the core writes it as it arrives and saves it to the vault before it answers. */
+    piece: async (id: string, n: number, bytes: Uint8Array) => {
+      const form = new FormData();
+      form.append('piece', new Blob([bytes as BlobPart]), 'piece');
+      const res = await appFetch(path`/api/kept-files/${id}/pieces/${n}`, { method: 'POST', body: form });
+      if (!res.ok) throw await apiError(res);
+    },
+    finish: (id: string) => post<{ file: KeptFileView }>(path`/api/kept-files/${id}/finish`, undefined),
+    /** One piece back, whole (at most 16 MiB). */
+    readPiece: async (id: string, n: number): Promise<Uint8Array> => {
+      const res = await appFetch(path`/api/kept-files/${id}/pieces/${n}`);
+      if (!res.ok) throw await apiError(res);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    remove: (id: string) => del<{ ok: boolean }>(path`/api/kept-files/${id}`),
+  },
   emergency: {
     get: () => req<EmergencyView>('/api/emergency'),
     save: (card: import('spine-core/emergency').CardContent) => put<EmergencyView>('/api/emergency', card),

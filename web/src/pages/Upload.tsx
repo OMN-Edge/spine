@@ -1,3 +1,4 @@
+import KeptFiles from '../components/KeptFiles';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api, type ModelWaiting, type UploadDocument, type UploadSummary } from '../api';
@@ -616,6 +617,7 @@ export default function Upload() {
           </div>
         );
       })()}
+      <KeptFiles />
       {jobs.length > 0 && (
         <div className="mt-8">
           <SpineLog

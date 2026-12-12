@@ -1,3 +1,4 @@
+import { sealedSizeOf } from './crypto/study';
 import { fileOf, recordFile, visitItems, VISIT_ITEMS, type Envelope } from './crypto/inbox';
 import type { ClinicRecord } from 'spine-core/clinic-record';
 
@@ -28,4 +29,32 @@ export async function takeInVisit(envelope: Extract<Envelope, { kind: 'visit' }>
     }
   }
   return out;
+}
+
+/** Records the large files a visit offers, each kept with what taking it in needs and waiting for the person; none is downloaded here. The offer is made once: one seen again is left as it is. */
+export async function offerStudies(
+  envelope: Extract<Envelope, { kind: 'visit' }>, inboxId: string, sender: string,
+  offer: (body: { id: string; name: string; type: string; size: number; sent_by: string; sent_at: string; offer: { inbox: string; study: string; key: string; hash: string; chunks: number; sealed: number } }) => Promise<unknown>,
+): Promise<string[]> {
+  const names: string[] = [];
+  for (const st of envelope.visit.studies ?? []) {
+    await offer({ id: st.id, name: st.name, type: st.type, size: st.size, sent_by: sender, sent_at: envelope.at, offer: { inbox: inboxId, study: st.id, key: st.key, hash: st.hash, chunks: st.chunks, sealed: sealedSizeOf(st.size) } });
+    names.push(st.name);
+  }
+  return names;
+}
+
+/**
+ * What waits in an inbox comes in replies of at most about twenty megabytes (`more` says there is more): each delivery is handled once, what is left is asked
+ * for again after those are taken out. A reply with nothing not seen already (a link request kept waiting for its answer comes back) ends it, so nothing is asked for for ever.
+ */
+export async function forEachWaiting<D extends { id: string }>(read: () => Promise<{ deliveries: D[]; more?: boolean }>, handle: (d: D) => Promise<void>): Promise<void> {
+  const seen = new Set<string>();
+  for (let more = true; more;) {
+    const page = await read();
+    const fresh = page.deliveries.filter(d => !seen.has(d.id));
+    if (fresh.length === 0) break;
+    more = page.more === true;
+    for (const d of fresh) { seen.add(d.id); await handle(d); }
+  }
 }

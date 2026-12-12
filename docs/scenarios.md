@@ -1430,6 +1430,17 @@ The app knows what the visit was (the diagnosis, the treatment, the doctor, a re
 
 Status: auto (`core/src/__tests__/clinic-record.test.ts`: the record checked, its strings made safe, written out as text, the clinic's values standing over the model's; `server/src/__tests__/visit-record.test.ts`: a record read with no model call, its text alone read and added, the record kept when the model fails, a record alone made into pages, a record that does not check refused, a picture with a record taken where pictures are not read, the ordinary upload keeping no record; `web/src/crypto/inbox.test.ts`: a visit with records opened, the visit's title, date and clinic filling what a record leaves out, a record not in the guide's form keeping the visit out).
 
+### 20.5c A clinic's app sends a large file with a visit
+A cabinet keeps a CBCT or another file too large for a delivery and sends it as a study (docs/integrations.md, "A large file in a visit").
+
+- The app starts a study with the inbox's token, seals the file in chunks of 4 MiB, sends the sealed bytes in pieces (from the staff's browser straight to Spine on a disk, to the bucket's own session on a bucket), finishes it, and names it in a visit's `studies` with the key that opens it. Spine sees the size, never the content.
+- The patient's device records the offer, sealed in the vault, and takes the visit out of the inbox. On the Upload page the person sees the file's name, its size, who sent it and that it will use their storage; they take it in or decline it. A study not taken in thirty days, one not finished in a day, one whose inbox the patient ended and all of an account's when it is deleted are removed, bytes and rows.
+- Taking it in reads the sealed study a chunk at a time, opens each chunk in its place, and saves the file to the vault in pieces of 16 MiB without holding more than a piece and a chunk or two; a reload goes on from the pieces saved. A study that is not what the visit said (another inbox's or study's, a size, a chunk that does not open, a hash that is not the one named) is not kept.
+- A kept file is downloaded from the same page: through the save dialog where the browser has one, in any size; elsewhere gathered into one download up to 256 MiB, and above that the page says a computer's Chrome or Edge is needed. Safari is untested. Nothing reads a kept file, sends it to a model or puts it in a share; it is not part of an export.
+- An inbox holds at most five studies waiting, a patient's inboxes 8 GiB together, and a study at most 2 GiB of content; past them the app is told `full` or `too_big`.
+
+Status: auto (`server/src/__tests__/inbox-studies.test.ts`: the pieces, resume, the limits, a retried start, expiry and the sweep, the ending of an inbox and the deletion of an account; `kept-files.test.ts`: the device's pieces, the offer and its acceptance; `web/src/study-take.test.ts`: a chunk at a time, the memory held, resume, every refusal; `kept-download.test.ts`; `check:clinic-app`: a 40 MB study through a real Chrome, byte for byte).
+
 ### 20.6 A link for an appointment, made when it is booked
 The patient books in the clinic's app; the app sends them to Spine with the appointment's time; they give the link and go back.
 

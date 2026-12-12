@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { takeInVisit, type SendVisitFile } from './clinic-visit';
+import { forEachWaiting, offerStudies, takeInVisit, type SendVisitFile } from './clinic-visit';
+import { sealedSizeOf } from './crypto/study';
 import type { Envelope } from './crypto/inbox';
 
 // A visit taken in on the patient's device: what the device's core answered for each file is read, not assumed. Invented clinic and files.
@@ -33,5 +34,38 @@ describe('a visit taken in', () => {
     const send: SendVisitFile = async () => { sent += 1; return [{ id: `u${sent}`, status: 'processing' }]; };
     expect(await takeInVisit(visit(18, 7), 'Exemplu Dent', send)).toEqual({ taken: 20, already: 0, refused: 0, dropped: 5 });
     expect(sent).toBe(20);
+  });
+  it('records each large file a visit offers with what taking it in needs, and sends none of it', async () => {
+    const envelope = visit(0);
+    envelope.visit.studies = [
+      { id: 'study-0123456789abcdef', inbox: 'inbox-of-sofia-0001', name: 'cbct-exemplu.zip', type: 'application/zip', size: 9_000_000, chunks: 3, key: 'k'.repeat(43), hash: 'h'.repeat(43) },
+      { id: 'study-fedcba9876543210', inbox: 'inbox-of-sofia-0001', name: 'panoramic.dcm', type: 'application/dicom', size: 5, chunks: 1, key: 'k'.repeat(43), hash: 'h'.repeat(43) },
+    ];
+    const offered: Array<Record<string, unknown>> = [];
+    const names = await offerStudies(envelope, 'inbox-of-sofia-0001', 'Cabinet Dr. Exemplu via Mesiodens', async body => { offered.push(body); });
+    expect(names).toEqual(['cbct-exemplu.zip', 'panoramic.dcm']);
+    expect(offered[0]).toMatchObject({
+      id: 'study-0123456789abcdef', size: 9_000_000, sent_by: 'Cabinet Dr. Exemplu via Mesiodens', sent_at: '2026-11-20T10:00:00.000Z',
+      offer: { inbox: 'inbox-of-sofia-0001', study: 'study-0123456789abcdef', chunks: 3, sealed: sealedSizeOf(9_000_000), key: 'k'.repeat(43), hash: 'h'.repeat(43) },
+    });
+    expect(offered).toHaveLength(2);
+    expect(await offerStudies(visit(1), 'inbox-of-sofia-0001', 'x', async () => { throw new Error('nothing to offer'); })).toEqual([]);
+  });
+
+  it('asks for what is left after each reply, handles each delivery once, and stops when a reply brings nothing new', async () => {
+    const pages = [{ deliveries: [{ id: 'd1' }, { id: 'd2' }], more: true }, { deliveries: [{ id: 'd3' }], more: false }];
+    const handled: string[] = [];
+    let asked = 0;
+    await forEachWaiting(async () => pages[asked++]!, async d => { handled.push(d.id); });
+    expect([asked, handled]).toEqual([2, ['d1', 'd2', 'd3']]);
+    // A link request kept waiting comes back in every reply: it is handled once, and the asking ends.
+    let again = 0;
+    const kept: string[] = [];
+    await forEachWaiting(async () => { again++; return { deliveries: [{ id: 'request-1' }], more: true }; }, async d => { kept.push(d.id); });
+    expect([again, kept]).toEqual([2, ['request-1']]);
+    // Nothing waiting: asked once.
+    let none = 0;
+    await forEachWaiting(async () => { none++; return { deliveries: [] }; }, async () => undefined);
+    expect(none).toBe(1);
   });
 });
