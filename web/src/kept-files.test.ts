@@ -28,7 +28,7 @@ describe('a kept file being saved', () => {
     mocks.studySize.mockRejectedValue(new ApiError('no such study, or its time has passed', 404, 'not_found'));
     await takeIn(file());
     expect(mocks.remove).toHaveBeenCalledWith('study-0123456789abcdef');
-    expect(mocks.dropStudy).toHaveBeenCalledWith('inbox-of-sofia-0001', 'study-0123456789abcdef');
+    expect(mocks.dropStudy).toHaveBeenCalledWith('inbox-of-sofia-0001', 'study-0123456789abcdef', 'declined', undefined);
   });
 
   it('is left to be tried again when Spine could not be reached', async () => {
