@@ -172,10 +172,10 @@ A full example, with invented values (keys shortened):
 ```json
 {
   "v": 1,
-  "clinic": { "name": "Mesiodens", "sign_key": "k3Qp0m2tL8w1Zr9vYx4n7bPd5sHc6JfA2eUiTgVoWyM", "box_key": "Zt9w2Lq7YxkP4n1bVd5sHc6JfA0m3eUiTgVoWyMQk3o" },
+  "clinic": { "name": "Mesiodens", "sign_key": "<the app's Ed25519 public key>", "box_key": "<the app's X25519 public key>" },
   "at": "2026-12-09T10:00:00.000Z",
   "via": {
-    "cert": "{\"v\":1,\"app\":\"app-9f3c1a\",\"cabinet\":\"cab-ana-7\",\"name\":\"Cabinet Dr. Exemplu\",\"key\":\"Wq2n7bPd5sHc6JfA2eUiTgVoWyMk3Qp0m2tL8w1Zr9v\",\"not_before\":\"2026-12-01T00:00:00.000Z\",\"not_after\":\"2027-01-15T00:00:00.000Z\"}",
+    "cert": "{\"v\":1,\"app\":\"app-9f3c1a\",\"cabinet\":\"cab-ana-7\",\"name\":\"Cabinet Dr. Exemplu\",\"key\":\"<the cabinet's Ed25519 public key>\",\"not_before\":\"2026-12-01T00:00:00.000Z\",\"not_after\":\"2027-01-15T00:00:00.000Z\"}",
     "sig": "<64 bytes, base64url: the app's signature over the string above>"
   },
   "kind": "visit",
