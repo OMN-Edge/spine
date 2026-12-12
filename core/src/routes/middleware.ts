@@ -12,8 +12,8 @@ import { consentCurrent } from '../consent.js';
  * device: `web/src/core/boot.ts`). With none registered nobody is signed in, so a process that forgot to say refuses every request.
  */
 export interface RequestAuth {
-  /** The live user the request comes from, or null. */
-  user(req: HookRequest): Promise<UserRecord | null>;
+  /** The live user the request comes from, or null. With `touch: false` the session is only looked at, not renewed. */
+  user(req: HookRequest, opts?: { touch?: boolean }): Promise<UserRecord | null>;
   /** Whether the password was typed recently enough for the actions that ask again (SECURITY.md S-33). */
   recent(req: HookRequest): boolean;
 }
@@ -40,6 +40,16 @@ export async function requireAuth(req: HookRequest, reply: HookReply) {
     if (!BEFORE_CONSENT.some(p => path.startsWith(p))) return reply.status(403).send({ error: 'agree to the terms and the use of your health data first', code: 'consent_required' });
   }
   req.userId = user.id;
+}
+
+/**
+ * Who the request is from, or null: for a route whose answer to "nobody" is an answer and not a 401 (the silent sign-in, `prompt=none`, M-61). A person who
+ * has not agreed to the current texts counts as nobody there, as every route that touches records would refuse them.
+ */
+export async function sessionUser(req: HookRequest) {
+  // Only looked at: a page an app sends a person to every few minutes must not keep an idle session alive.
+  const user = current ? await current.user(req, { touch: false }) : null;
+  return user && consentCurrent(user) ? user : null;
 }
 
 /** The reply that makes the page ask for the password again (SECURITY.md S-33). */

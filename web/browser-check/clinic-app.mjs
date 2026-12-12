@@ -299,6 +299,92 @@ try {
   const studyVisit = (await studySent.json()).id;
   check(events.some(e => e.kind === 'study_taken' && e.study === study.id && e.delivery === studyVisit), `the feed says the study was taken in, by its id and the visit's delivery id (${events.map(e => e.kind).join(', ')})`);
 
+  // Signing in again without the window (docs/integrations.md): the patient is signed in to Spine and allowed the app before.
+  const subOf = idToken => JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString()).sub;
+  const verifier2 = randomBytes(48).toString('base64url');
+  const challenge2 = createHash('sha256').update(verifier2).digest('base64url');
+  const ask = (over = {}) => new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope: 'openid email', prompt: 'none', state: 'st-s', nonce: 'n-s', code_challenge: challenge2, code_challenge_method: 'S256', ...over });
+  const exchange2 = async code => (await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: app.id, redirect_uri: BACK, code_verifier: verifier2, ...(secret ? { client_secret: secret } : {}) }) })).json().catch(() => ({}));
+  const grantsOf = page => page.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants.map(g => ({ id: g.id, state: g.state, inbox: g.inbox_id ?? g.inbox?.id ?? null })));
+  const requested = [];
+  pat.p.on('request', r => requested.push(r.url()));
+  const comeBack = async (page, url) => {
+    // Whichever page is asked, its request to the app's address is the answer.
+    const onRequest = r => { if (r.url().startsWith(BACK)) back = new URL(r.url()); };
+    page.on('request', onRequest);
+    back = null;
+    await page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+    for (let t = 0; t < 15000 && !back; t += 250) await wait(250);
+    page.off('request', onRequest);
+    return back;
+  };
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  const grantsBefore = await grantsOf(pat.p);
+  const silentBack = await comeBack(pat.p, `${base}/connect-app?${ask()}`);
+  check(!!silentBack?.searchParams.get('code') && !silentBack.searchParams.get('error') && silentBack.searchParams.get('state') === 'st-s' && !!silentBack.searchParams.get('iss'), 'prompt=none: a patient signed in to Spine who allowed the app comes back with a code and the state, and was shown nothing');
+  const silentTokens = await exchange2(silentBack?.searchParams.get('code') ?? '');
+  check(silentTokens.spine_sealed === null && silentTokens.scope === 'openid email' && subOf(silentTokens.id_token) === subOf(tokens.id_token), 'the silent code gives an ID token with the same sub, the scopes asked, and no sealed part');
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'the grant and its inbox are as they were');
+  const needsWindow = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid email visits' })}`);
+  check(needsWindow?.searchParams.get('error') === 'consent_required' && !needsWindow.searchParams.get('code'), 'prompt=none for visits, which the device must seal, goes back with consent_required');
+  // No session at all: the same answer an app that was never allowed would get.
+  const stranger = await person();
+  const strangerBack = await comeBack(stranger.p, `${base}/connect-app?${ask()}`);
+  check(strangerBack?.searchParams.get('error') === 'login_required' && !strangerBack.searchParams.get('code'), 'prompt=none with no session goes back with login_required');
+  await stranger.ctx.close();
+
+  // The same patient at the window's address, asking only who they are: continued without the window, and Cancel goes back declined.
+  requested.length = 0;
+  const interactive = ask({ prompt: '' });
+  interactive.delete('prompt');
+  const remembered = await (async () => { await pat.p.goto(`${base}/connect-app?${interactive}`, { waitUntil: 'networkidle0' }); back = null; await pat.unlock(); for (let t = 0; t < 15000 && !back; t += 250) await wait(250); return back; })();
+  check(!!remembered?.searchParams.get('code') && remembered.searchParams.get('state') === 'st-s', 'a returning patient who asks only who they are is taken back with a code at the window\'s address');
+  check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made: the window was not used');
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'and the grant and its inbox are still as they were');
+  let held = null;
+  const intercept = r => { if (r.url().includes('/api/oauth/silent')) { held = r; return; } if (r.url().startsWith(BACK)) { r.abort().catch(() => undefined); return; } r.continue().catch(() => undefined); };
+  await pat.p.setRequestInterception(true);
+  pat.p.on('request', intercept);
+  back = null;
+  await pat.p.goto(`${base}/connect-app?${interactive}`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+  await pat.unlock();
+  check(await pat.waitFor('Continuing to Clinica Exemplu', 15000), 'the patient sees "Continuing to" the app, not the window, while it is answered');
+  await pat.press('Cancel');
+  for (let t = 0; t < 15000 && !back; t += 250) await wait(250);
+  check(back?.searchParams.get('error') === 'access_denied' && back.searchParams.get('state') === 'st-s' && !back.searchParams.get('code'), 'Cancel goes back to the app with access_denied, as declining does');
+  pat.p.off('request', intercept);
+  await pat.p.setRequestInterception(false);
+  held?.continue().catch(() => undefined);
+  // A request that asks for more is the window, as ever.
+  await pat.p.goto(`${base}/connect-app?${ask({ prompt: '', scope: 'openid email visits' })}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  check(await pat.waitFor('Allow', 15000) && await pat.waitFor('Tick what it may have'), 'a request for visits shows the window');
+  // An app that asks for the window in so many words gets it, though the patient allowed it before.
+  await pat.p.goto(`${base}/connect-app?${ask({ prompt: 'consent' })}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  check(await pat.waitFor('Tick what it may have', 15000), 'prompt=consent shows the window, though the patient allowed the app before');
+  // The route's limit, or the network: the person gets the window, not a dead end.
+  const limited = r => {
+    if (r.url().includes('/api/oauth/silent')) { r.respond({ status: 429, contentType: 'application/json', body: '{"error":"too many requests"}' }).catch(() => undefined); return; }
+    if (r.url().startsWith(BACK)) { r.abort().catch(() => undefined); return; }
+    r.continue().catch(() => undefined);
+  };
+  await pat.p.setRequestInterception(true);
+  pat.p.on('request', limited);
+  await pat.p.goto(`${base}/connect-app?${ask({ scope: 'openid email visits' })}`, { waitUntil: 'networkidle0' });
+  await pat.unlock();
+  check(await pat.waitFor('Tick what it may have', 15000) && !(await pat.text()).includes('This request is not complete'), 'prompt=none that the route limits falls back to the window, not to a dead end');
+  pat.p.off('request', limited);
+  await pat.p.setRequestInterception(false);
+  // She ends the app under Account: the next silent request is answered as for a stranger.
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  const ended = await pat.p.evaluate(async id => (await fetch(`/api/app-grants/${id}/end`, { method: 'POST' })).ok, grantsBefore[0]?.id);
+  check(ended, 'the patient ends the app under Account');
+  const afterEnd = await comeBack(pat.p, `${base}/connect-app?${ask()}`);
+  check(afterEnd?.searchParams.get('error') === 'login_required' && !afterEnd.searchParams.get('code'), 'after that, prompt=none goes back with login_required');
+
   // What the outbox holds: the mail a test copy would have sent, readable by its owner alone.
   // A mail, sent as the server would send it: on a test copy it is a line in the outbox file, which only its owner reads.
   const asked = await fetch(`${base}/api/auth/forgot`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ email: 'mihai@example.test' }) });

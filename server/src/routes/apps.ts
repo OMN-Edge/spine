@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { parse as parseQuery } from 'node:querystring';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { discardStudiesOfApp, endInbox } from '../inbox-studies.js';
-import { requireAuth, requireRecentAuth } from 'spine-core/routes/middleware.js';
+import { requireAuth, requireRecentAuth, sessionUser } from 'spine-core/routes/middleware.js';
 import { APP_FEED_KINDS, APP_LOG_KINDS, type AppGrantRecord, type ClinicAppDetails, type ClinicAppFields, type ClinicAppRecord } from 'spine-core/store/types.js';
 import { mailAfter, secondFactorMethod, securityChangeMail } from '../identity/index.js';
 import { publicUrl } from 'spine-core/config.js';
@@ -13,6 +13,7 @@ import { hashOf, issuerOf, pkceMatches, sameHash, signerFrom, subjectFor, verify
 import { noteApp } from '../apps/events.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { countUse, usageSince } from '../apps/usage.js';
+import { windowCounter } from '../rate-limit.js';
 
 /**
  * "Sign in with Spine" and the clinic apps registered for it (docs/integrations.md, SECURITY.md **M-61**). An account registers an app (its name, the
@@ -137,6 +138,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
       scopes_supported: [...SCOPES],
+      // `prompt=none`: a person who allowed the app before is signed in again with no window (docs/integrations.md, "Signing in again without the window").
+      prompt_values_supported: ['none'],
       claims_supported: ['iss', 'sub', 'aud', 'exp', 'iat', 'nonce', 'email', 'email_verified', 'spine_practice'],
       authorization_response_iss_parameter_supported: true,
     });
@@ -203,6 +206,50 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (state !== null) back.searchParams.set('state', state);
     back.searchParams.set('iss', issuer());
     return reply.send({ redirect: back.toString() });
+  });
+
+  // ---- Signing in again without the window (prompt=none, OpenID Connect Core 3.1.2.1) ----
+
+  const silentPerPerson = windowCounter('silent sign-ins of a person');
+  /** Not an account: what the lookups ask for when nobody is signed in, so the answer takes much the same work whoever asks (best effort, not constant time: the shape of the answer never depends on the session). */
+  const NOBODY = '00000000-0000-0000-0000-000000000000';
+  // The consent page, asked to answer without showing anything. Only Spine's own page calls it (the cookie goes with it, so it is a same-origin route as the
+  // consent is). Nobody being signed in is an answer, not a 401, and so is a person who never allowed this app: the same answer, `login_required`, so an
+  // app cannot find out whether a visitor has a Spine session (M-61). A code only for what needs nothing the device must seal (openid and email), within
+  // what the person allowed; the grant and the inbox of it stay as they are.
+  app.post<{ Body: Record<string, unknown> }>('/api/oauth/silent', { bodyLimit: 8_000, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = req.body ?? {};
+    const s = store();
+    const a = typeof b.client_id === 'string' && APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
+    // An app Spine does not know, one that is not open (waiting for review, declined, closed) and an address the app did not register are never gone back to,
+    // whatever else is wrong and whoever asks: anyone can register an app, and a redirect from here to an address of theirs would be an open redirect.
+    if (!a || a.state !== 'open' || typeof b.redirect_uri !== 'string' || !a.redirect_uris.includes(b.redirect_uri)) return reply.status(404).send({ error: 'no such app, or not that address' });
+    const state = b.state === undefined ? null : exact(b.state, 500);
+    const back = (answer: Record<string, string>) => {
+      const to = new URL(b.redirect_uri as string);
+      for (const [k, v] of Object.entries(answer)) to.searchParams.set(k, v);
+      if (state !== null) to.searchParams.set('state', state);
+      to.searchParams.set('iss', issuer());
+      return reply.header('Cache-Control', 'no-store').send({ redirect: to.toString() });
+    };
+    // What is wrong with the request is said the same to everyone: it does not depend on who is signed in.
+    const nonce = b.nonce === undefined ? null : exact(b.nonce, 200);
+    const asked = typeof b.scope === 'string' && b.scope.length <= 200 ? b.scope.split(' ').filter(Boolean) : null;
+    const scopes = asked && asked.every(x => (SCOPES as readonly string[]).includes(x)) ? [...new Set(asked as Scope[])] : null;
+    if ((state === null && b.state !== undefined) || (nonce === null && b.nonce !== undefined) || b.prompt !== 'none' || b.response_type !== 'code'
+      || typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256' || !scopes || !scopes.includes('openid')) return back({ error: 'invalid_request' });
+    const user = await sessionUser(req);
+    // Counted by the person once they are known (an address is limited by the route's own limiter, which answers 429 before any of this): a person past the
+    // limit is answered as nobody, so the limit tells an app nothing either. The lookups below are made for a visitor with no session as for one with it.
+    const known = user && !(await silentPerPerson.over(`user:${user.id}`, { max: 30, windowMs: 60_000 })) ? user : null;
+    if (!user) await s.users.findById(NOBODY);
+    const grant = await s.apps.grantOf(known?.id ?? NOBODY, a.id);
+    if (!known || !grant || grant.state !== 'open') return back({ error: 'login_required' });
+    if (scopes.some(x => !grant.scopes.includes(x) || (x !== 'openid' && x !== 'email'))) return back({ error: 'consent_required' });
+    const code = randomBytes(32).toString('base64url');
+    const now = new Date().toISOString();
+    await s.apps.putCode(known.id, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed: null, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
+    return back({ code });
   });
 
   app.get('/api/app-grants', { preHandler: [requireAuth] }, async (req, reply) => {
@@ -278,20 +325,22 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       const grant = await s.apps.grantOf(code.user_id, a.id);
       const user = await s.users.findById(code.user_id);
       if (!grant || grant.state !== 'open' || !user) return refuse('invalid_grant', 'the person ended it');
+      // What the person allowed when the code is exchanged, not only when it was made: allowed again with less in the two minutes between, it gives no more.
+      const scopes = code.scopes.filter(x => grant.scopes.includes(x));
       const iat = Math.floor(Date.now() / 1000);
       const sub = subjectFor(opts.secret, a.id, user.id);
       const claims: Record<string, unknown> = { iss: issuer(), sub, aud: a.id, iat, exp: iat + TOKEN_S };
       if (code.nonce) claims.nonce = code.nonce;
-      if (code.scopes.includes('email')) { claims.email = user.email; claims.email_verified = !!user.email_verified_at; }
-      if (code.scopes.includes('practice')) {
+      if (scopes.includes('email')) { claims.email = user.email; claims.email_verified = !!user.email_verified_at; }
+      if (scopes.includes('practice')) {
         const p = await s.practices.mine(user.id);
         if (p?.state === 'open') claims.spine_practice = { slug: p.slug, name: `${p.title} ${p.name}`.trim(), profile: publicUrl(`/dr/${p.slug}`) };
       }
       // The access token names the grant (a random id for this person and this app), never the account: two apps cannot join people by it.
-      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
+      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
       await countUse(req.log, a.id, { sign_ins: 1 }, grant.id);
       await noteApp(req.log, user.id, a.id, 'signed_in');
-      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: code.scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
+      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
     });
   });
 

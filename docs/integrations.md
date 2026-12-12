@@ -86,6 +86,31 @@ Then `POST /api/oauth/token` with a form: `grant_type=authorization_code`, `code
 
 Each part is there only if the person ticked it. Keep `inbox` with the patient's file: it is where visits go.
 
+### Signing in again without the window
+
+A patient who allowed the app before should not meet the permission window at every sign-in: each full approval makes a new inbox, and the one it replaces ends. There are three cases, and which one it is, is Spine's to say.
+
+1. **The patient is signed in to Spine and the app asks only who they are.** Send them to `/connect-app` as in step 2 with `scope` made of `openid` and, if the app wants it, `email`, and `prompt=none`. Nothing is shown. They come back to `redirect_uri` with `?code=…&state=…&iss=…` and the code is exchanged as usual: the ID token carries the same `sub` as before, and `email` and `email_verified` when `email` was asked for and the patient allowed it (the grant is looked at again when the code is exchanged, so a patient who allowed the app again with less in the two minutes between gets the less). There is no `spine_sealed` (it is `null`), because nothing was sealed: the patient's inbox stays as it is, and what the app kept from the first approval (the inbox's address and token) stays good. The grant is not renewed and no new inbox is made.
+2. **The patient is not signed in to Spine.** The app sends the same request without `prompt=none`, or with it and falls back to this when it gets `login_required`. The patient signs in to Spine and, when the same conditions hold (an open grant that covers the request, which asks only for `openid` and `email`, with no doctor to connect with and no `prompt` of `login` or `consent`), is taken straight back with a code. They see a short "Continuing to <the app's name>" screen with a "Cancel", which goes back to the app with `error=access_denied`, as declining does. No window is shown.
+3. **Anything else gets the window:** a first approval, a request that asks for more than the patient allowed, anything the patient's device must seal (`profile`, `health`, `visits`, `links`, `practice`, `clinic`), a doctor to connect with (`spine_doctor`), an app that asked for it in so many words (`prompt=login` or `prompt=consent`), an app the patient ended under Account. The patient sees the window and allows it or not, as in step 2.
+
+**What Spine remembers.** One grant for each person and app, holding the scopes the person ticked at their last approval. A request is covered when every scope it asks for is among them; a request with one more is not covered. Ending the app under Account ends the grant. An app that the support job closed ends every grant of it, and one whose keys or return addresses are changed waits for review again: patients approve again afterwards.
+
+**What `prompt=none` answers.** Always a redirect to a `redirect_uri` the app registered, with `state` as sent and `iss`, and one of:
+
+| Answer | Parameter | Meaning |
+| --- | --- | --- |
+| a code | `code=…` | The patient is signed in, allowed the app, and the request is covered and asks only for `openid` and `email`. |
+| `login_required` | `error=login_required` | The patient is not signed in to Spine (or their sign-in is waiting for its second step, has run out, or is a person who has not agreed to the current texts), **or** is signed in and has no open grant for this app. **The two cases are not told apart, on purpose:** an app that was never allowed learns nothing of whether a visitor has a Spine session. Treat it as "show the normal window": send the request again without `prompt=none`. |
+| `consent_required` | `error=consent_required` | The patient allowed the app, but the request asks for more than they allowed, or for anything the device must seal. Send the request again without `prompt=none`: the window is shown. |
+| `invalid_request` | `error=invalid_request` | The request is wrong (`prompt` combined with other values, a missing or wrong `code_challenge`, an unknown scope, no `openid`). It does not depend on who is signed in. |
+
+A request for an app Spine does not know, for one that is not open (waiting for review, declined or closed), or for an address the app did not register is **not gone back to**, with a session or without: the patient sees that the request is not complete. (Anyone can register an app, so a redirect from Spine to an address of an app that was never reviewed would be an open redirect.) `max_age` and `id_token_hint` are ignored. The discovery document says `prompt_values_supported: ["none"]`.
+
+**Limits.** One person's silent sign-ins are limited to thirty a minute: past that they are answered as nobody, `login_required`. From one address Spine answers `429` past sixty a minute; that answer reaches the patient's browser and not the app, which the page meets by showing the normal window, so a patient is never left at a dead end. Asking Spine whether someone is signed in does not keep their sign-in alive: a silent request only looks at the session.
+
+**Keep using the stored inbox.** A silent sign-in does not bring the inbox again. The app keeps the inbox's address and token from the approval that made it and goes on sending visits with them; only a full approval replaces them. And **before a full approval ends the inbox, the patient's device takes in what waits in it** (the visits are taken in, a request for a link is asked again by the app), so a patient who approves again, or changes what they ticked, loses nothing the device could take in. If it could not take in everything, the patient is told so on the window, and what is still waiting is lost with the old inbox.
+
 ### 3. Is the inbox open?
 
 `GET /api/inbox/<inbox>` with the inbox's token as `Authorization: Bearer <token>`. `200 { "state": "open", "public_key": "…" }`, or `404` when the patient disconnected the app (or the token is wrong: the two are not told apart). Ask before sending, and treat a 404 as "disconnected by the patient".

@@ -6,7 +6,7 @@ import { isChallenge } from './crypto/apps';
  * PKCE) and a link for an appointment (`/app-link`). Read here, checked, and nothing else taken from it; where the person goes back to is always an
  * address the server says the app registered.
  */
-export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null }
+export interface Request { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; doctor: string | null; /** What the app asked for in `prompt` (`login`, `consent`: show the window), if anything. */ prompt?: string }
 
 /** The app's request, from the address: null when it is not one this page can answer. */
 export function requestOf(search: string): Request | null {
@@ -16,7 +16,21 @@ export function requestOf(search: string): Request | null {
   if (q.get('response_type') !== 'code' || !client || !back || !isChallenge(challenge) || q.get('code_challenge_method') !== 'S256') return null;
   if (!scope.includes('openid') || scope.some(s => !(APP_SCOPES as readonly string[]).includes(s))) return null;
   const doctor = q.get('spine_doctor');
-  return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
+  return { client_id: client, redirect_uri: back, scope: [...new Set(scope)] as AppScope[], state: q.get('state') ?? undefined, nonce: q.get('nonce') ?? undefined, code_challenge: challenge, prompt: q.get('prompt') || undefined, doctor: doctor && /^[a-z0-9]{10}$/.test(doctor) ? doctor : null };
+}
+
+/** Whether the app asked to be answered with no window: `prompt` holds `none` (OpenID Connect Core 3.1.2.1). What else is wrong with the request is the server's to say. */
+export const isSilent = (search: string): boolean => (new URLSearchParams(search).get('prompt') ?? '').split(' ').includes('none');
+
+/** The request as the app sent it, for the server to answer: every value as text, nothing read or checked here, since what it says is the server's to judge (and to say to the app). */
+export function silentBody(search: string): Record<string, string> {
+  const q = new URLSearchParams(search);
+  const body: Record<string, string> = {};
+  for (const k of ['client_id', 'redirect_uri', 'response_type', 'scope', 'prompt', 'code_challenge', 'code_challenge_method', 'state', 'nonce']) {
+    const v = q.get(k);
+    if (v !== null) body[k] = v;
+  }
+  return body;
 }
 
 /** The address to send the person back to when they say no (RFC 6749 §4.1.2.1), with the issuer, as a yes has (RFC 9207). */

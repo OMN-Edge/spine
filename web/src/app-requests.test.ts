@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backTo, linkRequestOf, refusalTo, requestOf, windowOf } from './app-requests';
+import { backTo, isSilent, linkRequestOf, refusalTo, requestOf, silentBody, windowOf } from './app-requests';
 
 /** What a clinic's app may ask in an address, read as docs/integrations.md says (SECURITY.md M-61). The addresses are invented. */
 const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
@@ -15,6 +15,8 @@ describe('what a clinic’s app asks', () => {
     expect(requestOf(q({ response_type: 'token' }))).toBeNull();
     expect(requestOf(q({ spine_doctor: 'abc123def4' }))?.doctor).toBe('abc123def4');
     expect(requestOf(q({ spine_doctor: '../x' }))?.doctor).toBeNull();
+    expect(requestOf(q({}))?.prompt).toBeUndefined();
+    expect(requestOf(q({ prompt: 'consent' }))?.prompt).toBe('consent');
     expect(refusalTo(requestOf(q({}))!, 'https://spine.test')).toBe(`${BACK}?error=access_denied&state=s&iss=https%3A%2F%2Fspine.test`);
   });
 
@@ -39,5 +41,26 @@ describe('what a clinic’s app asks', () => {
     // The answer goes after the `#`, so no server's log holds it.
     expect(backTo(r, { sealed: 'abc' })).toBe(`${BACK}#spine_link=abc&state=s`);
     expect(backTo(r, { refused: true })).toBe(`${BACK}#error=access_denied&state=s`);
+  });
+});
+
+describe('an app that asks for no window', () => {
+  const ask = (over: Record<string, string>) => `?${new URLSearchParams({ response_type: 'code', client_id: 'app-1', redirect_uri: BACK, scope: 'openid email', prompt: 'none', state: 's', nonce: 'n', code_challenge: CHALLENGE, code_challenge_method: 'S256', ...over })}`;
+
+  it('is silent when prompt holds none, however it is combined: what is wrong with that is the server\'s to say', () => {
+    expect(isSilent(ask({}))).toBe(true);
+    expect(isSilent(ask({ prompt: 'none consent' }))).toBe(true);
+    expect(isSilent(ask({ prompt: 'consent' }))).toBe(false);
+    expect(isSilent(ask({ prompt: 'nonexistent' }))).toBe(false);
+    expect(isSilent('?client_id=app-1')).toBe(false);
+  });
+
+  it('hands the request to the server as it was sent, and only what the guide names', () => {
+    expect(silentBody(ask({ evil: 'x', spine_doctor: 'abc123def4' }))).toEqual({
+      client_id: 'app-1', redirect_uri: BACK, response_type: 'code', scope: 'openid email', prompt: 'none', code_challenge: CHALLENGE, code_challenge_method: 'S256', state: 's', nonce: 'n',
+    });
+    // A value that is missing stays missing: the server says it is wrong.
+    expect(silentBody(ask({ state: '' })).state).toBe('');
+    expect(silentBody('?client_id=app-1')).toEqual({ client_id: 'app-1' });
   });
 });
