@@ -18,6 +18,9 @@ export interface Document extends Omit<CoreDocument, 'to_check' | 'needs_reading
   to_check?: number;
   /** Who sent it, where a clinic's app did (GET /api/documents/:id). */
   sent_by?: string | null;
+  /** A visit a clinic's app corrected: the versions this one replaced, and the one that replaced this (GET /api/documents/:id). */
+  earlier_versions?: Array<{ id: string; title: string | null; doc_date: string | null; provider?: string | null; doc_type?: string | null }>;
+  later_version?: { id: string; title: string | null; doc_date: string | null; provider?: string | null; doc_type?: string | null } | null;
   // populated by GET /api/documents/:id
   episode?: Pick<Episode, 'id' | 'title' | 'state' | 'first_date' | 'last_date' | 'provider' | 'kinds' | 'papers'> | null;
   fields?: ExtractedField[];

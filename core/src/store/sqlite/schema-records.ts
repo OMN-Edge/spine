@@ -31,8 +31,15 @@ CREATE TABLE IF NOT EXISTS source_files (
   -- What a clinic's app sent with the file, its values as sent (JSON, clinic-record.ts): read in place of the file. Null for any other upload.
   clinic_record TEXT,
   -- Who sent it, for a file a clinic's app sent: the name of the inbox it came to. Null for the owner's own uploads.
-  sent_by TEXT
+  sent_by TEXT,
+  -- The visit a clinic's app sent it in, as '<inbox id>/<delivery id>': a later visit of that inbox may name it to replace it (docs/integrations.md, "Correcting a visit").
+  delivery_id TEXT,
+  -- The visit that replaced this one, in the same form: its documents leave the lists and stay on the document that replaced them as an earlier version.
+  replaced_by TEXT
 );
+-- Which file came in a visit, and which visit replaced it: looked at by every listing of documents (NOT_REPLACED) and by a correction.
+CREATE INDEX IF NOT EXISTS idx_source_files_delivery ON source_files(user_id, delivery_id);
+CREATE INDEX IF NOT EXISTS idx_source_files_replaced_by ON source_files(user_id, replaced_by);
 
 -- What the analysis of a mixed upload found: which pages belong together (JSON, see regroup/analyze.ts). One per upload, replaced
 -- when the analysis is run again and dropped when the upload is deleted or a regrouping is applied, since its pages would then be in other documents.
@@ -450,7 +457,8 @@ CREATE TABLE IF NOT EXISTS kept_files (
   sent_at TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'offered', -- 'offered' (waits for the person to take it in or decline) | 'saving' | 'ready'
   offer TEXT, -- what taking it in needs from the visit (JSON: the inbox and study, the key that opens it, its hash and chunks); dropped once it is ready
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  untold TEXT -- once it is ready: the inbox, study and visit Spine has not been told it was taken in (JSON), until the device has told it; null when told
 );
 CREATE INDEX IF NOT EXISTS idx_kept_files_user ON kept_files(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_conversations_user ON chat_conversations(user_id, updated_at);

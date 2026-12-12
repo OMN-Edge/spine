@@ -167,6 +167,9 @@ const file = z.object({
   photo_set: z.boolean().default(false),
   /** Who sent it, where a clinic's app did, and the visit's record it sent (`clinic-record.ts`, checked as when it arrived). Absent from earlier exports. */
   sent_by: text(200).nullable().default(null),
+  /** The visit it came in and the visit that replaced it ('<inbox id>/<delivery id>'): kept so a restored archive shows the same latest versions. Absent from earlier exports. */
+  delivery_id: text(140).nullable().default(null),
+  replaced_by: text(140).nullable().default(null),
   clinic_record: clinicRecordSchema.nullable().default(null),
   page_count: z.number().int().min(1).max(100_000),
   pages: z.array(page).min(1).max(100_000),

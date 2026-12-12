@@ -1460,6 +1460,34 @@ The patient's device takes in a visit the app sent; later the patient stops its 
 
 Status: auto (`server/src/__tests__/app-events.test.ts`).
 
+### 20.5d The patient lets an app send their history after the first day
+A cabinet the patient starts visiting later wants to send their file. Under Account, at the app, the patient presses "Allow it to send my history now".
+
+- It opens the larger limits for the same hours as an inbox's first day, once: not while one is open, and not within a day of one beginning (the card says when it may be allowed again); only the patient's own session on their own connection opens it, and an ended connection has none.
+- The app's feed says when it was opened and until when (`history_window`); the patient's list under "What it did" says they allowed it.
+- While it is open the inbox takes the operator's history limits and after it the usual ones; an inbox from before the column has only its first hours.
+
+Status: auto (`server/src/__tests__/history-window.test.ts`, `web/src/components/history-line.test.tsx`, `core/src/__tests__/delivery-columns.test.ts`).
+
+### 20.6c The app learns what became of what it sent
+The patient's device takes a visit in, takes part of one in, or refuses one (not in the form, not signed by the key pinned for the app, or a certificate that does not hold); it takes a large file in, or the patient declines it, or its time passes. The app reads each in its feed.
+
+- A visit the device took in is `taken` (with how many files were left out when part was); one it refused is `refused` with a coarse reason (form, signature, certificate or other) and is never also told as `taken`; a device from before these reports tells `taken` as it did.
+- A large file is `study_taken`, `study_declined` or `study_expired`, with its id and, where the device knew it, the delivery of the visit that named it; none holds any content.
+- The patient reads that something was not accepted, took in or declined a large file, or one was not taken in time, under "What it did"; nobody else reads it.
+
+Status: auto (`server/src/__tests__/delivery-outcomes.test.ts`, `web/src/clinic-visit.test.ts`, `web/src/crypto/inbox.test.ts`, `check:clinic-app`).
+
+### 20.5c A clinic corrects a visit it sent
+The app sends a visit that names an earlier one of its own (`visit.replaces`). The patient's timeline shows the corrected visit and keeps the earlier one as an earlier version.
+
+- The earlier visit's documents leave the lists, search, shares and trends while the corrected visit has a document that is shown (readable, confirmed, not set aside); until then, or if the correction is deleted, the earlier version stays. They open from "Earlier versions of this visit" on the corrected document's page, and a replaced document names the first shown document of the visit that replaced it.
+- Only a delivery of the inbox the correction came to counts: another inbox's, an unknown one, the patient's own upload, one not in the form, or the visit's own names nothing, and the visit is taken in as a new one; a file already held replaces nothing.
+- A chain of corrections leaves one version standing; a correction made from a stale copy replaces the latest, and one that names an earlier visit when the visit that replaced it is gone replaces that. An exported archive restores the same latest versions, and a mark naming no visit of the archive or the account is dropped.
+- A correction none of whose files was kept (each already held, byte for byte) is told to the app as taken with a count, so it knows the correction did not land. A link made for chosen documents that held the replaced one shows nothing of it and is not widened to the replacing visit; a link for everything shows the latest.
+
+Status: auto (`server/src/__tests__/visit-record.test.ts`, `core/src/__tests__/contract/store-contract.test.ts`, `server/src/__tests__/archive.test.ts`, `web/src/components/document-parts.test.tsx`).
+
 ### 20.7 A clinic keeps its records on the backbone
 The owner of a clinic signs in to its app with Spine (with the clinic scope), sets the clinic up and prints the recovery key; staff join by invitation; the app keeps each patient's file as sealed records; the owner reads the log.
 

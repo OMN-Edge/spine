@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api/http';
 
 const mocks = vi.hoisted(() => ({
-  studySize: vi.fn(), accept: vi.fn(), remove: vi.fn(), dropStudy: vi.fn(),
+  studySize: vi.fn(), accept: vi.fn(), remove: vi.fn(), dropStudy: vi.fn(), told: vi.fn(),
 }));
 vi.mock('./api', () => ({
-  api: { inboxes: { studySize: mocks.studySize, studyRange: vi.fn(), dropStudy: mocks.dropStudy }, keptFiles: { accept: mocks.accept, piece: vi.fn(), finish: vi.fn(), remove: mocks.remove, list: vi.fn(), readPiece: vi.fn() } },
+  api: { inboxes: { studySize: mocks.studySize, studyRange: vi.fn(), dropStudy: mocks.dropStudy }, keptFiles: { accept: mocks.accept, piece: vi.fn(), finish: vi.fn(), remove: mocks.remove, list: vi.fn(), readPiece: vi.fn(), told: mocks.told } },
 }));
 
-import { keepAsking, takeIn } from './kept-files';
+import { keepAsking, takeIn, tellTaken, tellUntold } from './kept-files';
 import type { KeptFileView } from './api/records';
 
 /**
@@ -28,13 +28,44 @@ describe('a kept file being saved', () => {
     mocks.studySize.mockRejectedValue(new ApiError('no such study, or its time has passed', 404, 'not_found'));
     await takeIn(file());
     expect(mocks.remove).toHaveBeenCalledWith('study-0123456789abcdef');
-    expect(mocks.dropStudy).toHaveBeenCalledWith('inbox-of-sofia-0001', 'study-0123456789abcdef');
+    expect(mocks.dropStudy).toHaveBeenCalledWith('inbox-of-sofia-0001', 'study-0123456789abcdef', 'declined', undefined);
   });
 
   it('is left to be tried again when Spine could not be reached', async () => {
     mocks.studySize.mockRejectedValue(new ApiError('the server is away', 503));
     await takeIn(file({ id: 'study-another-00000001' }));
     expect(mocks.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe('telling Spine a file was taken in', () => {
+  const untold = { inbox: 'inbox-of-sofia-0001', study: 'study-0123456789abcdef', delivery: '0f6a1c2e-9d3b-4c8a-8e51-3b7f2a9d4c10' };
+  beforeEach(() => { mocks.told.mockResolvedValue({ ok: true }); });
+
+  it('is made again at the next look when the call failed, and the row forgets it only once Spine has been told, so the study is not reported as run out', async () => {
+    const ready = file({ state: 'ready', offer: null, untold });
+    mocks.dropStudy.mockRejectedValueOnce(new ApiError('the server is away', 503));
+    await tellUntold([ready]);
+    expect(mocks.dropStudy).toHaveBeenCalledWith(untold.inbox, untold.study, 'taken', untold.delivery);
+    expect(mocks.told).not.toHaveBeenCalled();
+    // The next look: the call goes through, and only then is it forgotten.
+    mocks.dropStudy.mockResolvedValueOnce({ ok: true });
+    await tellUntold([ready]);
+    expect(mocks.dropStudy).toHaveBeenCalledTimes(2);
+    expect(mocks.told).toHaveBeenCalledWith(ready.id);
+  });
+
+  it('has nothing to tell for a study Spine no longer has, and forgets it', async () => {
+    mocks.dropStudy.mockRejectedValue(new ApiError('no such study, or its time has passed', 404, 'not_found'));
+    expect(await tellTaken('study-0123456789abcdef', untold)).toBe(true);
+    expect(mocks.told).toHaveBeenCalledWith('study-0123456789abcdef');
+  });
+
+  it('tells only a file that is whole and has something untold', async () => {
+    mocks.dropStudy.mockResolvedValue({ ok: true });
+    await tellUntold([file({ state: 'ready', offer: null, untold: null }), file({ id: 'study-offered-000001', state: 'offered', untold }), file({ id: 'study-ready-0000001', state: 'ready', offer: null, untold })]);
+    expect(mocks.dropStudy).toHaveBeenCalledTimes(1);
+    expect(mocks.told).toHaveBeenCalledWith('study-ready-0000001');
   });
 });
 

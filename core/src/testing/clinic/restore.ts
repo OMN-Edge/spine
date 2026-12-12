@@ -143,7 +143,7 @@ export function demoArchiveOf(options: { only?: string[] } = {}): DemoArchive {
     const texts = pagesText(page);
     const doc = documentOf(d, page, texts);
     const file: ManifestFile = {
-      path: `${d.id}.pdf`, original_filename: `${d.id}.pdf`, sha256: '0'.repeat(64), photo_set: false, sent_by: null, clinic_record: null, page_count: texts.length,
+      path: `${d.id}.pdf`, original_filename: `${d.id}.pdf`, sha256: '0'.repeat(64), photo_set: false, sent_by: null, delivery_id: null, replaced_by: null, clinic_record: null, page_count: texts.length,
       pages: texts.map((text, n) => ({ number: n + 1, source_page: n + 1, hidden: false, rotation: 0 as const, extraction_source: 'native_text' as const, raw_text: text, elements: [] })),
       documents: [doc],
     };

@@ -61,6 +61,11 @@ export function parseClinicRecord(value: unknown): { ok: true; record: ClinicRec
 }
 
 /** The sender's name as the device gives it (the inbox's name): one line of 200 characters at most, or none. */
+/** A visit's key, '<inbox id>/<delivery id>' (each 8 to 64 characters of `A-Za-z0-9_-`): what a file records of the visit it came in, and what a correction names. Anything else is none. */
+export function cleanVisitKey(value: unknown): string | null {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{8,64}\/[A-Za-z0-9_-]{8,64}$/.test(value) ? value : null;
+}
+
 export function cleanSender(value: unknown): string | null {
   const parsed = line(200).safeParse(value);
   return parsed.success ? parsed.data : null;

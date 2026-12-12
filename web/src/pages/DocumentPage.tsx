@@ -1,3 +1,4 @@
+import { DocumentVersions } from '../components/DocumentVersions';
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { pagesPdf, pdfName, withPaperFoot } from '../page-pdf';
 import { paperFonts } from '../pdf-style';
@@ -208,6 +209,8 @@ export default function DocumentPage() {
               <Link to={`/uploads/${doc.source_file_id}`} className="font-medium text-brand-600 hover:underline">{t('Check the grouping')}</Link>
             </div>
           )}
+
+          <DocumentVersions earlier={doc.earlier_versions} later={doc.later_version} />
 
           {draft === null ? (
             <>

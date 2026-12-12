@@ -81,7 +81,7 @@ const upload = (who: string, filename: string, content: Buffer) => {
 };
 
 /** An upload of three pages, read as two documents: pages 1-2, then page 3. The first has everything a document can hold. */
-async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord: string; sentBy: string }) {
+async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord?: string; sentBy?: string; deliveryId?: string; replacedBy?: string }) {
   const store = getStore();
   const file = path.join(dir, `${uuidv4()}.pdf`);
   const pdf = makePdf(['First page of the lab report from the clinic', 'Second page continues the lab report results', 'Third page is a different prescription document'].map(t => `${t}${tag}`));
@@ -245,6 +245,36 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect(JSON.parse(row!.clinic_record!)).toEqual(record);
     const [doc] = await getStore().documents.listFor(otherId, { sourceFileId: restored.id, limit: 10, offset: 0 });
     expect(doc).toMatchObject({ summary_by: 'clinic' });
+  });
+
+  it('restores a document exported on its own with the visit it came in, and without the mark of a visit the archive does not hold, so it is listed where it is restored', async () => {
+    const d = await archive(OWNER_ID, ' corrected', { deliveryId: 'inbox-aaaaaa/delivery-001', replacedBy: 'inbox-aaaaaa/delivery-002' });
+    const exported = (await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload;
+    const results = (await upload(otherCookie, 'corrected.zip', exported)).json() as Array<Record<string, any>>;
+    const restored = results.find(r => r.restored)!;
+    await untilDone(otherId, restored.id);
+    expect(await getStore().sourceFiles.findFor(otherId, restored.id)).toMatchObject({ delivery_id: 'inbox-aaaaaa/delivery-001', replaced_by: null });
+    const shown = await getStore().documents.listFor(otherId, { sourceFileId: restored.id, limit: 10, offset: 0 });
+    expect(shown.length).toBeGreaterThan(0);
+  });
+
+  it('restores a whole archive with the same latest versions: the earlier visit is still replaced where the visit that replaced it came too, and a malformed mark is dropped', async () => {
+    const from = await createTestUser('visits-from@spine.test');
+    const to = await createTestUser('visits-to@spine.test');
+    const fromCookie = await loginAs(app, from.email, from.password);
+    const toCookie = await loginAs(app, to.email, to.password);
+    await archive(from.id, ' v1', { deliveryId: 'inbox-aaaaaa/delivery-001', replacedBy: 'inbox-aaaaaa/delivery-002' });
+    await archive(from.id, ' v2', { deliveryId: 'inbox-aaaaaa/delivery-002' });
+    await archive(from.id, ' odd', { deliveryId: 'not a key', replacedBy: 'also not a key' });
+    const exported = (await app.inject({ method: 'GET', url: '/api/export', headers: { cookie: fromCookie } })).rawPayload;
+    const results = (await upload(toCookie, 'visits.zip', exported)).json() as Array<Record<string, any>>;
+    for (const r of results.filter(x => x.restored)) await untilDone(to.id, r.id);
+    const rows = (await getStore().sourceFiles.listFor(to.id)).map(f => f.id);
+    const full = await Promise.all(rows.map(id => getStore().sourceFiles.findFor(to.id, id)));
+    expect(full.map(f => [f!.delivery_id, f!.replaced_by]).sort()).toEqual([[null, null], ['inbox-aaaaaa/delivery-001', 'inbox-aaaaaa/delivery-002'], ['inbox-aaaaaa/delivery-002', null]].sort());
+    // The earlier visit is not listed (its replacement is), the other two are.
+    const listed = await getStore().documents.listFor(to.id, { limit: 50, offset: 0 });
+    expect(new Set(listed.map(d => d.source_file_id)).size).toBe(2);
   });
 
   it('puts a page that was turned back as it was turned, so its highlights are where its text is', async () => {

@@ -271,6 +271,101 @@ describe('the device\'s door for a visit\'s files', () => {
     expect(kept).toMatchObject({ sent_by: 'Exemplu Dent', clinic_record: null });
   });
 
+  /** A visit's file sent as the device sends it: with the key of the visit it came in and, if it corrects one, the key of that. */
+  const visit = (text: string, version: { delivery?: string; replaces?: string }, title = 'Control, dinte 36') => send('/api/source-files/upload-visit', [
+    ...(version.delivery ? [{ name: 'delivery', value: version.delivery }] : []),
+    ...(version.replaces ? [{ name: 'replaces', value: version.replaces }] : []),
+    { name: 'record', value: JSON.stringify({ title, date: '2026-11-20' }) },
+    { name: 'files', file: { name: `${title}.txt`, type: 'text/plain', body: Buffer.from(text) } },
+  ]);
+  const fileOf = async (id: string) => (await getStore().sourceFiles.findFor(OWNER_ID, id))!;
+  const sent = async (r: Awaited<ReturnType<typeof visit>>) => (r.json() as Array<{ id: string }>)[0]!.id;
+
+  it('keeps the visit a file came in, and marks an earlier visit of the same inbox it names as replaced', async () => {
+    const first = await sent(await visit('The first version of the note', { delivery: 'inbox-one-aaaa/delivery-001' }, 'Nota v1'));
+    expect(await fileOf(first)).toMatchObject({ delivery_id: 'inbox-one-aaaa/delivery-001', replaced_by: null });
+    const second = await sent(await visit('The corrected note, which differs', { delivery: 'inbox-one-aaaa/delivery-002', replaces: 'inbox-one-aaaa/delivery-001' }, 'Nota v2'));
+    expect(await fileOf(first)).toMatchObject({ replaced_by: 'inbox-one-aaaa/delivery-002' });
+    expect(await fileOf(second)).toMatchObject({ delivery_id: 'inbox-one-aaaa/delivery-002', replaced_by: null });
+  });
+
+  it('retires every file of the earlier visit, and a visit of several files is one visit', async () => {
+    const a1 = await sent(await visit('First file of the first visit', { delivery: 'inbox-five-eeee/delivery-001' }, 'Fișier A1'));
+    const a2 = await sent(await visit('Second file of the first visit', { delivery: 'inbox-five-eeee/delivery-001' }, 'Fișier A2'));
+    const b1 = await sent(await visit('First file of the correction', { delivery: 'inbox-five-eeee/delivery-002', replaces: 'inbox-five-eeee/delivery-001' }, 'Fișier B1'));
+    const b2 = await sent(await visit('Second file of the correction', { delivery: 'inbox-five-eeee/delivery-002', replaces: 'inbox-five-eeee/delivery-001' }, 'Fișier B2'));
+    expect([(await fileOf(a1)).replaced_by, (await fileOf(a2)).replaced_by]).toEqual(['inbox-five-eeee/delivery-002', 'inbox-five-eeee/delivery-002']);
+    expect([(await fileOf(b1)).replaced_by, (await fileOf(b2)).replaced_by]).toEqual([null, null]);
+    const around = await getStore().sourceFiles.versionsAround(OWNER_ID, a1);
+    expect(around.later).toEqual([b1, b2]);
+    expect(new Set((await getStore().sourceFiles.versionsAround(OWNER_ID, b2)).earlier)).toEqual(new Set([a1, a2]));
+  });
+
+  it('replaces nothing it does not hold: another inbox\'s real visit, an unknown one, a key not in the form, the person\'s own upload, a file already held, or its own visit', async () => {
+    // A real visit of another inbox, whose delivery id a visit of this inbox names: the device builds the key from the inbox the visit came to, so it names this inbox's.
+    const elsewhere = await sent(await visit('A visit of another inbox', { delivery: 'inbox-three-cccc/delivery-001' }, 'Nota alt'));
+    const mine = await sent(await visit('A visit of the first inbox', { delivery: 'inbox-two-bbbb/delivery-001' }, 'Nota A'));
+    const own = await send('/api/source-files/upload', [{ name: 'files', file: { name: 'own.txt', type: 'text/plain', body: Buffer.from('The person\'s own upload') } }]);
+    const ownId = (own.json() as Array<{ id: string }>)[0]!.id;
+    await visit('A correction naming the other inbox\'s delivery id', { delivery: 'inbox-two-bbbb/delivery-020', replaces: 'inbox-two-bbbb/delivery-001-x' }, 'Nota B');
+    await visit('A correction that names no known visit', { delivery: 'inbox-two-bbbb/delivery-010', replaces: 'inbox-two-bbbb/delivery-777' }, 'Nota C');
+    await visit('A correction with a key not in the form', { delivery: 'inbox-two-bbbb/delivery-011', replaces: 'delivery-001' }, 'Nota D');
+    expect(await fileOf(elsewhere)).toMatchObject({ delivery_id: 'inbox-three-cccc/delivery-001', replaced_by: null });
+    expect(await fileOf(mine)).toMatchObject({ replaced_by: null });
+    expect(await fileOf(ownId)).toMatchObject({ delivery_id: null, replaced_by: null });
+    // A correction made of a file the person already holds is left as it is, and replaces nothing: one outcome, the old upload's.
+    const again = (await visit('A visit of the first inbox', { delivery: 'inbox-two-bbbb/delivery-012', replaces: 'inbox-two-bbbb/delivery-001' }, 'Nota A')).json() as Array<{ id?: string; reason?: string }>;
+    expect(again).toHaveLength(1);
+    expect(again[0]!.reason === 'duplicate' || again[0]!.id === mine).toBe(true);
+    expect(await fileOf(mine)).toMatchObject({ delivery_id: 'inbox-two-bbbb/delivery-001', replaced_by: null });
+    // A visit does not replace itself.
+    const itself = await sent(await visit('A visit that names itself', { delivery: 'inbox-two-bbbb/delivery-013', replaces: 'inbox-two-bbbb/delivery-013' }, 'Nota E'));
+    expect(await fileOf(itself)).toMatchObject({ delivery_id: 'inbox-two-bbbb/delivery-013', replaced_by: null });
+  });
+
+  /** A document of a visit, made as the pipeline makes it once read: a file in the visit with a document, a title and its pages confirmed. */
+  const make = async (key: string, title: string | null, over: { needsReading?: boolean } = {}) => {
+    const id = uuidv4();
+    await getStore().sourceFiles.create(OWNER_ID, { id, uploadedAt: new Date().toISOString(), originalFilename: `${title ?? 'unread'}.pdf`, filePath: `/tmp/${id}.pdf`, mimeType: 'application/pdf', checksum: uuidv4(), deliveryId: key, sentBy: 'Exemplu Dent' });
+    await getStore().sourceFiles.setStatus(OWNER_ID, id, 'done');
+    await getStore().sourceFiles.setGroupingConfirmed(OWNER_ID, id, true);
+    const doc = uuidv4();
+    await getStore().documents.create(OWNER_ID, { id: doc, sourceFileId: id, pageStart: 1, pageEnd: 1, title: title ?? undefined, docDate: '2026-11-20', docType: 'consultation_note', needsReading: over.needsReading });
+    return { doc, file: id };
+  };
+  const listed = async () => ((await app.inject({ method: 'GET', url: '/api/documents', headers: { cookie } })).json() as Array<{ id: string }>).map(d => d.id);
+  const get = async (id: string) => (await app.inject({ method: 'GET', url: `/api/documents/${id}`, headers: { cookie } })).json();
+
+  it('shows the owner the latest version and the earlier visit\'s documents, and a replaced document names the first shown document of the visit that replaced it', async () => {
+    const v1 = await make('inbox-four-dddd/delivery-101', 'Nota de consultație v1');
+    const v2a = await make('inbox-four-dddd/delivery-102', 'Nota de consultație v2, partea 1');
+    const v2b = await make('inbox-four-dddd/delivery-102', 'Nota de consultație v2, partea 2');
+    await getStore().sourceFiles.retireVisit(OWNER_ID, 'inbox-four-dddd/delivery-101', 'inbox-four-dddd/delivery-102');
+    expect((await get(v2a.doc)).earlier_versions).toEqual([expect.objectContaining({ id: v1.doc, title: 'Nota de consultație v1' })]);
+    expect((await get(v2b.doc)).earlier_versions).toEqual([expect.objectContaining({ id: v1.doc })]);
+    expect((await get(v2a.doc)).later_version).toBeNull();
+    // By visit, not by document: the first shown document of the replacing visit, whichever of its documents is asked about.
+    expect((await get(v1.doc)).later_version).toMatchObject({ id: v2a.doc });
+    const now = await listed();
+    expect([now.includes(v2a.doc), now.includes(v2b.doc), now.includes(v1.doc)]).toEqual([true, true, false]);
+  });
+
+  it('brings the earlier version back when the correcting visit is deleted, and does not hide it for a correction not read yet', async () => {
+    const v1 = await make('inbox-six-ffff/delivery-201', 'Plan de tratament v1');
+    const v2 = await make('inbox-six-ffff/delivery-202', 'Plan de tratament v2');
+    await getStore().sourceFiles.retireVisit(OWNER_ID, 'inbox-six-ffff/delivery-201', 'inbox-six-ffff/delivery-202');
+    expect(await listed()).not.toContain(v1.doc);
+    expect((await app.inject({ method: 'DELETE', url: `/api/source-files/${v2.file}`, headers: { cookie } })).statusCode).toBeLessThan(300);
+    expect(await listed()).toContain(v1.doc);
+    expect((await get(v1.doc)).later_version).toBeNull();
+    // A correction still being read, or one the model could not read, shows nothing: the earlier version stays.
+    const v3 = await make('inbox-six-ffff/delivery-203', null, { needsReading: true });
+    await getStore().sourceFiles.retireVisit(OWNER_ID, 'inbox-six-ffff/delivery-201', 'inbox-six-ffff/delivery-203');
+    expect(await listed()).toContain(v1.doc);
+    expect(await listed()).not.toContain(v3.doc);
+    expect((await get(v1.doc)).later_version).toBeNull();
+  });
+
   it('is the only door: a record sent to the ordinary upload is not kept', async () => {
     const res = await send('/api/source-files/upload', [
       { name: 'record', value: JSON.stringify({ title: 'Control, dinte 36' }) },

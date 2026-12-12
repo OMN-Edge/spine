@@ -58,6 +58,9 @@ describe('for developers', () => {
     const spec = res.json();
     expect(spec.openapi).toBe('3.1.0');
     expect(spec.paths['/api/backbone/clinics/{id}/files/{file}/records'].post.security).toEqual([{ backboneSession: [] }]);
+    // The feed's events as the guide's step 8 gives them: every kind and every field an app may find in one.
+    const feedDescription = JSON.stringify(spec.paths['/api/apps/events'].get);
+    for (const word of ['taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'skipped', 'reason', 'until', 'study']) expect(feedDescription).toContain(word);
     const g = (await app.inject({ method: 'GET', url: '/api/developer-guides/integrations' })).json();
     expect(g.title).toBe('Apps that work with Spine');
     expect(g.markdown).toContain('](/developers/clinic-backbone)');

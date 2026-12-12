@@ -3,6 +3,7 @@ import type { InboxStudyRecord } from 'spine-core/store/types.js';
 import { logger } from 'spine-core/logger.js';
 import { objects } from './objects/index.js';
 import { logFailure, reasonOf } from './failure.js';
+import { noteAppQuietly } from './apps/events.js';
 
 /**
  * Large files in a visit (docs/integrations.md, "A large file in a visit"): a clinic's app sends a file sealed in chunks the server cannot open to a
@@ -63,7 +64,15 @@ export async function endInbox(userId: string, inboxId: string, now: string): Pr
 export async function sweepStudies(now = new Date()): Promise<number> {
   const s = getAccountsStore();
   let n = 0;
-  for (const study of await s.inboxes.expiredStudies(now.toISOString(), 500)) if (await discardStudy(study)) n++;
+  // A study whose time passed (offered and not taken in, or not finished): its app learns it is gone, with its id, so the cabinet can send it again.
+  const inboxesOf = new Map<string, Awaited<ReturnType<typeof s.inboxes.list>>>();
+  for (const study of await s.inboxes.expiredStudies(now.toISOString(), 500)) {
+    if (!(await discardStudy(study))) continue;
+    n++;
+    if (!inboxesOf.has(study.user_id)) inboxesOf.set(study.user_id, await s.inboxes.list(study.user_id));
+    const inbox = inboxesOf.get(study.user_id)!.find(i => i.id === study.inbox_id);
+    if (inbox?.app_id) await noteAppQuietly(study.user_id, inbox.app_id, 'study_expired', null, inbox.id, { study: study.id });
+  }
   const named = new Set(await s.inboxes.studyIds());
   const r = objects().resumable;
   const orphan = async (key: string) => {

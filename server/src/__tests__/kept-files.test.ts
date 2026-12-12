@@ -108,4 +108,22 @@ describe('kept files', () => {
     // Declined or removed: the file and every piece go.
     expect((await app.inject({ method: 'DELETE', url: `/api/kept-files/${id}`, headers: { cookie } })).json()).toEqual({ ok: true });
   });
+
+  it('keeps what Spine is to be told of a file taken in until the device has told it, and only that: the inbox, the study and the visit, never the key', async () => {
+    const id = 'study-untold-0000001';
+    const delivery = '0f6a1c2e-9d3b-4c8a-8e51-3b7f2a9d4c10';
+    const offer = { inbox: 'inbox-of-sofia-0001', study: 'srv-study-untold-0123', key: 'k'.repeat(43), hash: 'h'.repeat(43), chunks: 1, sealed: 1100, delivery };
+    await app.inject({ method: 'POST', url: '/api/kept-files', headers: { cookie }, payload: { id, name: 'scan.dcm', type: 'application/dicom', size: 1000, sent_by: 'Cabinet Dr. Exemplu', sent_at: '2026-12-09T10:00:00.000Z', offer } });
+    await app.inject({ method: 'POST', url: `/api/kept-files/${id}/accept`, headers: { cookie } });
+    expect((await piece(id, 0, randomBytes(1000))).json()).toMatchObject({ ok: true });
+    const done = (await app.inject({ method: 'POST', url: `/api/kept-files/${id}/finish`, headers: { cookie } })).json();
+    expect(done.file).toMatchObject({ state: 'ready', offer: null, untold: { inbox: offer.inbox, study: offer.study, delivery } });
+    expect(JSON.stringify(done.file.untold)).not.toContain(offer.key);
+    // Listed as untold at every look until the device says it has told Spine; nobody else can say it.
+    expect(((await app.inject({ method: 'GET', url: '/api/kept-files', headers: { cookie } })).json().files as Array<{ id: string; untold: unknown }>).find(f => f.id === id)!.untold).toMatchObject({ study: offer.study });
+    expect((await app.inject({ method: 'POST', url: `/api/kept-files/${id}/told`, headers: { cookie: other } })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: `/api/kept-files/${id}/told`, headers: { cookie } })).json()).toEqual({ ok: true });
+    expect(((await app.inject({ method: 'GET', url: '/api/kept-files', headers: { cookie } })).json().files as Array<{ id: string; untold: unknown }>).find(f => f.id === id)!.untold).toBeNull();
+    await app.inject({ method: 'DELETE', url: `/api/kept-files/${id}`, headers: { cookie } });
+  });
 });

@@ -219,6 +219,12 @@ export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number
  * (`clinic_deliveries`), so the larger limits are a size the database must bear: `SPINE_INBOX_HISTORY_MB` and `SPINE_INBOX_HISTORY_ACCOUNT_MB`.
  */
 export interface InboxLimits { waiting: number; bytes: number; accountBytes: number; perHour: number }
+/**
+ * When an inbox's window for the larger limits ends: the first hours of its life, or the end of a window its patient opened under Account (`history_until`), whichever is later.
+ * Nothing in a request sets it, so no app can ask for one; with `SPINE_INBOX_HISTORY_HOURS=0` there is none.
+ */
+export const historyEnds = (inbox: { created_at: string; history_until?: string | null }, historyMs: number): number =>
+  historyMs > 0 ? Math.max(Date.parse(inbox.created_at) + historyMs, inbox.history_until ? Date.parse(inbox.history_until) : 0) : 0;
 export function inboxLimits(env: NodeJS.ProcessEnv = process.env): { normal: InboxLimits; history: InboxLimits; historyMs: number; totalBytes: number; appBytes: number } {
   const mb = (raw: string | undefined, fallback: number) => envNumber(raw, fallback) * 1_000_000;
   return {

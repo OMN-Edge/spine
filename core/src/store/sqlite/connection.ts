@@ -60,6 +60,10 @@ type InPlace = [table: string, column: string, definition: string];
 const textColumns = (table: string, columns: string[]): InPlace[] => columns.map(column => [table, column, 'TEXT']);
 
 const IN_PLACE: InPlace[] = [
+  // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
+  ['app_events', 'detail', 'TEXT'],
+  // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.
+  ['clinic_inboxes', 'history_until', 'TEXT'],
   // The room a clinic keeps for its large records on their way (docs/clinic-backbone.md, "Large records").
   ['backbone_clinics', 'pending', 'BIGINT NOT NULL DEFAULT 0'],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
@@ -149,6 +153,11 @@ const IN_PLACE: InPlace[] = [
   ['source_files', 'clinic_record', 'TEXT'],
   // Who sent a clinic's file, and whose words a summary is. Every earlier upload is the owner's, every earlier summary a model's.
   ['source_files', 'sent_by', 'TEXT'],
+  // The visit a clinic's app sent a file in, and the visit that replaced it ("Correcting a visit"): files from before are in none.
+  // A file taken in whose taking Spine has not been told yet (the call failed), so the device tells it again at its next look: none before.
+  ['kept_files', 'untold', 'TEXT'],
+  ['source_files', 'delivery_id', 'TEXT'],
+  ['source_files', 'replaced_by', 'TEXT'],
   ['documents', 'summary_by', 'TEXT'],
 ];
 

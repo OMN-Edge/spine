@@ -10,7 +10,7 @@ import { countUse } from '../apps/usage.js';
 import { noteApp } from '../apps/events.js';
 import { windowCounter, type WindowLimit } from '../rate-limit.js';
 import { bodyHash, keepAnswers, onlyOnce } from '../idempotency.js';
-import { inboxLimits, studyLimits, type InboxLimits } from '../config.js';
+import { historyEnds, inboxLimits, studyLimits, type InboxLimits } from '../config.js';
 import { objects } from '../objects/index.js';
 import { RangeNotSatisfiable } from '../objects/types.js';
 import { rangeAsked, rangeRefused, streamedHeaders } from '../ranges.js';
@@ -31,6 +31,9 @@ import type { InboxStudyRecord } from 'spine-core/store/types.js';
  * takes what was sent in, and answers a request with a box only the clinic's key opens. The server keeps the token's hash, sealed bytes and times.
  */
 const ID = /^[A-Za-z0-9_-]{16,64}$/;
+/** What the patient's device says of a delivery it removes (docs/integrations.md, "What happened"): coarse, and the patient's device's word. */
+const OUTCOMES = new Set(['taken', 'partly', 'refused']);
+const REFUSALS = new Set(['form', 'signature', 'certificate', 'other']);
 const B64 = /^[A-Za-z0-9_-]+$/;
 const KEY_BYTES = 64;
 const SEALED_KEY_BYTES = 200;
@@ -88,8 +91,8 @@ function openToClinics(reply: FastifyReply): FastifyReply {
 
 export async function inboxRoutes(app: FastifyInstance) {
   const limits = inboxLimits();
-  /** What this inbox may take: the larger limits for the first hours of its life (a patient who has just connected is sent their whole history), then the usual. */
-  const limitsOf = (inbox: InboxRecord): InboxLimits => (Date.now() - Date.parse(inbox.created_at) < limits.historyMs ? limits.history : limits.normal);
+  /** What this inbox may take: the larger limits for the first hours of its life and for a window its patient opened (a patient is sent their whole history), then the usual. */
+  const limitsOf = (inbox: InboxRecord): InboxLimits => (Date.now() < historyEnds(inbox, limits.historyMs) ? limits.history : limits.normal);
   const store = () => getAccountsStore();
   const study = studyLimits();
   // A delivery sent again with its Idempotency-Key answers the first's id, and is not delivered twice (`idempotency.ts`).
@@ -124,12 +127,22 @@ export async function inboxRoutes(app: FastifyInstance) {
     return reply.header('Cache-Control', 'no-store').send({ deliveries: deliveries.map(d => ({ id: d.id, body: d.body, created_at: d.created_at })), more });
   });
 
-  app.delete<{ Params: { id: string; delivery: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
+  // The device removes a delivery it has taken in, taken in part, or refused, and says which (`outcome`, with `reason` for a refusal and `skipped` for what was left
+  // out): the app's feed then says what the patient has, not only that the inbox no longer holds it. A device that says nothing (an older one) took it.
+  app.delete<{ Params: { id: string; delivery: string }; Querystring: { outcome?: string; reason?: string; skipped?: string } }>('/api/inboxes/:id/deliveries/:delivery', { preHandler: [requireAuth] }, async (req, reply) => {
+    const outcome = req.query.outcome ?? 'taken';
+    // `reason` is read for a refusal and `skipped` for a visit taken in part, and ignored otherwise: a stray one must not keep a delivery in the inbox.
+    const reason = outcome === 'refused' ? (req.query.reason ?? 'other') : 'other';
+    const skipped = outcome === 'partly' ? Number(req.query.skipped) : 0;
+    if (!OUTCOMES.has(outcome) || !REFUSALS.has(reason) || (outcome === 'partly' && (!Number.isInteger(skipped) || skipped < 1 || skipped > 1000))) return reply.status(400).send({ error: 'outcome: taken, partly (with skipped) or refused (with a reason)', code: 'invalid' });
     const taken = await store().inboxes.take(req.userId, req.params.id, req.params.delivery);
     if (taken) {
-      // The app is told its visit arrived (its feed), by the id it was given when it sent it.
+      // The app is told its visit arrived, or that it was refused (its feed), by the id it was given when it sent it.
       const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === req.params.id);
-      if (inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, 'taken', req.params.delivery, inbox.id);
+      if (inbox?.app_id) {
+        if (outcome === 'refused') await noteApp(req.log, req.userId, inbox.app_id, 'refused', req.params.delivery, inbox.id, { reason });
+        else await noteApp(req.log, req.userId, inbox.app_id, 'taken', req.params.delivery, inbox.id, outcome === 'partly' ? { skipped } : null);
+      }
     }
     return reply.send({ ok: true });
   });
@@ -385,9 +398,16 @@ export async function inboxRoutes(app: FastifyInstance) {
   });
 
   // The patient's device has taken the study in, or the person declined it: its bytes and row go. Taken once: a second call finds nothing.
-  app.delete<{ Params: { id: string; sid: string } }>('/api/inboxes/:id/studies/:sid', { preHandler: [requireAuth] }, async (req, reply) => {
+  // The device says which (`outcome`: taken or declined) and, if it knows, the visit's delivery id: the app's feed then says what became of the file.
+  app.delete<{ Params: { id: string; sid: string }; Querystring: { outcome?: string; delivery?: string } }>('/api/inboxes/:id/studies/:sid', { preHandler: [requireAuth] }, async (req, reply) => {
+    const { outcome, delivery } = req.query;
+    if ((outcome !== undefined && outcome !== 'taken' && outcome !== 'declined') || (delivery !== undefined && !ID.test(delivery))) return reply.status(400).send({ error: 'outcome: taken or declined; delivery: the visit’s delivery id', code: 'invalid' });
     const st = await mine(req.userId, req.params.id, req.params.sid);
     if (!st || !(await discardStudy(st))) return reply.status(404).send({ error: 'no such study, or its time has passed', code: 'not_found' });
+    if (outcome) {
+      const inbox = (await store().inboxes.list(req.userId)).find(i => i.id === st.inbox_id);
+      if (inbox?.app_id) await noteApp(req.log, req.userId, inbox.app_id, outcome === 'taken' ? 'study_taken' : 'study_declined', delivery ?? null, inbox.id, { study: st.id });
+    }
     return reply.send({ ok: true });
   });
 

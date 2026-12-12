@@ -144,7 +144,8 @@ CREATE TABLE IF NOT EXISTS clinic_inboxes (
   state TEXT NOT NULL DEFAULT 'open',
   created_at TEXT NOT NULL,
   ended_at TEXT,
-  last_at TEXT
+  last_at TEXT,
+  history_until TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_clinic_inboxes_user ON clinic_inboxes(user_id);
 
@@ -276,7 +277,8 @@ CREATE TABLE IF NOT EXISTS app_events (
   inbox_id TEXT,
   kind TEXT NOT NULL,
   ref TEXT,
-  at TEXT NOT NULL
+  at TEXT NOT NULL,
+  detail TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_app_events_app ON app_events(app_id, at);
 CREATE INDEX IF NOT EXISTS idx_app_events_grant ON app_events(grant_id, at);

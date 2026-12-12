@@ -239,6 +239,8 @@ export interface InboxRecord {
   created_at: string;
   ended_at: string | null;
   last_at: string | null;
+  /** When the window for sending the patient's whole history that the patient opened under Account ends; null if they never opened one (the first hours of the inbox have their own). */
+  history_until: string | null;
 }
 
 export interface InboxDeliveryRecord { id: string; inbox_id: string; body: string; size: number; created_at: string }
@@ -264,6 +266,11 @@ export interface InboxRepository {
   create(userId: string, inbox: Pick<InboxRecord, 'id' | 'label' | 'profile_id' | 'public_key' | 'sealed_private_key' | 'token_hash' | 'created_at'> & { app_id?: string | null; clinic_pin?: string | null }): Promise<void>;
   /** The account's inboxes, each with how many deliveries wait in it. */
   list(userId: string): Promise<Array<InboxRecord & { waiting: number }>>;
+  /**
+   * The patient opens a window for sending their history: `history_until` becomes `until` if it is still `from` (what the caller read; none is null), so two presses open one.
+   * Only an open inbox of this account. False when it was not changed.
+   */
+  openHistory(userId: string, inboxId: string, until: string, from: string | null): Promise<boolean>;
   end(userId: string, inboxId: string, now: string): Promise<boolean>;
   pin(userId: string, inboxId: string, pin: string): Promise<boolean>;
   deliveries(userId: string, inboxId: string): Promise<InboxDeliveryRecord[]>;
@@ -359,13 +366,15 @@ export interface AppGrantRecord {
  * device took that in), `inbox_ended` (the person disconnected the inbox, sign-in still works) and `ended` (the person ended all of it, or deleted
  * their account).
  */
-export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'inbox_ended', 'ended'] as const;
+export const APP_EVENT_KINDS = ['allowed', 'signed_in', 'sent', 'taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'] as const;
 export type AppEventKind = typeof APP_EVENT_KINDS[number];
 /** The kinds an app reads in its feed: what it cannot learn otherwise. */
-export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'inbox_ended', 'ended'];
+export const APP_FEED_KINDS: readonly AppEventKind[] = ['taken', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
 /** The kinds the person reads in their log: what the app did, and what they did about it. */
-export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'inbox_ended', 'ended'];
-export interface AppEventRecord { id: string; app_id: string; grant_id: string; sub: string; inbox_id: string | null; kind: AppEventKind; ref: string | null; at: string }
+export const APP_LOG_KINDS: readonly AppEventKind[] = ['allowed', 'signed_in', 'sent', 'refused', 'study_taken', 'study_declined', 'study_expired', 'history_window', 'inbox_ended', 'ended'];
+/** What an event adds to its kind, coarse and never content: a study's id, why a delivery was refused, how many files were not taken in, when a window ends. */
+export type AppEventDetail = Partial<Record<'study' | 'reason' | 'until', string>> & Partial<Record<'skipped', number>>;
+export interface AppEventRecord { id: string; app_id: string; grant_id: string; sub: string; inbox_id: string | null; kind: AppEventKind; ref: string | null; detail?: AppEventDetail | null; at: string }
 
 /** A sign-in's one-time code, by its hash. */
 export interface OAuthCodeRecord {

@@ -3,6 +3,10 @@ import { appFetch } from '../core/client';
 import { ApiError, apiError, path, req, post, put, del } from './http';
 
 /** The first `n` bytes of a body, and no more read: the rest is cancelled. */
+/** What the device says of a delivery it removes from an inbox (SECURITY.md M-61): everything taken in, some of it, or none of it and why. */
+export type DeliveryOutcome = { outcome: 'taken' } | { outcome: 'partly'; skipped: number } | { outcome: 'refused'; reason: 'form' | 'signature' | 'certificate' | 'other' };
+const outcomeQuery = (o?: DeliveryOutcome): string => (!o ? '' : o.outcome === 'partly' ? `?outcome=partly&skipped=${o.skipped}` : o.outcome === 'refused' ? `?outcome=refused&reason=${o.reason}` : '?outcome=taken');
+
 export async function readHead(body: ReadableStream<Uint8Array>, n: number): Promise<Uint8Array> {
   const reader = body.getReader();
   const out = new Uint8Array(n);
@@ -117,7 +121,8 @@ export const practiceApi = {
     pin: (id: string, pin: string) => put<{ ok: boolean }>(path`/api/inboxes/${id}/pin`, { pin }),
     /** What waits, oldest first, as many as fit in about twenty megabytes; `more` says there are more, to be asked for once these are taken. */
     deliveries: (id: string) => req<{ deliveries: Array<{ id: string; body: string; created_at: string }>; more?: boolean }>(path`/api/inboxes/${id}/deliveries`),
-    take: (id: string, delivery: string) => del<{ ok: boolean }>(path`/api/inboxes/${id}/deliveries/${delivery}`),
+    /** Removes a delivery, saying what became of it: the app's feed tells it (`taken`, `partly` with what was left out, `refused` with a coarse reason). */
+    take: (id: string, delivery: string, outcome?: DeliveryOutcome) => del<{ ok: boolean }>(`${path`/api/inboxes/${id}/deliveries/${delivery}`}${outcomeQuery(outcome)}`),
     reply: (id: string, body: string) => post<{ ok: boolean }>(path`/api/inboxes/${id}/replies`, { body }),
     /** A large file a clinic sent with a visit (the server's `routes/inboxes.ts`): its sealed size, a range of its sealed bytes, and telling Spine it was taken or declined. */
     studySize: (id: string, study: string) => req<{ study: { size: number } }>(path`/api/inboxes/${id}/studies/${study}`).then(r => r.study.size),
@@ -130,6 +135,7 @@ export const practiceApi = {
       if (start !== 0 || !res.body) { await res.body?.cancel(); throw new ApiError('the server did not answer the range asked for', 502, 'range'); }
       return readHead(res.body, end + 1);
     },
-    dropStudy: (id: string, study: string) => del<{ ok: boolean }>(path`/api/inboxes/${id}/studies/${study}`),
+    /** Lets go of Spine's copy of a study: taken in, or declined (and the visit's delivery id where the device has it), which the app's feed tells. */
+    dropStudy: (id: string, study: string, outcome?: 'taken' | 'declined', delivery?: string) => del<{ ok: boolean }>(`${path`/api/inboxes/${id}/studies/${study}`}${outcome ? `?outcome=${outcome}${delivery ? `&delivery=${encodeURIComponent(delivery)}` : ''}` : ''}`),
   },
 };

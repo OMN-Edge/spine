@@ -88,7 +88,7 @@ export type UploadOutcome =
  * A file that has just been written to `filePath` becomes an upload, or is refused and removed: only what can be
  * read is kept, and a copy of one already held is not. Shared by a file sent on its own and one found in a zip.
  */
-export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null; /** A visit's record a clinic sent with it, checked (`clinic-record.ts`), as JSON. */ clinicRecord?: string | null; /** Who sent it: the clinic's inbox's name. */ sentBy?: string | null }, options: { /** Kept but not read yet: the caller starts it (a zip's files, once all are saved). */ hold?: boolean } = {}): Promise<UploadOutcome> {
+export async function acceptFile(userId: string, file: { id: string; path: string; filename: string | null; checksum: string; chatConversationId?: string | null; /** A visit's record a clinic sent with it, checked (`clinic-record.ts`), as JSON. */ clinicRecord?: string | null; /** Who sent it: the clinic's inbox's name. */ sentBy?: string | null; /** The visit it came in, '<inbox id>/<delivery id>'. */ deliveryId?: string | null }, options: { /** Kept but not read yet: the caller starts it (a zip's files, once all are saved). */ hold?: boolean } = {}): Promise<UploadOutcome> {
   const store = getStore();
   // A file named as a PDF that is not one (cut short, damaged, or something else renamed) is refused, not read as text: the person meant a PDF.
   if (/\.pdf$/i.test(file.filename ?? '') && detectFileKind(file.path) === null) {
@@ -143,6 +143,7 @@ export async function acceptFile(userId: string, file: { id: string; path: strin
     chatConversationId: file.chatConversationId ?? null,
     clinicRecord: file.clinicRecord ?? null,
     sentBy: file.sentBy ?? null,
+    deliveryId: file.deliveryId ?? null,
   });
   if (!options.hold) startIngestionJob(file.id, userId);
   return { id: file.id, status: 'processing', filename: file.filename };

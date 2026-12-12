@@ -51,7 +51,7 @@ export interface ViaCabinet { name: string; cabinet: string }
 
 export type Envelope = { v: 1; clinic: ClinicSaid; at: string; /** Present when the visit is signed with a cabinet's key, which `clinic`'s app vouches for. */ via?: Vouched } & (
   /** `records`: visits the clinic sent as a record alone, with no file. */
-  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[]; /** Large files the visit offers, kept as they are and not read (`study.ts`). */ studies?: StudyOffered[] } }
+  | { kind: 'visit'; visit: { date: string; title: string; note?: string; files: DeliveredFile[]; records?: ClinicRecord[]; /** Large files the visit offers, kept as they are and not read (`study.ts`). */ studies?: StudyOffered[]; /** The delivery of an earlier visit of this inbox this one corrects: its documents are replaced by this visit's. */ replaces?: string } }
   | { kind: 'link_request'; request: { hours: number; note?: string } }
 );
 export interface Signed { envelope: string; sig: string }
@@ -80,7 +80,11 @@ export async function openInboxKey(unlocked: UnlockedKeys, inboxId: string, seal
 
 export type Opened =
   | { ok: true; envelope: Envelope; pinNow: string | null; via: ViaCabinet | null }
-  | { ok: false; why: 'does_not_open' | 'not_signed' | 'other_clinic' | 'malformed' };
+  | { ok: false; why: 'does_not_open' | 'not_signed' | 'other_clinic' | 'malformed' | 'certificate' };
+
+/** Why a delivery was refused, as the app is told (SECURITY.md M-61): coarse, so the cabinet can act (fix the form, the signature or the certificate) and nothing of the content. */
+export const refusalReason = (why: Extract<Opened, { ok: false }>['why']): 'form' | 'signature' | 'certificate' | 'other' =>
+  why === 'malformed' || why === 'does_not_open' ? 'form' : why === 'not_signed' || why === 'other_clinic' ? 'signature' : why === 'certificate' ? 'certificate' : 'other';
 
 /**
  * A delivery, opened and checked: the box opens with the inbox's key, the envelope is signed by the key it names, and that key is the pinned one
@@ -104,6 +108,7 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
   const shaped = envelope.kind === 'visit'
     ? typeof envelope.visit?.date === 'string' && typeof envelope.visit?.title === 'string' && Array.isArray(envelope.visit?.files) && envelope.visit.files.every(isFile)
       && (envelope.visit.records === undefined || Array.isArray(envelope.visit.records))
+      && (envelope.visit.replaces === undefined || (typeof envelope.visit.replaces === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(envelope.visit.replaces)))
       && (envelope.visit.studies === undefined || (Array.isArray(envelope.visit.studies) && envelope.visit.studies.length <= MAX_STUDIES && envelope.visit.studies.every(isStudy)))
     : envelope.kind === 'link_request' && typeof envelope.request?.hours === 'number' && Number.isFinite(envelope.request.hours);
   if (!shaped) return { ok: false, why: 'malformed' };
@@ -128,9 +133,10 @@ export async function openDelivery(unlocked: UnlockedKeys, inbox: { id: string; 
     if (!checked.ok) return { ok: false, why: checked.why };
     signKey = checked.key;
     via = checked.via;
+    // The visit says a cabinet wrote it, and its signature is not that cabinet's key: said to the app as a certificate problem, since the certificate is what named the key.
     try {
-      if (!s.crypto_sign_verify_detached(fromB64(s, signed.sig), s.from_string(signed.envelope), signKey)) return { ok: false, why: 'not_signed' };
-    } catch { return { ok: false, why: 'not_signed' }; }
+      if (!s.crypto_sign_verify_detached(fromB64(s, signed.sig), s.from_string(signed.envelope), signKey)) return { ok: false, why: 'certificate' };
+    } catch { return { ok: false, why: 'certificate' }; }
     return { ok: true, envelope, pinNow: null, via };
   }
   try {
@@ -155,22 +161,22 @@ const DAY_MS = 24 * 3_600_000;
  * Spine's clock wrote, so the clinic's and the patient's clocks decide nothing) lie within its days, give or take ten minutes. A visit that waited for
  * the patient's device is therefore still good once the certificate has ended.
  */
-function vouchedKey(s: Awaited<ReturnType<typeof sodium>>, via: Vouched, appKey: Uint8Array, appId: string, at: number, arrivedAt: number): { ok: true; key: Uint8Array; via: ViaCabinet } | { ok: false; why: 'malformed' | 'not_signed' } {
+function vouchedKey(s: Awaited<ReturnType<typeof sodium>>, via: Vouched, appKey: Uint8Array, appId: string, at: number, arrivedAt: number): { ok: true; key: Uint8Array; via: ViaCabinet } | { ok: false; why: 'certificate' } {
   let cert: CabinetCertificate;
-  try { cert = JSON.parse(via.cert) as CabinetCertificate; } catch { return { ok: false, why: 'malformed' }; }
+  try { cert = JSON.parse(via.cert) as CabinetCertificate; } catch { return { ok: false, why: 'certificate' }; }
   const from = Date.parse(cert?.not_before), to = Date.parse(cert?.not_after);
   const name = typeof cert?.name === 'string' ? cert.name.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim() : '';
   if (cert?.v !== 1 || typeof cert.app !== 'string' || typeof cert.cabinet !== 'string' || !CERT_ID.test(cert.cabinet) || typeof cert.key !== 'string' || !name || name.length > 100
-    || !Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > CERTIFICATE_DAYS * DAY_MS || !Number.isFinite(at)) return { ok: false, why: 'malformed' };
+    || !Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > CERTIFICATE_DAYS * DAY_MS || !Number.isFinite(at)) return { ok: false, why: 'certificate' };
   let key: Uint8Array;
   try {
     key = fromB64(s, cert.key);
-    if (key.length !== s.crypto_sign_PUBLICKEYBYTES) return { ok: false, why: 'malformed' };
-    if (!s.crypto_sign_verify_detached(fromB64(s, via.sig), s.from_string(via.cert), appKey)) return { ok: false, why: 'not_signed' };
-  } catch { return { ok: false, why: 'not_signed' }; }
-  if (cert.app !== appId) return { ok: false, why: 'not_signed' };
+    if (key.length !== s.crypto_sign_PUBLICKEYBYTES) return { ok: false, why: 'certificate' };
+    if (!s.crypto_sign_verify_detached(fromB64(s, via.sig), s.from_string(via.cert), appKey)) return { ok: false, why: 'certificate' };
+  } catch { return { ok: false, why: 'certificate' }; }
+  if (cert.app !== appId) return { ok: false, why: 'certificate' };
   const within = (t: number) => t >= from - CERTIFICATE_SKEW_MS && t <= to + CERTIFICATE_SKEW_MS;
-  if (!within(at) || !within(arrivedAt)) return { ok: false, why: 'not_signed' };
+  if (!within(at) || !within(arrivedAt)) return { ok: false, why: 'certificate' };
   return { ok: true, key, via: { name, cabinet: cert.cabinet } };
 }
 

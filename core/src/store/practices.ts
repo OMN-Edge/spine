@@ -248,7 +248,7 @@ export function practiceRepository(q: Query): PracticeRepository {
   };
 }
 
-const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, app_id, state, created_at, ended_at, last_at';
+const INBOX_COLUMNS = 'id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, clinic_pin, app_id, state, created_at, ended_at, last_at, history_until';
 
 /** A clinic's inbox (docs/integrations.md): every statement names the acting account, except the clinic's three, which name the inbox and its token's hash. */
 export function inboxRepository(q: Query): InboxRepository {
@@ -257,6 +257,9 @@ export function inboxRepository(q: Query): InboxRepository {
     async create(userId, i) {
       await q('INSERT INTO clinic_inboxes (id, user_id, label, profile_id, public_key, sealed_private_key, token_hash, created_at, app_id, clinic_pin) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
         [i.id, owner(userId), i.label, i.profile_id, i.public_key, i.sealed_private_key, i.token_hash, i.created_at, i.app_id ?? null, i.clinic_pin ?? null]);
+    },
+    async openHistory(userId, inboxId, until, from) {
+      return (await changed(q, "UPDATE clinic_inboxes SET history_until = $3 WHERE id = $1 AND user_id = $2 AND state = 'open' AND COALESCE(history_until, '') = $4", [inboxId, owner(userId), until, from ?? ''])) > 0;
     },
     async list(userId) {
       const rows = await many(q, `SELECT ${INBOX_COLUMNS.split(', ').map(c => `i.${c}`).join(', ')}, (SELECT COUNT(*) FROM clinic_deliveries d WHERE d.inbox_id = i.id) AS waiting
@@ -360,7 +363,14 @@ const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, st
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
 const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
-const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at';
+const EVENT_COLUMNS = 'id, app_id, grant_id, sub, inbox_id, kind, ref, at, detail';
+/** An event as read: its detail is kept as JSON text and given back as what it was. */
+const asEvent = (r: Record<string, unknown>): AppEventRecord => {
+  let detail: AppEventRecord['detail'] = null;
+  if (typeof r.detail === 'string') { try { detail = JSON.parse(r.detail) as AppEventRecord['detail']; } catch { detail = null; } }
+  return { ...(r as unknown as AppEventRecord), detail };
+};
+const detailText = (e: AppEventRecord): string | null => (e.detail && Object.keys(e.detail).length > 0 ? JSON.stringify(e.detail) : null);
 const inList = (kinds: readonly AppEventKind[], from: number) => kinds.map((_, i) => `$${from + i}`).join(', ');
 const asCode = (r: Record<string, unknown>): OAuthCodeRecord => ({ ...(r as unknown as OAuthCodeRecord), scopes: list(r.scopes) });
 
@@ -490,21 +500,21 @@ export function appRepository(q: Query): AppRepository {
       return { connected, clinics: Number(clinics?.n ?? 0), stored_bytes: Number(clinics?.bytes ?? 0) };
     },
     async record(userId, e) {
-      await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, owner(userId)]);
+      await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, detailText(e), owner(userId)]);
     },
     async recordGone(userId, events) {
       owner(userId);
-      for (const e of events) await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL) ON CONFLICT (id) DO NOTHING`, [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at]);
+      for (const e of events) await q(`INSERT INTO app_events (${EVENT_COLUMNS}, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL) ON CONFLICT (id) DO NOTHING`, [e.id, e.app_id, e.grant_id, e.sub, e.inbox_id, e.kind, e.ref, e.at, detailText(e)]);
     },
     async log(userId, grantId, kinds, since, limit) {
-      return many<AppEventRecord>(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE user_id = $1 AND grant_id = $2 AND at >= $3 AND kind IN (${inList(kinds, 5)})
-        ORDER BY at DESC, id DESC LIMIT $4`, [owner(userId), grantId, since, limit, ...kinds]);
+      return (await many(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE user_id = $1 AND grant_id = $2 AND at >= $3 AND kind IN (${inList(kinds, 5)})
+        ORDER BY at DESC, id DESC LIMIT $4`, [owner(userId), grantId, since, limit, ...kinds])).map(asEvent);
     },
     async feed(appId, kinds, after, since, until, limit) {
-      return many<AppEventRecord>(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE app_id = $1 AND at >= $2 AND at <= $3
+      return (await many(q, `SELECT ${EVENT_COLUMNS} FROM app_events WHERE app_id = $1 AND at >= $2 AND at <= $3
         AND (at > $4 OR (at = $4 AND id > $5)) AND kind IN (${inList(kinds, 7)}) ORDER BY at, id LIMIT $6`,
-      [appId, since, until, after?.at ?? '', after?.id ?? '', limit, ...kinds]);
+      [appId, since, until, after?.at ?? '', after?.id ?? '', limit, ...kinds])).map(asEvent);
     },
     async pruneEvents(before, goneBefore) {
       return (await changed(q, 'DELETE FROM app_events WHERE at < $1', [before])) + (await changed(q, 'DELETE FROM app_events WHERE user_id IS NULL AND at < $1', [goneBefore]));

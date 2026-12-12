@@ -133,10 +133,18 @@ describe('a clinic’s inbox', () => {
       { files: [{ name: 'a.pdf', type: 'application/pdf', data: pdf, record: { diagnosis: 'not in the guide' } }] },
       { files: [], records: [{ date: '2026-02-30' }] },
       { files: [], records: 'not a list' },
+      // A visit that corrects an earlier one names its delivery id: a string of the form step 4 gave, nothing else.
+      { files: [], records: [{ title: 'Nota' }], replaces: 42 },
+      { files: [], records: [{ title: 'Nota' }], replaces: 'a/b' },
+      { files: [], records: [{ title: 'Nota' }], replaces: '' },
     ]) {
       const sent = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-11-20', title: 'Control', ...bad } as never });
       expect(await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, sent)).toEqual({ ok: false, why: 'malformed' });
     }
+    // A correction naming a delivery id as the guide gives it is taken in as it is, and says which visit it corrects.
+    const corrects = clinic.send(inbox.code, { kind: 'visit', visit: { date: '2026-11-21', title: 'Control, corectat', files: [], records: [{ title: 'Control, corectat' }], replaces: '0f6a1c2e-9d3b-4c8a-8e51-3b7f2a9d4c10' } });
+    const corrected = await openDelivery(sofia, { id: inbox.id, public_key: inbox.publicKey, clinic_pin: null }, key!, corrects);
+    expect(corrected.ok && corrected.envelope.kind === 'visit' && corrected.envelope.visit.replaces).toBe('0f6a1c2e-9d3b-4c8a-8e51-3b7f2a9d4c10');
   });
 
   it('answers a request for a link in a box only the clinic opens, from the inbox made for it', async () => {
@@ -204,10 +212,10 @@ describe('a clinic’s inbox', () => {
       const body = t.deliver(t.cert());
       expect((await t.open(body, T0 + 2 * DAY)).ok).toBe(true);
       // Arrived after the certificate ended (a key that has been replaced): refused, though the envelope says it was signed in time.
-      expect(await t.open(body, T0 + 31 * DAY)).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(body, T0 + 31 * DAY)).toEqual({ ok: false, why: 'certificate' });
       // Signed before it began, or arrived before it began.
-      expect(await t.open(t.deliver(t.cert(), { at: iso(T0 - 2 * DAY) }))).toEqual({ ok: false, why: 'not_signed' });
-      expect(await t.open(body, T0 - 2 * DAY)).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(t.deliver(t.cert(), { at: iso(T0 - 2 * DAY) }))).toEqual({ ok: false, why: 'certificate' });
+      expect(await t.open(body, T0 - 2 * DAY)).toEqual({ ok: false, why: 'certificate' });
       // The ten minutes of skew at the end are allowed, and no more.
       const inside = T0 + 30 * DAY + CERTIFICATE_SKEW_MS - 1000;
       const outside = T0 + 30 * DAY + CERTIFICATE_SKEW_MS + 1000;
@@ -218,13 +226,13 @@ describe('a clinic’s inbox', () => {
     it('refuses a certificate for another app, a cabinet key that is not the certified one, and a certificate the pinned app did not sign', async () => {
       const t = await setup();
       const s = t.s;
-      expect(await t.open(t.deliver(t.cert({ app: 'app-2' })))).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(t.deliver(t.cert({ app: 'app-2' })))).toEqual({ ok: false, why: 'certificate' });
       // Signed with another key than the one the certificate names.
-      expect(await t.open(t.deliver(t.cert(), {}, s.crypto_sign_keypair().privateKey))).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(t.deliver(t.cert(), {}, s.crypto_sign_keypair().privateKey))).toEqual({ ok: false, why: 'certificate' });
       // A certificate another app made (its own key) for this cabinet, under the pinned app's name.
       const stranger = await clinicApp('Alta');
       const otherCert = stranger.vouch({ v: 1, app: 'app-1', cabinet: 'cabinet-7', name: 'Cabinet Dr. Exemplu', key: toB64(s, t.cabinet.publicKey), not_before: iso(T0 - DAY), not_after: iso(T0 + DAY) });
-      expect(await t.open(t.deliver(otherCert))).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(t.deliver(otherCert))).toEqual({ ok: false, why: 'certificate' });
       // An envelope that names another app's key as its clinic is not this inbox's app.
       const envelope = JSON.stringify({ v: 1, clinic: stranger.clinic, at: iso(T0), via: otherCert, kind: 'visit', visit: { date: '2026-12-09', title: 'x', files: [] } });
       const body = toB64(s, s.crypto_box_seal(s.from_string(JSON.stringify({ envelope, sig: toB64(s, s.crypto_sign_detached(s.from_string(envelope), t.cabinet.privateKey)) })), fromB64(s, t.inbox.code.key)));
@@ -237,15 +245,15 @@ describe('a clinic’s inbox', () => {
       const signed: Signed = { envelope, sig: toB64(t.s, t.s.crypto_sign_detached(t.s.from_string(envelope), t.cabinet.privateKey)) };
       expect((await t.open(toB64(t.s, t.s.crypto_box_seal(t.s.from_string(JSON.stringify(signed)), fromB64(t.s, t.inbox.code.key))))).ok).toBe(true);
       const altered: Signed = { ...signed, envelope: envelope.replace('Control', 'Extraction') };
-      expect(await t.open(toB64(t.s, t.s.crypto_box_seal(t.s.from_string(JSON.stringify(altered)), fromB64(t.s, t.inbox.code.key))))).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(toB64(t.s, t.s.crypto_box_seal(t.s.from_string(JSON.stringify(altered)), fromB64(t.s, t.inbox.code.key))))).toEqual({ ok: false, why: 'certificate' });
       // A certificate edited after the app signed it (a longer life) is no longer the app's.
       const good = t.cert();
       const longer = { cert: good.cert.replace(/"not_after":"[^"]+"/, `"not_after":"${iso(T0 + 300 * DAY)}"`), sig: good.sig };
-      expect(await t.open(t.deliver(longer))).toEqual({ ok: false, why: 'malformed' });
+      expect(await t.open(t.deliver(longer))).toEqual({ ok: false, why: 'certificate' });
       const shifted = { cert: good.cert.replace('Cabinet Dr. Exemplu', 'Cabinet Dr. Altul'), sig: good.sig };
-      expect(await t.open(t.deliver(shifted))).toEqual({ ok: false, why: 'not_signed' });
+      expect(await t.open(t.deliver(shifted))).toEqual({ ok: false, why: 'certificate' });
       // A certificate the app signed with a life of more than ninety days.
-      expect(await t.open(t.deliver(t.cert({ not_after: iso(T0 + 91 * DAY) })))).toEqual({ ok: false, why: 'malformed' });
+      expect(await t.open(t.deliver(t.cert({ not_after: iso(T0 + 91 * DAY) })))).toEqual({ ok: false, why: 'certificate' });
     });
 
     it('takes a certificate only from an inbox pinned to its app, in the guide’s form', async () => {
@@ -253,9 +261,9 @@ describe('a clinic’s inbox', () => {
       expect(await t.open(t.deliver(t.cert()), T0, 'app-1', null)).toEqual({ ok: false, why: 'not_signed' });
       expect(await t.open(t.deliver(t.cert()), T0, null)).toEqual({ ok: false, why: 'not_signed' });
       for (const bad of [{ key: 'AAAA' }, { cabinet: 'not a valid id!' }, { name: '' }, { v: 2 }, { not_before: 'yesterday' }]) {
-        expect(await t.open(t.deliver(t.cert(bad)))).toEqual({ ok: false, why: 'malformed' });
+        expect(await t.open(t.deliver(t.cert(bad)))).toEqual({ ok: false, why: 'certificate' });
       }
-      expect(await t.open(t.deliver({ cert: 'not json', sig: 'x' }))).toEqual({ ok: false, why: 'malformed' });
+      expect(await t.open(t.deliver({ cert: 'not json', sig: 'x' }))).toEqual({ ok: false, why: 'certificate' });
       expect(await t.open(t.deliver('not an object'))).toEqual({ ok: false, why: 'malformed' });
     });
 
@@ -264,5 +272,16 @@ describe('a clinic’s inbox', () => {
       const opened = await t.open(t.deliver(t.cert({ name: 'Cabinet‮ Dr.\u0007 Exemplu' })));
       expect(opened).toMatchObject({ ok: true, via: { name: 'Cabinet Dr. Exemplu' } });
     });
+  });
+});
+
+describe('why a delivery was refused, as the app is told', () => {
+  it('is coarse: the form, the signature, the certificate, or other', async () => {
+    const { refusalReason } = await import('./inbox');
+    expect(refusalReason('malformed')).toBe('form');
+    expect(refusalReason('does_not_open')).toBe('form');
+    expect(refusalReason('not_signed')).toBe('signature');
+    expect(refusalReason('other_clinic')).toBe('signature');
+    expect(refusalReason('certificate')).toBe('certificate');
   });
 });

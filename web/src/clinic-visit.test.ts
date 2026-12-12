@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forEachWaiting, offerStudies, takeInVisit, type SendVisitFile } from './clinic-visit';
+import { forEachWaiting, offerStudies, takeInVisit, visitOutcome, type SendVisitFile } from './clinic-visit';
 import { sealedSizeOf } from './crypto/study';
 import type { Envelope } from './crypto/inbox';
 
@@ -67,5 +67,46 @@ describe('a visit taken in', () => {
     let none = 0;
     await forEachWaiting(async () => { none++; return { deliveries: [] }; }, async () => undefined);
     expect(none).toBe(1);
+  });
+});
+
+describe('a visit that corrects an earlier one', () => {
+  it('sends every file with the key of the visit it came in and the key of the visit it corrects, both of its own inbox', async () => {
+    const seen: unknown[] = [];
+    const send: SendVisitFile = async (_f, _r, _s, version) => { seen.push(version); return [{ id: 'u' }]; };
+    const version = { delivery: 'inbox-aaaaaa/delivery-002', replaces: 'inbox-aaaaaa/delivery-001' };
+    await takeInVisit(visit(2), 'Exemplu Dent', send, version);
+    expect(seen).toEqual([version, version]);
+    // A visit that corrects nothing sends no key to replace.
+    seen.length = 0;
+    await takeInVisit(visit(1), 'Exemplu Dent', send, { delivery: 'inbox-aaaaaa/delivery-003' });
+    expect(seen).toEqual([{ delivery: 'inbox-aaaaaa/delivery-003' }]);
+  });
+});
+
+describe('what the device tells Spine of a visit it removes', () => {
+  it('says taken when nothing was left out, whether the files were new or already held', () => {
+    expect(visitOutcome({ taken: 2, already: 1, refused: 0, dropped: 0 }, 0)).toEqual({ outcome: 'taken' });
+    expect(visitOutcome({ taken: 0, already: 0, refused: 0, dropped: 0 }, 1)).toEqual({ outcome: 'taken' });
+  });
+
+  it('says partly, with how many files were left out (refused, or past the most a visit holds), when something was taken', () => {
+    expect(visitOutcome({ taken: 1, already: 0, refused: 1, dropped: 0 }, 0)).toEqual({ outcome: 'partly', skipped: 1 });
+    expect(visitOutcome({ taken: 0, already: 2, refused: 0, dropped: 3 }, 0)).toEqual({ outcome: 'partly', skipped: 3 });
+    expect(visitOutcome({ taken: 0, already: 0, refused: 2, dropped: 0 }, 1)).toEqual({ outcome: 'partly', skipped: 2 });
+  });
+
+  it('says a correction none of whose files was kept did not land, as partly with every file left out, so the app sends it changed (a file already held is left as it is)', () => {
+    expect(visitOutcome({ taken: 0, already: 2, refused: 0, dropped: 0 }, 0, true)).toEqual({ outcome: 'partly', skipped: 2 });
+    expect(visitOutcome({ taken: 0, already: 1, refused: 1, dropped: 1 }, 0, true)).toEqual({ outcome: 'partly', skipped: 3 });
+    // The same files in a visit that corrects nothing are taken: held already is held.
+    expect(visitOutcome({ taken: 0, already: 2, refused: 0, dropped: 0 }, 0, false)).toEqual({ outcome: 'taken' });
+    // A correction with something new kept, or a study to take in, landed.
+    expect(visitOutcome({ taken: 1, already: 1, refused: 0, dropped: 0 }, 0, true)).toEqual({ outcome: 'taken' });
+    expect(visitOutcome({ taken: 0, already: 1, refused: 0, dropped: 0 }, 1, true)).toEqual({ outcome: 'taken' });
+  });
+
+  it('says refused when everything in it was left out, so the cabinet does not believe the patient has it', () => {
+    expect(visitOutcome({ taken: 0, already: 0, refused: 2, dropped: 0 }, 0)).toEqual({ outcome: 'refused', reason: 'other' });
   });
 });

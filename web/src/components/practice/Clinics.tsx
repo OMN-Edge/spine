@@ -3,8 +3,8 @@ import { api, type ClinicInbox } from '../../api';
 import { device } from '../../core/client';
 import { vaultState } from '../../crypto/vault-state';
 import { keptFilesChanged } from '../../kept-files';
-import { openDelivery, openInboxKey, sealReply, VISIT_ITEMS, type ClinicSaid } from '../../crypto/inbox';
-import { forEachWaiting, offerStudies, takeInVisit } from '../../clinic-visit';
+import { openDelivery, openInboxKey, refusalReason, sealReply, VISIT_ITEMS, type ClinicSaid } from '../../crypto/inbox';
+import { forEachWaiting, offerStudies, takeInVisit, visitOutcome } from '../../clinic-visit';
 import { useI18n } from '../../i18n';
 import { useFormat } from '../../format';
 import { action } from '../buttons';
@@ -41,7 +41,7 @@ export function useClinicInboxes(active: boolean) {
           const opened = await openDelivery(unlocked, { id: inbox.id, public_key: inbox.public_key, clinic_pin: pin, app_id: inbox.app_id }, key, d.body, Date.parse(d.created_at));
           if (!opened.ok) {
             // Not from the clinic this inbox was connected to, or not a delivery at all: taken out, and said.
-            await api.inboxes.take(inbox.id, d.id);
+            await api.inboxes.take(inbox.id, d.id, { outcome: 'refused', reason: refusalReason(opened.why) });
             setNotices(n => [...n, opened.why === 'malformed'
               ? t('Something sent to “{name}” was not in a form Spine takes, and was not taken in.', { name: inbox.label })
               : t('Something sent to “{name}” was not signed by the clinic you connected, and was not taken in.', { name: inbox.label })]);
@@ -54,11 +54,13 @@ export function useClinicInboxes(active: boolean) {
             // one with its record, or a record alone, is read from the record (`clinic-record.ts`). A refusal of the whole request throws: not taken, tried again.
             // A visit signed with a cabinet's key says which cabinet, and through which app: the cabinet's name is the app's word, the app's name is the reviewed one.
             const from = opened.via ? `${opened.via.name} via ${inbox.label}` : inbox.label;
-            const got = await takeInVisit(e, from, (file, record, sender) => api.sourceFiles.uploadVisit(file, record, sender));
+            // Its key, and the earlier visit of this inbox it corrects, if it says so: a correction can only name a delivery of the inbox it came to.
+            const version = { delivery: `${inbox.id}/${d.id}`, ...(e.visit.replaces ? { replaces: `${inbox.id}/${e.visit.replaces}` } : {}) };
+            const got = await takeInVisit(e, from, (file, record, sender, v) => api.sourceFiles.uploadVisit(file, record, sender, v), version);
             // Large files it offers are kept with what taking them in needs (sealed in the vault with the rest), for the person to take in or decline; the delivery can then go.
-            const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body));
+            const largeFiles = await offerStudies(e, inbox.id, from, body => api.keptFiles.offer(body), d.id);
             if (largeFiles.length > 0) keptFilesChanged();
-            await api.inboxes.take(inbox.id, d.id);
+            await api.inboxes.take(inbox.id, d.id, visitOutcome(got, largeFiles.length, !!e.visit.replaces));
             const clinic = from;
             const said = [
               got.taken > 0 ? t('{clinic} sent {n} documents of a visit on {date}. They are being read.', { clinic, n: got.taken, date: e.visit.date }) : null,
