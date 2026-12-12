@@ -255,6 +255,23 @@ npm run check:app -w spine-web       # the demo (with files of one's own, kept i
 
 Every run also exports everything from the first account and imports it into a second one, then exports again and compares the two manifests (apart from ids, times, the order and numbering of the files, and episodes the app only proposed), before and after a reload: what comes out of one device is what another puts back.
 
+## A load test of a test copy
+
+`server/scripts/load-test.mjs` finds what breaks first when many people are signed in and many clinics' apps are at work, and compares a run before and after a change. It is free, and it is not a number to promise: it measures this machine, one process, one address and (unless the copy was started on Postgres) SQLite, with invented people.
+
+```
+# the copy, as "Testing an app" starts one: a name for this machine, open sign-up, the mail written to a file
+cd server && DATA_DIR=/tmp/spine-load PORT=3000 SPINE_DOMAIN=localhost:3000 SPINE_MAILER=outbox SPINE_REGISTRATION=open SESSION_SECRET=<32 characters> node dist/index.js
+# the test, from another shell, with the same DATA_DIR so that it can open its own clinic app
+cd server && DATA_DIR=/tmp/spine-load BASE_URL=http://localhost:3000 OUTBOX=/tmp/spine-load/outbox.jsonl OPEN_APP_CMD="node dist/cli.js open-app" node scripts/load-test.mjs --accounts 20 --seconds 60
+```
+
+What it does: it makes `--accounts` invented people through the real sign-up, confirmation (the link it reads in the outbox) and sign-in routes; registers one clinic app, opens it with `OPEN_APP_CMD` (without it only the account routes run); has every person allow it, which gives each a clinic session and an inbox; then, for `--seconds`, each person at a time does something chosen at random: signs in, lists the vault, asks who they are, lists their inboxes, writes and reads records of their cabinet on the backbone (with an `Idempotency-Key`), or has a visit delivered to their inbox; and the app's events feed is asked about once a minute with an assertion signed by its own key. It prints each route's calls, errors and p50, p95 and p99 in milliseconds. Sign-ins are few on purpose: a person is limited in how often they may sign in, and a refusal is counted as an error.
+
+It **refuses** any `BASE_URL` that is not this machine (`localhost`, `127.0.0.1`, `[::1]`) or a name under `.localhost` or `.test`, whatever it is called, and any name under `spinevault.eu` or `cocinda.net`: it is never to be pointed at the public service, at a Pi's public address or at a server anyone else runs (`server/src/__tests__/load-test-target.test.ts`). A hosted copy (a Cloud Run service of its own) is not measured with it: that needs a plan of its own, and a check that does not widen this one.
+
+What its numbers are not: production's. A second machine, a real database, an instance count and a network between them change every one of them; use the run to see which route grows first as `--accounts` rises, and whether a change made one worse.
+
 ## When one fails
 
 1. Read the first assertion that failed: it says what it expected and, for the assistant, what it said instead.
