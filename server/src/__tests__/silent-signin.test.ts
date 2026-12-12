@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
-import { createTestUser, giveJob } from './helpers/seed.js';
+import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
+import { base32Decode, hotp, stepAt } from '../identity/index.js';
 
 /**
  * Signing in again without the window (`prompt=none`, docs/integrations.md, SECURITY.md M-61), played from a clinic app's side: a person who allowed the app
@@ -43,7 +44,7 @@ async function world(tag: string) {
   /** What the redirect says, as the app reads it. */
   const answer = (res: { json: () => { redirect: string } }) => new URL(res.json().redirect);
   const sofiaId = (await getAccountsStore().users.findByEmail(`sofia-${tag}@example.com`))!.id;
-  return { app, call, dev, sofia, ana, desk, appId, consent, silent, exchange, claimsOf, answer, sofiaId };
+  return { app, call, dev, sofia, ana, desk, appId, consent, silent, exchange, claimsOf, answer, sofiaId, tag };
 }
 
 describe('Signing in again without the window', () => {
@@ -147,17 +148,31 @@ describe('Signing in again without the window', () => {
   });
 });
 
-describe('Signing in again without the window, an app that was closed', () => {
+describe('Signing in again without the window, an app that is not open', () => {
   let w: Awaited<ReturnType<typeof world>>;
   beforeAll(async () => { w = await world('sc'); await w.consent(); });
   afterAll(async () => { await w.app.close(); });
 
-  it('answers login_required for an app the support job closed, which also ended what everyone allowed it', async () => {
+  /** Not gone back to at all, with a session or without: anyone can register an app, and a redirect to its address from here would be an open redirect. */
+  const notGoneBackTo = async (clientId: string) => {
+    for (const cookie of [w.sofia, w.ana, null]) {
+      const res = await w.silent(cookie, { client_id: clientId });
+      expect(res.statusCode).toBe(404);
+      expect(res.json().redirect).toBeUndefined();
+    }
+  };
+
+  it('answers an app that waits for review like one Spine does not know: 404 and no redirect, with or without a session', async () => {
+    const pending = (await w.call('POST', '/api/clinic-apps', w.dev, { name: 'Clinica Nouă', contact: 'dev-sc@example.com', redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32) })).json();
+    expect(pending.app.state).toBe('review');
+    await notGoneBackTo(pending.app.id);
+  });
+
+  it('answers an app the support job closed the same way, which also ended what everyone allowed it', async () => {
     expect(w.answer(await w.silent(w.sofia)).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect((await w.call('POST', `/api/admin/clinic-apps/${w.appId}/decision`, w.desk, { decision: 'declined', note: 'closed for the test' })).statusCode).toBe(200);
-    const closed = await w.silent(w.sofia);
-    expect(closed.statusCode).toBe(200);
-    expect(w.answer(closed).searchParams.get('error')).toBe('login_required');
+    await notGoneBackTo(w.appId);
+    // An open app that nobody allowed is still answered with login_required: that is where the redirect stays.
   });
 });
 
@@ -170,6 +185,76 @@ describe('Signing in again without the window, a grant that holds less than is a
     // She ticked no email: asking for it again is a request outside what she allowed, and the window is where she ticks it.
     expect(w.answer(await w.silent(w.sofia, { scope: 'openid email' })).searchParams.get('error')).toBe('consent_required');
     expect(w.answer(await w.silent(w.sofia, { scope: 'openid' })).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});
+
+describe('Signing in again without the window, a code is held to what the grant holds when it is exchanged', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sx'); expect((await w.consent()).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('gives no email to a code made before the person allowed the app again with less', async () => {
+    const code = new URL((await w.silent(w.sofia)).json().redirect).searchParams.get('code')!;
+    // Within the two minutes the code lives, she allows it again and ticks no email.
+    expect((await w.consent(['openid'])).statusCode).toBe(200);
+    const tokens = (await w.exchange(code)).json();
+    expect(tokens.scope).toBe('openid');
+    expect(w.claimsOf(tokens.id_token).email).toBeUndefined();
+  });
+});
+
+describe('Signing in again without the window, the session is only looked at', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('ss'); expect((await w.consent()).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const session = async () => (await getAccountsStore().sessions.list(w.sofiaId))[0]!;
+
+  it('does not renew an idle session: a page that sends the browser through it every few minutes cannot keep it alive', async () => {
+    const before = await session();
+    // Idle for twenty-three of the twenty-four hours, and past the minute after which any other request would renew it.
+    const aged = hoursAgo(23);
+    await getAccountsStore().sessions.touch(w.sofiaId, before.id, aged);
+    const res = await w.silent(w.sofia);
+    expect(w.answer(res).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await session()).last_seen_at).toBe(aged);
+    // Any other request renews it, as before.
+    expect((await w.call('GET', '/api/app-grants', w.sofia)).statusCode).toBe(200);
+    expect(Date.now() - Date.parse((await session()).last_seen_at)).toBeLessThan(60_000);
+  });
+
+  it('answers a session idle past its limit as nobody: login_required', async () => {
+    await getAccountsStore().sessions.touch(w.sofiaId, (await session()).id, hoursAgo(25));
+    expect(w.answer(await w.silent(w.sofia)).searchParams.get('error')).toBe('login_required');
+  });
+});
+
+describe('Signing in again without the window, who counts as signed in', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sw'); expect((await w.consent()).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+  const code = async (cookie: string) => w.answer(await w.silent(cookie)).searchParams;
+
+  it('is not a login that waits for its second step, though the password was right', async () => {
+    const post = (url: string, payload: object, cookie?: string) => w.app.inject({ method: 'POST', url, payload, headers: cookie ? { cookie } : {} });
+    const setup = await post('/api/auth/totp/setup', { password: TEST_PASSWORD }, w.sofia);
+    const { secret } = setup.json() as { secret: string };
+    expect((await post('/api/auth/totp/enable', { code: hotp(base32Decode(secret), stepAt(Date.now())) }, w.sofia)).statusCode).toBe(200);
+    // The session that enrolled goes on; the password step of a new one stops at the code.
+    expect((await code(w.sofia)).get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const step = await post('/api/auth/login', { email: `sofia-${w.tag}@example.com`, password: TEST_PASSWORD });
+    const pending = step.cookies.map(c => `${c.name}=${c.value}`).join('; ');
+    expect(step.json()).toEqual({ second_factor_required: true, method: 'authenticator' });
+    expect((await code(pending)).get('error')).toBe('login_required');
+  });
+
+  it('is not a person who has not agreed to the current texts, nor a session that was ended', async () => {
+    const store = getAccountsStore();
+    await store.users.recordConsent(w.sofiaId, { healthVersion: 'an older text', termsVersion: 'an older text' }, new Date().toISOString());
+    expect((await code(w.sofia)).get('error')).toBe('login_required');
+    const ended = (await store.sessions.list(w.sofiaId))[0]!;
+    await store.sessions.revoke(w.sofiaId, ended.id);
+    expect((await code(w.sofia)).get('error')).toBe('login_required');
   });
 });
 

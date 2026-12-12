@@ -211,7 +211,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   // ---- Signing in again without the window (prompt=none, OpenID Connect Core 3.1.2.1) ----
 
   const silentPerPerson = windowCounter('silent sign-ins of a person');
-  /** Not an account: what the lookups ask for when nobody is signed in, so the answer takes the same work whoever asks. */
+  /** Not an account: what the lookups ask for when nobody is signed in, so the answer takes much the same work whoever asks (best effort, not constant time: the shape of the answer never depends on the session). */
   const NOBODY = '00000000-0000-0000-0000-000000000000';
   // The consent page, asked to answer without showing anything. Only Spine's own page calls it (the cookie goes with it, so it is a same-origin route as the
   // consent is). Nobody being signed in is an answer, not a 401, and so is a person who never allowed this app: the same answer, `login_required`, so an
@@ -221,8 +221,9 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const b = req.body ?? {};
     const s = store();
     const a = typeof b.client_id === 'string' && APP_ID.test(b.client_id) ? await s.apps.byId(b.client_id) : null;
-    // An address the app did not register is never gone back to, whatever else is wrong.
-    if (!a || typeof b.redirect_uri !== 'string' || !a.redirect_uris.includes(b.redirect_uri)) return reply.status(404).send({ error: 'no such app, or not that address' });
+    // An app Spine does not know, one that is not open (waiting for review, declined, closed) and an address the app did not register are never gone back to,
+    // whatever else is wrong and whoever asks: anyone can register an app, and a redirect from here to an address of theirs would be an open redirect.
+    if (!a || a.state !== 'open' || typeof b.redirect_uri !== 'string' || !a.redirect_uris.includes(b.redirect_uri)) return reply.status(404).send({ error: 'no such app, or not that address' });
     const state = b.state === undefined ? null : exact(b.state, 500);
     const back = (answer: Record<string, string>) => {
       const to = new URL(b.redirect_uri as string);
@@ -238,13 +239,12 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if ((state === null && b.state !== undefined) || (nonce === null && b.nonce !== undefined) || b.prompt !== 'none' || b.response_type !== 'code'
       || typeof b.code_challenge !== 'string' || !CHALLENGE.test(b.code_challenge) || b.code_challenge_method !== 'S256' || !scopes || !scopes.includes('openid')) return back({ error: 'invalid_request' });
     const user = await sessionUser(req);
-    // Counted for everyone, by the person once they are known and by their address before: nothing a caller chooses is a key. A person who passes the limit is
-    // answered as nobody, so the limit tells an app nothing either, and the work is the same for a visitor with a session and one with none.
-    const passed = await silentPerPerson.over(user ? `user:${user.id}` : `address:${req.ip}`, { max: user ? 30 : 60, windowMs: 60_000 });
-    const known = user && !passed ? user : null;
+    // Counted by the person once they are known (an address is limited by the route's own limiter, which answers 429 before any of this): a person past the
+    // limit is answered as nobody, so the limit tells an app nothing either. The lookups below are made for a visitor with no session as for one with it.
+    const known = user && !(await silentPerPerson.over(`user:${user.id}`, { max: 30, windowMs: 60_000 })) ? user : null;
     if (!user) await s.users.findById(NOBODY);
     const grant = await s.apps.grantOf(known?.id ?? NOBODY, a.id);
-    if (!known || !grant || grant.state !== 'open' || a.state !== 'open') return back({ error: 'login_required' });
+    if (!known || !grant || grant.state !== 'open') return back({ error: 'login_required' });
     if (scopes.some(x => !grant.scopes.includes(x) || (x !== 'openid' && x !== 'email'))) return back({ error: 'consent_required' });
     const code = randomBytes(32).toString('base64url');
     const now = new Date().toISOString();
@@ -325,20 +325,22 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
       const grant = await s.apps.grantOf(code.user_id, a.id);
       const user = await s.users.findById(code.user_id);
       if (!grant || grant.state !== 'open' || !user) return refuse('invalid_grant', 'the person ended it');
+      // What the person allowed when the code is exchanged, not only when it was made: allowed again with less in the two minutes between, it gives no more.
+      const scopes = code.scopes.filter(x => grant.scopes.includes(x));
       const iat = Math.floor(Date.now() / 1000);
       const sub = subjectFor(opts.secret, a.id, user.id);
       const claims: Record<string, unknown> = { iss: issuer(), sub, aud: a.id, iat, exp: iat + TOKEN_S };
       if (code.nonce) claims.nonce = code.nonce;
-      if (code.scopes.includes('email')) { claims.email = user.email; claims.email_verified = !!user.email_verified_at; }
-      if (code.scopes.includes('practice')) {
+      if (scopes.includes('email')) { claims.email = user.email; claims.email_verified = !!user.email_verified_at; }
+      if (scopes.includes('practice')) {
         const p = await s.practices.mine(user.id);
         if (p?.state === 'open') claims.spine_practice = { slug: p.slug, name: `${p.title} ${p.name}`.trim(), profile: publicUrl(`/dr/${p.slug}`) };
       }
       // The access token names the grant (a random id for this person and this app), never the account: two apps cannot join people by it.
-      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: code.scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
+      const access = signer.sign({ iss: issuer(), sub, aud: `${issuer()}/api/oauth/userinfo`, client_id: a.id, scope: scopes.join(' '), iat, exp: iat + TOKEN_S, gid: grant.id }, 'at+jwt');
       await countUse(req.log, a.id, { sign_ins: 1 }, grant.id);
       await noteApp(req.log, user.id, a.id, 'signed_in');
-      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: code.scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
+      return reply.send({ access_token: access, token_type: 'Bearer', expires_in: TOKEN_S, scope: scopes.join(' '), id_token: signer.sign(claims), spine_sealed: code.sealed });
     });
   });
 

@@ -71,10 +71,11 @@ export async function startSession(req: FastifyRequest, reply: FastifyReply, use
 }
 
 /**
- * Whether the cookie session is still a live sign-in; refreshes last-seen. False (and the row removed) once it is
- * past its idle or absolute limit, or was ended from the list.
+ * Whether the cookie session is still a live sign-in; refreshes last-seen, unless the caller only looks (`touch: false`: a request that answers "who is
+ * signed in" to a page an app sent the person to must not keep an idle session alive). False (and the row removed) once it is past its idle or
+ * absolute limit, or was ended from the list.
  */
-export async function sessionIsLive(userId: string, session: SessionData): Promise<boolean> {
+export async function sessionIsLive(userId: string, session: SessionData, { touch = true }: { touch?: boolean } = {}): Promise<boolean> {
   if (!session.sid) return false;
   const store = getAccountsStore();
   const row = await store.sessions.get(userId, session.sid);
@@ -85,7 +86,7 @@ export async function sessionIsLive(userId: string, session: SessionData): Promi
     await store.sessions.revoke(userId, session.sid);
     return false;
   }
-  if (now - Date.parse(row.last_seen_at) > TOUCH_EVERY_MS) await store.sessions.touch(userId, session.sid, new Date(now).toISOString());
+  if (touch && now - Date.parse(row.last_seen_at) > TOUCH_EVERY_MS) await store.sessions.touch(userId, session.sid, new Date(now).toISOString());
   return true;
 }
 

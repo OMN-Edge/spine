@@ -60,7 +60,7 @@ export const maySignIn = (user: Pick<UserRecord, 'email_verified_at' | 'approved
  * Checked against the database on every call, not trusted from the cookie: a
  * deleted user or a changed password (`auth_version`) ends the session at once.
  */
-export async function authenticate(req: FastifyRequest): Promise<UserRecord | null> {
+export async function authenticate(req: FastifyRequest, opts: { touch?: boolean } = {}): Promise<UserRecord | null> {
   const session = req.session;
   if (!session.userId) return null;
 
@@ -70,7 +70,7 @@ export async function authenticate(req: FastifyRequest): Promise<UserRecord | nu
     return null;
   }
   // The row is what makes the cookie valid: ended from the list, idle too long or too old, and it is not (S-33).
-  if (!(await sessionIsLive(user.id, session))) {
+  if (!(await sessionIsLive(user.id, session, opts))) {
     await req.session.destroy();
     return null;
   }
@@ -80,7 +80,7 @@ export async function authenticate(req: FastifyRequest): Promise<UserRecord | nu
 /** The server's way of knowing who a request is from: the session cookie, checked against the database. */
 export const sessionAuth: RequestAuth = {
   // The request a hook is given on this server is Fastify's, which has the session.
-  user: req => authenticate(req as FastifyRequest),
+  user: (req, opts) => authenticate(req as FastifyRequest, opts),
   recent: req => {
     const at = (req as FastifyRequest).session.reauthAt;
     return typeof at === 'number' && Date.now() - at <= REAUTH_WINDOW_MS;
