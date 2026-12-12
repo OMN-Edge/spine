@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Persistence, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
+import { PIECE_BYTES, Persistence, piecesOf, type Freshness, type ObjectStore, type ObjectMeta } from './persist';
 import { observeServerClock, resetServerClock } from 'spine-core/store/sync';
 import { memory } from './shims/fs';
 import fs from './shims/fs';
@@ -45,7 +45,9 @@ function fakeVault() {
       return { objects: metas };
     },
   };
-  return { objects, log, store };
+  /** What a new key does on the server (rotateTx): every live object is written again, under a new sequence number. */
+  const renumber = () => { for (const o of objects.values()) if (!o.deleted) o.seq = ++counter; };
+  return { objects, log, store, renumber };
 }
 
 let n = 0;
@@ -424,6 +426,164 @@ describe('what the device keeps in the vault', () => {
     expect([...(fs.readFileSync('/data/originals/a.pdf') as Buffer)]).toEqual([1, 2, 3, 4]);
     expect(memory.isResident('/data/originals/a.pdf')).toBe(true);
     expect(fs.existsSync('/data/tmp/scratch')).toBe(false);
+  });
+
+  // Cloud Run refuses a request over 32 MiB: a file larger than a piece is saved in pieces, none larger than `PIECE_BYTES`.
+  describe('a file larger than a piece', () => {
+    const big = () => { const b = new Uint8Array(PIECE_BYTES * 2 + 5); for (let i = 0; i < b.length; i += 4093) b[i] = (i / 4093) % 251; b[b.length - 1] = 7; return b; };
+    const blobs = (objects: Map<string, { kind: string; data: Uint8Array }>) => [...objects.values()].filter(o => o.kind === 'blob');
+
+    it('is saved as several objects, none larger than a piece, and another device reads it back the same', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      const file = big();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', file);
+      await first.p.save();
+      expect(blobs(objects).map(o => o.data.length)).toEqual([PIECE_BYTES, PIECE_BYTES, 5]);
+
+      memory.clear();
+      const other = await device(store);
+      await other.p.load();
+      expect(fs.statSync('/data/originals/scan.pdf').size).toBe(file.length);
+      expect(Buffer.compare(fs.readFileSync('/data/originals/scan.pdf') as Buffer, Buffer.from(file))).toBe(0);
+      // Brought in without the synchronous read too.
+      memory.clear();
+      const third = await device(store);
+      await third.p.load();
+      await third.p.ensure('/data/originals/scan.pdf');
+      expect(memory.isResident('/data/originals/scan.pdf')).toBe(true);
+      expect(Buffer.compare(fs.readFileSync('/data/originals/scan.pdf') as Buffer, Buffer.from(file))).toBe(0);
+    });
+
+    it('keeps a file of a piece or less as the one object it always was, and reads an entry saved before pieces existed', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/pages', { recursive: true });
+      fs.writeFileSync('/data/pages/small.png', new Uint8Array(PIECE_BYTES));
+      await first.p.save();
+      const [entry] = await first.db.files.list(USER);
+      expect(entry!.objectId.startsWith('p:')).toBe(false);
+      expect(blobs(objects)).toHaveLength(1);
+      expect(piecesOf('abc_-123', 4)).toEqual([{ id: 'abc_-123', seq: 4 }]);
+    });
+
+    it('takes every piece with it when it is removed or replaced', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await first.p.save();
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(3);
+      fs.rmSync('/data/originals/scan.pdf');
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(0);
+    });
+
+    it('is refused when a piece is missing or the pieces are out of order', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await first.p.save();
+      const ids = piecesOf((await first.db.files.list(USER))[0]!.objectId, 0).map(p => p.id);
+      expect(ids).toHaveLength(3);
+      // Two pieces swapped: each is whole, but the file is not what was saved.
+      const a = objects.get(ids[0]!)!, b = objects.get(ids[1]!)!;
+      objects.set(ids[0]!, b); objects.set(ids[1]!, a);
+      memory.clear();
+      const swapped = await device(store);
+      await swapped.p.load();
+      expect(() => fs.readFileSync('/data/originals/scan.pdf')).toThrow(/not what was saved/);
+      // One missing.
+      objects.set(ids[0]!, a); objects.set(ids[1]!, b);
+      objects.delete(ids[2]!);
+      memory.clear();
+      const missing = await device(store);
+      await missing.p.load();
+      expect(() => fs.readFileSync('/data/originals/scan.pdf')).toThrow();
+    });
+
+    it('refuses a list of pieces it does not read: a short id, a sequence that is not a number, more pieces than any file has', () => {
+      expect(piecesOf('p:abcdefgh~1,ijklmnop~22', 0)).toEqual([{ id: 'abcdefgh', seq: 1 }, { id: 'ijklmnop', seq: 22 }]);
+      for (const bad of ['p:abc~1', 'p:abcdefgh', 'p:abcdefgh~', 'p:abcdefgh~1~2', 'p:abcdefgh~-1', 'p:abcdefgh~1.5', 'p:abcdefgh~1e3', 'p:abcdefgh~1234567890123456', `p:${'a'.repeat(65)}~1`, 'p:abcdefgh~1,', `p:${Array.from({ length: 161 }, (_, i) => `piece${String(i).padStart(4, '0')}~${i}`).join(',')}`]) {
+        expect(() => piecesOf(bad, 0), bad.slice(0, 40)).toThrow();
+      }
+    });
+
+    it('goes on saving past an entry it cannot read, and leaves that entry\'s objects alone', async () => {
+      const { store, objects } = fakeVault();
+      const first = await device(store);
+      await first.db.files.put(USER, { path: '/data/originals/new.pdf', objectId: 'p:abc~1~2', hash: 'x', size: 5, seq: 1 });
+      await first.db.files.put(USER, { path: '/data/originals/old.pdf', objectId: 'p:abc~1~2', hash: 'x', size: 5, seq: 1 });
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/new.pdf', new Uint8Array([1, 2, 3]));
+      fs.rmSync('/data/originals/old.pdf');
+      await first.p.save();
+      expect(blobs(objects).map(o => [...o.data])).toEqual([[1, 2, 3]]);
+      expect((await first.db.files.list(USER)).map(f => f.path)).toEqual(['/data/originals/new.pdf']);
+    });
+
+    it('removes a file\'s objects after a new key renumbered every object of the vault, a whole file and one in pieces', async () => {
+      const { store, objects, renumber } = fakeVault();
+      const first = await device(store);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      fs.writeFileSync('/data/originals/small.pdf', new Uint8Array([4, 5]));
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(4);
+      renumber();
+      fs.rmSync('/data/originals/scan.pdf');
+      fs.rmSync('/data/originals/small.pdf');
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(0);
+    });
+
+    it('takes back what a save put when it fails before the files are settled, so the next save leaves one copy', async () => {
+      const { store, objects } = fakeVault();
+      let fail = true;
+      const flaky: ObjectStore = { ...store, async put(kind, id, data, base) { if (kind === 'log' && fail) { fail = false; throw new Error('the network went'); } return store.put(kind, id, data, base); } };
+      const first = await device(flaky);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await expect(first.p.save()).rejects.toThrow(/network/);
+      expect(blobs(objects)).toHaveLength(0);
+      await first.p.save();
+      expect(blobs(objects)).toHaveLength(3);
+    });
+
+    it('removes only files of these records: a row naming another kind of object does not make the device remove it', async () => {
+      const { store, objects } = fakeVault();
+      const seq = await store.put('profile' as never, 'profile-record-01', new Uint8Array([9]), 0);
+      const first = await device(store);
+      await first.db.files.put(USER, { path: '/data/originals/x.pdf', objectId: 'profile-record-01', hash: 'x', size: 1, seq });
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/x.pdf', new Uint8Array([1]));
+      await first.p.save();
+      expect(objects.has('profile-record-01')).toBe(true);
+    });
+
+    it('leaves no piece behind when the vault does not take one', async () => {
+      const { store, objects } = fakeVault();
+      let puts = 0;
+      const refusing: ObjectStore = { ...store, async put(kind, id, data, base) { if (kind === 'blob' && ++puts === 2) throw new Error('the vault is full'); return store.put(kind, id, data, base); } };
+      const first = await device(refusing);
+      await first.p.load();
+      fs.mkdirSync('/data/originals', { recursive: true });
+      fs.writeFileSync('/data/originals/scan.pdf', big());
+      await expect(first.p.save()).rejects.toThrow(/full/);
+      expect(blobs(objects)).toHaveLength(0);
+    });
   });
 
   it('brings a file in on request without the synchronous read that holds everything else up', async () => {

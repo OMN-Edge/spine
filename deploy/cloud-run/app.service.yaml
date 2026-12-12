@@ -86,6 +86,9 @@ spec:
             - { name: SPINE_MAIL_SENDER, value: "Spine <notices@spinevault.eu>" }
             - { name: SPINE_REGISTRATION, value: open }
             - { name: SPINE_VAULT_MAX_MB, value: "25600" }
+            # Cloud Run refuses a request over 32 MiB (HTTP/1): one sealed object, or one part of a share's copy, is kept under it, so a larger one is refused by Spine with a reason, not by the platform. The device saves a file larger than 16 MiB in pieces (docs/crypto-design.md).
+            - { name: SPINE_VAULT_MAX_OBJECT_MB, value: "30" }
+            - { name: SPINE_SHARE_MAX_MB, value: "30" }
             # The operator's page, /admin: who may use it, and who may only read the numbers (docs/billing.md). Set the first before the first sign-in there.
             # - { name: SPINE_ADMIN_EMAILS, value: "you@example.com" }
             # Plans (docs/billing.md; what is sold and for how much is the catalog on the admin page, not a setting). The hourly job needs these three too; the relay needs only SPINE_BILLING=on.
