@@ -11,6 +11,7 @@ import { needs, type Doors } from '../staff/jobs.js';
 import { adminEmails, historyEnds, inboxLimits } from '../config.js';
 import { hashOf, issuerOf, pkceMatches, sameHash, signerFrom, subjectFor, verifyAssertion, ASSERTION_MAX_S, type Signer } from '../apps/tokens.js';
 import { noteApp } from '../apps/events.js';
+import { discardDeposit } from '../backbone/erase.js';
 import { inboxFields, OPEN_INBOXES_LIMIT } from './inboxes.js';
 import { countUse, usageSince } from '../apps/usage.js';
 import { windowCounter } from '../rate-limit.js';
@@ -23,7 +24,7 @@ import { windowCounter } from '../rate-limit.js';
  * Spine answers the app a one-time code, which the app exchanges for an ID token (EdDSA) with that sealed part beside it. The server never reads the
  * sealed part. A person ends what they allowed at any time, and the inbox made for it ends with it.
  */
-export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
+export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic', 'upload'] as const;
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
@@ -290,6 +291,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (g.inbox_id) await endInbox(req.userId, g.inbox_id, now);
     // And every session of the clinic backbone made from it (M-62).
     await store().backbone.endSessions(req.userId, g.id);
+    // And every file the person was still sending to a clinic's drop box through it: the bytes would not be reviewed, and they hold the clinic's room.
+    for (const d of await store().backbone.depositsBy(req.userId)) if (d.grant_id === g.id && d.state === 'uploading') await discardDeposit(d, 'ended');
     await noteApp(req.log, req.userId, g.app_id, 'ended');
     return reply.send({ ok: true });
   });

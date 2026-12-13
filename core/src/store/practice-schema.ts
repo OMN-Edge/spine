@@ -296,6 +296,13 @@ export const PRACTICE_ERASE = [
   // Large records the account was sending (the server discards them first, with their bytes: `server/src/backbone/erase.ts`); any row left, and its room.
   'UPDATE backbone_clinics SET pending = CASE WHEN pending >= (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) THEN pending - (SELECT COALESCE(SUM(u.size), 0) FROM backbone_uploads u WHERE u.clinic_id = backbone_clinics.id AND u.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)) ELSE 0 END',
   'DELETE FROM backbone_uploads WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
+  // What the account was sending to a clinic's drop box (the server discards unfinished and waiting ones first, with their bytes: `server/src/backbone/erase.ts`);
+  // an accepted deposit is the clinic's file now and loses only the account.
+  "UPDATE backbone_deposits SET user_id = NULL, sub = 'gone' WHERE user_id = $1 AND state = 'accepted'",
+  'DELETE FROM backbone_deposits WHERE user_id = $1',
+  // The drop box's keys sealed to the account's memberships: a reviewer who leaves takes theirs, and the drop box waits for a new version without them.
+  'UPDATE backbone_clinics SET dropbox_stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_dropbox_keys k WHERE k.clinic_id = backbone_clinics.id AND k.member_id IN (SELECT id FROM backbone_members WHERE user_id = $1))',
+  'DELETE FROM backbone_dropbox_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   'DELETE FROM backbone_keys WHERE member_id IN (SELECT id FROM backbone_members WHERE user_id = $1)',
   // A care file whose key the account held is stale: its next record waits for a new version of the key, without them.
   'UPDATE backbone_files SET stale = 1 WHERE EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = backbone_files.clinic_id AND k.file_id = backbone_files.file_id AND k.holder IN (SELECT id FROM backbone_members WHERE user_id = $1))',

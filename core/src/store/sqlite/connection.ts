@@ -66,6 +66,12 @@ const IN_PLACE: InPlace[] = [
   ['clinic_inboxes', 'history_until', 'TEXT'],
   // The room a clinic keeps for its large records on their way (docs/clinic-backbone.md, "Large records").
   ['backbone_clinics', 'pending', 'BIGINT NOT NULL DEFAULT 0'],
+  // The drop box patients send files to for review, and the sessions that may only do that (docs/clinic-backbone.md, "Deposits from patients").
+  ['backbone_clinics', 'dropbox_version', 'INTEGER NOT NULL DEFAULT 0'],
+  ['backbone_clinics', 'dropbox_stale', 'INTEGER NOT NULL DEFAULT 0'],
+  ['backbone_clinics', 'deposit_roles', "TEXT NOT NULL DEFAULT 'owner,admin,doctor'"],
+  ['backbone_clinics', 'deposit_confirm_mb', 'INTEGER NOT NULL DEFAULT 100'],
+  ['backbone_sessions', 'kind', "TEXT NOT NULL DEFAULT 'clinic'"],
   // A passkey that opens the vault holds the account key sealed under a key its PRF output makes; the server cannot open it.
   ['user_passkeys', 'wrapped_key', 'TEXT'],
   // The sign-up a confirmation link is for (S-98): links from before are for the account's own.

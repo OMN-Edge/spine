@@ -1469,6 +1469,17 @@ A cabinet the patient starts visiting later wants to send their file. Under Acco
 
 Status: auto (`server/src/__tests__/history-window.test.ts`, `web/src/components/history-line.test.tsx`, `core/src/__tests__/delivery-columns.test.ts`).
 
+### 20.5e A patient sends the clinic a file from its app, and a person of the clinic decides
+A patient of a dental clinic's app has a scan on their phone and sends it to the clinic from the app. It waits for a person of the clinic, who accepts it into the patient's file or rejects it.
+
+- The patient allows `upload` on the approval window (a tick of its own, never skipped); the app sends the file sealed on their device under a key of its own, and the key, name and type sealed to the clinic's drop box, so Spine reads nothing of it. It goes in resumable pieces like a large record and waits, not in any file.
+- A reviewer (the owner, and by default admins and doctors) lists what waits with its size, opens the header with the drop box's key, and may read the file on purpose. **Accept** files it into a care file as a small record the reviewer's device sealed (no bytes are read or moved, so a gigabyte file is as light as a small one), and above the clinic's limit (100 MB unless set) needs the size said back; **reject** deletes the bytes. One deposit at a time; of two decisions at once one has it; the care file's write rules apply.
+- A reviewer who leaves, or a role taken off, takes its keys of the drop box and it takes no new deposit until a new version is made. What nobody reviews in 30 days is removed with its bytes, as is an upload not finished in its day.
+- The clinic's log says who made, read, accepted, rejected or let expire each deposit, never what was in it; the patient reads the kind and the time of each under Account, at the app, and the app's feed has none of it.
+- A patient's session does nothing but this: none of a clinic's people's routes open to it, and the people's sessions open none of its own, even for one person with both scopes; another app's clinic answers a patient `404`. Ending the app stops new deposits; deleting the account takes what waits.
+
+Status: auto (`server/src/__tests__/patient-deposits.test.ts` on every engine, `web/src/app-requests.test.ts`, `check:clinic-app`).
+
 ### 20.6c The app learns what became of what it sent
 The patient's device takes a visit in, takes part of one in, or refuses one (not in the form, not signed by the key pinned for the app, or a certificate that does not hold); it takes a large file in, or the patient declines it, or its time passes. The app reads each in its feed.
 
