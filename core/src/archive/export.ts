@@ -13,6 +13,7 @@ import { exportDirectory } from './directory.js';
 import type { Document, SourceFile } from '../types.js';
 import { oneOf } from '../one-of.js';
 import { documentsOfUpload } from '../ingestion/upload-documents.js';
+import { restoresEnded } from './import-file.js';
 
 /**
  * Export: a zip holding the files and a manifest of what was read from them (see `manifest.ts`). Two sizes of the
@@ -259,6 +260,8 @@ export async function exportDocumentPdf(userId: string, documentId: string): Pro
  * yet (waiting for the reading service, or failed) goes as its file alone, to be read when it is restored, so no original is left behind.
  */
 export async function exportArchive(userId: string): Promise<ExportZip | 'empty'> {
+  // An upload being restored from an import has its pages only once the restore ends; asked for meanwhile, the export waits for it rather than carry the file alone.
+  await restoresEnded(userId);
   const store = getStore();
   const uploads = (await store.sourceFiles.listFor(userId)).reverse();
   const entries: ManifestFile[] = [];

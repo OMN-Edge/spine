@@ -783,6 +783,20 @@ describe.skipIf(!hasPoppler)('an export restored into an archive that already ha
     expect((await store.termTranslations.forLanguage(to.id, 'fr')).find(t => t.sourceText === 'hematology')?.translated).toBe('hématologie (la mienne)');
   });
 
+  it('waits, when an export is asked for while an import is still being restored, so the restored pages go with it and not the file alone', async () => {
+    const from = await createTestUser('restoring-from@spine.test');
+    const to = await createTestUser('restoring-to@spine.test');
+    await archive(from.id, ' rs-one', { uploadedAt: '2025-03-01T08:00:00.000Z', originalFilename: 'Bilet de externare.pdf' });
+    await archive(from.id, ' rs-two', { uploadedAt: '2025-04-01T08:00:00.000Z', originalFilename: 'Analize martie.pdf' });
+    const first = (await unzip(await zipOfExport(from.id))).manifest;
+    const results = (await upload(await loginAs(app, to.email, to.password), 'spine-archive.zip', await zipOfExport(from.id))).json() as Array<Record<string, any>>;
+    expect(results.filter(r => r.restored)).toHaveLength(2);
+    // Asked for at once, as a person who exports right after an import would: no waiting for the restores here.
+    const again = (await unzip(await zipOfExport(to.id))).manifest;
+    const pagesBy = (m: Manifest) => m.files.map(f => [f.original_filename, f.page_count, f.documents.length]);
+    expect(pagesBy(again)).toEqual(pagesBy(first));
+  });
+
   it('leaves out a translation that does not fit, not the whole archive', () => {
     const doc = { page_start: 1, page_end: 1, title: 'x', doc_date: null, provider: null, doc_type: null, ai_summary: null, user_notes: null, language: 'ro', reviewed: false, tags: [], doctors: [], fields: [], measurements: [],
       translations: [{ language: 'fr', source_hash: 'h', content: '{}' }, { language: 'fr', source_hash: 'h', content: 'x'.repeat(500_001) }, { language: 'xx', source_hash: 'h', content: '{}' }] };

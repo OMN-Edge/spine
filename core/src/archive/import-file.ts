@@ -33,7 +33,26 @@ export function startRestore(
 ): void {
   const job = beginJob(sourceFileId);
   if (!job) { finished(null); return; }
-  runQueued(() => restore(userId, sourceFileId, filePath, isPhoto, file, setAside, people, job, finished)).catch(() => {});
+  const running = runQueued(() => restore(userId, sourceFileId, filePath, isPhoto, file, setAside, people, job, finished)).catch(() => {});
+  const mine = restoring.get(userId) ?? new Set<Promise<void>>();
+  restoring.set(userId, mine.add(running));
+  void running.finally(() => { mine.delete(running); if (mine.size === 0 && restoring.get(userId) === mine) restoring.delete(userId); });
+}
+
+/** The restores of each person still running: until one ends, its upload has no pages, and an export would carry its file alone. */
+const restoring = new Map<string, Set<Promise<void>>>();
+
+/**
+ * Ends when every restore of this person that was running has ended, or after `limitMs` (a restore that hangs does not hold an export for good: the file
+ * then goes alone, as one not read yet does). Restores started meanwhile are waited for too.
+ */
+export async function restoresEnded(userId: string, limitMs = 5 * 60_000): Promise<void> {
+  const until = Date.now() + limitMs;
+  for (let running = restoring.get(userId); running && running.size > 0 && Date.now() < until; running = restoring.get(userId)) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(running), new Promise<void>(r => { timer = setTimeout(r, until - Date.now()); })]);
+    clearTimeout(timer);
+  }
 }
 
 async function restore(

@@ -1580,10 +1580,9 @@ try {
         for (let t = 0; t < 60000 && !got; t += 500) { await wait(500); const done = fs.readdirSync(folder).filter(f => f.endsWith('.zip')); if (done.length) got = path.join(folder, done[0]); }
         return got;
       };
-      // The report of an import appears when the zip is accepted; a large file is still being restored after it. The export only holds
-      // finished uploads, so it is taken again until it holds every file the first one did.
-      let zip2 = await takeZip();
-      for (let attempt = 0; attempt < 12 && zip2 && filesIn(zip2) < filesIn(zipPath); attempt++) { await wait(15000); zip2 = await takeZip(); }
+      // The report of an import appears when the zip is accepted, while its files are still being restored: the export is asked for at once,
+      // and waits for them itself (an export carrying a file being restored as its file alone was the bug of 2026-12-13).
+      const zip2 = await takeZip();
       const downloads2 = zip2 ? path.dirname(zip2) : '';
       check(!!zip2, `the second account can export what it was given (${label})`);
       if (zip2) {
@@ -1607,10 +1606,16 @@ try {
           if (x && y && typeof x === 'object' && typeof y === 'object' && Array.isArray(x) === Array.isArray(y)) {
             for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) { const d = differ(x[k], y[k], `${at}/${k}`); if (d) return d; }
           }
-          return `${at || '/'} (${typeof x}/${typeof y})`;
+          return `${at || '/'} (${JSON.stringify(x)?.slice(0, 80)} in the first, ${JSON.stringify(y)?.slice(0, 80)} in the second)`;
         };
         if (process.env.SPINE_CHECK_DEBUG) console.log(`     second export per file: ${JSON.stringify(again.files.map(f => [f.original_filename, f.documents.length, f.pages.filter(p => p.hidden).length, f.pages.length]))}\n     first export per file: ${JSON.stringify(first.files.map(f => [f.original_filename, f.documents.length, f.pages.filter(p => p.hidden).length, f.pages.length]))}`);
         const where = differ(first, again);
+        if (where) {
+          const brief = f => f && [f.original_filename, f.page_count, f.documents.length, f.grouping_confirmed];
+          for (let i = 0; i < Math.max(first.files.length, again.files.length); i++) {
+            if (JSON.stringify(first.files[i]) !== JSON.stringify(again.files[i])) console.log(`     file ${i}: first ${JSON.stringify(brief(first.files[i]))}, second ${JSON.stringify(brief(again.files[i]))}`);
+          }
+        }
         check(where === null, `import then export gives the same manifest (${label})${where ? `: first difference at ${where}` : ' (apart from ids and times)'}`);
         check(filesIn(zipPath) === filesIn(zip2), `and the same number of files (${filesIn(zipPath)}, ${label})`);
       }
