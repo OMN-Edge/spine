@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getAccountsStore } from 'spine-core/store/index.js';
+import { SCOPES } from '../routes/apps.js';
 import { buildTestApp, loginAs } from './helpers/app.js';
 import { createTestUser, giveJob, TEST_PASSWORD } from './helpers/seed.js';
 import { base32Decode, hotp, stepAt } from '../identity/index.js';
@@ -292,6 +293,14 @@ describe('Signing in again without the window, a grant that holds the scope to s
     expect((await codeOf('openid')).get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
+  it('opens no deposit session from a token that was made for openid alone, though the patient\'s approval holds the scope to send files', async () => {
+    const plain = (await w.exchange((await codeOf('openid')).get('code')!)).json();
+    expect(plain.scope).toBe('openid');
+    expect((await w.call('POST', '/api/backbone/deposits/sessions', null, { access_token: plain.access_token })).statusCode).toBe(401);
+    const withScope = (await w.exchange((await codeOf('openid upload')).get('code')!)).json();
+    expect((await w.call('POST', '/api/backbone/deposits/sessions', null, { access_token: withScope.access_token })).statusCode).toBe(200);
+  });
+
   it('still sends a request for more than was allowed, or for what the device must seal, back to the window', async () => {
     // email was never allowed here, and visits or a name need the device even where they were allowed.
     for (const scope of ['openid email upload', 'openid email', 'openid visits upload', 'openid profile upload', 'openid health upload', 'openid links upload', 'openid practice upload', 'openid clinic upload']) {
@@ -319,5 +328,23 @@ describe('Signing in again without the window, a grant that holds what the devic
     const ask = async (scope: string) => w.answer(await w.silent(w.sofia, { scope })).searchParams;
     expect((await ask('openid email upload')).get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     for (const scope of ['openid profile', 'openid visits', 'openid upload visits', 'openid email upload profile']) expect((await ask(scope)).get('error'), scope).toBe('consent_required');
+  });
+});
+
+describe('Signing in again without the window, a grant that holds every scope', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => {
+    w = await world('sa');
+    // Made directly: visits and links need an inbox the device makes, which is not what is looked at here.
+    await getAccountsStore().apps.allow(w.sofiaId, { id: randomUUID(), app_id: w.appId, scopes: [...SCOPES], profile_id: null, inbox_id: null }, new Date().toISOString());
+  });
+  afterAll(async () => { await w.app.close(); });
+
+  it('answers a code only for openid, email and upload, whatever else was allowed: what the device must seal goes back to the window', async () => {
+    const ask = async (scope: string) => w.answer(await w.silent(w.sofia, { scope })).searchParams;
+    for (const scope of ['openid', 'openid email', 'openid upload', 'openid email upload']) expect((await ask(scope)).get('code'), scope).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    for (const other of SCOPES.filter(x => x !== 'openid' && x !== 'email' && x !== 'upload')) {
+      for (const scope of [`openid ${other}`, `openid email upload ${other}`]) expect((await ask(scope)).get('error'), scope).toBe('consent_required');
+    }
   });
 });

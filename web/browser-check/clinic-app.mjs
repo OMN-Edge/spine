@@ -435,6 +435,14 @@ try {
   check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made: the window was not used');
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'and the grant and its inbox are still as they were');
+  // The same at the window's address for the scope to send files, which the patient allowed: the web's remembered approval covers it too.
+  requested.length = 0;
+  const interactiveUp = ask({ scope: 'openid upload' });
+  interactiveUp.delete('prompt');
+  const rememberedUp = await (async () => { await pat.p.goto(`${base}/connect-app?${interactiveUp}`, { waitUntil: 'networkidle0' }); back = null; await pat.unlock(); for (let t = 0; t < 15000 && !back; t += 250) await wait(250); return back; })();
+  check(!!rememberedUp?.searchParams.get('code') && rememberedUp.searchParams.get('state') === 'st-s', 'a returning patient who asks to send files is taken back with a code at the window\'s address');
+  check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made for it either: the window was not used');
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
   let held = null;
   const intercept = r => { if (r.url().includes('/api/oauth/silent')) { held = r; return; } if (r.url().startsWith(BACK)) { r.abort().catch(() => undefined); return; } r.continue().catch(() => undefined); };
   await pat.p.setRequestInterception(true);
