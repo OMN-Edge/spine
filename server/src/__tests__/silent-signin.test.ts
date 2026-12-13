@@ -103,8 +103,8 @@ describe('Signing in again without the window', () => {
   });
 
   it('sends a request for more than was allowed, or for what the device must seal, back to the window: consent_required', async () => {
-    // Her grant holds openid, email and visits: a name was never allowed, and visits need an inbox the device makes.
-    for (const scope of ['openid email profile', 'openid health', 'openid email visits', 'openid links', 'openid practice', 'openid clinic']) {
+    // Her grant holds openid, email and visits: a name was never allowed, visits need an inbox the device makes, and sending files was never allowed: the first time shows the window.
+    for (const scope of ['openid email profile', 'openid health', 'openid email visits', 'openid links', 'openid practice', 'openid clinic', 'openid upload', 'openid email upload']) {
       expect(w.answer(await w.silent(w.sofia, { scope })).searchParams.get('error'), scope).toBe('consent_required');
     }
     expect(w.answer(await w.silent(w.sofia, { scope: 'openid email profile' })).searchParams.get('code')).toBeNull();
@@ -276,9 +276,48 @@ describe('Signing in again without the window, a grant that holds the scope to s
   let w: Awaited<ReturnType<typeof world>>;
   beforeAll(async () => { w = await world('su'); expect((await w.consent(['openid', 'upload'])).statusCode).toBe(200); });
   afterAll(async () => { await w.app.close(); });
+  const codeOf = async (scope: string) => w.answer(await w.silent(w.sofia, { scope })).searchParams;
 
-  it('answers consent_required for a request that asks for it, though the patient allowed it: it is never given without the window', async () => {
-    expect(w.answer(await w.silent(w.sofia, { scope: 'openid upload' })).searchParams.get('error')).toBe('consent_required');
-    expect(w.answer(await w.silent(w.sofia, { scope: 'openid' })).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  it('answers a request that asks for it with a code, since the patient allowed it: a returning patient gets a new deposit session with no window', async () => {
+    const back = await codeOf('openid upload');
+    expect(back.get('error')).toBeNull();
+    const tokens = (await w.exchange(back.get('code')!)).json();
+    expect(tokens).toMatchObject({ scope: 'openid upload', spine_sealed: null });
+    expect(w.claimsOf(tokens.id_token).email).toBeUndefined();
+    // The access token carries the scope, so the deposit session can be made from it (docs/clinic-backbone.md, step 9).
+    const session = await w.call('POST', '/api/backbone/deposits/sessions', null, { access_token: tokens.access_token });
+    expect(session.statusCode).toBe(200);
+    expect(session.json().session).toMatch(/^[A-Za-z0-9_-]+$/);
+    // And what was allowed before is still answered: the same grant, no new inbox.
+    expect((await codeOf('openid')).get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it('still sends a request for more than was allowed, or for what the device must seal, back to the window', async () => {
+    // email was never allowed here, and visits or a name need the device even where they were allowed.
+    for (const scope of ['openid email upload', 'openid email', 'openid visits upload', 'openid profile upload', 'openid health upload', 'openid links upload', 'openid practice upload', 'openid clinic upload']) {
+      expect((await codeOf(scope)).get('error'), scope).toBe('consent_required');
+    }
+  });
+
+  it('sends a request back to the window when the patient narrowed what they allowed, and to a stranger\'s answer once they ended the app', async () => {
+    expect((await w.consent(['openid'])).statusCode).toBe(200);
+    expect((await codeOf('openid upload')).get('error')).toBe('consent_required');
+    expect((await w.consent(['openid', 'upload'])).statusCode).toBe(200);
+    expect((await codeOf('openid upload')).get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const grant = (await getAccountsStore().apps.grantOf(w.sofiaId, w.appId))!;
+    expect((await w.call('POST', `/api/app-grants/${grant.id}/end`, w.sofia)).statusCode).toBe(200);
+    expect((await codeOf('openid upload')).get('error')).toBe('login_required');
+  });
+});
+
+describe('Signing in again without the window, a grant that holds what the device must seal beside the scope to send files', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sv'); expect((await w.consent(['openid', 'email', 'profile', 'visits', 'upload'])).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('gives a code for the part that needs nothing sealed and sends the rest to the window, though it was allowed', async () => {
+    const ask = async (scope: string) => w.answer(await w.silent(w.sofia, { scope })).searchParams;
+    expect((await ask('openid email upload')).get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    for (const scope of ['openid profile', 'openid visits', 'openid upload visits', 'openid email upload profile']) expect((await ask(scope)).get('error'), scope).toBe('consent_required');
   });
 });
