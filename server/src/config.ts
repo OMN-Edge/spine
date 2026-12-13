@@ -162,10 +162,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
   }
 
-  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_PATIENT_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365]] as const) {
+  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_PATIENT_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365], ['SPINE_BACKBONE_DEPOSIT_UPLOADING', 20], ['SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT', 100], ['SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES', 1440]] as const) {
     const raw = env[name];
     if (raw !== undefined && raw.trim() !== '' && !(Number.isInteger(Number(raw)) && Number(raw) >= 1 && Number(raw) <= max)) problems.push(`${name} is "${raw}"; needs an integer 1-${max}`);
   }
+  // What waits in a clinic's drop box is kept in the clinic's own room: the room must be larger than the drop box's bound, or deposits could fill the whole of it.
+  const roomMb = Number(env.SPINE_BACKBONE_CLINIC_MB?.trim() || 51_200), dropboxMb = Number(env.SPINE_BACKBONE_DEPOSIT_CLINIC_MB?.trim() || 10_240);
+  if (Number.isFinite(roomMb) && Number.isFinite(dropboxMb) && roomMb <= dropboxMb) problems.push(`SPINE_BACKBONE_CLINIC_MB (${roomMb}) must be larger than SPINE_BACKBONE_DEPOSIT_CLINIC_MB (${dropboxMb}): deposits would fill the clinic's whole room`);
 
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),
@@ -222,7 +225,13 @@ export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number
  * be (the upload limit). The clinic pays for what waits, so each is bounded. `SPINE_BACKBONE_DEPOSIT_PATIENT_MB` (2048), `SPINE_BACKBONE_DEPOSIT_COUNT` (20),
  * `SPINE_BACKBONE_DEPOSIT_CLINIC_MB` (10240) and `SPINE_BACKBONE_DEPOSIT_DAYS` (30).
  */
-export interface DepositLimits { patientBytes: number; patientCount: number; clinicBytes: number; maxBytes: number; days: number }
+export interface DepositLimits {
+  patientBytes: number; patientCount: number; clinicBytes: number; maxBytes: number; days: number;
+  /** Uploads one patient may have open in a clinic, and the share (a fraction) of the clinic's bound that bytes still on their way count for. */
+  patientUploading: number; uploadingShare: number;
+  /** How long an upload that has received no byte lives (one that has received some lives the day). */
+  emptyMs: number;
+}
 export const DEPOSIT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 export const backboneDepositLimits = (env: NodeJS.ProcessEnv = process.env): DepositLimits => ({
   patientBytes: envNumber(env.SPINE_BACKBONE_DEPOSIT_PATIENT_MB, 2048, { max: 1_048_576 }) * 1024 * 1024,
@@ -230,6 +239,9 @@ export const backboneDepositLimits = (env: NodeJS.ProcessEnv = process.env): Dep
   clinicBytes: envNumber(env.SPINE_BACKBONE_DEPOSIT_CLINIC_MB, 10_240, { max: 10_485_760 }) * 1024 * 1024,
   maxBytes: DEPOSIT_MAX_BYTES,
   days: envNumber(env.SPINE_BACKBONE_DEPOSIT_DAYS, 30, { max: 365 }),
+  patientUploading: envNumber(env.SPINE_BACKBONE_DEPOSIT_UPLOADING, 2, { max: 20 }),
+  uploadingShare: envNumber(env.SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT, 25, { max: 100 }) / 100,
+  emptyMs: envNumber(env.SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES, 60, { max: 1440 }) * 60_000,
 });
 
 /**

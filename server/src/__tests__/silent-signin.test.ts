@@ -271,3 +271,14 @@ describe('Signing in again without the window, limits', () => {
     expect((await w.silent(null)).statusCode).toBe(429);
   });
 });
+
+describe('Signing in again without the window, a grant that holds the scope to send files', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('su'); expect((await w.consent(['openid', 'upload'])).statusCode).toBe(200); });
+  afterAll(async () => { await w.app.close(); });
+
+  it('answers consent_required for a request that asks for it, though the patient allowed it: it is never given without the window', async () => {
+    expect(w.answer(await w.silent(w.sofia, { scope: 'openid upload' })).searchParams.get('error')).toBe('consent_required');
+    expect(w.answer(await w.silent(w.sofia, { scope: 'openid' })).searchParams.get('code')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+});

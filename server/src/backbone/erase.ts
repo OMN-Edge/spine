@@ -5,6 +5,7 @@ import { noteApp } from '../apps/events.js';
 import { objects } from '../objects/index.js';
 import { logger } from 'spine-core/logger.js';
 import { reasonOf } from '../failure.js';
+import { UPLOAD_MS } from '../uploads/pieces.js';
 
 /**
  * What deleting an account does to the clinics it owns on the backbone (docs/clinic-backbone.md): each passes to its next member (an admin first, then
@@ -17,11 +18,14 @@ export async function handOverClinicsOf(userId: string): Promise<void> {
   // What the account was sending goes first, with its room, in every clinic it is in.
   for (const u of await s.backbone.uploadsBy(userId)) await discardUpload(u, 'ended');
   // What the account was sending to a clinic's drop box goes too, with its room: a file waiting for review leaves with its patient; one accepted is the clinic's now.
-  for (const d of await s.backbone.depositsBy(userId)) await discardDeposit(d, 'ended');
+  const sent = await s.backbone.depositsBy(userId);
+  for (const d of sent) await discardOne(d, 'ended');
   const { passed, alone, memberships } = await s.backbone.handOver(userId, at);
   // The clinic's log says the owner changed, and that the account left: its members should move the key on, as after any removal.
   for (const p of passed) await s.backbone.log({ id: randomUUID(), clinic_id: p.clinic_id, member_id: p.from, action: 'owner_changed', target_id: p.to, file_id: null, record_id: null, at });
   for (const m of memberships) await s.backbone.log({ id: randomUUID(), clinic_id: m.clinic_id, member_id: m.member_id, action: 'account_deleted', target_id: m.member_id, file_id: null, record_id: null, at });
+  // The clinic's log named them by their identifier for the app: their account is gone, and the name with it.
+  for (const sub of new Set(sent.map(d => d.sub))) await s.backbone.forgetPatient(sub);
   for (const clinicId of alone) {
     for (const u of await s.backbone.uploadsOf(clinicId)) await discardUpload(u, 'ended');
     for (const d of await s.backbone.depositsIn(clinicId)) await removeDepositBytes(d);
@@ -100,6 +104,9 @@ export async function noteDeposit(log: Parameters<typeof noteApp>[0], d: Backbon
 export async function discardDeposit(d: BackboneDeposit, why: 'cancelled' | 'expired' | 'ended'): Promise<boolean> {
   const s = getAccountsStore();
   const actor = why === 'cancelled' ? `patient:${d.sub}` : 'system';
+  // What was read may have been decided since (accepted, finished): only the row as it stands is discarded.
+  const now = await s.backbone.deposit(d.id);
+  if (!now || now.state !== d.state) return false;
   if (d.state === 'uploading') {
     if (!(await s.backbone.endDeposit(d.id))) return false;
     await removeDepositBytes(d);
@@ -117,11 +124,53 @@ export async function discardDeposit(d: BackboneDeposit, why: 'cancelled' | 'exp
   return false;
 }
 
-/** The hourly sweep: unfinished uploads past their day and deposits not reviewed in their days go, with their bytes; old decided rows are pruned. */
+/** How many bytes of an unfinished deposit the store holds; null when it no longer has it (a bucket's session that ended). */
+export async function receivedOfDeposit(d: BackboneDeposit): Promise<number | null> {
+  const r = objects().resumable;
+  return r.kind === 'direct' ? (d.session ? r.received(d.session, d.size) : null) : r.received(depositKey(d.clinic_id, d.id));
+}
+
+/**
+ * An upload that has received no byte lives a short time (`emptyMs`, from its start); one that has received some lives on, to the day. The deposit as it
+ * stands (its time moved on when it had bytes and its short time had passed), or null when its time is over.
+ */
+export async function liveUpload(d: BackboneDeposit, now: Date): Promise<BackboneDeposit | null> {
+  const at = now.toISOString();
+  if (d.state !== 'uploading' || d.expires_at > at) return d;
+  const until = new Date(Date.parse(d.created_at) + UPLOAD_MS).toISOString();
+  if (until <= at) return null;
+  const got = await receivedOfDeposit(d).catch(() => null);
+  if (!got) return null;
+  await getAccountsStore().backbone.extendDeposit(d.id, until);
+  return { ...d, expires_at: until };
+}
+
+/** One deposit's discard that cannot end a pass: a failure is said with the object's key, and the deposit is tried again by the next sweep. */
+async function discardOne(d: BackboneDeposit, why: 'cancelled' | 'expired' | 'ended'): Promise<boolean> {
+  try {
+    return await discardDeposit(d, why);
+  } catch (err) {
+    logger.warn('could not remove a deposit; it is tried again', { deposit: d.id, key: depositKey(d.clinic_id, d.id), reason: reasonOf(err) });
+    return false;
+  }
+}
+
+/**
+ * The hourly sweep: unfinished uploads past their time and deposits not reviewed in their days go, with their bytes; old decided rows are pruned. One that
+ * cannot be removed is said and left for the next pass, and does not stop the others; the bytes of one decided in the last day are removed again, in case a
+ * removal failed after its row was closed.
+ */
 export async function sweepDeposits(now = new Date()): Promise<number> {
   const s = getAccountsStore();
   let n = 0;
-  for (const d of await s.backbone.expiredDeposits(now.toISOString())) if (await discardDeposit(d, 'expired')) n++;
+  for (const d of await s.backbone.expiredDeposits(now.toISOString())) {
+    const live = await liveUpload(d, now).catch(() => d);
+    if (live && live.expires_at !== d.expires_at) continue;
+    if (await discardOne(d, 'expired')) n++;
+  }
+  for (const d of await s.backbone.closedDepositsSince(new Date(now.getTime() - 86_400_000).toISOString())) {
+    await removeDepositBytes(d).catch(err => logger.warn('could not remove a deposit’s bytes; they are tried again', { deposit: d.id, key: depositKey(d.clinic_id, d.id), reason: reasonOf(err) }));
+  }
   await s.backbone.pruneDeposits(new Date(now.getTime() - 90 * 86_400_000).toISOString());
   return n;
 }

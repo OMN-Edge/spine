@@ -66,6 +66,8 @@ describe('deposits from patients', () => {
   /** A clinic of `owner` with Dr. Bogdan (a doctor) and Carol (the front desk) in it, and its drop box set up: version 1, for those who may review. */
   let owners = 0;
   const clinic = async (named?: string) => {
+    // A session may accept twenty invitations an hour: the two who are invited to every clinic here take a new one now and then.
+    if (owners > 0 && owners % 12 === 0) for (const who of ['bogdan', 'carol']) sessions[who] = await staffSession(who, appId);
     let owner = named;
     if (!owner) {
       owner = `own${++owners}`;
@@ -73,7 +75,9 @@ describe('deposits from patients', () => {
       cookies[owner] = await loginAs(app, `${owner}-dep@example.com`);
       sessions[owner] = await staffSession(owner, appId);
     }
-    const made = (await bb(owner, 'POST', '/api/backbone/clinics', { name: 'Clinica Mare', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json();
+    const madeRes = await bb(owner, 'POST', '/api/backbone/clinics', { name: 'Clinica Mare', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) });
+    const made = madeRes.json();
+    if (!made.clinic) throw new Error('clinic not made: ' + madeRes.statusCode + ' ' + madeRes.body);
     const c = `/api/backbone/clinics/${made.clinic.id}`;
     const ids: Record<string, string> = { [owner]: made.member.id };
     for (const [who, role] of [['bogdan', 'doctor'], ['carol', 'desk']] as const) {
@@ -483,6 +487,205 @@ describe('deposits from patients', () => {
     expect(await objects().get(depositKey(made.clinic.id, kept.id))).toBeNull();
     expect(await objects().get(depositKey(made.clinic.id, left.id))).toBeNull();
     expect(await getAccountsStore().backbone.depositsIn(made.clinic.id)).toEqual([]);
+  });
+
+  /** A patient who is made when the test needs one (the shared ones are used by the tests above). */
+  const fresh = async (name: string) => {
+    await createTestUser(`${name}-dep@example.com`);
+    cookies[name] = await loginAs(app, `${name}-dep@example.com`);
+    patients[name] = await patientSession(name, appId);
+    return name;
+  };
+
+  it('keeps uploads that are never filled from holding a clinic’s allowance: two open for a patient, and only a share of the bound counted for those on their way', async () => {
+    const { d } = await clinic();
+    const greedy = [await fresh('hold1'), await fresh('hold2'), await fresh('hold3'), await fresh('hold4')];
+    // Each starts two uploads of a megabyte and sends nothing; the third is refused, whatever room is left.
+    for (const who of greedy) for (let n = 0; n < 2; n++) expect((await start(who, d, 1_000_000)).statusCode, who).toBe(200);
+    const third = await start(greedy[0], d, 1000);
+    expect([third.statusCode, third.json().code]).toEqual([409, 'uploads_open']);
+    // Eight megabytes are declared and none is held; the clinic's bound is five, of which those on their way count a quarter. Another patient still sends three.
+    const real = await fresh('real1');
+    const made = await deposit(real, d, 3_000_000);
+    expect((await getAccountsStore().backbone.deposit(made.id))!.state).toBe('pending');
+  });
+
+  it('gives back the room of an upload that received nothing after a short time, while one with bytes keeps its day and goes on past that time', async () => {
+    const { id, d } = await clinic();
+    const who = await fresh('slow1');
+    const empty = (await start(who, d, 2 * UNIT)).json();
+    const slow = (await start(who, d, 2 * UNIT)).json();
+    expect((await piece(slow.upload, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT))).statusCode).toBe(308);
+    expect((await start(who, d, 1000)).json().code).toBe('uploads_open');
+    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(4 * UNIT);
+    // An hour and a half on (the patient's session lasts two): the empty one has gone with its room; the other is still there, and is finished by its patient.
+    const later = new Date(Date.now() + 90 * 60_000);
+    expect(await sweepDeposits(later)).toBeGreaterThanOrEqual(1);
+    expect(await getAccountsStore().backbone.deposit(empty.deposit.id)).toBeNull();
+    expect((await getAccountsStore().backbone.deposit(slow.deposit.id))!.state).toBe('uploading');
+    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(2 * UNIT);
+    expect((await start(who, d, 1000)).statusCode).toBe(200);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(later);
+      expect((await piece(slow.upload, `bytes ${UNIT}-${2 * UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT))).statusCode).toBe(200);
+      expect((await pt(who, 'POST', `/api/backbone/deposits/${slow.deposit.id}/finish`)).json().deposit.state).toBe('pending');
+    } finally { vi.useRealTimers(); }
+    // The same with no sweep in between: its pieces are taken after the short time because it has bytes.
+    const quick = await fresh('slow4');
+    const unswept = (await start(quick, d, 2 * UNIT)).json();
+    await piece(unswept.upload, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(later);
+      expect((await piece(unswept.upload, `bytes ${UNIT}-${2 * UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT))).statusCode).toBe(200);
+    } finally { vi.useRealTimers(); }
+    // One that never sent a byte lives an hour; one with bytes is removed at the end of its day.
+    const none = (await start(await fresh('slow2'), d, UNIT)).json();
+    expect(none.deposit.expires_at < new Date(Date.now() + 61 * 60_000).toISOString()).toBe(true);
+    const day = (await start(await fresh('slow3'), d, 2 * UNIT)).json();
+    await piece(day.upload, `bytes 0-${UNIT - 1}/${2 * UNIT}`, randomBytes(UNIT));
+    await sweepDeposits(later);
+    expect((await getAccountsStore().backbone.deposit(day.deposit.id))!.state).toBe('uploading');
+    expect(await sweepDeposits(new Date(Date.now() + 25 * 3_600_000))).toBeGreaterThanOrEqual(1);
+    expect(await getAccountsStore().backbone.deposit(day.deposit.id)).toBeNull();
+  });
+
+  it('files an accepted deposit without its sealed header, and shows a member who may not open the care file neither whose it was nor where it went', async () => {
+    const { c, d, ids, o } = await clinic();
+    const made = await deposit('pat1', d, 1000);
+    const care = (await bb(o, 'POST', `${c}/files`, { care_team: [ids[o]], keys: [{ member_id: ids[o], wrapped: b64(80) }], recovery_wrapped: b64(80) })).json().file.file_id as string;
+    expect((await bb(o, 'POST', `${c}/deposits/${made.id}/accept`, { file: care, key_version: 1, record: b64(40) })).statusCode).toBe(200);
+    expect((await getAccountsStore().backbone.deposit(made.id))!.header).toBe('');
+    const mine = (await bb(o, 'GET', `${c}/deposits?state=accepted`)).json().deposits[0];
+    expect(mine).toMatchObject({ id: made.id, header: '', file_id: care, sub: expect.any(String) });
+    const theirs = (await bb('bogdan', 'GET', `${c}/deposits?state=accepted`)).json().deposits[0];
+    expect(theirs).toMatchObject({ id: made.id, state: 'accepted', header: '', sub: null, file_id: null, record_id: null });
+  });
+
+  it('keeps a member who became a reviewer later from deciding or reading a deposit sealed for those who held a key, and says the drop box needs a key for them', async () => {
+    const { c, d, ids, o } = await clinic();
+    const waiting = await deposit('pat1', d, 1000);
+    // The front desk is given the right to review: it holds no key of the drop box, which waits for a new version made for it.
+    expect((await bb(o, 'PUT', `${c}/deposits/settings`, { roles: ['admin', 'doctor', 'desk'] })).json().settings).toMatchObject({ dropbox_stale: true });
+    expect((await bb('carol', 'GET', `${c}/dropbox`)).json().dropbox).toMatchObject({ may_review: true, needs_key: true, keys: [] });
+    expect((await bb('bogdan', 'GET', `${c}/dropbox`)).json().dropbox.needs_key).toBe(false);
+    expect((await start('pat2', d, 1000)).json().code).toBe('dropbox_stale');
+    for (const [method, url, body] of [['GET', `${c}/deposits/${waiting.id}/object`, undefined], ['POST', `${c}/deposits/${waiting.id}/reject`, undefined], ['POST', `${c}/deposits/${waiting.id}/accept`, { file: 'k-1', key_version: 1, record: b64(40) }]] as const) {
+      const r = await bb('carol', method, url, body);
+      expect([r.statusCode, r.json().code], url).toEqual([409, 'no_key']);
+    }
+    expect((await getAccountsStore().backbone.deposit(waiting.id))!.state).toBe('pending');
+    // Once a version is made for all who review, the drop box takes deposits again; an invitation to a reviewing role leaves it waiting again.
+    expect((await bb(o, 'POST', `${c}/dropbox`, { version: 2, public_key: b64(32), wrapped: [ids[o], ids.bogdan, ids.carol].map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
+    expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox.stale).toBe(false);
+    const { code } = (await bb(o, 'POST', `${c}/invites`, { role: 'doctor' })).json();
+    expect((await bb('ana', 'POST', '/api/backbone/invites/accept', { code, public_key: b64(32) })).statusCode).toBe(200);
+    expect((await bb(o, 'GET', `${c}/dropbox`)).json().dropbox.stale).toBe(true);
+  });
+
+  it('leaves the drop box at its version when setting up a new one stops half-way, and takes the next attempt', async () => {
+    const { c, id, d, ids, o } = await clinic();
+    const before = await getAccountsStore().backbone.dropboxKey(id);
+    const members = [ids[o], ids.bogdan];
+    const half = members.map((m, n) => ({ member_id: m, wrapped: n === 1 ? (null as unknown as string) : b64(80) })).sort((a, b) => a.member_id.localeCompare(b.member_id));
+    await expect(getAccountsStore().backbone.setDropbox(id, 2, b64(32), half, ids[o], new Date().toISOString())).rejects.toThrow();
+    // Nothing of version 2 is seen: the key patients seal to is still version 1, and the clinic is not left waiting.
+    expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual(before);
+    expect((await pt('pat1', 'GET', d)).json().dropbox).toMatchObject({ version: 1, public_key: before!.public_key, stale: false });
+    const key = b64(32);
+    expect((await bb(o, 'POST', `${c}/dropbox`, { version: 2, public_key: key, wrapped: members.map(m => ({ member_id: m, wrapped: b64(80) })) })).statusCode).toBe(200);
+    expect(await getAccountsStore().backbone.dropboxKey(id)).toEqual({ version: 2, public_key: key });
+  });
+
+  it('forgets who a patient was in the clinic’s log when their account is deleted', async () => {
+    const { c, d, o } = await clinic();
+    const who = await fresh('erased1');
+    const made = await deposit(who, d, 1000);
+    const sub = (await getAccountsStore().backbone.deposit(made.id))!.sub;
+    expect(JSON.stringify((await bb(o, 'GET', `${c}/log`)).json().log)).toContain(`patient:${sub}`);
+    await deleteAccount((await getAccountsStore().users.findByEmail('erased1-dep@example.com'))!.id);
+    const log = JSON.stringify((await bb(o, 'GET', `${c}/log`)).json().log);
+    expect(log).not.toContain(sub);
+    expect(log).toContain('patient:gone');
+  });
+
+  it('keeps a finish whose bytes could not be put in place a deposit still uploading, and never one waiting with its bytes not whole', async () => {
+    const { id, d, o } = await clinic();
+    const who = await fresh('fin1');
+    const started = (await start(who, d, UNIT)).json();
+    expect((await piece(started.upload, `bytes 0-${UNIT - 1}/${UNIT}`, randomBytes(UNIT))).statusCode).toBe(200);
+    const spy = vi.spyOn(objects().resumable as unknown as { complete: (k: string) => Promise<void> }, 'complete').mockRejectedValueOnce(new Error('the disk said no'));
+    expect((await pt(who, 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`)).statusCode).toBe(500);
+    spy.mockRestore();
+    expect((await getAccountsStore().backbone.deposit(started.deposit.id))!.state).toBe('uploading');
+    expect((await bb(o, 'GET', `/api/backbone/clinics/${id}/deposits`)).json().deposits).toEqual([]);
+    // Finishing again works, and a finish sent again after that is told the same, not "no such upload".
+    const done = await pt(who, 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`);
+    expect([done.statusCode, done.json().deposit.state]).toEqual([200, 'pending']);
+    const again = await pt(who, 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`);
+    expect([again.statusCode, again.json().deposit.state]).toEqual([200, 'pending']);
+    expect((await pt('pat2', 'POST', `/api/backbone/deposits/${started.deposit.id}/finish`)).statusCode).toBe(404);
+  });
+
+  it('goes on past a deposit that cannot be removed, and takes its bytes away at the next pass', async () => {
+    const { id, d } = await clinic();
+    const a = await deposit('pat1', d, 1000), b = await deposit('pat2', d, 1000);
+    const stuck = depositKey(id, a.id);
+    const real = objects().remove.bind(objects());
+    const spy = vi.spyOn(objects(), 'remove').mockImplementation(async key => { if (key === stuck) throw new Error('the bucket said no'); return real(key); });
+    expect(await sweepDeposits(new Date(Date.now() + 31 * 86_400_000))).toBeGreaterThanOrEqual(1);
+    spy.mockRestore();
+    expect(await getAccountsStore().backbone.deposit(b.id)).toMatchObject({ state: 'expired' });
+    expect(await objects().get(depositKey(id, b.id))).toBeNull();
+    expect(await objects().get(stuck)).not.toBeNull();
+    await sweepDeposits(new Date(Date.now() + 3_600_000));
+    expect(await objects().get(stuck)).toBeNull();
+  });
+
+  it('discards what a patient was sending when they end what they allowed, with its room', async () => {
+    const { id, d } = await clinic();
+    const who = await fresh('end1');
+    const started = (await start(who, d, 2 * UNIT)).json();
+    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(2 * UNIT);
+    const grant = (await getAccountsStore().apps.grantById((await getAccountsStore().backbone.deposit(started.deposit.id))!.grant_id))!;
+    expect((await app.inject({ method: 'POST', url: `/api/app-grants/${grant.id}/end`, headers: { cookie: cookies[who] } })).statusCode).toBe(200);
+    expect(await getAccountsStore().backbone.deposit(started.deposit.id)).toBeNull();
+    expect(await getAccountsStore().backbone.pendingBytes(id)).toBe(0);
+  });
+
+  it('refuses a finish after the upload’s time, and an accept after the deposit’s days, and keeps an accepted deposit through the sweep', async () => {
+    const { c, id, d, o } = await clinic();
+    const who = await fresh('late1');
+    const started = (await start(who, d, UNIT)).json();
+    await piece(started.upload, `bytes 0-${UNIT - 1}/${UNIT}`, randomBytes(UNIT));
+    const long = new Date(Date.now() + 25 * 3_600_000).toISOString();
+    expect(await getAccountsStore().backbone.finishDeposit(started.deposit.id, long, long)).toBeNull();
+    expect((await getAccountsStore().backbone.deposit(started.deposit.id))!.state).toBe('uploading');
+    // A deposit that waited its days is not accepted, though the sweep has not reached it yet.
+    const waiting = await deposit(await fresh('late2'), d, 1000);
+    const real = getAccountsStore().backbone.deposit.bind(getAccountsStore().backbone);
+    const spy = vi.spyOn(getAccountsStore().backbone, 'deposit').mockImplementation(async dep => { const r = await real(dep); return r && r.id === waiting.id ? { ...r, expires_at: new Date(Date.now() - 1000).toISOString() } : r; });
+    const late = await bb(o, 'POST', `${c}/deposits/${waiting.id}/accept`, { file: 'late-1', key_version: 1, record: b64(40) });
+    spy.mockRestore();
+    expect([late.statusCode, late.json().code]).toEqual([409, 'expired']);
+    // One accepted stays through the sweep, its object where it was and readable.
+    const kept = await deposit(await fresh('late3'), d, 1000);
+    expect((await bb(o, 'POST', `${c}/deposits/${kept.id}/accept`, { file: 'late-2', key_version: 1, record: b64(40) })).statusCode).toBe(200);
+    await sweepDeposits(new Date(Date.now() + 31 * 86_400_000));
+    expect((await getAccountsStore().backbone.deposit(kept.id))!.state).toBe('accepted');
+    expect(await objects().get(depositKey(id, kept.id))).toEqual(kept.bytes);
+    expect((await bb(o, 'GET', `${c}/deposits/${kept.id}/object`)).statusCode).toBe(200);
+  });
+
+  it('lets only one of two accepts at the same moment have a deposit', async () => {
+    const { c, d, o } = await clinic();
+    const made = await deposit(await fresh('race1'), d, 1000);
+    const both = await Promise.all([getAccountsStore().backbone.acceptDeposit(made.id, 'a', 'f-1', 'r-1', new Date().toISOString()), getAccountsStore().backbone.acceptDeposit(made.id, 'b', 'f-2', 'r-2', new Date().toISOString())]);
+    expect(both.filter(Boolean)).toHaveLength(1);
+    const other = await deposit(await fresh('race2'), d, 1000);
+    const routes = await Promise.all([bb(o, 'POST', `${c}/deposits/${other.id}/accept`, { file: 'two-1', key_version: 1, record: b64(40) }), bb('bogdan', 'POST', `${c}/deposits/${other.id}/accept`, { file: 'two-2', key_version: 1, record: b64(40) })]);
+    expect(routes.map(r => r.statusCode).sort()).toEqual([200, 409]);
   });
 
   it('on a bucket, starts the session for the browser’s origin and files only the size that was declared', async () => {
