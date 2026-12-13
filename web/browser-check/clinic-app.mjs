@@ -302,10 +302,10 @@ try {
   // A patient sends the clinic a file (docs/clinic-backbone.md, step 9): the patient allows `upload` on the window (a tick of its own), the app opens a
   // deposit session and sends 40 MB sealed in pieces; a person of the clinic (the developer's account, as the clinic's owner) sees it wait, must say the
   // size back to accept a file above the clinic's limit, accepts it (nothing is moved) and reads it; a second deposit is rejected and its bytes go.
-  const consentWith = async (who, scope, state) => {
+  const consentWith = async (who, scope, state, extra = {}) => {
     const page = who.p;
     const ver = randomBytes(48).toString('base64url');
-    const qq = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope, state, nonce: `n-${state}`, code_challenge: createHash('sha256').update(ver).digest('base64url'), code_challenge_method: 'S256' });
+    const qq = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope, state, nonce: `n-${state}`, code_challenge: createHash('sha256').update(ver).digest('base64url'), code_challenge_method: 'S256', ...extra });
     let landed = null;
     const watch = r => { if (r.url().startsWith(BACK)) landed = new URL(r.url()); };
     page.on('request', watch);
@@ -410,6 +410,12 @@ try {
   check(!!silentBack?.searchParams.get('code') && !silentBack.searchParams.get('error') && silentBack.searchParams.get('state') === 'st-s' && !!silentBack.searchParams.get('iss'), 'prompt=none: a patient signed in to Spine who allowed the app comes back with a code and the state, and was shown nothing');
   const silentTokens = await exchange2(silentBack?.searchParams.get('code') ?? '');
   check(silentTokens.spine_sealed === null && silentTokens.scope === 'openid email' && subOf(silentTokens.id_token) === subOf(tokens.id_token), 'the silent code gives an ID token with the same sub, the scopes asked, and no sealed part');
+  // The scope to send files rides the same shortcut while what the patient allowed holds it (it seals nothing on the device): a returning patient gets a new deposit session with no window.
+  const silentUp = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid upload' })}`);
+  check(!!silentUp?.searchParams.get('code') && !silentUp.searchParams.get('error'), 'prompt=none for the scope to send files, which the patient allowed, comes back with a code, and shows no window');
+  const upTokens = await exchange2(silentUp?.searchParams.get('code') ?? '');
+  const upOpen = await fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: upTokens.access_token }) });
+  check(upTokens.scope === 'openid upload' && upTokens.spine_sealed === null && upOpen.ok && !!(await upOpen.json().catch(() => ({}))).session, `and that code gives a token with the scope, from which a new deposit session opens (${upOpen.status})`);
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'the grant and its inbox are as they were');
   const needsWindow = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid email visits' })}`);
@@ -429,6 +435,14 @@ try {
   check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made: the window was not used');
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
   check(JSON.stringify(await grantsOf(pat.p)) === JSON.stringify(grantsBefore), 'and the grant and its inbox are still as they were');
+  // The same at the window's address for the scope to send files, which the patient allowed: the web's remembered approval covers it too.
+  requested.length = 0;
+  const interactiveUp = ask({ scope: 'openid upload' });
+  interactiveUp.delete('prompt');
+  const rememberedUp = await (async () => { await pat.p.goto(`${base}/connect-app?${interactiveUp}`, { waitUntil: 'networkidle0' }); back = null; await pat.unlock(); for (let t = 0; t < 15000 && !back; t += 250) await wait(250); return back; })();
+  check(!!rememberedUp?.searchParams.get('code') && rememberedUp.searchParams.get('state') === 'st-s', 'a returning patient who asks to send files is taken back with a code at the window\'s address');
+  check(requested.some(u => u.includes('/api/oauth/silent')) && !requested.some(u => u.includes('/api/oauth/consent')), 'and no approval was made for it either: the window was not used');
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
   let held = null;
   const intercept = r => { if (r.url().includes('/api/oauth/silent')) { held = r; return; } if (r.url().startsWith(BACK)) { r.abort().catch(() => undefined); return; } r.continue().catch(() => undefined); };
   await pat.p.setRequestInterception(true);
@@ -464,9 +478,16 @@ try {
   check(await pat.waitFor('Tick what it may have', 15000) && !(await pat.text()).includes('This request is not complete'), 'prompt=none that the route limits falls back to the window, not to a dead end');
   pat.p.off('request', limited);
   await pat.p.setRequestInterception(false);
-  // She ends the app under Account: the next silent request is answered as for a stranger.
+  // She narrows what she allowed, on the window and without the scope to send files: the next prompt=none for it is sent back to the window.
+  // `prompt=consent` asks for the window in so many words: a request the approval already covers would otherwise be answered without it.
+  await consentWith(pat, 'openid email', 'st-narrow', { prompt: 'consent' });
   await pat.p.goto(base, { waitUntil: 'networkidle0' });
-  const ended = await pat.p.evaluate(async id => (await fetch(`/api/app-grants/${id}/end`, { method: 'POST' })).ok, grantsBefore[0]?.id);
+  const narrowed = await comeBack(pat.p, `${base}/connect-app?${ask({ scope: 'openid upload' })}`);
+  check(narrowed?.searchParams.get('error') === 'consent_required' && !narrowed.searchParams.get('code'), 'after the patient narrows what they allowed, prompt=none for the scope to send files goes back with consent_required');
+  await pat.p.goto(base, { waitUntil: 'networkidle0' });
+  const grantsNow = await grantsOf(pat.p);
+  // She ends the app under Account: the next silent request is answered as for a stranger.
+  const ended = await pat.p.evaluate(async id => (await fetch(`/api/app-grants/${id}/end`, { method: 'POST' })).ok, grantsNow[0]?.id);
   check(ended, 'the patient ends the app under Account');
   const afterEnd = await comeBack(pat.p, `${base}/connect-app?${ask()}`);
   check(afterEnd?.searchParams.get('error') === 'login_required' && !afterEnd.searchParams.get('code'), 'after that, prompt=none goes back with login_required');

@@ -25,6 +25,8 @@ import { windowCounter } from '../rate-limit.js';
  * sealed part. A person ends what they allowed at any time, and the inbox made for it ends with it.
  */
 export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic', 'upload'] as const;
+/** What a code can be made for with no window, within what the person allowed: nothing here needs the device to seal anything (`upload` is sealed by the patient's browser to the clinic's own key). */
+const SILENT_SCOPES: readonly Scope[] = ['openid', 'email', 'upload'];
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
@@ -216,7 +218,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
   const NOBODY = '00000000-0000-0000-0000-000000000000';
   // The consent page, asked to answer without showing anything. Only Spine's own page calls it (the cookie goes with it, so it is a same-origin route as the
   // consent is). Nobody being signed in is an answer, not a 401, and so is a person who never allowed this app: the same answer, `login_required`, so an
-  // app cannot find out whether a visitor has a Spine session (M-61). A code only for what needs nothing the device must seal (openid and email), within
+  // app cannot find out whether a visitor has a Spine session (M-61). A code only for what needs nothing the device must seal (openid, email and upload), within
   // what the person allowed; the grant and the inbox of it stay as they are.
   app.post<{ Body: Record<string, unknown> }>('/api/oauth/silent', { bodyLimit: 8_000, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const b = req.body ?? {};
@@ -246,7 +248,7 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     if (!user) await s.users.findById(NOBODY);
     const grant = await s.apps.grantOf(known?.id ?? NOBODY, a.id);
     if (!known || !grant || grant.state !== 'open') return back({ error: 'login_required' });
-    if (scopes.some(x => !grant.scopes.includes(x) || (x !== 'openid' && x !== 'email'))) return back({ error: 'consent_required' });
+    if (scopes.some(x => !grant.scopes.includes(x) || !SILENT_SCOPES.includes(x))) return back({ error: 'consent_required' });
     const code = randomBytes(32).toString('base64url');
     const now = new Date().toISOString();
     await s.apps.putCode(known.id, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed: null, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });

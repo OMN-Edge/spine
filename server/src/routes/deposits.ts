@@ -91,7 +91,9 @@ export async function depositRoutes(app: FastifyInstance, c: DepositContext): Pr
     const claims = typeof token === 'string' ? c.signer.verify(token, 'at+jwt') : null;
     const grant = claims && typeof claims.gid === 'string' ? await store().apps.grantById(claims.gid) : null;
     const a = grant ? await store().apps.byId(grant.app_id) : null;
-    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('upload')) return reply.status(401).send({ error: 'an access token of an open app, with the upload scope', code: 'token' });
+    // The token's own scope too, not only the grant's: a token made for `openid` alone does not open one, even where the patient's approval holds `upload`.
+    const tokenScopes = typeof claims?.scope === 'string' ? claims.scope.split(' ') : [];
+    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('upload') || !tokenScopes.includes('upload')) return reply.status(401).send({ error: 'an access token of an open app, with the upload scope', code: 'token' });
     const value = randomBytes(32).toString('base64url');
     const now = new Date();
     const expires = new Date(now.getTime() + SESSION_MS).toISOString();
