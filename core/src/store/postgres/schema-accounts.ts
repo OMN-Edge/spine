@@ -629,5 +629,10 @@ CREATE TABLE IF NOT EXISTS family_left (
 );
 ${practiceSchema}
 ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS pending BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS dropbox_stale INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_roles TEXT NOT NULL DEFAULT 'owner,admin,doctor';
+ALTER TABLE backbone_clinics ADD COLUMN IF NOT EXISTS deposit_confirm_mb INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE backbone_sessions ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'clinic';
 ALTER TABLE app_events ADD COLUMN IF NOT EXISTS detail TEXT;
 ALTER TABLE clinic_inboxes ADD COLUMN IF NOT EXISTS history_until TEXT;`;

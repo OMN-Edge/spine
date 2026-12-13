@@ -23,7 +23,7 @@ import { windowCounter } from '../rate-limit.js';
  * Spine answers the app a one-time code, which the app exchanges for an ID token (EdDSA) with that sealed part beside it. The server never reads the
  * sealed part. A person ends what they allowed at any time, and the inbox made for it ends with it.
  */
-export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic'] as const;
+export const SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'links', 'practice', 'clinic', 'upload'] as const;
 type Scope = typeof SCOPES[number];
 const APP_ID = /^[A-Za-z0-9_-]{22}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;

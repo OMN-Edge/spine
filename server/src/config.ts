@@ -162,6 +162,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push(`SPINE_BACKBONE_STATE_KB is "${stateKb}"; needs an integer 1-${BACKBONE_STATE_KB_MAX} (kilobytes)`);
   }
 
+  for (const [name, max] of [['SPINE_BACKBONE_DEPOSIT_PATIENT_MB', 1_048_576], ['SPINE_BACKBONE_DEPOSIT_COUNT', 1000], ['SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 10_485_760], ['SPINE_BACKBONE_DEPOSIT_DAYS', 365]] as const) {
+    const raw = env[name];
+    if (raw !== undefined && raw.trim() !== '' && !(Number.isInteger(Number(raw)) && Number(raw) >= 1 && Number(raw) <= max)) problems.push(`${name} is "${raw}"; needs an integer 1-${max}`);
+  }
+
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),
   // and leaves the provider's own (which one, its endpoint, region, project and key) to the relay, which checks them when it starts.
@@ -210,6 +215,22 @@ export function envNumber(raw: string | undefined, fallback: number, opts: { min
 export const BACKBONE_STATE_KB_MAX = 20 * 1024;
 const BACKBONE_STATE_KB = 2048;
 export const backboneStateBytes = (env: NodeJS.ProcessEnv = process.env): number => envNumber(env.SPINE_BACKBONE_STATE_KB, BACKBONE_STATE_KB, { max: BACKBONE_STATE_KB_MAX }) * 1024;
+
+/**
+ * What patients may leave in a clinic's drop box for its review (docs/clinic-backbone.md, "Deposits from patients"): the bytes and the number of files one
+ * patient may have waiting in one clinic, the bytes waiting in a clinic in all, how long a deposit waits before it is removed unreviewed, and the most one file may
+ * be (the upload limit). The clinic pays for what waits, so each is bounded. `SPINE_BACKBONE_DEPOSIT_PATIENT_MB` (2048), `SPINE_BACKBONE_DEPOSIT_COUNT` (20),
+ * `SPINE_BACKBONE_DEPOSIT_CLINIC_MB` (10240) and `SPINE_BACKBONE_DEPOSIT_DAYS` (30).
+ */
+export interface DepositLimits { patientBytes: number; patientCount: number; clinicBytes: number; maxBytes: number; days: number }
+export const DEPOSIT_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+export const backboneDepositLimits = (env: NodeJS.ProcessEnv = process.env): DepositLimits => ({
+  patientBytes: envNumber(env.SPINE_BACKBONE_DEPOSIT_PATIENT_MB, 2048, { max: 1_048_576 }) * 1024 * 1024,
+  patientCount: envNumber(env.SPINE_BACKBONE_DEPOSIT_COUNT, 20, { max: 1000 }),
+  clinicBytes: envNumber(env.SPINE_BACKBONE_DEPOSIT_CLINIC_MB, 10_240, { max: 10_485_760 }) * 1024 * 1024,
+  maxBytes: DEPOSIT_MAX_BYTES,
+  days: envNumber(env.SPINE_BACKBONE_DEPOSIT_DAYS, 30, { max: 365 }),
+});
 
 /**
  * What a clinic's app may send to one patient's inbox: how many deliveries and bytes may wait for the patient's device to take them in, in one inbox

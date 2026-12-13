@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { publicUrl } from 'spine-core/config.js';
-import { backboneStateBytes } from '../config.js';
+import { backboneDepositLimits, backboneStateBytes, type DepositLimits } from '../config.js';
+import { depositRoutes } from './deposits.js';
 import { getAccountsStore } from 'spine-core/store/index.js';
 import type { BackboneAccess, BackboneClinic, BackboneFile, BackboneMember, BackboneRecord, BackboneRole, BackboneUpload } from 'spine-core/store/types.js';
 import { hashOf, signerFrom } from '../apps/tokens.js';
@@ -72,6 +73,8 @@ export interface BackboneRouteOptions {
   maxClinicBytes?: number;
   /** What one file's current state may be, in bytes: `SPINE_BACKBONE_STATE_KB` unless a test sets it. */
   maxStateBytes?: number;
+  /** What patients may leave in a clinic's drop box: the `SPINE_BACKBONE_DEPOSIT_*` settings unless a test sets them. */
+  deposits?: Partial<DepositLimits>;
 }
 
 export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOptions) {
@@ -96,7 +99,8 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     // person after a change keeps its clinics, so they are not cut off by an edit; one closed or deleted is not.
     const grant = s ? await store().apps.grantOf(s.user_id, s.app_id) : null;
     const state = s ? (await store().apps.byId(s.app_id))?.state : undefined;
-    if (!s || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
+    // A session a patient made to leave files in a drop box (kind `deposit`) is none of a clinic's people: it opens nothing here.
+    if (!s || s.kind !== 'clinic' || !grant || grant.id !== s.grant_id || grant.state !== 'open' || !grant.scopes.includes('clinic') || (state !== 'open' && state !== 'review')) {
       // Checked before the body is read (`onRequest`), and counted for the address: made-up sessions cannot send bodies, nor be tried without end.
       if (await refusals.over(`ip:${req.ip}`, REFUSALS)) return reply.status(429).send({ error: 'too many requests, try again later', code: 'rate_limited' });
       return reply.status(401).send({ error: 'sign in again', code: 'session' });
@@ -450,16 +454,15 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
    * A record's sealed bytes, streamed and never held whole (a large record is gigabytes), within a slot for the person (no more reads open at once
    * than one account may have, S-58) and a budget of bytes an hour for the session (S-57), each said as a 429 an app can wait out.
    */
-  const sendRecord = async (req: FastifyRequest, reply: FastifyReply, found: { clinic: BackboneClinic; member: BackboneMember }, r: BackboneRecord, more: Record<string, string>) => {
-    // A `Range` reads part of it (a download cut off goes on from where it stopped). A record is never changed, so its id is its version (`If-Range`).
-    const etag = `"${r.id}"`;
-    const asked = rangeAsked(req.headers, etag);
-    const span = asked ? spanOf(asked, r.size) : undefined;
-    if (span === null) return rangeRefused(reply, r.size);
+  const sendObject = async (req: FastifyRequest, reply: FastifyReply, o: { key: string; size: number; etag: string; headers: Record<string, string>; logged: () => Promise<unknown> }) => {
+    // A `Range` reads part of it (a download cut off goes on from where it stopped). What is read is never changed, so its id is its version (`If-Range`).
+    const asked = rangeAsked(req.headers, o.etag);
+    const span = asked ? spanOf(asked, o.size) : undefined;
+    if (span === null) return rangeRefused(reply, o.size);
     const release = readSlots.take(`backbone:${req.backbone!.userId}`);
     if (!release) return reply.status(429).send({ error: 'too many reads are open at once; try again in a moment', code: 'too_many_reads' });
     let opened: Awaited<ReturnType<ReturnType<typeof objects>['stream']>>;
-    try { opened = await objects().stream(recordKey(found.clinic.id, r.id), span ?? undefined); } catch (err) {
+    try { opened = await objects().stream(o.key, span ?? undefined); } catch (err) {
       release();
       if (err instanceof RangeNotSatisfiable) return rangeRefused(reply, err.size);
       throw err;
@@ -473,11 +476,13 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     }
     opened.body.once('close', release);
     opened.body.on('error', err => req.log.error({ err }, 'a backbone record could not be read to the end'));
-    await log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id });
+    await o.logged();
     await countUse(req.log, req.backbone!.appId, { records_read: 1, bytes_read: bytesSent(opened) });
-    for (const [k, v] of Object.entries(more)) reply.header(k, v);
-    return streamedHeaders(reply.type('application/octet-stream'), opened, etag).header('X-Key-Version', String(r.key_version)).send(opened.body);
+    for (const [k, v] of Object.entries(o.headers)) reply.header(k, v);
+    return streamedHeaders(reply.type('application/octet-stream'), opened, o.etag).send(opened.body);
   };
+  const sendRecord = (req: FastifyRequest, reply: FastifyReply, found: { clinic: BackboneClinic; member: BackboneMember }, r: BackboneRecord, more: Record<string, string>) =>
+    sendObject(req, reply, { key: recordKey(found.clinic.id, r.id), size: r.size, etag: `"${r.id}"`, headers: { ...more, 'X-Key-Version': String(r.key_version) }, logged: () => log(found.clinic.id, found.member.id, 'read', { file: r.file_id, record: r.id }) });
 
   await app.register(async scope => {
     scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: RECORD_BYTES }, (_req, body, done) => done(null, body));
@@ -756,6 +761,9 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     discard: u => discardUpload(u, 'ended'),
     keyOf: u => recordKey(u.clinic_id, u.record_id),
   });
+
+  // ---- Deposits: files a patient sends to the clinic's drop box, which a person of the clinic accepts or rejects (docs/clinic-backbone.md, "Deposits from patients") ----
+  await depositRoutes(app, { store, signer, maxBytes, limits: { ...backboneDepositLimits(), ...opts.deposits }, member, refuse, log, accessTo, mayWrite, sendObject, session });
 
   // ---- The log: who opened or wrote what, for the clinic's owner and admins ----
 

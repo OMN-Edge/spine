@@ -75,6 +75,8 @@ export interface TestAppOptions {
   backboneBytes?: number;
   /** What one backbone file's current state may be, in bytes (`SPINE_BACKBONE_STATE_KB` in a real server). */
   stateBytes?: number;
+  /** What patients may leave in a clinic's drop box (`SPINE_BACKBONE_DEPOSIT_*` in a real server). */
+  deposits?: Partial<import('../../config.js').DepositLimits>;
   /** The most one file part of a multipart request may hold (the records routes' own limit is the device's): 10 MiB unless a test sends more. */
   pieceLimit?: number;
 }
@@ -203,7 +205,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(delegationRoutes, { claimsPerSource: 1000, promotionsPerSource: 1000, rotationsPerSource: 1000, instanceWide: 100000 });
   await app.register(inboxRoutes);
   await app.register(appRoutes, { secret: process.env.SESSION_SECRET!, admins: options.admin?.admins, secondStep: options.admin?.secondStep });
-  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes });
+  await app.register(backboneRoutes, { secret: process.env.SESSION_SECRET!, maxClinicBytes: options.backboneBytes, maxStateBytes: options.stateBytes, deposits: options.deposits });
   await app.register(developerRoutes);
   await app.register(practiceRoutes, { admins: options.admin?.admins, secondStep: options.admin?.secondStep, lookUp: options.lookUp ?? null });
   await app.register(relayRoutes);

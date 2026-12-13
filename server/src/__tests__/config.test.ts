@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ConfigError } from 'spine-core/config.js';
-import { backboneStateBytes, loadConfig } from '../config.js';
+import { backboneDepositLimits, backboneStateBytes, loadConfig } from '../config.js';
 
 /**
  * P3 / S-3: `index.ts` read
@@ -118,6 +118,21 @@ describe('SPINE_BACKBONE_STATE_KB', () => {
   it('stops the start on a value that is not a whole number in range, naming the setting', () => {
     for (const bad of ['0', '-5', '20481', '1.5', 'lots']) {
       expect(() => loadConfig({ ...valid, SPINE_BACKBONE_STATE_KB: bad })).toThrow(/SPINE_BACKBONE_STATE_KB/);
+    }
+  });
+});
+
+describe('SPINE_BACKBONE_DEPOSIT_*', () => {
+  it('bound what patients may leave in a clinic’s drop box: 2 GB and 20 files for one patient, 10 GB for a clinic, 30 days, files of 2 GiB', () => {
+    expect(backboneDepositLimits({})).toEqual({ patientBytes: 2048 * 1024 * 1024, patientCount: 20, clinicBytes: 10_240 * 1024 * 1024, maxBytes: 2 * 1024 ** 3, days: 30 });
+    expect(backboneDepositLimits({ SPINE_BACKBONE_DEPOSIT_PATIENT_MB: '500', SPINE_BACKBONE_DEPOSIT_COUNT: '5', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '4096', SPINE_BACKBONE_DEPOSIT_DAYS: '7' }))
+      .toEqual({ patientBytes: 500 * 1024 * 1024, patientCount: 5, clinicBytes: 4096 * 1024 * 1024, maxBytes: 2 * 1024 ** 3, days: 7 });
+  });
+
+  it('stop the start on a value that is not a whole number in range, naming the setting', () => {
+    for (const name of ['SPINE_BACKBONE_DEPOSIT_PATIENT_MB', 'SPINE_BACKBONE_DEPOSIT_COUNT', 'SPINE_BACKBONE_DEPOSIT_CLINIC_MB', 'SPINE_BACKBONE_DEPOSIT_DAYS']) {
+      for (const bad of ['0', '-5', '1.5', 'lots', '99999999999']) expect(() => loadConfig({ ...valid, [name]: bad })).toThrow(new RegExp(name));
+      expect(() => loadConfig({ ...valid, [name]: '10' })).not.toThrow();
     }
   });
 });

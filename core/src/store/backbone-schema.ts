@@ -16,6 +16,13 @@ CREATE TABLE IF NOT EXISTS backbone_clinics (
   bytes BIGINT NOT NULL DEFAULT 0,
   -- Bytes of large records on their way: room kept for them, in this row so that a reservation is one statement on both engines.
   pending BIGINT NOT NULL DEFAULT 0,
+  -- The drop box patients send files to for the clinic's review (docs/clinic-backbone.md, "Deposits from patients"): the version of its key pair now
+  -- in use (0: none yet), whether it waits for a new version after a reviewer left, who may review, and the size above which accepting needs a
+  -- confirmation.
+  dropbox_version INTEGER NOT NULL DEFAULT 0,
+  dropbox_stale INTEGER NOT NULL DEFAULT 0,
+  deposit_roles TEXT NOT NULL DEFAULT 'owner,admin,doctor',
+  deposit_confirm_mb INTEGER NOT NULL DEFAULT 100,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -69,6 +76,8 @@ CREATE TABLE IF NOT EXISTS backbone_sessions (
   user_id TEXT NOT NULL REFERENCES users(id),
   app_id TEXT NOT NULL,
   grant_id TEXT NOT NULL,
+  -- 'clinic': a person of the clinic (scope clinic); 'deposit': a patient sending files to a clinic's drop box (scope upload), who can do nothing else.
+  kind TEXT NOT NULL DEFAULT 'clinic',
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -171,4 +180,52 @@ CREATE TABLE IF NOT EXISTS backbone_log (
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_backbone_log_clinic ON backbone_log(clinic_id, at);
+
+-- The public half of each version of a clinic's drop-box key pair: a patient's device seals the header of a deposit to the latest.
+CREATE TABLE IF NOT EXISTS backbone_dropbox (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  version INTEGER NOT NULL,
+  public_key TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, version)
+);
+
+-- The private half of each version, sealed to each member who may review deposits: what a reviewer's device opens to read a deposit's header.
+CREATE TABLE IF NOT EXISTS backbone_dropbox_keys (
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  version INTEGER NOT NULL,
+  member_id TEXT NOT NULL REFERENCES backbone_members(id),
+  wrapped TEXT NOT NULL,
+  PRIMARY KEY (clinic_id, version, member_id)
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_dropbox_keys_member ON backbone_dropbox_keys(member_id);
+
+-- A file a patient sent to a clinic, waiting for a person of the clinic to accept or reject it (docs/clinic-backbone.md, "Deposits from patients"). The
+-- bytes are in the object store, sealed by the patient's device under a key of the file's own; header (its name, type, size and that key) is sealed to
+-- the clinic's drop-box key, so Spine reads none of it. States: uploading (its bytes are on their way, until expires_at), pending (waiting for review,
+-- until expires_at), accepted (a care file's record names it), rejected and expired (the bytes are gone). user_id is the patient, and goes (null)
+-- with their account once the clinic holds the file; sub is the patient's identifier for the app.
+CREATE TABLE IF NOT EXISTS backbone_deposits (
+  id TEXT PRIMARY KEY,
+  clinic_id TEXT NOT NULL REFERENCES backbone_clinics(id),
+  user_id TEXT REFERENCES users(id),
+  grant_id TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'uploading',
+  dropbox_version INTEGER NOT NULL,
+  header TEXT NOT NULL,
+  session TEXT,
+  token_hash TEXT,
+  file_id TEXT,
+  record_id TEXT,
+  decided_by TEXT,
+  decided_at TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_backbone_deposits_clinic ON backbone_deposits(clinic_id, state, created_at);
+CREATE INDEX IF NOT EXISTS idx_backbone_deposits_user ON backbone_deposits(user_id);
+CREATE INDEX IF NOT EXISTS idx_backbone_deposits_expires ON backbone_deposits(expires_at);
 `;
