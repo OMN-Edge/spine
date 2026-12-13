@@ -13,7 +13,7 @@ describe('the window skipped for a returning patient', () => {
   it('is for a request of openid and email alone, never for what the device must seal or a doctor to connect with', () => {
     expect(rememberable(ask())).toBe(true);
     expect(rememberable(ask({ scope: 'openid' }))).toBe(true);
-    for (const scope of ['openid profile', 'openid email visits', 'openid health', 'openid links', 'openid practice', 'openid clinic']) expect(rememberable(ask({ scope })), scope).toBe(false);
+    for (const scope of ['openid profile', 'openid email visits', 'openid health', 'openid links', 'openid practice', 'openid clinic', 'openid upload']) expect(rememberable(ask({ scope })), scope).toBe(false);
     expect(rememberable(ask({ spine_doctor: 'abc123def4' }))).toBe(false);
   });
 

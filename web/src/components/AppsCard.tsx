@@ -48,10 +48,11 @@ export default function AppsCard() {
   useEffect(load, [load]);
   const WHAT: Record<AppScope, string> = {
     openid: t('signs you in'), email: t('your email address'), profile: t('your name and date of birth'), health: t('your allergies, medicines and conditions'),
-    visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'),
+    visits: t('sends you visits'), links: t('asks for links for appointments'), practice: t('your practice'), clinic: t('you work in the clinic’s records with it'), upload: t('you send files to the clinic for its review'),
   };
   const DID: Record<AppLogEntry['kind'], string> = {
     allowed: t('You allowed it'), signed_in: t('Signed you in'), sent: t('Sent you a visit or a request'), refused: t('Something it sent was not accepted'), study_taken: t('You took in a large file it sent'), study_declined: t('You declined a large file it sent'),
+    deposit_made: t('You sent a file for review'), deposit_accepted: t('Your file was accepted'), deposit_rejected: t('Your file was not accepted'), deposit_expired: t('Your file was not reviewed in time and was removed'),
     study_expired: t('A large file it sent was not taken in time'), history_window: t('You let it send your history'), inbox_ended: t('You stopped its visits'), ended: t('You ended it'),
   };
   // Allow the app to send the history now: whatever the answer (a window is open already, or was a short while ago), the card is read again and says where it stands.
