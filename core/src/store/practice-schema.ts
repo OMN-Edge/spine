@@ -204,6 +204,8 @@ CREATE TABLE IF NOT EXISTS clinic_apps (
   -- if they chose to keep a copy here: Spine cannot open it.
   keys_changed_at TEXT,
   sealed_keys TEXT,
+  -- Counted up each time what a person approves changes (its name, contact, return addresses or keys): an approval of an earlier one needs the window again (M-61).
+  version INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'review',
   review_note TEXT,
   reviewed_by TEXT,
@@ -226,6 +228,8 @@ CREATE TABLE IF NOT EXISTS app_grants (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   ended_at TEXT,
+  -- The app's version the person last approved in the window: one of an earlier version does not stand for the app as it is now. Null: before this was kept.
+  approved_version INTEGER,
   UNIQUE (user_id, app_id)
 );
 CREATE INDEX IF NOT EXISTS idx_app_grants_app ON app_grants(app_id);

@@ -3,6 +3,11 @@ import { changed, many, one } from './postgres/query.js';
 import { owner } from './owner.js';
 import type { BackboneAsk, BackboneClinic, BackboneDeposit, BackboneFile, BackboneLogEntry, BackboneMember, BackboneRecord, BackboneRepository, BackboneRole, BackboneUpload } from './types.js';
 
+
+/** An invitation's maker still an active owner or admin of its clinic, for the invitations row under `alias` (S-156). */
+const makerStillThere = (alias: string): string =>
+  `EXISTS (SELECT 1 FROM backbone_members mk WHERE mk.id = ${alias}.created_by AND mk.clinic_id = ${alias}.clinic_id AND mk.state = 'active' AND mk.role IN ('owner', 'admin'))`;
+
 /**
  * The clinic backbone (docs/clinic-backbone.md, SECURITY.md **M-62**), written once for both engines as `practices.ts` is. The routes check that the
  * acting account is an active member of the clinic, with the role a step needs, before they call anything that names only the clinic.
@@ -96,7 +101,9 @@ export function backboneRepository(q: Query): BackboneRepository {
       await q('INSERT INTO backbone_invites (code_hash, clinic_id, role, created_by, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6)', [i.code_hash, clinicId, i.role, i.created_by, i.expires_at, i.created_at]);
     },
     async invitedTo(codeHash, now) {
-      return one<{ clinic_id: string; app_id: string }>(q, 'SELECT i.clinic_id, c.app_id FROM backbone_invites i JOIN backbone_clinics c ON c.id = i.clinic_id WHERE i.code_hash = $1 AND i.expires_at > $2', [codeHash, now]);
+      // An invitation stands only while whoever made it is still an owner or admin of the clinic: one kept by a member since removed opens nothing (S-156).
+      return one<{ clinic_id: string; app_id: string }>(q, `SELECT i.clinic_id, c.app_id FROM backbone_invites i JOIN backbone_clinics c ON c.id = i.clinic_id
+        WHERE i.code_hash = $1 AND i.expires_at > $2 AND ${makerStillThere('i')}`, [codeHash, now]);
     },
     async accept(userId, codeHash, m, now) {
       const id = owner(userId);
@@ -104,7 +111,7 @@ export function backboneRepository(q: Query): BackboneRepository {
       // A member already is not one again, and the invitation is left for whoever it was meant for.
       if (before0?.state === 'active') return null;
       // One statement takes the invitation: two acceptances at once cannot both have it.
-      const [inv] = await many<{ clinic_id: string; role: string; expires_at: string }>(q, 'DELETE FROM backbone_invites WHERE code_hash = $1 RETURNING clinic_id, role, expires_at', [codeHash]);
+      const [inv] = await many<{ clinic_id: string; role: string; expires_at: string }>(q, `DELETE FROM backbone_invites WHERE code_hash = $1 AND ${makerStillThere('backbone_invites')} RETURNING clinic_id, role, expires_at`, [codeHash]);
       if (!inv || inv.expires_at <= now) return null;
       const before = await one<{ id: string; state: string }>(q, 'SELECT id, state FROM backbone_members WHERE clinic_id = $1 AND user_id = $2', [inv.clinic_id, id]);
       if (before?.state === 'active') return null;
@@ -140,6 +147,8 @@ export function backboneRepository(q: Query): BackboneRepository {
       const n = await changed(q, "UPDATE backbone_members SET state = 'removed', removed_at = $3 WHERE id = $1 AND clinic_id = $2 AND state = 'active' AND role <> 'owner'", [memberId, clinicId, now]);
       if (n !== 1) return false;
       await q('DELETE FROM backbone_keys WHERE member_id = $1', [memberId]);
+      // The invitations they made go with them: a code they kept would bring them back (S-156).
+      await q('DELETE FROM backbone_invites WHERE clinic_id = $1 AND created_by = $2', [clinicId, memberId]);
       // Each care file whose key they held is stale until a new version is made without them; their place on care teams and their asks go.
       await q('UPDATE backbone_files SET stale = 1 WHERE clinic_id = $1 AND EXISTS (SELECT 1 FROM backbone_file_keys k WHERE k.clinic_id = $1 AND k.file_id = backbone_files.file_id AND k.holder = $2)', [clinicId, memberId]);
       for (const t of ['backbone_file_keys WHERE holder', 'backbone_care WHERE member_id', 'backbone_asks WHERE member_id']) await q(`DELETE FROM ${t} = $2 AND clinic_id = $1`, [clinicId, memberId]);
@@ -408,7 +417,12 @@ export function backboneRepository(q: Query): BackboneRepository {
       // What waits for review counts in full; what is still on its way counts only up to a share of the bound, so uploads that are never filled cannot hold all of it.
       const all = await one<{ pending: number | string; uploading: number | string }>(q, "SELECT COALESCE(SUM(CASE WHEN state = 'pending' THEN size ELSE 0 END), 0) AS pending, COALESCE(SUM(CASE WHEN state = 'uploading' THEN size ELSE 0 END), 0) AS uploading FROM backbone_deposits WHERE clinic_id = $1 AND state IN ('uploading', 'pending')", [d.clinic_id]);
       const tooMany = Number(mine?.up ?? 0) > caps.patientUploading;
-      if (tooMany || Number(mine?.n ?? 0) > caps.patientCount || Number(mine?.bytes ?? 0) > caps.patientBytes || Number(all?.pending ?? 0) + Math.min(Number(all?.uploading ?? 0), caps.uploadingBytes) > caps.clinicBytes) {
+      // Those on their way are bounded on their own too, at the drop box's bound: counted only up to a share above, so uploads never filled do not keep real ones out,
+      // they would otherwise be bounded only by the clinic's whole room, and fill it (S-158). What deposits reserve is then at most twice the drop box's bound,
+      // which the start-up check keeps below the clinic's room.
+      const uploading = Number(all?.uploading ?? 0);
+      if (tooMany || Number(mine?.n ?? 0) > caps.patientCount || Number(mine?.bytes ?? 0) > caps.patientBytes || uploading > caps.clinicBytes
+        || Number(all?.pending ?? 0) + Math.min(uploading, caps.uploadingBytes) > caps.clinicBytes) {
         await q('DELETE FROM backbone_deposits WHERE id = $1', [d.id]);
         await release(d.clinic_id, d.size);
         return tooMany ? 'uploads' : 'caps';

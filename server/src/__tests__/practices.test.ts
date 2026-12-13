@@ -248,4 +248,34 @@ describe('doctors on Spine', () => {
     expect((await call('POST', '/api/connections', sofia, { slug: 'zzzzzzzzzz', via: 'code' })).statusCode).toBe(404);
     expect(ioanaId).toBeTruthy();
   });
+
+  it('lets nobody with the support job open their own practice (S-153)', async () => {
+    await createTestUser('self-pr@example.com');
+    await giveJob('self-pr@example.com', { support: true }, false);
+    const self = await loginAs(app, 'self-pr@example.com');
+    const selfId = (await getAccountsStore().users.findByEmail('self-pr@example.com'))!.id;
+    await getAccountsStore().vault.putKeys(selfId, keys(90), new Date().toISOString());
+    await call('PUT', '/api/practice', self, { ...profile, name: 'Dana Ilie' });
+    await certify(self, pdf('dana'));
+    expect((await call('POST', '/api/practice/register', self, { body: 'cmsr', number: '40170000' })).json().state).toBe('review');
+    const own = await call('POST', `/api/admin/practices/${selfId}/decision`, self, { decision: 'open' });
+    expect([own.statusCode, own.json().code]).toEqual([403, 'own']);
+    expect((await call('GET', '/api/practice', self)).json().practice.state).toBe('review');
+  });
+
+  it('sends an open practice back to a person for any change of its name as patients read it, or its title (S-154), and asks the register no more than ten times an hour for it (S-155)', async () => {
+    const open = async () => expect((await call('POST', `/api/admin/practices/${ioanaId}/decision`, desk, { decision: 'open' })).statusCode).toBe(200);
+    if ((await call('GET', '/api/practice', ioana)).json().practice.state !== 'open') await open();
+    // Letters of another script added to the name: the folded name is the same, the name patients read is not.
+    expect((await call('PUT', '/api/practice', ioana, { ...profile, name: 'Ioana Mureșan\u0435\u0455' })).json().practice.state).toBe('review');
+    await call('PUT', '/api/practice', ioana, profile);
+    await open();
+    expect((await call('PUT', '/api/practice', ioana, { ...profile, title: 'Prof. Dr.' })).json().practice.state).toBe('review');
+    // Renamed back and forth, the register is asked ten times in the hour at most.
+    lookups = [];
+    for (let i = 0; i < 14; i++) await call('PUT', '/api/practice', ioana, { ...profile, name: i % 2 ? 'Ioana Mureșan' : 'Ioana Maria Mureșan' });
+    expect(lookups.length).toBeLessThanOrEqual(10);
+    await call('PUT', '/api/practice', ioana, profile);
+    await open();
+  });
 });

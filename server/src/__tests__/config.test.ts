@@ -140,9 +140,10 @@ describe('SPINE_BACKBONE_DEPOSIT_*', () => {
     expect(backboneDepositLimits({ SPINE_BACKBONE_DEPOSIT_UPLOADING: '3', SPINE_BACKBONE_DEPOSIT_UPLOADING_PERCENT: '50', SPINE_BACKBONE_DEPOSIT_EMPTY_MINUTES: '10' })).toMatchObject({ patientUploading: 3, uploadingShare: 0.5, emptyMs: 600_000 });
   });
 
-  it('stop the start when the clinic’s room is not larger than the drop box’s bound, since deposits could fill all of it', () => {
+  it('stop the start when the clinic’s room is not larger than twice the drop box’s bound, since deposits waiting and on their way could fill all of it (S-158)', () => {
     expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '1000', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '2000' })).toThrow(/SPINE_BACKBONE_CLINIC_MB/);
-    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '60000' })).toThrow(/SPINE_BACKBONE_CLINIC_MB/);
-    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '3000', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '2000' })).not.toThrow();
+    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '30000' })).toThrow(/SPINE_BACKBONE_CLINIC_MB/);
+    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '3000', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '2000' })).toThrow(/twice/);
+    expect(() => loadConfig({ ...valid, SPINE_BACKBONE_CLINIC_MB: '4001', SPINE_BACKBONE_DEPOSIT_CLINIC_MB: '2000' })).not.toThrow();
   });
 });

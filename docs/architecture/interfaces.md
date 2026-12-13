@@ -194,6 +194,7 @@ Adapters, chosen by `SPINE_MAILER`:
 
 - **`none`** — the default. Sends nothing and reports itself disabled. The server starts with it when registration is `operator` or `approval`; `open` with `none` refuses to start, and so does `SPINE_EMAIL_2FA=required`.
 - **`brevo`** — Brevo's transactional API over `fetch`: one request, a 10-second timeout, no retry (sending is user-triggered and a silent retry could mail a link twice). An error names the status and never the message, which holds a live link. Needs `BREVO_API_KEY`, `SPINE_MAIL_SENDER` and `SPINE_DOMAIN`.
+- **`outbox`** — for a test copy only (docs/integrations.md, "Testing an app"): each message is appended as one line of JSON to a file (`SPINE_MAIL_OUTBOX`, else `outbox.jsonl` in the data directory), opened without following a link and readable by its owner only (0600), since a line may hold a sign-in code or a link. The server refuses to start with it unless `SPINE_DOMAIN` is unset or names this machine or a name under `.localhost` or `.test` (`server/src/sandbox-host.ts`).
 
 Mail is sent **after the response**, so how long the provider takes does not depend on whether an address has an account. A failure is logged, and the page tells the user to request another link.
 

@@ -326,7 +326,7 @@ export function inboxRepository(q: Query): InboxRepository {
       return (await changed(q, "UPDATE inbox_studies SET state = 'ready', expires_at = $3 WHERE id = $1 AND inbox_id = $2 AND state = 'sending'", [studyId, inboxId, expiresAt])) === 1;
     },
     async endStudy(studyId) { return (await changed(q, 'DELETE FROM inbox_studies WHERE id = $1', [studyId])) === 1; },
-    async studiesOfInbox(inboxId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id = $1 ORDER BY created_at, id`, [inboxId])).map(r => asStudy(r)!); },
+    async studiesOfInbox(userId, inboxId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 AND inbox_id = $2 ORDER BY created_at, id`, [owner(userId), inboxId])).map(r => asStudy(r)!); },
     async studiesOfUser(userId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE user_id = $1 ORDER BY created_at, id`, [userId])).map(r => asStudy(r)!); },
     async studiesOfApp(appId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id = $1)`, [appId])).map(r => asStudy(r)!); },
     async studiesOfAppsOf(ownerId) { return (await many(q, `SELECT ${STUDY_COLUMNS} FROM inbox_studies WHERE inbox_id IN (SELECT id FROM clinic_inboxes WHERE app_id IN (SELECT id FROM clinic_apps WHERE user_id = $1))`, [ownerId])).map(r => asStudy(r)!); },
@@ -358,8 +358,8 @@ export function inboxRepository(q: Query): InboxRepository {
 
 const STUDY_COLUMNS = 'id, inbox_id, user_id, size, session, token_hash, state, created_at, expires_at';
 const asStudy = (r: Record<string, unknown> | null | undefined): InboxStudyRecord | null => (r ? { ...(r as unknown as InboxStudyRecord), size: Number(r.size) } : null);
-const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
-const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at';
+const APP_COLUMNS = 'id, user_id, name, contact, redirect_uris, sign_key, box_key, secret_hash, keys_changed_at, version, (sealed_keys IS NOT NULL) AS has_sealed_keys, state, review_note, reviewed_by, reviewed_at, created_at, updated_at';
+const GRANT_ROW_COLUMNS = 'id, user_id, app_id, scopes, profile_id, inbox_id, state, created_at, updated_at, ended_at, approved_version';
 const CODE_COLUMNS = 'code_hash, app_id, user_id, redirect_uri, code_challenge, nonce, scopes, sealed, expires_at, created_at';
 const asApp = (r: Record<string, unknown>): ClinicAppRecord => ({ ...(r as unknown as ClinicAppRecord), redirect_uris: list(r.redirect_uris), has_sealed_keys: r.has_sealed_keys === true || Number(r.has_sealed_keys) === 1 });
 const asGrant = (r: Record<string, unknown>): AppGrantRecord => ({ ...(r as unknown as AppGrantRecord), scopes: list(r.scopes) });
@@ -398,11 +398,11 @@ export function appRepository(q: Query): AppRepository {
       return (await many(q, `SELECT ${APP_COLUMNS} FROM clinic_apps WHERE user_id = $1 ORDER BY created_at`, [owner(userId)])).map(asApp);
     },
     async change(userId, appId, a, now) {
-      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, state = 'review', updated_at = $6
+      return (await changed(q, `UPDATE clinic_apps SET name = $3, contact = $4, redirect_uris = $5, state = 'review', updated_at = $6, version = version + 1
         WHERE id = $1 AND user_id = $2`, [appId, owner(userId), a.name, a.contact, JSON.stringify(a.redirect_uris), now])) === 1;
     },
     async replaceKeys(userId, appId, k, now) {
-      return (await changed(q, `UPDATE clinic_apps SET sign_key = $3, box_key = $4, keys_changed_at = $5, sealed_keys = NULL, state = 'review', updated_at = $5
+      return (await changed(q, `UPDATE clinic_apps SET sign_key = $3, box_key = $4, keys_changed_at = $5, version = version + 1, sealed_keys = NULL, state = 'review', updated_at = $5
         WHERE id = $1 AND user_id = $2`, [appId, owner(userId), k.sign_key, k.box_key, now])) === 1;
     },
     async keepSealedKeys(userId, appId, sealed, now) {
@@ -430,7 +430,8 @@ export function appRepository(q: Query): AppRepository {
         [appId, state, note, owner(reviewerId), now])) === 1;
     },
     async close(appId, note, reviewerId, now) {
-      const n = await changed(q, "UPDATE clinic_apps SET state = 'declined', review_note = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $4 WHERE id = $1 AND state = 'open'", [appId, note, owner(reviewerId), now]);
+      // Open, or back in review after a change (it was open before, and what people allowed it is still there): either way everything it was allowed ends (S-152).
+      const n = await changed(q, "UPDATE clinic_apps SET state = 'declined', review_note = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $4 WHERE id = $1 AND state IN ('open', 'review')", [appId, note, owner(reviewerId), now]);
       if (n !== 1) return false;
       await q("UPDATE app_grants SET state = 'ended', ended_at = $2, updated_at = $2 WHERE app_id = $1 AND state = 'open'", [appId, now]);
       await q('DELETE FROM oauth_codes WHERE app_id = $1', [appId]);
@@ -446,9 +447,11 @@ export function appRepository(q: Query): AppRepository {
     },
     async allow(userId, g, now) {
       const before = await grantOf(userId, g.app_id);
-      await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, profile_id, inbox_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+      // The app's version is read in the same statement, so the approval is of the app as it is at that moment.
+      await q(`INSERT INTO app_grants (id, user_id, app_id, scopes, profile_id, inbox_id, created_at, updated_at, approved_version)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $7, (SELECT version FROM clinic_apps WHERE id = $3))
         ON CONFLICT (user_id, app_id) DO UPDATE SET scopes = excluded.scopes, profile_id = excluded.profile_id, inbox_id = excluded.inbox_id,
-          state = 'open', ended_at = NULL, updated_at = excluded.updated_at`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now]);
+          state = 'open', ended_at = NULL, updated_at = excluded.updated_at, approved_version = excluded.approved_version`, [g.id, owner(userId), g.app_id, JSON.stringify(g.scopes), g.profile_id, g.inbox_id, now]);
       return before?.inbox_id && before.inbox_id !== g.inbox_id ? before.inbox_id : null;
     },
     async grants(userId) {
