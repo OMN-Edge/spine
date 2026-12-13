@@ -38,6 +38,7 @@ import Family from './pages/Family';
 import { pendingInvite } from './invite';
 import { usePageLimit } from './billing';
 import { pendingSeatInvite } from './seat';
+import Working from './components/Working';
 import { personLabel, readingOnly, useDueKeys, useProfiles, useWaitingGuest } from './profiles';
 import { useInvitationFirst, usePersonGone, useSelfMark } from './layout-hooks';
 import ForDoctors from './pages/ForDoctors';
@@ -140,16 +141,22 @@ function Layout({ children }: { children: React.ReactNode }) {
   // Signing out drops what is on this device, so it does not go ahead over changes the vault does not have: the person is asked.
   const [losing, setLosing] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
+  // Signing out first saves what the vault does not have yet and removes the copy on this device, a few seconds: the screen says so meanwhile.
+  const [signingOut, setSigningOut] = useState(false);
   const logout = async (force = false) => {
     setSignOutFailed(false);
+    setLosing(false);
+    setSigningOut(true);
     try {
       await api.auth.logout(force);
     } catch (err) {
+      setSigningOut(false);
       if (err instanceof UnsavedChangesError) { setLosing(true); return; }
       // Nothing was signed out: say so, rather than leave a click that appears to do nothing.
       setSignOutFailed(true);
       return;
     }
+    setSigningOut(false);
     setLosing(false);
     signedOutOnPurpose = true;
     setAuthenticated(false);
@@ -157,7 +164,13 @@ function Layout({ children }: { children: React.ReactNode }) {
   };
 
   // A demo opened from an account goes back to it: the page is loaded again, and the account's records open as they do on any load.
-  const leave = async () => { if (demoFromAccount) { window.location.assign('/'); return; } await leaveDemo(); navigate('/'); };
+  const [leaving, setLeaving] = useState(false);
+  const leave = async () => {
+    setLeaving(true);
+    if (demoFromAccount) { window.location.assign('/'); return; }
+    try { await leaveDemo(); } finally { setLeaving(false); }
+    navigate('/');
+  };
   // Where the operator lets visitors read files of their own, the demo has Upload too.
   const reading = readingOnly(people);
   const records = (demo ? NAV_LINKS.filter(link => !NOT_IN_DEMO.has(link.to) || (link.to === '/upload' && demoUploads)) : NAV_LINKS).filter(link => !reading || !NOT_FOR_READERS.has(link.to));
@@ -177,6 +190,8 @@ function Layout({ children }: { children: React.ReactNode }) {
           <button type="button" onClick={() => setSignOutFailed(false)} className="ml-3 underline">{t('Hide')}</button>
         </p>
       )}
+      {signingOut && <Working text={t('Signing out…')} note={t('Your latest changes are saved to your vault first. This takes a few seconds.')} />}
+      {leaving && <Working text={t('Leaving the demo…')} />}
       {losing && (
         <div role="alertdialog" aria-modal="true" aria-labelledby="losing-text" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-w-md rounded-lg bg-white p-5 shadow-lg">

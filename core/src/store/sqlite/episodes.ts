@@ -25,6 +25,8 @@ export function episodeRepository(db: Database): EpisodeRepository {
   // Every episode's at once, for the list.
   const allMembers = db.prepare(MEMBERS.replace('%s', ''));
   const owned = db.prepare('SELECT 1 FROM documents WHERE id = ? AND user_id = ?');
+  const held = db.prepare(`SELECT ed.episode_id, ed.document_id FROM episode_documents ed JOIN episodes e ON e.id = ed.episode_id AND e.user_id = ed.user_id
+    WHERE ed.user_id = ? AND e.state <> 'dismissed' ORDER BY ed.episode_id, ed.document_id`);
   const addMember = db.prepare('INSERT OR IGNORE INTO episode_documents (episode_id, document_id, user_id) VALUES (?, ?, ?)');
   const dropMembers = db.prepare('DELETE FROM episode_documents WHERE episode_id = ? AND user_id = ?');
   // A document is in one live episode: joining another takes it out of the rest.
@@ -74,6 +76,9 @@ export function episodeRepository(db: Database): EpisodeRepository {
   return {
     // The newest care first, as the timeline: by its last document's date (none last), then the newest made. Episodes proposed in one pass
     // share their moment, so the date of the care, not the order of random ids, is what puts them in an order that stays.
+    async heldDocuments(userId) {
+      return held.all(owner(userId)) as Array<{ episode_id: string; document_id: string }>;
+    },
     async list(userId, states) {
       const uid = owner(userId);
       const members = new Map<string, Member[]>();

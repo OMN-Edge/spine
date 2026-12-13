@@ -12,6 +12,8 @@ import { LinkRestore } from './import-links.js';
 import { restoreDirectory } from './directory.js';
 import { ZipReader, ZipTooLarge } from './zip-read.js';
 import { saveNow } from '../work.js';
+import { personIdentity } from '../identity.js';
+import { linkingEnabled } from '../config.js';
 import { startIngestionJob } from '../ingestion/pipeline.js';
 
 /**
@@ -45,7 +47,10 @@ function fingerprintOf(pages: Array<{ number: number; hidden: boolean; raw_text:
   return documentFingerprint(pages.filter(p => !p.hidden && p.number >= doc.page_start && p.number <= doc.page_end).sort((a, b) => a.number - b.number).map(p => p.raw_text));
 }
 
-export async function importZip(userId: string, zipPath: string, filename: string | null): Promise<Entry[]> {
+/** Whose name a person's records go by, folded for comparing: no accents, no case, one space. */
+const folded = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+export async function importZip(userId: string, zipPath: string, filename: string | null, options: { anyPerson?: boolean } = {}): Promise<Entry[]> {
   let zip: ZipReader;
   try {
     zip = await ZipReader.open(zipPath);
@@ -61,7 +66,7 @@ export async function importZip(userId: string, zipPath: string, filename: strin
       return [{ skipped: true, reason: 'not_pdf', filename }];
     }
     if (zip.entries.some(e => e.name === MANIFEST_NAME)) {
-      const spine = await importExport(userId, zip, filename);
+      const spine = await importExport(userId, zip, filename, options);
       if (spine) return spine;
     }
     return await importPlain(userId, zip, filename);
@@ -74,7 +79,7 @@ export async function importZip(userId: string, zipPath: string, filename: strin
 }
 
 /** Null when `manifest.json` is not a Spine export at all: the zip is then an ordinary one that happens to hold a file of that name. */
-async function importExport(userId: string, zip: ZipReader, filename: string | null): Promise<Entry[] | null> {
+async function importExport(userId: string, zip: ZipReader, filename: string | null, options: { anyPerson?: boolean }): Promise<Entry[] | null> {
   let parsed: unknown;
   try {
     parsed = JSON.parse((await zip.readBuffer(MANIFEST_NAME, MAX_MANIFEST_BYTES)).toString('utf8'));
@@ -89,19 +94,31 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   const checked = manifestSchema.safeParse(parsed);
   if (!checked.success) return [{ skipped: true, reason: 'export_invalid', filename }];
   const manifest: Manifest = checked.data;
+  // An export of another person's records is asked about before anything is restored: restored here, they would be filed as this person's. Only where both have a name.
+  const here = personIdentity().name;
+  if (!options.anyPerson && manifest.person && here && folded(manifest.person.name) !== folded(here)) {
+    return [{ skipped: true, reason: 'export_other_person', filename, person: manifest.person.name, here }];
+  }
 
   const store = getStore();
   const known = await knownFingerprints(userId);
+  // Whether the archive held records before: only then are the new documents looked at for links to the old (`LinkRestore`).
+  const intoRecords = (await store.sourceFiles.listFor(userId)).length > 0;
   const results: Entry[] = [];
-  const summary = { kind: 'spine', filename, exported_at: manifest.exported_at, files: manifest.files.length, documents: 0, restored: 0, duplicates: 0, failed: 0 };
+  // `duplicates`: documents already here, whose copies here were kept as they are; `linking`: the new ones are being looked at for links to what was here (a model call each).
+  const summary = { kind: 'spine', filename, exported_at: manifest.exported_at, files: manifest.files.length, documents: 0, restored: 0, duplicates: 0, failed: 0, linking: false };
   // The visits this archive holds, by the key their files came in: a replaced_by naming one of them is kept, one naming none is not.
   const inArchive = new Set(manifest.files.map(f => cleanVisitKey(f.delivery_id)).filter((k): k is string => !!k));
   let total = 0;
-  const links = new LinkRestore(userId, manifest.links, manifest.episodes);
+  const links = new LinkRestore(userId, manifest.links, manifest.episodes, intoRecords);
+  /** A document of the export already held: what the export says of it (its links, its episode) is told of the archive's own. */
+  const holdKnown = (fileIndex: number, prints: Array<string | null>, which: (i: number) => boolean = () => true) =>
+    prints.forEach((p, i) => { const id = p ? known.get(p)?.documentId : undefined; if (id && which(i)) links.hold(fileIndex, i, id); });
   // The directory goes back first, so a document names the same person whichever file it is in.
   const people = await restoreDirectory(userId, manifest);
 
   let lastStamp = 0;
+  const unread: string[] = [];
   for (const [fileIndex, file] of manifest.files.entries()) {
     summary.documents += file.documents.length;
     const { fileId, filePath } = uploadPathFor(userId, file.path);
@@ -124,9 +141,10 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
       continue;
     }
 
-    // The same file already held: nothing to restore.
+    // The same file already held: nothing to restore; its documents stand for the export's (by their words, which a regrouping does not change).
     const existing = await store.sourceFiles.findByChecksumFor(userId, saved.checksum);
     if (existing) {
+      holdKnown(fileIndex, file.documents.map(d => fingerprintOf(file.pages, d)));
       fileSystem().rmSync(filePath);
       summary.duplicates += file.documents.length;
       results.push({ skipped: true, reason: 'duplicate', existing_id: existing.id, filename: file.original_filename });
@@ -137,38 +155,54 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     const prints = file.documents.map(d => fingerprintOf(file.pages, d));
     const already = prints.map(p => (p ? known.get(p) ?? null : null));
     if (file.documents.length > 0 && already.every(a => a !== null)) {
+      holdKnown(fileIndex, prints);
       fileSystem().rmSync(filePath);
       summary.duplicates += file.documents.length;
       results.push({ skipped: true, reason: 'duplicate', existing_id: already[0]!.sourceFileId, filename: file.original_filename });
       continue;
     }
     const setAside = new Set(already.flatMap((a, i) => (a ? [i] : [])));
+    holdKnown(fileIndex, prints, i => setAside.has(i));
     summary.duplicates += setAside.size;
     summary.restored += file.documents.length - setAside.size;
     for (const p of prints) if (p) known.set(p, { sourceFileId: fileId }); // two copies inside one zip are one document
 
-    // Each file of one import is a millisecond after the last: files made in one instant would tie, and their order (which an export names its documents' places by) would not come out the same after a round trip.
-    lastStamp = Math.max(Date.now(), lastStamp + 1);
+    // When it was uploaded, as the export says (an export from before version 4 does not: then now). Each file is after the one before it in the manifest, which lists them
+    // oldest first, so two that tie, or one of an older export, keep their order; a time still to come is not believed.
+    const said = file.uploaded_at ? Date.parse(file.uploaded_at) : NaN;
+    lastStamp = Math.max(Number.isNaN(said) || said > Date.now() ? Date.now() : said, lastStamp + 1);
     // Which visit replaced this one: a key in the form, naming a visit this archive holds or the owner already does; anything else (one document exported on its own) is dropped.
     const mark = cleanVisitKey(file.replaced_by);
     const replacedBy = mark && (inArchive.has(mark) || (await store.sourceFiles.holdsVisit(userId, mark))) ? mark : null;
     await store.sourceFiles.create(userId, {
-      id: fileId, uploadedAt: new Date(lastStamp).toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
+      id: fileId, uploadedAt: new Date(lastStamp).toISOString(), receivedAt: new Date().toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
       sentBy: file.sent_by, deliveryId: cleanVisitKey(file.delivery_id), replacedBy, clinicRecord: file.clinic_record ? JSON.stringify(file.clinic_record) : null,
     });
+    // A file that had not been read is read now, as an upload is: there is nothing of it to restore.
+    if (file.pages.length === 0) {
+      unread.push(fileId);
+      results.push({ id: fileId, status: 'processing', restored: false });
+      continue;
+    }
     links.expect();
     startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => links.finished(fileIndex, ids));
     results.push({ id: fileId, status: 'processing', restored: true });
   }
   // The links are written when the last file has been restored: one may join documents of two files.
   links.sealed();
+  summary.linking = intoRecords && summary.restored > 0 && linkingEnabled();
+  // Kept and saved to the vault before any is read, as the files of an ordinary zip are.
+  if (unread.length > 0) {
+    await saveNow();
+    for (const id of unread) startIngestionJob(id, userId);
+  }
   return [{ zip: summary }, ...results];
 }
 
-/** Every document's fingerprint in the archive, to recognise a copy. The documents are listed once for all the uploads; the pages, upload by upload. */
-async function knownFingerprints(userId: string): Promise<Map<string, { sourceFileId: string }>> {
+/** Every document's fingerprint in the archive, to recognise a copy, with the document it is. The documents are listed once for all the uploads; the pages, upload by upload. */
+async function knownFingerprints(userId: string): Promise<Map<string, { sourceFileId: string; documentId?: string }>> {
   const store = getStore();
-  const known = new Map<string, { sourceFileId: string }>();
+  const known = new Map<string, { sourceFileId: string; documentId?: string }>();
   const documents = await store.documents.listFor(userId, { includeHidden: true, limit: ALL, offset: 0 });
   for (const upload of await store.sourceFiles.listFor(userId)) {
     if (upload.status !== 'done') continue;
@@ -176,7 +210,7 @@ async function knownFingerprints(userId: string): Promise<Map<string, { sourceFi
     for (const d of documents) {
       if (d.source_file_id !== upload.id) continue;
       const print = fingerprintOf(pages, d);
-      if (print) known.set(print, { sourceFileId: upload.id });
+      if (print) known.set(print, { sourceFileId: upload.id, documentId: d.id });
     }
   }
   return known;

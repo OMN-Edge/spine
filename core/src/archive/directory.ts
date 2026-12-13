@@ -74,6 +74,14 @@ export async function restoreDirectory(userId: string, manifest: Manifest): Prom
       ids.push(id);
     }
     await tx.tags.ensure(userId, manifest.tags);
+    // The wording of terms in other languages: only what is not kept here already, so the archive's own wording stays.
+    const byLanguage = new Map<string, Manifest['term_translations']>();
+    for (const t of manifest.term_translations) byLanguage.set(t.language, [...(byLanguage.get(t.language) ?? []), t]);
+    for (const [language, rows] of byLanguage) {
+      const kept = new Set((await tx.termTranslations.forLanguage(userId, language)).map(k => `${k.kind}\u0000${k.sourceText}`));
+      const missing = rows.filter(r => !kept.has(`${r.kind}\u0000${r.source_text}`)).map(r => ({ kind: r.kind, sourceText: r.source_text, translated: r.translated }));
+      if (missing.length > 0) await tx.termTranslations.put(userId, language, missing, now);
+    }
     // A join the owner made is put back; one that would file a test they already have under another, or comes with a single document, is not (SECURITY.md S-131).
     const held = new Set((await tx.measurements.names(userId)).map(m => m.canonical));
     for (const a of manifest.kind === 'archive' ? manifest.test_aliases : []) {

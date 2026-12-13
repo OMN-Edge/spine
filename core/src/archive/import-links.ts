@@ -2,29 +2,58 @@ import { v4 as uuidv4 } from 'uuid';
 import { getStore } from '../store/index.js';
 import { describeError } from '../failure.js';
 import { logger } from '../logger.js';
+import { scheduleLinkingAcross } from '../linking/index.js';
 import type { Manifest } from './manifest.js';
 
 /**
- * The links of an export, written once the files they join have been restored. A link names its documents by place in the
- * manifest, and a document only has an id once its file is restored, which happens in the background and one file at a time;
- * so each restore says what ids it made, and when the last has answered the links whose two ends both exist are written, in the
- * state they were exported in (an owner's decision stays the owner's, a dismissal stays a dismissal). A link with an end that
- * was not restored (a file or document already in the archive, one set aside, a restore that failed) is left out: the archive
- * already has its own links for what it already holds. No model is called.
+ * The links and episodes of an export, written once the files they join have been restored. A link names its documents by place in the
+ * manifest, and a document only has an id once its file is restored, which happens in the background and one file at a time; so each restore
+ * says what ids it made, and when the last has answered they are written, in the state they were exported in (an owner's decision stays the
+ * owner's, a dismissal stays a dismissal). No model is called for them.
+ *
+ * Into an archive that already holds some of the documents, a document already held stands for the exported one (`hold`), so what the export
+ * says of it is not lost: a link from it to a new document is kept, and so is its place in an episode. What the archive already holds wins
+ * wherever the two meet, and nothing of it is changed:
+ *  - a link whose two ends were both already held is left out (the archive has its own links for them), and one the archive already has is not
+ *    written twice;
+ *  - an episode keeps the documents that are new or in no episode of the archive's: a document is in one episode at a time, and making one would
+ *    take it out of the owner's;
+ *  - an episode that met one of the archive's (a document of it was already in one) comes back as a suggestion, with its title, for the owner to
+ *    look at, never merged into theirs; one the export had turned down is left out then.
+ * Then, where the archive held records before, the new documents are looked at for links to those it held (`scheduleLinkingAcross`): pairs no
+ * model has judged, which costs a model call each new document with a candidate, as uploading it would.
  */
 export class LinkRestore {
   private waiting = 0;
   private done = false;
+  /** The files that said they finished: a second word from one (a failure after it had answered) is not counted twice. */
+  private readonly answered = new Set<number>();
   private readonly ids = new Map<string, string>();
+  /** Documents of the export already held here, by place: their ids are the archive's. */
+  private readonly held = new Set<string>();
 
-  constructor(private readonly userId: string, private readonly links: Manifest['links'], private readonly episodes: Manifest['episodes'] = []) {}
+  constructor(
+    private readonly userId: string,
+    private readonly links: Manifest['links'],
+    private readonly episodes: Manifest['episodes'] = [],
+    /** Whether the archive held records before this import: only then are the new documents looked at for links to the old. */
+    private readonly intoRecords = false,
+  ) {}
 
   /** A file is being restored, and will say when it is done. */
   expect(): void { this.waiting += 1; }
 
-  /** A file's restore ended: the new ids of its documents in the manifest's order, or null if it failed. */
+  /** A document of the export is one the archive already holds: links and episodes that name it name the archive's own. */
+  hold(fileIndex: number, document: number, documentId: string): void {
+    this.ids.set(`${fileIndex}:${document}`, documentId);
+    this.held.add(`${fileIndex}:${document}`);
+  }
+
+  /** A file's restore ended: the new ids of its documents in the manifest's order (null for one set aside), or null if it failed. */
   finished(fileIndex: number, documentIds: Array<string | null> | null): void {
-    documentIds?.forEach((id, document) => { if (id) this.ids.set(`${fileIndex}:${document}`, id); });
+    if (this.answered.has(fileIndex)) return;
+    this.answered.add(fileIndex);
+    documentIds?.forEach((id, document) => { if (id && !this.held.has(`${fileIndex}:${document}`)) this.ids.set(`${fileIndex}:${document}`, id); });
     this.waiting -= 1;
     this.run();
   }
@@ -33,32 +62,55 @@ export class LinkRestore {
   sealed(): void { this.done = true; this.run(); }
 
   private run(): void {
-    if (!this.done || this.waiting > 0 || (this.links.length === 0 && this.episodes.length === 0)) return;
+    if (!this.done || this.waiting > 0) return;
+    this.done = false; // once
     const links = this.links.splice(0);
     const episodes = this.episodes.splice(0);
-    void (async () => {
-      const store = getStore();
-      const now = new Date().toISOString();
-      for (const l of links) {
-        const from = this.ids.get(`${l.from.file}:${l.from.document}`);
-        const to = this.ids.get(`${l.to.file}:${l.to.document}`);
-        if (!from || !to) continue;
-        try {
-          await store.links.add(this.userId, { from_document_id: from, to_document_id: to, kind: l.kind, source: l.source, state: l.state, reason: l.reason, confidence: l.confidence }, now, true);
-        } catch (err) {
-          logger.warn('a link from an export could not be restored', { error: describeError(err) });
-        }
+    void this.write(links, episodes).catch(err => logger.warn('the links of an export could not be restored', { error: describeError(err) }));
+  }
+
+  private async write(links: Manifest['links'], episodes: Manifest['episodes']): Promise<void> {
+    const store = getStore();
+    const now = new Date().toISOString();
+    const idOf = (end: { file: number; document: number }) => this.ids.get(`${end.file}:${end.document}`);
+    const isHeld = (end: { file: number; document: number }) => this.held.has(`${end.file}:${end.document}`);
+
+    const existing = new Set((await store.links.all(this.userId)).map(l => `${l.from_document_id}|${l.to_document_id}|${l.kind}`));
+    for (const l of links) {
+      const from = idOf(l.from); const to = idOf(l.to);
+      if (!from || !to || (isHeld(l.from) && isHeld(l.to)) || existing.has(`${from}|${to}|${l.kind}`)) continue;
+      try {
+        await store.links.add(this.userId, { from_document_id: from, to_document_id: to, kind: l.kind, source: l.source, state: l.state, reason: l.reason, confidence: l.confidence }, now, true);
+      } catch (err) {
+        logger.warn('a link from an export could not be restored', { error: describeError(err) });
       }
-      // Episodes after the documents exist: the ones that were restored, in the state they were exported in.
-      for (const e of episodes) {
-        const documentIds = e.documents.flatMap(d => (this.ids.get(`${d.file}:${d.document}`) ? [this.ids.get(`${d.file}:${d.document}`)!] : []));
-        if (documentIds.length === 0) continue;
-        try {
-          await store.episodes.create(this.userId, { id: uuidv4(), title: e.title, state: e.state, source: e.source, documentIds }, now);
-        } catch (err) {
-          logger.warn('an episode from an export could not be restored', { error: describeError(err) });
-        }
+    }
+
+    // The archive's own episodes, and which documents are in one, shown or not (one being read again is in its episode too): those are never moved.
+    const theirs = await store.episodes.list(this.userId);
+    const inOne = new Set((await store.episodes.heldDocuments(this.userId)).map(m => m.document_id));
+    const sameAs = new Set(theirs.map(e => [...e.document_ids].sort().join('|')));
+    for (const e of episodes) {
+      const named = e.documents.flatMap(d => (idOf(d) ? [idOf(d)!] : []));
+      const free = named.filter(id => !inOne.has(id));
+      const met = free.length < named.length;
+      if (free.length === 0 || sameAs.has([...free].sort().join('|'))) continue;
+      // An episode that met one of the archive's: a suggestion with its title, kept by the owner's side so the app's own suggestions do not replace it.
+      const restored = met
+        ? (e.state === 'dismissed' ? null : { title: e.title, state: 'proposed' as const, source: 'owner' as const })
+        : { title: e.title, state: e.state, source: e.source };
+      if (!restored) continue;
+      try {
+        await store.episodes.create(this.userId, { id: uuidv4(), ...restored, documentIds: free }, now);
+        for (const id of free) inOne.add(id);
+      } catch (err) {
+        logger.warn('an episode from an export could not be restored', { error: describeError(err) });
       }
-    })();
+    }
+
+    if (this.intoRecords) {
+      const added = [...this.ids.entries()].filter(([place]) => !this.held.has(place)).map(([, id]) => id);
+      void scheduleLinkingAcross(this.userId, added);
+    }
   }
 }

@@ -72,6 +72,8 @@ export interface NewSourceFile {
   sample?: boolean;
   /** Made by restoring an export. */
   fromExport?: boolean;
+  /** When a restored file arrived here, where `uploadedAt` is when it was first uploaded (`SourceFile.received_at`). */
+  receivedAt?: string | null;
   /** What a clinic sent with the file, as `clinic-record.ts` parsed it (JSON): read in place of the file (docs/integrations.md, step 4). */
   clinicRecord?: string | null;
   /** Who sent it: the name of the clinic's inbox it came to. */
@@ -1007,6 +1009,11 @@ export interface Episode {
 export interface EpisodeRepository {
   /** The user's episodes, in the states asked for (all by default): the newest care first (by its last document's date, undated last), then the newest made. */
   list(userId: string, states?: EpisodeState[]): Promise<Episode[]>;
+  /**
+   * Which documents each live (proposed or confirmed) episode holds, every one of them, shown or not: what `create` would take out of an episode. `list` gives only the
+   * shown ones, so a document being read again is in neither its list nor safe from being moved without this.
+   */
+  heldDocuments(userId: string): Promise<Array<{ episode_id: string; document_id: string }>>;
   find(userId: string, id: string): Promise<Episode | null>;
   /**
    * Makes an episode of these documents, which must all be the user's. A document already in a proposed or confirmed episode

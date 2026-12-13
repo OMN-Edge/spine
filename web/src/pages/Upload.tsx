@@ -32,6 +32,9 @@ export interface UploadResult {
   existing_id?: string;
   /** Said once for a zip: what it turned out to be and what became of its files. */
   zip?: ZipSummary;
+  /** An export of another person's records (`export_other_person`): whose it is, and whose records are open. */
+  person?: string;
+  here?: string;
 }
 
 interface ZipSummary {
@@ -41,6 +44,8 @@ interface ZipSummary {
   accepted?: number;
   duplicates: number;
   refused?: number;
+  /** The new documents are being looked at for links to those that were here, with the model. */
+  linking?: boolean;
 }
 
 /**
@@ -346,6 +351,8 @@ export default function Upload() {
   const [skippedAsKnown, setSkippedAsKnown] = useState<Array<string | null>>([]);
   // What each zip turned out to be.
   const [zips, setZips] = useState<ZipSummary[]>([]);
+  // Exports of another person's records, kept as chosen so they can be added to the open records anyway, once the person says so.
+  const [otherPerson, setOtherPerson] = useState<Array<{ file: File; person: string; here: string }>>([]);
   // The rows of the last drop or zip, counted together in one block (batch.ts).
   const [batchKeys, setBatchKeys] = useState<string[]>([]);
   // Pictures are offered where something can read them: local OCR on this device (scanned pages), or the model where the operator has
@@ -462,10 +469,30 @@ export default function Upload() {
         const kept = results.filter(r => 'id' in r && !!(r as { id?: string }).id).length;
         setChosen({ files: Math.max(kept, others.length === 1 ? 1 : 0), keeping: false });
         handleResults(results);
+        // Each refusal with the file it was, in the order they were sent: two exports made the same day have the same name.
+        const matched = new Set<File>();
+        setOtherPerson(results.flatMap(r => {
+          const file = r.reason === 'export_other_person' ? others.find(f => f.name === r.filename && !matched.has(f)) : undefined;
+          if (!file) return [];
+          matched.add(file);
+          return [{ file, person: r.person ?? '', here: r.here ?? '' }];
+        }));
       } catch (err) { setChosen({ files: 0, keeping: false }); throw err; }
     }
     if (photoFiles.length > 0) navigate('/scan', { state: { files: photoFiles } });
   }, [demo, handleResults, navigate]);
+
+  // The person said the export is to go into the records open now: it is sent again, saying so.
+  const addAnyway = useCallback(async (asked: { file: File; person: string; here: string }) => {
+    setOtherPerson(prev => prev.filter(o => o !== asked));
+    setChosen({ files: 1, keeping: true });
+    try {
+      handleResults((await api.sourceFiles.upload([asked.file], { import_anyway: '1' })) as UploadResult[], false);
+    } catch {
+      // Not sent: the question stays, so it can be pressed again.
+      setOtherPerson(prev => [...prev, asked]);
+    } finally { setChosen({ files: 1, keeping: false }); }
+  }, [handleResults]);
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -546,7 +573,20 @@ export default function Upload() {
               {z.kind === 'spine'
                 ? t('{name} is a Spine export: {restored} restored, {duplicates} already in your archive.', { name: z.filename ?? 'ZIP', restored: z.restored ?? 0, duplicates: z.duplicates })
                 : t('{name}: {accepted} added, {duplicates} already in your archive, {refused} skipped.', { name: z.filename ?? 'ZIP', accepted: z.accepted ?? 0, duplicates: z.duplicates, refused: z.refused ?? 0 })}
+              {z.kind === 'spine' && z.duplicates > 0 && <> {t('Your copies of those were kept as they are.')}</>}
+              {z.kind === 'spine' && z.linking && <> {t('The new documents are being compared with yours to find how they connect, which uses AI. An episode of the export that meets one of yours is shown as a suggestion.')}</>}
             </p>
+          ))}
+        </div>
+      )}
+
+      {otherPerson.length > 0 && (
+        <div role="alert" className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900 space-y-2">
+          {otherPerson.map((o, i) => (
+            <div key={`${i}-${o.file.name}`}>
+              <p>{t('{name} is an export of {person}’s records, and the records open now are {here}’s. Nothing was added.', { name: o.file.name, person: o.person, here: o.here })}</p>
+              <button type="button" onClick={() => void addAnyway(o)} className="mt-1 text-amber-900 underline">{t('Add it to {here}’s records anyway', { here: o.here })}</button>
+            </div>
           ))}
         </div>
       )}

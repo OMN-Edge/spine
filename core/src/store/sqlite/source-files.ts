@@ -19,8 +19,8 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
   const find = db.prepare('SELECT * FROM source_files WHERE id = ? AND user_id = ?');
   const findByChecksum = db.prepare('SELECT * FROM source_files WHERE checksum = ? AND user_id = ?');
   const insert = db.prepare(`
-    INSERT INTO source_files (id, user_id, uploaded_at, original_filename, file_path, mime_type, checksum, status, chat_conversation_id, photo_set, sample, from_export, clinic_record, sent_by, delivery_id, replaced_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO source_files (id, user_id, uploaded_at, original_filename, file_path, mime_type, checksum, status, chat_conversation_id, photo_set, sample, from_export, clinic_record, sent_by, delivery_id, replaced_by, received_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   // The files of a visit, by the key '<inbox>/<delivery>' it came in; and which visit replaced them.
   const ofVisit = db.prepare('SELECT id, delivery_id, replaced_by FROM source_files WHERE user_id = ? AND delivery_id = ?');
@@ -93,6 +93,7 @@ export function sourceFileRepository(db: Database): SourceFileRepository {
         input.sentBy ?? null,
         input.deliveryId ?? null,
         input.replacedBy ?? null,
+        input.receivedAt ?? null,
       );
     },
 

@@ -44,6 +44,9 @@ export interface MatchQuestion {
 const MAX_QUESTIONS = 12;
 export const pairKey = (a: string, b: string) => [a, b].sort().join('|');
 
+/** When an upload came into this archive: a restored one when it was restored, not when it was first uploaded elsewhere. What a doctor "new with this upload" is measured from. */
+export const arrivedAt = (file: { uploaded_at: string; received_at?: string | null }): string => file.received_at ?? file.uploaded_at;
+
 export async function openQuestions(userId: string, sourceFileId: string): Promise<MatchQuestion[]> {
   const store = getStore();
   const file = await store.sourceFiles.findFor(userId, sourceFileId);
@@ -55,7 +58,7 @@ export async function openQuestions(userId: string, sourceFileId: string): Promi
   const decidedDoctors = await store.matchDecisions.list(userId, 'doctor');
   const directory = await store.doctors.listFor(userId);
   const linked = new Set<string>();
-  for (const d of docs) for (const doctor of await store.doctors.forDocument(userId, d.id)) if (doctor.created_at >= file.uploaded_at) linked.add(doctor.id);
+  for (const d of docs) for (const doctor of await store.doctors.forDocument(userId, d.id)) if (doctor.created_at >= arrivedAt(file)) linked.add(doctor.id);
   const detailOf = (d: { specialty: string | null; clinic: string | null; license_code: string | null }) => [d.specialty, d.clinic, d.license_code && `code ${d.license_code}`].filter(Boolean).join(' · ') || null;
   const doctorEntry = (d: (typeof directory)[number]): MatchEntry => ({ name: d.name, detail: detailOf(d), count: d.document_count, doctor_id: d.id });
   const seenPairs = new Set<string>();

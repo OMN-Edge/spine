@@ -235,6 +235,29 @@ export function scheduleLinking(userId: string, documentIds: string[], delayMs =
   linking.schedule(userId, documentIds, delayMs);
 }
 
+/**
+ * After an export was restored into an archive that held records: each new document looked at for links to the documents held before only, the
+ * pairs no model has judged (the export carried the links among its own). In the background, one document at a time; a failure is logged and the
+ * owner can ask again from the episodes page. Costs a model call for each new document that has a candidate among the old, as uploading it would.
+ */
+export function scheduleLinkingAcross(userId: string, newDocumentIds: string[]): Promise<void> {
+  if (!linkingEnabled() || newDocumentIds.length === 0) return Promise.resolve();
+  return (async () => {
+    const shown = await listShown(getStore(), userId);
+    const added = new Set(newDocumentIds);
+    const old = shown.filter(d => !added.has(d.id));
+    if (old.length === 0) return;
+    for (const id of newDocumentIds) {
+      const target = shown.find(d => d.id === id);
+      if (!target) continue; // not shown (a grouping that waits, a document set aside): looked at when it is
+      try { await findLinks(userId, id, [...old, target]); }
+      catch (err) { logger.warn('could not look for links', { error: describeError(err) }); }
+    }
+    await tidyLinks(userId).catch(err => logger.warn('could not tidy links', { error: describeError(err) }));
+    scheduleEpisodes(userId, 1000);
+  })().catch(err => logger.warn('could not look for links after an import', { error: describeError(err) }));
+}
+
 /** Whether a person's documents are being looked at or waiting to be. */
 export const isLinking = (userId: string): boolean => linking.isRunning(userId);
 

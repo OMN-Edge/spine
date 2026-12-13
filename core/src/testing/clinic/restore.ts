@@ -85,7 +85,7 @@ function documentOf(d: DocSpec, page: Page, texts: string[]): ManifestDocument {
         taken_on: base.date, page: 1, source_snippet: null, bbox: null, confidence: 1, owner_edited: false,
       };
     }),
-    owner_edited: [], removed_fields: [], removed_measurements: [],
+    owner_edited: [], removed_fields: [], removed_measurements: [], translations: [],
   };
 }
 
@@ -143,8 +143,8 @@ export function demoArchiveOf(options: { only?: string[] } = {}): DemoArchive {
     const texts = pagesText(page);
     const doc = documentOf(d, page, texts);
     const file: ManifestFile = {
-      path: `${d.id}.pdf`, original_filename: `${d.id}.pdf`, sha256: '0'.repeat(64), photo_set: false, sent_by: null, delivery_id: null, replaced_by: null, clinic_record: null, page_count: texts.length,
-      pages: texts.map((text, n) => ({ number: n + 1, source_page: n + 1, hidden: false, rotation: 0 as const, extraction_source: 'native_text' as const, raw_text: text, elements: [] })),
+      path: `${d.id}.pdf`, original_filename: `${d.id}.pdf`, uploaded_at: null, grouping_confirmed: true, sha256: '0'.repeat(64), photo_set: false, sent_by: null, delivery_id: null, replaced_by: null, clinic_record: null, page_count: texts.length,
+      pages: texts.map((text, n) => ({ number: n + 1, source_page: n + 1, hidden: false, rotation: 0 as const, extraction_source: 'native_text' as const, raw_text: text, elements: [], continuation: null })),
       documents: [doc],
     };
     return { key: d.id, pdf: `${d.id}.pdf`, file, translations: Object.fromEntries(LANGS.map(l => [l, translationOf(d, doc, l)])) };

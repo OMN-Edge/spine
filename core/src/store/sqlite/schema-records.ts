@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS source_files (
   -- The visit a clinic's app sent it in, as '<inbox id>/<delivery id>': a later visit of that inbox may name it to replace it (docs/integrations.md, "Correcting a visit").
   delivery_id TEXT,
   -- The visit that replaced this one, in the same form: its documents leave the lists and stay on the document that replaced them as an earlier version.
-  replaced_by TEXT
+  replaced_by TEXT,
+  -- When a file restored from an export arrived here; its uploaded_at is when it was first uploaded. Null for any other upload, which arrived when it was uploaded.
+  received_at TEXT
 );
 -- Which file came in a visit, and which visit replaced it: looked at by every listing of documents (NOT_REPLACED) and by a correction.
 CREATE INDEX IF NOT EXISTS idx_source_files_delivery ON source_files(user_id, delivery_id);

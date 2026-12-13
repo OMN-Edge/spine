@@ -53,6 +53,21 @@ function zipOf(entries: Array<{ name: string; data: Buffer }>): Promise<Buffer> 
   });
 }
 
+/**
+ * A zip as a Mac's Finder writes it: the name's UTF-8 bytes in decomposed form ("s" then a comma below), and the flag that says they are UTF-8 not set. yazl always sets
+ * it, so the zip is made with an ASCII name of the same length, and the name and the flag (bit 11, in each local and central header) are written over.
+ */
+function asFinderZip(zip: Buffer, placeholder: string, name: string): Buffer {
+  const bytes = Buffer.from(name.normalize('NFD'), 'utf8');
+  if (bytes.length !== placeholder.length) throw new Error('the placeholder must be as long as the name in bytes');
+  const out = Buffer.from(zip);
+  for (let at = out.indexOf(placeholder); at >= 0; at = out.indexOf(placeholder, at + 1)) bytes.copy(out, at);
+  for (const [signature, flagAt] of [[0x04034b50, 6], [0x02014b50, 8]] as const) {
+    for (let at = 0; at + 4 <= out.length; at++) if (out.readUInt32LE(at) === signature) out.writeUInt16LE(out.readUInt16LE(at + flagAt) & ~0x0800, at + flagAt);
+  }
+  return out;
+}
+
 function multipart(filename: string, content: Buffer) {
   const boundary = 'ArchiveBoundary777';
   const head = `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`;
@@ -81,18 +96,20 @@ const upload = (who: string, filename: string, content: Buffer) => {
 };
 
 /** An upload of three pages, read as two documents: pages 1-2, then page 3. The first has everything a document can hold. */
-async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord?: string; sentBy?: string; deliveryId?: string; replacedBy?: string }) {
+async function archive(userId = OWNER_ID, tag = '', visit?: { clinicRecord?: string; sentBy?: string; deliveryId?: string; replacedBy?: string; uploadedAt?: string; originalFilename?: string; secondPageGoesOn?: { confidence: number } }) {
   const store = getStore();
   const file = path.join(dir, `${uuidv4()}.pdf`);
   const pdf = makePdf(['First page of the lab report from the clinic', 'Second page continues the lab report results', 'Third page is a different prescription document'].map(t => `${t}${tag}`));
   writeFileSync(file, pdf);
-  const sf = await seedSourceFile({ userId, status: 'done', filePath: file, ...visit });
+  const { secondPageGoesOn, ...seed } = visit ?? {};
+  const sf = await seedSourceFile({ userId, status: 'done', filePath: file, ...seed });
   await store.sourceFiles.setPageCount(userId, sf, 3);
 
   const ids: string[] = [];
   for (const [i, text] of ['First page of the lab report from the clinic', 'Second page continues the lab report results', 'Third page is a different prescription document'].map(t => `${t}${tag}`).entries()) {
     const id = uuidv4(); ids.push(id);
-    await store.pages.create(userId, { id, sourceFileId: sf, pageNumber: i + 1, imagePath: '/tmp/none.png', imageWidth: 800, imageHeight: 1100, rawText: text, elements: [], extractionSource: 'native_text', isContinuation: null, continuationConfidence: null, continuationReasoning: null });
+    await store.pages.create(userId, { id, sourceFileId: sf, pageNumber: i + 1, imagePath: '/tmp/none.png', imageWidth: 800, imageHeight: 1100, rawText: text, elements: [], extractionSource: 'native_text',
+      isContinuation: i === 1 && secondPageGoesOn ? true : null, continuationConfidence: i === 1 && secondPageGoesOn ? secondPageGoesOn.confidence : null, continuationReasoning: null });
   }
   const a = uuidv4(); const b = uuidv4();
   await store.documents.create(userId, { id: a, sourceFileId: sf, pageStart: 1, pageEnd: 2, title: 'Lab report', docDate: '2026-03-01', provider: 'Clinic', docType: 'lab_result', aiSummary: 'Blood tests', language: 'en' });
@@ -352,7 +369,7 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
   });
 
   it('restores the whole archive with its grouping, and sets aside only the documents that were already there', async () => {
-    const d = await archive();
+    const d = await archive(OWNER_ID, ' kept hidden');
     await getStore().pages.setHidden(OWNER_ID, d.pageIds[2], true); // a hidden page stays hidden
     const exported = (await app.inject({ method: 'GET', url: '/api/export', headers: { cookie } })).rawPayload;
     const third = await createTestUser('third@spine.test');
@@ -362,7 +379,7 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
     expect(made.length).toBeGreaterThan(0);
     for (const r of made) await untilDone(third.id, r.id);
     const store = getStore();
-    const withThree = (await Promise.all(made.map(async r => ({ r, pages: await store.pages.listForSourceFile(third.id, r.id) })))).find(x => x.pages.length === 3)!;
+    const withThree = (await Promise.all(made.map(async r => ({ r, pages: await store.pages.listForSourceFile(third.id, r.id) })))).find(x => x.pages.some(p => p.raw_text?.endsWith(' kept hidden')))!;
     expect(withThree.pages.map(p => !!p.hidden)).toEqual([false, false, true]);
     expect(await store.documents.listFor(third.id, { sourceFileId: withThree.r.id, limit: 10, offset: 0, includeHidden: true })).toHaveLength(2);
 
@@ -563,7 +580,7 @@ describe.skipIf(!hasPoppler)('what the owner keeps beside the documents', () => 
     await kept();
     const { manifest, reader } = await unzip(await wholeArchive());
     reader.close();
-    expect(manifest.version).toBe(3);
+    expect(manifest.version).toBe(4);
     const doc = manifest.files.flatMap(f => f.documents).find(x => x.title === 'Kept report')!;
     expect(doc.owner_edited).toEqual(['title', 'user_notes']);
     expect(doc.fields.map(f => f.owner_edited)).toEqual([true]);
@@ -633,6 +650,196 @@ describe.skipIf(!hasPoppler)('what the owner keeps beside the documents', () => 
   });
 });
 
+describe.skipIf(!hasPoppler)('a whole archive, there and back', () => {
+  /** Everything a whole export carries for one person, put into an account of its own and restored into another, then compared. */
+  it('comes back with the same files, names, dates and order, a grouping still waiting, a file not read yet, and episodes in each state', async () => {
+    const store = getStore();
+    const from = await createTestUser('roundtrip-from@spine.test');
+    const to = await createTestUser('roundtrip-to@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+
+    // Two uploads read and confirmed, with Romanian names in both forms of ș and ț (comma below, and the older cedilla), the later one uploaded first in the list.
+    const older = await archive(from.id, ' rt-older', { uploadedAt: '2025-01-10T08:00:00.000Z', originalFilename: 'Adeverință vaccinare școală.pdf' });
+    const newer = await archive(from.id, ' rt-newer', { uploadedAt: '2025-06-02T09:30:00.000Z', originalFilename: 'Bilet de ieşire ţesut.pdf' });
+    await store.documents.update(from.id, older.a, { title: 'Bilet de ieșire, secția interne' });
+    // A third, read but waiting for the owner to confirm its grouping: blank documents, and how sure the reading was that page 2 goes on from page 1.
+    const waiting = await archive(from.id, ' rt-waiting', { uploadedAt: '2025-09-15T12:00:00.000Z', originalFilename: 'Analize în așteptare.pdf', secondPageGoesOn: { confidence: 0.55 } });
+    await store.sourceFiles.setGroupingConfirmed(from.id, waiting.sf, false);
+    for (const id of [waiting.a, waiting.b]) await store.documents.update(from.id, id, { needs_reading: true, title: null });
+    // A fourth, never read (it waits for the reading service): its file alone.
+    const unreadFile = path.join(dir, `${uuidv4()}.pdf`);
+    writeFileSync(unreadFile, makePdf(['A page nobody has read yet rt-unread']));
+    await seedSourceFile({ userId: from.id, status: 'pending', filePath: unreadFile, uploadedAt: '2025-11-20T10:00:00.000Z', originalFilename: 'Scrisoare medicală.pdf' });
+    // Episodes in each state: one the owner confirmed and named, one the app suggested, one the owner turned down.
+    const at = '2025-12-01T00:00:00.000Z';
+    await store.episodes.create(from.id, { id: uuidv4(), title: 'Internarea din ianuarie', state: 'confirmed', source: 'owner', documentIds: [older.a, older.b] }, at);
+    await store.episodes.create(from.id, { id: uuidv4(), title: '', state: 'proposed', source: 'auto', documentIds: [newer.a, newer.b] }, at);
+    await store.episodes.create(from.id, { id: uuidv4(), title: '', state: 'dismissed', source: 'auto', documentIds: [older.b, newer.a] }, at);
+
+    const made = await exportArchive(from.id);
+    if (made === 'empty') throw new Error('nothing exported');
+    const chunks: Uint8Array[] = [];
+    for await (const c of made.stream) chunks.push(c);
+    mockStartJob.mockClear();
+    const results = (await upload(toCookie, 'spine-archive.zip', Buffer.concat(chunks))).json() as Array<Record<string, any>>;
+    expect(results[0].zip).toMatchObject({ kind: 'spine', files: 4, failed: 0 });
+    for (const r of results.filter(x => x.restored)) await untilDone(to.id, r.id);
+
+    // The same uploads, names and dates, in the same order (newest first, as the list shows them).
+    const listed = async (userId: string) => (await store.sourceFiles.listFor(userId)).map(u => [u.original_filename, u.uploaded_at]);
+    expect(await listed(to.id)).toEqual(await listed(from.id));
+    const restored = await store.sourceFiles.listFor(to.id);
+    const named = (name: string) => restored.find(u => u.original_filename === name)!;
+
+    // The file not read yet is kept and handed to the ordinary reading, as an upload is.
+    const unread = named('Scrisoare medicală.pdf');
+    expect(results.find(r => r.id === unread.id)).toMatchObject({ restored: false });
+    expect(mockStartJob).toHaveBeenCalledWith(unread.id, to.id);
+
+    // The waiting grouping still waits, with nothing read from its documents and nothing started that would read them.
+    const back = await store.sourceFiles.findFor(to.id, named('Analize în așteptare.pdf').id);
+    expect(back?.grouping_confirmed).toBe(false);
+    const blank = await store.documents.listFor(to.id, { sourceFileId: back!.id, includeHidden: true, limit: 10, offset: 0 });
+    expect(blank.map(d => [d.title, !!d.needs_reading])).toEqual([[null, true], [null, true]]);
+    expect(getReadingJob(back!.id)).toBeUndefined();
+    const pages = await store.pages.listForSourceFile(to.id, back!.id);
+    const second = pages.find(p => p.page_number === 2)!;
+    expect([!!second.is_continuation, second.continuation_confidence]).toEqual([true, 0.55]);
+
+    // The documents' titles, Romanian letters and all.
+    const docs = await store.documents.listFor(to.id, { includeHidden: true, limit: 100, offset: 0 });
+    expect(docs.map(d => d.title)).toContain('Bilet de ieșire, secția interne');
+
+    // Each episode in its own state, with its title and its documents (by title: ids are made again).
+    let episodes: Awaited<ReturnType<typeof store.episodes.list>> = [];
+    for (let i = 0; i < 50 && episodes.length < 3; i++) { episodes = await store.episodes.list(to.id); if (episodes.length < 3) await new Promise(r => setTimeout(r, 100)); }
+    const titleOf = new Map(docs.map(d => [d.id, d.title]));
+    const shape = (list: typeof episodes) => list.map(e => [e.state, e.source, e.title, e.document_ids.map(id => titleOf.get(id) ?? fromTitles.get(id)).sort()]).sort();
+    const fromTitles = new Map((await store.documents.listFor(from.id, { includeHidden: true, limit: 100, offset: 0 })).map(d => [d.id, d.title]));
+    expect(shape(episodes)).toEqual(shape(await store.episodes.list(from.id)));
+  });
+});
+
+describe.skipIf(!hasPoppler)('an export restored into an archive that already has records', () => {
+  const zipOfExport = async (userId: string) => {
+    const made = await exportArchive(userId);
+    if (made === 'empty') throw new Error('nothing exported');
+    const chunks: Uint8Array[] = [];
+    for await (const c of made.stream) chunks.push(c);
+    return Buffer.concat(chunks);
+  };
+  const withField = (filename: string, content: Buffer, field: Record<string, string>) => {
+    const boundary = 'ArchiveBoundary778';
+    const fields = Object.entries(field).map(([k, v]) => `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`).join('');
+    const head = `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`;
+    return { boundary, payload: Buffer.concat([Buffer.from(fields + head), content, Buffer.from(`\r\n--${boundary}--`)]) };
+  };
+
+  it('keeps the archive’s own documents and episodes as they are, ties what the export says of them to them, and brings an episode that meets one of theirs back as a suggestion', async () => {
+    const store = getStore();
+    const from = await createTestUser('merge-from@spine.test');
+    const to = await createTestUser('merge-to@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+    // The export: a stay (two documents of one file) and a later letter in another file, linked, and an episode of the first and the letter.
+    const stay = await archive(from.id, ' merge-stay', { uploadedAt: '2025-03-01T08:00:00.000Z' });
+    const later = await archive(from.id, ' merge-later', { uploadedAt: '2025-04-01T08:00:00.000Z' });
+    await store.links.add(from.id, { from_document_id: stay.a, to_document_id: later.a, kind: 'follow_up', source: 'owner', state: 'confirmed', reason: 'the check after the stay' }, '2025-04-02T00:00:00.000Z');
+    await store.episodes.create(from.id, { id: uuidv4(), title: 'Internarea din martie', state: 'confirmed', source: 'owner', documentIds: [stay.a, later.a] }, '2025-04-02T00:00:00.000Z');
+    // And an episode of the stay's prescription alone, which the archive holds in its own episode while it is being read again (not shown).
+    await store.episodes.create(from.id, { id: uuidv4(), title: 'Rețeta', state: 'confirmed', source: 'owner', documentIds: [stay.b] }, '2025-04-02T00:00:00.000Z');
+    // A translation kept for the letter, and the wording of a specialty.
+    await store.translations.put(from.id, later.a, 'fr', 'digest-of-its-words', '{"title":"Rapport de laboratoire"}', '2025-04-03T00:00:00.000Z');
+    await store.termTranslations.put(from.id, 'fr', [{ kind: 'specialty', sourceText: 'hematology', translated: 'hématologie' }], '2025-04-03T00:00:00.000Z');
+
+    // The archive it goes into already holds the stay (the same words) in an episode of its own, and its own wording of the specialty.
+    const mine = await archive(to.id, ' merge-stay');
+    await store.documents.update(to.id, mine.a, { user_notes: 'My own note' });
+    const spital = uuidv4();
+    await store.episodes.create(to.id, { id: spital, title: 'Spitalul', state: 'confirmed', source: 'owner', documentIds: [mine.a, mine.b] }, '2025-05-01T00:00:00.000Z');
+    await store.documents.update(to.id, mine.b, { needs_reading: true, title: null });
+    await store.termTranslations.put(to.id, 'fr', [{ kind: 'specialty', sourceText: 'hematology', translated: 'hématologie (la mienne)' }], '2025-05-01T00:00:00.000Z');
+
+    const results = (await upload(toCookie, 'spine-archive.zip', await zipOfExport(from.id))).json() as Array<Record<string, any>>;
+    expect(results[0].zip).toMatchObject({ kind: 'spine', duplicates: 2, restored: 2 });
+    for (const r of results.filter(x => x.restored)) await untilDone(to.id, r.id);
+    const docs = await store.documents.listFor(to.id, { includeHidden: true, limit: 100, offset: 0 });
+    const letter = docs.find(d => d.source_file_id !== mine.sf && d.page_start === 1 && d.title === 'Lab report')!;
+
+    // The archive's own: its note and its episode as they were.
+    expect((await store.documents.findFor(to.id, mine.a))!.user_notes).toBe('My own note');
+    let episodes: Awaited<ReturnType<typeof store.episodes.list>> = [];
+    for (let i = 0; i < 50 && episodes.length < 2; i++) { episodes = await store.episodes.list(to.id); if (episodes.length < 2) await new Promise(r => setTimeout(r, 100)); }
+    const theirs = episodes.find(e => e.title === 'Spitalul')!;
+    expect(theirs).toMatchObject({ state: 'confirmed' });
+    // Both its documents are still in it, the one being read again (not shown, so not listed) too: no episode of the export took it.
+    expect((await store.episodes.heldDocuments(to.id)).filter(m => [mine.a, mine.b].includes(m.document_id)).map(m => m.episode_id)).toEqual([spital, spital]);
+    expect(episodes.find(e => e.title === 'Rețeta')).toBeUndefined();
+    // The export's episode met theirs: a suggestion with its title, of what is not in theirs, never merged into it.
+    expect(episodes.find(e => e.title === 'Internarea din martie')).toMatchObject({ state: 'proposed', source: 'owner', document_ids: [letter.id] });
+    // The link from the stay to the letter is kept, from the archive's own copy of the stay.
+    expect((await store.links.all(to.id)).filter(l => l.kind === 'follow_up').map(l => [l.from_document_id, l.to_document_id, l.state])).toEqual([[mine.a, letter.id, 'confirmed']]);
+    // The letter's translation came with it; the archive's own wording of the specialty stays its own.
+    expect((await store.translations.get(to.id, letter.id, 'fr'))?.content).toBe('{"title":"Rapport de laboratoire"}');
+    expect((await store.termTranslations.forLanguage(to.id, 'fr')).find(t => t.sourceText === 'hematology')?.translated).toBe('hématologie (la mienne)');
+  });
+
+  it('leaves out a translation that does not fit, not the whole archive', () => {
+    const doc = { page_start: 1, page_end: 1, title: 'x', doc_date: null, provider: null, doc_type: null, ai_summary: null, user_notes: null, language: 'ro', reviewed: false, tags: [], doctors: [], fields: [], measurements: [],
+      translations: [{ language: 'fr', source_hash: 'h', content: '{}' }, { language: 'fr', source_hash: 'h', content: 'x'.repeat(500_001) }, { language: 'xx', source_hash: 'h', content: '{}' }] };
+    const parsed = manifestSchema.parse({ format: 'spine-export', version: 4, exported_at: '2026-12-13', kind: 'archive',
+      files: [{ path: 'files/1.pdf', original_filename: 'a.pdf', sha256: '0'.repeat(64), page_count: 1, pages: [{ number: 1, source_page: 1, hidden: false, extraction_source: null, raw_text: null, elements: [] }], documents: [doc] }],
+      term_translations: [{ kind: 'specialty', language: 'fr', source_text: 'a', translated: 'b' }, { kind: 'overview', language: 'fr', source_text: 'a', translated: 'b' }] });
+    expect(parsed.files[0].documents[0].translations).toEqual([{ language: 'fr', source_hash: 'h', content: '{}' }]);
+    expect(parsed.term_translations).toEqual([{ kind: 'specialty', language: 'fr', source_text: 'a', translated: 'b' }]);
+  });
+
+  it('asks before restoring an export of another person’s records into these, and restores it once told to', async () => {
+    const { useIdentity } = await import('spine-core/identity.js');
+    const from = await createTestUser('person-from@spine.test');
+    const to = await createTestUser('person-to@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+    await archive(from.id, ' person-check');
+    try {
+      useIdentity(() => ({ name: 'Ana Exemplu', born: '1990-04-02' }));
+      const zip = await zipOfExport(from.id);
+      useIdentity(() => ({ name: 'Ion Exemplu', born: '1988-01-01' }));
+      const asked = (await upload(toCookie, 'ana.zip', zip)).json();
+      expect(asked).toEqual([{ skipped: true, reason: 'export_other_person', filename: 'ana.zip', person: 'Ana Exemplu', here: 'Ion Exemplu' }]);
+      expect(await getStore().sourceFiles.listFor(to.id)).toEqual([]);
+      const { boundary, payload } = withField('ana.zip', zip, { import_anyway: '1' });
+      const told = (await app.inject({ method: 'POST', url: '/api/source-files/upload', headers: { cookie: toCookie, 'content-type': `multipart/form-data; boundary=${boundary}` }, payload })).json() as Array<Record<string, any>>;
+      expect(told[0].zip).toMatchObject({ kind: 'spine', restored: 2 });
+      // The same name, written another way, is the same person.
+      useIdentity(() => ({ name: 'ana  exemplu', born: '' }));
+      expect((await upload(toCookie, 'ana-again.zip', zip)).json()[0].zip).toMatchObject({ kind: 'spine' });
+    } finally { useIdentity(null); }
+  });
+});
+
+describe.skipIf(!hasPoppler)('a restored upload in an archive that already has doctors', () => {
+  it('asks "the same doctor?" only of doctors new with the restore, though the file was first uploaded long before', async () => {
+    const store = getStore();
+    const from = await createTestUser('arrived-from@spine.test');
+    const to = await createTestUser('arrived-to@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+    await archive(from.id, ' arrived', { uploadedAt: '2025-02-01T08:00:00.000Z' });
+    // The archive it goes into already knows the doctor the file names, and one whose name is close to it: both made before the restore, after the file was first uploaded.
+    await store.doctors.upsert(to.id, { name: 'Ion Popescu', specialty: 'hematology' }, '2026-01-01T00:00:00.000Z');
+    await store.doctors.upsert(to.id, { name: 'I. Popescu', specialty: 'hematology' }, '2026-01-01T00:00:00.000Z');
+    const made = await exportArchive(from.id);
+    if (made === 'empty') throw new Error('nothing exported');
+    const chunks: Uint8Array[] = [];
+    for await (const c of made.stream) chunks.push(c);
+    const results = (await upload(toCookie, 'spine-archive.zip', Buffer.concat(chunks))).json() as Array<Record<string, any>>;
+    const restored = results.find(r => r.restored)!;
+    const row = await untilDone(to.id, restored.id);
+    expect(row.uploaded_at).toBe('2025-02-01T08:00:00.000Z');
+    expect(row.received_at! > '2026-12-01').toBe(true);
+    const { openQuestions } = await import('spine-core/matching/index.js');
+    expect((await openQuestions(to.id, restored.id)).filter(q => q.kind === 'doctor')).toEqual([]);
+  });
+});
+
 describe('import of an ordinary zip', () => {
   it('hands each PDF to the ordinary upload, skips what is not one, and says what the zip was', async () => {
     mockStartJob.mockClear();
@@ -667,6 +874,17 @@ describe('import of an ordinary zip', () => {
       expect(atSave).toEqual([{ started: 0, kept: 2 }]);
       expect(mockStartJob).toHaveBeenCalledTimes(2);
     } finally { useSaveNow(null); }
+  });
+
+  it('keeps a file name from a zip made on a Mac as it was typed: UTF-8 without its flag, in decomposed form', async () => {
+    mockStartJob.mockClear();
+    const name = 'Bilet de ieșire 2019.pdf';
+    const zip = asFinderZip(await zipOf([{ name: 'Bilet de iesXXire 2019.pdf', data: makePdf(['a letter from the ward']) }]), 'Bilet de iesXXire 2019.pdf', name);
+    const results = (await upload(cookie, 'acte.zip', zip)).json() as Array<Record<string, any>>;
+    expect(results[0].zip).toMatchObject({ kind: 'plain', accepted: 1 });
+    const kept = await getStore().sourceFiles.findFor(OWNER_ID, results[1].id);
+    // The composed form, the one a keyboard types: the same name, not "iesÌ¦ire" or "ies╠ªire".
+    expect(kept?.original_filename).toBe(name.normalize('NFC'));
   });
 
   it('treats a manifest.json that is not an export as an ordinary file, and an empty zip as empty', async () => {

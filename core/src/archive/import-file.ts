@@ -6,6 +6,7 @@ import { getPageImageDimensions } from '../ingestion/image-size.js';
 import { normalisePhoto } from '../ingestion/photo.js';
 import { rotateImage } from '../ingestion/image-ops.js';
 import { startReadingUpload } from '../ingestion/read-upload.js';
+import { announceUploadLater } from '../chat/notices.js';
 import { readDigitalSigners } from '../ingestion/signatures.js';
 import { doctorKey } from '../doctors.js';
 import { fileSystem } from '../files.js';
@@ -95,7 +96,7 @@ async function restore(
         await tx.pages.create(userId, {
           id, sourceFileId, pageNumber: page.source_page, imagePath: image.image_path, imageWidth: width, imageHeight: height,
           rawText: page.raw_text, elements: page.elements as UnstructuredElement[], extractionSource: page.extraction_source,
-          isContinuation: null, continuationConfidence: null, continuationReasoning: null, rotation: page.rotation,
+          isContinuation: page.continuation?.is ?? null, continuationConfidence: page.continuation?.confidence ?? null, continuationReasoning: null, rotation: page.rotation,
         });
       }
       const idByNumber = new Map(file.pages.map(p => [p.number, idBySource.get(p.source_page)!]));
@@ -139,9 +140,13 @@ async function restore(
         for (const l of await tx.doctors.linkInfo(userId, docId)) {
           if (l.source === 'signature' && signed.has(filed.get(l.doctor_id) ?? '')) await tx.doctors.link(userId, docId, l.doctor_id, l.role, 'verified_signature');
         }
+        // Its translations as kept: their digests are of its words, which are the same here, so they are served as made and nothing is translated twice.
+        if (!setAside.has(index)) for (const t of d.translations) await tx.translations.put(userId, docId, t.language, t.source_hash, t.content, now);
         // A document already in the archive is kept out of sight rather than twice in the timeline, search and trends.
         if (setAside.has(index)) await tx.pages.setHiddenForDocument(userId, docId, true);
       }
+      // A grouping the owner had not confirmed waits for them again, and its documents are not read until they do: held back from the timeline, search and shares as it was.
+      if (!file.grouping_confirmed) await tx.sourceFiles.setGroupingConfirmed(userId, sourceFileId, false);
     });
 
     await store.sourceFiles.setStatus(userId, sourceFileId, 'done');
@@ -150,8 +155,10 @@ async function restore(
     job.progress = 100;
     job.step = 'complete';
     finished(documentIds);
-    // With no title yet it is out of sight until it has been read: now, not at the next start.
-    if (file.documents.some((d, index) => d.needs_reading && !setAside.has(index))) startReadingUpload(userId, sourceFileId, false);
+    // With no title yet it is out of sight until it has been read: now, not at the next start. One whose grouping waits is read when the owner confirms it, and the
+    // owner is told it waits, as after a first reading.
+    if (!file.grouping_confirmed) announceUploadLater(userId, sourceFileId);
+    else if (file.documents.some((d, index) => d.needs_reading && !setAside.has(index))) startReadingUpload(userId, sourceFileId, false);
   } catch (err) {
     const message = describeError(err);
     logger.error('restoring an upload from an export failed', { sourceFileId, error: message });
