@@ -24,7 +24,7 @@ async function world(tag: string) {
   for (const e of emails) await createTestUser(e);
   await giveJob(`desk-${tag}@example.com`, { support: true }, false);
   const [dev, sofia, ana, desk] = await Promise.all([`dev-${tag}@example.com`, `sofia-${tag}@example.com`, `ana-${tag}@example.com`, `desk-${tag}@example.com`].map(e => loginAs(app, e)));
-  const call = (method: 'GET' | 'POST', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
+  const call = (method: 'GET' | 'POST' | 'PUT', url: string, cookie: string | null, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method, url, headers: { ...(cookie ? { cookie } : {}), ...headers }, ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}) });
   const made = (await call('POST', '/api/clinic-apps', dev, { name: 'Clinica Exemplu', contact: `dev-${tag}@example.com`, redirect_uris: [BACK], sign_key: b64(32), box_key: b64(32), confidential: true })).json();
   const appId: string = made.app.id;
@@ -346,5 +346,50 @@ describe('Signing in again without the window, a grant that holds every scope', 
     for (const other of SCOPES.filter(x => x !== 'openid' && x !== 'email' && x !== 'upload')) {
       for (const scope of [`openid ${other}`, `openid email upload ${other}`]) expect((await ask(scope)).get('error'), scope).toBe('consent_required');
     }
+  });
+});
+
+describe('what a silent sign-in cannot reach (pass 25)', () => {
+  let w: Awaited<ReturnType<typeof world>>;
+  beforeAll(async () => { w = await world('sx'); });
+  afterAll(async () => { await w.app.close(); });
+  const codeOf = (res: { json: () => { redirect: string } }) => new URL(res.json().redirect).searchParams.get('code')!;
+  const session = (accessToken: string) => w.call('POST', '/api/backbone/sessions', null, { access_token: accessToken });
+
+  it('opens no clinic session from a token made for openid alone, though the person allowed the clinic scope (S-151)', async () => {
+    const allowed = await w.consent(['openid', 'clinic']);
+    expect(allowed.statusCode).toBe(200);
+    // A token from the window, with the clinic scope, opens one.
+    expect((await session((await w.exchange(codeOf(allowed))).json().access_token)).statusCode).toBe(200);
+    // One from the silent route, which gives openid and no more, does not.
+    const quiet = await w.silent(w.sofia, { scope: 'openid' });
+    const tokens = (await w.exchange(codeOf(quiet))).json();
+    expect(tokens.scope).toBe('openid');
+    const refused = await session(tokens.access_token);
+    expect([refused.statusCode, refused.json().code]).toEqual([401, 'token']);
+  });
+
+  it('asks the person again in the window once the app changed after they allowed it (S-152)', async () => {
+    expect((await w.consent()).statusCode).toBe(200);
+    expect(codeOf(await w.silent(w.sofia))).toBeTruthy();
+    // Its builder changes it (a new name), it waits for review, and a person opens it again.
+    expect((await w.call('PUT', `/api/clinic-apps/${w.appId}`, w.dev, { name: 'Clinica Exemplu Nouă', contact: `dev-${w.tag}@example.com`, redirect_uris: [BACK] })).statusCode).toBe(200);
+    expect((await w.call('POST', `/api/admin/clinic-apps/${w.appId}/decision`, w.desk, { decision: 'open' })).statusCode).toBe(200);
+    expect(w.answer(await w.silent(w.sofia)).searchParams.get('error')).toBe('consent_required');
+    // Allowed again in the window, it is remembered again.
+    expect((await w.consent()).statusCode).toBe(200);
+    expect(codeOf(await w.silent(w.sofia))).toBeTruthy();
+  });
+
+  it('ends what people allowed an app that is declined while it waits for review after a change, so opening it again brings none of it back (S-152)', async () => {
+    expect((await w.consent()).statusCode).toBe(200);
+    expect((await w.call('PUT', `/api/clinic-apps/${w.appId}`, w.dev, { name: 'Clinica Exemplu', contact: `dev-${w.tag}@example.com`, redirect_uris: [BACK] })).statusCode).toBe(200);
+    const declined = await w.call('POST', `/api/admin/clinic-apps/${w.appId}/decision`, w.desk, { decision: 'declined', note: 'Not this way' });
+    expect(declined.statusCode).toBe(200);
+    expect((await getAccountsStore().apps.grantOf(w.sofiaId, w.appId))!.state).toBe('ended');
+    expect((await getAccountsStore().inboxes.list(w.sofiaId)).filter(i => i.state === 'open')).toEqual([]);
+    expect((await w.call('PUT', `/api/clinic-apps/${w.appId}`, w.dev, { name: 'Clinica Exemplu', contact: `dev-${w.tag}@example.com`, redirect_uris: [BACK] })).statusCode).toBe(200);
+    expect((await w.call('POST', `/api/admin/clinic-apps/${w.appId}/decision`, w.desk, { decision: 'open' })).statusCode).toBe(200);
+    expect(w.answer(await w.silent(w.sofia)).searchParams.get('error')).toBe('login_required');
   });
 });

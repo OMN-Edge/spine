@@ -1439,7 +1439,7 @@ A cabinet keeps a CBCT or another file too large for a delivery and sends it as 
 - The app starts a study with the inbox's token, seals the file in chunks of 4 MiB, sends the sealed bytes in pieces (from the staff's browser straight to Spine on a disk, to the bucket's own session on a bucket), finishes it, and names it in a visit's `studies` with the key that opens it. Spine sees the size, never the content.
 - The patient's device records the offer, sealed in the vault, and takes the visit out of the inbox. On the Upload page the person sees the file's name, its size, who sent it and that it will use their storage; they take it in or decline it. A study not taken in thirty days, one not finished in a day, one whose inbox the patient ended and all of an account's when it is deleted are removed, bytes and rows.
 - Taking it in reads the sealed study a chunk at a time, opens each chunk in its place, and saves the file to the vault in pieces of 16 MiB without holding more than a piece and a chunk or two; a reload goes on from the pieces saved. A study that is not what the visit said (another inbox's or study's, a size, a chunk that does not open, a hash that is not the one named) is not kept.
-- A kept file is downloaded from the same page: through the save dialog where the browser has one, in any size; elsewhere gathered into one download up to 256 MiB, and above that the page says a computer's Chrome or Edge is needed. Safari is untested. Nothing reads a kept file, sends it to a model or puts it in a share; it is not part of an export.
+- A kept file is downloaded from the same page: through the save dialog where the browser has one, in any size; elsewhere gathered into one download up to 256 MiB, and above that the page says a computer's Chrome or Edge is needed. Nothing reads a kept file, sends it to a model or puts it in a share; it is not part of an export.
 - An inbox holds at most five studies waiting, a patient's inboxes 8 GiB together, and a study at most 2 GiB of content; past them the app is told `full` or `too_big`.
 
 Status: auto (`server/src/__tests__/inbox-studies.test.ts`: the pieces, resume, the limits, a retried start, expiry and the sweep, the ending of an inbox and the deletion of an account; `kept-files.test.ts`: the device's pieces, the offer and its acceptance; `web/src/study-take.test.ts`: a chunk at a time, the memory held, resume, every refusal; `kept-download.test.ts`; `check:clinic-app`: a 40 MB study through a real Chrome, byte for byte).
@@ -1463,7 +1463,7 @@ The patient's device takes in a visit the app sent; later the patient stops its 
 
 Status: auto (`server/src/__tests__/app-events.test.ts`).
 
-### 20.5d The patient lets an app send their history after the first day
+### 20.6c The patient lets an app send their history after the first day
 A cabinet the patient starts visiting later wants to send their file. Under Account, at the app, the patient presses "Allow it to send my history now".
 
 - It opens the larger limits for the same hours as an inbox's first day, once: not while one is open, and not within a day of one beginning (the card says when it may be allowed again); only the patient's own session on their own connection opens it, and an ended connection has none.
@@ -1472,7 +1472,7 @@ A cabinet the patient starts visiting later wants to send their file. Under Acco
 
 Status: auto (`server/src/__tests__/history-window.test.ts`, `web/src/components/history-line.test.tsx`, `core/src/__tests__/delivery-columns.test.ts`).
 
-### 20.5e A patient sends the clinic a file from its app, and a person of the clinic decides
+### 20.6d A patient sends the clinic a file from its app, and a person of the clinic decides
 A patient of a dental clinic's app has a scan on their phone and sends it to the clinic from the app. It waits for a person of the clinic, who accepts it into the patient's file or rejects it.
 
 - The patient allows `upload` on the approval window (a tick of its own, shown the first time; while their approval holds it a returning patient gets a new deposit session with no window, as for a silent sign-in); the app sends the file sealed on their device under a key of its own, and the key, name and type sealed to the clinic's drop box, so Spine reads nothing of it. It goes in resumable pieces like a large record and waits, not in any file.
@@ -1483,7 +1483,7 @@ A patient of a dental clinic's app has a scan on their phone and sends it to the
 
 Status: auto (`server/src/__tests__/patient-deposits.test.ts` on every engine, `server/src/__tests__/silent-signin.test.ts` for the deposit session a returning patient gets with no window, `web/src/app-requests.test.ts`, `web/src/remembered.test.ts`, `check:clinic-app`).
 
-### 20.6c The app learns what became of what it sent
+### 20.6e The app learns what became of what it sent
 The patient's device takes a visit in, takes part of one in, or refuses one (not in the form, not signed by the key pinned for the app, or a certificate that does not hold); it takes a large file in, or the patient declines it, or its time passes. The app reads each in its feed.
 
 - A visit the device took in is `taken` (with how many files were left out when part was); one it refused is `refused` with a coarse reason (form, signature, certificate or other) and is never also told as `taken`; a device from before these reports tells `taken` as it did.
@@ -1492,11 +1492,11 @@ The patient's device takes a visit in, takes part of one in, or refuses one (not
 
 Status: auto (`server/src/__tests__/delivery-outcomes.test.ts`, `web/src/clinic-visit.test.ts`, `web/src/crypto/inbox.test.ts`, `check:clinic-app`).
 
-### 20.6d A returning patient signs in to the clinic's app without the permission window
+### 20.6f A returning patient signs in to the clinic's app without the permission window
 
 **Who:** a patient who allowed the clinic's app before. **What happens:** the app sends them to Spine asking only who they are (and, for an app that takes files, to send them), with `prompt=none`: if they are signed in to Spine they go straight back with a code and the app signs them in; if they are not, the app sends the same request without it, they sign in to Spine and see "Continuing to the app" with a Cancel, and go back; a request for anything the device must seal, a changed request, a first approval, an ended one, or an app that asked for the window (`prompt=login`, `prompt=consent`) shows the window as always; if Spine cannot be asked (its limit, the network) the patient gets the window, never a dead end. Their inbox and what waits in it stay as they are; before a full approval ends the inbox, their device takes in what waits. **Status:** covered by `server/src/__tests__/silent-signin.test.ts`, `web/src/remembered.test.ts`, `web/src/inbox-intake.test.ts` and the `check:clinic-app` browser check.
 
-### 20.5c A clinic corrects a visit it sent
+### 20.6g A clinic corrects a visit it sent
 The app sends a visit that names an earlier one of its own (`visit.replaces`). The patient's timeline shows the corrected visit and keeps the earlier one as an earlier version.
 
 - The earlier visit's documents leave the lists, search, shares and trends while the corrected visit has a document that is shown (readable, confirmed, not set aside); until then, or if the correction is deleted, the earlier version stays. They open from "Earlier versions of this visit" on the corrected document's page, and a replaced document names the first shown document of the visit that replaced it.

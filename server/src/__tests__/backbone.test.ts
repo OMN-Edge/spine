@@ -141,6 +141,26 @@ describe('the clinic backbone', () => {
     sessions.ana = (await signIn('ana')).json().session;
   });
 
+  it('lets no removed admin back in with an invitation they made before they were removed (S-156)', async () => {
+    for (const who of ['vlad', 'zoe']) {
+      await createTestUser(`${who}-bb@example.com`);
+      cookies[who] = await loginAs(app, `${who}-bb@example.com`);
+      sessions[who] = (await signIn(who)).json().session;
+    }
+    const made = (await bb('vlad', 'POST', '/api/backbone/clinics', { name: 'Cabinet Exemplu', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json();
+    const c = `/api/backbone/clinics/${made.clinic.id}`;
+    const { code } = (await bb('vlad', 'POST', `${c}/invites`, { role: 'admin' })).json();
+    const admin = (await bb('zoe', 'POST', '/api/backbone/invites/accept', { code, public_key: b64(32) })).json().me.id;
+    // While an admin, they make an invitation and keep its code; then the owner removes them.
+    const kept = (await bb('zoe', 'POST', `${c}/invites`, { role: 'doctor' })).json().code;
+    expect(kept).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    expect((await bb('vlad', 'DELETE', `${c}/members/${admin}`)).statusCode).toBe(200);
+    expect((await bb('zoe', 'GET', c)).statusCode).toBe(404);
+    // The code they kept brings them back to nothing.
+    expect((await bb('zoe', 'POST', '/api/backbone/invites/accept', { code: kept, public_key: b64(32) })).statusCode).toBe(404);
+    expect((await bb('zoe', 'GET', c)).statusCode).toBe(404);
+  });
+
   it('opens a patient’s care file to its care team (and the admins, as the owner chose), and to the front desk only when they ask and are given some hours', async () => {
     for (const who of CARE) sessions[who] = (await signIn(who)).json().session;
     const clinic = (await bb('olga', 'POST', '/api/backbone/clinics', { name: 'Cabinet Probă', public_key: b64(32), wrapped: b64(80), recovery_key: b64(32), recovery_wrapped: b64(80) })).json().clinic;

@@ -249,6 +249,8 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const grant = await s.apps.grantOf(known?.id ?? NOBODY, a.id);
     if (!known || !grant || grant.state !== 'open') return back({ error: 'login_required' });
     if (scopes.some(x => !grant.scopes.includes(x) || !SILENT_SCOPES.includes(x))) return back({ error: 'consent_required' });
+    // An app whose name, addresses or keys changed after the person approved it is approved again in the window: the approval was of what it was (S-152).
+    if (Number(grant.approved_version ?? 0) !== Number(a.version)) return back({ error: 'consent_required' });
     const code = randomBytes(32).toString('base64url');
     const now = new Date().toISOString();
     await s.apps.putCode(known.id, { code_hash: hashOf(code), app_id: a.id, redirect_uri: b.redirect_uri, code_challenge: b.code_challenge, nonce, scopes, sealed: null, expires_at: new Date(Date.now() + CODE_MS).toISOString(), created_at: now });
@@ -487,9 +489,11 @@ export async function appRoutes(app: FastifyInstance, opts: AppRouteOptions) {
     const at = new Date().toISOString();
     // An app closed ends every inbox made for it, with the large files that wait in them: their bytes go before their rows.
     if (decision === 'declined') await discardStudiesOfApp(req.params.id);
-    // An app waiting is opened or declined; one open is closed (declined), which ends what everyone allowed it and every inbox made for it.
-    const done = await store().apps.decide(req.params.id, decision, decision === 'declined' ? text : null, req.userId, at)
-      || (decision === 'declined' && await store().apps.close(req.params.id, text, req.userId, at));
+    // An app waiting is opened; declined, whether it waits or is open, everything people allowed it ends with every inbox made for it: one back in review
+    // after a change was open before, and what it was allowed must not come back if it is opened again (S-152).
+    const done = decision === 'open'
+      ? await store().apps.decide(req.params.id, 'open', null, req.userId, at)
+      : await store().apps.close(req.params.id, text, req.userId, at);
     if (!done) return reply.status(404).send({ error: 'no app waits under that id' });
     await store().staff.log({ at, actor_id: req.userId, subject_id: req.params.id, kind: `clinic_app_${decision}`, detail: '' });
     return reply.send({ ok: true });

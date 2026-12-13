@@ -14,7 +14,7 @@ import { ProfileCard } from './Practice';
 
 /**
  * A doctor's practice profile at `/dr/<slug>` (SECURITY.md M-60): public, written by the doctor to be read before connecting, with their register
- * entry as they stated it and a link to look it up. The code on a doctor's sign opens it with the eight characters of their key after the `#`,
+ * entry as they stated it and a link to look it up. The code on a doctor's sign opens it with the whole fingerprint of their key after the `#` (`#k=`),
  * which this page compares with the key the server hands out before anything is connected.
  */
 function useProfile(slug: string | undefined) {
@@ -32,7 +32,7 @@ function useProfile(slug: string | undefined) {
 }
 
 /** What the scanned code said of the key, against the key the server gives: none to compare, the same, or not (the whole fingerprint is compared). */
-function keyCheck(hash: string, print: string): 'none' | 'same' | 'different' {
+export function keyCheck(hash: string, print: string): 'none' | 'same' | 'different' {
   const scanned = keyPrintFromAddress(hash);
   if (!scanned || !print) return 'none';
   return scanned === print ? 'same' : 'different';
@@ -83,12 +83,13 @@ export function ConnectWithDoctor() {
   const { slug } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const { practice, code } = useProfile(slug);
+  const { practice, print } = useProfile(slug);
   const [choice, setChoice] = useState<Choice>('visit');
   const [questions, setQuestions] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const check = keyCheck(location.hash, code);
+  // The whole fingerprint the address carries, against the whole fingerprint of the key: the eight-character code is only what a person reads aloud.
+  const check = keyCheck(location.hash, print);
   if (practice === undefined) return <div className="mx-auto max-w-md px-4 py-6"><Loading /></div>;
   if (practice === null) return <div className="mx-auto max-w-md px-4 py-6"><p className="text-gray-700">{t('No practice at this address')}</p></div>;
   const name = doctorName(practice);

@@ -166,9 +166,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const raw = env[name];
     if (raw !== undefined && raw.trim() !== '' && !(Number.isInteger(Number(raw)) && Number(raw) >= 1 && Number(raw) <= max)) problems.push(`${name} is "${raw}"; needs an integer 1-${max}`);
   }
-  // What waits in a clinic's drop box is kept in the clinic's own room: the room must be larger than the drop box's bound, or deposits could fill the whole of it.
+  // What waits in a clinic's drop box is kept in the clinic's own room, and so is what is on its way to it (each bounded by the drop box's bound): the room must be
+  // larger than twice that bound, or deposits could fill the whole of it (S-158).
   const roomMb = Number(env.SPINE_BACKBONE_CLINIC_MB?.trim() || 51_200), dropboxMb = Number(env.SPINE_BACKBONE_DEPOSIT_CLINIC_MB?.trim() || 10_240);
-  if (Number.isFinite(roomMb) && Number.isFinite(dropboxMb) && roomMb <= dropboxMb) problems.push(`SPINE_BACKBONE_CLINIC_MB (${roomMb}) must be larger than SPINE_BACKBONE_DEPOSIT_CLINIC_MB (${dropboxMb}): deposits would fill the clinic's whole room`);
+  if (Number.isFinite(roomMb) && Number.isFinite(dropboxMb) && roomMb <= 2 * dropboxMb) problems.push(`SPINE_BACKBONE_CLINIC_MB (${roomMb}) must be larger than twice SPINE_BACKBONE_DEPOSIT_CLINIC_MB (${dropboxMb}): deposits waiting and on their way would fill the clinic's whole room`);
 
   const store = readStoreConfig(env, problems);
   // The server calls no model (M-35): it checks the model settings as a device is given them (routes/relay.ts names the provider `relay`),

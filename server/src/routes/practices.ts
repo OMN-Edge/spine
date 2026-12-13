@@ -8,13 +8,13 @@ import { foldNumber } from 'spine-core/store/practices.js';
 import { needs, type Doors } from '../staff/jobs.js';
 import { SHARE_ID } from '../shared-files.js';
 import { mailAfter } from '../identity/index.js';
-import { CMSR_NUMBER, REGISTER_BODIES, foldName, isCmrAddress, registerLink, sameName, type RegisterEntry } from '../practices/register.js';
+import { CMSR_NUMBER, REGISTER_BODIES, isCmrAddress, registerLink, sameName, type RegisterEntry } from '../practices/register.js';
 import { practiceAskMail, practiceDecisionMail, practiceMessageMail } from '../practices/mail.js';
 import { newSlug } from '../practices/slug.js';
 import { CERTIFICATE_BYTES, certificateType, keepCertificate, removeUnlessHeld } from '../practices/certificates.js';
 import { objects } from '../objects/index.js';
 import { recipientOf } from '../mail/i18n.js';
-import { windowLimiter } from '../rate-limit.js';
+import { windowCounter, windowLimiter } from '../rate-limit.js';
 import { adminEmails } from '../config.js';
 
 /**
@@ -91,13 +91,13 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
    * reviews it; the entry is written down with the name and the certificate's fingerprint, so the same number or file on another account is flagged.
    * Every practice then waits for a person (docs/doctors.md): the register is public, so a number and a name that match prove nothing alone.
    */
-  const checkRegister = async (userId: string, p: PracticeRecord, entry: { body: PracticeRegister; number: string; link: string | null }, log: { warn: (o: object, m: string) => void }) => {
+  const checkRegister = async (userId: string, p: PracticeRecord, entry: { body: PracticeRegister; number: string; link: string | null }, log: { warn: (o: object, m: string) => void }, ask = true) => {
     // A practice declined as a fraud stays as it was declined: nothing is looked up or written down for it.
     if (await store().practices.declinedAsFraud(userId)) return { state: 'declined' as const, found: null };
     let found: RegisterEntry | null = null;
     // What the review is told: the entry the register gave, that it gave none (`{"none":true}`), or nothing when it was not asked or did not answer.
     let said: string | null = null;
-    if (entry.body === 'cmsr' && opts.lookUp) {
+    if (entry.body === 'cmsr' && opts.lookUp && ask) {
       try { found = await opts.lookUp(entry.number); said = JSON.stringify(found ?? { none: true }); } catch (err) { log.warn({ err: (err as Error).message }, 'the dentists’ register did not answer'); }
     }
     const now = new Date().toISOString();
@@ -110,6 +110,8 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
   // The register step and the certificate, counted for each account (a clinic's doctors share one address): ten an hour each.
   const registerTries = windowLimiter({ max: 10, windowMs: 3_600_000 }, req => req.userId ?? null, 'too many tries, try again in an hour', 'practice register per account');
   const certificateTries = windowLimiter({ max: 10, windowMs: 3_600_000 }, req => req.userId ?? null, 'too many tries, try again in an hour', 'practice certificate per account');
+  // A rename asks the register again, as the register step does, and no more often (S-155): past ten an hour it is not asked, and the review is told so.
+  const renameLookups = windowCounter('practice register lookup on a rename');
   const openPractice = async (userId: string) => { const p = await store().practices.mine(userId); return p?.state === 'open' ? p : null; };
 
   // ---- The doctor's own practice ----
@@ -125,9 +127,12 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
     const before = await store().practices.mine(req.userId);
     let p = await store().practices.save(req.userId, fields, newSlug(), new Date().toISOString());
     // A name is what the register step checked: changed once a practice has an entry, it goes through the step again and waits for a person, so a
-    // practice cannot open under one name and then go on under another.
-    if (before?.register_body && foldName(`${before.name}`) !== foldName(p.name)) {
-      await checkRegister(req.userId, p, { body: before.register_body, number: before.register_number ?? '', link: before.register_link }, req.log);
+    // practice cannot open under one name and then go on under another. Any change of the name as patients read it counts, and of the title (S-154): a
+    // comparison that folded the name (letters outside a to z made spaces) let letters of another script, digits and a new title through.
+    const shown = (x: { title: string; name: string }) => `${x.title}\u0000${x.name}`.normalize('NFC').trim();
+    if (before?.register_body && shown(before) !== shown(p)) {
+      const ask = !(await renameLookups.over(`user:${req.userId}`, { max: 10, windowMs: 3_600_000 }));
+      await checkRegister(req.userId, p, { body: before.register_body, number: before.register_number ?? '', link: before.register_link }, req.log, ask);
       p = (await store().practices.mine(req.userId))!;
     }
     return reply.send({ practice: ownOf(p, await keyOf(req.userId), await store().practices.certificate(req.userId), await store().practices.declinedAsFraud(req.userId)) });
@@ -390,6 +395,8 @@ export async function practiceRoutes(app: FastifyInstance, opts: PracticeRouteOp
   // A practice is opened, declined with a reason the doctor reads, or declined as a fraud: that keeps everything it gave (the account's email, the
   // profile as written, the certificate) beyond the account's deletion, until the doctor whose name was used asks for it to be deleted.
   app.post<{ Params: { userId: string }; Body: { decision?: unknown; note?: unknown } }>('/api/admin/practices/:userId/decision', { preHandler: [requireAuth, deskChange, requireRecentAuth] }, async (req, reply) => {
+    // Nobody decides on their own practice, whatever job they hold (S-153).
+    if (req.params.userId === req.userId) return reply.status(403).send({ error: 'not your own practice', code: 'own' });
     const { decision, note } = req.body ?? {};
     const text = line(note ?? '', 500);
     if ((decision !== 'open' && decision !== 'declined' && decision !== 'fraud') || text === null || (decision !== 'open' && !text)) {

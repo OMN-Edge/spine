@@ -305,7 +305,8 @@ export interface InboxRepository {
   finishStudy(studyId: string, inboxId: string, expiresAt: string): Promise<boolean>;
   /** Removes the row; false when there was none. */
   endStudy(studyId: string): Promise<boolean>;
-  studiesOfInbox(inboxId: string): Promise<InboxStudyRecord[]>;
+  /** The studies of one of the person's inboxes: none of an inbox that is someone else's (S-157). */
+  studiesOfInbox(userId: string, inboxId: string): Promise<InboxStudyRecord[]>;
   studiesOfUser(userId: string): Promise<InboxStudyRecord[]>;
   /** Those in inboxes made for an app (`appId`), whoever the patient: the app was closed or deleted. */
   studiesOfApp(appId: string): Promise<InboxStudyRecord[]>;
@@ -336,6 +337,8 @@ export interface ClinicAppRecord {
   secret_hash: string | null;
   /** When its keys were last replaced; null if never. */
   keys_changed_at: string | null;
+  /** Counted up each time what a person approves changes (its name, contact, return addresses or keys): an approval of an earlier version needs the window again. */
+  version: number;
   /** Whether its owner keeps a sealed copy of its key file here (the copy itself is read by `sealedKeys`). */
   has_sealed_keys: boolean;
   state: 'review' | 'open' | 'declined';
@@ -358,6 +361,8 @@ export interface AppGrantRecord {
   created_at: string;
   updated_at: string;
   ended_at: string | null;
+  /** The app's `version` the person last approved in the window; null for an approval made before this was kept, which counts as version 0 (every app had 0 then). */
+  approved_version: number | null;
 }
 
 /**

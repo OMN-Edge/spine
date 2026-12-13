@@ -62,6 +62,9 @@ const textColumns = (table: string, columns: string[]): InPlace[] => columns.map
 const IN_PLACE: InPlace[] = [
   // When a file restored from an export arrived in this archive (its `uploaded_at` is when it was first uploaded, elsewhere): none for any other upload.
   ['source_files', 'received_at', 'TEXT'],
+  // How many times an app changed what a person approves, and which of those each person approved (SECURITY.md M-61): none before.
+  ['clinic_apps', 'version', 'INTEGER NOT NULL DEFAULT 0'],
+  ['app_grants', 'approved_version', 'INTEGER'],
   // What an app's event adds to its kind (a study, a reason, a count; docs/integrations.md, "What happened"): events from before have none.
   ['app_events', 'detail', 'TEXT'],
   // When a window for sending the whole of a patient's history, which the patient opened under Account, ends (docs/integrations.md, "Sending a history"): none opened before.

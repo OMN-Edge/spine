@@ -497,17 +497,26 @@ describe('deposits from patients', () => {
     return name;
   };
 
-  it('keeps uploads that are never filled from holding a clinic’s allowance: two open for a patient, and only a share of the bound counted for those on their way', async () => {
-    const { d } = await clinic();
+  it('keeps uploads that are never filled from holding a clinic’s allowance or its room: two open for a patient, and no more on their way than the drop box’s bound (S-158)', async () => {
+    const { id, d } = await clinic();
     const greedy = [await fresh('hold1'), await fresh('hold2'), await fresh('hold3'), await fresh('hold4')];
-    // Each starts two uploads of a megabyte and sends nothing; the third is refused, whatever room is left.
-    for (const who of greedy) for (let n = 0; n < 2; n++) expect((await start(who, d, 1_000_000)).statusCode, who).toBe(200);
+    // Each starts two uploads of a megabyte and sends nothing; a third of one patient is refused, whatever room is left.
+    const held: string[] = [];
+    for (const who of greedy.slice(0, 2)) for (let n = 0; n < 2; n++) { const r = await start(who, d, 1_000_000); expect(r.statusCode, who).toBe(200); held.push(r.json().deposit.id); }
     const third = await start(greedy[0], d, 1000);
     expect([third.statusCode, third.json().code]).toEqual([409, 'uploads_open']);
-    // Eight megabytes are declared and none is held; the clinic's bound is five, of which those on their way count a quarter. Another patient still sends three.
+    // Those on their way count a quarter of the clinic's 5 MB bound towards what waits, so another patient still sends while four megabytes are declared and none held.
     const real = await fresh('real1');
-    const made = await deposit(real, d, 3_000_000);
+    const made = await deposit(real, d, 1_000_000 - (1_000_000 % UNIT));
     expect((await getAccountsStore().backbone.deposit(made.id))!.state).toBe('pending');
+    // But no more than the drop box's bound is on its way at once: the sixth megabyte is refused, so empty uploads never reach the clinic's own room.
+    expect((await start(greedy[2], d, 1_000_000)).statusCode).toBe(200);
+    const over = await start(greedy[3], d, 1_000_000);
+    expect([over.statusCode, over.json().code]).toEqual([413, 'deposit_full']);
+    expect(await getAccountsStore().backbone.hasRoom(id, 30_000_000, 50_000_000)).toBe(true);
+    // One given up makes room again.
+    expect((await pt(greedy[0], 'DELETE', `/api/backbone/deposits/${held[0]}`)).statusCode).toBe(200);
+    expect((await start(greedy[3], d, 1_000_000)).statusCode).toBe(200);
   });
 
   it('gives back the room of an upload that received nothing after a short time, while one with bytes keeps its day and goes on past that time', async () => {

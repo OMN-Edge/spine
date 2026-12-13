@@ -153,7 +153,9 @@ export async function backboneRoutes(app: FastifyInstance, opts: BackboneRouteOp
     const claims = typeof token === 'string' ? signer.verify(token, 'at+jwt') : null;
     const grant = claims && typeof claims.gid === 'string' ? await store().apps.grantById(claims.gid) : null;
     const a = grant ? await store().apps.byId(grant.app_id) : null;
-    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('clinic')) return reply.status(401).send({ error: 'an access token of an open app, with the clinic scope', code: 'token' });
+    // The token's own scope too, not only the grant's: a token made for `openid` alone (the silent sign-in gives no more) does not open one, even where the person's approval holds `clinic` (S-151).
+    const tokenScopes = typeof claims?.scope === 'string' ? claims.scope.split(' ') : [];
+    if (!grant || grant.state !== 'open' || grant.app_id !== claims?.client_id || a?.state !== 'open' || !grant.scopes.includes('clinic') || !tokenScopes.includes('clinic')) return reply.status(401).send({ error: 'an access token of an open app, with the clinic scope', code: 'token' });
     const value = randomBytes(32).toString('base64url');
     const now = new Date();
     await store().backbone.putSession(grant.user_id, { token_hash: hashOf(value), app_id: a.id, grant_id: grant.id, expires_at: new Date(now.getTime() + SESSION_MS).toISOString(), created_at: now.toISOString() });

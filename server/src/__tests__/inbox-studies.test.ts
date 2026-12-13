@@ -123,7 +123,7 @@ describe('a large file in a visit', () => {
     // One taken or cancelled leaves room.
     expect((await app.inject({ method: 'DELETE', url: `/api/inbox/${id}/studies/${made[0]}`, headers: clinic(tb) })).json()).toEqual({ ok: true });
     expect((await start(id, UNIT, {}, tb)).statusCode).toBe(200);
-    for (const s of (await store().inboxes.studiesOfInbox(id))) await app.inject({ method: 'DELETE', url: `/api/inbox/${id}/studies/${s.id}`, headers: clinic(tb) });
+    for (const s of (await store().inboxes.studiesOfInbox(sofiaId, id))) await app.inject({ method: 'DELETE', url: `/api/inbox/${id}/studies/${s.id}`, headers: clinic(tb) });
     // The account's bytes: a study that would pass what waits for the whole account is refused, whatever inbox it is for.
     const limit = 8192 * 1024 * 1024;
     const other = inboxes[2];
@@ -146,7 +146,7 @@ describe('a large file in a visit', () => {
     expect((await piece(first.json().study, `bytes */${2 * UNIT}`)).statusCode).toBe(404);
     expect((await piece(again.json().study, `bytes */${2 * UNIT}`)).statusCode).toBe(308);
     expect((await start(inboxes[0], 3 * UNIT, { 'idempotency-key': 'study-nine' })).json().code).toBe('idempotency_mismatch');
-    expect((await store().inboxes.studiesOfInbox(inboxes[0])).length).toBe(1);
+    expect((await store().inboxes.studiesOfInbox(sofiaId, inboxes[0])).length).toBe(1);
     await app.inject({ method: 'DELETE', url: `/api/inbox/${inboxes[0]}/studies/${first.json().study.id}`, headers: clinic() });
   });
 
@@ -167,12 +167,12 @@ describe('a large file in a visit', () => {
     expect(await sweepStudies(new Date())).toBe(2);
     expect(await objects().get(studyKey(inboxes[0], 'orphan-0123456789abcd'))).toBeNull();
     expect(await stagedKeys()).not.toContain(stagedKey);
-    expect((await store().inboxes.studiesOfInbox(inboxes[0])).map(s => s.state).sort()).toEqual(['ready', 'sending']);
+    expect((await store().inboxes.studiesOfInbox(sofiaId, inboxes[0])).map(s => s.state).sort()).toEqual(['ready', 'sending']);
     // A day later the unfinished one goes; thirty days later, the one nobody took.
     expect(await sweepStudies(new Date(Date.now() + 25 * 3_600_000))).toBe(1);
-    expect((await store().inboxes.studiesOfInbox(inboxes[0])).map(s => s.state)).toEqual(['ready']);
+    expect((await store().inboxes.studiesOfInbox(sofiaId, inboxes[0])).map(s => s.state)).toEqual(['ready']);
     expect(await sweepStudies(new Date(Date.now() + 31 * 86_400_000))).toBe(1);
-    expect(await store().inboxes.studiesOfInbox(inboxes[0])).toEqual([]);
+    expect(await store().inboxes.studiesOfInbox(sofiaId, inboxes[0])).toEqual([]);
     expect(await objects().get(studyKey(inboxes[0], waiting.id))).toBeNull();
     expect(await objects().get(studyKey(inboxes[0], unfinished.id))).toBeNull();
   });
@@ -223,7 +223,7 @@ describe('a large file in a visit', () => {
       expect((await start(id, UNIT, {}, 'tke'.repeat(12))).statusCode).toBe(500);
       keep.mockRestore();
       expect(cancelled).toEqual(['https://bucket.example/session-1']);
-      expect(await store().inboxes.studiesOfInbox(id)).toEqual([]);
+      expect(await store().inboxes.studiesOfInbox(sofiaId, id)).toEqual([]);
     } finally { useObjects(() => createFilesystemObjects(() => resolveDataDir())); }
   });
 
@@ -257,6 +257,11 @@ describe('a large file in a visit', () => {
     };
     const ending = await mk(inboxes[0], TOKEN);
     expect(await objects().get(studyKey(inboxes[0], ending))).not.toBeNull();
+    // Someone else naming her inbox ends nothing of it, and removes nothing that waits in it (S-157): an inbox id is in every call the clinic makes.
+    expect((await app.inject({ method: 'POST', url: `/api/inboxes/${inboxes[0]}/end`, headers: { cookie: radu } })).statusCode).toBe(404);
+    expect(await objects().get(studyKey(inboxes[0], ending))).not.toBeNull();
+    expect(await store().inboxes.study(ending)).not.toBeNull();
+    expect((await read(inboxes[0], ending)).statusCode).toBe(200);
     expect((await app.inject({ method: 'POST', url: `/api/inboxes/${inboxes[0]}/end`, headers: { cookie: sofia } })).statusCode).toBe(200);
     expect(await objects().get(studyKey(inboxes[0], ending))).toBeNull();
     expect(await store().inboxes.study(ending)).toBeNull();

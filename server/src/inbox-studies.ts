@@ -32,8 +32,8 @@ async function removeWhatCame(s: InboxStudyRecord): Promise<void> {
 }
 
 /** Every study of an inbox, an account or an app, discarded before its rows go with the inbox, the account or the app (their statements remove the rows too). */
-export async function discardStudiesOfInbox(inboxId: string): Promise<void> {
-  for (const s of await getAccountsStore().inboxes.studiesOfInbox(inboxId)) await discardStudy(s);
+export async function discardStudiesOfInbox(userId: string, inboxId: string): Promise<void> {
+  for (const s of await getAccountsStore().inboxes.studiesOfInbox(userId, inboxId)) await discardStudy(s);
 }
 export async function discardStudiesOfUser(userId: string): Promise<void> {
   for (const s of await getAccountsStore().inboxes.studiesOfUser(userId)) await discardStudy(s);
@@ -51,7 +51,8 @@ export async function discardStudiesOfAppsOf(ownerId: string): Promise<void> {
  * on a disk that nothing else lists.
  */
 export async function endInbox(userId: string, inboxId: string, now: string): Promise<boolean> {
-  await discardStudiesOfInbox(inboxId);
+  // Only the person's own: an inbox id is in every call a clinic makes, so it is not a secret, and naming someone else's ends nothing of theirs (S-157).
+  await discardStudiesOfInbox(userId, inboxId);
   return getAccountsStore().inboxes.end(userId, inboxId, now);
 }
 
