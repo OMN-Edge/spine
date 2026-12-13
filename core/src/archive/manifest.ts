@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { DOC_TYPES } from '../llm/types.js';
 import { validWhen } from '../ingestion/measurements.js';
 import { LIMITS } from '../limits.js';
+import { SUPPORTED_LANGUAGES } from '../languages.js';
 
 /**
  * The manifest in an export (`manifest.json` at the top of the zip). It names the files in the zip and
@@ -18,8 +19,8 @@ import { LIMITS } from '../limits.js';
 export const EXPORT_FORMAT = 'spine-export';
 /**
  * 2 adds what the owner edited and removed, the doctors' directory, tags no document carries, merged test names and the answers to "same one?". 3 adds episodes. 4 adds when
- * each file was uploaded, a grouping still waiting for the owner, how sure the reading was that a page goes on from the one before, and files not read yet (no pages). 1 to 3
- * are still read: those fields are absent.
+ * each file was uploaded, a grouping still waiting for the owner, how sure the reading was that a page goes on from the one before, files not read yet (no pages), the
+ * translations kept (so nothing is translated twice) and whose records they are. 1 to 3 are still read: those fields are absent.
  */
 export const EXPORT_VERSION = 4;
 export const READABLE_VERSIONS: readonly unknown[] = [1, 2, 3, 4];
@@ -28,6 +29,8 @@ export const MANIFEST_NAME = 'manifest.json';
 export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 
 const text = (max: number) => z.string().max(max);
+/** The kinds of kept wording an export carries: not a link reader's note (`overview`) or the emergency card's lines (`card`), whose link and card are not exported. */
+export const EXPORTED_TERM_KINDS = ['specialty', 'test', 'tag', 'episode', 'reminder', 'title'] as const;
 /** The headline columns an owner can take over from the reading, as `owner_edited` names them. */
 export const EDITABLE_COLUMNS = ['title', 'doc_date', 'provider', 'doc_type', 'ai_summary', 'user_notes', 'language'] as const;
 /** A date as the app writes it: a day, or only a month. */
@@ -125,6 +128,10 @@ const document = z.object({
   /** What the owner removed (`store/reading-keys.ts`), so a new reading does not bring it back. */
   removed_fields: z.array(text(100_500)).max(10_000).default([]),
   removed_measurements: z.array(text(1_000)).max(10_000).default([]),
+  /** Its translations as kept (`document_translations`): the content and the digest of what it was made from, which a restored document with the same words matches, so it is not translated again. Absent before version 4. */
+  // A row that does not fit is left out, not the archive: a translation is made again where it is missing.
+  translations: z.array(z.object({ language: z.enum(SUPPORTED_LANGUAGES), source_hash: text(200), content: text(500_000) }).nullable().catch(null)).max(SUPPORTED_LANGUAGES.length)
+    .transform(rows => rows.filter((r): r is NonNullable<typeof r> => r !== null)).default([]),
 });
 
 /** A person in the doctors' directory. Documents name them by position in `people`. */
@@ -205,6 +212,11 @@ export const manifestSchema = z.object({
   /** Tests that were merged under another name: later documents filed under the old name land under the new one. */
   test_aliases: z.array(z.object({ alias: text(300), canonical: text(300) })).max(100_000).default([]),
   decisions: z.array(decision).max(100_000).default([]),
+  /** The wording of specialties, tests, tags, titles and the rest in other languages (`term_translations`), by the text they translate. Absent before version 4. */
+  term_translations: z.array(z.object({ kind: z.enum(EXPORTED_TERM_KINDS), language: z.enum(SUPPORTED_LANGUAGES), source_text: text(2_000), translated: text(4_000) }).nullable().catch(null)).max(200_000)
+    .transform(rows => rows.filter((r): r is NonNullable<typeof r> => r !== null)).default([]),
+  /** Whose records these are, as their profile says: an import into another person's records is asked about first. Absent before version 4 and from a single document's export. */
+  person: z.object({ name: text(300), born: text(20) }).nullable().default(null),
 }).superRefine((manifest, ctx) => {
   // What a whole export may hold, however it is split into files.
   const documents = manifest.files.reduce((n, f) => n + f.documents.length, 0);

@@ -4,7 +4,7 @@ import { OWNER_ID, createTestUser, seedDocument, seedPage, seedSourceFile } from
 import { getStore, getAccountsStore } from 'spine-core/store/index.js';
 import { resetChatLlm, type ChatLlm } from 'spine-core/llm/index.js';
 import type { LinkCard, LinkJudgement, LinkRelation } from 'spine-core/llm/types.js';
-import { chainOf, findLinks, linkFromRelation, settleLinking } from 'spine-core/linking/index.js';
+import { chainOf, findLinks, linkFromRelation, scheduleLinkingAcross, settleLinking } from 'spine-core/linking/index.js';
 import type { Document } from 'spine-core/types.js';
 
 /**
@@ -282,6 +282,32 @@ describe('finding links', () => {
     scheduleLinking(OWNER_ID, [consult.id]);
     await settleLinking(OWNER_ID);
     expect(await linksOf(consult.id)).toHaveLength(1);
+  });
+});
+
+describe('after an export is restored into an archive that held records', () => {
+  it('asks about each new document against the documents held before only, never the new ones among themselves, whose links the export carried', async () => {
+    process.env.SPINE_LINKING = 'on';
+    const old1 = await doc('Held cardiology visit', 'consultation_note', '2026-03-02');
+    const old2 = await doc('Held blood count', 'lab_result', '2026-03-20');
+    const new1 = await doc('Restored lipid panel', 'lab_result', '2026-03-25');
+    const new2 = await doc('Restored cardiology follow-up', 'consultation_note', '2026-03-24');
+    await scheduleLinkingAcross(OWNER_ID, [new1.id, new2.id]);
+    expect(calls.map(c => c.target.text.includes('Restored'))).toEqual(calls.map(() => true));
+    expect(calls.length).toBeGreaterThan(0);
+    const shown = calls.flatMap(c => c.candidates.map(x => x.text));
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.every(text => text.includes('Held'))).toBe(true);
+    void old1; void old2;
+  });
+
+  it('asks nothing where linking is off, or where nothing was held before', async () => {
+    process.env.SPINE_LINKING = 'off';
+    const only = await doc('Restored lipid panel', 'lab_result', '2026-03-25');
+    await scheduleLinkingAcross(OWNER_ID, [only.id]);
+    process.env.SPINE_LINKING = 'on';
+    await scheduleLinkingAcross(OWNER_ID, [only.id]);
+    expect(calls).toEqual([]);
   });
 });
 

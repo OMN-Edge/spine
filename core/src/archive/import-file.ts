@@ -140,6 +140,8 @@ async function restore(
         for (const l of await tx.doctors.linkInfo(userId, docId)) {
           if (l.source === 'signature' && signed.has(filed.get(l.doctor_id) ?? '')) await tx.doctors.link(userId, docId, l.doctor_id, l.role, 'verified_signature');
         }
+        // Its translations as kept: their digests are of its words, which are the same here, so they are served as made and nothing is translated twice.
+        if (!setAside.has(index)) for (const t of d.translations) await tx.translations.put(userId, docId, t.language, t.source_hash, t.content, now);
         // A document already in the archive is kept out of sight rather than twice in the timeline, search and trends.
         if (setAside.has(index)) await tx.pages.setHiddenForDocument(userId, docId, true);
       }

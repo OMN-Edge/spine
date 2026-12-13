@@ -85,7 +85,7 @@ function documentOf(d: DocSpec, page: Page, texts: string[]): ManifestDocument {
         taken_on: base.date, page: 1, source_snippet: null, bbox: null, confidence: 1, owner_edited: false,
       };
     }),
-    owner_edited: [], removed_fields: [], removed_measurements: [],
+    owner_edited: [], removed_fields: [], removed_measurements: [], translations: [],
   };
 }
 

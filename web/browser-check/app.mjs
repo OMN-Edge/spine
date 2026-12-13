@@ -1592,8 +1592,10 @@ try {
         // Uploads are listed in the order they were made, which a restore does not keep; what each holds is what is compared.
         // A link or an episode names a document by the place of its file in the manifest, so it is written with the file's name to be comparable.
         const named = (m, end) => end && typeof end === 'object' && typeof end.file === 'number' ? { ...end, file: m.files[end.file]?.original_filename } : end;
+        // `person` is whose records they are, as each account's profile names them: the second account's is its own.
         const ordered = m => ({
           ...m,
+          person: undefined,
           files: [...m.files].sort((a, b) => String(a.original_filename).localeCompare(String(b.original_filename))),
           // An episode the app only proposed is worked out again from the documents after a restore, and with a stand-in that dates every document alike the grouping it proposes is arbitrary; the owner's decisions are what must survive.
           episodes: (m.episodes ?? []).filter(e => e.state !== 'proposed').map(e => ({ ...e, documents: (e.documents ?? []).map(d => named(m, d)) })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
@@ -1634,7 +1636,14 @@ try {
         console.log(`     not drawn: ${JSON.stringify(rows.filter(r => r.titled && !r.shownRaw))}`);
         console.log(`     all docs by year: ${JSON.stringify(rows.reduce((a, r) => ({ ...a, [r.year || 'none']: (a[r.year || 'none'] ?? 0) + 1 }), {}))}`);
       }
-      const missing = titles.filter(t => !text2.includes(t));
+      // A title is shown as written or, where the export kept a translation of it into the language the screens are in (English here), as translated: what the
+      // export carried is shown, not translated again.
+      const keptTitle = d => [
+        ...(d.translations ?? []).filter(t => t.language === 'en').map(t => { try { return JSON.parse(t.content).title ?? null; } catch { return null; } }),
+        ...(manifest.term_translations ?? []).filter(t => t.kind === 'title' && t.language === 'en' && t.source_text === d.title).map(t => t.translated),
+      ].filter(Boolean);
+      const shownTitles = manifest.files.flatMap(f => f.documents.filter(d => shownInTimeline(f, d) && d.title).map(d => [d.title, ...keptTitle(d)]));
+      const missing = shownTitles.filter(ways => !ways.some(t => text2.includes(t))).map(ways => ways[0]);
       check(missing.length === 0, `every title in the export is on the second account's timeline${missing.length ? ` (missing ${missing.length} of ${titles.length})` : ` (${titles.length})`}`);
       await exportAgain('after a reload and an unlock');
       await context2.close();

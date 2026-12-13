@@ -212,8 +212,10 @@ export const recordsApi = {
     readAgain: (id: string) => req<{ documents: number; reading: unknown }>(path`/api/source-files/${id}/read-again`, { method: 'POST' }),
     /** Run a failed upload again, as it was first read. */
     retry: (id: string) => req<{ id: string; status: string }>(path`/api/source-files/${id}/retry`, { method: 'POST' }),
-    upload: (files: FileList | File[]) => {
+    /** `fields` go before the files (the core reads them first): `import_anyway` restores an export of another person's records into the open one, once the person chose to. */
+    upload: (files: FileList | File[], fields: Record<string, string> = {}) => {
       const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
       for (const f of Array.from(files)) form.append('files', f);
       return appFetch('/api/source-files/upload', { method: 'POST', body: form }).then(r => r.json());
     },

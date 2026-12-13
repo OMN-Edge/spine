@@ -106,7 +106,8 @@ export async function acceptParts(
         // A zip in the demo could hold any number of files: the demo takes them one at a time.
         if (demoLimits()) results.push({ skipped: true, reason: 'demo_zip', filename: part.filename ?? null });
         else if (truncated) results.push({ skipped: true, reason: 'too_large', filename: part.filename ?? null });
-        else results.push(...(await importZip(userId, filePath, part.filename ?? null)));
+        // `import_anyway`: the person was told the export is of someone else's records and chose to restore it into these (`importZip`).
+        else results.push(...(await importZip(userId, filePath, part.filename ?? null, { anyPerson: fields.import_anyway === '1' })));
       } finally {
         fileSystem().rmSync(filePath); // the zip itself is not kept: its contents are
       }
