@@ -299,6 +299,92 @@ try {
   const studyVisit = (await studySent.json()).id;
   check(events.some(e => e.kind === 'study_taken' && e.study === study.id && e.delivery === studyVisit), `the feed says the study was taken in, by its id and the visit's delivery id (${events.map(e => e.kind).join(', ')})`);
 
+  // A patient sends the clinic a file (docs/clinic-backbone.md, step 9): the patient allows `upload` on the window (a tick of its own), the app opens a
+  // deposit session and sends 40 MB sealed in pieces; a person of the clinic (the developer's account, as the clinic's owner) sees it wait, must say the
+  // size back to accept a file above the clinic's limit, accepts it (nothing is moved) and reads it; a second deposit is rejected and its bytes go.
+  const consentWith = async (who, scope, state) => {
+    const page = who.p;
+    const ver = randomBytes(48).toString('base64url');
+    const qq = new URLSearchParams({ response_type: 'code', client_id: app.id, redirect_uri: BACK, scope, state, nonce: `n-${state}`, code_challenge: createHash('sha256').update(ver).digest('base64url'), code_challenge_method: 'S256' });
+    let landed = null;
+    const watch = r => { if (r.url().startsWith(BACK)) landed = new URL(r.url()); };
+    page.on('request', watch);
+    await page.goto(`${base}/connect-app?${qq}`, { waitUntil: 'networkidle0' });
+    await who.unlock();
+    await who.go(`/connect-app?${qq}`);
+    await who.waitFor('Tick what it may have', 15000);
+    const sawTick = await page.evaluate(() => document.body.innerText.includes('Send files to the clinic from this app, for its staff to review'));
+    await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText.trim().toLowerCase().startsWith('allow'))?.click());
+    for (let t = 0; t < 15000 && !landed; t += 250) await wait(250);
+    page.off('request', watch);
+    if (!landed) console.log('note: no return to the app; the page says:', (await page.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').slice(0, 300));
+    const code = landed?.searchParams.get('code') ?? '';
+    const tk = await (await fetch(`${base}/api/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: app.id, redirect_uri: BACK, code_verifier: ver, ...(secret ? { client_secret: secret } : {}) }) })).json().catch(() => ({}));
+    return { token: tk.access_token, sawTick };
+  };
+  const bbCall = (session, method, url, body, headers = {}) => fetch(`${base}${url}`, { method, headers: { authorization: `Bearer ${session}`, origin: base, ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const staff = await consentWith(dev, 'openid clinic', 'st-clinic');
+  const staffOpen = await fetch(`${base}/api/backbone/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: staff.token }) });
+  const staffSession = (await staffOpen.json().catch(() => ({}))).session;
+  check(!!staffSession && !staff.sawTick, `a person of the clinic signs in to its app and holds a clinic session, and the window did not offer to send files (${staffOpen.status})`);
+  const rnd = n => to64(s.randombytes_buf(n));
+  const made = await (await bbCall(staffSession, 'POST', '/api/backbone/clinics', { name: 'Clinica Exemplu', public_key: rnd(32), wrapped: rnd(80), recovery_key: rnd(32), recovery_wrapped: rnd(80) })).json();
+  const clinicPath = `/api/backbone/clinics/${made.clinic?.id}`;
+  const dropKeys = s.crypto_box_keypair();
+  const dropSet = await bbCall(staffSession, 'POST', `${clinicPath}/dropbox`, { version: 1, public_key: to64(dropKeys.publicKey), wrapped: [{ member_id: made.member?.id, wrapped: rnd(80) }] });
+  const lowered = await bbCall(staffSession, 'PUT', `${clinicPath}/deposits/settings`, { confirm_mb: 10 });
+  check(!!made.clinic?.id && dropSet.ok && lowered.ok, `the clinic is made, its drop box set up for its owner, and the size above which accepting is confirmed lowered to 10 MB (${dropSet.status} ${lowered.status})`);
+
+  const patUp = await consentWith(pat, 'openid email visits upload', 'st-up');
+  check(patUp.sawTick, 'the patient’s window shows the tick "Send files to the clinic from this app, for its staff to review", though they allowed the app before');
+  const depOpen = await fetch(`${base}/api/backbone/deposits/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: patUp.token }) });
+  const depSession = (await depOpen.json().catch(() => ({}))).session;
+  check(!!depSession, `the app opens a deposit session from that token (${depOpen.status})`);
+  check((await bbCall(depSession, 'GET', '/api/backbone/clinics')).status === 401 && (await bbCall(staffSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).status === 401, 'the deposit session opens none of the clinic’s people’s routes, and a clinic session none of the deposit routes');
+  const info = await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}`)).json();
+  check(info.dropbox?.version === 1 && info.dropbox.public_key === to64(dropKeys.publicKey), 'the patient’s side reads the drop box’s public key and version');
+
+  const sendDeposit = async (bytes, label) => {
+    const head = s.crypto_box_seal(s.from_string(JSON.stringify({ v: 1, name: label, type: 'application/zip', size: bytes.length, chunks: 1, key: rnd(32), record: rnd(16) })), dropKeys.publicKey);
+    const start = await bbCall(depSession, 'POST', `/api/backbone/deposits/clinics/${made.clinic.id}/uploads`, { size: bytes.length, header: to64(head), dropbox_version: 1 }, { 'idempotency-key': rnd(16) });
+    const body = await start.json();
+    let ok = start.ok;
+    for (let at = 0; ok && at < bytes.length; at += PIECE) {
+      const end = Math.min(at + PIECE, bytes.length);
+      const r = await fetch(`${base}${new URL(body.upload.url).pathname}`, { method: 'PUT', headers: { ...body.upload.headers, origin: base, 'content-range': `bytes ${at}-${end - 1}/${bytes.length}`, 'content-type': 'application/octet-stream' }, body: bytes.subarray(at, end) });
+      ok = r.status === (end === bytes.length ? 200 : 308);
+    }
+    const done = ok ? await bbCall(depSession, 'POST', `/api/backbone/deposits/${body.deposit.id}/finish`) : null;
+    return { id: body.deposit?.id, ok: !!done?.ok, state: done ? (await done.json()).deposit?.state : null };
+  };
+  const sealedDeposit = randomBytes(40 * 1024 * 1024);
+  const big = await sendDeposit(sealedDeposit, 'scan-exemplu.zip');
+  check(big.ok && big.state === 'pending', `a 40 MB file goes to the drop box in pieces and waits for review (${big.state})`);
+  const waiting = await (await bbCall(staffSession, 'GET', `${clinicPath}/deposits`)).json();
+  const entry = waiting.deposits?.find(d => d.id === big.id);
+  const opened = entry ? JSON.parse(s.to_string(s.crypto_box_seal_open(b64(entry.header), dropKeys.publicKey, dropKeys.privateKey))) : null;
+  check(entry?.state === 'pending' && entry.size === sealedDeposit.length && opened?.name === 'scan-exemplu.zip', 'the clinic’s person lists it, and opens the header with the drop box’s private key');
+  const files = await (await bbCall(staffSession, 'GET', `${clinicPath}/files`)).json();
+  check((files.files ?? []).length === 0, 'it is in no care file while it waits');
+  const care = await (await bbCall(staffSession, 'POST', `${clinicPath}/files`, { care_team: [made.member?.id], keys: [{ member_id: made.member?.id, wrapped: rnd(80) }], recovery_wrapped: rnd(80) })).json().catch(() => ({}));
+  const fileId = care.file?.file_id ?? care.file?.id;
+  const unconfirmed = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200) });
+  check(unconfirmed.status === 409 && (await unconfirmed.json()).code === 'confirm_large', `accepting a file above the clinic's limit needs the size said back (${refused.status})`);
+  const accepted = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${big.id}/accept`, { file: fileId, key_version: care.file?.key_version ?? 1, record: rnd(200), confirm_size: sealedDeposit.length }, { 'idempotency-key': rnd(16) });
+  check(accepted.ok && (await accepted.json()).deposit?.state === 'accepted', `with the size said back it is accepted into the care file (${accepted.status})`);
+  const readBack = Buffer.from(await (await bbCall(staffSession, 'GET', `${clinicPath}/deposits/${big.id}/object`)).arrayBuffer());
+  check(readBack.equals(sealedDeposit), 'the accepted file is read back byte for byte, where it was left');
+  const small = await sendDeposit(randomBytes(300000), 'other.zip');
+  const rejected = await bbCall(staffSession, 'POST', `${clinicPath}/deposits/${small.id}/reject`, null, { 'idempotency-key': rnd(16) });
+  check(small.ok && rejected.ok && (await bbCall(staffSession, 'GET', `${clinicPath}/deposits/${small.id}/object`)).status === 404, 'a second file is rejected and its bytes are gone');
+  const mineNow = (await (await bbCall(depSession, 'GET', `/api/backbone/deposits/clinics/${made.clinic.id}/mine`)).json()).deposits ?? [];
+  check(mineNow.find(d => d.id === big.id)?.state === 'accepted' && mineNow.find(d => d.id === small.id)?.state === 'rejected', 'the patient is told where each stands');
+  await pat.p.goto(`${base}/robots.txt`);
+  const grantNow = await pat.p.evaluate(async () => (await (await fetch('/api/app-grants')).json()).grants?.[0]?.id);
+  const patLog = grantNow ? (await pat.p.evaluate(async id => (await (await fetch(`/api/app-grants/${id}/log`)).json()), grantNow)) : {};
+  const kinds = JSON.stringify(patLog);
+  check(['deposit_made', 'deposit_accepted', 'deposit_rejected'].every(k => kinds.includes(k)) && !kinds.includes('scan-exemplu'), 'the patient’s own log has the deposits’ kinds and times, and no name');
+
   // Signing in again without the window (docs/integrations.md): the patient is signed in to Spine and allowed the app before.
   const subOf = idToken => JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString()).sub;
   const verifier2 = randomBytes(48).toString('base64url');
