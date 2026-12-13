@@ -1,7 +1,7 @@
 import yauzl from 'yauzl';
 import { createWriteStream } from 'fs';
 import { createHash } from 'crypto';
-import { ZipTooLarge, type ZipEntryInfo, type ZipReader } from 'spine-core/archive/zip-read.js';
+import { entryName, ZipTooLarge, type ZipEntryInfo, type ZipReader } from 'spine-core/archive/zip-read.js';
 
 /**
  * A zip opened for reading, a file that was given to us. Entries are found by name and read as a stream with their
@@ -14,15 +14,19 @@ export class NodeZipReader implements ZipReader {
 
   static open(filePath: string, maxEntries = 20_000): Promise<NodeZipReader> {
     return new Promise((resolve, reject) => {
-      yauzl.open(filePath, { lazyEntries: true, autoClose: false, validateEntrySizes: true }, (err, zip) => {
+      yauzl.open(filePath, { lazyEntries: true, autoClose: false, validateEntrySizes: true, decodeStrings: false }, (err, zip) => {
         if (err || !zip) return reject(err ?? new Error('cannot open the zip'));
         const entries: ZipEntryInfo[] = [];
         const raw = new Map<string, yauzl.Entry>();
         zip.on('entry', (entry: yauzl.Entry) => {
           if (entries.length >= maxEntries) { zip.close(); return reject(new Error('the zip has too many entries')); }
-          if (!raw.has(entry.fileName)) {
-            raw.set(entry.fileName, entry);
-            entries.push({ name: entry.fileName, declaredSize: entry.uncompressedSize, isDirectory: entry.fileName.endsWith('/') });
+          // The name's bytes, read as the zip's UTF-8 flag says (bit 11) or one character a byte, then as `entryName` decides: the same rule as the browser's reader.
+          const bytes = entry.fileName as unknown as Buffer;
+          const utf8 = (entry.generalPurposeBitFlag & 0x800) !== 0;
+          const name = entryName(utf8 ? bytes.toString('utf8') : bytes.toString('latin1'), !utf8);
+          if (!raw.has(name)) {
+            raw.set(name, entry);
+            entries.push({ name, declaredSize: entry.uncompressedSize, isDirectory: name.endsWith('/') });
           }
           zip.readEntry();
         });

@@ -102,6 +102,7 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   const people = await restoreDirectory(userId, manifest);
 
   let lastStamp = 0;
+  const unread: string[] = [];
   for (const [fileIndex, file] of manifest.files.entries()) {
     summary.documents += file.documents.length;
     const { fileId, filePath } = uploadPathFor(userId, file.path);
@@ -147,21 +148,34 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     summary.restored += file.documents.length - setAside.size;
     for (const p of prints) if (p) known.set(p, { sourceFileId: fileId }); // two copies inside one zip are one document
 
-    // Each file of one import is a millisecond after the last: files made in one instant would tie, and their order (which an export names its documents' places by) would not come out the same after a round trip.
-    lastStamp = Math.max(Date.now(), lastStamp + 1);
+    // When it was uploaded, as the export says (an export from before version 4 does not: then now). Each file is after the one before it in the manifest, which lists them
+    // oldest first, so two that tie, or one of an older export, keep their order; a time still to come is not believed.
+    const said = file.uploaded_at ? Date.parse(file.uploaded_at) : NaN;
+    lastStamp = Math.max(Number.isNaN(said) || said > Date.now() ? Date.now() : said, lastStamp + 1);
     // Which visit replaced this one: a key in the form, naming a visit this archive holds or the owner already does; anything else (one document exported on its own) is dropped.
     const mark = cleanVisitKey(file.replaced_by);
     const replacedBy = mark && (inArchive.has(mark) || (await store.sourceFiles.holdsVisit(userId, mark))) ? mark : null;
     await store.sourceFiles.create(userId, {
-      id: fileId, uploadedAt: new Date(lastStamp).toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
+      id: fileId, uploadedAt: new Date(lastStamp).toISOString(), receivedAt: new Date().toISOString(), originalFilename: file.original_filename, filePath, mimeType: MIME_OF[kind], checksum: saved.checksum, photoSet: file.photo_set, fromExport: true,
       sentBy: file.sent_by, deliveryId: cleanVisitKey(file.delivery_id), replacedBy, clinicRecord: file.clinic_record ? JSON.stringify(file.clinic_record) : null,
     });
+    // A file that had not been read is read now, as an upload is: there is nothing of it to restore.
+    if (file.pages.length === 0) {
+      unread.push(fileId);
+      results.push({ id: fileId, status: 'processing', restored: false });
+      continue;
+    }
     links.expect();
     startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => links.finished(fileIndex, ids));
     results.push({ id: fileId, status: 'processing', restored: true });
   }
   // The links are written when the last file has been restored: one may join documents of two files.
   links.sealed();
+  // Kept and saved to the vault before any is read, as the files of an ordinary zip are.
+  if (unread.length > 0) {
+    await saveNow();
+    for (const id of unread) startIngestionJob(id, userId);
+  }
   return [{ zip: summary }, ...results];
 }
 

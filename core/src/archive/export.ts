@@ -108,7 +108,12 @@ async function documentEntry(
   };
 }
 
-async function pageEntry(store: Store, userId: string, page: { id: string; hidden: boolean; rotation: number; raw_text: string | null; extraction_source: ManifestPage['extraction_source'] }, number: number, sourcePage: number): Promise<ManifestPage> {
+type ExportedPage = {
+  id: string; hidden: boolean; rotation: number; raw_text: string | null; extraction_source: ManifestPage['extraction_source'];
+  is_continuation: boolean | null; continuation_confidence: number | null;
+};
+
+async function pageEntry(store: Store, userId: string, page: ExportedPage, number: number, sourcePage: number, withContinuation = true): Promise<ManifestPage> {
   const context = await store.pages.findGroundingContext(userId, page.id);
   return {
     number,
@@ -118,6 +123,9 @@ async function pageEntry(store: Store, userId: string, page: { id: string; hidde
     extraction_source: page.extraction_source,
     raw_text: page.raw_text,
     elements: context?.elements ?? [],
+    continuation: withContinuation && page.is_continuation !== null
+      ? { is: !!page.is_continuation, confidence: page.continuation_confidence }
+      : null,
   };
 }
 
@@ -185,7 +193,11 @@ export async function exportDocument(userId: string, documentId: string): Promis
     clinic_record: storedClinicRecord(upload.clinic_record),
     sha256: sha256Hex(content),
     page_count: pages.length,
-    pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1))),
+    // Handed to someone: when it was uploaded to Spine is not theirs to know.
+    uploaded_at: null,
+    grouping_confirmed: true,
+    // Trimmed to its own pages, whose neighbours are not the ones the reading compared: what it said of them is left out.
+    pages: await Promise.all(pages.map(async (p, i) => pageEntry(store, userId, { ...p, hidden: false }, i + 1, i + 1, false))),
     documents: [read],
   };
   const manifest: Manifest = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exported_at: new Date().toISOString(), kind: 'document', files: [entry], links: [], episodes: [],
@@ -213,10 +225,13 @@ export async function exportDocumentPdf(userId: string, documentId: string): Pro
   }
 }
 
-/** Everything the person has: each finished upload with its pages, documents and edits. */
+/**
+ * Everything the person has: every upload with its pages, documents and edits, oldest first. One whose grouping waits for the owner goes as it is, still waiting; one not read
+ * yet (waiting for the reading service, or failed) goes as its file alone, to be read when it is restored, so no original is left behind.
+ */
 export async function exportArchive(userId: string): Promise<ExportZip | 'empty'> {
   const store = getStore();
-  const uploads = (await store.sourceFiles.listFor(userId)).filter(u => u.status === 'done');
+  const uploads = (await store.sourceFiles.listFor(userId)).reverse();
   const entries: ManifestFile[] = [];
   const files: Array<{ path: string; from: string }> = [];
   // Where each exported document sits in the manifest, which is how a link names it (ids are made again on import).
@@ -226,9 +241,9 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
   for (const summary of uploads) {
     const upload: SourceFile | null = await store.sourceFiles.findFor(userId, summary.id);
     if (!upload || !fileSystem().existsSync(upload.file_path)) continue;
-    const pages = await store.pages.listForSourceFile(userId, upload.id);
-    if (pages.length === 0) continue;
-    const documents = await documentsOfUpload(getStore(), userId, upload.id, { includeHidden: true });
+    // Pages are written in one transaction with the upload's documents (`pipeline.ts`), so an upload has all of them or none: none until it has been read.
+    const pages = upload.status === 'done' ? await store.pages.listForSourceFile(userId, upload.id) : [];
+    const documents = pages.length > 0 ? await documentsOfUpload(getStore(), userId, upload.id, { includeHidden: true }) : [];
 
     const ext = path.extname(upload.file_path).toLowerCase() || '.bin';
     const entryName = `files/${entries.length + 1}${ext}`;
@@ -236,6 +251,8 @@ export async function exportArchive(userId: string): Promise<ExportZip | 'empty'
     entries.push({
       path: entryName,
       original_filename: upload.original_filename,
+      uploaded_at: upload.uploaded_at,
+      grouping_confirmed: pages.length === 0 || upload.grouping_confirmed,
       photo_set: upload.photo_set,
       sent_by: upload.sent_by ?? null,
       delivery_id: upload.delivery_id ?? null,

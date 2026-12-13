@@ -59,6 +59,8 @@ export async function seedSourceFile(
     /** The visit it came in ('<inbox id>/<delivery id>'), and the visit that replaced it. */
     deliveryId?: string;
     replacedBy?: string;
+    uploadedAt?: string;
+    originalFilename?: string;
   } = {},
 ) {
   const store = getStore();
@@ -67,8 +69,8 @@ export async function seedSourceFile(
 
   await store.sourceFiles.create(userId, {
     id,
-    uploadedAt: new Date().toISOString(),
-    originalFilename: 'scan.pdf',
+    uploadedAt: overrides.uploadedAt ?? new Date().toISOString(),
+    originalFilename: overrides.originalFilename ?? 'scan.pdf',
     filePath: overrides.filePath ?? '/tmp/x.pdf',
     mimeType: overrides.mimeType ?? 'application/pdf',
     checksum: overrides.checksum ?? uuidv4(),

@@ -1,6 +1,8 @@
 export interface SourceFile {
   id: string;
   uploaded_at: string;
+  /** When a file restored from an export arrived in this archive (`uploaded_at` is when it was first uploaded); null for any other. What "new to this archive" is measured from: `arrivedAt`. */
+  received_at?: string | null;
   original_filename: string | null;
   file_path: string;
   mime_type: string | null;

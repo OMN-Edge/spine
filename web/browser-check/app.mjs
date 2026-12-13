@@ -1529,7 +1529,7 @@ try {
       const titles = manifest.files.flatMap(f => f.documents.filter(d => shownInTimeline(f, d)).map(d => d.title)).filter(Boolean);
       const everyDocument = manifest.files.reduce((n, f) => n + f.documents.length, 0);
       const count = manifest.files.reduce((n, f) => n + f.documents.filter(d => shownInTimeline(f, d)).length, 0);
-      check(manifest.format === 'spine-export' && manifest.version === 3 && count > 0, `the export is a Spine export (version ${manifest.version}) of ${everyDocument} document(s), ${count} of them not set aside`);
+      check(manifest.format === 'spine-export' && manifest.version === 4 && count > 0, `the export is a Spine export (version ${manifest.version}) of ${everyDocument} document(s), ${count} of them not set aside`);
 
       const second = execFileSync('node', ['dist/cli.js', 'create-user', 'second@example.com'], { cwd: path.join(root, 'server'), env, encoding: 'utf8' });
       const secondPassword = second.match(/password \(shown once\): (\S+)/)[1];

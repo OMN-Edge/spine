@@ -72,6 +72,8 @@ export interface NewSourceFile {
   sample?: boolean;
   /** Made by restoring an export. */
   fromExport?: boolean;
+  /** When a restored file arrived here, where `uploadedAt` is when it was first uploaded (`SourceFile.received_at`). */
+  receivedAt?: string | null;
   /** What a clinic sent with the file, as `clinic-record.ts` parsed it (JSON): read in place of the file (docs/integrations.md, step 4). */
   clinicRecord?: string | null;
   /** Who sent it: the name of the clinic's inbox it came to. */

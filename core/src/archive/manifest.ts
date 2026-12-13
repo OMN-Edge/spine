@@ -16,9 +16,13 @@ import { LIMITS } from '../limits.js';
  * zip is read by entry name, never extracted by it (SECURITY.md **M-14**).
  */
 export const EXPORT_FORMAT = 'spine-export';
-/** 2 adds what the owner edited and removed, the doctors' directory, tags no document carries, merged test names and the answers to "same one?". 3 adds episodes. 1 and 2 are still read: those fields are absent. */
-export const EXPORT_VERSION = 3;
-export const READABLE_VERSIONS: readonly unknown[] = [1, 2, 3];
+/**
+ * 2 adds what the owner edited and removed, the doctors' directory, tags no document carries, merged test names and the answers to "same one?". 3 adds episodes. 4 adds when
+ * each file was uploaded, a grouping still waiting for the owner, how sure the reading was that a page goes on from the one before, and files not read yet (no pages). 1 to 3
+ * are still read: those fields are absent.
+ */
+export const EXPORT_VERSION = 4;
+export const READABLE_VERSIONS: readonly unknown[] = [1, 2, 3, 4];
 export const MANIFEST_NAME = 'manifest.json';
 /** A manifest larger than this is not read (it is parsed into memory on a small machine): a thousand pages with their words is a few MB. */
 export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
@@ -51,6 +55,8 @@ const page = z.object({
   extraction_source: z.enum(['native_text', 'ocr', 'mixed', 'multimodal', 'unread']).nullable(),
   raw_text: text(2_000_000).nullable(),
   elements: z.array(element).max(50_000),
+  /** Whether the reading took it to go on from the page before, and how sure it was: what the owner's check of a grouping, and the assistant's help with it, start from. Absent before version 4. */
+  continuation: z.object({ is: z.boolean(), confidence: fraction.nullable() }).nullable().default(null),
 });
 
 const doctor = z.object({
@@ -162,6 +168,10 @@ const file = z.object({
   /** The entry in the zip that holds the file. Looked up by name; never used as a place to write. */
   path: text(300),
   original_filename: text(500).nullable(),
+  /** When it was uploaded, so a restored archive lists its uploads in the same order with the same dates. Absent before version 4: the import's own time. */
+  uploaded_at: z.string().max(40).refine(v => !Number.isNaN(Date.parse(v)), 'a date and time').nullable().default(null),
+  /** False while the owner had not confirmed how its pages were grouped: it is restored still waiting, and its documents are not read until they confirm. */
+  grouping_confirmed: z.boolean().default(true),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   /** Several photos bundled into a PDF, so a model reads it again as it would a photo. Absent from earlier exports. */
   photo_set: z.boolean().default(false),
@@ -171,14 +181,15 @@ const file = z.object({
   delivery_id: text(140).nullable().default(null),
   replaced_by: text(140).nullable().default(null),
   clinic_record: clinicRecordSchema.nullable().default(null),
-  page_count: z.number().int().min(1).max(100_000),
-  pages: z.array(page).min(1).max(100_000),
+  /** No pages: the file had not been read when it was exported (it waited for the reading service, or its reading failed), so it is read again when it is restored. */
+  page_count: z.number().int().min(0).max(100_000),
+  pages: z.array(page).max(100_000),
   documents: z.array(document).max(100_000),
 });
 
 export const manifestSchema = z.object({
   format: z.literal(EXPORT_FORMAT),
-  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
   exported_at: text(40),
   /** One document, trimmed to its own pages, or a person's whole archive. Informational: import treats both alike. */
   kind: z.enum(['document', 'archive']),
@@ -204,6 +215,7 @@ export const manifestSchema = z.object({
   if (manifest.files.some(f => f.documents.some(d => d.doctors.some(x => x.person !== null && x.person >= manifest.people.length)))) {
     ctx.addIssue({ code: 'custom', message: 'a doctor names a person that is not in the export' });
   }
+  if (manifest.files.some(f => f.pages.length === 0 && (f.documents.length > 0 || f.page_count > 0))) ctx.addIssue({ code: 'custom', message: 'a file not read yet has documents or pages' });
   if (manifest.episodes.some(e => e.documents.some(d => !there(d)))) ctx.addIssue({ code: 'custom', message: 'an episode names a document that is not in the export' });
   if (manifest.links.some(l => !there(l.from) || !there(l.to))) ctx.addIssue({ code: 'custom', message: 'a link names a document that is not in the export' });
 });
