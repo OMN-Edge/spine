@@ -55,6 +55,12 @@ describe('the report of a zip on the Upload page', () => {
     expect(text(html)).toContain('arhiva.zip is a Spine export: 9 documents restored, 2 already in your archive. Your copies of those were kept as they are. One file could not be restored.');
   });
 
+  it('counts the files that could not be restored, not their documents', () => {
+    const html = draw([report({ summary: { restored: 4, failed: 3 }, items: [{ file: 'Reteta.pdf', outcome: 'failed', documents: 2 }, { file: 'Lipsa.pdf', outcome: 'skipped', reason: 'export_file_missing', documents: 1 }] })]);
+    expect(text(html)).toContain('2 files could not be restored.');
+    expect(text(html)).not.toContain('3 files');
+  });
+
   it('counts files a plain zip had too many to look at as needing a look, first in the list, and leaves out the counts that are zero', () => {
     const items: ImportReport['items'] = [
       { file: 'Thumbs.db', outcome: 'skipped', reason: 'not_pdf' },

@@ -1117,6 +1117,89 @@ describe.skipIf(!hasPoppler)('a restore that fails, run again', () => {
   });
 });
 
+describe.skipIf(!hasPoppler)('two files of one export that both failed', () => {
+  it('get back the link between them and one episode, whichever is restored again first', async () => {
+    const from = await createTestUser('from-two-failed@spine.test');
+    await archive(from.id, ' tf one', { originalFilename: 'Prima.pdf', uploadedAt: '2025-03-01T08:00:00.000Z' });
+    const two = await archive(from.id, ' tf two', { originalFilename: 'A doua.pdf', uploadedAt: '2025-04-01T08:00:00.000Z' });
+    const three = await archive(from.id, ' tf three', { originalFilename: 'A treia.pdf', uploadedAt: '2025-05-01T08:00:00.000Z' });
+    const store = getStore();
+    const now = new Date().toISOString();
+    await store.links.add(from.id, { from_document_id: two.a, to_document_id: three.a, kind: 'follow_up', source: 'owner', state: 'confirmed', reason: 'the next visit', confidence: null }, now, true);
+    await store.episodes.create(from.id, { id: uuidv4(), title: 'Summer care', state: 'confirmed', source: 'owner', documentIds: [two.a, three.a] }, now);
+    const made = await exportArchive(from.id);
+    if (made === 'empty') throw new Error('nothing exported');
+    const chunks: Uint8Array[] = [];
+    for await (const c of made.stream) chunks.push(c);
+
+    const to = await createTestUser('two-failed@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+    const { usePlanLimits } = await import('spine-core/plan-limits.js');
+    usePlanLimits({ pages: 3 });
+    try {
+      const results = (await upload(toCookie, 'arhiva.zip', Buffer.concat(chunks))).json() as Array<Record<string, any>>;
+      for (const r of results.filter(x => x.restored)) await untilDone(to.id, r.id);
+      await new Promise(r => setTimeout(r, 300));
+    } finally {
+      usePlanLimits({ pages: null });
+    }
+    const uploads = await store.sourceFiles.listFor(to.id);
+    const second = uploads.find(u => u.original_filename === 'A doua.pdf')!;
+    const third = uploads.find(u => u.original_filename === 'A treia.pdf')!;
+    expect([second.status, third.status]).toEqual(['error', 'error']);
+
+    // The third first: the link waits for the second; the episode is made, with the third's document.
+    for (const failed of [third, second]) {
+      expect((await app.inject({ method: 'POST', url: `/api/source-files/${failed.id}/retry`, headers: { cookie: toCookie } })).statusCode).toBe(202);
+      expect((await untilDone(to.id, failed.id)).status).toBe('done');
+      await new Promise(r => setTimeout(r, 200));
+      if (failed === third) expect(await store.links.all(to.id)).toEqual([]);
+    }
+    const docs = await store.documents.listFor(to.id, { limit: 100, offset: 0, includeHidden: true });
+    const labOf = (sf: string) => docs.find(d => d.source_file_id === sf && d.title === 'Lab report')!.id;
+    expect((await store.links.all(to.id)).map(l => [l.from_document_id, l.to_document_id, l.kind, l.state])).toEqual([[labOf(second.id), labOf(third.id), 'follow_up', 'confirmed']]);
+    const episodes = await store.episodes.list(to.id);
+    expect(episodes.map(e => e.title)).toEqual(['Summer care']);
+    expect(episodes[0]!.document_ids.sort()).toEqual([labOf(second.id), labOf(third.id)].sort());
+    expect(await store.exportRestores.uploads(to.id)).toEqual([]);
+  });
+
+  it('are not restored a second time by the zip added while one is being restored again, and the report does not call it failed', async () => {
+    const zip = await (async () => {
+      const from = await createTestUser('from-busy@spine.test');
+      await archive(from.id, ' busy one', { originalFilename: 'Prima.pdf', uploadedAt: '2025-03-01T08:00:00.000Z' });
+      await archive(from.id, ' busy two', { originalFilename: 'A doua.pdf', uploadedAt: '2025-04-01T08:00:00.000Z' });
+      const made = await exportArchive(from.id);
+      if (made === 'empty') throw new Error('nothing exported');
+      const chunks: Uint8Array[] = [];
+      for await (const c of made.stream) chunks.push(c);
+      return Buffer.concat(chunks);
+    })();
+    const to = await createTestUser('busy@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+    const { usePlanLimits } = await import('spine-core/plan-limits.js');
+    usePlanLimits({ pages: 3 });
+    try {
+      const results = (await upload(toCookie, 'arhiva.zip', zip)).json() as Array<Record<string, any>>;
+      for (const r of results.filter(x => x.restored)) await untilDone(to.id, r.id);
+    } finally {
+      usePlanLimits({ pages: null });
+    }
+    const failed = (await getStore().sourceFiles.listFor(to.id)).find(u => u.original_filename === 'A doua.pdf')!;
+    // A restore of it is running (held here as the job its row started would be).
+    const { beginJob } = await import('spine-core/ingestion/jobs.js');
+    const job = beginJob(failed.id)!;
+    try {
+      const results = (await upload(toCookie, 'arhiva.zip', zip)).json() as Array<Record<string, any>>;
+      expect(results.filter(r => r.restored)).toEqual([]);
+      const [latest] = (await app.inject({ method: 'GET', url: '/api/imports', headers: { cookie: toCookie } })).json().reports as Array<Record<string, any>>;
+      expect(latest!.items.find((i: Record<string, unknown>) => i.file === 'A doua.pdf')!.outcome).not.toBe('failed');
+    } finally {
+      job.status = 'error';
+    }
+  });
+});
+
 describe('the build an export was made by', () => {
   it('is named in the manifest when the device registered it, and an export with none, or with one that does not read as a build, still reads', async () => {
     const { useBuildStamp } = await import('spine-core/build-stamp.js');

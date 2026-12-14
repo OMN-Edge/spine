@@ -4,7 +4,10 @@ import { describeError } from '../failure.js';
 import { logger } from '../logger.js';
 import { scheduleLinkingAcross } from '../linking/index.js';
 import type { Manifest } from './manifest.js';
-import type { LeftEpisode, LeftLink } from './restore-again.js';
+import type { LeftEpisode, LinkEnd } from './restore-again.js';
+
+/** A link of a file that failed, its ends as the description keeps them; an end in another file that failed is named by that file's place (`file`), which the import turns into its upload. */
+export type FailedLink = Omit<Manifest['links'][number], 'from' | 'to'> & { from: LinkEnd | { file: number; document: number }; to: LinkEnd | { file: number; document: number } };
 
 /**
  * The links and episodes of an export, written once the files they join have been restored. A link names its documents by place in the
@@ -45,7 +48,7 @@ export class LinkRestore {
     /** Whether the archive held records before this import: only then are the new documents looked at for links to the old. */
     private readonly intoRecords = false,
     /** What of the links and episodes names a document of a file that failed, once they are written. */
-    private readonly leftOver: (fileIndex: number, links: LeftLink[], episodes: LeftEpisode[]) => void = () => {},
+    private readonly leftOver: (fileIndex: number, links: FailedLink[], episodes: LeftEpisode[]) => void = () => {},
   ) {}
 
   /** A file is being restored, and will say when it is done. */
@@ -122,7 +125,9 @@ export class LinkRestore {
 
     for (const f of this.failed) {
       // A document of the failed file the archive already held is named by the archive's own (it is not made again when the file is restored).
-      const endOf = (e: { file: number; document: number }) => (e.file === f && !isHeld(e) ? { document: e.document } : idOf(e) ? { id: idOf(e)! } : null);
+      // One in another file that failed is named by that file, and whichever of the two is restored first fills its side in for the other (`restore-again.ts`).
+      const endOf = (e: { file: number; document: number }) => (isHeld(e) || !this.failed.has(e.file) ? (idOf(e) ? { id: idOf(e)! } : null)
+        : e.file === f ? { document: e.document } : { file: e.file, document: e.document });
       const left = links.flatMap(l => {
         if (l.from.file !== f && l.to.file !== f) return [];
         const from = endOf(l.from); const to = endOf(l.to);
@@ -130,7 +135,9 @@ export class LinkRestore {
       });
       const theirs = episodes.flatMap((e, index) => {
         const documents = e.documents.filter(d => d.file === f).map(d => d.document);
-        return documents.length > 0 ? [{ id: made.get(index) ?? null, title: e.title, state: e.state, source: e.source, documents }] : [];
+        // An episode the import made none of (every document of it in files that failed) gets its id now, the same for each of those files, so they join one episode.
+        if (documents.length > 0 && !made.has(index)) made.set(index, uuidv4());
+        return documents.length > 0 ? [{ id: made.get(index)!, title: e.title, state: e.state, source: e.source, documents }] : [];
       });
       this.leftOver(f, left, theirs);
     }

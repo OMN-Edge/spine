@@ -30,6 +30,8 @@ function Report({ report: r, onSeen, openAtFirst }: { report: ImportReport; onSe
   const toCheck = r.items.filter(needsLook).length;
   const attention = r.kind === 'refused' || toCheck > 0;
   const s = r.summary;
+  // The files of an export that did not come in, counted as files (the summary's `failed` counts their documents): one that failed, or was left out of it.
+  const failedFiles = r.kind === 'spine' ? r.items.filter(i => i.outcome === 'failed' || i.outcome === 'skipped').length : 0;
 
   // The counts that are not zero, so a success reads as one; a file that failed is said after them, not only in the list.
   const already = (s.duplicates ?? 0) > 0 ? [tn(s.duplicates ?? 0, 'one already in your archive', '{n} already in your archive')] : [];
@@ -47,7 +49,7 @@ function Report({ report: r, onSeen, openAtFirst }: { report: ImportReport; onSe
       <p>
         {headline}
         {r.kind === 'spine' && (s.duplicates ?? 0) > 0 && <> {t('Your copies of those were kept as they are.')}</>}
-        {r.kind === 'spine' && (s.failed ?? 0) > 0 && <> {tn(s.failed ?? 0, 'One file could not be restored.', '{n} files could not be restored.')}</>}
+        {failedFiles > 0 && <> {tn(failedFiles, 'One file could not be restored.', '{n} files could not be restored.')}</>}
         {r.kind === 'spine' && s.linking && <> {t('The new documents are being compared with yours to find how they connect, which uses AI. An episode of the export that meets one of yours is shown as a suggestion.')}</>}
       </p>
       {toCheck > 0 && <p className="mt-1 font-medium">{tn(toCheck, 'One thing needs a look.', '{n} things need a look.')}</p>}

@@ -8,8 +8,9 @@ import { logger } from '../logger.js';
 import { claimsToBeExport, documentFingerprint, READABLE_VERSIONS, MANIFEST_NAME, MAX_MANIFEST_BYTES, manifestSchema, type Manifest } from './manifest.js';
 import { ALL } from '../ingestion/upload-documents.js';
 import { startRestore } from './import-file.js';
-import { addLeftOvers, keepDescription, keptReport } from './restore-again.js';
-import { LinkRestore } from './import-links.js';
+import { addLeftOvers, keepDescription, keptReport, type LinkEnd } from './restore-again.js';
+import { LinkRestore, type FailedLink } from './import-links.js';
+import { getJobStatus } from '../ingestion/jobs.js';
 import { restoreDirectory } from './directory.js';
 import { ZipReader, ZipTooLarge } from './zip-read.js';
 import { saveNow } from '../work.js';
@@ -144,7 +145,9 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
   const uploadOf = new Map<number, string>();
   const links = new LinkRestore(userId, manifest.links, manifest.episodes, intoRecords, (fileIndex, left, episodes) => {
     const id = uploadOf.get(fileIndex);
-    if (id) void addLeftOvers(userId, id, left, episodes);
+    const named = (e: FailedLink['from']): LinkEnd | null => ('file' in e ? (uploadOf.has(e.file) ? { upload: uploadOf.get(e.file)!, document: e.document } : null) : e);
+    const kept = left.flatMap(l => { const from = named(l.from); const to = named(l.to); return from && to ? [{ ...l, from, to }] : []; });
+    if (id) void addLeftOvers(userId, id, kept, episodes);
   });
   const linking = intoRecords && linkingEnabled();
   /** A document of the export already held: what the export says of it (its links, its episode) is told of the archive's own. */
@@ -203,7 +206,8 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     // The same file already held: nothing to restore; its documents stand for the export's (by their words, which a regrouping does not change).
     const existing = await store.sourceFiles.findByChecksumFor(userId, saved.checksum);
     // Unless it is this file restored from an export before, and that restore failed: it has nothing in it, and is restored now, into the same upload, from this zip.
-    const again = existing && existing.status === 'error' && existing.from_export && !madeHere.has(existing.id) ? existing : null;
+    // Not while it is being restored again from its row: one restore at a time, and the report does not mark failed what that restore may still do.
+    const again = existing && existing.status === 'error' && existing.from_export && !madeHere.has(existing.id) && getJobStatus(existing.id)?.status !== 'processing' ? existing : null;
     if (existing && !again) {
       holdKnown(fileIndex, file.documents.map(d => fingerprintOf(file.pages, d)));
       fileSystem().rmSync(filePath);

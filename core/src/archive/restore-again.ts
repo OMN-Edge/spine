@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { v4 as uuidv4 } from 'uuid';
 import { getStore } from '../store/index.js';
 import { describeError } from '../failure.js';
 import { logger } from '../logger.js';
@@ -14,14 +13,25 @@ import { startRestore } from './import-file.js';
  *
  * Besides the file's own part of the manifest it holds what the import had worked out by then: the doctor each person of the export became, which
  * report line is this file's, and, once every file of the zip had answered, the links and episodes that name a document of this file, with their
- * other ends as the documents they became. A link whose other end is in another file that failed too is not kept: it has no document to name yet.
+ * other ends as the documents they became. A link whose other end is in another file that failed too names that file's upload and document: whichever
+ * of the two is restored first writes its side into the other's description, and the second writes the link. An episode the import made none of
+ * (all of it in files that failed) was given its id then, the same for each, so those files join one episode, made by the first restored.
  */
-const end = z.union([z.object({ document: z.number().int().min(0) }), z.object({ id: z.string().min(1).max(100) })]);
-type End = z.infer<typeof end>;
+// Strict, so an end naming another upload is not read as one of this file's (an object schema would drop its `upload`).
+const end = z.union([
+  /** A document of this file, by its place. */
+  z.object({ document: z.number().int().min(0) }).strict(),
+  /** A document of the archive. */
+  z.object({ id: z.string().min(1).max(100) }).strict(),
+  /** A document of another file that failed too, by its upload and its place there. */
+  z.object({ upload: z.string().min(1).max(100), document: z.number().int().min(0) }).strict(),
+]);
+export type LinkEnd = z.infer<typeof end>;
+type End = LinkEnd;
 const leftLink = manifestParts.link.omit({ from: true, to: true }).extend({ from: end, to: end });
 const leftEpisode = manifestParts.episode.omit({ documents: true }).extend({
-  /** The episode the import made of it, which this file's documents join; null when it made none (every document of it was in files that failed). */
-  id: z.string().max(100).nullable(),
+  /** The episode the import made of it, which this file's documents join; or, where it made none, the id the first of its files restored makes it with. */
+  id: z.string().min(1).max(100),
   documents: z.array(z.number().int().min(0)).min(1).max(1000),
 });
 
@@ -43,6 +53,19 @@ const description = z.object({
 export type RestoreDescription = z.input<typeof description>;
 export type LeftLink = z.infer<typeof leftLink>;
 export type LeftEpisode = z.infer<typeof leftEpisode>;
+
+/** In what is kept of another file that failed, this file's documents named by their place become the documents they now are (one set aside: the link goes). */
+async function fillIn(userId: string, other: string, self: string, ids: Array<string | null>): Promise<void> {
+  const d = await read(userId, other);
+  if (!d) return;
+  const filled = (e: End): End | null => ('upload' in e && e.upload === self ? (ids[e.document] ? { id: ids[e.document]! } : null) : e);
+  const links = d.links.flatMap(l => { const from = filled(l.from); const to = filled(l.to); return from && to ? [{ ...l, from, to }] : []; });
+  try {
+    await getStore().exportRestores.replace(userId, other, JSON.stringify({ ...d, links }));
+  } catch (err) {
+    logger.warn('a link to a file that failed could not be kept with it', { error: describeError(err) });
+  }
+}
 
 /** Keeps what the export said of a file until it is restored; a description that cannot be kept only means the file cannot be restored again later. */
 export async function keepDescription(userId: string, sourceFileId: string, d: RestoreDescription): Promise<void> {
@@ -107,7 +130,7 @@ export async function restoreAgain(userId: string, sourceFileId: string): Promis
 /** A file restored again: its links and episodes, its line of the report, and what was kept of it, which is no longer needed. */
 async function restored(userId: string, sourceFileId: string, d: z.infer<typeof description>, ids: Array<string | null>): Promise<void> {
   try {
-    await writeWhatGoesWith(userId, d, ids);
+    await writeWhatGoesWith(userId, sourceFileId, d, ids);
   } finally {
     // The file is restored whatever of its links could not be written (each said in the log): what was kept of it is not needed, and is not left behind.
     await getStore().exportRestores.remove(userId, sourceFileId);
@@ -115,10 +138,13 @@ async function restored(userId: string, sourceFileId: string, d: z.infer<typeof 
   if (d.linking) void scheduleLinkingAcross(userId, ids.filter((id): id is string => id !== null));
 }
 
-async function writeWhatGoesWith(userId: string, d: z.infer<typeof description>, ids: Array<string | null>): Promise<void> {
+async function writeWhatGoesWith(userId: string, sourceFileId: string, d: z.infer<typeof description>, ids: Array<string | null>): Promise<void> {
   const store = getStore();
   const now = new Date().toISOString();
-  const idOf = async (e: End) => ('document' in e ? ids[e.document] ?? null : (await store.documents.findFor(userId, e.id)) ? e.id : null);
+  const idOf = async (e: End) => ('upload' in e ? null : 'document' in e ? ids[e.document] ?? null : (await store.documents.findFor(userId, e.id)) ? e.id : null);
+  // A link to a file that failed too: its side is filled in there, and that file writes the link when it is restored.
+  const waiting = new Set<string>(d.links.flatMap(l => [l.from, l.to]).flatMap((e: End) => ('upload' in e ? [e.upload] : [])));
+  for (const other of waiting) await fillIn(userId, other, sourceFileId, ids);
   const existing = new Set((await store.links.all(userId)).map(l => `${l.from_document_id}|${l.to_document_id}|${l.kind}`));
   for (const l of d.links) {
     const from = await idOf(l.from); const to = await idOf(l.to);
@@ -135,9 +161,9 @@ async function writeWhatGoesWith(userId: string, d: z.infer<typeof description>,
     const free = e.documents.flatMap(i => (ids[i] && !inOne.has(ids[i]!) ? [ids[i]!] : []));
     if (free.length === 0) continue;
     try {
-      const there = e.id ? await store.episodes.find(userId, e.id) : null;
+      const there = await store.episodes.find(userId, e.id);
       if (there) await store.episodes.setDocuments(userId, there.id, [...there.document_ids, ...free]);
-      else await store.episodes.create(userId, { id: uuidv4(), title: e.title, state: e.state, source: e.source, documentIds: free }, now);
+      else await store.episodes.create(userId, { id: e.id, title: e.title, state: e.state, source: e.source, documentIds: free }, now);
       for (const id of free) inOne.add(id);
     } catch (err) {
       logger.warn('an episode from an export could not be restored', { error: describeError(err) });
