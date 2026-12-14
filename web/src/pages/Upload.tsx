@@ -16,7 +16,7 @@ import { msg, useI18n } from '../i18n';
 import { useListTitles } from '../useListTitles';
 import { useFormat } from '../format';
 import type { I18n } from '../i18n';
-import ImportReports from '../components/ImportReports';
+import ImportReports, { zipRefusal } from '../components/ImportReports';
 import { useAuth } from '../auth';
 import GuideTip from '../components/GuideTip';
 import { requestUpgrade, useBilling } from '../billing';
@@ -614,21 +614,14 @@ export default function Upload() {
                 ? t('Too many photos for one document: choose fewer, or add them as separate documents.')
                 : r.reason === 'too_large'
                 ? t('{name} was not added: it is too large.', { name: r.name })
-                : r.reason === 'zip_unreadable'
-                ? t('{name} could not be opened as a ZIP.', { name: r.name })
-                : r.reason === 'zip_empty'
-                ? t('{name} has no files to add.', { name: r.name })
-                : r.reason === 'export_invalid'
-                ? t('{name} looks like a Spine export, but its contents are not valid.', { name: r.name })
-                : r.reason === 'export_version'
-                ? t('{name} was made by a newer version of Spine, which this one cannot read.', { name: r.name })
-                : r.reason === 'export_file_missing'
+                : zipRefusal(t, r.name, r.reason)
+                ?? (r.reason === 'export_file_missing'
                 ? t('{name}: a file the export lists is missing from the ZIP.', { name: r.name })
                 : r.reason === 'photo_needs_ai'
                 ? t('{name} was not added: reading photos is not available here yet. You can upload a PDF.', { name: r.name })
                 : photos?.enabled
                   ? t('{name} was not added: it is not a PDF, a photo, a Word document or a text file.', { name: r.name })
-                  : t('{name} was not added: it is not a PDF, a Word document or a text file.', { name: r.name })}
+                  : t('{name} was not added: it is not a PDF, a Word document or a text file.', { name: r.name }))}
             </p>
           ))}
         </div>

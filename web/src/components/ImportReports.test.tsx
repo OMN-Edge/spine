@@ -12,7 +12,8 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#3
 describe('the report of a zip on the Upload page', () => {
   it('says a success, with nothing to open, and can be ticked away', () => {
     const html = draw([report({ summary: { restored: 4, duplicates: 0 }, items: [{ file: 'Analize.pdf', outcome: 'restored', documents: 4 }] })]);
-    expect(text(html)).toContain('arhiva.zip is a Spine export: 4 restored, 0 already in your archive.');
+    expect(text(html)).toContain('arhiva.zip is a Spine export: 4 documents restored.');
+    expect(text(html)).not.toContain('0 already');
     expect(html).not.toContain('aria-expanded');
     expect(text(html)).toContain('Seen: take this away');
     expect(html).toContain('type="checkbox"');
@@ -45,8 +46,26 @@ describe('the report of a zip on the Upload page', () => {
 
   it('keeps a zip refused as a whole, with why', () => {
     const html = draw([report({ kind: 'refused', filename: 'stricat.zip', summary: { reason: 'zip_unreadable' } })]);
-    expect(text(html)).toContain('stricat.zip could not be opened as a ZIP.');
+    expect(text(html)).toContain('stricat.zip could not be opened as a ZIP: it may be damaged. Make the ZIP again and add it here.');
     expect(html).toContain('amber-50');
+  });
+
+  it('says that a file could not be restored above the list, not only in it', () => {
+    const html = draw([report({ summary: { restored: 9, duplicates: 2, failed: 1 }, items: [{ file: 'Reteta.pdf', outcome: 'failed' }] })]);
+    expect(text(html)).toContain('arhiva.zip is a Spine export: 9 documents restored, 2 already in your archive. Your copies of those were kept as they are. One file could not be restored.');
+  });
+
+  it('counts files a plain zip had too many to look at as needing a look, first in the list, and leaves out the counts that are zero', () => {
+    const items: ImportReport['items'] = [
+      { file: 'Thumbs.db', outcome: 'skipped', reason: 'not_pdf' },
+      { file: null, outcome: 'skipped', reason: 'too_many_files', documents: 14 },
+    ];
+    const html = draw([report({ kind: 'plain', filename: 'scanari.zip', summary: { accepted: 500, duplicates: 0, refused: 15 }, items })], true);
+    expect(text(html)).toContain('scanari.zip: 500 files added, 15 skipped.');
+    expect(text(html)).toContain('One thing needs a look.');
+    expect(html).toContain('amber-50');
+    const lines = [...html.matchAll(/<li[^>]*>(.*?)<\/li>/g)].map(m => text(m[1]!).trim());
+    expect(lines[0]).toBe('14 more files were not looked at: there were too many for one ZIP. Add them in another ZIP.');
   });
 
   it('draws nothing when there is no report', () => {
