@@ -884,6 +884,55 @@ export interface KeptFileRepository {
   remove(userId: string, id: string): Promise<boolean>;
 }
 
+/** What became of one file of a zip, or of one document of it (docs/scenarios.md 9.5, "What an import says"). */
+export type ImportOutcome =
+  | 'restored'   // a file of a Spine export, put back as it was read
+  | 'added'      // a file of a plain zip, uploaded to be read
+  | 'unread'     // a file of an export that had not been read: read now, as an upload is
+  | 'already'    // a file, or all its documents, already in the archive: the archive's copy kept
+  | 'set_aside'  // some documents of a restored file already in the archive: restored, set aside
+  | 'repeated'   // a document or a file the zip holds twice: one copy kept, the other left out, for the person to check
+  | 'skipped'    // a file not added, with the reason
+  | 'failed';    // a file whose restore failed after the zip was accepted
+
+export interface ImportItem {
+  /** The file's name, as it was uploaded. */
+  file: string | null;
+  outcome: ImportOutcome;
+  /** Why it was skipped (the reasons an upload is refused for). */
+  reason?: string | null;
+  /** How many documents this is about. */
+  documents?: number;
+  /** The document's title, for one document. */
+  document?: string | null;
+  /** The file of the zip that holds the copy kept, for one repeated. */
+  also?: string | null;
+  /** The file's place in an export's manifest, which a restore that fails later is found by. */
+  at?: number;
+}
+
+/** What an uploaded zip turned out to be and what became of each of its files: shown on the Upload page until the person ticks it as seen. */
+export interface ImportReport {
+  id: string;
+  filename: string | null;
+  kind: 'spine' | 'plain' | 'refused';
+  /** The counts the page's line says, and for a refused zip the reason. */
+  summary: Record<string, unknown>;
+  items: ImportItem[];
+  created_at: string;
+  seen_at: string | null;
+}
+
+export interface ImportReportRepository {
+  create(userId: string, report: Omit<ImportReport, 'seen_at'>): Promise<void>;
+  /** The reports not yet ticked as seen, newest first. */
+  unseen(userId: string): Promise<ImportReport[]>;
+  /** Ticks one as seen; false when there is no such report of this person's. */
+  seen(userId: string, id: string, at: string): Promise<boolean>;
+  /** A restore that failed after the zip was accepted: the file at `at` in the manifest is marked failed, and counted. */
+  fileFailed(userId: string, id: string, at: number): Promise<void>;
+}
+
 export interface GuideRepository {
   list(userId: string): Promise<GuideMark[]>;
   /** Counts one more showing. */

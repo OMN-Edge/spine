@@ -162,6 +162,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   const { demoRelayRoutes } = await import('../../routes/demo-relay.js');
   const { chatRoutes } = await import('spine-core/routes/chat.js');
   const { guideRoutes } = await import('spine-core/routes/guide.js');
+  const { importRoutes } = await import('spine-core/routes/imports.js');
   const { emergencyRoutes } = await import('spine-core/routes/emergency.js');
   const { reminderRoutes } = await import('spine-core/routes/reminders.js');
   const { shareRoutes } = await import('spine-core/routes/share.js');
@@ -217,6 +218,7 @@ export async function buildTestApp(options: TestAppOptions = {}) {
   await app.register(sharedRoutes, { requestPerSource: { max: 1000, timeWindow: '1 minute' }, requestPerLink: { max: 1000, windowMs: 60 * 1000 }, readPerSource: { max: 100000, timeWindow: '1 minute' }, ...options.shared });
   if (records) await app.register(asPlugin(chatRoutes));
   if (records) await app.register(asPlugin(guideRoutes));
+  if (records) await app.register(asPlugin(importRoutes));
   if (records) await app.register(asPlugin(emergencyRoutes));
   if (records) await app.register(asPlugin(reminderRoutes));
   if (records) await app.register(asPlugin(shareRoutes));

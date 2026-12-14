@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
@@ -390,9 +391,9 @@ describe.skipIf(!hasPoppler)('import of a Spine export', () => {
 
   it('refuses a manifest that is not valid, or from a newer version, and a file it names that is not there', async () => {
     const bad = await zipOf([{ name: 'manifest.json', data: Buffer.from(JSON.stringify({ format: 'spine-export', version: 1, files: 'no' })) }]);
-    expect((await upload(cookie, 'bad.zip', bad)).json()).toEqual([{ skipped: true, reason: 'export_invalid', filename: 'bad.zip' }]);
+    expect((await upload(cookie, 'bad.zip', bad)).json()).toEqual([{ skipped: true, reason: 'export_invalid', filename: 'bad.zip', report: expect.any(String) }]);
     const newer = await zipOf([{ name: 'manifest.json', data: Buffer.from(JSON.stringify({ format: 'spine-export', version: 99 })) }]);
-    expect((await upload(cookie, 'newer.zip', newer)).json()).toEqual([{ skipped: true, reason: 'export_version', filename: 'newer.zip' }]);
+    expect((await upload(cookie, 'newer.zip', newer)).json()).toEqual([{ skipped: true, reason: 'export_version', filename: 'newer.zip', report: expect.any(String) }]);
 
     const d = await archive();
     const { manifest } = await unzip((await app.inject({ method: 'GET', url: `/api/documents/${d.a}/export`, headers: { cookie } })).rawPayload);
@@ -906,13 +907,13 @@ describe('import of an ordinary zip', () => {
     const results = (await upload(cookie, 'app.zip', odd)).json() as Array<Record<string, any>>;
     expect(results[0].zip).toMatchObject({ kind: 'plain' });
     const empty = await zipOf([{ name: '.DS_Store', data: Buffer.from('junk') }]);
-    expect((await upload(cookie, 'empty.zip', empty)).json()).toEqual([{ skipped: true, reason: 'zip_empty', filename: 'empty.zip' }]);
+    expect((await upload(cookie, 'empty.zip', empty)).json()).toEqual([{ skipped: true, reason: 'zip_empty', filename: 'empty.zip', report: expect.any(String) }]);
   });
 
   it('does not take a Word document for a folder of files, or a broken zip for anything', async () => {
     const docx = await zipOf([{ name: '[Content_Types].xml', data: Buffer.from('<x/>') }, { name: 'word/document.xml', data: Buffer.from('<x/>') }]);
     expect((await upload(cookie, 'report.docx', docx)).json()).toEqual([{ skipped: true, reason: 'not_pdf', filename: 'report.docx' }]);
-    expect((await upload(cookie, 'broken.zip', Buffer.from('PK\u0003\u0004 truncated'))).json()).toEqual([{ skipped: true, reason: 'zip_unreadable', filename: 'broken.zip' }]);
+    expect((await upload(cookie, 'broken.zip', Buffer.from('PK\u0003\u0004 truncated'))).json()).toEqual([{ skipped: true, reason: 'zip_unreadable', filename: 'broken.zip', report: expect.any(String) }]);
   });
 });
 
@@ -921,5 +922,84 @@ describe('document fingerprint', () => {
     expect(documentFingerprint(['Hello   World of  medicine and more text here', 'x'])).toBe(documentFingerprint(['hello world of medicine and more text here', ' x ']));
     expect(documentFingerprint(['short'])).toBeNull();
     expect(documentFingerprint([null, null])).toBeNull();
+  });
+});
+
+describe.skipIf(!hasPoppler)('what the Upload page says of a zip until it is ticked', () => {
+  const exported = async (userId: string) => {
+    const made = await exportArchive(userId);
+    if (made === 'empty') throw new Error('nothing exported');
+    const chunks: Uint8Array[] = [];
+    for await (const c of made.stream) chunks.push(c);
+    return unzip(Buffer.concat(chunks));
+  };
+  const reports = async (cookie: string) => (await app.inject({ method: 'GET', url: '/api/imports', headers: { cookie } })).json().reports as Array<Record<string, any>>;
+
+  it('lists what the archive already had apart from what the zip holds twice, marks a restore that fails later, and keeps it until it is ticked', async () => {
+    const from = await createTestUser('report-from@spine.test');
+    const to = await createTestUser('report-to@spine.test');
+    const other = await createTestUser('report-other@spine.test');
+    const toCookie = await loginAs(app, to.email, to.password);
+    await archive(from.id, ' rp-a', { originalFilename: 'Analize aprilie.pdf', uploadedAt: '2025-04-01T08:00:00.000Z' });
+    await archive(from.id, ' rp-b', { originalFilename: 'Bilet de externare.pdf', uploadedAt: '2025-05-01T08:00:00.000Z' });
+    // The archive it goes into already holds the second file's documents.
+    await archive(to.id, ' rp-b');
+    const { manifest, reader } = await exported(from.id);
+    const [a, b] = manifest.files;
+    const bytesOf = async (p: string) => reader.readBuffer(p, 50_000_000);
+    // The zip also holds the first file twice more: once as it is, once with its bytes changed but the same documents in it.
+    const rescanned = Buffer.concat([await bytesOf(a!.path), Buffer.from('\n% scanned again\n')]);
+    const copy = { ...a!, path: 'files/3.pdf', original_filename: 'Analize aprilie (copie).pdf' };
+    const changed = { ...a!, path: 'files/4.pdf', original_filename: 'Analize aprilie scanat.pdf', sha256: createHash('sha256').update(rescanned).digest('hex') };
+    const zip = await zipOf([
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify({ ...manifest, files: [a, b, copy, changed], links: [], episodes: [] })) },
+      { name: a!.path, data: await bytesOf(a!.path) }, { name: b!.path, data: await bytesOf(b!.path) },
+      { name: 'files/3.pdf', data: await bytesOf(a!.path) }, { name: 'files/4.pdf', data: rescanned },
+    ]);
+    const results = (await upload(toCookie, 'arhiva.zip', zip)).json() as Array<Record<string, any>>;
+    for (const r of results.filter(x => x.restored)) await untilDone(to.id, r.id);
+
+    const [report] = await reports(toCookie);
+    expect(results[0].zip.report).toBe(report!.id);
+    expect([report!.kind, report!.filename, report!.seen_at]).toEqual(['spine', 'arhiva.zip', null]);
+    expect(report!.items.map((i: Record<string, unknown>) => [i.file, i.outcome, i.documents, i.document ?? null, i.also ?? null])).toEqual([
+      ['Analize aprilie.pdf', 'restored', 2, null, null],
+      ['Bilet de externare.pdf', 'already', 2, null, null],
+      ['Analize aprilie (copie).pdf', 'repeated', 2, null, 'Analize aprilie.pdf'],
+      ['Analize aprilie scanat.pdf', 'repeated', 1, 'Lab report', 'Analize aprilie.pdf'],
+      ['Analize aprilie scanat.pdf', 'repeated', 1, 'Prescription', 'Analize aprilie.pdf'],
+    ]);
+
+    // A restore that fails after the zip was answered is marked on its line, and counted.
+    await getStore().importReports.fileFailed(to.id, report!.id, 0);
+    const [after] = await reports(toCookie);
+    expect(after!.items[0]).toMatchObject({ outcome: 'failed', documents: 2 });
+    expect([after!.summary.restored, after!.summary.failed]).toEqual([report!.summary.restored - 2, report!.summary.failed + 2]);
+
+    // Another person cannot tick it; the person can, and then it is gone.
+    const otherCookie = await loginAs(app, other.email, other.password);
+    expect((await app.inject({ method: 'POST', url: `/api/imports/${report!.id}/seen`, headers: { cookie: otherCookie } })).statusCode).toBe(404);
+    expect(await reports(toCookie)).toHaveLength(1);
+    expect((await app.inject({ method: 'POST', url: `/api/imports/${report!.id}/seen`, headers: { cookie: toCookie } })).statusCode).toBe(200);
+    expect(await reports(toCookie)).toEqual([]);
+  });
+
+  it('says of a plain zip what was added, what was already there and what was skipped, and keeps a report of a zip refused as a whole', async () => {
+    const who = await createTestUser('report-plain@spine.test');
+    const cookie = await loginAs(app, who.email, who.password);
+    const one = makePdf(['A plain zip page rp-one']);
+    expect((await upload(cookie, 'one.pdf', one)).statusCode).toBe(200);
+    const zip = await zipOf([{ name: 'one.pdf', data: one }, { name: 'two.pdf', data: makePdf(['A plain zip page rp-two']) }, { name: 'notes.txt', data: Buffer.from([0, 1, 2, 3, 255]) }]);
+    const results = (await upload(cookie, 'dosar.zip', zip)).json() as Array<Record<string, any>>;
+    const [report] = await reports(cookie);
+    expect(results[0].zip.report).toBe(report!.id);
+    expect(report!.kind).toBe('plain');
+    expect(report!.items.map((i: Record<string, unknown>) => [i.file, i.outcome, i.reason ?? null])).toEqual([['one.pdf', 'already', null], ['two.pdf', 'added', null], ['notes.txt', 'skipped', 'not_pdf']]);
+
+    const refused = (await upload(cookie, 'stricat.zip', Buffer.from('PK\u0003\u0004 not really a zip'))).json() as Array<Record<string, any>>;
+    expect(refused[0]).toMatchObject({ skipped: true, reason: 'zip_unreadable' });
+    const listed = await reports(cookie);
+    expect(listed.map(r => [r.kind, r.filename, r.summary.reason ?? null])).toEqual([['refused', 'stricat.zip', 'zip_unreadable'], ['plain', 'dosar.zip', null]]);
+    expect(refused[0].report).toBe(listed[0]!.id);
   });
 });

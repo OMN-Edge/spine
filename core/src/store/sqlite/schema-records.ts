@@ -402,6 +402,20 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 -- What the app has shown the owner to help them start (the chat's welcome, a tip, the checklist): how many times, when last, and
 -- when they were done with it. Kept with the records so a second device does not greet them again; never in a share, not exported.
+-- What an uploaded zip turned out to be and what became of each of its files (archive/import.ts): shown on the Upload page until the person
+-- ticks it as seen. \`summary\` and \`items\` are JSON (store/types/records.ts, ImportReport). Kept with the records so another device shows it too;
+-- never in a share, not exported.
+CREATE TABLE IF NOT EXISTS import_reports (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  filename TEXT,
+  kind TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  items TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_import_reports_user ON import_reports(user_id, seen_at, created_at);
 CREATE TABLE IF NOT EXISTS guide_marks (
   user_id TEXT NOT NULL REFERENCES users(id),
   key TEXT NOT NULL,

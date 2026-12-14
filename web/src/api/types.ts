@@ -758,3 +758,23 @@ export interface CatalogView {
     prices: Array<{ period: 'month' | 'year' | 'once'; currency: string; amount_minor: number; version: number; sent: boolean; earlier: Array<{ version: number; amount_minor: number }> }>;
   }>;
 }
+
+/** What became of one file of a zip, or of one of its documents (`spine-core` store/types/records.ts, ImportItem). */
+export interface ImportItem {
+  file: string | null;
+  outcome: 'restored' | 'added' | 'unread' | 'already' | 'set_aside' | 'repeated' | 'skipped' | 'failed';
+  reason?: string | null;
+  documents?: number;
+  document?: string | null;
+  also?: string | null;
+}
+
+/** What an uploaded zip turned out to be and what became of its files, shown until the person ticks it as seen. */
+export interface ImportReport {
+  id: string;
+  filename: string | null;
+  kind: 'spine' | 'plain' | 'refused';
+  summary: { restored?: number; accepted?: number; duplicates?: number; refused?: number; failed?: number; linking?: boolean; reason?: string };
+  items: ImportItem[];
+  created_at: string;
+}

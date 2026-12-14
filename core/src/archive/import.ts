@@ -15,6 +15,8 @@ import { saveNow } from '../work.js';
 import { personIdentity } from '../identity.js';
 import { linkingEnabled } from '../config.js';
 import { startIngestionJob } from '../ingestion/pipeline.js';
+import { v4 as uuidv4 } from 'uuid';
+import type { ImportItem, ImportReport } from '../store/types.js';
 
 /**
  * A zip that was uploaded. Two kinds, told apart by what is in it and not by its name:
@@ -50,7 +52,33 @@ function fingerprintOf(pages: Array<{ number: number; hidden: boolean; raw_text:
 /** Whose name a person's records go by, folded for comparing: no accents, no case, one space. */
 const folded = (name: string) => name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
+/** Why a whole zip was refused, of the reasons a report is kept for: a zip that was one, and that the person may want to look at again. */
+const REPORTED_REFUSALS = ['zip_unreadable', 'zip_empty', 'too_large', 'export_invalid', 'export_version'];
+
 export async function importZip(userId: string, zipPath: string, filename: string | null, options: { anyPerson?: boolean } = {}): Promise<Entry[]> {
+  const results = await importAny(userId, zipPath, filename, options);
+  // A zip refused as a whole says so on the Upload page until it is ticked, as one that was imported does.
+  const refused = results.length === 1 && results[0]!.skipped === true && REPORTED_REFUSALS.includes(String(results[0]!.reason)) ? results[0]! : null;
+  if (refused) {
+    const id = uuidv4();
+    await report(userId, { id, filename, kind: 'refused', summary: { reason: refused.reason }, items: [], created_at: new Date().toISOString() });
+    refused.report = id;
+  }
+  return results;
+}
+
+/** Keeps what the page shows of a zip; a report that cannot be kept does not undo the import (the page still has the answer). */
+async function report(userId: string, r: Omit<ImportReport, 'seen_at'>): Promise<boolean> {
+  try {
+    await getStore().importReports.create(userId, r);
+    return true;
+  } catch (err) {
+    logger.warn('the report of a zip could not be kept', { error: err instanceof Error ? err.message : String(err) });
+    return false;
+  }
+}
+
+async function importAny(userId: string, zipPath: string, filename: string | null, options: { anyPerson?: boolean }): Promise<Entry[]> {
   let zip: ZipReader;
   try {
     zip = await ZipReader.open(zipPath);
@@ -119,6 +147,26 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
 
   let lastStamp = 0;
   const unread: string[] = [];
+  // What the page lists of this zip (`import_reports`). A restore runs after the answer, so one that fails is marked once the report is kept, or before, here.
+  const reportId = uuidv4();
+  const items: ImportItem[] = [];
+  let kept = false;
+  const failedEarly = new Set<number>();
+  const restoreFailed = (fileIndex: number) => {
+    if (kept) void getStore().importReports.fileFailed(userId, reportId, fileIndex).catch(err => logger.warn('a failed restore could not be marked in its report', { error: err instanceof Error ? err.message : String(err) }));
+    else failedEarly.add(fileIndex);
+  };
+  // The uploads this import made, by id, with the file's name: a copy found among them is one the zip holds twice, not one the archive had.
+  const madeHere = new Map<string, string | null>();
+  /** The documents of a file that are already held, told apart: those the archive had (counted together) and those the zip holds twice (each named). */
+  const heldItems = (file: Manifest['files'][number], indexes: number[], already: Array<{ sourceFileId: string } | null>, outcome: 'already' | 'set_aside'): ImportItem[] => {
+    const repeated = indexes.filter(i => madeHere.has(already[i]!.sourceFileId));
+    const theirs = indexes.length - repeated.length;
+    return [
+      ...(theirs > 0 ? [{ file: file.original_filename, outcome, documents: theirs }] : []),
+      ...repeated.map(i => ({ file: file.original_filename, outcome: 'repeated' as const, documents: 1, document: file.documents[i]!.title ?? null, also: madeHere.get(already[i]!.sourceFileId) ?? null })),
+    ];
+  };
   for (const [fileIndex, file] of manifest.files.entries()) {
     summary.documents += file.documents.length;
     const { fileId, filePath } = uploadPathFor(userId, file.path);
@@ -128,7 +176,9 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     } catch (err) {
       fileSystem().rmSync(filePath);
       summary.failed += file.documents.length;
-      results.push({ skipped: true, reason: err instanceof ZipTooLarge ? 'too_large' : 'export_file_missing', filename: file.original_filename });
+      const reason = err instanceof ZipTooLarge ? 'too_large' : 'export_file_missing';
+      items.push({ file: file.original_filename, outcome: 'skipped', reason, documents: file.documents.length });
+      results.push({ skipped: true, reason, filename: file.original_filename });
       continue;
     }
     total += saved.bytes;
@@ -137,6 +187,7 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     if (kind === null) {
       fileSystem().rmSync(filePath);
       summary.failed += file.documents.length;
+      items.push({ file: file.original_filename, outcome: 'skipped', reason: 'not_pdf', documents: file.documents.length });
       results.push({ skipped: true, reason: 'not_pdf', filename: file.original_filename });
       continue;
     }
@@ -147,6 +198,10 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
       holdKnown(fileIndex, file.documents.map(d => fingerprintOf(file.pages, d)));
       fileSystem().rmSync(filePath);
       summary.duplicates += file.documents.length;
+      // The same file twice in the zip: its second copy is left out, which the person is asked to check.
+      items.push(madeHere.has(existing.id)
+        ? { file: file.original_filename, outcome: 'repeated', documents: file.documents.length, also: madeHere.get(existing.id) ?? null }
+        : { file: file.original_filename, outcome: 'already', documents: file.documents.length });
       results.push({ skipped: true, reason: 'duplicate', existing_id: existing.id, filename: file.original_filename });
       continue;
     }
@@ -158,10 +213,13 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
       holdKnown(fileIndex, prints);
       fileSystem().rmSync(filePath);
       summary.duplicates += file.documents.length;
+      items.push(...heldItems(file, file.documents.map((_, i) => i), already, 'already'));
       results.push({ skipped: true, reason: 'duplicate', existing_id: already[0]!.sourceFileId, filename: file.original_filename });
       continue;
     }
     const setAside = new Set(already.flatMap((a, i) => (a ? [i] : [])));
+    if (setAside.size > 0) items.push(...heldItems(file, [...setAside], already, 'set_aside'));
+    madeHere.set(fileId, file.original_filename);
     holdKnown(fileIndex, prints, i => setAside.has(i));
     summary.duplicates += setAside.size;
     summary.restored += file.documents.length - setAside.size;
@@ -180,17 +238,24 @@ async function importExport(userId: string, zip: ZipReader, filename: string | n
     });
     // A file that had not been read is read now, as an upload is: there is nothing of it to restore.
     if (file.pages.length === 0) {
+      items.push({ file: file.original_filename, outcome: 'unread' });
       unread.push(fileId);
       results.push({ id: fileId, status: 'processing', restored: false });
       continue;
     }
     links.expect();
-    startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => links.finished(fileIndex, ids));
+    items.push({ file: file.original_filename, outcome: 'restored', documents: file.documents.length - setAside.size, at: fileIndex });
+    startRestore(userId, fileId, filePath, kind !== 'pdf', file, setAside, people, ids => { links.finished(fileIndex, ids); if (ids === null) restoreFailed(fileIndex); });
     results.push({ id: fileId, status: 'processing', restored: true });
   }
   // The links are written when the last file has been restored: one may join documents of two files.
   links.sealed();
   summary.linking = intoRecords && summary.restored > 0 && linkingEnabled();
+  if (await report(userId, { id: reportId, filename, kind: 'spine', summary: { ...summary }, items, created_at: new Date().toISOString() })) {
+    kept = true;
+    (summary as Record<string, unknown>).report = reportId;
+    for (const at of failedEarly) restoreFailed(at);
+  }
   // Kept and saved to the vault before any is read, as the files of an ordinary zip are.
   if (unread.length > 0) {
     await saveNow();
@@ -222,7 +287,8 @@ const ignorable = (name: string) => name.endsWith('/') || name.split('/').some(p
 async function importPlain(userId: string, zip: ZipReader, filename: string | null): Promise<Entry[]> {
   const candidates = zip.entries.filter(e => !ignorable(e.name));
   const results: Entry[] = [];
-  const summary = { kind: 'plain', filename, files: 0, accepted: 0, duplicates: 0, refused: 0 };
+  const summary: Record<string, unknown> & { files: number; accepted: number; duplicates: number; refused: number } = { kind: 'plain', filename, files: 0, accepted: 0, duplicates: 0, refused: 0 };
+  const items: ImportItem[] = [];
   let total = 0;
   // The files are kept first, all of them, and saved to the vault; only then are they read. Saving is the part that needs the page open, and it is
   // short; a page closed after it loses nothing, since any device that opens the account reads what waits (`work.ts`).
@@ -236,18 +302,26 @@ async function importPlain(userId: string, zip: ZipReader, filename: string | nu
       const saved = await zip.extractTo(entry.name, filePath, Math.min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - total));
       total += saved.bytes;
       const outcome = await acceptFile(userId, { id: fileId, path: filePath, filename: shown, checksum: saved.checksum }, { hold: true });
-      if ('id' in outcome) { summary.accepted += 1; if (!outcome.retried) held.push(outcome.id); }
-      else if (outcome.reason === 'duplicate') summary.duplicates += 1;
-      else summary.refused += 1;
+      if ('id' in outcome) { summary.accepted += 1; if (!outcome.retried) held.push(outcome.id); items.push({ file: shown, outcome: 'added' }); }
+      else if (outcome.reason === 'duplicate') { summary.duplicates += 1; items.push({ file: shown, outcome: 'already' }); }
+      else { summary.refused += 1; items.push({ file: shown, outcome: 'skipped', reason: outcome.reason ?? null }); }
       results.push(outcome);
     } catch (err) {
       fileSystem().rmSync(filePath);
       summary.refused += 1;
+      items.push({ file: shown, outcome: 'skipped', reason: err instanceof ZipTooLarge ? 'too_large' : 'not_pdf' });
       results.push({ skipped: true, reason: err instanceof ZipTooLarge ? 'too_large' : 'not_pdf', filename: shown });
       if (total >= MAX_TOTAL_BYTES) break;
     }
   }
-  if (candidates.length > MAX_PLAIN_ENTRIES) summary.refused += candidates.length - MAX_PLAIN_ENTRIES;
+  if (candidates.length > MAX_PLAIN_ENTRIES) {
+    summary.refused += candidates.length - MAX_PLAIN_ENTRIES;
+    items.push({ file: null, outcome: 'skipped', reason: 'too_many_files', documents: candidates.length - MAX_PLAIN_ENTRIES });
+  }
+  if (summary.files > 0) {
+    const id = uuidv4();
+    if (await report(userId, { id, filename, kind: 'plain', summary: { ...summary }, items, created_at: new Date().toISOString() })) summary.report = id;
+  }
   await saveNow();
   for (const id of held) startIngestionJob(id, userId);
   if (summary.files === 0) return [{ skipped: true, reason: 'zip_empty', filename }];

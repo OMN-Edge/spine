@@ -41,6 +41,7 @@ import { linkRoutes } from 'spine-core/routes/links';
 import { demoRoutes } from 'spine-core/routes/demo';
 import { chatRoutes } from 'spine-core/routes/chat';
 import { guideRoutes } from 'spine-core/routes/guide';
+import { importRoutes } from 'spine-core/routes/imports';
 import { emergencyRoutes } from 'spine-core/routes/emergency';
 import { reminderRoutes } from 'spine-core/routes/reminders';
 import { shareRoutes } from 'spine-core/routes/share';
@@ -122,7 +123,7 @@ export async function startCore(vault?: { objects: ObjectStore; profileId: strin
   // One person, and the password was just typed to open the vault: nothing here asks for it again.
   useRequestAuth({ user: () => store.users.findById(DEVICE_USER), recent: () => true });
   // Each file as a plugin, so its hooks are its own, as on Fastify.
-  for (const routes of [tagRoutes, doctorRoutes, trendRoutes, episodeRoutes, documentRoutes, sourceFileRoutes, keptFileRoutes, exportRoutes, similarityRoutes, linkRoutes, demoRoutes, chatRoutes, guideRoutes, emergencyRoutes, reminderRoutes, shareRoutes]) {
+  for (const routes of [tagRoutes, doctorRoutes, trendRoutes, episodeRoutes, documentRoutes, sourceFileRoutes, keptFileRoutes, exportRoutes, similarityRoutes, linkRoutes, demoRoutes, chatRoutes, guideRoutes, importRoutes, emergencyRoutes, reminderRoutes, shareRoutes]) {
     await local.register(routes);
   }
 

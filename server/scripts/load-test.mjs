@@ -122,12 +122,15 @@ async function main() {
     try { execFileSync(cmd, [...cmdArgs, appId], { cwd: process.env.OPEN_APP_DIR ?? process.cwd(), stdio: 'pipe' }); clinicOn = true; } catch (err) { console.log(`the app could not be opened (${err.message.split('\n')[0]}): the clinic parts are skipped`); }
   } else console.log(appId ? `one clinic app registered (${appId}) and not opened: set OPEN_APP_CMD to open it; the clinic parts are skipped` : 'the clinic app could not be registered: the clinic parts are skipped');
   if (clinicOn) {
+    // The version of the app the consent page shows goes with each approval, as the page sends it.
+    const shown = await call('the app as the window shows it', `/api/oauth/apps/${appId}?${new URLSearchParams({ redirect_uri: REDIRECT })}`, json(people[0]?.cookie, 'GET'));
+    const version = shown?.ok ? (await shown.json()).app?.version ?? 0 : 0;
     for (const p of people) {
       const verifier = b64(48);
       const inboxToken = b64(32);
       p.inbox = { id: b64(18), token: inboxToken };
       const consent = await call('allow app', '/api/oauth/consent', json(p.cookie, 'POST', {
-        client_id: appId, redirect_uri: REDIRECT, scope: ['openid', 'clinic', 'visits'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null,
+        client_id: appId, version, redirect_uri: REDIRECT, scope: ['openid', 'clinic', 'visits'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null,
         inbox: { id: p.inbox.id, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(40), token_hash: createHash('sha256').update(inboxToken).digest('hex'), clinic_pin: b64(32) },
       }));
       const code = consent?.ok ? new URL((await consent.json()).redirect).searchParams.get('code') : null;

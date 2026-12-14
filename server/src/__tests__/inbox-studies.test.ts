@@ -305,7 +305,7 @@ describe('ending an inbox, whatever ends it', () => {
     const inbox = b64(18);
     const verifier = b64(48);
     const consent = await app.inject({ method: 'POST', url: '/api/oauth/consent', headers: { cookie: cookies.pat }, payload: {
-      client_id: appId, redirect_uri: REDIRECT, scope: ['openid', 'visits'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null,
+      version: 0, client_id: appId, redirect_uri: REDIRECT, scope: ['openid', 'visits'], code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', sealed: null,
       inbox: { id: inbox, profile_id: 'profile-1', public_key: b64(32), sealed_private_key: b64(40), token_hash: createHash('sha256').update(token).digest('hex'), clinic_pin: b64(32) },
     } });
     expect(consent.statusCode).toBe(200);

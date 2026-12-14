@@ -5,7 +5,7 @@ export const APP_SCOPES = ['openid', 'email', 'profile', 'health', 'visits', 'li
 export type AppScope = typeof APP_SCOPES[number];
 
 /** An app as the consent page shows it: open, and only for a return address it registered. */
-export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string }
+export interface AppForConsent { id: string; name: string; box_key: string; sign_key: string; /** Which version of the app this is: an approval names it, so a change made while the window is open is not approved unseen. */ version: number }
 /** What an app did, and what the person did about it: the kind and the time, never what was sent (docs/integrations.md, "What happened"). */
 export interface AppLogEntry { kind: 'allowed' | 'signed_in' | 'sent' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'deposit_made' | 'deposit_accepted' | 'deposit_rejected' | 'deposit_expired' | 'inbox_ended' | 'ended'; at: string }
 
@@ -34,7 +34,7 @@ export const appsApi = {
   apps: {
     /** An open app, by its id, for a return address it registered; 404 otherwise. */
     forConsent: (id: string, redirectUri: string) => req<{ app: AppForConsent }>(`${path`/api/oauth/apps/${id}`}?${new URLSearchParams({ redirect_uri: redirectUri })}`),
-    consent: (body: { client_id: string; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string }) =>
+    consent: (body: { client_id: string; version: number; redirect_uri: string; scope: AppScope[]; state?: string; nonce?: string; code_challenge: string; code_challenge_method: 'S256'; sealed: string | null; inbox?: ConsentInbox; practice?: string }) =>
       post<{ redirect: string }>('/api/oauth/consent', body),
     /** The same request the app sent, asked to be answered with no window (`prompt=none`): where to go back to, with a code or an error. 404 when the app or the address is not one Spine knows. */
     silent: (body: Record<string, string>) => post<{ redirect: string }>('/api/oauth/silent', body),

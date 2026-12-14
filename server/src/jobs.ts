@@ -19,6 +19,7 @@ import { mailWaitingAlerts } from './plans/watch.js';
 import { reasonOf } from './failure.js';
 import { sweepDeposits, sweepUploads } from './backbone/erase.js';
 import { sweepStudies } from './inbox-studies.js';
+import { monthOf } from './apps/usage.js';
 
 /**
  * The work that is done on a clock and not on a request: ended shares are deleted, a card nobody has looked at for a year is reminded, due follow-up
@@ -71,6 +72,8 @@ export const JOBS: Job[] = [
   { name: 'removing old requests and log lines', run: async () => { const s = getAccountsStore(); const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString(); return (await s.support.prune(yearAgo)) + (await s.staff.pruneLog(yearAgo)); } },
   // What clinic apps did, after a year; an account's "ended" kept for its apps after thirty days (docs/integrations.md, "What happened").
   { name: 'removing old app events', run: () => getAccountsStore().apps.pruneEvents(new Date(Date.now() - 365 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString()) },
+  // Who signed in to an app in a month that has ended: the random ids that count each person once are kept for their month only (the privacy notice).
+  { name: 'forgetting who counted in past months', run: () => getAccountsStore().apps.prunePeople(monthOf()) },
   // A clinic's large records not finished within their day (docs/clinic-backbone.md, "Large records").
   { name: 'removing unfinished clinic uploads', run: () => sweepUploads() },
   // Large files in a visit that were not finished, or that the patient's device did not take in by their time (docs/integrations.md, "A large file in a visit").

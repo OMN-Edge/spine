@@ -1,7 +1,7 @@
 import KeptFiles from '../components/KeptFiles';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { api, type ModelWaiting, type UploadDocument, type UploadSummary } from '../api';
+import { api, type ImportReport, type ModelWaiting, type UploadDocument, type UploadSummary } from '../api';
 import SpineLog, { type VertebraState } from '../components/SpineLog';
 import { failureKind } from 'spine-core/failure-kind';
 import { documentTitle, pageRef } from '../titles';
@@ -16,6 +16,7 @@ import { msg, useI18n } from '../i18n';
 import { useListTitles } from '../useListTitles';
 import { useFormat } from '../format';
 import type { I18n } from '../i18n';
+import ImportReports from '../components/ImportReports';
 import { useAuth } from '../auth';
 import GuideTip from '../components/GuideTip';
 import { requestUpgrade, useBilling } from '../billing';
@@ -32,6 +33,8 @@ export interface UploadResult {
   existing_id?: string;
   /** Said once for a zip: what it turned out to be and what became of its files. */
   zip?: ZipSummary;
+  /** A zip refused as a whole: the report the Upload page shows of it until it is ticked (`/api/imports`). */
+  report?: string;
   /** An export of another person's records (`export_other_person`): whose it is, and whose records are open. */
   person?: string;
   here?: string;
@@ -46,6 +49,8 @@ interface ZipSummary {
   refused?: number;
   /** The new documents are being looked at for links to those that were here, with the model. */
   linking?: boolean;
+  /** The report the Upload page shows of it until it is ticked (`/api/imports`). */
+  report?: string;
 }
 
 /**
@@ -349,8 +354,18 @@ export default function Upload() {
   const [refused, setRefused] = useState<Array<{ name: string; reason: string }>>([]);
   // Files that were already in the archive: said in a line, not drawn as a card that goes away at the next load. A zip says it for its own files.
   const [skippedAsKnown, setSkippedAsKnown] = useState<Array<string | null>>([]);
-  // What each zip turned out to be.
-  const [zips, setZips] = useState<ZipSummary[]>([]);
+  // What each zip turned out to be and what became of its files, kept until the person ticks it (`/api/imports`): after a reload too, and on another device.
+  const [reports, setReports] = useState<ImportReport[]>([]);
+  const refreshReports = useCallback(() => { api.imports.unseen().then(r => setReports(r.reports)).catch(() => {}); }, []);
+  useEffect(() => { refreshReports(); }, [refreshReports]);
+  // A restore that ends after the zip was answered (or fails) changes its report: read again as each upload finishes.
+  const settled = jobs.filter(j => j.status === 'done' || j.status === 'error').length;
+  useEffect(() => { if (settled > 0) refreshReports(); }, [settled, refreshReports]);
+  // A tick that does not reach the records is undone on the box, so it can be ticked again.
+  const seenReport = useCallback(async (id: string) => {
+    await api.imports.seen(id);
+    setReports(prev => prev.filter(r => r.id !== id));
+  }, []);
   // Exports of another person's records, kept as chosen so they can be added to the open records anyway, once the person says so.
   const [otherPerson, setOtherPerson] = useState<Array<{ file: File; person: string; here: string }>>([]);
   // The rows of the last drop or zip, counted together in one block (batch.ts).
@@ -433,10 +448,10 @@ export default function Upload() {
 
   const handleResults = useCallback((results: UploadResult[], replace = true) => {
     const newJobs: JobState[] = [];
-    const refusals = results.filter(r => r.skipped && r.reason && REFUSAL_REASONS.includes(r.reason)).map(r => ({ name: r.filename || t('A file'), reason: r.reason! }));
-    const zipped = results.flatMap(r => (r.zip ? [r.zip] : []));
+    // A zip refused as a whole is said by its report, which stays until it is ticked.
+    const refusals = results.filter(r => r.skipped && !r.report && r.reason && REFUSAL_REASONS.includes(r.reason)).map(r => ({ name: r.filename || t('A file'), reason: r.reason! }));
     setRefused(prev => (replace ? refusals : [...prev, ...refusals]));
-    setZips(prev => (replace ? zipped : [...prev, ...zipped]));
+    if (results.some(r => r.zip || r.report)) refreshReports();
     const { followed, known } = outcomeOf(results);
     setSkippedAsKnown(prev => (replace ? known : [...prev, ...known]));
 
@@ -452,7 +467,7 @@ export default function Upload() {
     const newest = newJobs[0];
     if (newest) requestAnimationFrame(() => document.getElementById(`upload-${newest.key}`)?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
     countOwn();
-  }, [pollStatus, t, countOwn]);
+  }, [pollStatus, t, countOwn, refreshReports]);
 
   // Pictures are scanned first: the page found, its corners moved if need be, then saved as one document (pages/Scan.tsx); which ones is
   // scan/route.ts's to say. Whatever else was chosen goes as it always did. The demo has no scanning, so its pictures go as they are.
@@ -566,19 +581,7 @@ export default function Upload() {
 
       </>)}
 
-      {zips.length > 0 && (
-        <div role="status" className="mt-4 bg-brand-50 border border-brand-200 rounded-lg p-3 text-sm text-brand-900 space-y-1">
-          {zips.map((z, i) => (
-            <p key={i}>
-              {z.kind === 'spine'
-                ? t('{name} is a Spine export: {restored} restored, {duplicates} already in your archive.', { name: z.filename ?? 'ZIP', restored: z.restored ?? 0, duplicates: z.duplicates })
-                : t('{name}: {accepted} added, {duplicates} already in your archive, {refused} skipped.', { name: z.filename ?? 'ZIP', accepted: z.accepted ?? 0, duplicates: z.duplicates, refused: z.refused ?? 0 })}
-              {z.kind === 'spine' && z.duplicates > 0 && <> {t('Your copies of those were kept as they are.')}</>}
-              {z.kind === 'spine' && z.linking && <> {t('The new documents are being compared with yours to find how they connect, which uses AI. An episode of the export that meets one of yours is shown as a suggestion.')}</>}
-            </p>
-          ))}
-        </div>
-      )}
+      <ImportReports reports={reports} onSeen={seenReport} />
 
       {otherPerson.length > 0 && (
         <div role="alert" className="mt-4 bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-900 space-y-2">

@@ -256,6 +256,12 @@ for (const engine of ['sqlite', 'postgres'] as const) {
         { month: '2026-11', amounts: { sign_ins: 2, delivery_bytes: 5_000_000_000, people: 1 } },
       ]);
       expect(await store.apps.usage('app-1', '2026-12')).toHaveLength(1);
+      // Who counted in a month that has ended goes with the hourly pass, though no one signs in again; this month's stays, and the counts do.
+      expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(false);
+      expect(await store.apps.prunePeople('2026-12')).toBe(0);
+      // The pass in January: December's list of who counted is gone (counting the same person in December would count them again).
+      expect(await store.apps.prunePeople('2027-01')).toBe(1);
+      expect(await store.apps.countPerson('app-1', '2026-12', 'g1')).toBe(true);
       expect(await store.apps.standing('app-1')).toEqual({ connected: 1, clinics: 0, stored_bytes: 0 });
       // The person's account goes: what counted them this month goes with it, the counts stay. The app's account goes: the counts go with the app.
       await store.users.delete('sofia');

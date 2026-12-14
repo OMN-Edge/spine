@@ -63,7 +63,7 @@ describe('the window a patient opens for sending their history', () => {
 
   let grantId = '';
   it('is open in the inbox\'s first hours, which the patient need not open, and says when it ends', async () => {
-    await call('POST', '/api/oauth/consent', sofia, { client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox });
+    await call('POST', '/api/oauth/consent', sofia, { version: 0, client_id: appId, redirect_uri: BACK, scope: ['openid', 'visits'], code_challenge: challenge, code_challenge_method: 'S256', sealed: b64(100), inbox });
     const g = await grantOf();
     grantId = g.id;
     expect(g.history).toMatchObject({ may_open: false, hours: 2, open_until: new Date(t0 + 2 * HOUR).toISOString() });

@@ -127,11 +127,18 @@ export default function ConnectApp() {
       }
       const sealed = payload.profile || payload.health || payload.inbox ? await sealForApp(unlocked, app, payload) : null;
       const { redirect } = await api.apps.consent({
-        client_id: request.client_id, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
+        client_id: request.client_id, version: app.version, redirect_uri: request.redirect_uri, scope, state: request.state, nonce: request.nonce, code_challenge: request.code_challenge, code_challenge_method: 'S256',
         sealed, ...(inbox ? { inbox } : {}), ...(doctor && withDoctor ? { practice: request.doctor! } : {}),
       });
       window.location.assign(redirect);
     } catch (err) {
+      // The app changed after this page showed it (its name, its addresses or its keys): it is shown again as it is now, and nothing was allowed.
+      if ((err as { code?: string }).code === 'changed') {
+        try { setApp((await api.apps.forConsent(request.client_id, request.redirect_uri)).app); } catch { setApp(null); }
+        setError(t('This app changed since the page opened. Look at it again: nothing was allowed yet.'));
+        setBusy(false);
+        return;
+      }
       setError((err as { code?: string }).code === 'too_many' ? t('Ten clinics at most can send you visits. Disconnect one in the chat panel first.') : t('Nothing was allowed. Check your connection and try again.'));
       setBusy(false);
     }
