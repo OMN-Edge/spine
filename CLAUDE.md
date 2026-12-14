@@ -64,7 +64,6 @@ spine/
 ├── billing/                # billing as a service of its own, sold to other businesses and used by Spine, importing nothing of Spine's (S15; the contract is docs/billing-service.md); built before the server (`npm run build:billing`)
 │   ├── client/             # `billing-client`: what an app depends on: the types (customers, subscriptions, prices, invoices, withdrawals), the events and `verifyEvent()` (their signature), the `BillingClient` interface (the app API and `admin`)
 │   └── service/            # `billing-service`: context.ts (what every operation runs with: store, settings, the app's profile, log, alert, emit), settings.ts (the providers' settings from the environment), store/port.ts (what it asks of its store), api/ (app.ts, admin.ts and webhook.ts, one function per call of the contract; local.ts the in-process client), domain/ (events.ts a provider's message applied and told to the app, products.ts the catalog, prices.ts, codes.ts, confirm.ts, renewal.ts, withdrawal.ts, queue.ts and invoicing.ts the invoices, checklist.ts, threshold.ts, bnr.ts, invoices/ archive, journal, summary, seller, VAT, ceiling, the copy kept), jobs/ (the hourly work), plugins/ (the only place a provider is named: payments/ stripe, invoicing/ own numbering and billyou, tax/anaf e-Factura: docs/efactura.md)
-├── chat-kit/               # `chat-kit`: the chat as a package for any app (the button, the panel that fits a phone's keyboard, the box, Markdown answers, the screen read in the app's own words and "Show me"), themed by `--ck-*` CSS variables; imports nothing of Spine (S17, chat-kit/README.md); built before web (`npm run build:chat`)
 ├── server/                 # `spine-server`: Node.js + Fastify. Only what the server runs; the records routes are registered by the device, not here
 │   └── src/
 │       ├── index.ts        # registers the account routes, the vault, sealed shares and the relay pass; sets the accounts-only store scope
@@ -100,7 +99,7 @@ spine/
 │       ├── routes/         # auth.ts (login + second step), accounts.ts, totp.ts, passkeys.ts, enrolment.ts (a device let in by one that is signed in), sessions.ts, own-account.ts, vault.ts, shared.ts, family.ts (accounts that share one plan, each holding a seat), reminders.ts (the dates of follow-up reminders, and the mail on the day), relay.ts, trust-anchors.ts, practices.ts, apps.ts, developers.ts, backbone.ts, deposits.ts, inboxes.ts
 │       ├── testing/        # stand-in.ts (a model for tests) and stand-in-relay.ts (the relay's entry point with it, for check:app): in no build
 │       └── __tests__/      # Vitest tests that drive the composed app, plus helpers/app.ts (buildTestApp) and helpers/seed.ts
-├── web/                    # React + Vite + Tailwind; pages/Admin.tsx is `/admin`, the operator's page outside the app (components/operator/), pages/Pricing.tsx the public plans, crypto/ the keys and the vault, components/support/ the conversation with a person, browser-check/ the checks in real browsers
+├── web/                    # React + Vite + Tailwind; pages/Admin.tsx is `/admin`, the operator's page outside the app (components/operator/), pages/Pricing.tsx the public plans, crypto/ the keys and the vault, components/support/ the conversation with a person, browser-check/ the checks in real browsers; the chat's parts are `@omn-edge/chat-kit`, installed from a release of its own repository (S17)
 ├── deploy/                 # gcp/ (one VM, docs/deploy-gcp.md) and cloud-run/ (services, job and build, docs/deploy-cloud-run.md): settings with no secret in them
 ├── nginx/                  # Site config template (spine.conf), the relay's site (spine-relay.conf), /source /docs /security redirects; security.txt is the server's answer
 └── systemd/                # spine-web.service, spine-backup.{service,timer}, spine-update.{service,timer} (install.sh -u)
@@ -152,7 +151,6 @@ npm ci && npm run build
 npm test -w spine-core
 npm test -w billing-client
 npm test -w billing-service
-npm test -w chat-kit
 npm test -w spine-server
 npm run test:accounts -w spine-server   # the server's own tests on the accounts-only database (M-37); core has one too
 npm run test:shim -w spine-server       # the same on the WebAssembly SQLite the browser uses; core has one too

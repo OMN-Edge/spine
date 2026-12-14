@@ -7,7 +7,7 @@ import ReceiptSpine from '../ReceiptSpine';
 import VertebraMark from '../VertebraMark';
 import { SupportKeyChanged, type OpenedSupportRequest, type SupportContext } from './useSupport';
 import { readingOnly, useProfiles } from '../../profiles';
-import { OtherMessage, UserBubble, WriteBox } from 'chat-kit';
+import { OtherMessage, UserBubble, WriteBox } from '@omn-edge/chat-kit';
 import { action } from '../buttons';
 
 /**

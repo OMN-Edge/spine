@@ -18,7 +18,7 @@ import { routeFiles } from '../scan/route';
 import { useGuide } from '../guide';
 import { suggestionsFor } from '../chat-suggestions';
 import { HELP_TOPICS, START_TOPICS } from 'spine-core/help';
-import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, STEPPED_ASIDE, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from 'chat-kit';
+import { askBox, askText, ChatButton, ChatFrame, Icon, iconButton, ICONS, SendButton, sendsOn, STEPPED_ASIDE, Thinking, useChatFrame, UserBubble, useGrowingBox, useSteppedAside } from '@omn-edge/chat-kit';
 import { bubbleHidden, saysThePage } from './spine-chat';
 import ShowMe from './ShowMe';
 import AnswerSources, { alsoRead, chipClass, numbered, numberOf, oneCitationEach, sourceFor, useSourceName } from './AnswerSources';

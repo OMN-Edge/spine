@@ -4,12 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# One install for the workspaces (core, billing-client, billing-service, chat-kit, server, web); core is built first because the others use it, billing before the server, which uses it, and chat-kit before the web app.
+# One install for the workspaces (core, billing-client, billing-service, server, web); core is built first because the others use it, billing before the server, which uses it.
 server() { npm ci && npm run build:core && npm run build:billing && npm run typecheck -w spine-core && npm test -w spine-core && npm run test:accounts -w spine-core \
   && npm run typecheck -w billing-client && npm test -w billing-client && npm run typecheck -w billing-service && npm test -w billing-service \
   && npm run typecheck -w spine-server && npm test -w spine-server && npm run test:accounts -w spine-server \
   && npm run build -w spine-server && npm run smoke -w spine-server && npm audit --omit=dev --audit-level=high; }
-web()    { npm ci && npm run build:libs && npm run typecheck -w chat-kit && npm test -w chat-kit && npm test -w spine-web && npm run build -w spine-web && npm audit --omit=dev --audit-level=high; }
+web()    { npm ci && npm run build:libs && npm test -w spine-web && npm run build -w spine-web && npm audit --omit=dev --audit-level=high; }
 # The web app builds to the same files twice: hashes.txt (what a site publishes and verify-build.mjs compares) must not depend on the run.
 repro()   { npm ci && npm run build:libs && npm run build -w spine-web && cp web/dist/hashes.txt "${TMPDIR:-/tmp}/spine-hashes-1.txt" \
   && npm run build -w spine-web && diff "${TMPDIR:-/tmp}/spine-hashes-1.txt" web/dist/hashes.txt && echo "reproducible: $(wc -l < web/dist/hashes.txt) files, the same twice"; }
@@ -43,7 +43,7 @@ scan_semgrep() {
     --config p/typescript --config p/nodejs --config p/security-audit \
     --exclude-rule javascript.express.security.audit.xss.direct-response-write.direct-response-write \
     --exclude __tests__ --exclude __integration__ \
-    core/src billing/client/src billing/service/src chat-kit/src server/src web/src
+    core/src billing/client/src billing/service/src server/src web/src
 }
 
 case "${1:-all}" in
